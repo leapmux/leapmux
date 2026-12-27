@@ -25,7 +25,7 @@ import (
 // `tab reveal` and `tab status` reach the open frontends through the tab's
 // Worker, on its private-event stream.
 func newTabCommand() *cobra.Command {
-	return cli.Group("tab", "List, close, rename, move and reveal tabs of every type, and set their status",
+	return cli.Group("tab", "List, close, pin, rename, move and reveal tabs of every type, and set their status",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -57,6 +57,8 @@ func newTabCommand() *cobra.Command {
 			Run:      runTabGet,
 		}),
 		newTabCloseLeafFor(resolve.KindTab),
+		newTabPinLeaf(true),
+		newTabPinLeaf(false),
 		newTabSetParentLeaf(),
 		newTabSetAttentionLeaf(),
 		newTabRenameLeafFor(resolve.KindTab),
@@ -108,6 +110,7 @@ type tabRow struct {
 	Position        string   `json:"position"`
 	ParentTabID     string   `json:"parent_tab_id"`
 	AttentionMode   string   `json:"attention_mode"`
+	Pinned          bool     `json:"pinned" table:"PINNED"`
 	AttentionReason string   `json:"attention_reason,omitempty" table:"ATTENTION"`
 	PendingRequests []string `json:"pending_requests,omitempty"`
 }
@@ -184,6 +187,7 @@ func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow 
 		Position:      t.GetPosition(),
 		ParentTabID:   t.GetParentTabId(),
 		AttentionMode: formatTabAttentionMode(t.GetAttentionMode()),
+		Pinned:        t.GetPinned(),
 	}
 }
 
@@ -402,4 +406,60 @@ func runTabRenameFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	default:
 		return nil, cli.Usagef("a %s tab has no title to rename; only agent and terminal tabs do", resolve.TabTypeWireName(got.Type))
 	}
+}
+
+// tabPinResult is the result of `tab pin` and `tab unpin`.
+type tabPinResult struct {
+	ID     string `json:"id"`
+	Pinned bool   `json:"pinned"`
+}
+
+// newTabPinLeaf builds `tab pin` when pinned is true, and `tab unpin`
+// otherwise.
+func newTabPinLeaf(pinned bool) *cobra.Command {
+	verb, short := "pin", "Pin a tab so it stays first and cannot be closed"
+	if !pinned {
+		verb, short = "unpin", "Unpin a pinned tab"
+	}
+	return cli.NewLeaf(cli.Leaf{
+		Use:     verb + " <tab>",
+		Short:   short,
+		Mutates: true,
+		Examples: []cli.Example{
+			{Command: "leapmux tab " + verb + " self"},
+			{Command: "leapmux tab " + verb + " 87a19d5f"},
+		},
+		Flags:    addTargetWorkspaceFlag,
+		Complete: completeTargets,
+		Run: func(inv *cli.Invocation) (any, error) {
+			return runTabSetPinned(inv, pinned)
+		},
+	})
+}
+
+func runTabSetPinned(inv *cli.Invocation, pinned bool) (any, error) {
+	s, err := openSession(inv)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	got, err := s.resolveTab(resolve.KindTab, inv.Arg("tab"), resolve.Need{
+		WorkspaceID: true,
+		Want:        resolve.Wants{TabType: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	lc, err := s.openLayout(got.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := preflightTab(lc.bs.State, got.WorkspaceID, got.ID, got.Type); err != nil {
+		return nil, err
+	}
+	if err := lc.submitCommands(cmdSetTabPinned(got.Type, got.ID, pinned)); err != nil {
+		return nil, err
+	}
+	s.invalidateLocatedTab(got.ID)
+	return tabPinResult{ID: got.ID, Pinned: pinned}, nil
 }

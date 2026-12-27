@@ -6,12 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandRejectedSchema, LayoutCommandRejectionReason } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
+import { closeTopologyFingerprint, commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -64,17 +65,12 @@ describe('commitTabTopology', () => {
           tileId: 'tile-1',
           title: 'Native view',
         } as Tab
-        const makeNativeRecord = (tabId: string): LayoutTab => ({
+        const makeNativeRecord = (tabId: string) => makeLayoutTab({
           tabId,
-          tabType: TabType.AGENT,
           workspaceId: harness.workspaceId,
           tileId: 'tile-1',
-          workerId: 'w-1',
           position: 'a',
-          parentTabId: '',
           parentRev: 0n,
-          nativeRootAgentId: '',
-          attentionMode: 1,
         })
         const unhandled = vi.fn()
         process.on('unhandledRejection', unhandled)
@@ -123,6 +119,60 @@ describe('commitTabTopology', () => {
         }
       }
       finally {
+        dispose()
+      }
+    })
+  })
+
+  it('prefers fresh Hub record.pinned in topologyTabs, keeps pins out of the fingerprint, and reports TAB_PINNED as stale', async () => {
+    await createRoot(async (dispose) => {
+      const harness = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'tile-1' })
+      try {
+        addTestTab({ type: TabType.AGENT, id: 'a-1', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+        const stores = createTestTabStores(harness.workspaceId)
+        expect(stores.view.getById(TabType.AGENT, 'a-1')?.pinned).toBe(false)
+
+        const freshRecord: LayoutTab = {
+          ...harness.confirmedState.tabs['a-1']!,
+          pinned: true,
+        }
+        const freshState = {
+          ...harness.confirmedState,
+          tabs: { 'a-1': freshRecord },
+        }
+        const pinnedTopology = { ordinary: [freshRecord], native: [], guards: [] }
+        const unpinnedTopology = { ordinary: [{ ...freshRecord, pinned: false }], native: [], guards: [] }
+
+        // topologyTabs overlays fresh Hub pinned: true onto stale local view pinned: false.
+        const tabs = topologyTabs(stores.view, pinnedTopology, freshState)
+        expect(tabs).toHaveLength(1)
+        expect(tabs[0]?.pinned).toBe(true)
+
+        // An unpin after the review changes nothing that the user confirmed.
+        const native = { ...freshRecord, tabId: 'n-1', nativeRootAgentId: 'a-1' }
+        expect(closeTopologyFingerprint({ ...pinnedTopology, native: [native] }))
+          .toBe(closeTopologyFingerprint({ ...unpinnedTopology, native: [{ ...native, pinned: false }] }))
+
+        // The review was made before the pin, so it is out of date.
+        harness.onCommit = vi.fn(async () => ({
+          kind: 'rejected' as const,
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.TAB_PINNED,
+            message: 'cannot close 1 pinned tab',
+          }),
+        }))
+        const outcome = await commitTabTopology({
+          view: stores.view,
+          layoutStore: stores.layoutStore,
+          retireAgentTabLocally: vi.fn(),
+          ownerWorkspaceFor: () => null,
+          migrateFocusAfterTabClose: vi.fn(),
+          closeTabWithAction: vi.fn(),
+        }, unpinnedTopology, tabs)
+        expect(outcome.status).toBe('stale')
+      }
+      finally {
+        harness.dispose()
         dispose()
       }
     })
@@ -221,6 +271,7 @@ describe('topologyTabs', () => {
           tileId: 'tile-1',
           workerId: 'w-1',
           position: 'b',
+          pinned: false,
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: '',

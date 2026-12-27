@@ -25,7 +25,7 @@ export function MentionInChatMenuItem(props: {
   return (
     <Show when={hasComposer}>
       <Show when={props.separatorBefore}><hr /></Show>
-      <Tooltip text={tooltip()}>
+      <Tooltip text={tooltip()} placement="right">
         <button
           type="button"
           role="menuitem"

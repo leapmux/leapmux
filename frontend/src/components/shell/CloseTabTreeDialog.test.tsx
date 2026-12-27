@@ -1,6 +1,6 @@
 import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
-import type { FileTab } from '~/stores/tab.types'
+import type { FileTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -524,6 +524,105 @@ describe('CloseTabTreeDialog', () => {
     expect(submodGroup.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
     const mainGroup = within(screen.getByRole('group', { name: 'main' }))
     expect(mainGroup.getByRole('img', { name: 'Branch' })).toBeInTheDocument()
+  })
+
+  it('disables close submit and shows warning alert and Pinned badges when review contains pinned tabs (with and without onMove)', () => {
+    const pinnedReview: CloseTabTreeReview = {
+      tabs: [
+        { type: TabType.AGENT, id: 'a-1', title: 'Backend API', workspaceId: 'ws', pinned: true },
+        { type: TabType.TERMINAL, id: 't-1', title: 'Terminal — logs', workspaceId: 'ws', pinned: true },
+        { type: TabType.AGENT, id: 'a-2', title: 'Review PR', workspaceId: 'ws', pinned: false },
+      ],
+      busy: [],
+      checkouts: [],
+      hints: [],
+    }
+    const onMove = vi.fn()
+    const onCancel = vi.fn()
+    const onCloseTabs = vi.fn(async () => undefined)
+    const { unmount } = render(() => (
+      <CloseTabTreeDialog
+        review={pinnedReview}
+        onMove={onMove}
+        onCancel={onCancel}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+
+    const alert = screen.getByTestId('close-tab-tree-pinned-alert')
+    expect(alert).toHaveAttribute('data-variant', 'warning')
+    expect(alert).toHaveTextContent('2 pinned tabs cannot be closed. Unpin them first, or move all tabs to another tile.')
+    expect(screen.getAllByText('Pinned')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Close 3 Tabs' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move Tabs' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Move Tabs' }))
+    expect(onMove).toHaveBeenCalledOnce()
+    unmount()
+
+    render(() => (
+      <CloseTabTreeDialog
+        review={{ ...pinnedReview, tabs: [pinnedReview.tabs[0]!, pinnedReview.tabs[2]!] }}
+        onCancel={onCancel}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+    const singularAlert = screen.getByTestId('close-tab-tree-pinned-alert')
+    expect(singularAlert).toHaveTextContent('1 pinned tab cannot be closed. Unpin it first.')
+    expect(singularAlert.textContent).not.toContain('move all tabs')
+    expect(screen.getByRole('button', { name: 'Close 2 Tabs' })).toBeDisabled()
+  })
+})
+
+describe('CloseTabTreeDialog with a pin that changes while it is open', () => {
+  const pinnedTab = { type: TabType.AGENT as const, id: 'a-1', title: 'Backend API', workspaceId: 'ws', pinned: true }
+
+  it('follows the present pin of each tab', () => {
+    const [live, setLive] = createSignal<Tab | undefined>(pinnedTab)
+    render(() => (
+      <CloseTabTreeDialog
+        review={{ tabs: [pinnedTab], busy: [], checkouts: [], hints: [] }}
+        lookupTab={() => live()}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn(async () => undefined)}
+        onPush={vi.fn()}
+      />
+    ))
+    const expectBlocked = (blocked: boolean) => {
+      expect(screen.queryAllByTestId('close-tab-tree-pinned-alert')).toHaveLength(blocked ? 1 : 0)
+      expect(screen.queryAllByText('Pinned')).toHaveLength(blocked ? 1 : 0)
+      const button = screen.getByRole('button', { name: 'Close 1 Tab' })
+      if (blocked)
+        expect(button).toBeDisabled()
+      else
+        expect(button).toBeEnabled()
+    }
+    expectBlocked(true)
+    setLive({ ...pinnedTab, pinned: false })
+    expectBlocked(false)
+    setLive(pinnedTab)
+    expectBlocked(true)
+    // A pinned tab that somebody unpinned and closed must not block the dialog.
+    setLive(undefined)
+    expectBlocked(false)
+  })
+
+  it('keeps the button disabled while a worktree is selected, and offers the move for one tab', () => {
+    render(() => (
+      <CloseTabTreeDialog
+        review={{ tabs: [pinnedTab], busy: [], checkouts: [checkout('/working', 'working-proof')], hints: [] }}
+        onMove={vi.fn()}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn(async () => undefined)}
+        onPush={vi.fn()}
+      />
+    ))
+    fireEvent.click(screen.getByRole('radio', { name: /Delete/ }))
+    expect(screen.getByRole('button', { name: 'Close 1 Tab and Delete 1 Worktree' })).toBeDisabled()
+    expect(screen.getByTestId('close-tab-tree-pinned-alert'))
+      .toHaveTextContent('1 pinned tab cannot be closed. Unpin it first, or move all tabs to another tile.')
   })
 })
 

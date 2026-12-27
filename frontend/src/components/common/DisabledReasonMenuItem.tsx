@@ -32,6 +32,9 @@ export interface DisabledReasonMenuItemProps {
  * remedy where "New Agent..." belongs, and every `getByRole(..., { name })`
  * lookup stops matching.
  *
+ * The reason opens beside the item, because above the item it hides the other
+ * items of the menu.
+ *
  * `reason` is read inside the JSX rather than captured, so a caller may pass a
  * value that changes: the prop compiles to a getter, and the disabled state
  * follows it.
@@ -39,7 +42,7 @@ export interface DisabledReasonMenuItemProps {
 export const DisabledReasonMenuItem: Component<DisabledReasonMenuItemProps> = props => (
   // `''` rather than undefined: `Tooltip` decides by truthiness, and the
   // empty string is its documented spelling for "nothing to show".
-  <Tooltip text={props.reason ?? ''}>
+  <Tooltip text={props.reason ?? ''} placement="right">
     <button
       type="button"
       role="menuitem"

@@ -393,6 +393,25 @@ func TestSectionService_MoveSection_ArtifactsToLeftSidebar(t *testing.T) {
 	assert.Equal(t, "z", section.Position)
 }
 
+func TestSectionService_MoveSection_RefusesAMalformedRank(t *testing.T) {
+	t.Parallel()
+
+	env := setupSectionTest(t)
+	sectionID := sectionIDOfType(t, env.store, env.userID, leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS)
+	before, err := env.store.WorkspaceSections().GetByID(t.Context(), sectionID)
+	require.NoError(t, err)
+
+	for _, position := range []string{"", "a", "na", "N", "0", "é"} {
+		_, err := env.client.MoveSection(authedReq(t.Context(), &leapmuxv1.MoveSectionRequest{
+			SectionId: sectionID, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT, Position: position,
+		}, env.token))
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "%q", position)
+	}
+	after, err := env.store.WorkspaceSections().GetByID(t.Context(), sectionID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
 func TestSectionService_MoveSection(t *testing.T) {
 	t.Parallel()
 
@@ -507,7 +526,7 @@ func TestSectionService_IsWorkspaceInArchivedSection(t *testing.T) {
 	// Move to In Progress.
 	_, err = env.workspaceClient.MoveWorkspace(authedReq(context.Background(),
 		&leapmuxv1.MoveWorkspaceRequest{
-			WorkspaceId: workspaceID, SectionId: inProgressID, Position: "a",
+			WorkspaceId: workspaceID, SectionId: inProgressID, Position: "n",
 			ExpectedArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
 		}, env.token))
 	require.NoError(t, err)

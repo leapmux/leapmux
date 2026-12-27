@@ -262,3 +262,45 @@ func TestLayoutService_ExecuteAndPresence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "session:sess-2:tab-b", env.engine.Presence().Active(env.owner))
 }
+
+func TestLayoutService_CloseArtifactViewer_PinnedTab(t *testing.T) {
+	t.Parallel()
+	env := newLayoutServiceEnv(t)
+	ctx := sessionCtx(env.owner, "sess-pinned-art")
+
+	artID := id.Generate()
+	require.NoError(t, env.st.RunInTransaction(t.Context(), func(tx store.Store) error {
+		if err := tx.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+			UserID: env.owner, TabID: artID, WorkspaceID: env.ws1, TileID: env.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: env.worker1,
+			Position: "a", UpdatedRev: 1, Pinned: true,
+		}); err != nil {
+			return err
+		}
+		return tx.ArtifactViewerLifetimes().Create(t.Context(), env.owner, store.ArtifactViewerLifetime{
+			TabID: artID, WorkerID: env.worker1, WorkspaceID: env.ws1,
+		})
+	}))
+
+	_, err := env.svc.CloseArtifactViewer(ctx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: env.worker1, TabId: artID,
+	})
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), "tab is pinned; unpin it before closing")
+
+	sectionID := id.Generate()
+	require.NoError(t, env.st.WorkspaceSections().Create(t.Context(), store.CreateWorkspaceSectionParams{
+		ID: sectionID, UserID: env.owner, Name: "Archived", Position: "z",
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+	}))
+	require.NoError(t, env.st.WorkspaceSectionItems().Set(t.Context(), store.SetWorkspaceSectionItemParams{
+		UserID: env.owner, WorkspaceID: env.ws1, SectionID: sectionID, Position: "a",
+	}))
+	_, err = env.svc.CloseArtifactViewer(ctx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: env.worker1, TabId: artID,
+	})
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.ErrorContains(t, err, "workspace is archived; unarchive it first")
+}

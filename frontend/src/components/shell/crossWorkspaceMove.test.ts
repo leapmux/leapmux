@@ -263,7 +263,7 @@ describe('useCrossWorkspaceMove', () => {
 
       // The worker stores (user_id, tab_id) -> path with no workspace, so a
       // cross-workspace move touches nothing on it: the path row is already
-      // correct wherever the CRDT puts the tab.
+      // correct wherever the layout puts the tab.
       const moved = h.view.getById(TabType.FILE, 'f1')
       expect(moved?.workspaceId).toBe(TARGET_WS)
       expect(moved && isFileTab(moved) && moved.filePath).toBe('/repo/a.ts')
@@ -326,8 +326,8 @@ describe('useCrossWorkspaceMove', () => {
       h.move(TARGET_WS, key(TabType.AGENT, 'a1'))
       await flush()
 
-      // Appended last: `positionAtInsertIdx` is called with the tile's current
-      // length, so the arriving tab sorts after the resident one.
+      // Appended last: the command carries no position, so the reducer puts the
+      // tab after the resident one.
       expect(h.view.forTile(TARGET_TILE).map(t => t.id)).toEqual(['existing', 'a1'])
       dispose()
     })
@@ -392,7 +392,7 @@ describe('useCrossWorkspaceMove', () => {
 
   // The whole point of dropping the worker RPC: a tab whose worker is offline
   // (or gone entirely) still moves. There is no RPC to fail, so there is no
-  // "the tab never moved" toast and nothing to unwind -- the CRDT is the only
+  // "the tab never moved" toast and nothing to unwind -- the Hub's layout is the only
   // place a tab's workspace lives, and the worker learns nothing because it
   // stores nothing.
   it('moves a tab whose worker is unreachable', async () => {
@@ -571,6 +571,29 @@ describe('useCrossWorkspaceMove', () => {
       finally {
         dispose()
       }
+    })
+  })
+
+  it('emits an empty position so MoveTabCommand appends within the dragged tab partition', async () => {
+    await createRoot(async (dispose) => {
+      const h = setup()
+      addTestTab({ type: TabType.AGENT, id: 'dst-pin', tileId: TARGET_TILE, position: 'b', workerId: 'w1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-unpin', tileId: TARGET_TILE, position: 'z', workerId: 'w1', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'src-pin', tileId: ACTIVE_TILE, position: 'a', workerId: 'w1', pinned: true })
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'src-pin'))
+      await flush()
+
+      const cmd = h.harness.submittedCommands.at(-1)
+      expect(cmd?.kind.case).toBe('moveTab')
+      if (cmd?.kind.case === 'moveTab')
+        expect(cmd.kind.value.position).toBe('')
+      expect(h.view.forTile(TARGET_TILE).map(t => [t.id, t.pinned])).toEqual([
+        ['dst-pin', true],
+        ['src-pin', true],
+        ['dst-unpin', false],
+      ])
+      dispose()
     })
   })
 })

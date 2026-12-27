@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { CommitLoss, WorktreeRemovalVerdict } from '~/generated/proto/leapmux/v1/git_pb'
 import { createEffect, createSignal, createUniqueId, For, on, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
+import { dialogAlertList } from '~/styles/shared.css'
 import * as styles from './ForceDeleteWarning.css'
 
 export function worktreeRemovalBlockedReason(verdict: WorktreeRemovalVerdict | undefined): string {
@@ -82,7 +83,7 @@ export const ForceDeleteWarning: Component<ForceDeleteWarningProps> = (props) =>
               ? 'Force delete is required to remove this worktree:'
               : 'Force delete is required to delete this branch:')}
           </p>
-          <ul class={styles.list}>
+          <ul class={dialogAlertList}>
             <For each={props.reasons}>
               {reason => <li>{reason}</li>}
             </For>

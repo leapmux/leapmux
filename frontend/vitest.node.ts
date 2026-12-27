@@ -674,7 +674,6 @@ export const NODE_ISOLATED_TEST_FILES = [
   'src/api/tauriRelaySocket.test.ts',
   'src/components/chat/diff/diffWorker.test.ts',
   'src/components/chat/providers/acp/registerACPProvider.test.ts',
-  'src/components/chat/storedSecrets.test.ts',
   'src/components/settings/registry/desktopNotifications.test.ts',
   'src/components/shell/agentInputEnqueueRetry.hashOrder.test.ts',
   'src/components/shell/agentInputEnqueueRetry.test.ts',

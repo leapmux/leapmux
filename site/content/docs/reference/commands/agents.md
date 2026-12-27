@@ -142,10 +142,10 @@ leapmux agent open [prompt] [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
@@ -1314,62 +1314,6 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 leapmux agent recover 87a19d5f
 ```
 
-### `leapmux agent secrets`
-
-List and remove the secrets that an agent's runtime stores for its shell commands.
-
-#### `leapmux agent secrets list`
-
-List the secrets that the runtime of a running agent stores and gives the agent's shell commands, by name and scope. The values stay in the runtime.
-
-The scope states where the runtime keeps a secret:
-
-- project: for the project of the agent's working directory.
-- global: for every project.
-
-The agent must run. -q prints the name of each secret.
-
-_Aliases: `ls`._
-
-```text
-leapmux agent secrets list [agent] [flags]
-```
-
-_Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux agent secrets list 87a19d5f
-```
-
-#### `leapmux agent secrets remove`
-
-Remove one secret that the runtime of a running agent stores. The agent's later shell commands, and those of every agent that shares the store, no longer receive it.
-
-A name that the runtime stores in both scopes needs `--scope`.
-
-_Aliases: `rm` · Mutates state._
-
-```text
-leapmux agent secrets remove <agent> <name> [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `<name>` | the name of the secret, as `agent secrets list` prints it |
-
-| Flag | Description |
-|---|---|
-| `--scope string` | the scope of the secret: project or global |
-
-_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux agent secrets remove 87a19d5f PROBE_API_KEY
-
-# Remove the global secret of a name that both scopes hold.
-leapmux agent secrets remove 87a19d5f PROBE_API_KEY --scope global
-```
-
 ### `leapmux agent search`
 
 Search agent conversation transcripts across one or more Workers.
@@ -1477,10 +1421,10 @@ leapmux agent fork <agent> [prompt] [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
@@ -1593,7 +1537,7 @@ S=$(leapmux agent sessions --provider claude -q | head -1)
 
 ### `leapmux agent close`
 
-Close one or more agent tabs and stop their processes. A close of a parent also closes every tab below it.
+Close one or more agent tabs and stop their processes. A close of a parent also closes every tab below it. The command refuses the whole close when one of the tabs to close is pinned. Unpin that tab first with `leapmux tab unpin`.
 
 The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
 

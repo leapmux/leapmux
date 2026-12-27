@@ -197,7 +197,6 @@ export function protoToAgentTabFields(
     acceptsMessages: agent.acceptsMessages,
     acceptsInterrupt: agent.acceptsInterrupt,
     supportsFork: agent.supportsFork,
-    supportsStoredSecrets: agent.supportsStoredSecrets,
     supportsAgentRestart: agent.supportsAgentRestart,
     queuedInputDispatch: agent.queuedInputDispatch,
     permissionPresets: agent.permissionPresets,
@@ -218,10 +217,9 @@ export function protoToAgentTabFields(
 }
 
 /**
- * The tab fields that a live status event writes beside the status itself. Each
- * one states the lifecycle of the agent at the moment of the event.
- * `buildAgentStatusTabUpdate` writes exactly these, and `useWorkspaceConnection.test.ts`
- * fails when the two lists differ.
+ * The tab fields that state the lifecycle of an agent. Each AgentStateLevel
+ * writes them through `agentStateLevelMetadata`, so `withoutLiveStatusFields`
+ * removes them from an older ListAgents reply.
  */
 export const LIVE_STATUS_FIELDS = [
   'agentStatus',
@@ -550,7 +548,6 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     acceptsInterrupt: tab.acceptsInterrupt ?? false,
     queuedInputDispatch: tab.queuedInputDispatch ?? QueuedInputDispatch.NONE,
     rootAgentId: tab.rootAgentId ?? '',
-    supportsStoredSecrets: tab.supportsStoredSecrets ?? false,
     supportsAgentRestart: tab.supportsAgentRestart ?? false,
   } as AgentInfo
 }
@@ -788,8 +785,8 @@ export function tabKey(tab: { type: TabType, id: string }): string {
 /**
  * Human-readable label for a tab. Prefer `tab.title` (server-set or
  * user-renamed); for terminals fall back to `ptyTitle` (live OSC) before the
- * generic default. An empty OSC must leave a user's rename alone — see
- * `handleTerminalTitleChanged`, which only patches `ptyTitle` when non-empty.
+ * generic default. A user's rename wins over the live OSC title, because
+ * `title` comes first.
  */
 export function tabDisplayLabel(tab: Tab): string {
   if (tab.title)
@@ -930,19 +927,20 @@ export function parseTabKey(key: string): { type: TabType, id: string } | null {
 }
 
 /**
- * Whether a tab may be closed from a surface that renders `archived`'s
- * workspace.
+ * Whether the close button, a middle click, or the Delete key closes this tab
+ * on a surface that renders `archived`'s workspace.
  *
- * An archived workspace takes no mutation, so no tab type keeps a close
- * control. The tab itself is therefore NOT a parameter, unlike
- * {@link canRenameTab}: the answer is the same for every type, and taking a tab
- * it never reads would read as a per-type rule that does not exist.
+ * An archived workspace takes no mutation, and a pinned tab closes only after
+ * the user unpins it.
  *
- * Shared by the tab bar, the sidebar tree and the close shortcut, which render
- * or act on the same tabs and must not disagree about which of them close.
+ * Shared by the tab bar and the sidebar tree, which render the same tabs and
+ * must not disagree about which of them close. Two surfaces do not call it,
+ * because they tell the user why a pinned tab does not close:
+ * `TabContextMenu` shows a disabled Close with the reason, and the close
+ * shortcut goes to `handleTabClose`, which shows a toast.
  */
-export function canCloseTab(archived: boolean | undefined): boolean {
-  return !archived
+export function canCloseTab(archived: boolean | undefined, tab: Pick<Tab, 'pinned'>): boolean {
+  return !archived && !tab.pinned
 }
 
 /**

@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -178,7 +178,7 @@ Uma escolha que define de uma só vez todas as configurações de permissão de 
 
 ### Pin (fixação) {#pin}
 
-Uma marca que mantém algo no lugar. Um checkout fixado permanece na barra lateral depois que a última aba dele é fechada: consulte [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Uma chave fixada é a chave de um Worker em que o seu dispositivo confia: consulte [Suas máquinas (Workers)](/docs/machines/workers/).
+Uma marca que mantém algo no lugar. Uma aba fixada fica no início da lista, e você não pode fechá-la antes de desafixá-la: consulte [Abas](/docs/workspace/tabs/#pin-a-tab). Um checkout fixado permanece na barra lateral depois que a última aba dele é fechada: consulte [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Uma chave fixada é a chave de um Worker em que o seu dispositivo confia: consulte [Suas máquinas (Workers)](/docs/machines/workers/).
 
 ### Primary folder (pasta principal) {#primary-folder}
 

@@ -42,8 +42,8 @@ func newWorkspaceExportCommand() *cobra.Command {
 into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
 A Scratch tab exports the intent to create a fresh folder. The private
-Scratch ID, path and files stay on the Worker. Templates omit workspace
-pins and local drafts.`,
+Scratch ID, path and files stay on the Worker. Templates omit pinned
+checkouts and local drafts.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace export self > workspace.yaml"},
 			{Command: "leapmux workspace export 9f3kQ2aB --output team-dev.yaml"},
@@ -76,7 +76,9 @@ scratch creates a different retained folder. An ordered additional_dirs
 list requires working_dir. Use distinct, nonblank paths on the selected
 Worker. A Worker override changes where the paths must exist. A later
 launch failure can leave the workspace and earlier tabs in place. Inspect
-the partial result before applying the template again.`,
+the partial result before applying the template again.
+
+A tab with pinned: true gets its pin after all tabs are open.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace apply workspace.yaml"},
 			{Command: `leapmux workspace apply workspace.yaml --title "Feature Sprint" --worker name:build-box`},
@@ -140,6 +142,7 @@ type templateTab struct {
 	TileRef          string   `json:"tile_ref,omitempty" yaml:"tile_ref,omitempty"`
 	Type             string   `json:"type" yaml:"type"`
 	Title            string   `json:"title,omitempty" yaml:"title,omitempty"`
+	Pinned           bool     `json:"pinned,omitempty" yaml:"pinned,omitempty"`
 	WorkerID         string   `json:"worker_id,omitempty" yaml:"worker_id,omitempty"`
 	WorkingDir       string   `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
 	Scratch          bool     `json:"scratch,omitempty" yaml:"scratch,omitempty"`
@@ -310,7 +313,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	})
 	details := fetchTabDetails(s.ctx, s.c, wsTabs)
 
-	// Emit tabs ordered by numeric leaf traversal order then LexoRank position.
+	// Emit tabs ordered by numeric leaf traversal order then in tab bar order.
 	for _, tid := range tileOrder {
 		for _, ltTab := range lt.TabsByTile[tid] {
 			rec := lc.bs.State.Tabs[ltTab.ID]
@@ -323,6 +326,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 				TileRef:  tileRefByID[tid],
 				Type:     ltTab.Type,
 				Title:    det.Title,
+				Pinned:   ltTab.Pinned,
 				WorkerID: workerID,
 			}
 			switch ltTab.Type {
@@ -629,12 +633,12 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 	return &tmpl, nil
 }
 
-// workspaceApplyPartialError wraps a tab-opening failure after the layout was
-// committed while preserving the cause's CLI code, hints, candidates, retry
-// receipt, and custom exit code.
-func workspaceApplyPartialError(wsID string, openedCount, totalTabs, tabIdx int, cause error) error {
+// workspaceApplyPartialError wraps a failure after the layout was committed.
+// failure says which step failed. The error keeps the cause's CLI code, hints,
+// candidates, retry receipt, and custom exit code.
+func workspaceApplyPartialError(wsID string, openedCount, totalTabs int, failure string, cause error) error {
 	base := cli.FromError(cause)
-	prefix := fmt.Sprintf("workspace %s applied layout and opened %d/%d tab(s), but tabs[%d] failed", wsID, openedCount, totalTabs, tabIdx)
+	prefix := fmt.Sprintf("workspace %s applied layout and opened %d/%d tab(s), but %s", wsID, openedCount, totalTabs, failure)
 	out := cli.Wrap(base.Code, cause, prefix)
 	if base.Message != "" {
 		out.Message = prefix + ": " + base.Message
@@ -1068,7 +1072,10 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 				break
 			}
 		}
-		return nil, workspaceApplyPartialError(wsID, int(openedCount.Load()), len(tmpl.Tabs), failedIdx, err)
+		return nil, workspaceApplyPartialError(wsID, int(openedCount.Load()), len(tmpl.Tabs), fmt.Sprintf("tabs[%d] failed", failedIdx), err)
+	}
+	if err := pinTemplateTabs(lc, wsID, tmpl.Tabs, opened); err != nil {
+		return nil, workspaceApplyPartialError(wsID, len(opened), len(tmpl.Tabs), "the pin step failed", err)
 	}
 
 	return workspaceApplyResult{
@@ -1078,4 +1085,35 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		FloatingWindows: len(tmpl.FloatingWindows),
 		Tabs:            opened,
 	}, nil
+}
+
+// pinTemplateTabs pins the opened tabs that the template pins. The Hub creates
+// each tab unpinned and puts a newly pinned tab last among the pinned tabs, so one
+// batch in template order keeps that order, also across Workers. A pin changes the
+// position, so the function reads the positions again.
+func pinTemplateTabs(lc *layoutCall, wsID string, tabs templateTabs, opened []openedTab) error {
+	var pins []*leapmuxv1.LayoutCommand
+	for i, tab := range tabs {
+		if tab.Pinned {
+			tabType, _ := resolve.ParseTabType(opened[i].Type)
+			pins = append(pins, cmdSetTabPinned(tabType, opened[i].ID, true))
+		}
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	if err := lc.submitCommands(pins...); err != nil {
+		return err
+	}
+	bs, err := layoutBootstrap(lc.ctx, lc.c, []string{wsID})
+	if err != nil {
+		return err
+	}
+	for i := range opened {
+		if rec := bs.State.Tabs[opened[i].ID]; rec != nil {
+			opened[i].Position = rec.GetPosition()
+			opened[i].Pinned = rec.GetPinned()
+		}
+	}
+	return nil
 }

@@ -7,6 +7,16 @@ const MIN_CHAR = 'a'
 const MAX_CHAR = 'z'
 const MID_CHAR = 'n'
 
+/**
+ * Reports whether `rank` is a rank that this module can generate: one or more
+ * letters from `a` to `z`, where the last letter is not `a`. No rank fits
+ * between a rank and the same rank followed by `a`, so a final `a` leaves no
+ * space for an insertion.
+ */
+export function isValidRank(rank: string): boolean {
+  return /^[a-z]*[b-z]$/.test(rank)
+}
+
 /** Returns an initial rank suitable for the first item. */
 export function first(): string {
   return MID_CHAR
@@ -14,6 +24,11 @@ export function first(): string {
 
 /** Returns a rank that sorts after s. */
 export function after(s: string): string {
+  // Advance the last letter while it can advance, so that a long run of appends
+  // adds one letter for each 12 ranks and not one for each rank.
+  const last = s.charCodeAt(s.length - 1)
+  if (last >= MIN_CHAR.charCodeAt(0) && last < MAX_CHAR.charCodeAt(0))
+    return s.slice(0, -1) + String.fromCharCode(last + 1)
   return s + MID_CHAR
 }
 
@@ -116,7 +131,7 @@ function between(a: string, b: string): string {
     // starting with z cannot advance toward z, so extend a directly.
     const rest = trimTrailing(pa.slice(i + 1), MIN_CHAR)
     if (rest >= MAX_CHAR)
-      return after(a)
+      return a + MID_CHAR
     const suffix = between(rest, MAX_CHAR)
     return pa.slice(0, i + 1) + suffix
   }

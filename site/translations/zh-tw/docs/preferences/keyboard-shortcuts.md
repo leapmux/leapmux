@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -100,6 +100,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有工作空間。提問與核准要求優先。 |
 | Toggle Floating Tab（切換浮動分頁） | `⇧⌘O` | `Ctrl+Shift+O` | 將分頁移到浮動視窗，或移回主視窗。 |
 | Locate Active Tab（尋找目前分頁的位置） | Unbound | Unbound | 在側邊欄中顯示目前的分頁。 |
+| Toggle Pin Tab（切換釘選分頁） | Unbound | Unbound | 釘選或取消釘選目前的分頁。 |
 
 ### 啟動器 {#launcher}
 
@@ -274,7 +275,7 @@ leapmux settings set keybindings '[
 | 群組 | ID |
 | --- | --- |
 | 應用程式與工作空間 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
-| 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
+| 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |

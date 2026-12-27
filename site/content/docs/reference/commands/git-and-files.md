@@ -641,10 +641,10 @@ leapmux file open <path> [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |

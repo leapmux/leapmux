@@ -107,9 +107,10 @@ export interface TabAttentionEvent {
 export interface BaseTab {
   id: string
   /**
-   * Owning workspace, resolved from `tile_id` by the projection rather than
-   * stored on the `TabRecord`. Present on every assembled tab, which is what
-   * lets a caller act on a tab without first asking which workspace it is in.
+   * Owning workspace. The projection resolves it from `tileId` and does not read
+   * the `workspace_id` of the `LayoutTabRecord`. Present on every assembled tab,
+   * which is what lets a caller act on a tab without first asking which workspace
+   * it is in.
    */
   workspaceId: string
   title?: string | undefined
@@ -133,6 +134,7 @@ export interface BaseTab {
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
   position?: string | undefined
+  pinned?: boolean | undefined
   tileId?: string | undefined
   workerId?: string | undefined
   parentTabId?: string | undefined
@@ -145,8 +147,8 @@ export interface BaseTab {
    * writer. Used to derive global + per-tile MRU order without parallel
    * registers.
    *
-   * Not persisted in the CRDT and not part of the rendered-tab proto; it
-   * orders MRU views within a single client session only.
+   * Never sent to the Hub. This browser persists it (`KEY_TAB_MRU`), so a reload
+   * restores the order.
    */
   mru?: number | undefined
   workingDir?: string | undefined
@@ -167,9 +169,9 @@ export interface BaseTab {
 }
 
 /**
- * AGENT tab. Populated on hydration (`protoToAgentTabFields`) and
- * refreshed by the `WatchAgentEvents` `statusChange` handler so the
- * tab is the single source of truth for every per-agent reader.
+ * AGENT tab. Populated on hydration (`protoToAgentTabFields`) and refreshed by
+ * each AgentStateLevel from the Worker (`agentStateLevelMetadata`), so the tab is
+ * the single source of truth for every per-agent reader.
  */
 export interface AgentTab extends BaseTab {
   scratchId?: string | undefined
@@ -214,8 +216,6 @@ export interface AgentTab extends BaseTab {
   acceptsInterrupt?: boolean | undefined
   /** Whether the source provider can fork the agent's conversation history. */
   supportsFork?: boolean | undefined
-  /** Whether the running agent's runtime stores secrets that the user can list and remove (AgentInfo.supports_stored_secrets). */
-  supportsStoredSecrets?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
   /**
    * How a queued input reaches the agent while its turn runs: Steer, Preempt,
@@ -392,7 +392,7 @@ export function isUsageTab(t: Tab): t is UsageTab {
 }
 /**
  * True for the tab kinds whose contents live in a worker-side `TabPayload`
- * rather than in the CRDT.
+ * rather than in the Hub's layout state.
  *
  * AGENT and TERMINAL metadata comes from their dedicated Worker RPCs,
  * ListAgents and ListTerminals. Ordinary creation supplies its identity in the
@@ -429,6 +429,7 @@ export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   onClose?: (tab: Tab) => void
   onCloseTabs?: (tabs: readonly Tab[]) => void
+  onTogglePin?: (tab: Tab) => void
   onRename?: (tab: Tab, title: string) => void
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void

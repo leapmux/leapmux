@@ -228,7 +228,7 @@ export const AppShell: Component = () => {
   const activeClient = createActiveClientStore()
   onCleanup(auth.onAccountEnd(activeClient.clear))
 
-  // Above the CRDT runtime, which calls the worker section and the loaders from
+  // Above the layout runtime, which calls the worker section and the loaders from
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
@@ -374,7 +374,7 @@ export const AppShell: Component = () => {
   })
   onCleanup(channelManager.onFatalClose(announceFatalClose))
 
-  // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
+  // Stores for what the Hub layout does NOT carry. Tab metadata is keyed by tab id —
   // globally unique across the account — so one flat store holds every
   // workspace's worker-sourced fields with no active/inactive split.
   const tabMetadata = createTabMetadataStore()
@@ -642,10 +642,8 @@ export const AppShell: Component = () => {
   // workspace's tabs are derived from the same state at the same time.
   //
   // A tab whose tile_id identifies a node this client does not have yet is handled
-  // inside `tabView`, by holding it at its last resolved placement. The hub
-  // orders a split's EntityMaterialized frames before the batch that anchors a
-  // tab to them, so the routine make-grid race is gone; see `tabView.ts` for
-  // what genuinely remains.
+  // inside `tabView`, by holding it at its last resolved placement. See
+  // `lastResolved` in `tabView.ts` for how such a snapshot occurs.
 
   // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and optionGroups on
   // visible agent composers; Option 1b WatchWorkerPrivateEvents owns all other
@@ -904,7 +902,7 @@ export const AppShell: Component = () => {
 
   // The authenticated layout currently has one route, `/`. If it gains another
   // route, this check keeps the setup invitation, automatic workspace selection,
-  // and page title updates on the workspace route. The CRDT stream and tab
+  // and page title updates on the workspace route. The layout stream and tab
   // metadata hydration run for the account.
   const isWorkspaceRoute = createMemo(() => hasWorkspaceDesktopChrome(location.pathname))
 
@@ -1577,7 +1575,7 @@ export const AppShell: Component = () => {
   // Fetch the worker-side half of a workspace's tabs: titles, agent status,
   // terminal screens, git fields. Structure needs no fetching — the projection
   // has every workspace's tabs already — so this is only ever about what the
-  // CRDT does not carry.
+  // Hub layout does not carry.
   //
   // `useTabHydrators` above already covers this, for EVERY workspace: its
   // predicates run over `view.all()`, which is the whole projection now, and it
@@ -1590,15 +1588,15 @@ export const AppShell: Component = () => {
   // fetch: expanding a sidebar row reveals tabs the hydrator is already working
   // on.
 
-  // Has the CRDT bootstrap delivered this workspace? Shared by the restore and
+  // Has the layout bootstrap delivered this workspace? Shared by the restore and
   // the persistence writers so the two cannot disagree: whatever the reader
   // waits for is exactly what the writer waits for, and no third signal can let
   // one run without the other. See `useTabPersistence`'s module doc.
   const hasWorkspace = (wsId: string) => Boolean(projection()?.workspaces.has(wsId))
   const hasProjectedTree = (wsId: string) => layoutStore.hasProjectedTreeFor(wsId)
-  // Memoized so `crdtState()`'s `{ equals: false }` ticks (including ~60/s
-  // layout ratio drags) stop propagating to downstream sweep and persistence
-  // effects once canonical bootstrap has settled.
+  // Memoized because `layoutState()` returns a new object for each layout change
+  // (about 60 per second during a ratio drag). The memo stops those changes from
+  // reaching the sweep and persistence effects.
   const isBootstrapped = createMemo(() =>
     storageAligned()
     && userEvents.bootstrapped()
@@ -1879,7 +1877,7 @@ export const AppShell: Component = () => {
     const wsId = workspace.activeWorkspaceId()
     if (!wsId || !hubUserId() || !storageAligned())
       return
-    // The workspace list can select a workspace before CRDT delivers it.
+    // The workspace list can select a workspace before the layout stream delivers it.
     // The restore reads the projection so this effect can retry after delivery.
     tabSelectionRestorer.restore(wsId)
   })
@@ -1948,7 +1946,7 @@ export const AppShell: Component = () => {
   })
 
   // Latch the first time the shell may show. Mid-session `centerReady` dips
-  // (workspace switch, CRDT gap) must not remount BootSplash or rewind the
+  // (workspace switch, layout gap) must not remount BootSplash or rewind the
   // checklist — DesktopLayout already gates the blank centre.
   const [shellRevealed, setShellRevealed] = createSignal(false)
   createEffect(() => {
@@ -2021,7 +2019,7 @@ export const AppShell: Component = () => {
       return
     setBootstrapTimedOut(false)
     const timer = setTimeout(() => {
-      log.warn('CRDT bootstrap did not deliver workspace', {
+      log.warn('The layout bootstrap did not deliver the workspace', {
         workspaceId: key || null,
       })
       setBootstrapTimedOut(true)
@@ -2874,6 +2872,7 @@ export const AppShell: Component = () => {
   onCleanup(restart.reset)
   const sharedTabActions = {
     restartAction: restart.actionFor,
+    onTogglePin: tabOps.handleTogglePin,
     onNewWithSameSettings: (tab) => {
       if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
         return
@@ -3432,8 +3431,8 @@ export const AppShell: Component = () => {
     },
     // Tile order for sidebar leaf ordering. No active/inactive fork: every
     // workspace's tree is in the projection. Returns `[]` when no layout is
-    // projected yet (the CRDT bootstrap hasn't landed); the tree falls back to
-    // a position-only sort.
+    // projected yet (the layout bootstrap hasn't landed); the tree then sorts
+    // by pinned state, and then by position.
     getTileOrderForWorkspace: (wsId: string) => layoutStore.tileOrderFor(wsId),
     branchActions,
     get directoryReveal() { return directoryReveal() },
@@ -3679,7 +3678,7 @@ export const AppShell: Component = () => {
 
           BootSplash sits as an absolute overlay until `shellReady`, then fades
           out over the revealed chrome (exit crossfade). The shell mounts
-          underneath (visibility:hidden) so list/CRDT work continues; it becomes
+          underneath (visibility:hidden) so list/layout work continues; it becomes
           visible the moment the fade starts.
         */}
                 <div class={styles.bootShellHost}>

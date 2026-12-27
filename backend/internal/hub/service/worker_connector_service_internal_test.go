@@ -171,7 +171,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 					MoveTab: &leapmuxv1.MoveTabCommand{
 						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "moved"},
 						TargetTileId: "root-" + env.aliceWS,
-						Position:     "a1",
+						Position:     "n",
 					},
 				},
 			},

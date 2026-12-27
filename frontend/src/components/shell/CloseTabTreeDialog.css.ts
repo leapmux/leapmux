@@ -24,7 +24,23 @@ export const sectionHeading = style({
 
 export const tabs = style({
   marginBlock: 0,
-  paddingInlineStart: 'var(--space-4)',
+  // `content` scrolls, so it clips the part of a bullet that lies outside this
+  // padding. A bullet needs more room than `--space-4`.
+  paddingInlineStart: 'var(--space-6)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+})
+
+export const tabListItem = style({
+  marginBlock: 0,
+})
+
+export const tabRow = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
 })
 
 export const checkoutCard = style({

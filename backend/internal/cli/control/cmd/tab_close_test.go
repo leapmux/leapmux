@@ -1231,7 +1231,7 @@ func TestTabClose_SinglePushReportsConfirmationAfterLateChildRefusal(t *testing.
 				assert.Equal(t, parent, b.tabRecord(child).GetParentTabId())
 				assert.Empty(t, worker.closed())
 				return &leapmuxv1.LayoutCommandResult{
-					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID}},
+					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED}},
 				}, nil
 			}
 			startSpawnIPC(t, hub, worker)
@@ -1965,5 +1965,90 @@ func TestRunTabClose_ForceDiscardPolicy(t *testing.T) {
 		assert.Contains(t, f.Message, "locked")
 		assert.Equal(t, 0, submitted)
 		assert.Empty(t, worker.recordedRemoveReqs())
+	})
+}
+
+func TestTabClose_BlocksPinnedTabsBeforeWorkerProbes(t *testing.T) {
+	t.Run("direct pinned tab fails fast before worker probe", func(t *testing.T) {
+		tabID := fullTestID("pinned-direct")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+		state.Tabs[0].Pinned = true
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
+		worker := &childCloseWorker{}
+		startCustomSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+tabID).requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, f.Message, tabID)
+		assert.Empty(t, hub.submitted)
+		assert.Empty(t, worker.inspectBatchReqs)
+		assert.Empty(t, worker.closedTabs)
+	})
+
+	t.Run("layout-only blocks pinned stale tab before GetWorker", func(t *testing.T) {
+		tabID := fullTestID("pinned-stale")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-gone", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
+		state.Tabs[0].Pinned = true
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		f := runControl(t, "tab", "close", "id:"+tabID, "--layout-only").requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, f.Message, tabID)
+		assert.Empty(t, hub.submitted)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure)
+	})
+
+	t.Run("parent with pinned ordinary child fails fast", func(t *testing.T) {
+		parentID := fullTestID("parent-unpin")
+		childID := fullTestID("child-pinned")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabOnWorker(childID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
+		state.Tabs[1].ParentTabId = parentID
+		state.Tabs[1].Pinned = true
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
+		worker := &childCloseWorker{}
+		startCustomSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+parentID, "--worktree", "keep").requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, f.Message, childID)
+		assert.Empty(t, hub.submitted)
+		assert.Empty(t, worker.inspectBatchReqs)
+	})
+
+	t.Run("root agent with pinned native subagent fails fast", func(t *testing.T) {
+		rootID := fullTestID("root-unpin")
+		nativeID := fullTestID("native-pinned")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(rootID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabOnWorker(nativeID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+		state.Tabs[1].NativeRootAgentId = rootID
+		state.Tabs[1].Pinned = true
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
+		worker := &childCloseWorker{}
+		startCustomSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+rootID).requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, f.Message, nativeID)
+		assert.Empty(t, hub.submitted)
+		assert.Empty(t, worker.inspectBatchReqs)
+	})
+
+	t.Run("layout-only blocks unpinned stale root agent with live pinned native subagent before GetWorker", func(t *testing.T) {
+		rootID := fullTestID("stale-root-unpin")
+		nativeID := fullTestID("stale-native-pin")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(rootID, "root-1", "worker-gone", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabOnWorker(nativeID, "root-1", "worker-gone", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+		state.Tabs[1].NativeRootAgentId = rootID
+		state.Tabs[1].Pinned = true
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		f := runControl(t, "tab", "close", "id:"+rootID, "--layout-only").requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, f.Message, nativeID)
+		assert.Empty(t, hub.submitted)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure)
 	})
 }

@@ -4,6 +4,7 @@ import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
+import { Code, ConnectError } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import Copy from 'lucide-solid/icons/copy'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
@@ -470,8 +471,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       if (await close())
         setNotice('Original viewer closed.')
     }
-    catch {
-      setNotice('The original viewer could not be closed. Try again.')
+    catch (error) {
+      if (!(error instanceof ConnectError) || error.code !== Code.FailedPrecondition)
+        setNotice('The original viewer could not be closed. Try again.')
+      else if (props.workspaceArchived)
+        setNotice('Unarchive this workspace to close the original viewer.')
+      else
+        setNotice('Unpin the original viewer before closing it.')
     }
     finally {
       setClosingOriginal(false)

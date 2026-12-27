@@ -27,6 +27,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
+import { PinnedMarker } from '~/components/common/PinnedMarker'
 import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
@@ -275,6 +276,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
     ? `draft:${item.draft.id}`
     : tabKey(item.tab)
   const rows = createKeyedRows(items, keyOf)
+  const lastPinnedKey = createMemo<string | null>(() => {
+    const list = items()
+    const lastPinned = list.findLastIndex(item => item.kind === 'crdt' && item.tab.pinned)
+    return lastPinned === -1 || lastPinned === list.length - 1
+      ? null
+      : keyOf(list[lastPinned]!)
+  })
   const [roving, setRoving] = createSignal<string>()
   const selectedKey = () => {
     const item = displayed()
@@ -502,7 +510,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
     // sortable id is fixed at creation rather than re-derived from a `Tab`
     // the row no longer owns. Created HERE, in the for-row owner, so it
     // outlives a tick where the lookup misses.
-    const row = createGuardedSortableRow(key, undefined, axis)
+    // `SectionDragContext` reads this data to keep a drag in its own pin group.
+    // Getters, because the row stays mounted when the user pins the tab.
+    const row = createGuardedSortableRow(key, {
+      get tileId() {
+        return props.tileId
+      },
+      get pinned() {
+        return Boolean(tabByKey().get(key)?.pinned)
+      },
+    }, axis)
     // Mouse-only activation on the row body; the grip carries the raw
     // handlers, so touch drags start there and nowhere else.
     attachDragActivators(rowEl, row.bodyActivators, { touch: 'block' })
@@ -595,6 +612,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-tab-type={tabTypeLabel(tab().type)}
         data-tab-id={tab().id}
         data-attention-mode={tabAttentionModeAttr(tab().attentionMode)}
+        data-pinned={tab().pinned
+          ? 'true'
+          : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
         onClick={() => {
           if (wasDragging) {
@@ -621,9 +641,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-selected={selectedKey() === tabKey(tab())}
               aria-controls={`panel-${tab().id}`}
               aria-label={tabDisplayLabel(tab())}
+              // The marker is outside this button, so the focus alone does not reach it.
+              aria-description={tab().pinned ? 'Pinned' : undefined}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
-                if (canCloseTab(props.archived) && !isClosing())
+                if (canCloseTab(props.archived, tab()) && !isClosing())
                   void closeReal(event.currentTarget, tab())
               })}
             >
@@ -643,12 +665,17 @@ export const TabBar: Component<TabBarProps> = (props) => {
         <Show when={tabProgressView(tab())}>
           {progress => <TabProgressWash progress={progress()} />}
         </Show>
-        <Show when={tab().hasNotification || canCloseTab(props.archived)}>
+        <Show when={tab().hasNotification || tab().pinned || canCloseTab(props.archived, tab())}>
           <span class={styles.tabTrailingSlot}>
             <Show when={tab().hasNotification}>
               <NotificationDot testId="tab-notification" class={styles.tabTrailingResting} />
             </Show>
-            <Show when={canCloseTab(props.archived)}>
+            <Show when={tab().pinned}>
+              <TabBarTooltip text="Pinned">
+                <PinnedMarker class={styles.tabPin} testId="tab-pin" />
+              </TabBarTooltip>
+            </Show>
+            <Show when={canCloseTab(props.archived, tab())}>
               <IconButton
                 icon={X}
                 class={styles.tabClose}
@@ -689,7 +716,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 onRename: () => startEditing(tab()),
               }
             : {})}
-          {...(canCloseTab(props.archived)
+          {...(!props.archived
             ? {
                 onClose: () => props.onClose(tab()),
               }
@@ -733,7 +760,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     onAuxClick: (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault()
-        if (!canCloseTab(props.archived) || props.closingTabKeys?.has(tabKey(tab())))
+        if (!canCloseTab(props.archived, tab()) || props.closingTabKeys?.has(tabKey(tab())))
           return
         void props.onClose(tab())
       }
@@ -767,9 +794,25 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const current = item()
     if (current.kind === 'crdt') {
       const tab = () => (item() as Extract<StripItem, { kind: 'crdt' }>).tab
-      return axis === 'x'
-        ? renderStripRow(tab, dnd)
-        : renderSheetRow(tab, dnd)
+      const key = keyOf(current)
+      return (
+        <>
+          {axis === 'x'
+            ? renderStripRow(tab, dnd)
+            : renderSheetRow(tab, dnd)}
+          <Show when={lastPinnedKey() === key}>
+            <div
+              class={axis === 'x'
+                ? styles.pinnedDivider
+                : styles.sheetPinnedDivider}
+              aria-hidden="true"
+              data-testid={axis === 'x'
+                ? 'tab-pinned-divider'
+                : 'tab-sheet-pinned-divider'}
+            />
+          </Show>
+        </>
+      )
     }
     const d = current.draft
     const key = keyOf(current)
@@ -1183,6 +1226,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                         <span class={styles.mobileClippedLabel}>{tabDisplayLabel(tab())}</span>
                         <Show when={tab().hasNotification}>
                           <NotificationDot testId="tab-notification" />
+                        </Show>
+                        <Show when={tab().pinned}>
+                          <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
                         </Show>
                       </>
                     )}

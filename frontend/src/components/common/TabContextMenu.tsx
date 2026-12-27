@@ -5,6 +5,7 @@ import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import { createSignal, Show } from 'solid-js'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { SubMenu } from '~/components/common/SubMenu'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -29,6 +30,10 @@ export interface TabPopAction {
 
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   'trigger'?: DropdownMenuProps['trigger']
+  /** Whether the tab is pinned. It selects Pin Tab or Unpin Tab, and it disables Close with a reason. */
+  'pinned'?: boolean
+  /** Toggle pinned state on the tab. Omit to hide Pin Tab / Unpin Tab. */
+  'onTogglePin'?: () => void
   /** Reveal this tab in the sidebar without selecting it. */
   'onLocate'?: () => void
   /** Start the inline rename. Omit to hide the item. */
@@ -50,7 +55,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onReopenClosedTab'?: () => void
   /** Whether the workspace has at least one reopenable closed tab. */
   'canReopenClosedTab'?: boolean
-  /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
+  /** Close the tab. Omit to hide the item, as for a tab in an archived workspace. A pinned tab keeps the item, disabled with a reason. */
   'onClose'?: () => void
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
   'isClosing'?: boolean
@@ -60,8 +65,17 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
 
 // Both menus act on the clicked tab, which may belong to an inactive workspace.
 export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
-  if (archived || !actions)
+  if (archived)
     return {}
+  // The menu blocks Close from `pinned`, so a surface without the action needs it also.
+  const pinState: TabContextMenuProps = {
+    pinned: Boolean(tab.pinned),
+    ...(actions?.onTogglePin && {
+      onTogglePin: () => actions.onTogglePin?.(tab),
+    }),
+  }
+  if (!actions)
+    return pinState
   const isOrdinary = tab.parentTabId !== undefined
   const attentionMode = effectiveTabAttentionMode(tab)
   const showAttention = Boolean(
@@ -69,6 +83,7 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
     && (isAgentTab(tab) || isTerminalTab(tab) || attentionMode !== TabAttentionMode.NORMAL),
   )
   return {
+    ...pinState,
     ...(isOrdinary && {
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
@@ -112,8 +127,16 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     return !!held && !!current && held.agentId === current.agentId && held.kind === current.kind
       && !props.isClosing && !held.disabled && !current.disabled
   }
+  const closeBlockedReason = () => {
+    if (props.pinned)
+      return 'Unpin this tab before closing it'
+    return props.isClosing
+      ? 'This tab is closing'
+      : undefined
+  }
   const hasPrimaryItems = () => Boolean(
-    props.onRename
+    props.onTogglePin
+    || props.onRename
     || props.onLocate
     || props.pop
     || props.onNewWithSameSettings
@@ -140,6 +163,22 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           ? { 'data-testid': props['data-testid'] }
           : {})}
       >
+        <Show when={props.onTogglePin}>
+          {togglePin => (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={props.pinned ? 'tab-menu-unpin' : 'tab-menu-pin'}
+              onClick={() => togglePin()()}
+            >
+              <DropdownMenuItemContent
+                label={props.pinned ? 'Unpin Tab' : 'Pin Tab'}
+                {...optionalProp('detail', getPrimaryShortcutHintText('app.togglePinTab'))}
+              />
+            </button>
+          )}
+        </Show>
+
         <Show when={props.onRename}>
           <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
             Rename
@@ -250,19 +289,17 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           <Show when={hasPrimaryItems() || Boolean(props.onReopenClosedTab)}>
             <hr />
           </Show>
-          <button
-            type="button"
-            role="menuitem"
-            class={dangerMenuItem}
-            data-testid="tab-menu-close"
-            disabled={props.isClosing}
+          <DisabledReasonMenuItem
+            reason={closeBlockedReason()}
             onClick={() => {
-              if (!props.isClosing)
+              if (!closeBlockedReason())
                 props.onClose!()
             }}
+            class={dangerMenuItem}
+            data-testid="tab-menu-close"
           >
             Close
-          </button>
+          </DisabledReasonMenuItem>
         </Show>
       </DropdownMenu>
     </Show>

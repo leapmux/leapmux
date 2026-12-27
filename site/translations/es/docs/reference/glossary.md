@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -178,7 +178,7 @@ Una opción que define todos los ajustes de permisos de un agente en un solo pas
 
 ### Pin (anclaje) {#pin}
 
-Una marca que mantiene algo en su sitio. Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave anclada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
+Una marca que mantiene algo en su sitio. Una pestaña anclada permanece al principio de su lista, y usted no puede cerrarla antes de desanclarla: consulte [Pestañas](/docs/workspace/tabs/#pin-a-tab). Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave fijada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
 ### Primary folder (carpeta principal) {#primary-folder}
 

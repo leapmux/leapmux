@@ -192,6 +192,72 @@ describe('tooltip', () => {
     expect(vv.listenerCount('resize')).toBe(0)
   })
 
+  describe('with placement="right"', () => {
+    const TIP = { width: 100, height: 40 }
+
+    /** Opens the tooltip of a trigger at `trigger` in a window of 1000 x 800 px, and gives the popover after its clamp. */
+    function openBeside(trigger: { left: number, top: number, width: number, height: number }, windowWidth = 1000): HTMLElement {
+      vi.stubGlobal('innerWidth', windowWidth)
+      vi.stubGlobal('innerHeight', 800)
+      vi.stubGlobal('visualViewport', undefined)
+      onTestFinished(() => {
+        vi.unstubAllGlobals()
+      })
+      render(() => (
+        <Tooltip text="Reason" placement="right">
+          <button type="button">Trigger</button>
+        </Tooltip>
+      ))
+      const button = screen.getByRole('button', { name: 'Trigger' })
+      stubRect(button, {
+        ...trigger,
+        right: trigger.left + trigger.width,
+        bottom: trigger.top + trigger.height,
+      })
+      fireEvent.mouseEnter(button)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const popover = screen.getByRole('tooltip', { hidden: true })
+      stubRect(popover, TIP)
+      vi.advanceTimersByTime(32)
+      return popover
+    }
+
+    it('opens beside the trigger, at the same height', () => {
+      const popover = openBeside({ left: 300, top: 400, width: 200, height: 24 })
+
+      expect(popover.style.left).toBe('512px')
+      expect(popover.style.top).toBe('412px')
+      expect(popover.style.transform).toBe('translate(0, -50%)')
+    })
+
+    it('opens on the left side when the right side has no room', () => {
+      const popover = openBeside({ left: 700, top: 400, width: 200, height: 24 })
+
+      // 700 - 12 - 100 = 588.
+      expect(popover.style.left).toBe('588px')
+      expect(popover.style.top).toBe('412px')
+      expect(popover.style.transform).toBe('translate(0, -50%)')
+    })
+
+    it('opens above the trigger when neither side has room', () => {
+      const popover = openBeside({ left: 20, top: 400, width: 200, height: 24 }, 240)
+
+      expect(popover.style.left).toBe('120px')
+      expect(popover.style.top).toBe('394px')
+      expect(popover.style.transform).toBe('translate(-50%, -100%)')
+    })
+
+    it.each([
+      ['top', 0, 24],
+      ['bottom', 780, 776],
+    ])('stays inside the window at its %s edge', (_edge, top, expectedCenter) => {
+      const popover = openBeside({ left: 300, top, width: 200, height: 20 })
+
+      expect(popover.style.left).toBe('512px')
+      expect(popover.style.top).toBe(`${expectedCenter}px`)
+    })
+  })
+
   it('uses tooltip text as aria-label when ariaLabel is true', () => {
     render(() => (
       <Tooltip text="Zoom In" ariaLabel>

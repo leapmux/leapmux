@@ -5,8 +5,8 @@ import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionRespons
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { Suspense } from 'solid-js'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal, Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
@@ -2213,6 +2213,99 @@ describe('DeleteBranchDialog', () => {
       const hint = await screen.findByTestId('branch-delete-error-hint')
       expect(hint).toHaveTextContent('The checkout defines local Git filters; working files were not inspected')
       expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+    })
+
+    it('blocks clean worktree deletion when pinned tabs exist', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+        }),
+      )
+      const pinnedAgent = { ...makeAgentTab('a-pin'), pinned: true }
+      renderDialog({
+        isWorktree: true,
+        tabs: [pinnedAgent, makeTerminalTab('t-1')],
+      })
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(alert).toHaveAttribute('data-variant', 'warning')
+      expect(alert).toHaveTextContent('1 pinned tab cannot be closed. Unpin it first.')
+      expect(within(alert).getByRole('listitem')).toHaveTextContent('a-pin')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
+    })
+
+    // The review of the worktree lists its tabs in the order of their random IDs.
+    it('lists the pinned tabs in the order of the tab bar', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+      const pinned = (id: string, title: string, position: string) => ({ ...makeTerminalTab(id), title, position, pinned: true })
+      const reviewed = [pinned('t-a', 'Third', 'p'), pinned('t-b', 'First', 'n'), pinned('t-c', 'Second', 'o')]
+      renderDialog({ isWorktree: true, tabs: reviewed, affectedTabs: reviewed })
+
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(within(alert).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second', 'Third'])
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+    })
+
+    it('gives the title of a pinned child in another checkout, and follows its present pin', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+      const parent = makeAgentTab('a-parent')
+      const children = ['Release notes', 'Build log'].map((title, index) => ({ ...makeTerminalTab(`t-${index}`), title, pinned: true }))
+      const [live, setLive] = createSignal<Tab[]>([parent, ...children])
+      renderDialog({
+        isWorktree: true,
+        tabs: [parent],
+        affectedTabs: [parent, ...children],
+        liveTab: tab => live().find(candidate => candidate.id === tab.id),
+      })
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(alert).toHaveTextContent('2 pinned tabs cannot be closed. Unpin them first.')
+      expect(alert.textContent).not.toContain('worktree')
+      expect(within(alert).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Release notes', 'Build log'])
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
+
+      setLive([parent, { ...children[0]!, pinned: false }])
+      expect(screen.queryByTestId('branch-delete-pinned-alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled()
+    })
+
+    it('blocks worktree tab close and force deletion when pinned tabs exist', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+          worktreeRemovalForceReasons: ['The worktree has uncommitted changes'],
+        }),
+      )
+      const pinnedAgent = { ...makeAgentTab('a-pin'), pinned: true }
+      renderDialog({
+        isWorktree: true,
+        tabs: [pinnedAgent, makeTerminalTab('t-1')],
+      })
+      await screen.findByTestId('branch-delete-pinned-alert')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      const checkbox = await screen.findByRole('checkbox') as HTMLInputElement
+      fireEvent.click(checkbox)
+      expect(checkbox.checked).toBe(true)
+      expect(screen.getByRole('button', { name: 'Close Tabs, Keep Worktree' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeDisabled()
+    })
+
+    it('keeps non-worktree branch deletion enabled even when tabs are pinned', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({ isWorktree: false }),
+      )
+      renderDialog({
+        isWorktree: false,
+        tabs: [{ ...makeAgentTab('a-pin'), pinned: true }],
+      })
+      await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
+      expect(screen.queryByTestId('branch-delete-pinned-alert')).toBeNull()
+      pickMenuValue('branch-select-menu', 'main')
+      expect(deleteButton()).toBeEnabled()
     })
   })
 })

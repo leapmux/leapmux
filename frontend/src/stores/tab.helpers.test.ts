@@ -1639,7 +1639,8 @@ describe('canCloseTab and canRenameTab', () => {
   const browserTab = { type: TabType.BROWSER, id: 'b-1' } as Tab
 
   it('closes every kind while the workspace is not archived', () => {
-    expect(canCloseTab(false)).toBe(true)
+    for (const tab of [agent, terminal, file, image, browserTab])
+      expect(canCloseTab(false, tab)).toBe(true)
   })
 
   it('renames a process-backed tab while the workspace is not archived', () => {
@@ -1647,11 +1648,9 @@ describe('canCloseTab and canRenameTab', () => {
     expect(canRenameTab(false, terminal)).toBe(true)
   })
 
-  // Every tab TYPE, including the payload-backed pair that used to keep its
-  // close control: the predicate takes no tab at all now, so one call covers
-  // them, and `canRenameTab` below is what still varies by type.
   it('refuses to close every tab type in an archived workspace', () => {
-    expect(canCloseTab(true)).toBe(false)
+    for (const tab of [agent, terminal, file, image, browserTab])
+      expect(canCloseTab(true, tab)).toBe(false)
   })
 
   // A payload-backed tab takes its title from what it SHOWS, so a user-typed
@@ -1677,8 +1676,14 @@ describe('canCloseTab and canRenameTab', () => {
   // `undefined` is what a surface that never learned the flag passes. It must
   // read as "not archived" rather than blocking every control.
   it('treats an absent archived flag as not archived', () => {
-    expect(canCloseTab(undefined)).toBe(true)
+    expect(canCloseTab(undefined, agent)).toBe(true)
     expect(canRenameTab(undefined, agent)).toBe(true)
+  })
+
+  it('refuses to close a pinned tab', () => {
+    expect(canCloseTab(false, { pinned: true })).toBe(false)
+    expect(canCloseTab(false, { pinned: false })).toBe(true)
+    expect(canCloseTab(true, { pinned: false })).toBe(false)
   })
 })
 

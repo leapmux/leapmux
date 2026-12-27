@@ -3,7 +3,7 @@ title: "Fechar e excluir worktrees"
 description: "Decida o que acontece com o trabalho ao fechar a última aba de uma worktree do Git, exclua uma worktree sem perder commits e limpe worktrees antigas."
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 Esta página mostra o que você pode perder ao fechar ou excluir uma [worktree](/docs/workspace/worktrees-and-branches/) e como encontrar e excluir as worktrees de que você não precisa mais.
@@ -116,6 +116,7 @@ A caixa de diálogo mostra o motivo. Uma exclusão forçada não ajuda nestes ca
 
 | Motivo | O que fazer |
 | --- | --- |
+| Uma aba que a exclusão fecharia está fixada. | [Desafixe primeiro a aba](/docs/workspace/tabs/#pin-a-tab). |
 | A worktree está bloqueada. | Rode `git worktree unlock <path>`. |
 | Ela contém outra worktree. | Exclua primeiro a worktree interna. |
 | Um agente a usa como pasta adicional. | Feche esse agente. |

@@ -250,6 +250,30 @@ export const overlineProperties = {
   color: 'var(--muted-foreground)',
 } as const
 
+/**
+ * The inset and the text of an alert inside a dialog. A dialog can stack two
+ * alerts, and these shared values keep their edges and their text aligned.
+ */
+export const dialogAlertPadding = 'var(--space-3) var(--space-4)'
+export const dialogAlertTextProperties = {
+  fontSize: 'var(--text-7)',
+  lineHeight: 'var(--leading-normal)',
+} as const
+
+/** The bulleted list inside such an alert. */
+export const dialogAlertList = style({
+  margin: 0,
+  paddingInlineStart: 'var(--space-4)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+})
+
+// Oat gives each item a margin, which would add to the gap of the list.
+globalStyle(`${dialogAlertList} > li`, {
+  margin: 0,
+})
+
 export const menuSectionHeader = style({
   ...overlineProperties,
   padding: '3px 9px 2px',

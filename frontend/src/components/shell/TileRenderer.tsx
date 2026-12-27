@@ -714,8 +714,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
   }
 
   // Snapshot the displayed tabs at request time. The canonical builder below
-  // derives destructive physical membership again from the confirmed layout
-  // state, including when this displayed list is empty.
+  // derives destructive physical membership again from the layout state,
+  // including when this displayed list is empty.
   const collectTabsFromTiles = (tileIds: readonly string[]) =>
     tileIds.flatMap(id => [
       ...view.forTile(id),
@@ -899,7 +899,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         // still reading another one — badging what they are looking at and
         // seeding the next agent from the wrong repo.
         const sourceActive = selection.activeTabForTile(tileId)
-        emitMergeTabsIntoTile(view.forTile(tileId), view.forTile(heirId), heirId)
+        emitMergeTabsIntoTile(view.forTile(tileId), heirId)
         selection.claimTileIfUnclaimed(sourceActive, heirId)
       }
       removeTileFromLayout(tileId, originalWindowId)
@@ -943,7 +943,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           ? selection.activeTabForTile(focusedSourceTile)
           : undefined
         for (const t of tileIds)
-          emitMergeTabsIntoTile(view.forTile(t), view.forTile(targetTileId), targetTileId)
+          emitMergeTabsIntoTile(view.forTile(t), targetTileId)
         if (sourceActive && !selection.state.activeByTile[targetTileId])
           selection.setActiveById(sourceActive.type, sourceActive.id)
       }
@@ -1411,6 +1411,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? t
         : null
     }
+    // The panes keep the order in which they mounted, not the order of the strip.
+    // A `<For>` moves the DOM node of a row that changes its place, and the browser
+    // then drops the scroll position and the focus inside that node. Each pane
+    // covers the whole tile, so their DOM order is not visible. An order by ID is
+    // not enough: two tabs that open together on both sides of a pane make the
+    // `<For>` detach that pane.
+    const paneTabs = createMemo<Tab[]>((mounted) => {
+      const rank = new Map(mounted.map((t, index) => [tabKey(t), index]))
+      const rankOf = (t: Tab) => rank.get(tabKey(t)) ?? mounted.length
+      return view.forTile(tileId).toSorted((a, b) => rankOf(a) - rankOf(b))
+    }, [])
     // One pass over the tile's tabs produces buckets for the For loops below.
     // The source `getTabsForTile` is itself memoised, so this memo only re-runs
     // when something in the tile actually changed.
@@ -1423,7 +1434,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const terminal: TerminalTab[] = []
       const browser: BrowserTab[] = []
       const usage: UsageTab[] = []
-      for (const t of view.forTile(tileId)) {
+      for (const t of paneTabs()) {
         if (t.type === TabType.AGENT)
           agent.push(t)
         else if (t.type === TabType.FILE)

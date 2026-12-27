@@ -7,6 +7,7 @@ import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { sharedTabMenuActions, TabContextMenu } from './TabContextMenu'
 
 /** Records the menu anchor and transition handler from the DropdownMenu mock. */
@@ -243,6 +244,7 @@ describe('TabContextMenu', () => {
     // The native `disabled` attribute is the mechanism; the guard in the handler
     // is what keeps it correct if this ever moves to `aria-disabled`.
     expect(item).toBeDisabled()
+    expect(reasonOf(item)).toBe('This tab is closing')
 
     fireEvent.click(item)
     expect(onClose).not.toHaveBeenCalled()
@@ -446,5 +448,54 @@ describe('TabContextMenu', () => {
     expect(screen.getByTestId('tab-menu-attention-muted')).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(screen.getByTestId('tab-menu-attention-muted'))
     expect(onSetAttentionMode).toHaveBeenCalledExactlyOnceWith(TabAttentionMode.MUTED)
+  })
+
+  it('renders Pin Tab, Unpin Tab, and disabled Close reason, and exposes pinning for native subagent views when not archived', () => {
+    const onTogglePin = vi.fn()
+    const onClose = vi.fn()
+    const { unmount: u1 } = render(() => (
+      <TabContextMenu pinned={false} onTogglePin={onTogglePin} onClose={vi.fn()} />
+    ))
+    const pinBtn = screen.getByTestId('tab-menu-pin')
+    expect(pinBtn).toHaveTextContent('Pin Tab')
+    fireEvent.click(pinBtn)
+    expect(onTogglePin).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('tab-menu-close')).toBeEnabled()
+    u1()
+
+    const { unmount: u2 } = render(() => (
+      <TabContextMenu
+        pinned
+        onTogglePin={onTogglePin}
+        onClose={onClose}
+      />
+    ))
+    const unpinBtn = screen.getByTestId('tab-menu-unpin')
+    expect(unpinBtn).toHaveTextContent('Unpin Tab')
+    const disabledClose = screen.getByTestId('tab-menu-close')
+    expect(disabledClose).toBeDisabled()
+    expect(disabledClose).toHaveTextContent('Close')
+    expect(reasonOf(disabledClose)).toBe('Unpin this tab before closing it')
+    fireEvent.click(disabledClose)
+    expect(onClose).not.toHaveBeenCalled()
+    u2()
+
+    // sharedTabMenuActions includes Pin/Unpin on native subagent views (parentTabId === undefined), and omits when archived.
+    const nativeTab: Tab = {
+      type: TabType.AGENT,
+      id: 'native-1',
+      workspaceId: 'ws-1',
+      nativeRootAgentId: 'root-1',
+      pinned: true,
+    }
+    const nativeProps = sharedTabMenuActions(nativeTab, { onTogglePin }, false)
+    expect(nativeProps.pinned).toBe(true)
+    expect(nativeProps.onTogglePin).toBeTypeOf('function')
+    nativeProps.onTogglePin?.()
+    expect(onTogglePin).toHaveBeenLastCalledWith(nativeTab)
+
+    expect(sharedTabMenuActions(nativeTab, { onTogglePin }, true)).toEqual({})
+    // The menu blocks Close from `pinned`, so a surface without the pin action passes it also.
+    expect(sharedTabMenuActions(nativeTab, undefined, false)).toEqual({ pinned: true })
   })
 })

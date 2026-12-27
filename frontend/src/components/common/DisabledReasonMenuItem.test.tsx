@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { hoverForTooltip, stubRect } from '~/test-support/clipStub'
 import { DisabledReasonMenuItem } from './DisabledReasonMenuItem'
 
 function renderItem(reason: string | undefined, onClick = vi.fn()) {
@@ -72,6 +73,21 @@ describe('DisabledReasonMenuItem', () => {
     setReason('This Worker is offline.')
 
     expect(item).toBeDisabled()
+  })
+
+  // Above the item, the reason hides the item before it.
+  it('shows the reason beside the item, so that the other items stay visible', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const { item } = renderItem('Unpin this tab before closing it')
+    stubRect(item, { left: 100, top: 200, right: 300, bottom: 224, width: 200, height: 24 })
+
+    const tooltip = hoverForTooltip(item)!
+
+    expect(Number.parseFloat(tooltip.style.left)).toBeGreaterThan(300)
+    expect(tooltip.style.top).toBe('212px')
   })
 
   it('carries an extra class for a row that has to look dangerous', () => {

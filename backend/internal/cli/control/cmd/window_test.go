@@ -328,3 +328,16 @@ func TestRunWindowList_CountsSubtreeTabsAndFiltersWorkspace(t *testing.T) {
 	require.Len(t, scopedWins, 1)
 	assert.Equal(t, "win-1234", scopedWins[0].(map[string]any)["id"])
 }
+
+func TestRunWindowClose_BlocksPinnedTabsBeforeWorkerProbes(t *testing.T) {
+	state := floatingWindowFixture()
+	state.Tabs[0].Pinned = true
+	worker := &recordingBusyWorker{}
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+	startCustomSpawnIPC(t, hub, worker)
+
+	f := runControl(t, "window", "close", "win-1234").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "tab-1")
+	assert.Empty(t, hub.submitted)
+	assert.Empty(t, worker.queriedAgents)
+}

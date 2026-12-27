@@ -3,7 +3,7 @@ title: "使用命令行"
 description: "获取 leapmux 命令并登录，从 shell 控制智能体、终端和文件。了解如何选择目标、查看输出，以及命令会拒绝哪些操作。"
 type: docs
 weight: 1
-source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
+source_blob: 0096dd35f17d705d463101d0f29fc4d5becf8c2f
 ---
 
 `leapmux` 命令可以在 shell 中完成您在应用中进行的操作：启动智能体、发送消息、打开终端，并显示它们各自正在做什么。`lmx` 是它的简称。
@@ -134,12 +134,13 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 ## 命令会拒绝的操作 {#what-a-command-refuses}
 
-以下四项检查可以防止错误的命令损害您的工作成果。错误消息会说明需要添加哪个标志：
+以下五项检查可以防止错误的命令损害您的工作成果。错误消息会说明需要添加哪个标志，或者需要先运行哪个命令：
 
-| 命令将执行的操作 | 退出码 | 仍要执行时使用的标志 |
+| 命令将执行的操作 | 退出码 | 仍要执行时 |
 | --- | --- | --- |
 | 关闭正在运行该命令的标签页、tile、窗口或工作空间 | 5 | `--allow-self` |
 | 关闭或重启正在工作的标签页 | 5 | `--allow-busy` |
+| 关闭固定的标签页，包括单独关闭，以及随其父标签页、tile 或窗口一起关闭 | 1 | 先运行 `leapmux tab unpin <tab>` |
 | 关闭某个 worktree 的最后一个标签页，或者关闭某个分支的最后一个标签页，而该分支包含别处不存在的更改 | 2 | `--worktree keep`、`push` 或 `discard` |
 | 删除别处不存在的提交，或者删除包含未提交的更改的 worktree | 5；使用 `--worktree discard` 时为 2 | `--force` |
 

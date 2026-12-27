@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { createLayoutProjectionMemo, ProjectionCache, projectLayout } from './project'
 import { emptyLayoutState } from './state'
 
@@ -44,34 +45,24 @@ function twoWorkspaceState(): LayoutState {
       },
     },
     tabs: {
-      'tab-b': {
-        tabType: TabType.ARTIFACT,
+      'tab-b': makeLayoutTab({
         tabId: 'tab-b',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
+        tabType: TabType.ARTIFACT,
         position: 'z',
-        parentTabId: '',
         parentRev: 2n,
-        nativeRootAgentId: '',
         attentionMode: TabAttentionMode.MUTED,
         artifactViewMode: TabArtifactViewMode.SOURCE,
-      },
-      'tab-A': {
-        tabType: TabType.FILE,
+      }),
+      'tab-A': makeLayoutTab({
         tabId: 'tab-A',
+        tabType: TabType.FILE,
         workspaceId: 'ws-2',
         tileId: 'root-2',
-        workerId: 'w-1',
         position: 'n',
-        parentTabId: '',
-        parentRev: 1n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
         displayMode: TabDisplayMode.RENDER,
         fileViewMode: TabFileViewMode.WORKING,
         fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
-      },
+      }),
     },
   }
 }
@@ -87,6 +78,22 @@ describe('projectLayout and createLayoutProjectionMemo', () => {
     expect(proj.renderedTabs[1]?.attentionMode).toBe(TabAttentionMode.MUTED)
     expect(proj.placedTiles.has('root-1')).toBe(true)
     expect(proj.placedTiles.has('root-2')).toBe(true)
+  })
+
+  it('propagates pinned while keeping renderedTabs sorted by tabId', () => {
+    const base = twoWorkspaceState()
+    const state = {
+      ...base,
+      tabs: {
+        ...base.tabs,
+        'tab-b': { ...base.tabs['tab-b']!, pinned: true },
+      },
+    }
+    const proj = projectLayout(state)
+    expect(proj.renderedTabs.map(t => [t.tabId, t.pinned])).toEqual([
+      ['tab-A', false],
+      ['tab-b', true],
+    ])
   })
 
   it('preserves object identity on untouched workspaces and identical confirmed echoes', () => {

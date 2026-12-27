@@ -439,12 +439,15 @@ type LayoutStore interface {
 	DetachTabsByParentIDs(ctx context.Context, p DetachTabsByParentIDsParams) (int64, error)
 	UpdateTabPresentation(ctx context.Context, p UpdateTabPresentationParams) error
 	UpdateTabAttentionMode(ctx context.Context, p UpdateTabAttentionModeParams) error
+	UpdateTabPinned(ctx context.Context, p UpdateTabPinnedParams) error
 	DeleteTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) error
 	DeleteTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 
 	// Native agent tab lineages (permanent reservations until user deletion)
 	GetNativeAgentLineage(ctx context.Context, userID userid.UserID, tabID string) (*NativeAgentTabLineage, error)
-	ListNativeAgentLineagesByRoot(ctx context.Context, userID userid.UserID, workerID, rootAgentID string) ([]NativeAgentTabLineage, error)
+	// ListNativeViewsByRoots returns the live tabs on workerID that show a native
+	// subagent of one of rootAgentIDs. A lineage without a live tab gives no row.
+	ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]LayoutTab, error)
 	UpsertNativeAgentLineage(ctx context.Context, p UpsertNativeAgentLineageParams) error
 
 	// Workspace checkout pins

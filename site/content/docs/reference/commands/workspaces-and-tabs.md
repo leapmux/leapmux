@@ -174,7 +174,7 @@ leapmux workspace delete 9f3kQ2aB
 
 Export a workspace's main tile tree, floating windows, and live tab definitions (agents with provider/model/options/working_dir, terminals, and file viewers) into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
-A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit workspace pins and local drafts.
+A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit pinned checkouts and local drafts.
 
 _Does not support `-q` / `--quiet`._
 
@@ -202,6 +202,8 @@ Apply a declarative workspace template produced by "workspace export" (or writte
 Creates a new workspace unless `--workspace` targets an existing one, applies the main tile layout and any floating windows, and opens each declared agent, terminal, and file tab in its mapped tile.
 
 For agent tabs only, choose scratch or working_dir. Each application of scratch creates a different retained folder. An ordered additional_dirs list requires working_dir. Use distinct, nonblank paths on the selected Worker. A Worker override changes where the paths must exist. A later launch failure can leave the workspace and earlier tabs in place. Inspect the partial result before applying the template again.
+
+A tab with pinned: true gets its pin after all tabs are open.
 
 _Mutates state._
 
@@ -272,7 +274,7 @@ leapmux section move "Workspaces" --sidebar right --last
 
 ## `leapmux tab`
 
-List, close, rename, move and reveal tabs of every type, and set their status.
+List, close, pin, rename, move and reveal tabs of every type, and set their status.
 
 ### `leapmux tab list`
 
@@ -319,7 +321,7 @@ leapmux tab get 87a19d5f
 
 ### `leapmux tab close`
 
-Close one or more tabs and stop what runs in them. A close of a parent also closes every tab below it.
+Close one or more tabs and stop what runs in them. A close of a parent also closes every tab below it. The command refuses the whole close when one of the tabs to close is pinned. Unpin that tab first with `leapmux tab unpin`.
 
 The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
 
@@ -350,6 +352,40 @@ leapmux tab close 87a19d5f
 
 # Close the last tab of a worktree and keep the worktree.
 leapmux tab close 87a19d5f --worktree keep
+```
+
+### `leapmux tab pin`
+
+Pin a tab so it stays first and cannot be closed.
+
+_Mutates state._
+
+```text
+leapmux tab pin <tab> [flags]
+```
+
+_Common: `<tab>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab pin self
+leapmux tab pin 87a19d5f
+```
+
+### `leapmux tab unpin`
+
+Unpin a pinned tab.
+
+_Mutates state._
+
+```text
+leapmux tab unpin <tab> [flags]
+```
+
+_Common: `<tab>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab unpin self
+leapmux tab unpin 87a19d5f
 ```
 
 ### `leapmux tab set-parent`
@@ -429,10 +465,10 @@ leapmux tab move <tab> [flags]
 |---|---|
 | `--tile string` | destination tile |
 | `--workspace string` | destination workspace; without `--tile`, the tab lands on its first tile |
-| `--first` | put the tab first on the destination tile |
-| `--last` | put the tab last on the destination tile (default) |
-| `--before string` | put the tab right before this tab |
-| `--after string` | put the tab right after this tab |
+| `--first` | put the tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the tab right after this tab; pinned tabs stay before the unpinned tabs |
 
 _Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -494,10 +530,10 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |

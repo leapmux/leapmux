@@ -310,6 +310,24 @@ func (s *Suite) testLayout(t *testing.T) {
 		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, archiveByTab[parentTab])
 		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, archiveByTab[archTab])
 
+		// ListNativeViewsByRoots joins the live tabs of one Worker to their roots.
+		require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: uid, TabID: "retired-view", WorkerID: workerA.ID, RootAgentID: parentTab,
+		}))
+		nativeViews := func(workerID string, rootIDs ...string) []store.LayoutTab {
+			t.Helper()
+			views, err := st.Layout().ListNativeViewsByRoots(ctx, uid, workerID, rootIDs)
+			require.NoError(t, err)
+			return views
+		}
+		views := nativeViews(workerA.ID, "other-root", parentTab)
+		require.Len(t, views, 1, "a lineage without a live tab gives no row")
+		assert.Equal(t, nativeSubTab, views[0].TabID)
+		assert.Equal(t, parentTab, views[0].NativeRootAgentID)
+		assert.Empty(t, nativeViews(workerB.ID, parentTab), "the view is on another Worker")
+		assert.Empty(t, nativeViews(workerA.ID, "other-root"))
+		assert.Empty(t, nativeViews(workerA.ID))
+
 		// Deleting nativeSubTab from layout_tabs keeps native_agent_tab_lineages permanently.
 		require.NoError(t, st.Layout().DeleteTabsByIDs(ctx, uid, []string{nativeSubTab}))
 		_, err = st.Layout().GetTab(ctx, uid, nativeSubTab)
@@ -523,5 +541,131 @@ func (s *Suite) testLayout(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, gotNormal.ParentTabID)
 		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotNormal.AttentionMode)
+	})
+
+	t.Run("tab pinning round-trip, SQL ordering, and UpdateTabPinned validation", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-tab-pin-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "Tab Pin WS")
+		worker := SeedWorker(t, st, user.ID)
+
+		tileSuffix := id.Generate()[1:]
+		tileID, laterTileID := "a"+tileSuffix, "b"+tileSuffix
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+
+		t1 := id.Generate()
+		t2 := id.Generate()
+		t3 := id.Generate()
+
+		// t1 omits Pinned (defaults to false); t2 and t3 are pinned with z > a.
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: t1, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker.ID,
+			Position: "b", UpdatedRev: 1,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: t2, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker.ID,
+			Position: "z", UpdatedRev: 2, Pinned: true,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: t3, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker.ID,
+			Position: "a", UpdatedRev: 3, Pinned: true,
+		}))
+
+		got1, err := st.Layout().GetTab(ctx, uid, t1)
+		require.NoError(t, err)
+		assert.False(t, got1.Pinned)
+
+		got2, err := st.Layout().GetTab(ctx, uid, t2)
+		require.NoError(t, err)
+		assert.True(t, got2.Pinned)
+
+		tabIDsOf := func(tabs []store.LayoutTab) []string {
+			out := make([]string, len(tabs))
+			for i, tab := range tabs {
+				out[i] = tab.TabID
+			}
+			return out
+		}
+
+		expectedInitial := []string{t3, t2, t1}
+		byTile, err := st.Layout().ListTabsByTile(ctx, uid, tileID)
+		require.NoError(t, err)
+		assert.Equal(t, expectedInitial, tabIDsOf(byTile))
+
+		byWS, err := st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Equal(t, expectedInitial, tabIDsOf(byWS))
+
+		byWSs, err := st.Layout().ListTabsByWorkspaces(ctx, uid, []string{wsID})
+		require.NoError(t, err)
+		assert.Equal(t, expectedInitial, tabIDsOf(byWSs))
+
+		// Pin t1 at "zz" and unpin t2 at "a0".
+		require.NoError(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+			UserID: uid, TabID: t1, Pinned: true, Position: "zz", UpdatedRev: 10,
+		}))
+		require.NoError(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+			UserID: uid, TabID: t2, Pinned: false, Position: "a0", UpdatedRev: 11,
+		}))
+
+		got1, err = st.Layout().GetTab(ctx, uid, t1)
+		require.NoError(t, err)
+		assert.True(t, got1.Pinned)
+		assert.Equal(t, "zz", got1.Position)
+		assert.Equal(t, uint64(10), got1.UpdatedRev)
+
+		got2, err = st.Layout().GetTab(ctx, uid, t2)
+		require.NoError(t, err)
+		assert.False(t, got2.Pinned)
+		assert.Equal(t, "a0", got2.Position)
+		assert.Equal(t, uint64(11), got2.UpdatedRev)
+
+		expectedAfter := []string{t3, t1, t2}
+		byTile, err = st.Layout().ListTabsByTile(ctx, uid, tileID)
+		require.NoError(t, err)
+		assert.Equal(t, expectedAfter, tabIDsOf(byTile))
+
+		byWS, err = st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Equal(t, expectedAfter, tabIDsOf(byWS))
+
+		byWSs, err = st.Layout().ListTabsByWorkspaces(ctx, uid, []string{wsID})
+		require.NoError(t, err)
+		assert.Equal(t, expectedAfter, tabIDsOf(byWSs))
+
+		// A pin orders a tab inside its tile only, so a pinned tab of a later tile
+		// stays after every tab of the first one.
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: laterTileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		t4 := id.Generate()
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: t4, WorkspaceID: wsID, TileID: laterTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker.ID,
+			Position: "a", UpdatedRev: 12, Pinned: true,
+		}))
+		byWS, err = st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Equal(t, []string{t3, t1, t2, t4}, tabIDsOf(byWS))
+		byWSs, err = st.Layout().ListTabsByWorkspaces(ctx, uid, []string{wsID})
+		require.NoError(t, err)
+		assert.Equal(t, []string{t3, t1, t2, t4}, tabIDsOf(byWSs))
+
+		// Argument validation matches UpdateTabPresentation.
+		require.ErrorIs(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+			UserID: userid.UserID{}, TabID: t1, Pinned: true, Position: "a0", UpdatedRev: 12,
+		}), store.ErrInvalidArgument)
+		require.ErrorIs(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+			UserID: uid, TabID: "", Pinned: true, Position: "a0", UpdatedRev: 12,
+		}), store.ErrInvalidArgument)
+		require.ErrorIs(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+			UserID: uid, TabID: t1, Pinned: true, Position: "a0", UpdatedRev: uint64(math.MaxInt64) + 1,
+		}), store.ErrInvalidArgument)
 	})
 }

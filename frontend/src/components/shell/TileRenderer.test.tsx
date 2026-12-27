@@ -10,7 +10,7 @@ import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { DragDropProvider } from '@thisbeyond/solid-dnd'
-import { createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
+import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
@@ -35,7 +35,7 @@ import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { setTabParent } from '~/stores/tabOps'
+import { emitSetTabPinned, setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -939,6 +939,58 @@ describe('TileRenderer pane identity', () => {
     await Promise.resolve()
 
     expect(screen.getByTestId('chat-container'), 'the pane is the SAME DOM node').toBe(pane)
+  })
+})
+
+// The browser drops the scroll position and the focus of a pane whose DOM node
+// moves, so a change of the tab order must leave the nodes in place.
+describe('TileRenderer pane order', () => {
+  /** Finds the pane of a file tab, and records each node that leaves its parent. */
+  const watchPane = async (tabId: string) => {
+    const pane = await waitFor(() => {
+      const el = document.getElementById(`panel-${tabId}`)
+      if (!el)
+        throw new Error(`No pane for ${tabId}.`)
+      return el
+    })
+    const removed: Node[] = []
+    const observer = new MutationObserver(records => removed.push(...records.flatMap(record => [...record.removedNodes])))
+    observer.observe(pane.parentElement!, { childList: true })
+    onTestFinished(() => observer.disconnect())
+    return { pane, removed }
+  }
+
+  it('keeps every pane in place when a pin reorders the tabs', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    for (const id of ['a', 'b', 'c'])
+      s.addFile(id, tileId)
+    renderRenderer(s, tileId)
+    const { removed } = await watchPane('c')
+
+    emitSetTabPinned(TabType.FILE, 'c', true)
+
+    await waitFor(() => expect(s.view.forTile(tileId).map(tab => tab.id)).toEqual(['c', 'a', 'b']))
+    await Promise.resolve()
+    expect(removed).toEqual([])
+  })
+
+  it('keeps a pane in place when tabs open on both sides of it', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const addFileAt = (id: string, position: string) =>
+      addTestTab({ type: TabType.FILE, id, tileId, position, workerId: 'worker-1' })
+    addFileAt('m', 'm')
+    renderRenderer(s, tileId)
+    const { pane, removed } = await watchPane('m')
+
+    batch(() => {
+      addFileAt('a', 'b')
+      addFileAt('z', 'z')
+    })
+
+    await waitFor(() => expect(document.getElementById('panel-z')).not.toBeNull())
+    expect(removed).not.toContain(pane)
   })
 })
 

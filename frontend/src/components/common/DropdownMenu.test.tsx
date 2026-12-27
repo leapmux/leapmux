@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import { cleanup, fireEvent, render, renderHook, screen } from '@solidjs/testing-library'
-import { createSignal, mergeProps, useContext } from 'solid-js'
+import { createSignal, mergeProps, Show, useContext } from 'solid-js'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
@@ -480,6 +480,72 @@ describe('DropdownMenu content-click dismiss', () => {
     await fireEvent.click(screen.getByTestId('content-menu-trigger'))
     await fireEvent.click(screen.getByTestId('content-menu-item'))
     expect(hide).toHaveBeenCalled()
+  })
+})
+
+// An item can move the row that holds its menu, as Pin Tab does. The browser
+// then hides the popover and sends neither `beforetoggle` nor `toggle`. The
+// popover stub cannot do that by itself, so the item's handler emulates it.
+describe('DropdownMenu whose item moves the menu', () => {
+  const setup = (onItem: (popover: HTMLElement) => void) => {
+    const onToggle = vi.fn()
+    const [mounted, setMounted] = createSignal(true)
+    render(() => (
+      <Show when={mounted()}>
+        <DropdownMenu
+          data-testid="popover"
+          onToggle={onToggle}
+          trigger={triggerProps => <button data-testid="trigger" {...triggerProps}>Open</button>}
+        >
+          <button role="menuitem" onClick={() => onItem(screen.getByTestId('popover'))}>Item</button>
+        </DropdownMenu>
+      </Show>
+    ))
+    const trigger = screen.getByTestId('trigger')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    screen.getByText('Item').focus()
+    return { onToggle, trigger, setMounted }
+  }
+  const hideSilently = (popover: HTMLElement) => {
+    popover.removeAttribute('data-popover-open')
+    ;(document.activeElement as HTMLElement).blur()
+  }
+
+  it('closes completely and returns the focus to the trigger', () => {
+    const { onToggle, trigger } = setup(hideSilently)
+
+    fireEvent.click(screen.getByText('Item'))
+
+    expect(onToggle.mock.calls).toEqual([[true], [false]])
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('reports one close when the toggle event arrives later', () => {
+    let popover!: HTMLElement
+    const { onToggle, trigger } = setup((el) => {
+      popover = el
+      el.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState: 'closed' }))
+      hideSilently(el)
+    })
+
+    fireEvent.click(screen.getByText('Item'))
+    expect(onToggle.mock.calls).toEqual([[true]])
+    popover.dispatchEvent(new Event('toggle'))
+
+    expect(onToggle.mock.calls).toEqual([[true], [false]])
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('reports nothing when the item removes its own menu', () => {
+    let remove = () => {}
+    const { onToggle, setMounted } = setup(() => remove())
+    remove = () => setMounted(false)
+
+    fireEvent.click(screen.getByText('Item'))
+
+    expect(onToggle.mock.calls).toEqual([[true]])
   })
 })
 

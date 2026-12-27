@@ -11,6 +11,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { showDeletionToast } from '~/components/shell/deletionToast'
+import { PinnedTabsAlert } from '~/components/shell/PinnedTabsAlert'
 import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { statusBanner } from '~/components/shell/TabLauncher.css'
@@ -36,6 +37,8 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomUUID } from '~/lib/idGenerator'
 import { flavorFromOs } from '~/lib/paths'
+import { cmpStr } from '~/lib/sync/id'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
 
@@ -315,7 +318,23 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       ? check.message
       : undefined
   }
-  const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending()
+  // The pinned tabs that block the close of the worktree. The user can unpin a tab
+  // while this dialog is open, so this reads the present tab and not the snapshot.
+  // The review lists its tabs by their random IDs, so this restores the order of
+  // the tab bar.
+  const pinnedTabs = createMemo(() => {
+    if (!isWorktree())
+      return []
+    return (props.affectedTabs ?? props.tabs).flatMap((snapshot) => {
+      const tab = props.liveTab
+        ? props.liveTab(snapshot)
+        : snapshot
+      return tab?.pinned
+        ? [tab]
+        : []
+    }).sort((a, b) => cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id))
+  })
+  const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending() && pinnedTabs().length === 0
   const statusMessage = () => {
     const snapshot = info()
     if (!snapshot && !error())
@@ -575,6 +594,11 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       <Show when={info()}>
         {i => (
           <>
+            <PinnedTabsAlert
+              count={pinnedTabs().length}
+              titles={pinnedTabs().map(tabDisplayLabel)}
+              data-testid="branch-delete-pinned-alert"
+            />
             {/* `isWorktree()` throughout, not `i().isWorktree`. Inside this
                 `Show` the two are equal, so the difference is invisible today
                 -- and that is the hazard: a block moved out from under the

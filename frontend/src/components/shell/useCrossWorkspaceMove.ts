@@ -1,22 +1,9 @@
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { positionAtInsertIdx } from '~/lib/lexorank'
 import { emitMoveTabToWorkspace } from '~/stores/tabOps'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
-
-/**
- * Position-only view for the lexorank helpers, whose items take an optional
- * `position` without explicit undefined. A tab may carry an explicit undefined
- * (the proto convention), so omit the key rather than pass it through.
- */
-function tabPositionView(tab: Tab): { position?: string } {
-  return tab.position === undefined
-    ? {}
-    : { position: tab.position }
-}
 
 export interface UseCrossWorkspaceMoveArgs {
   getActiveWorkspaceId: () => string | null
@@ -31,24 +18,17 @@ export interface UseCrossWorkspaceMoveArgs {
 /**
  * Cross-workspace tab move.
  *
- * One CRDT batch updates the tile, position, and any parent links that
- * cross workspace boundaries after the move.
+ * One MoveTabCommand updates the tile and the position, and clears each parent
+ * link that would cross two workspaces.
  *
- * NO WORKER RPC, which is what makes the move work with the worker offline.
- * There used to be one, and the CRDT batch had to wait for it so the worker's
- * local `workspace_id` bookkeeping matched the CRDT-resolved workspace before
- * any subscriber saw the new state — with a rollback on rejection, and a
- * "the tab never moved" toast when the worker was unreachable. The worker
- * stores no workspace id any more, so there is nothing to keep in step and
- * nothing to unwind: the CRDT is the only place a tab's workspace lives.
+ * NO WORKER RPC, so the move works while the Worker is offline. The Worker
+ * stores no workspace ID: the Hub's layout is the only place that holds the
+ * workspace of a tab. When the Hub rejects the command, the sync engine reverts
+ * the optimistic move.
  *
- * This used to be twice as long for a second reason too. Every step branched on
- * `isSourceActive` / `isTargetActive`, because a tab lived in the active
- * `tabStore` or in a registry snapshot depending on which workspace was on
- * screen, and the move had to read from one and write to the other. With tabs
- * joined from one projection there is no "which store" question: the tab is
- * wherever its `tile_id` resolves, and the optimistic update IS the op (pending
- * ops are already in `speculativeState`).
+ * The tab is wherever its `tileId` resolves, in every workspace. The queued
+ * command is the optimistic update, because `speculativeState` already includes
+ * it.
  */
 export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
   move: (targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId?: string, targetTileId?: string) => void
@@ -71,9 +51,8 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
    * user's first interaction with the destination, so there is no remembered
    * focus to use. It resolves through the projected TREE rather than reading
    * `rootNodeId` off the state: a workspace whose root has been split has a
-   * SPLIT at that id, and a `tile_id` naming a non-leaf is a batch the hub
-   * rejects — which reverts the optimistic move and drops the drag with no
-   * visible error.
+   * SPLIT at that id, and a `tile_id` naming a non-leaf is a command that the Hub
+   * rejects, which reverts the optimistic move and shows a warning.
    *
    * The remembered focus comes through `focusedLeafIdFor`, which returns it
    * only while it is still a live leaf. The raw pointer has no such guarantee —
@@ -111,12 +90,13 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     if (!resolvedTargetTileId)
       return
 
-    // Emit the canonical move. Speculative state reflects it immediately;
-    // confirmed DELEGATED -> NORMAL transitions ack prior Worker attention in
-    // `useConfirmedAttentionPromotionAck`.
-    const tileTabs = view.forTile(resolvedTargetTileId)
-    const resolvedTargetPosition = positionAtInsertIdx(tileTabs.map(tabPositionView), tileTabs.length)
-    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks)
+    // This command IS the optimistic update: speculativeState includes it
+    // synchronously, so the views of both workspaces show the move at once,
+    // whether or not the tab's Worker is reachable. The command carries no
+    // position, so the reducer and the Hub both append the tab to its pinned or
+    // unpinned partition. Confirmed DELEGATED -> NORMAL transitions ack prior
+    // Worker attention in `useConfirmedAttentionPromotionAck`.
+    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, announceDetachedLinks)
 
     // Focus the destination tile in the DESTINATION workspace's slot. The
     // user may still be looking at the source workspace (dropping a tab onto

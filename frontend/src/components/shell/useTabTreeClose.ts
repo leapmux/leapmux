@@ -25,6 +25,7 @@ import {
   planTabClose,
   tabWorkspaces,
 } from '~/lib/layout'
+import { pinnedCloseBlockers } from '~/lib/layout/reducer'
 import { agentDescendants, descendantAgentTabs, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { closeCheckoutKey } from './CloseTabTreeDialog'
 import {
@@ -34,6 +35,7 @@ import {
   hasUnreviewableMember,
   inspectCheckoutSet,
   refreshCloseState,
+  refusePinnedClose,
   reportCloseRequest,
   sameCheckoutReview,
   startCheckoutRemoval,
@@ -73,11 +75,6 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         showWarnToast('The layout is unavailable. Reopen the close action to try again.')
       return false
     }
-    const affectedWorkspaces = [
-      ...new Set(structure
-        ? [structure.workspaceId]
-        : seeds.map(tab => tab.workspaceId)),
-    ]
     const isCurrent = () => getLayoutBridge() === bridge && closeState()?.userId === state.userId
     // Every ordinary member needs a review before the close command commits.
     let unreviewableMember = false
@@ -103,15 +100,28 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         topology,
         tabs,
         ordinary: tabs.filter(tab => ordinaryIds.has(tab.id)),
+        // A structural command does not close a native view on another tile, but
+        // the Worker retires that view with its root agent. So the user must see it.
+        reviewed: structure
+          ? topologyTabs(view, planTabClose(snapshot, selectedIds, true), snapshot)
+          : tabs,
       }
     }
-    const buildReview = async ({ tabs, ordinary }: NonNullable<ReturnType<typeof capture>>, prepareCheckoutActions: boolean) => {
+    type Captured = NonNullable<ReturnType<typeof capture>>
+    const isPinBlocked = ({ reviewed }: Captured) => reviewed.some(tab => tab.pinned)
+    const buildReview = async (captured: Captured, prepareCheckoutActions: boolean) => {
+      const { ordinary, reviewed } = captured
+      // The dialog cannot confirm this close, so the user need not wait for the
+      // Workers, which can prepare a push over the network. `confirm` asks them
+      // after the unpin.
+      if (isPinBlocked(captured))
+        return { tabs: reviewed, busy: [], checkouts: [], hints: [] }
       const [{ busyTabs, errors }, checkoutSet] = await Promise.all([
         deps.busyProbe.checkMany(ordinary),
         inspectCheckoutSet(ordinary, prepareCheckoutActions),
       ])
       return {
-        tabs,
+        tabs: reviewed,
         busy: busyTabs,
         checkouts: checkoutSet.checkouts,
         hints: [
@@ -135,7 +145,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           showWarnToast(result.error)
         return result.error === undefined
       }
-      const fresh = await refreshCloseState(affectedWorkspaces)
+      const fresh = await refreshCloseState()
       captured = fresh && capture(fresh)
       if (!captured) {
         // An empty target holds no member that can lose its workspace, so a
@@ -147,7 +157,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       }
     }
     let current = captured
-    let refreshRequired = false
+    // Whether the review lacks the answers of the Workers, or is out of date.
+    let refreshRequired = isPinBlocked(current)
     const initialReview = await buildReview(current, true)
     if (!isCurrent())
       return false
@@ -162,7 +173,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           : previous)
       const refreshReview = async () => {
         refreshRequired = true
-        const fresh = await refreshCloseState(affectedWorkspaces)
+        const fresh = await refreshCloseState()
         if (!fresh)
           return 'The Hub could not check the current tab set. Try again to refresh the review.'
         const replacement = capture(fresh)
@@ -175,8 +186,11 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         }
         current = replacement
         updateReview(await buildReview(current, true))
-        refreshRequired = false
-        return 'The tabs or layout changed. Confirm the new review.'
+        refreshRequired = isPinBlocked(current)
+        // The dialog shows its own alert for a pinned tab.
+        return refreshRequired
+          ? undefined
+          : 'The tabs or layout changed. Confirm the new review.'
       }
       setCloseTree({
         kind: 'close',
@@ -347,9 +361,11 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       return false
     closeTreeInFlight = true
     try {
-      const initial = await refreshCloseState([tab.workspaceId])
+      const initial = await refreshCloseState()
       const first = initial && staleTabRecovery(initial, tab)
       if (!first || !initial)
+        return false
+      if (refusePinnedClose(tab.id, pinnedCloseBlockers(initial, new Set([tab.id]))))
         return false
       let reviewed = first
       const edgeSignature = (records: LayoutTab[]) => records.map(record => JSON.stringify([
@@ -375,7 +391,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           cancel: () => finish(false),
           confirm: async () => {
             const bridge = getLayoutBridge()
-            const state = await refreshCloseState([tab.workspaceId])
+            const state = await refreshCloseState()
             const current = state && staleTabRecovery(state, tab)
             if (!bridge || !state || !current || getLayoutBridge() !== bridge)
               return 'The Hub could not confirm the stale tab and its direct children.'
@@ -461,6 +477,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         ...descendants.filter(id => inSameLineage(current.tabs[id])),
       ]
       const topology = planTabClose(current, seeds, true)
+      if (refusePinnedClose(tab.id, pinnedCloseBlockers(current, new Set(seeds))))
+        return false
       const closingTabs = topologyTabs(view, topology, current)
       const outcome = await commitTabTopology(deps, topology, closingTabs, undefined, undefined, {
         showUndoToast: wsId => wsId === tab.workspaceId,

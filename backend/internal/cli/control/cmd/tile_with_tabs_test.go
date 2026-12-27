@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"slices"
-	"sort"
 	"sync"
 	"testing"
 
@@ -84,24 +83,32 @@ func TestFindHeirTileID_SingleLeaf(t *testing.T) {
 	assert.Equal(t, "", findHeirTileID(state, "root", "root"))
 }
 
-func TestTabsInSubtree(t *testing.T) {
+// The positions alone, and the tab IDs alone, give another order here.
+func TestTabsOnTileAndInSubtreeUseTheTabBarOrder(t *testing.T) {
 	t.Parallel()
-	state := newStateBuilder().
+	const terminal, agent = leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_AGENT
+	b := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
 		leafNode("A", "T", "a").
 		leafNode("B", "T", "b").
-		tab("live-1", "A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		tab("live-2", "B", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
+		tabAt("a-second", "A", "b", terminal).
+		tabAt("a-first", "A", "a", terminal).
+		tabAt("a-pinned-second", "A", "nn", agent).
+		tabAt("a-pinned-first", "A", "n", agent).
+		tabAt("b-tie-2", "B", "n", agent).
+		tabAt("b-tie-1", "B", "n", agent)
+	b.tabRecord("a-pinned-first").Pinned = true
+	b.tabRecord("a-pinned-second").Pinned = true
+	state := b.indexed()
 
-	got := tabsInSubtree(state, "T")
-	ids := make([]string, 0, len(got))
-	for _, ref := range got {
-		ids = append(ids, ref.TabID)
-	}
-	sort.Strings(ids)
-	assert.Equal(t, []string{"live-1", "live-2"}, ids)
+	onA := []layoutTabRef{{agent, "a-pinned-first"}, {agent, "a-pinned-second"}, {terminal, "a-first"}, {terminal, "a-second"}}
+	onB := []layoutTabRef{{agent, "b-tie-1"}, {agent, "b-tie-2"}}
+	assert.Equal(t, onA, tabsOnTile(state, "A"))
+	assert.Equal(t, onB, tabsOnTile(state, "B"))
+	assert.Equal(t, append(onA, onB...), tabsInSubtree(state, "T"))
+	assert.Empty(t, tabsOnTile(state, "T"))
+	assert.Empty(t, tabsInSubtree(state, "missing"))
 }
 
 func TestRunTileCloseRecursiveProtectsTheCallingTabInADescendant(t *testing.T) {

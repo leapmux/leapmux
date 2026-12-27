@@ -3,7 +3,7 @@ title: "Cerrar y eliminar worktrees"
 description: "Decida qué ocurre con el trabajo al cerrar la última pestaña de un worktree de Git, elimine un worktree sin perder commits y limpie los worktrees antiguos."
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 Esta página muestra qué puede perder al cerrar o eliminar un [worktree](/docs/workspace/worktrees-and-branches/), y cómo encontrar y eliminar los que ya no necesita.
@@ -116,6 +116,7 @@ El cuadro de diálogo muestra el motivo. Una eliminación forzada no resuelve es
 
 | Motivo | Qué hacer |
 | --- | --- |
+| Una pestaña que la eliminación cerraría está anclada. | [Desancle primero la pestaña](/docs/workspace/tabs/#pin-a-tab). |
 | El worktree está bloqueado. | Ejecute `git worktree unlock <path>`. |
 | Contiene otro worktree. | Elimine primero el worktree interior. |
 | Un agente lo usa como carpeta adicional. | Cierre ese agente. |

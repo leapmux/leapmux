@@ -3,7 +3,7 @@ title: "워크트리 닫기와 삭제"
 description: "Git 워크트리의 마지막 탭을 닫을 때 작업을 어떻게 할지 정하고, 커밋을 잃지 않고 워크트리를 삭제하고, 오래된 워크트리를 정리하는 방법을 설명합니다."
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 이 페이지에서는 [워크트리](/docs/workspace/worktrees-and-branches/)를 닫거나 삭제할 때 잃을 수 있는 것과, 더 이상 필요하지 않은 워크트리를 찾아 삭제하는 방법을 설명합니다.
@@ -116,6 +116,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 이유 | 조치 |
 | --- | --- |
+| 삭제할 때 함께 닫히는 탭이 고정되어 있습니다. | 먼저 [탭 고정을 해제](/docs/workspace/tabs/#pin-a-tab)하세요. |
 | 워크트리가 잠겨 있습니다. | `git worktree unlock <path>`를 실행하세요. |
 | 안에 다른 워크트리가 있습니다. | 안쪽 워크트리를 먼저 삭제하세요. |
 | 에이전트가 추가 폴더로 사용하고 있습니다. | 그 에이전트를 닫으세요. |

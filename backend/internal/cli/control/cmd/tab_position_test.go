@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -154,4 +155,79 @@ func TestTabMove_SkipsRedundantLocateTileOnSameTile(t *testing.T) {
 	assert.Equal(t, "root-1", data["tile_id"])
 	assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceLocateTileProcedure,
 		"reordering within the tab's own tile must not call LocateTile")
+}
+
+func TestResolvePositionSpec_PinnedPartitions(t *testing.T) {
+	t.Parallel()
+	// Place u1 ("e") strictly before p1 ("l") so unpartitioned placement or
+	// pinned-partition fallback produces a distinct rank from unpinned-first.
+	raw := newStateBuilder().
+		workspace("ws-1", "root-1").
+		leafNode("root-1", "", "n").
+		tabAt("p1", "root-1", "l", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("p2", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("u1", "root-1", "e", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("u2", "root-1", "p", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		st
+	for _, tab := range raw.Tabs {
+		if tab.GetTab().GetTabId() == "p1" || tab.GetTab().GetTabId() == "p2" {
+			tab.Pinned = true
+		}
+	}
+	state := indexLayoutSnapshot(raw)
+
+	// A move beside a tab of the other partition works only at the border between
+	// the two: after the last pinned tab, or before the first unpinned one.
+	for _, tc := range []struct {
+		moving  string
+		spec    positionSpec
+		want    string
+		refusal string
+	}{
+		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "e")},
+		{moving: "u1", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "p")},
+		{moving: "p1", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("n")},
+		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("l")},
+		{moving: "u1", spec: positionSpec{kind: positionBefore, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "u2", spec: positionSpec{kind: positionBefore, refID: "p2"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "p1", spec: positionSpec{kind: positionAfter, refID: "u1"}, refusal: "cannot place a pinned tab after an unpinned tab"},
+		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u2"}, refusal: "cannot place a pinned tab after an unpinned tab"},
+	} {
+		name := fmt.Sprintf("%s %s %s", tc.moving, flagLabelForPositionKind(tc.spec.kind), tc.spec.refID)
+		tileID, position, err := resolvePositionSpec(state, "", tc.moving, tc.spec)
+		if tc.refusal != "" {
+			require.Error(t, err, name)
+			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, name)
+			assert.Contains(t, err.Error(), tc.refusal, name)
+			continue
+		}
+		require.NoError(t, err, name)
+		assert.Equal(t, "root-1", tileID, name)
+		assert.Equal(t, tc.want, position, name)
+	}
+
+	// Within-partition tab move considers only pinned peers.
+	tileID, firstPinnedPos, err := resolvePositionSpec(state, "root-1", "p2", positionSpec{kind: positionFirst})
+	require.NoError(t, err)
+	assert.Equal(t, "root-1", tileID)
+	assert.Equal(t, lexorank.Mid("", "l"), firstPinnedPos)
+	assert.Greater(t, firstPinnedPos, "e", "pinned first ignores earlier unpinned peer position e")
+	assert.Less(t, firstPinnedPos, "l")
+
+	_, lastPinnedPos, err := resolvePositionSpec(state, "root-1", "p1", positionSpec{kind: positionLast})
+	require.NoError(t, err)
+	assert.Greater(t, lastPinnedPos, "n")
+	assert.Less(t, lastPinnedPos, "p", "pinned last ignores unpinned peer position p")
+
+	// tab open (movingTabID == "") targeting any pinned tab places at index 0 of unpinned peers.
+	for _, refID := range []string{"p1", "p2"} {
+		for _, kind := range []positionKind{positionBefore, positionAfter} {
+			tileID, pos, err := resolvePositionSpec(state, "", "", positionSpec{kind: kind, refID: refID})
+			require.NoError(t, err)
+			assert.Equal(t, "root-1", tileID)
+			assert.Equal(t, lexorank.Mid("", "e"), pos, "new unpinned tab lands at start of unpinned peers before u1")
+			assert.Less(t, pos, "e")
+		}
+	}
 }

@@ -1,77 +1,18 @@
-import type { LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { InspectTabsCloseResponseSchema, InspectWorktreeRemovalResponseSchema, RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { LayoutCommandCommittedSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandRejectedSchema, LayoutCommandRejectionReason } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout'
+import { emitSetTabPinned } from '~/stores/tabOps'
 import { deferred, settle } from '~/test-support/async'
-import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { snapshotFromLayoutState } from '~/test-support/layoutState'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useWorktreeCloseReview } from './useWorktreeCloseReview'
-
-function snapshotFromLayoutState(state: LayoutState | null | undefined) {
-  if (!state)
-    return undefined
-  return create(LayoutStateSnapshotSchema, {
-    userId: state.userId,
-    rev: state.rev,
-    workspaces: Object.values(state.workspaces).map(ws => ({
-      workspaceId: ws.workspaceId,
-      rootNodeId: ws.rootNodeId,
-      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
-    })),
-    nodes: Object.values(state.nodes).map(n => ({
-      nodeId: n.nodeId,
-      workspaceId: n.workspaceId,
-      kind: n.kind,
-      parentId: n.parentId,
-      position: n.position,
-      direction: n.direction ?? 0,
-      ratios: [...n.ratios],
-      gridRows: n.gridRows,
-      gridCols: n.gridCols,
-      rowRatios: [...n.rowRatios],
-      colRatios: [...n.colRatios],
-    })),
-    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
-      windowId: fw.windowId,
-      workspaceId: fw.workspaceId,
-      rootNodeId: fw.rootNodeId,
-      x: fw.x,
-      y: fw.y,
-      width: fw.width,
-      height: fw.height,
-      opacity: fw.opacity,
-    })),
-    tabs: Object.values(state.tabs).map(t => ({
-      tab: { tabType: t.tabType, tabId: t.tabId },
-      workspaceId: t.workspaceId,
-      tileId: t.tileId,
-      workerId: t.workerId,
-      position: t.position,
-      parentTabId: t.parentTabId,
-      parentRev: t.parentRev,
-      nativeRootAgentId: t.nativeRootAgentId,
-      attentionMode: t.attentionMode,
-      ...(t.displayMode !== undefined
-        ? { displayMode: t.displayMode }
-        : {}),
-      ...(t.fileViewMode !== undefined
-        ? { fileViewMode: t.fileViewMode }
-        : {}),
-      ...(t.fileDiffBase !== undefined
-        ? { fileDiffBase: t.fileDiffBase }
-        : {}),
-      ...(t.artifactViewMode !== undefined
-        ? { artifactViewMode: t.artifactViewMode }
-        : {}),
-    })),
-  })
-}
 
 vi.mock('~/api/clients', () => ({
   layoutClient: {
@@ -186,4 +127,53 @@ describe('reviewed worktree removal', () => {
     }), expect.anything())
     expect(stores.view.getAgentTab('new-agent')).toBeDefined()
   }))
+
+  describe('a pin that changes while the review is open', () => {
+    const setup = (harness: Parameters<Parameters<typeof withTestLayoutBridge>[0]>[0], pinned: boolean) => {
+      vi.clearAllMocks()
+      addTestTab({ type: TabType.AGENT, id: 'primary', tileId: harness.rootTileId, workerId: 'worker', pinned })
+      const stores = createTestTabStores(harness.workspaceId)
+      const actions = useWorktreeCloseReview({
+        ...stores,
+        closeTabWithAction: vi.fn(),
+        retireAgentTabLocally: vi.fn(),
+        ownerWorkspaceFor: vi.fn(),
+        migrateFocusAfterTabClose: vi.fn(),
+      })
+      const direct = [{ tabId: 'primary', tabType: TabType.AGENT }]
+      vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(create(InspectWorktreeRemovalResponseSchema, { liveTabs: direct }))
+      vi.mocked(workerGit.inspectTabsClose).mockResolvedValue(create(InspectTabsCloseResponseSchema, {
+        checkouts: [{ checkoutPath: '/work', tabs: direct }],
+      }))
+      return { actions, reviewed: actions.captureWorktreeTabReview([stores.view.getAgentTab('primary')!]) }
+    }
+
+    it('closes the tabs after an unpin without a second review', () => withTestLayoutBridge(async (harness) => {
+      const { actions, reviewed } = setup(harness, true)
+      emitSetTabPinned(TabType.AGENT, 'primary', false)
+      const onCommit = vi.fn(async () => ({ kind: 'committed' as const, value: create(LayoutCommandCommittedSchema, {}) }))
+      harness.onCommit = onCommit
+      expect(await actions.closeWorktreeTabsKeeping('worker', '/work', reviewed)).toBe(true)
+      expect(onCommit).toHaveBeenCalledOnce()
+    }))
+
+    it.each(['keep', 'delete'])('refreshes the review when the Hub refuses a new pin, action=%s', action => withTestLayoutBridge(async (harness) => {
+      const { actions, reviewed } = setup(harness, false)
+      harness.onCommit = async () => {
+        addTestTab({ type: TabType.AGENT, id: 'primary', tileId: harness.rootTileId, workerId: 'worker', pinned: true })
+        return {
+          kind: 'rejected',
+          reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.TAB_PINNED, message: 'pinned' }),
+        }
+      }
+      const onRefresh = vi.fn()
+      expect(await (action === 'keep'
+        ? actions.closeWorktreeTabsKeeping('worker', '/work', reviewed, onRefresh)
+        : actions.closeReviewedWorktree({ workerId: 'worker', path: '/work', selectionId: 'proof', reviewed, onRefresh }))).toBe(false)
+      expect(onRefresh).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        tabs: [expect.objectContaining({ id: 'primary', pinned: true })],
+      }))
+      expect(showWarnToast).not.toHaveBeenCalled()
+    }))
+  })
 })

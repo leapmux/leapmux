@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
@@ -45,10 +46,11 @@ type rankedItem struct {
 // tab-placement command shares: --first, --last, --before <tab> and
 // --after <tab>. positionSpec reads them back.
 func addPositionFlags(fs *pflag.FlagSet, verb string) {
-	fs.Bool("first", false, fmt.Sprintf("%s first on the destination tile", verb))
-	fs.Bool("last", false, fmt.Sprintf("%s last on the destination tile (default)", verb))
-	fs.String("before", "", fmt.Sprintf("%s right before this tab", verb))
-	fs.String("after", "", fmt.Sprintf("%s right after this tab", verb))
+	const limit = "pinned tabs stay before the unpinned tabs"
+	fs.Bool("first", false, fmt.Sprintf("%s first on the destination tile; %s", verb, limit))
+	fs.Bool("last", false, fmt.Sprintf("%s last on the destination tile; %s (default)", verb, limit))
+	fs.String("before", "", fmt.Sprintf("%s right before this tab; %s", verb, limit))
+	fs.String("after", "", fmt.Sprintf("%s right after this tab; %s", verb, limit))
 }
 
 // positionSpec reads the placement flags of the invocation. A tab that
@@ -225,12 +227,13 @@ func resolvePositionSpec(
 	destTileID, movingTabID string,
 	spec positionSpec,
 ) (resolvedTileID, position string, err error) {
+	movingPinned := movingTabID != "" && state != nil && state.Tabs[movingTabID].GetPinned()
 	switch spec.kind {
 	case positionFirst, positionLast:
 		if destTileID == "" {
 			return "", "", cli.Usagef("%s needs a destination tile", flagLabelForPositionKind(spec.kind))
 		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, destTileID), movingTabID, spec, "tab")
+		pos, err := computeRankedPosition(liveTabPeersOnTile(state, destTileID, movingPinned), movingTabID, spec, "tab")
 		if err != nil {
 			return "", "", err
 		}
@@ -254,7 +257,20 @@ func resolvePositionSpec(
 		if destTileID != "" && destTileID != refTile {
 			return "", "", cli.Usagef("%s refers to tab %s on tile %s, but destination tile is %s", flag, spec.refID, refTile, destTileID)
 		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile), movingTabID, spec, "tab")
+		if ref.GetPinned() != movingPinned {
+			// The Hub puts a new tab at the pin border for every pinned reference tab.
+			if movingTabID != "" && !isPinBorder(state.TabsByTile[refTile], spec) {
+				if movingPinned {
+					return "", "", cli.Usagef("cannot place a pinned tab after an unpinned tab")
+				}
+				return "", "", cli.Usagef("cannot place an unpinned tab before a pinned tab")
+			}
+			spec = positionSpec{kind: positionFirst}
+			if movingPinned {
+				spec = positionSpec{kind: positionLast}
+			}
+		}
+		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, movingPinned), movingTabID, spec, "tab")
 		if err != nil {
 			return "", "", err
 		}
@@ -263,14 +279,33 @@ func resolvePositionSpec(
 	return "", "", cli.Usagef("unknown position kind")
 }
 
-// liveTabPeersOnTile returns the live tabs anchored to tileID as ranked items.
-func liveTabPeersOnTile(state *layoutSnapshot, tileID string) []rankedItem {
+// isPinBorder reports whether spec asks for the place between the last pinned
+// tab and the first unpinned tab of tileTabs, which are in tab bar order. A
+// pinned tab can go there as the last pinned tab, and an unpinned tab as the
+// first unpinned tab.
+func isPinBorder(tileTabs []*leapmuxv1.LayoutTabRecord, spec positionSpec) bool {
+	place := slices.IndexFunc(tileTabs, func(t *leapmuxv1.LayoutTabRecord) bool {
+		return t.GetTab().GetTabId() == spec.refID
+	})
+	if spec.kind == positionAfter {
+		place++
+	}
+	pinnedCount := 0
+	for pinnedCount < len(tileTabs) && tileTabs[pinnedCount].GetPinned() {
+		pinnedCount++
+	}
+	return place == pinnedCount
+}
+
+// liveTabPeersOnTile returns the live tabs anchored to tileID in the given pin
+// partition as ranked items.
+func liveTabPeersOnTile(state *layoutSnapshot, tileID string, pinned bool) []rankedItem {
 	if state == nil || tileID == "" {
 		return nil
 	}
 	var out []rankedItem
 	for _, t := range state.Tabs {
-		if t.GetTileId() != tileID {
+		if t.GetTileId() != tileID || t.GetPinned() != pinned {
 			continue
 		}
 		out = append(out, rankedItem{

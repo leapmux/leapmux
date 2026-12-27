@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
 )
 
 func TestCloseTile_InverseSplit_EmptySibling(t *testing.T) {
@@ -273,4 +274,32 @@ func TestCloseTile_InverseSplit_TabsOnBothSidesWithChain(t *testing.T) {
 	assert.Equal(t, "A", next.Tabs["tab-keep"].GetTileId())
 	assert.Nil(t, next.Nodes["A_top"])
 	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, next.Nodes["A"].GetKind())
+}
+
+func TestTileClose_PinnedTabsBlockCloseAndAllowMove(t *testing.T) {
+	state := newStateBuilder().
+		workspace("ws-1", "root").
+		splitNode("root", "", "").
+		leafNode("tile-keep", "root", "a").
+		leafNode("tile-src", "root", "b").
+		tabOnWorker("tab-pinned", "tile-src", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		st
+	state.Tabs[0].Pinned = true
+
+	worker := &recordingBusyWorker{}
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+	startCustomSpawnIPC(t, hub, worker)
+
+	f := runControl(t, "tile", "close", "id:tile-src", "--with-tabs", "close").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "tab-pinned")
+	assert.Empty(t, hub.submitted)
+	assert.Empty(t, worker.queriedAgents)
+
+	data := runControl(t, "tile", "close", "id:tile-src", "--with-tabs", "move").Data(t)
+	assert.Equal(t, float64(1), data["tabs_moved"])
+	require.Len(t, hub.submitted, 1)
+	next := validateCommandsAgainstSnapshot(t, state, hub.submitted[0])
+	require.NotNil(t, next.Tabs["tab-pinned"])
+	assert.True(t, next.Tabs["tab-pinned"].GetPinned())
+	assert.Equal(t, "root", next.Tabs["tab-pinned"].GetTileId())
 }

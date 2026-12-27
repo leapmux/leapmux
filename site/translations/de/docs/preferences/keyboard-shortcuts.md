@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -100,6 +100,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Verschiebt den Tab in ein schwebendes Fenster oder zurück in das Hauptfenster. |
 | Locate Active Tab | Unbound | Unbound | Zeigt den aktuellen Tab in der Seitenleiste. |
+| Toggle Pin Tab | Unbound | Unbound | Heftet den aktiven Tab an oder hebt das Anheften auf. |
 
 ### Launcher {#launcher}
 
@@ -274,7 +275,7 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 | Gruppe | IDs |
 | --- | --- |
 | App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout und Ansicht | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Dateien | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

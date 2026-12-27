@@ -59,6 +59,7 @@ export interface LayoutTab {
   readonly tileId: string
   readonly workerId: string
   readonly position: string
+  readonly pinned: boolean
   readonly parentTabId: string
   readonly parentRev: bigint
   readonly nativeRootAgentId: string
@@ -91,6 +92,14 @@ export function emptyLayoutState(userId = ''): LayoutState {
     floatingWindows: {},
     tabs: {},
   }
+}
+
+/** Order pinned tabs before unpinned tabs. An absent `pinned` means unpinned. */
+export function comparePinnedFirst(
+  a: { readonly pinned?: boolean | undefined },
+  b: { readonly pinned?: boolean | undefined },
+): number {
+  return Number(b.pinned ?? false) - Number(a.pinned ?? false)
 }
 
 export function workspaceFromProto(rec: WorkspaceLayoutSummary): LayoutWorkspace {
@@ -141,6 +150,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     tileId: rec.tileId,
     workerId: rec.workerId,
     position: rec.position,
+    pinned: rec.pinned,
     parentTabId: rec.parentTabId,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,

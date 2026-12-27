@@ -150,6 +150,7 @@ export function addTestTab(params: {
   id: string
   tileId: string
   position?: string
+  pinned?: boolean
   workerId?: string
   workspaceId?: string
   parentTabId?: string
@@ -174,6 +175,7 @@ export function addTestTab(params: {
           workspaceId,
           tileId: params.tileId,
           position: params.position ?? 'n',
+          pinned: params.pinned ?? false,
           workerId: params.workerId ?? '',
           parentTabId: params.nativeRootAgentId
             ? ''

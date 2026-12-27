@@ -670,3 +670,36 @@ func TestWorkerRetiresOnlyNativeTranscriptsOfTheExactRetiredRoot(t *testing.T) {
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.NotContains(t, snapTabs(f.snapshot(t)), "active-view")
 }
+
+// The retirement does not ask for a pin: the root is already gone, so a refusal
+// would leave a dead view and make the Worker retry without end.
+func TestWorkerRetiresPinnedNativeTranscript(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createWorkspace(t)
+	req := firstLeafPublication(ws, "pinned-view-root")
+	req.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	root := publishFixtureTab(t, f, f.workerToken, req).GetTab()
+	ctx := publicationConnectorContext(t.Context(), f.workerToken)
+	view, err := f.client.PlaceNativeAgentTab(ctx, &leapmuxv1.PlaceNativeAgentTabRequest{
+		Creation:            firstLeafPublication(ws, "pinned-view").GetCreation(),
+		RootAgentId:         root.GetTabId(),
+		InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+	})
+	require.NoError(t, err)
+	closeRoot := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTabs{
+		CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: []*leapmuxv1.TabIdent{root}},
+	}}
+	pinView := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetTabPinned{
+		SetTabPinned: &leapmuxv1.SetTabPinnedCommand{Tab: view.GetTab(), Pinned: true},
+	}}
+
+	closed := f.exec(t, f.session(), "close-root", closeRoot)
+	require.NotNil(t, closed.GetCommitted(), closed)
+	pinned := f.exec(t, f.session(), "pin-orphaned-view", pinView)
+	require.NotNil(t, pinned.GetCommitted(), pinned)
+
+	_, err = f.client.RetireNativeAgentTabs(ctx, &leapmuxv1.RetireNativeAgentTabsRequest{RetiredRoot: root})
+	require.NoError(t, err)
+	assert.NotContains(t, snapTabs(f.snapshot(t)), view.GetTab().GetTabId())
+}

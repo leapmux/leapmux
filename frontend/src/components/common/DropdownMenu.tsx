@@ -1160,9 +1160,70 @@ export function DropdownMenu(props: DropdownMenuProps) {
     return triggerEl
   }
 
+  // Whether `beforetoggle` said that the popover closes. The `toggle` event then
+  // follows, and it runs `finishClose`.
+  let closeReported = false
+
+  /**
+   * The closing half of the menu. `focusLost` says that the browser already took
+   * the focus out of the popover, so that the trigger must get it back.
+   */
+  const finishClose = (focusLost: boolean) => {
+    setIsOpen(false)
+    // Drop a half-typed type-ahead buffer, so reopening the menu does not
+    // resume a search the user abandoned.
+    clearTimeout(typeAheadTimer)
+    typeAheadBuffer = ''
+    cancelOpenTimers()
+    detachOpenListeners()
+
+    getAnchorElement()?.setAttribute('aria-expanded', 'false')
+    // Drop the press so the next kebab click anchors to the kebab again. A menu
+    // opened by a press has no element anchor to clear `aria-expanded` on -- the
+    // trigger's own copy is reactive on `isOpen()` and falls with it.
+    setPressAnchor(undefined)
+    // Hand the popover back to the platform. A long press opened it as
+    // `manual` and dismissed it by hand (see `showMenuPopover`); every other way
+    // of opening this menu wants the native light dismiss, and the attribute
+    // can only be swapped while it is closed -- which it now is.
+    disarmPressDismiss?.()
+    popoverEl?.setAttribute('popover', 'auto')
+    // Make the closing popover inert and exit focus immediately so Oat's
+    // 250ms `display allow-discrete` transition cannot retain focus or
+    // intercept keyboard input meant for the parent menu or page.
+    if (popoverEl) {
+      const active = document.activeElement
+      const hadFocusInside = active instanceof HTMLElement && popoverEl.contains(active)
+      popoverEl.inert = true
+      if (hadFocusInside)
+        active.blur()
+      if (hadFocusInside || focusLost) {
+        const focusTarget = resolveTriggerFocusTarget()
+        if (
+          focusTarget
+          && focusTarget.isConnected
+          && !focusTarget.hasAttribute('disabled')
+          && !focusTarget.closest('[inert]')
+          && !focusTarget.closest('[popover]:not(:popover-open)')
+        ) {
+          focusWithoutTooltip(focusTarget, { preventScroll: true })
+        }
+      }
+    }
+    props.onToggle?.(false)
+  }
+
   const close = () => {
-    if (popoverEl?.matches(':popover-open'))
+    if (popoverEl?.matches(':popover-open')) {
       popoverEl.hidePopover()
+      return
+    }
+    // The item's handler can move the row that holds this menu, as Pin Tab does.
+    // The browser hides a popover that leaves the document and sends no event, so
+    // the closing half runs here. After `hidePopover`, the `toggle` event runs it.
+    // An unmounted menu is not connected and needs nothing.
+    if (popoverEl?.isConnected && isOpen() && !closeReported)
+      finishClose(document.activeElement === document.body)
   }
 
   const handleToggle = (_e: Event) => {
@@ -1174,111 +1235,71 @@ export function DropdownMenu(props: DropdownMenuProps) {
     const opening = popoverEl?.matches(':popover-open') ?? false
     // A hold that finds an already-open kebab menu hides it only to swap
     // `popover="auto"` to `manual`. That hide is not a user close.
-    if (!opening && swappingHoldMode)
+    if (!opening) {
+      if (!swappingHoldMode)
+        finishClose(false)
       return
-    setIsOpen(opening)
-
-    if (opening) {
-      if (popoverEl)
-        popoverEl.inert = false
-      attachOpenListeners()
-      applyCaps()
-
-      // Position BEFORE the browser paints. `showPopover` already made this
-      // popover `:popover-open`, so it is laid out and measurable here, and the
-      // caps above have settled its width and height.
-      //
-      // This used to happen in a `requestAnimationFrame` ALONE, under a comment
-      // about waiting for Oat's own positioning. Oat never positions it: its
-      // `ot-dropdown` returns early without a `[popovertarget]`, and this
-      // component deliberately renders none (see the keyboard navigation note
-      // above and `renderTrigger` below).
-      // So the popover painted one whole frame at the UA default for
-      // `position: fixed; margin: 0` -- the viewport's top-left corner -- and
-      // then jumped to its anchor. A user sees that as a flash. A test that
-      // re-clicks the trigger finds the popover sitting on top of it, and the
-      // click lands on a menu item instead.
-      reposition()
-      // Again on the next frame, for content that lays out over more than one:
-      // a long list, or a filter box that shrinks it once it renders.
-      scheduleRelayout(false)
-
-      getAnchorElement()?.setAttribute('aria-expanded', 'true')
-
-      // Put focus INSIDE the popover, so the keys below reach it.
-      //
-      // `popover="auto"` moves focus nowhere, so without this the trigger keeps
-      // it and every arrow key and every typed character goes to the document
-      // -- the type-ahead a `<select>` gave for free would need the user to
-      // Tab in first, which is the thing it exists to avoid.
-      //
-      // The POPOVER, not the first item: focusing an item would announce it as
-      // selected and, in a radio menu, read as a change the user did not make.
-      // A caller that wants a specific element focused (SelectMenu's filter
-      // box) does it in its own `onToggle`, which runs after this.
-      //
-      // Deferred one frame, because the popover is not yet visible when
-      // `toggle` fires and `focus()` on a hidden element does nothing.
-      cancelOpenTimers()
-      // Card popovers carry no tabIndex and let their own form controls manage
-      // focus; calling `.focus()` on a card container is a no-op in browsers
-      // and wrongly focuses the unfocusable `<div>` in happy-dom.
-      if (props.as !== 'card') {
-        openFocusRafId = requestAnimationFrame(() => {
-          openFocusRafId = undefined
-          if (holdIsOverMenu())
-            return
-          if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
-            popoverEl.focus({ preventScroll: true })
-        })
-      }
     }
-    else {
-      // Drop a half-typed type-ahead buffer, so reopening the menu does not
-      // resume a search the user abandoned.
-      clearTimeout(typeAheadTimer)
-      typeAheadBuffer = ''
-      cancelOpenTimers()
-      detachOpenListeners()
+    setIsOpen(true)
+    if (popoverEl)
+      popoverEl.inert = false
+    attachOpenListeners()
+    applyCaps()
 
-      getAnchorElement()?.setAttribute('aria-expanded', 'false')
-      // Drop the press so the next kebab click anchors to the kebab again. A menu
-      // opened by a press has no element anchor to clear `aria-expanded` on -- the
-      // trigger's own copy is reactive on `isOpen()` and falls with it.
-      setPressAnchor(undefined)
-      // Hand the popover back to the platform. A long press opened it as
-      // `manual` and dismissed it by hand (see `showMenuPopover`); every other way
-      // of opening this menu wants the native light dismiss, and the attribute
-      // can only be swapped while it is closed -- which it now is.
-      disarmPressDismiss?.()
-      popoverEl?.setAttribute('popover', 'auto')
-      // Make the closing popover inert and exit focus immediately so Oat's
-      // 250ms `display allow-discrete` transition cannot retain focus or
-      // intercept keyboard input meant for the parent menu or page.
-      if (popoverEl) {
-        const active = document.activeElement
-        const hadFocusInside = active instanceof HTMLElement && popoverEl.contains(active)
-        popoverEl.inert = true
-        if (hadFocusInside) {
-          active.blur()
-          const focusTarget = resolveTriggerFocusTarget()
-          if (
-            focusTarget
-            && focusTarget.isConnected
-            && !focusTarget.hasAttribute('disabled')
-            && !focusTarget.closest('[inert]')
-            && !focusTarget.closest('[popover]:not(:popover-open)')
-          ) {
-            focusWithoutTooltip(focusTarget, { preventScroll: true })
-          }
-        }
-      }
+    // Position BEFORE the browser paints. `showPopover` already made this
+    // popover `:popover-open`, so it is laid out and measurable here, and the
+    // caps above have settled its width and height.
+    //
+    // This used to happen in a `requestAnimationFrame` ALONE, under a comment
+    // about waiting for Oat's own positioning. Oat never positions it: its
+    // `ot-dropdown` returns early without a `[popovertarget]`, and this
+    // component deliberately renders none (see the keyboard navigation note
+    // above and `renderTrigger` below).
+    // So the popover painted one whole frame at the UA default for
+    // `position: fixed; margin: 0` -- the viewport's top-left corner -- and
+    // then jumped to its anchor. A user sees that as a flash. A test that
+    // re-clicks the trigger finds the popover sitting on top of it, and the
+    // click lands on a menu item instead.
+    reposition()
+    // Again on the next frame, for content that lays out over more than one:
+    // a long list, or a filter box that shrinks it once it renders.
+    scheduleRelayout(false)
+
+    getAnchorElement()?.setAttribute('aria-expanded', 'true')
+
+    // Put focus INSIDE the popover, so the keys below reach it.
+    //
+    // `popover="auto"` moves focus nowhere, so without this the trigger keeps
+    // it and every arrow key and every typed character goes to the document
+    // -- the type-ahead a `<select>` gave for free would need the user to
+    // Tab in first, which is the thing it exists to avoid.
+    //
+    // The POPOVER, not the first item: focusing an item would announce it as
+    // selected and, in a radio menu, read as a change the user did not make.
+    // A caller that wants a specific element focused (SelectMenu's filter
+    // box) does it in its own `onToggle`, which runs after this.
+    //
+    // Deferred one frame, because the popover is not yet visible when
+    // `toggle` fires and `focus()` on a hidden element does nothing.
+    cancelOpenTimers()
+    // Card popovers carry no tabIndex and let their own form controls manage
+    // focus; calling `.focus()` on a card container is a no-op in browsers
+    // and wrongly focuses the unfocusable `<div>` in happy-dom.
+    if (props.as !== 'card') {
+      openFocusRafId = requestAnimationFrame(() => {
+        openFocusRafId = undefined
+        if (holdIsOverMenu())
+          return
+        if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
+          popoverEl.focus({ preventScroll: true })
+      })
     }
 
-    props.onToggle?.(opening)
+    props.onToggle?.(true)
   }
 
   const handleBeforeToggle = (e: ToggleEvent) => {
+    closeReported = e.newState !== 'open'
     if (e.newState === 'open' && popoverEl)
       popoverEl.inert = false
     props.onBeforeToggle?.(e.newState === 'open')
@@ -1406,17 +1427,10 @@ export function DropdownMenu(props: DropdownMenuProps) {
     clearPointerDownReset?.()
     const actuallyOpen = popoverEl?.matches(':popover-open') ?? false
     if (isOpen() !== actuallyOpen) {
-      setIsOpen(actuallyOpen)
-      if (!actuallyOpen) {
-        if (popoverEl)
-          popoverEl.inert = true
-        clearTimeout(typeAheadTimer)
-        typeAheadBuffer = ''
-        cancelOpenTimers()
-        detachOpenListeners()
-        getAnchorElement()?.setAttribute('aria-expanded', 'false')
-        props.onToggle?.(false)
-      }
+      if (actuallyOpen)
+        setIsOpen(true)
+      else
+        finishClose(false)
     }
     wasOpenOnPointerDown = actuallyOpen
     if (actuallyOpen) {

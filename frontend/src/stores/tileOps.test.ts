@@ -17,6 +17,7 @@ import {
   planTabClose,
   projectLayout,
 } from '~/lib/layout'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import {
   buildCloseFloatingWindowCommand,
   buildCloseTileCommand,
@@ -49,22 +50,18 @@ function seedWorkspaceWithTab(userId: string, wsId: string, rootId: string, tabI
     ...(tabId
       ? {
           tabs: {
-            [tabId]: {
+            [tabId]: makeLayoutTab({
               tabId,
-              tabType: TabType.AGENT,
               workspaceId: wsId,
               tileId: rootId,
               position: 'a',
               workerId: 'w1',
-              parentTabId: '',
               parentRev: 0n,
-              nativeRootAgentId: '',
-              attentionMode: 1,
               displayMode: 0,
               fileViewMode: 0,
               fileDiffBase: 0,
               artifactViewMode: 0,
-            },
+            }),
           },
         }
       : {}),
@@ -207,7 +204,7 @@ describe('buildCloseTileCommand & computeTileClosePromotions', () => {
       ...state,
       tabs: {
         ...state.tabs,
-        child: {
+        child: makeLayoutTab({
           tabId: 'child',
           tabType: TabType.FILE,
           workspaceId: 'w1',
@@ -216,13 +213,11 @@ describe('buildCloseTileCommand & computeTileClosePromotions', () => {
           workerId: 'w1',
           parentTabId: 'parent',
           parentRev: 2n,
-          nativeRootAgentId: '',
-          attentionMode: 1,
           displayMode: 0,
           fileViewMode: 0,
           fileDiffBase: 0,
           artifactViewMode: 0,
-        },
+        }),
       },
     }
     const topology = planTabClose(state, ['parent'], false)

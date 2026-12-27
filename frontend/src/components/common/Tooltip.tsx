@@ -1,6 +1,8 @@
 import type { JSX } from 'solid-js'
+import type { ViewportRect } from '~/lib/visualViewport'
 import { createEffect, createMemo, createSignal, createUniqueId, getOwner, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { clamp } from '~/lib/clamp'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { srOnly } from '~/styles/shared.css'
@@ -13,6 +15,15 @@ export const SHOW_DELAY_MS = 700
 export const HIDE_DELAY_MS = 100
 /** Extra margin around trigger rect for the pointermove hit-test. */
 const HOVER_MARGIN_PX = 4
+/** Distance between the trigger and a tooltip above or below it. */
+const VERTICAL_GAP_PX = 6
+/**
+ * Distance between the trigger and a tooltip beside it. The trigger is an item
+ * of a menu, so the distance also covers the inset and the border of the menu.
+ */
+const HORIZONTAL_GAP_PX = VERTICAL_GAP_PX + DESIGN_TOKENS.overlay.insetPx + 1
+/** Smallest distance between a tooltip and the edge of the visible viewport. */
+const VIEWPORT_MARGIN_PX = 4
 /** Sub-pixel slack when comparing rects/scroll sizes for clip detection. */
 const CLIP_TOLERANCE_PX = 1
 const WHITESPACE_RE = /\s+/
@@ -47,17 +58,46 @@ export function focusWithoutTooltip(el: HTMLElement, options?: FocusOptions): vo
   }
 }
 
+/** Where a tooltip opens when it has room there. */
+export type TooltipPlacement = 'above' | 'right'
+
 interface TooltipPos {
   top: number
   left: number
+  /** Which point of the tooltip lies at `top` and `left`. */
+  transform: 'translate(-50%, -100%)' | 'translate(0, -50%)'
 }
 
-/** Position a tooltip above `rect`, horizontally centered (`translate(-50%, -100%)`). */
+/** The position of a tooltip that never opened. Nothing renders it. */
+const UNPLACED: TooltipPos = { top: 0, left: 0, transform: 'translate(-50%, -100%)' }
+
+/** Position a tooltip above `rect`, horizontally centered. */
 function positionAboveRect(rect: DOMRect): TooltipPos {
   return {
-    top: rect.top - 6,
+    top: rect.top - VERTICAL_GAP_PX,
     left: rect.left + rect.width / 2,
+    transform: 'translate(-50%, -100%)',
   }
+}
+
+/** Position a tooltip to the right of `rect`, vertically centered. */
+function positionRightOfRect(rect: DOMRect): TooltipPos {
+  return {
+    top: rect.top + rect.height / 2,
+    left: rect.right + HORIZONTAL_GAP_PX,
+    transform: 'translate(0, -50%)',
+  }
+}
+
+/** The position before the size of the tooltip is known. */
+function unclampedTooltipPos(rect: DOMRect, placement: TooltipPlacement): TooltipPos {
+  return placement === 'right'
+    ? positionRightOfRect(rect)
+    : positionAboveRect(rect)
+}
+
+function isSameTooltipPos(a: TooltipPos, b: TooltipPos): boolean {
+  return a.top === b.top && a.left === b.left && a.transform === b.transform
 }
 
 /** True when `(x, y)` lies outside `rect` expanded by `HOVER_MARGIN_PX`. */
@@ -135,7 +175,7 @@ function TooltipPopover(props: {
         style={{
           top: `${props.pos.top}px`,
           left: `${props.pos.left}px`,
-          transform: 'translate(-50%, -100%)',
+          transform: props.pos.transform,
         }}
       >
         {props.children}
@@ -144,39 +184,72 @@ function TooltipPopover(props: {
   )
 }
 
-/** Compute a tooltip's viewport-clamped position relative to `triggerRect`. */
-function computeClampedTooltipPos(el: HTMLDivElement, triggerRect: DOMRect): TooltipPos {
+/**
+ * Place the center of a tooltip of size `size` as near to `center` as the range
+ * `start` to `end` of the viewport allows. A tooltip that is larger than the
+ * range takes the middle of it.
+ */
+function clampTooltipCenter(center: number, size: number, start: number, end: number): number {
+  const min = start + VIEWPORT_MARGIN_PX + size / 2
+  const max = end - VIEWPORT_MARGIN_PX - size / 2
+  return min <= max
+    ? clamp(center, min, max)
+    : start + (end - start) / 2
+}
+
+/**
+ * Compute the position of a tooltip beside `triggerRect`: on the right, or on the
+ * left when the right side has no room. Gives undefined when neither side has room.
+ */
+function computeSidePos(tr: DOMRect, triggerRect: DOMRect, viewport: ViewportRect): TooltipPos | undefined {
+  const pos = positionRightOfRect(triggerRect)
+  const top = clampTooltipCenter(pos.top, tr.height, viewport.top, viewport.bottom)
+  if (pos.left + tr.width <= viewport.right - VIEWPORT_MARGIN_PX)
+    return { ...pos, top }
+  const left = triggerRect.left - HORIZONTAL_GAP_PX - tr.width
+  if (left >= viewport.left + VIEWPORT_MARGIN_PX)
+    return { ...pos, top, left }
+  return undefined
+}
+
+/**
+ * Compute a tooltip's viewport-clamped position relative to `triggerRect`. A
+ * tooltip that has no room beside the trigger, as on a phone, opens above it.
+ */
+function computeClampedTooltipPos(el: HTMLDivElement, triggerRect: DOMRect, placement: TooltipPlacement): TooltipPos {
   const viewport = readViewportRect()
   const tr = el.getBoundingClientRect()
-  let { top, left } = positionAboveRect(triggerRect)
-  const halfW = tr.width / 2
-  const minLeft = viewport.left + halfW + 4
-  const maxLeft = viewport.right - 4 - halfW
-  left = minLeft <= maxLeft
-    ? clamp(left, minLeft, maxLeft)
-    : viewport.left + (viewport.right - viewport.left) / 2
+  const sidePos = placement === 'right'
+    ? computeSidePos(tr, triggerRect, viewport)
+    : undefined
+  if (sidePos)
+    return sidePos
+  const pos = positionAboveRect(triggerRect)
+  const left = clampTooltipCenter(pos.left, tr.width, viewport.left, viewport.right)
+  let top = pos.top
   // Because `TooltipPopover` translates by `-100%` vertically, its rendered top
   // edge when placed above the trigger is `top - tr.height`. Fall back to
   // `tr.top` when `tr.height` is 0 (unstubbed jsdom layout).
   const aboveTop = tr.height > 0
     ? top - tr.height
     : tr.top
-  if (aboveTop < viewport.top + 4)
-    top = triggerRect.bottom + 6 + tr.height
-  return { top, left }
+  if (aboveTop < viewport.top + VIEWPORT_MARGIN_PX)
+    top = triggerRect.bottom + VERTICAL_GAP_PX + tr.height
+  return { ...pos, top, left }
 }
 
-/** Clamp a rendered tooltip horizontally to the visible viewport and flip below `triggerRect` if clipped at the top. */
+/** Move a rendered tooltip into the visible viewport: see {@link computeClampedTooltipPos}. */
 function schedulePositionClamp(
   getTooltipEl: () => HTMLDivElement | undefined,
   triggerRect: DOMRect,
+  placement: TooltipPlacement,
   setPos: (next: TooltipPos) => void,
 ): void {
   requestAnimationFrame(() => {
     const el = getTooltipEl()
     if (!el || !el.isConnected)
       return
-    setPos(computeClampedTooltipPos(el, triggerRect))
+    setPos(computeClampedTooltipPos(el, triggerRect, placement))
   })
 }
 
@@ -224,6 +297,14 @@ export interface TooltipProps {
    * where the tooltip text duplicates the on-screen label.
    */
   showWhen?: 'always' | 'clipped'
+  /**
+   * Where the tooltip opens.
+   * - `'above'` (default): above the target, or below it when there is no room.
+   * - `'right'`: to the right of the target, or to the left when there is no
+   *   room, or as `'above'` when neither side has room. For an item of a menu,
+   *   where a tooltip above the item hides the other items.
+   */
+  placement?: TooltipPlacement
   children: JSX.Element
 }
 
@@ -484,7 +565,8 @@ export function Tooltip(props: TooltipProps) {
    * in.
    */
   const [targetRefusesPointer, setTargetRefusesPointer] = createSignal(false)
-  const [pos, setPos] = createSignal({ top: 0, left: 0 })
+  const [pos, setPos] = createSignal<TooltipPos>(UNPLACED)
+  const placement = () => props.placement ?? 'above'
   const [targetEl, setTargetEl] = createSignal<TooltipTarget | undefined>()
   const timers = createTooltipTimers()
   let warnedInvalidChild = false
@@ -630,17 +712,14 @@ export function Tooltip(props: TooltipProps) {
     activeHide?.()
     activeHide = dismiss
 
-    // Position above the trigger, centered horizontally.
-    // transform: translate(-50%, -100%) places the tooltip's
-    // bottom-center at this point.
-    setPos(positionAboveRect(rect))
+    setPos(unclampedTooltipPos(rect, placement()))
     setVisible(true)
 
     // Start watching pointer position as a fallback for mouseleave.
     document.addEventListener('pointermove', onPointerMove)
 
     // Clamp to viewport after the tooltip renders.
-    schedulePositionClamp(tooltipEl, rect, setPos)
+    schedulePositionClamp(tooltipEl, rect, placement(), setPos)
   }
 
   // Reposition the top-layer tooltip when the visual viewport resizes, scrolls,
@@ -657,9 +736,9 @@ export function Tooltip(props: TooltipProps) {
       const rect = target.getBoundingClientRect()
       const el = tooltipEl()
       if (el && el.isConnected)
-        setPos(computeClampedTooltipPos(el, rect))
+        setPos(computeClampedTooltipPos(el, rect, placement()))
       else
-        setPos(positionAboveRect(rect))
+        setPos(unclampedTooltipPos(rect, placement()))
     })
     onCleanup(unsubscribe)
   })
@@ -674,8 +753,8 @@ export function Tooltip(props: TooltipProps) {
       const target = targetEl()
       if (!target || !target.isConnected || !el.isConnected)
         return
-      const next = computeClampedTooltipPos(el, target.getBoundingClientRect())
-      setPos(prev => (prev.top === next.top && prev.left === next.left
+      const next = computeClampedTooltipPos(el, target.getBoundingClientRect(), placement())
+      setPos(prev => (isSameTooltipPos(prev, next)
         ? prev
         : next))
     })
@@ -925,7 +1004,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
   const tooltipId = createUniqueId()
   const domId = `tooltip-${tooltipId}`
   const [visible, setVisible] = createSignal(false)
-  const [pos, setPos] = createSignal<TooltipPos>({ top: 0, left: 0 })
+  const [pos, setPos] = createSignal<TooltipPos>(UNPLACED)
   const [anchor, setAnchor] = createSignal<AnchoredState | undefined>(undefined)
   const [displayText, setDisplayText] = createSignal('')
   const timers = createTooltipTimers()
@@ -1024,7 +1103,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
       pointerMoveListening = true
       document.addEventListener('pointermove', onPointerMove)
     }
-    schedulePositionClamp(() => tooltipEl, rect, setPos)
+    schedulePositionClamp(() => tooltipEl, rect, 'above', setPos)
   }
 
   // Reposition the top-layer tooltip when the visual viewport shifts while open.
@@ -1039,7 +1118,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
       }
       const rect = current.target.getBoundingClientRect()
       if (tooltipEl && tooltipEl.isConnected)
-        setPos(computeClampedTooltipPos(tooltipEl, rect))
+        setPos(computeClampedTooltipPos(tooltipEl, rect, 'above'))
       else
         setPos(positionAboveRect(rect))
     })
@@ -1118,7 +1197,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
     }
     setDisplayText(text)
     if (untrack(visible)) {
-      schedulePositionClamp(() => tooltipEl, target.getBoundingClientRect(), setPos)
+      schedulePositionClamp(() => tooltipEl, target.getBoundingClientRect(), 'above', setPos)
     }
     else if (!timers.hasShowTimer()) {
       timers.scheduleShow(present)

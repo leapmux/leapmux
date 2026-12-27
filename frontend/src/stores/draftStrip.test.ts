@@ -47,4 +47,28 @@ describe('draftStrip', () => {
       },
     ])).toEqual(['new', 'draft'])
   })
+
+  it('clamps drafts after pinned tabs so drafts never render before or between pinned tabs', () => {
+    const tab = (id: string, pinned: boolean): Tab => ({
+      id,
+      workspaceId: 'w',
+      type: TabType.TERMINAL,
+      workerId: 'host',
+      pinned,
+    })
+    const tabs = [tab('p1', true), tab('p2', true), tab('u1', false)]
+    const ids = (draft: { id: string, leftId?: string, rightId?: string }) =>
+      draftStrip(tabs, [draft]).map(row => row.kind === 'draft' ? row.draft.id : row.tab.id)
+
+    // Gap 0 (before first pinned tab) clamps after p2.
+    expect(ids({ id: 'd0', rightId: 'p1' })).toEqual(['p1', 'p2', 'd0', 'u1'])
+    // Gap 1 (between p1 and p2) clamps after p2.
+    expect(ids({ id: 'd1', leftId: 'p1', rightId: 'p2' })).toEqual(['p1', 'p2', 'd1', 'u1'])
+    // Gap inside unpinned partition stays untouched.
+    expect(ids({ id: 'd2', leftId: 'u1' })).toEqual(['p1', 'p2', 'u1', 'd2'])
+    // All tabs pinned clamps to the end.
+    expect(draftStrip([tab('p1', true), tab('p2', true)], [{ id: 'd3', rightId: 'p1' }]).map(
+      row => row.kind === 'draft' ? row.draft.id : row.tab.id,
+    )).toEqual(['p1', 'p2', 'd3'])
+  })
 })

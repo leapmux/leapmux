@@ -18,6 +18,7 @@ function renderedTab(overrides: Partial<RenderedTab> & Pick<RenderedTab, 'tabId'
     workerId: 'w-1',
     tileId: 'tile-1',
     position: 'n',
+    pinned: false,
     parentTabId: '',
     parentRev: 0n,
     attentionMode: TabAttentionMode.NORMAL,

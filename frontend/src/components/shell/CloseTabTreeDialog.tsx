@@ -23,6 +23,7 @@ import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/pro
 import { formatErrorMessage } from '~/lib/errors'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as styles from './CloseTabTreeDialog.css'
+import { PinnedTabsAlert } from './PinnedTabsAlert'
 import { TabBusyDetails } from './TabBusyDetails'
 
 export interface CloseCheckout {
@@ -278,8 +279,15 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       : 'Worktrees'}`
   })
 
+  // The present pin, because the user can unpin a tab while this dialog is open. A
+  // tab that disappeared blocks nothing.
+  const isPinned = (tab: Tab) => Boolean((props.lookupTab
+    ? props.lookupTab(tab.type, tab.id)
+    : tab)?.pinned)
+  const pinnedCount = createMemo(() => props.review.tabs.filter(isPinned).length)
+
   const submit = async () => {
-    if (pending())
+    if (pending() || pinnedCount() > 0)
       return
     setPending(true)
     setMessage('')
@@ -321,12 +329,22 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   return (
     <Dialog title="Close Tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
+        <PinnedTabsAlert count={pinnedCount()} canMove={Boolean(props.onMove)} data-testid="close-tab-tree-pinned-alert" />
         <Show when={props.review.tabs.length > 0}>
           <section class={styles.sectionBlock}>
             <h3 class={styles.sectionHeading}>Tabs to close</h3>
             <ul class={styles.tabs}>
               <For each={props.review.tabs}>
-                {tab => <li>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</li>}
+                {tab => (
+                  <li class={styles.tabListItem}>
+                    <span class={styles.tabRow}>
+                      <span>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</span>
+                      <Show when={isPinned(tab)}>
+                        <span class="badge compact" data-variant="secondary">Pinned</span>
+                      </Show>
+                    </span>
+                  </li>
+                )}
               </For>
             </ul>
           </section>
@@ -390,10 +408,10 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         <Show
           when={selectedRows().length > 0}
           fallback={(
-            <button type="button" disabled={pending()} onClick={() => void submit()}>{actionText()}</button>
+            <button type="button" disabled={pending() || pinnedCount() > 0} onClick={() => void submit()}>{actionText()}</button>
           )}
         >
-          <ConfirmButton disabled={pending()} confirmLabel={`Confirm ${actionText()}`} onClick={() => void submit()}>
+          <ConfirmButton disabled={pending() || pinnedCount() > 0} confirmLabel={`Confirm ${actionText()}`} onClick={() => void submit()}>
             {actionText()}
           </ConfirmButton>
         </Show>

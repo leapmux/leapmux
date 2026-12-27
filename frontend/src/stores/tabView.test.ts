@@ -1,3 +1,4 @@
+import type { Tab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { LayoutState, Projection } from '~/lib/layout'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
@@ -10,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandSchema, NodeKind, SetTabAttentionModeCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { getLayoutBridge } from '~/lib/layout'
@@ -128,7 +129,7 @@ function mountView() {
 }
 
 // The companion shells behind the quake panels. They exist on a worker but not
-// in the CRDT, so they must be reachable by the terminal DATA path and by
+// in the Hub layout, so they must be reachable by the terminal DATA path and by
 // nothing else -- every placement-shaped lookup has to keep refusing them, or
 // one turns up in the tab strip.
 describe('tabView detached terminals', () => {
@@ -377,7 +378,7 @@ describe('tabView', () => {
     })
   })
 
-  it('carries worker metadata that the CRDT does not have', () => {
+  it('carries worker metadata that the Hub layout does not have', () => {
     withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
@@ -533,7 +534,7 @@ describe('tabView', () => {
         metadata.patch('a1', { title: 'My Agent' })
         expect(view.forWorkspace(harness.workspaceId)).toHaveLength(1)
 
-        // The Batch frame lands; the cell node's EntityMaterialized frame has not.
+        // The snapshot holds the tab, but not the node of its new tile.
         patchTab(harness, 'a1', { tileId: 'cell-not-yet-materialized' })
 
         const tabs = view.forWorkspace(harness.workspaceId)
@@ -572,8 +573,8 @@ describe('tabView', () => {
   /**
    * The join must not propagate on ticks that changed nothing about tabs.
    *
-   * `state` notifies on EVERY CRDT tick by necessity (PendingOpsManager mutates
-   * in place), and a tile drag fires one batch per coalesced pointermove. The
+   * `state` notifies on EVERY change of the layout state, and a tile drag
+   * enqueues one command per coalesced pointermove. The
    * old tab store absorbed this for free by being a fine-grained store; the
    * join needs `placedTabs`' structural `equals`, or every drag frame hands
    * `assembled` a fresh array whose own output array is then fresh too, so
@@ -609,10 +610,7 @@ describe('tabView', () => {
         const baseline = dispose.runs()
         expect(baseline, 'the effect must have run at least once').toBeGreaterThan(0)
 
-        // 20 ticks that touch no tab. Submitting a batch is what bumps the
-        // bridge version signal, exactly as a geometry-only drag frame does;
-        // `recomputeSpeculative` alone would not notify and the test would
-        // pass without proving anything.
+        // 20 state changes that touch no tab, as a geometry-only drag produces.
         for (let i = 0; i < 20; i++)
           harness.mutateConfirmed(state => ({ ...state }))
         await flush()
@@ -959,19 +957,8 @@ describe('tabView', () => {
   })
 
   /**
-   * A tab whose tile chain is momentarily unresolvable -- mid-batch during a
-   * close/undo-split, or between a Batch frame and the EntityMaterialized frame
-   * that creates its new tile -- drops out of the projection's `ownedTabs` while
-   * remaining perfectly alive in the CRDT. Anything that sweeps on "not in
-   * ownedTabs" therefore deletes live state: the tab comes back seconds later
-   * with its title, git badges and terminal scrollback gone for good.
-   *
-   * `state.tabs` is the authoritative "does this tab exist" signal, and it does
-   * not depend on the tile resolving.
-   */
-  /**
    * The hold-in-place compensates for ONE thing: a tile id this client has no
-   * record of yet, because the frame that would explain it has not arrived.
+   * record of, because the snapshot does not hold its node.
    * Everything else the projection leaves out of `renderedTabs`, it left out on
    * purpose — a live SPLIT tile is not a leaf, so its tabs are owned but not
    * rendered. Holding those would override the projection with a stale
@@ -1075,7 +1062,7 @@ describe('tabView', () => {
       })
     })
 
-    it('re-assembles nothing on a CRDT tick that moves no tab', async () => {
+    it('re-assembles nothing on a layout change that moves no tab', async () => {
       await withTestLayoutBridge(async (harness) => {
         const counting = countingMetadata()
         const h = createRoot((d) => {
@@ -1200,7 +1187,7 @@ describe('tabView', () => {
   })
 
   /**
-   * `placedTabs` runs on every CRDT tick by construction, and its walk is
+   * `placedTabs` runs on every layout change by construction, and its walk is
    * O(all tabs in the account). The short-circuit is what makes the steady state
    * O(1) -- and what its two gates cost is the subject here, because getting
    * either one wrong loses a tab from the UI rather than just some time.
@@ -1220,9 +1207,9 @@ describe('tabView', () => {
           },
         ]
         // A hand-built pair rather than the bridge: the walk's cost is only
-        // observable by counting reads of `state.tabs`, and the real manager
-        // replaces the whole state object on `recomputeSpeculative`, which would
-        // take the counter with it.
+        // observable by counting reads of `state.tabs`, and the sync engine
+        // replaces the whole state object on each change, which would take the
+        // counter with it.
         const proj = {
           userId: 'u',
           workspaces: new Map(),
@@ -1407,6 +1394,25 @@ describe('tabView', () => {
       })
     })
 
+    it.each([
+      ['displayMode', TabDisplayMode.SPLIT, (tab: Tab | undefined) => tab?.type === TabType.FILE && tab.displayMode, 'split'],
+      ['fileViewMode', TabFileViewMode.SPLIT_DIFF, (tab: Tab | undefined) => tab?.type === TabType.FILE && tab.fileViewMode, 'split-diff'],
+      ['fileDiffBase', TabFileDiffBase.HEAD_VS_STAGED, (tab: Tab | undefined) => tab?.type === TabType.FILE && tab.fileDiffBase, 'head-vs-staged'],
+    ] as const)('applies a write of %s to a held tab', (field, value, read, shown) => {
+      withTestLayoutBridge((harness) => {
+        createRoot((dispose) => {
+          const { view } = mountView()
+          addTestTab({ type: TabType.FILE, id: 'f1', tileId: harness.rootTileId, position: 'M', workerId: 'wkr-1' })
+          patchTab(harness, 'f1', { tileId: 'not-yet' })
+          const before = view.getById(TabType.FILE, 'f1')
+          expect(read(before)).not.toBe(shown)
+          patchTab(harness, 'f1', { [field]: value })
+          expect(read(view.getById(TabType.FILE, 'f1'))).toBe(shown)
+          dispose()
+        })
+      })
+    })
+
     it('updates both lineage registers on held rows and preserves their identity on unrelated writes', () => {
       withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
@@ -1538,7 +1544,7 @@ describe('tabView', () => {
           expect(view.getById(TabType.AGENT, 'a1'), 'held').toBeDefined()
 
           removeTab(harness, 'a1')
-          expect(view.getById(TabType.AGENT, 'a1'), 'gone from the CRDT, gone from the view').toBeUndefined()
+          expect(view.getById(TabType.AGENT, 'a1'), 'gone from the layout, gone from the view').toBeUndefined()
           expect(view.all().map(t => t.id), 'and the rest are untouched').toEqual(['a2'])
           dispose()
         })
@@ -1553,8 +1559,8 @@ describe('tabView', () => {
      * genuinely has to be re-checked every tick: its tile record may arrive, its
      * `worker_id` may be written, its own record may be redacted. Re-checking the
      * REMEMBERED candidates is what makes that cost O(held) instead of O(every
-     * tab in the account), and a hold can last indefinitely -- `EntityRemoved` on
-     * the tile deletes the record for good.
+     * tab in the account), and a hold lasts until a later snapshot resolves the
+     * tab.
      *
      * `Object.values(state.tabs)` is the account-wide walk and is the only thing
      * here that ENUMERATES the tab map; a scoped re-check reads `state.tabs[id]`.
@@ -1649,7 +1655,7 @@ describe('tabView', () => {
           const state = harness.speculativeState
           expect(state.tabs.a1, 'still live').toBeDefined()
           expect(liveTabIds(state).has('a1'), 'an unresolvable tab is still live').toBe(true)
-          // The sweep's real question, transcribed: retire every row the CRDT
+          // The sweep's real question, transcribed: retire every row the layout
           // has no live record for. Passing an EMPTY set instead would assert
           // nothing -- `dropTabs` returns early on one, so the expectations
           // below would hold for any implementation, including one that
@@ -1742,11 +1748,11 @@ describe('tabView', () => {
 
   /**
    * Both sort keys are ordered by CODE POINT everywhere else in the system —
-   * `project()` sorts by `cmpStr`, and `ops.ts`'s `liveTabsOnTile` promises in
-   * its own doc that "the visible order is identical before and after". Intl
-   * collation breaks that promise, so the join must not use `localeCompare`.
+   * `sortTabsDeterministically` and the Hub's `ORDER BY` compare the same keys
+   * bytewise. Intl collation gives a different order, so the join must not use
+   * `localeCompare`.
    */
-  describe('ordering agrees with the crdt layer, not with Intl collation', () => {
+  describe('ordering agrees with the layout reducer, not with Intl collation', () => {
     it('breaks a position tie by code point, so mixed-case ids do not reorder', () => {
       // nanoid ids are mixed-case (`A-Za-z0-9`). Case-insensitive collation
       // puts 'a…' before 'Z…' in EVERY locale, while code-point order puts
@@ -2274,6 +2280,54 @@ describe('tabView', () => {
 
         agentActivity.forget('a1')
         expect(view.getAgentTab('a1')?.agentActivityState).toBeUndefined()
+
+        dispose()
+      })
+    })
+  })
+
+  it('orders pinned tabs before unpinned tabs in forWorkspace and forTile and updates held pinned state', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const { view } = mountView()
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'unpinned-early',
+          tileId: harness.rootTileId,
+          position: 'a',
+          pinned: false,
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'pinned-late',
+          tileId: harness.rootTileId,
+          position: 'z',
+          pinned: true,
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'pinned-early',
+          tileId: harness.rootTileId,
+          position: 'm',
+          pinned: true,
+        })
+
+        expect(view.forWorkspace(harness.workspaceId).map(t => [t.id, t.pinned])).toEqual([
+          ['pinned-early', true],
+          ['pinned-late', true],
+          ['unpinned-early', false],
+        ])
+        expect(view.forTile(harness.rootTileId).map(t => t.id)).toEqual([
+          'pinned-early',
+          'pinned-late',
+          'unpinned-early',
+        ])
+
+        // Held tab reflects pinned state updates via takeCandidate.
+        patchTab(harness, 'unpinned-early', { tileId: 'unknown-tile' })
+        expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(false)
+        patchTab(harness, 'unpinned-early', { pinned: true })
+        expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(true)
 
         dispose()
       })

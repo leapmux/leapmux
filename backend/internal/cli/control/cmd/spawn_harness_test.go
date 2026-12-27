@@ -108,6 +108,9 @@ type recordingHub struct {
 	// the layout snapshot. A test that needs the layout bootstrap to fail, or
 	// to stay in flight, supplies it.
 	onGetLayoutSnapshot func(ctx context.Context) ([]byte, error)
+	// layoutOf, when non-nil, answers GetLayoutSnapshot with the workspaces that
+	// the request selects, as the Hub does. `layout` ignores that selection.
+	layoutOf func(workspaceIDs []string) (*leapmuxv1.LayoutStateSnapshot, error)
 
 	// layout, when non-nil, answers GetLayoutSnapshot with this snapshot.
 	// A command that bootstraps the layout (every `tab` mutation) needs one
@@ -338,6 +341,16 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		return proto.Marshal(&leapmuxv1.LocateTileResponse{WorkspaceId: "ws-1"})
 	case procedure == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure && h.onGetLayoutSnapshot != nil:
 		return h.onGetLayoutSnapshot(ctx)
+	case procedure == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure && h.layoutOf != nil:
+		var req leapmuxv1.GetLayoutSnapshotRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		snapshot, err := h.layoutOf(req.GetWorkspaceIds())
+		if err != nil {
+			return nil, err
+		}
+		return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: snapshot})
 	case procedure == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure && h.layout != nil:
 		return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: h.layout})
 	case procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure && h.onExecuteCommand != nil:

@@ -522,6 +522,7 @@ describe('createWorkerLifecycle', () => {
       workspaceId: 'ws',
       tileId: 'tile',
       position: 'a',
+      pinned: false,
       parentTabId: '',
       nativeRootAgentId: '',
       attentionMode: 1,

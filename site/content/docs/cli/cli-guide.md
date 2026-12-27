@@ -141,12 +141,13 @@ A script can also use the exit code. The [CLI Reference](/docs/reference/cli-ref
 
 ## What a command refuses
 
-Four checks protect your work from a wrong command. The error message tells you which flag to add:
+Five checks protect your work from a wrong command. The error message tells you which flag to add, or which command to run first:
 
 | The command would | Exit code | To do it anyway |
 | --- | --- | --- |
 | Close the tab, tile, window, or workspace that runs it | 5 | `--allow-self` |
 | Close or restart a tab that works | 5 | `--allow-busy` |
+| Close a pinned tab, alone or with its parent, tile, or window | 1 | Run `leapmux tab unpin <tab>` first |
 | Close the last tab of a worktree, or of a branch with changes that exist nowhere else | 2 | `--worktree keep`, `push`, or `discard` |
 | Delete commits that exist nowhere else, or a worktree with uncommitted changes | 5, or 2 for `--worktree discard` | `--force` |
 

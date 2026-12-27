@@ -111,6 +111,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Searches all workspaces. Questions and approval prompts come first. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Moves the tab into a floating window, or back into the main window. |
 | Locate Active Tab | Unbound | Unbound | Shows the current tab in the sidebar. |
+| Toggle Pin Tab | Unbound | Unbound | Pins or unpins the active tab. |
 
 ### Launcher
 
@@ -305,7 +306,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | Group | IDs |
 | --- | --- |
 | App and workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

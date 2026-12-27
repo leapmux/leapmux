@@ -1,26 +1,29 @@
 /// <reference types="vitest/globals" />
 import type { Tab } from './tab.types'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutBridge, LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { LayoutBridge, LayoutCommandOutcome, LayoutState, LayoutTab } from '~/lib/layout'
 import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SplitDirection, TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
+  LayoutCommandSchema,
+  MoveTabCommandSchema,
   NodeKind,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
+import { applyLayoutCommand, cmpStr, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { tabKey } from './tab.helpers'
 import { createTabMetadataStore } from './tabMetadata.store'
 import {
@@ -32,11 +35,11 @@ import {
   emitRemoveTabs,
   emitReorderTabs,
   emitSetTabAttentionMode,
+  emitSetTabPinned,
   emitSetTabPosition,
   emitSetTabPresentation,
   hasLiveTabRecord,
-  positionAfterKey,
-  positionAtEnd,
+  partitionedInsertPosition,
   promoteTabToNormalWithAck,
   removeArtifactTabConfirmed,
   setTabParent,
@@ -63,6 +66,64 @@ function seedLeafChild(harness: TestLayoutBridgeHandle, leafId: string) {
       },
     },
   }))
+}
+
+/**
+ * Installs a bridge that runs the real sync engine on one tile, with fake timers,
+ * so that a test can queue several commands inside the 16 ms batch window.
+ */
+function installEngineBridge(tabs: readonly LayoutTab[]) {
+  vi.useFakeTimers()
+  const initial: LayoutState = {
+    ...emptyLayoutState('u-engine'),
+    workspaces: {
+      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [] },
+    },
+    nodes: {
+      'root-1': {
+        nodeId: 'root-1',
+        workspaceId: 'ws-1',
+        kind: NodeKind.LEAF,
+        parentId: '',
+        position: '',
+        direction: SplitDirection.UNSPECIFIED,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+      },
+    },
+    tabs: Object.fromEntries(tabs.map(record => [record.tabId, record])),
+  }
+  const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
+  const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
+    lane: 'layout',
+    initialState: initial,
+    reducer: applyLayoutCommand,
+    send: async (entries) => {
+      dispatched.push([...entries])
+      return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+    },
+  })
+  const bridge: LayoutBridge = {
+    workspaceId: () => 'ws-1',
+    confirmedState: engine.confirmed,
+    speculativeState: engine.speculative,
+    enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
+    commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+    submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+    flushThrough: seq => engine.flushThrough(seq),
+    flushNow: opts => engine.flushNow(opts),
+    latestSeqForTile: () => 0,
+  }
+  setLayoutBridge(bridge)
+  const dispose = () => {
+    setLayoutBridge(null)
+    engine.dispose()
+    vi.useRealTimers()
+  }
+  return { engine, dispatched, dispose }
 }
 
 function lastCommand(harness: TestLayoutBridgeHandle) {
@@ -279,64 +340,7 @@ describe('tabOps', () => {
     })
 
     it('preserves disjoint presentation field updates and coalesces same-field updates within the 16 ms SyncEngine window', async () => {
-      vi.useFakeTimers()
-      const initial: LayoutState = {
-        ...emptyLayoutState('u-pres'),
-        workspaces: {
-          'ws-test': { workspaceId: 'ws-test', rootNodeId: 'main-tile', pins: [] },
-        },
-        nodes: {
-          'main-tile': {
-            nodeId: 'main-tile',
-            workspaceId: 'ws-test',
-            kind: NodeKind.LEAF,
-            parentId: '',
-            position: '',
-            direction: SplitDirection.UNSPECIFIED,
-            ratios: [],
-            gridRows: 0,
-            gridCols: 0,
-            rowRatios: [],
-            colRatios: [],
-          },
-        },
-        tabs: {
-          f1: {
-            tabType: TabType.FILE,
-            tabId: 'f1',
-            workspaceId: 'ws-test',
-            tileId: 'main-tile',
-            workerId: 'w-1',
-            position: 'n',
-            parentTabId: '',
-            parentRev: 0n,
-            nativeRootAgentId: '',
-            attentionMode: TabAttentionMode.NORMAL,
-          },
-        },
-      }
-      const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
-      const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
-        lane: 'layout',
-        initialState: initial,
-        reducer: applyLayoutCommand,
-        send: async (entries) => {
-          dispatched.push([...entries])
-          return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
-        },
-      })
-      const bridge: LayoutBridge = {
-        workspaceId: () => 'ws-test',
-        confirmedState: engine.confirmed,
-        speculativeState: engine.speculative,
-        enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
-        commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
-        submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
-        flushThrough: seq => engine.flushThrough(seq),
-        flushNow: opts => engine.flushNow(opts),
-        latestSeqForTile: () => 0,
-      }
-      setLayoutBridge(bridge)
+      const { engine, dispatched, dispose } = installEngineBridge([makeLayoutTab({ tabType: TabType.FILE, tabId: 'f1' })])
       try {
         emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'unified-diff' })
         emitSetTabPresentation(TabType.FILE, 'f1', { fileDiffBase: 'head-vs-staged' })
@@ -361,9 +365,7 @@ describe('tabOps', () => {
         expect(sentModes.some(v => v?.displayMode === TabDisplayMode.SPLIT)).toBe(true)
       }
       finally {
-        setLayoutBridge(null)
-        engine.dispose()
-        vi.useRealTimers()
+        dispose()
       }
     })
   })
@@ -424,6 +426,7 @@ describe('tabOps', () => {
             tileId: 'main-tile',
             workerId: 'w-1',
             position: 'a',
+            pinned: false,
             parentTabId: '',
             parentRev: 0n,
             nativeRootAgentId: '',
@@ -436,6 +439,7 @@ describe('tabOps', () => {
             tileId: 'main-tile',
             workerId: 'w-1',
             position: 'b',
+            pinned: false,
             parentTabId: 'p1',
             parentRev: 0n,
             nativeRootAgentId: '',
@@ -648,25 +652,51 @@ describe('tabOps', () => {
   })
 
   describe('emitMergeTabsIntoTile', () => {
-    it('emits MoveTabCommand with monotonically ordered positions for each moved tab', () => {
+    it('appends the tabs in order and leaves each rank to the Hub', () => {
       withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-src')
         seedLeafChild(harness, 'leaf-dst')
-        const sourceTabs = [
-          tab('a1', 'leaf-src', 'M'),
-          tab('t1', 'leaf-src', 'V', TabType.TERMINAL),
-        ]
+        addTestTab({ type: TabType.AGENT, id: 'a1', tileId: 'leaf-src', position: 'M' })
+        addTestTab({ type: TabType.TERMINAL, id: 't1', tileId: 'leaf-src', position: 'V' })
         const before = harness.submittedCommands.length
 
-        emitMergeTabsIntoTile(sourceTabs, [], 'leaf-dst')
+        emitMergeTabsIntoTile([
+          tab('a1', 'leaf-src', 'M'),
+          tab('t1', 'leaf-src', 'V', TabType.TERMINAL),
+        ], 'leaf-dst')
 
-        const emitted = harness.submittedCommands.slice(before)
-        expect(emitted).toHaveLength(2)
-        expect(emitted.every(c => c.kind.case === 'moveTab')).toBe(true)
-        const positions = emitted.map(c => c.kind.case === 'moveTab'
-          ? c.kind.value.position
-          : '')
-        expect(positions[0]! < positions[1]!).toBe(true)
+        expect(harness.submittedCommands.slice(before).map(cmd => cmd.kind.value)).toMatchObject([
+          { tab: { tabId: 'a1' }, targetTileId: 'leaf-dst', position: '' },
+          { tab: { tabId: 't1' }, targetTileId: 'leaf-dst', position: '' },
+        ])
+        const { a1, t1 } = harness.speculativeState.tabs
+        expect([a1?.position, t1?.position]).toEqual(['n', 'o'])
+      })
+    })
+
+    it('gives a merged tab its own rank when another client appends to the tile first', () => {
+      withTestLayoutBridge((harness) => {
+        seedLeafChild(harness, 'leaf-src')
+        seedLeafChild(harness, 'leaf-dst')
+        addTestTab({ type: TabType.AGENT, id: 'resident', tileId: 'leaf-dst', position: 'n' })
+        addTestTab({ type: TabType.AGENT, id: 'merged', tileId: 'leaf-src', position: 'n' })
+        addTestTab({ type: TabType.AGENT, id: 'remote', tileId: harness.rootTileId, position: 'n' })
+
+        emitMergeTabsIntoTile([tab('merged', 'leaf-src', 'n')], 'leaf-dst')
+        // The Hub commits the move of the other client before this merge.
+        harness.applyRemoteCommand(create(LayoutCommandSchema, {
+          kind: {
+            case: 'moveTab',
+            value: create(MoveTabCommandSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'remote' }),
+              targetTileId: 'leaf-dst',
+            }),
+          },
+        }))
+        harness.ackPending()
+
+        const { remote, merged } = harness.confirmedState.tabs
+        expect([remote?.position, merged?.position]).toEqual(['o', 'p'])
       })
     })
 
@@ -674,7 +704,7 @@ describe('tabOps', () => {
       withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-dst')
         const before = harness.submittedCommands.length
-        expect(emitMergeTabsIntoTile([], [], 'leaf-dst')).toBe(0)
+        expect(emitMergeTabsIntoTile([], 'leaf-dst')).toBe(0)
         expect(harness.submittedCommands).toHaveLength(before)
       })
     })
@@ -685,14 +715,14 @@ describe('tabOps', () => {
       withTestLayoutBridge((harness) => {
         const before = harness.submittedCommands.length
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2', 'M')
+        emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2')
 
         expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('moveTab')
         if (cmd?.kind.case === 'moveTab') {
           expect(cmd.kind.value.targetTileId).toBe('tile-W2')
-          expect(cmd.kind.value.position).toBe('M')
+          expect(cmd.kind.value.position).toBe('')
           expect(cmd.kind.value.clearSeparatedParents).toBe(true)
         }
       })
@@ -711,7 +741,7 @@ describe('tabOps', () => {
           attentionMode: TabAttentionMode.DELEGATED,
         })
 
-        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M')
+        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2')
 
         expect(seq).toBeGreaterThan(0)
         expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
@@ -737,7 +767,7 @@ describe('tabOps', () => {
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', onDetachedLinks)
         expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
 
         reply.resolve({
@@ -771,7 +801,7 @@ describe('tabOps', () => {
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', onDetachedLinks)
 
         setLayoutBridge({ ...harness.bridge })
         try {
@@ -908,49 +938,6 @@ describe('tabOps', () => {
         expect(emitReorderTabs(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }), 'ghost')).toBe(0)
         expect(harness.submittedCommands).toHaveLength(before)
       })
-    })
-  })
-
-  describe('position helpers', () => {
-    it('returns a position that sorts after every existing tab from positionAtEnd', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-      ]
-      const pos = positionAtEnd(tabs)
-      expect(pos > 'B').toBe(true)
-    })
-
-    it('handles an empty tile in positionAtEnd', () => {
-      expect(positionAtEnd([])).toBeTruthy()
-    })
-
-    it('slots between the tab that the key identifies and its successor in positionAfterKey', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-        tab('a3', 't', 'C'),
-      ]
-      const pos = positionAfterKey(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }))
-      expect(pos > 'A').toBe(true)
-      expect(pos < 'B').toBe(true)
-    })
-
-    it('appends when positionAfterKey receives no key', () => {
-      const tabs = [
-        tab('a1', 't', 'B'),
-        tab('a2', 't', 'C'),
-      ]
-      expect(positionAfterKey(tabs, undefined) > 'C').toBe(true)
-    })
-
-    it('falls back to the end when positionAfterKey receives an unknown key', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-      ]
-      const pos = positionAfterKey(tabs, 'ghost')
-      expect(pos > 'B').toBe(true)
     })
   })
 })
@@ -1116,6 +1103,183 @@ describe('removeArtifactTabConfirmed', () => {
       }))
 
       await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('hub unreachable')
+    })
+  })
+})
+
+describe('tab pinning operations', () => {
+  const makeTab = (id: string, position: string, pinned: boolean, tileId = 'main-tile'): Tab => ({
+    type: TabType.AGENT,
+    id,
+    workspaceId: 'ws-test',
+    tileId,
+    position,
+    pinned,
+  })
+
+  it('enqueues a SetTabPinnedCommand', () => {
+    withTestLayoutBridge((harness) => {
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: 'a',
+      })
+      const seq = emitSetTabPinned(TabType.AGENT, 'a1', true)
+      expect(seq).toBeGreaterThan(0)
+      expect(harness.speculativeState.tabs.a1?.pinned).toBe(true)
+      const cmd = harness.submittedCommands.at(-1)
+      expect(cmd?.kind.case).toBe('setTabPinned')
+      if (cmd?.kind.case === 'setTabPinned') {
+        expect(cmd.kind.value.tab?.tabId).toBe('a1')
+        expect(cmd.kind.value.pinned).toBe(true)
+      }
+    })
+  })
+
+  // A pin and an unpin each move the tab, from the state before them. So the engine
+  // must send every queued gesture, in order, also on a slow Hub.
+  describe('gestures that queue before the Hub answers', () => {
+    const pinnedTab = makeLayoutTab({ tabId: 'p', position: 'n', pinned: true })
+    const strip = (engine: ReturnType<typeof installEngineBridge>['engine']): Tab[] =>
+      Object.values(engine.speculative()!.tabs)
+        .toSorted((a, b) => Number(b.pinned) - Number(a.pinned) || cmpStr(a.position, b.position))
+        .map(record => makeTab(record.tabId, record.position, record.pinned, record.tileId))
+    const drag = (engine: ReturnType<typeof installEngineBridge>['engine'], from: string, to: string) =>
+      emitReorderTabs(strip(engine), tabKey({ type: TabType.AGENT, id: from }), tabKey({ type: TabType.AGENT, id: to }))
+    const sentKinds = (dispatched: SyncCommandEnvelope<LayoutCommand>[][]) => dispatched.flat().map(entry => entry.cmd.kind.case)
+
+    it('puts a tab first among the unpinned tabs after pin, drag, and unpin', async () => {
+      const { engine, dispatched, dispose } = installEngineBridge([
+        pinnedTab,
+        makeLayoutTab({ tabId: 'a', position: 'c' }),
+        makeLayoutTab({ tabId: 't', position: 'g' }),
+      ])
+      try {
+        emitSetTabPinned(TabType.AGENT, 't', true)
+        drag(engine, 't', 'p')
+        expect(strip(engine).map(tab => tab.id)).toEqual(['t', 'p', 'a'])
+        emitSetTabPinned(TabType.AGENT, 't', false)
+
+        expect(strip(engine).map(tab => tab.id)).toEqual(['p', 't', 'a'])
+        await vi.advanceTimersByTimeAsync(16)
+        expect(sentKinds(dispatched)).toEqual(['setTabPinned', 'reorderTabs', 'setTabPinned'])
+      }
+      finally {
+        dispose()
+      }
+    })
+
+    it('keeps the order of two drags of one tab around a pin', async () => {
+      const { engine, dispatched, dispose } = installEngineBridge([
+        pinnedTab,
+        makeLayoutTab({ tabId: 'q', position: 'nn', pinned: true }),
+        makeLayoutTab({ tabId: 't', position: 'g' }),
+      ])
+      try {
+        drag(engine, 'p', 'q')
+        emitSetTabPinned(TabType.AGENT, 't', true)
+        drag(engine, 'p', 't')
+        const shown = strip(engine).map(tab => tab.id)
+        expect(shown).toEqual(['q', 't', 'p'])
+        await vi.advanceTimersByTimeAsync(16)
+        expect(sentKinds(dispatched)).toEqual(['reorderTabs', 'setTabPinned', 'reorderTabs'])
+        expect(strip(engine).map(tab => tab.id)).toEqual(shown)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('partitions intra-tile drags (leftward and rightward) and clamps cross-partition drops', () => {
+    // Use inverted cross-partition positions (pinned 'm','p','z' > unpinned 'b','d')
+    // so unpartitioned positionAtInsertIdx produces ranks outside the target partition.
+    const p1 = makeTab('p1', 'm', true)
+    const p2 = makeTab('p2', 'p', true)
+    const p3 = makeTab('p3', 'z', true)
+    const u1 = makeTab('u1', 'b', false)
+    const u2 = makeTab('u2', 'd', false)
+    const tileTabs = [p1, p2, p3, u1, u2]
+
+    // Rightward intra-tile drag inside pinned partition: p1 -> p2 lands between p2 ('p') and p3 ('z').
+    const p1ToP2 = partitionedInsertPosition(tileTabs, p1, tabKey(p2))
+    expect(p1ToP2 > 'p' && p1ToP2 < 'z').toBe(true)
+
+    // Rightward intra-tile drag to end of pinned partition: p1 -> p3 lands after p3 ('z').
+    const p1ToP3 = partitionedInsertPosition(tileTabs, p1, tabKey(p3))
+    expect(p1ToP3 > 'z').toBe(true)
+
+    // Leftward intra-tile drag inside pinned partition: p3 -> p1 lands before p1 ('m') and ignores unpinned 'b'/'d'.
+    const p3ToP1 = partitionedInsertPosition(tileTabs, p3, tabKey(p1))
+    expect(p3ToP1 > 'd' && p3ToP1 < 'm').toBe(true)
+
+    // Cross-partition drag: pinned p1 dragged onto unpinned u2 clamps to end of pinned partition (after p3 'z').
+    const p1ToU2 = partitionedInsertPosition(tileTabs, p1, tabKey(u2))
+    expect(p1ToU2 > 'z').toBe(true)
+
+    // Cross-partition drag: unpinned u2 dragged onto pinned p1 or p2 clamps to start of unpinned partition (before u1 'b').
+    const u2ToP1 = partitionedInsertPosition(tileTabs, u2, tabKey(p1))
+    expect(u2ToP1 < 'b').toBe(true)
+    const u2ToP2 = partitionedInsertPosition(tileTabs, u2, tabKey(p2))
+    expect(u2ToP2 < 'b').toBe(true)
+
+    // Cross-tile drop of external unpinned tab onto u2 inserts before u2 (between u1 'b' and u2 'd').
+    const extUnpinned = makeTab('ext', 'z', false, 'other-tile')
+    const extToU2 = partitionedInsertPosition(tileTabs, extUnpinned, tabKey(u2))
+    expect(extToU2 > 'b' && extToU2 < 'd').toBe(true)
+
+    // Omitted or unknown nearTabKey appends at the dragged tab's partition tail; empty targetTabs starts at lexoFirst.
+    const extPinned = makeTab('ext-p', 'a', true, 'other-tile')
+    expect(partitionedInsertPosition(tileTabs, extPinned) > 'z').toBe(true)
+    expect(partitionedInsertPosition(tileTabs, extUnpinned, 'missing:key') > 'd').toBe(true)
+    expect(partitionedInsertPosition([], extPinned)).toBe('n')
+
+    // emitReorderTabs applies partitionedInsertPosition to speculative state for
+    // both cross-partition directions and both intra-tile drag directions.
+    const runReorder = (from: Tab, to: Tab): string => {
+      let result = ''
+      withTestLayoutBridge((harness) => {
+        for (const t of tileTabs) {
+          addTestTab({
+            type: t.type,
+            id: t.id,
+            tileId: harness.rootTileId,
+            position: t.position ?? '',
+            pinned: Boolean(t.pinned),
+          })
+        }
+        emitReorderTabs(tileTabs, tabKey(from), tabKey(to))
+        result = harness.speculativeState.tabs[from.id]?.position ?? ''
+      })
+      return result
+    }
+
+    expect(runReorder(u2, p1) < 'b').toBe(true)
+    expect(runReorder(u2, p2) < 'b').toBe(true)
+    expect(runReorder(p1, u2) > 'z').toBe(true)
+    const reorderRight = runReorder(p1, p2)
+    expect(reorderRight > 'p' && reorderRight < 'z').toBe(true)
+    const reorderLeft = runReorder(p3, p1)
+    expect(reorderLeft > 'd' && reorderLeft < 'm').toBe(true)
+  })
+
+  it('merges pinned and unpinned tabs onto separate tails in emitMergeTabsIntoTile', () => {
+    withTestLayoutBridge((harness) => {
+      seedLeafChild(harness, 'dest')
+      addTestTab({ type: TabType.AGENT, id: 'src-p', tileId: harness.rootTileId, position: 'a', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'src-u', tileId: harness.rootTileId, position: 'b', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'dst-p', tileId: 'dest', position: 'd', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-u', tileId: 'dest', position: 'b', pinned: false })
+
+      const sourceTabs = [
+        makeTab('src-p', 'a', true, harness.rootTileId),
+        makeTab('src-u', 'b', false, harness.rootTileId),
+      ]
+
+      emitMergeTabsIntoTile(sourceTabs, 'dest')
+      expect(harness.speculativeState.tabs['src-p']?.position).toBe('e')
+      expect(harness.speculativeState.tabs['src-u']?.position).toBe('c')
     })
   })
 })

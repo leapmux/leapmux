@@ -52,7 +52,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     }
     if (!bridge || getLayoutBridge() !== bridge || closeState()?.userId !== account)
       return undefined
-    const fresh = await refreshCloseState([])
+    const fresh = await refreshCloseState()
     if (!fresh || getLayoutBridge() !== bridge || closeState()?.userId !== account) {
       showWarnToast('The Hub could not check the tabs for this checkout.')
       return undefined

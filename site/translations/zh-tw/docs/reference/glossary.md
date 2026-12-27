@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -178,7 +178,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Pin（釘選） {#pin}
 
-讓項目保持在原處的標記。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理工作空間](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
+讓項目保持在原處的標記。釘選的分頁會保留在清單最前面，取消釘選之前無法關閉。請參閱[分頁](/docs/workspace/tabs/#pin-a-tab)。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理工作空間](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主要資料夾） {#primary-folder}
 

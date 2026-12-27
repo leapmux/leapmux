@@ -68,9 +68,9 @@ export interface WorkspaceSectionContentProps {
   /**
    * Tile ids in their top-left-first traversal order for the given
    * workspace. Drives the in-tree leaf ordering so it tracks the live
-   * tiling layout. Returns `[]` when no layout is projected yet (the CRDT
-   * bootstrap hasn't landed); the tree falls back to position-only order in
-   * that case.
+   * tiling layout. Returns `[]` when no layout is projected yet (the layout
+   * bootstrap hasn't landed); the tree then sorts by pinned state, and then by
+   * position.
    */
   getTileOrderForWorkspace: (workspaceId: string) => readonly string[]
   onTabClick: (type: TabType, id: string) => void

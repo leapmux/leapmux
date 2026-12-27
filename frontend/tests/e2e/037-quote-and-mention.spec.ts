@@ -15,7 +15,7 @@ import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openFileInDiffMode, openTreeContextMenu, openWorkspace, readAttached, sendMessage, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openFileInDiffMode, openTreeContextMenu, openWorkspace, readAttached, sendMessage, stableBox, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
@@ -370,13 +370,12 @@ test.describe('Quote and Mention', () => {
    */
   async function dragLineNumbers(page: Page, viewer: Locator, fromLine: number, toLine: number): Promise<{ x: number, y: number }> {
     const lineNumber = (line: number) => viewer.locator(`[data-column-number="${line}"]`).filter({ visible: true }).first()
-    await expect(lineNumber(toLine)).toBeVisible()
-    const from = await lineNumber(fromLine).boundingBox()
-    const to = await lineNumber(toLine).boundingBox()
-    expect(from).not.toBeNull()
-    expect(to).not.toBeNull()
-    const end = { x: to!.x + to!.width / 2, y: to!.y + to!.height / 2 }
-    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
+    // The viewer can replace its lines right after the first render. One read of the box can then
+    // return null, because the element that it found is gone.
+    const from = await stableBox(lineNumber(fromLine))
+    const to = await stableBox(lineNumber(toLine))
+    const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 }
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
     await page.mouse.down()
     await page.mouse.move(end.x, end.y, { steps: 10 })
     await page.mouse.up()

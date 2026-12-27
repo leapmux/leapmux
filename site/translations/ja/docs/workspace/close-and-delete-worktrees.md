@@ -3,7 +3,7 @@ title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
@@ -116,6 +116,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 理由 | 対処 |
 | --- | --- |
+| 削除に伴って閉じるタブがピン留めされています。 | 先に[タブのピン留めを解除](/docs/workspace/tabs/#pin-a-tab)します。 |
 | Worktreeがロックされています。 | `git worktree unlock <path>`を実行します。 |
 | 別のworktreeが中に含まれています。 | 先に内側のworktreeを削除します。 |
 | エージェントが追加のフォルダーとして使っています。 | そのエージェントのタブを閉じます。 |

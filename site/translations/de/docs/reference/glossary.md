@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -178,7 +178,7 @@ Eine Auswahl, die alle Berechtigungseinstellungen eines Agents in einem Schritt 
 
 ### Pin (Anheften, Pinnen) {#pin}
 
-Eine Markierung, die etwas an seinem Platz hält. Ein angehefteter Checkout bleibt auch dann in der Seitenleiste, wenn sein letzter Tab geschlossen wurde: siehe [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Ein gepinnter Schlüssel ist der Schlüssel eines Workers, dem Ihr Gerät vertraut: siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
+Eine Markierung, die etwas an seinem Platz hält. Ein angehefteter Tab bleibt am Anfang seiner Liste, und Sie können ihn erst schließen, wenn Sie das Anheften aufgehoben haben: siehe [Tabs](/docs/workspace/tabs/#pin-a-tab). Ein angehefteter Checkout bleibt auch dann in der Seitenleiste, wenn sein letzter Tab geschlossen wurde: siehe [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Ein gepinnter Schlüssel ist der Schlüssel eines Workers, dem Ihr Gerät vertraut: siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
 
 ### Primary folder (Hauptordner) {#primary-folder}
 

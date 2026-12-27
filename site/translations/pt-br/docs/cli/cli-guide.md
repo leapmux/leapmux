@@ -3,7 +3,7 @@ title: "Usar a linha de comando"
 description: "Obtenha o comando leapmux, faça login e controle agentes, terminais e arquivos em um shell. Escolha um destino, leia a saída e saiba o que um comando recusa."
 type: docs
 weight: 1
-source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
+source_blob: 0096dd35f17d705d463101d0f29fc4d5becf8c2f
 ---
 
 O comando `leapmux` faz em um shell o mesmo que você faz no aplicativo: ele inicia agentes, envia mensagens, abre terminais e mostra o que cada um deles faz. `lmx` é um nome curto para ele.
@@ -134,12 +134,13 @@ Um script também pode usar o código de saída. A página [Referência da CLI](
 
 ## O que um comando recusa {#what-a-command-refuses}
 
-Quatro verificações protegem o seu trabalho de um comando errado. A mensagem de erro informa qual opção adicionar:
+Cinco verificações protegem o seu trabalho de um comando errado. A mensagem de erro informa qual opção adicionar ou qual comando rodar primeiro:
 
 | O comando faria o seguinte | Código de saída | Para fazer mesmo assim |
 | --- | --- | --- |
 | Fechar a aba, o tile, a janela ou o workspace em que ele roda | 5 | `--allow-self` |
 | Fechar ou reiniciar uma aba que está trabalhando | 5 | `--allow-busy` |
+| Fechar uma aba fixada, sozinha ou junto com a aba pai, o tile ou a janela dela | 1 | Rode primeiro `leapmux tab unpin <tab>` |
 | Fechar a última aba de uma worktree ou de um branch com alterações que não existem em nenhum outro lugar | 2 | `--worktree keep`, `push` ou `discard` |
 | Excluir commits que não existem em nenhum outro lugar ou uma worktree com alterações sem commit | 5, ou 2 para `--worktree discard` | `--force` |
 

@@ -474,11 +474,14 @@ type layoutTab struct {
 	Title    string `json:"title,omitempty" table:"TITLE"`
 	State    string `json:"state,omitempty" table:"STATE,state"`
 	Position string `json:"position,omitempty"`
+	// Pinned tabs come first on their tile, so Position alone does not give the
+	// order.
+	Pinned bool `json:"pinned"`
 }
 
 // buildLayoutTreeForWorkspace projects one workspace's main tile tree, its
 // live floating windows, and the live tabs placed on nodes belonging to that
-// workspace, ordered by LexoRank position.
+// workspace, in tab bar order.
 func buildLayoutTreeForWorkspace(state *layoutSnapshot, wsID string) layoutTree {
 	rec := state.Workspaces[wsID]
 	out := layoutTree{
@@ -522,29 +525,15 @@ func buildLayoutTreeForWorkspace(state *layoutSnapshot, wsID string) layoutTree 
 		})
 	}
 
-	for _, t := range state.Tabs {
-		if t == nil {
-			continue
+	for tileID := range wsNodes {
+		for _, t := range state.TabsByTile[tileID] {
+			out.TabsByTile[tileID] = append(out.TabsByTile[tileID], layoutTab{
+				ID:       t.GetTab().GetTabId(),
+				Type:     resolve.TabTypeWireName(t.GetTab().GetTabType()),
+				Position: t.GetPosition(),
+				Pinned:   t.GetPinned(),
+			})
 		}
-		tile := t.GetTileId()
-		if tile == "" || !wsNodes[tile] {
-			continue
-		}
-		out.TabsByTile[tile] = append(out.TabsByTile[tile], layoutTab{
-			ID:       t.GetTab().GetTabId(),
-			Type:     resolve.TabTypeWireName(t.GetTab().GetTabType()),
-			Position: t.GetPosition(),
-		})
-	}
-	for tile := range out.TabsByTile {
-		tabs := out.TabsByTile[tile]
-		sort.Slice(tabs, func(i, j int) bool {
-			if tabs[i].Position != tabs[j].Position {
-				return tabs[i].Position < tabs[j].Position
-			}
-			return tabs[i].ID < tabs[j].ID
-		})
-		out.TabsByTile[tile] = tabs
 	}
 	return out
 }

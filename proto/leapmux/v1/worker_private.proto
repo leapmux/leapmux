@@ -384,9 +384,7 @@ message AgentStateLevel {
   bool workspace_archived = 45;
   // Compact active option values (keyed by option group id, excluding empty values).
   map<string, string> option_values = 46;
-  // See AgentInfo.supports_stored_secrets.
-  bool supports_stored_secrets = 47;
-  bool supports_agent_restart = 48;
+  bool supports_agent_restart = 47;
 }
 
 message AgentStateRemoved {

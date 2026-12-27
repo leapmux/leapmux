@@ -6,6 +6,7 @@ package lexorank
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -15,6 +16,22 @@ const (
 	midChar = 'n'
 )
 
+// Valid reports whether rank is a rank that this package can generate: one or
+// more letters from a to z, where the last letter is not a. No rank fits between
+// a rank and the same rank followed by a, so a final a leaves no space for an
+// insertion.
+func Valid(rank string) bool {
+	if rank == "" || rank[len(rank)-1] == minChar {
+		return false
+	}
+	for i := range len(rank) {
+		if rank[i] < minChar || rank[i] > maxChar {
+			return false
+		}
+	}
+	return true
+}
+
 // First returns an initial rank suitable for the first item.
 func First() string {
 	return string(midChar)
@@ -22,7 +39,14 @@ func First() string {
 
 // After returns a rank that sorts after s.
 func After(s string) string {
-	// Append midChar to get something after s.
+	if s == "" {
+		return First()
+	}
+	// Advance the last letter while it can advance, so that a long run of appends
+	// adds one letter for each 12 ranks and not one for each rank.
+	if last := s[len(s)-1]; last >= minChar && last < maxChar {
+		return s[:len(s)-1] + string(rune(last+1))
+	}
 	return s + string(midChar)
 }
 
@@ -97,7 +121,7 @@ func between(a, b string) string {
 		// starting with z cannot advance toward z, so extend a directly.
 		rest := trimTrailing(pa[i+1:], minChar)
 		if len(rest) > 0 && rest[0] >= maxChar {
-			return After(a)
+			return a + string(midChar)
 		}
 		suffix := between(rest, string(maxChar))
 		return pa[:i+1] + suffix
@@ -116,6 +140,30 @@ func padRight(s string, length int) string {
 
 func trimTrailing(s string, c byte) string {
 	return strings.TrimRight(s, string(c))
+}
+
+// InsertAt returns the rank of a new item at index among positions, which are in
+// display order. When no rank fits between the two neighbors, respaced holds a
+// new rank for each entry of positions. Otherwise respaced is nil.
+func InsertAt(positions []string, index int) (rank string, respaced []string, err error) {
+	lower, upper := "", ""
+	if index > 0 {
+		lower = positions[index-1]
+	}
+	if index < len(positions) {
+		upper = positions[index]
+	}
+	rank = Mid(lower, upper)
+	if Valid(rank) && lower < rank && (index == len(positions) || rank < upper) {
+		return rank, nil, nil
+	}
+
+	ranks, err := Spaced(len(positions) + 1)
+	if err != nil {
+		return "", nil, err
+	}
+	rank = ranks[index]
+	return rank, slices.Delete(ranks, index, index+1), nil
 }
 
 // Spaced leaves gaps on both sides of every rank for later insertions.

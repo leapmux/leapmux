@@ -27,6 +27,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Alt+n', command: 'app.newWorkspaceDialog', when: '!dialogOpen' },
   { key: '$mod+u', command: 'app.openUsage', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
   { key: '$mod+Shift+o', command: 'app.toggleFloatingTab', when: '!dialogOpen' },
+  { key: '', command: 'app.togglePinTab', when: '!dialogOpen' },
   // Refresh New Tab precedes Refresh Directory Tree because `resolve` picks
   // the first matching binding: on a New Tab draft, `$mod+r` / `F5` refreshes
   // the launcher's workers, providers, selected catalog, Git info, shells, and

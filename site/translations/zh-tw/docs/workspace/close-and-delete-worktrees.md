@@ -3,7 +3,7 @@ title: "關閉與刪除 worktree"
 description: "決定關閉 Git worktree 的最後一個分頁時如何處理工作成果、在不遺失提交的情況下刪除 worktree，以及清理舊的 worktree。"
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 本頁說明關閉或刪除 [worktree](/docs/workspace/worktrees-and-branches/) 時可能遺失的內容，以及如何尋找並刪除不再需要的 worktree。
@@ -116,6 +116,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 原因 | 處理方式 |
 | --- | --- |
+| 刪除時會關閉的某個分頁已釘選。 | 先[取消釘選該分頁](/docs/workspace/tabs/#pin-a-tab)。 |
 | Worktree 已鎖定。 | 執行 `git worktree unlock <path>`。 |
 | 其中包含另一個 worktree。 | 先刪除內層的 worktree。 |
 | 有代理程式將其作為額外的資料夾使用。 | 關閉該代理程式。 |

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -18,36 +19,17 @@ func gridCellPosition(row, col int) string {
 	return fmt.Sprintf("%d,%d", row, col)
 }
 
+// tabsOnTile returns the live tabs on tileID in tab bar order.
 func tabsOnTile(state *layoutSnapshot, tileID string) []layoutTabRef {
-	if state == nil || tileID == "" {
+	if state == nil {
 		return nil
 	}
-	var rows []*leapmuxv1.LayoutTabRecord
-	for _, tab := range state.Tabs {
-		if tab.GetTileId() == tileID {
-			rows = append(rows, tab)
-		}
+	rows := state.TabsByTile[tileID]
+	refs := make([]layoutTabRef, 0, len(rows))
+	for _, row := range rows {
+		refs = append(refs, refForTab(row))
 	}
-	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
-		if a.GetPosition() != b.GetPosition() {
-			if a.GetPosition() < b.GetPosition() {
-				return -1
-			}
-			return 1
-		}
-		if a.GetTab().GetTabId() < b.GetTab().GetTabId() {
-			return -1
-		}
-		if a.GetTab().GetTabId() > b.GetTab().GetTabId() {
-			return 1
-		}
-		return 0
-	})
-	out := make([]layoutTabRef, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, refForTab(r))
-	}
-	return out
+	return refs
 }
 
 // findHeirTileID finds the nearest surviving leaf sibling (preferring left/up
@@ -149,6 +131,17 @@ func cmdUpdateFloatingWindow(cmd *leapmuxv1.UpdateFloatingWindowCommand) *leapmu
 func cmdCloseTabs(cmd *leapmuxv1.CloseTabsCommand) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: cmd},
+	}
+}
+
+func cmdSetTabPinned(tabType leapmuxv1.TabType, tabID string, pinned bool) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabPinned{
+			SetTabPinned: &leapmuxv1.SetTabPinnedCommand{
+				Tab:    &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID},
+				Pinned: pinned,
+			},
+		},
 	}
 }
 
@@ -283,42 +276,14 @@ func collectSubtreeNodeIDs(state *layoutSnapshot, rootID string) map[string]bool
 	return sub
 }
 
-// tabsInSubtree returns all live tabs anchored to nodeID or any of its
-// descendants, sorted by (tileID, position, tabID).
+// tabsInSubtree returns all live tabs anchored to rootID or any of its
+// descendants, sorted by tile ID and then in tab bar order.
 func tabsInSubtree(state *layoutSnapshot, rootID string) []layoutTabRef {
-	subtree := collectSubtreeNodeIDs(state, rootID)
-	var rows []*leapmuxv1.LayoutTabRecord
-	for _, tab := range state.Tabs {
-		if subtree[tab.GetTileId()] {
-			rows = append(rows, tab)
-		}
+	var refs []layoutTabRef
+	for _, tileID := range slices.Sorted(maps.Keys(collectSubtreeNodeIDs(state, rootID))) {
+		refs = append(refs, tabsOnTile(state, tileID)...)
 	}
-	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
-		if a.GetTileId() != b.GetTileId() {
-			if a.GetTileId() < b.GetTileId() {
-				return -1
-			}
-			return 1
-		}
-		if a.GetPosition() != b.GetPosition() {
-			if a.GetPosition() < b.GetPosition() {
-				return -1
-			}
-			return 1
-		}
-		if a.GetTab().GetTabId() < b.GetTab().GetTabId() {
-			return -1
-		}
-		if a.GetTab().GetTabId() > b.GetTab().GetTabId() {
-			return 1
-		}
-		return 0
-	})
-	out := make([]layoutTabRef, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, refForTab(r))
-	}
-	return out
+	return refs
 }
 
 // findInverseSplitCollapse detects when closing tileID collapses its 2-child

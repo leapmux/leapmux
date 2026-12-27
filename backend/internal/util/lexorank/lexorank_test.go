@@ -1,9 +1,11 @@
 package lexorank
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSpaced(t *testing.T) {
@@ -28,6 +30,39 @@ func TestSpaced(t *testing.T) {
 	}
 }
 
+func TestValid(t *testing.T) {
+	t.Parallel()
+
+	for rank, want := range map[string]bool{
+		"b": true, "n": true, "z": true, "an": true, "ab": true, "zz": true,
+		"": false, "a": false, "na": false, "A": false, "nN": false,
+		"0": false, "n1": false, "n ": false, "`n": false, "n{": false, "é": false,
+	} {
+		assert.Equal(t, want, Valid(rank), "%q", rank)
+	}
+}
+
+// Every rank that comes from valid ranks is valid, so the Hub accepts each
+// position that a client of this package calculates.
+func TestGeneratedRanksAreValid(t *testing.T) {
+	t.Parallel()
+
+	ranks, err := Spaced(300)
+	require.NoError(t, err)
+	ranks = append(ranks, "b", "z", "zz", "an", "ab", "nb", "nnnb", First())
+	slices.Sort(ranks)
+	for i, rank := range ranks {
+		assert.True(t, Valid(rank), "%q", rank)
+		assert.True(t, Valid(After(rank)), "after %q", rank)
+		assert.True(t, Valid(Mid("", rank)), "before %q", rank)
+		for _, upper := range ranks[i+1:] {
+			if upper != rank {
+				assert.True(t, Valid(Mid(rank, upper)), "between %q and %q", rank, upper)
+			}
+		}
+	}
+}
+
 func TestFirst(t *testing.T) {
 	f := First()
 	assert.NotEmpty(t, f)
@@ -40,6 +75,68 @@ func TestAfter(t *testing.T) {
 
 	c := After(b)
 	assert.Greater(t, c, b)
+}
+
+// A rank that grew with each append would make the layout snapshot of a tile
+// larger each time a tab opens last.
+func TestAfterAddsALetterOnlyWhenTheLastOneCannotAdvance(t *testing.T) {
+	t.Parallel()
+
+	for rank, want := range map[string]string{"": "n", "n": "o", "nn": "no", "y": "z", "z": "zn", "nz": "nzn"} {
+		assert.Equal(t, want, After(rank), "%q", rank)
+	}
+	last := ""
+	for range 1000 {
+		next := After(last)
+		require.Greater(t, next, last)
+		last = next
+	}
+	assert.Len(t, last, 77)
+}
+
+func TestInsertAt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		positions []string
+		index     int
+		want      string
+		respaced  bool
+	}{
+		{name: "an empty list", want: "n"},
+		{name: "first", positions: []string{"n", "o"}, index: 0, want: "g"},
+		{name: "between", positions: []string{"b", "y"}, index: 1, want: "m"},
+		{name: "last", positions: []string{"n", "o"}, index: 2, want: "p"},
+		{name: "no space between equal ranks", positions: []string{"n", "n"}, index: 1, respaced: true},
+		{name: "no space before the lowest rank", positions: []string{"a", "b"}, index: 0, respaced: true},
+		{name: "a rank outside the alphabet", positions: []string{"é"}, index: 0, respaced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			before := slices.Clone(tc.positions)
+
+			rank, respaced, err := InsertAt(tc.positions, tc.index)
+
+			require.NoError(t, err)
+			assert.Equal(t, before, tc.positions, "the function keeps its input")
+			ordered := tc.positions
+			if tc.respaced {
+				require.Len(t, respaced, len(tc.positions))
+				ordered = respaced
+			} else {
+				assert.Nil(t, respaced)
+				assert.Equal(t, tc.want, rank)
+			}
+			ordered = slices.Insert(slices.Clone(ordered), tc.index, rank)
+			for i, position := range ordered {
+				assert.True(t, Valid(position), "%q", position)
+				if i > 0 {
+					assert.Less(t, ordered[i-1], position)
+				}
+			}
+		})
+	}
 }
 
 func TestMid(t *testing.T) {

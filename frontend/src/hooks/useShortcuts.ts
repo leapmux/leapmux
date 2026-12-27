@@ -27,14 +27,14 @@ import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
-import { canCloseTab, tabKey } from '~/stores/tab.helpers'
+import { tabKey } from '~/stores/tab.helpers'
 
 export interface UseShortcutsProps {
   view: Pick<TabView, 'forTile' | 'forWorkspace'>
   selection: Pick<TabSelectionStore, 'activeKeyForTile' | 'activeKeyForWorkspace'>
   getActiveWorkspaceId: () => string | null
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
-  tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect'>
+  tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect' | 'handleTogglePin'>
 
   launcher?: Launcher
   onReopenClosedTab?: () => void | Promise<boolean>
@@ -237,6 +237,14 @@ export function useShortcuts(props: UseShortcutsProps): void {
   }, 'Files')
   cmd('app.toggleHiddenFiles', 'Toggle Hidden Files', () => toggleHiddenFiles(), 'Files')
   cmd('app.toggleFloatingTab', 'Toggle Floating Tab', toggleFloatingTab, 'Tab')
+  cmd('app.togglePinTab', 'Toggle Pin Tab', () => {
+    if (currentDraft())
+      return
+    const tab = resolveFocusedTab()
+    if (!tab || props.isActiveWorkspaceArchived())
+      return
+    tabOps.handleTogglePin(tab)
+  }, 'Tab')
   cmd('app.closeActiveTab', 'Close Active Tab', () => {
     const draft = currentDraft()
     if (draft) {
@@ -244,11 +252,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
       return
     }
     const tab = resolveFocusedTab()
-    // The SAME predicate the tab strip and the sidebar tree draw their close
-    // controls from. An archived workspace keeps EVERY tab it held, so a
-    // shortcut that closed one would be the only surface that disagrees -- and
-    // the user would have no visible control to undo it with.
-    if (!tab || !canCloseTab(props.isActiveWorkspaceArchived()))
+    // An archived workspace keeps every tab that it held, and no surface shows a
+    // Close there, so the shortcut closes nothing either. A pinned tab goes on to
+    // `handleTabClose`, which refuses it with a toast that gives the reason.
+    if (!tab || props.isActiveWorkspaceArchived())
       return
     void (async () => {
       if (await tabOps.handleTabClose(tab) && document.activeElement === document.body)

@@ -585,7 +585,6 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentExportCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentRecoveriesCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentRecoverCommand(), "Prompts & Control"),
-		cli.SetCommandGroup(newAgentSecretsCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentSearchCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentForkCommand(), "Core"),
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),

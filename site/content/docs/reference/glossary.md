@@ -177,7 +177,7 @@ A choice that sets all the permission settings of an agent in one step, whatever
 
 ### Pin
 
-A mark that keeps something in place. A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
+A mark that keeps something in place. A pinned tab stays at the front of its list, and you cannot close it before you unpin it: see [Tabs](/docs/workspace/tabs/#pin-a-tab). A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
 
 ### Primary folder
 

@@ -21,6 +21,7 @@ import {
   RewriteWorkspaceLayoutCommandSchema,
   SetTabAttentionModeCommandSchema,
   SetTabParentCommandSchema,
+  SetTabPinnedCommandSchema,
   SetTabPresentationCommandSchema,
   SplitTileCommandSchema,
   SwapTilesCommandSchema,
@@ -36,6 +37,7 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { applyLayoutCommand } from './reducer'
 import { emptyLayoutState } from './state'
 
@@ -76,18 +78,10 @@ function baseState(): LayoutState {
       },
     },
     tabs: {
-      't-1': {
-        tabType: TabType.AGENT,
+      't-1': makeLayoutTab({
         tabId: 't-1',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
         position: 'n',
-        parentTabId: '',
-        parentRev: 1n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
+      }),
     },
   }
 }
@@ -234,30 +228,18 @@ describe('applyLayoutCommand', () => {
       ...state,
       tabs: {
         ...state.tabs,
-        't-2': {
-          tabType: TabType.TERMINAL,
+        't-2': makeLayoutTab({
           tabId: 't-2',
-          workspaceId: 'ws-1',
+          tabType: TabType.TERMINAL,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-3': {
-          tabType: TabType.FILE,
+        }),
+        't-3': makeLayoutTab({
           tabId: 't-3',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'left-bottom',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -455,42 +437,25 @@ describe('applyLayoutCommand', () => {
       ...split,
       tabs: {
         ...split.tabs,
-        't-parent': {
-          tabType: TabType.AGENT,
+        't-parent': makeLayoutTab({
           tabId: 't-parent',
-          workspaceId: 'ws-1',
           tileId: 'right',
-          workerId: 'w-1',
           position: 'a',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-extra': {
-          tabType: TabType.FILE,
+        }),
+        't-extra': makeLayoutTab({
           tabId: 't-extra',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'b',
           parentTabId: 't-1',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-child': {
-          tabType: TabType.FILE,
+        }),
+        't-child': makeLayoutTab({
           tabId: 't-child',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'c',
           parentTabId: 't-1',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -601,18 +566,12 @@ describe('applyLayoutCommand', () => {
       ...state,
       tabs: {
         ...state.tabs,
-        'fw-tab': {
-          tabType: TabType.TERMINAL,
+        'fw-tab': makeLayoutTab({
           tabId: 'fw-tab',
-          workspaceId: 'ws-1',
+          tabType: TabType.TERMINAL,
           tileId: 'fw-root',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -735,18 +694,13 @@ describe('applyLayoutCommand', () => {
       ...moved,
       tabs: {
         ...moved.tabs,
-        'fw-tab': {
-          tabType: TabType.TERMINAL,
+        'fw-tab': makeLayoutTab({
           tabId: 'fw-tab',
+          tabType: TabType.TERMINAL,
           workspaceId: 'ws-2',
           tileId: 'fw-root',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
     const blocked = applyLayoutCommand(nonEmpty, create(LayoutCommandSchema, {
@@ -791,18 +745,11 @@ describe('applyLayoutCommand', () => {
       ...baseState(),
       tabs: {
         ...baseState().tabs,
-        't-2': {
-          tabType: TabType.FILE,
+        't-2': makeLayoutTab({
           tabId: 't-2',
-          workspaceId: 'ws-1',
-          tileId: 'root-1',
-          workerId: 'w-1',
+          tabType: TabType.FILE,
           position: 'z',
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -860,13 +807,13 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
               tileId: 'root-1',
-              position: 'a',
+              position: 'g',
             }),
           ],
         }),
       },
     }))!
-    expect(state.tabs['t-2']?.position).toBe('a')
+    expect(state.tabs['t-2']?.position).toBe('g')
 
     // Cross-workspace move without clearSeparatedParents is a no-op
     const blockedMove = applyLayoutCommand(state, create(LayoutCommandSchema, {
@@ -1073,6 +1020,7 @@ describe('applyLayoutCommand', () => {
           tileId: 'root-1',
           workerId: 'w-1',
           position: 'p',
+          pinned: false,
           parentTabId: 't-1',
           parentRev: 1n,
           nativeRootAgentId: '',
@@ -1085,6 +1033,7 @@ describe('applyLayoutCommand', () => {
           tileId: 'root-1',
           workerId: 'w-1',
           position: 'q',
+          pinned: false,
           parentTabId: 't-1',
           parentRev: 1n,
           nativeRootAgentId: '',
@@ -1097,6 +1046,7 @@ describe('applyLayoutCommand', () => {
           tileId: 'root-1',
           workerId: 'w-1',
           position: 'r',
+          pinned: false,
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: 't-1',
@@ -1159,5 +1109,194 @@ describe('applyLayoutCommand', () => {
       },
     }))!
     expect(state.tabs['c-mut']?.attentionMode).toBe(TabAttentionMode.MUTED)
+  })
+})
+
+describe('setTabPinned', () => {
+  it('pins, stays idempotent with a fresh state ref, and unpins with boundary positions', () => {
+    const base = baseState()
+    let state: LayoutState = {
+      ...base,
+      tabs: {
+        't-1': { ...base.tabs['t-1']!, position: 'a', pinned: false },
+        't-2': { ...base.tabs['t-1']!, tabId: 't-2', position: 'b', pinned: false },
+        't-3': { ...base.tabs['t-1']!, tabId: 't-3', position: 'c', pinned: false },
+        't-4': { ...base.tabs['t-1']!, tabId: 't-4', position: 'd', pinned: false },
+      },
+    }
+
+    const setPin = (s: LayoutState, tabId: string, pinned: boolean, tabType = TabType.AGENT) =>
+      applyLayoutCommand(s, create(LayoutCommandSchema, {
+        kind: {
+          case: 'setTabPinned',
+          value: create(SetTabPinnedCommandSchema, {
+            tab: create(TabIdentSchema, { tabType, tabId }),
+            pinned,
+          }),
+        },
+      }))!
+
+    // Pin t-3 then t-1: pinned tail appends at first(), then after(first()).
+    state = setPin(state, 't-3', true)
+    expect(state.tabs['t-3']?.pinned).toBe(true)
+    expect(state.tabs['t-3']?.position).toBe('n')
+
+    state = setPin(state, 't-1', true)
+    expect(state.tabs['t-1']?.pinned).toBe(true)
+    expect(state.tabs['t-1']?.position).toBe('o')
+
+    // Idempotent re-pin returns a fresh state object and keeps position unchanged.
+    const repinned = setPin(state, 't-1', true)
+    expect(repinned).not.toBe(state)
+    expect(repinned.tabs['t-1']?.pinned).toBe(true)
+    expect(repinned.tabs['t-1']?.position).toBe('o')
+    // t-3 is not the last pinned tab, and t-4 is not the first unpinned one, so a
+    // new calculation would move them.
+    expect(setPin(state, 't-3', true).tabs['t-3']?.position).toBe('n')
+    expect(setPin(state, 't-4', false).tabs['t-4']?.position).toBe(state.tabs['t-4']?.position)
+    state = repinned
+
+    // Unpin t-3. The lowest unpinned position is 'b', so t-3 lands before it, at mid('', 'b') === 'an'.
+    state = setPin(state, 't-3', false)
+    expect(state.tabs['t-3']?.pinned).toBe(false)
+    expect(state.tabs['t-3']?.position).toBe('an')
+
+    // Sole tab unpin lands at lexoFirst() ('n').
+    const solePinned: LayoutState = {
+      ...base,
+      tabs: {
+        'p-1': { ...base.tabs['t-1']!, tabId: 'p-1', position: 'zz', pinned: true },
+      },
+    }
+    const unpinnedSole = setPin(solePinned, 'p-1', false)
+    expect(unpinnedSole.tabs['p-1']?.pinned).toBe(false)
+    expect(unpinnedSole.tabs['p-1']?.position).toBe('n')
+
+    // A command that states no tab type identifies the tab by its ID alone.
+    expect(setPin(state, 't-1', false, TabType.UNSPECIFIED).tabs['t-1']?.pinned).toBe(false)
+
+    // Invalid tab type or missing tab is rejected (no-op).
+    expect(setPin(state, 'missing', true)).toBe(state)
+    expect(setPin(state, 't-1', false, TabType.TERMINAL)).toBe(state)
+  })
+
+  it('rejects closing pinned tabs and off-tile pinned native views across all closing commands', () => {
+    const base = baseState()
+    let state = applyLayoutCommand(base, create(LayoutCommandSchema, {
+      kind: {
+        case: 'splitTile',
+        value: create(SplitTileCommandSchema, {
+          tileId: 'root-1',
+          direction: SplitDirection.HORIZONTAL,
+          childAId: 'tile-a',
+          childBId: 'tile-b',
+        }),
+      },
+    }))!
+    state = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'makeGrid',
+        value: create(MakeGridCommandSchema, {
+          tileId: 'tile-b',
+          rows: 1,
+          cols: 2,
+          cells: [
+            create(GridCellSeedSchema, { nodeId: 'cell-0', position: '0,0' }),
+            create(GridCellSeedSchema, { nodeId: 'cell-1', position: '0,1' }),
+          ],
+        }),
+      },
+    }))!
+    state = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'addFloatingWindow',
+        value: create(AddFloatingWindowCommandSchema, {
+          windowId: 'fw-1',
+          workspaceId: 'ws-1',
+          rootNodeId: 'fw-root',
+          x: 10,
+          y: 10,
+          width: 400,
+          height: 300,
+          opacity: 1,
+        }),
+      },
+    }))!
+    state = {
+      ...state,
+      tabs: {
+        'root-agent': makeLayoutTab({
+          tabId: 'root-agent',
+          tileId: 'tile-a',
+          position: 'a',
+        }),
+        'off-tile-native': makeLayoutTab({
+          tabId: 'off-tile-native',
+          tileId: 'cell-0',
+          position: 'a',
+          pinned: true,
+          nativeRootAgentId: 'root-agent',
+        }),
+        'fw-pinned': makeLayoutTab({
+          tabId: 'fw-pinned',
+          tabType: TabType.TERMINAL,
+          tileId: 'fw-root',
+          position: 'a',
+          pinned: true,
+        }),
+      },
+    }
+
+    // CloseTabs on unpinned root-agent rejected because off-tile-native is pinned.
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeTabs',
+        value: create(CloseTabsCommandSchema, {
+          tabs: [create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'root-agent' })],
+        }),
+      },
+    }))).toBe(state)
+
+    // Non-migrating CloseTile on tile-a rejected because root-agent owns pinned off-tile-native.
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeTile',
+        value: create(CloseTileCommandSchema, { tileId: 'tile-a' }),
+      },
+    }))).toBe(state)
+
+    // Non-migrating ReplaceGridWithLeaf on tile-b rejected because cell-0 holds pinned off-tile-native.
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'replaceGridWithLeaf',
+        value: create(ReplaceGridWithLeafCommandSchema, {
+          gridNodeId: 'tile-b',
+          replacementLeafId: 'rep-b',
+        }),
+      },
+    }))).toBe(state)
+
+    // CloseFloatingWindow rejected because fw-root holds fw-pinned.
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeFloatingWindow',
+        value: create(CloseFloatingWindowCommandSchema, { windowId: 'fw-1' }),
+      },
+    }))).toBe(state)
+
+    // Migrating ReplaceGridWithLeaf succeeds and preserves pinned state.
+    const migrated = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'replaceGridWithLeaf',
+        value: create(ReplaceGridWithLeafCommandSchema, {
+          gridNodeId: 'tile-b',
+          replacementLeafId: 'rep-b',
+          migrateTabsToLeafId: 'rep-b',
+        }),
+      },
+    }))!
+    expect(migrated).not.toBe(state)
+    expect(migrated.tabs['off-tile-native']?.tileId).toBe('rep-b')
+    expect(migrated.tabs['off-tile-native']?.pinned).toBe(true)
   })
 })

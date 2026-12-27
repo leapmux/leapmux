@@ -101,12 +101,6 @@ service WorkerAgentService {
   rpc SearchAgentMessages(SearchAgentMessagesRequest) returns (SearchAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
-  rpc ListAgentSecrets(ListAgentSecretsRequest) returns (ListAgentSecretsResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
-  }
-  rpc RemoveAgentSecret(RemoveAgentSecretRequest) returns (RemoveAgentSecretResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
-  }
 }
 
 // WorkerAgentInputService manages an agent's queue of pending inputs. Served by
@@ -549,12 +543,8 @@ message AgentInfo {
   int32 pending_control_requests = 32;
   string scratch_id = 33;
   repeated string additional_dirs = 34;
-  // Whether the running agent's runtime stores secrets for the agent's shell
-  // commands that LeapMux can list and remove (ListAgentSecrets). False for a
-  // stopped agent and for a virtual child agent.
-  bool supports_stored_secrets = 35;
-  AgentForkCapabilities fork_capabilities = 36;
-  bool supports_agent_restart = 37;
+  AgentForkCapabilities fork_capabilities = 35;
+  bool supports_agent_restart = 36;
 }
 
 // Conditions for copying native history. The Worker checks them again at creation.
@@ -1998,41 +1988,3 @@ message SearchAgentMessagesResponse {
   repeated AgentMessageSearchHit hits = 1;
   bool truncated = 2;
 }
-
-// AgentSecretScope is where a runtime keeps a stored secret: for the project of
-// the agent's working directory, or for every project.
-enum AgentSecretScope {
-  AGENT_SECRET_SCOPE_UNSPECIFIED = 0;
-  AGENT_SECRET_SCOPE_PROJECT = 1;
-  AGENT_SECRET_SCOPE_GLOBAL = 2;
-}
-
-// AgentStoredSecret is one secret that an agent's runtime stores for the
-// agent's shell commands, such as an API key that the user gave the agent. It
-// states the name and the scope only: no value leaves the runtime.
-message AgentStoredSecret {
-  string name = 1;
-  AgentSecretScope scope = 2;
-}
-
-// ListAgentSecrets lists the secrets that the runtime of a running agent
-// stores and gives the agent's shell commands: those of the agent's project,
-// and those of every project. It fails with FAILED_PRECONDITION for a stopped
-// agent and for a runtime that stores no secret for LeapMux to list.
-message ListAgentSecretsRequest {
-  string agent_id = 1;
-}
-
-message ListAgentSecretsResponse {
-  // Ordered by name, then by scope.
-  repeated AgentStoredSecret secrets = 1;
-}
-
-// RemoveAgentSecret deletes one stored secret from the runtime of a running
-// agent. The agent's later shell commands no longer receive it.
-message RemoveAgentSecretRequest {
-  string agent_id = 1;
-  AgentStoredSecret secret = 2;
-}
-
-message RemoveAgentSecretResponse {}

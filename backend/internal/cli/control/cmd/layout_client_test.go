@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -382,4 +383,108 @@ func TestLayoutCall_SubmitCloseCommandRejectsEmptyIdempotencyKey(t *testing.T) {
 		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
 	}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
 	require.Error(t, err, "empty idempotency_key from Hub must not be accepted as a confirmed close")
+}
+
+func TestLayoutCall_TabPinnedRejectionFormatting(t *testing.T) {
+	rejResult := &leapmuxv1.LayoutCommandResult{
+		ClientSeq: 1,
+		Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+			Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
+			Message: "pinned tab ag-1 cannot be closed; unpin it first",
+		}},
+	}
+	cmdErr := layoutCommandError(rejResult)
+	require.Error(t, cmdErr)
+	assert.Equal(t, "pinned tab ag-1 cannot be closed; unpin it first", cmdErr.Error())
+
+	client, _ := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+		env := req.GetCommands()[0]
+		return &leapmuxv1.ExecuteLayoutCommandsResponse{
+			Rev: 3,
+			Results: []*leapmuxv1.LayoutCommandResult{{
+				ClientSeq:      env.GetClientSeq(),
+				IdempotencyKey: env.GetIdempotencyKey(),
+				Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+					Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
+					Message: "pinned tab ag-1 cannot be closed; unpin it first",
+				}},
+			}},
+		}, nil
+	})
+	lc := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{Rev: 2, ClientID: "cli-test:layout"}}
+
+	ok, reason, err := lc.trySubmitCommands(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{}))
+	assert.False(t, ok)
+	assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, reason)
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
+	assert.NotContains(t, err.Error(), "conflict: conflict:")
+
+	closeErr := lc.submitCloseCommand(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
+		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
+	}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
+	require.Error(t, closeErr)
+	assert.Equal(t, cli.CodeConflict, cli.FromError(closeErr).Code)
+	assert.Contains(t, closeErr.Error(), "unpin it first")
+	assert.NotContains(t, closeErr.Error(), "the tabs changed before the close committed")
+}
+
+// Only a rejection that a change caused may say so. Every other one keeps its own
+// cause, so that the user does not review tabs that did not change.
+func TestLayoutCall_CloseRejectionStatesItsCause(t *testing.T) {
+	const changed = "the tabs changed before the close committed"
+	const reasonPrefix = "LAYOUT_COMMAND_REJECTION_REASON_"
+	for _, tc := range []struct {
+		reason  leapmuxv1.LayoutCommandRejectionReason
+		message string
+		want    []string
+		changed bool
+	}{
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED, "duplicate tab", []string{"duplicate tab"}, true},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab not found", []string{"tab not found"}, true},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, "workspace ws is archived; unarchive it first", []string{"unarchive it first"}, false},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED, "", []string{reasonPrefix + "ROOT_NODE_PROTECTED"}, false},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, "pinned tab ag-1 cannot be closed; unpin it first", []string{"unpin it first"}, false},
+	} {
+		t.Run(tc.reason.String(), func(t *testing.T) {
+			client, _ := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+				env := req.GetCommands()[0]
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{
+					ClientSeq: env.GetClientSeq(), IdempotencyKey: env.GetIdempotencyKey(),
+					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: tc.reason, Message: tc.message}},
+				}}}, nil
+			})
+			lc := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{Rev: 2, ClientID: "cli-test:layout"}}
+
+			err := lc.submitCloseCommand(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
+				Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
+			}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
+
+			require.Error(t, err)
+			assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
+			for _, want := range tc.want {
+				assert.Contains(t, err.Error(), want)
+			}
+			assert.Equal(t, tc.changed, strings.Contains(err.Error(), changed), err.Error())
+		})
+	}
+}
+
+// The cells of a grid follow their row and then their column, as numbers. A cell
+// without a valid position comes after every other cell.
+func TestIndexLayoutSnapshot_OrdersGridCells(t *testing.T) {
+	t.Parallel()
+	nodes := []*leapmuxv1.LayoutNodeRecord{{NodeId: "grid", Kind: leapmuxv1.NodeKind_NODE_KIND_GRID}}
+	for nodeID, position := range map[string]string{
+		"r0c10": "0,10", "r0c2": "0,2", "r10c0": "10,0", "r2c0": "2,0",
+		"tie-b": "0,3", "tie-a": "0,3", "malformed": "b", "empty": "",
+	} {
+		nodes = append(nodes, &leapmuxv1.LayoutNodeRecord{
+			NodeId: nodeID, ParentId: "grid", Position: position, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		})
+	}
+
+	snap := indexLayoutSnapshot(&leapmuxv1.LayoutStateSnapshot{Nodes: nodes})
+
+	assert.Equal(t, []string{"r0c2", "tie-a", "tie-b", "r0c10", "r2c0", "r10c0", "empty", "malformed"}, snap.Children["grid"])
 }

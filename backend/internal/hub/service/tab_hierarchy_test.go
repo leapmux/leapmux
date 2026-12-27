@@ -139,7 +139,7 @@ func TestStructuralCloseConvertsRegisteredRootToEmptyLeaf(t *testing.T) {
 				createPublicationWindow(t, f, ws, windowID, root)
 				moved := f.exec(t, f.session(), "move-to-window", &leapmuxv1.LayoutCommand{
 					Kind: &leapmuxv1.LayoutCommand_MoveTab{
-						MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab.GetTab(), TargetTileId: root, Position: "a"},
+						MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab.GetTab(), TargetTileId: root, Position: "n"},
 					},
 				})
 				require.NotNil(t, moved.GetCommitted(), moved)

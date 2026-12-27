@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { emptyLayoutState } from './state'
 import {
   buildCloseTabsCommand,
@@ -47,54 +48,29 @@ function hierarchyState(): LayoutState {
       },
     },
     tabs: {
-      'agent-root': {
-        tabType: TabType.AGENT,
+      'agent-root': makeLayoutTab({
         tabId: 'agent-root',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
         position: 'a',
-        parentTabId: '',
         parentRev: 3n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
-      'child-file': {
-        tabType: TabType.FILE,
+      }),
+      'child-file': makeLayoutTab({
         tabId: 'child-file',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
+        tabType: TabType.FILE,
         position: 'b',
         parentTabId: 'agent-root',
         parentRev: 7n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
-      'native-sub': {
-        tabType: TabType.AGENT,
+      }),
+      'native-sub': makeLayoutTab({
         tabId: 'native-sub',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
         position: 'c',
-        parentTabId: '',
-        parentRev: 1n,
         nativeRootAgentId: 'agent-root',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
-      'other-ws-agent': {
-        tabType: TabType.AGENT,
+      }),
+      'other-ws-agent': makeLayoutTab({
         tabId: 'other-ws-agent',
         workspaceId: 'ws-2',
         tileId: 'root-2',
-        workerId: 'w-1',
         position: 'a',
-        parentTabId: '',
-        parentRev: 1n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
+      }),
     },
   }
 }
