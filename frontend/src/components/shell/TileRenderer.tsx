@@ -390,6 +390,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     openBrowser,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
+  const isMobileOverlayOpen = () => isMobileLayout() && mobileOverlay.overlay() !== 'none'
   const { focusEditorRef, getScrollStateRef, forceScrollToBottomRef } = opts.refs
   const branchCallbacks = opts.branch
   const { settingsLoading } = opts
@@ -1326,7 +1327,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           activeTerminalId={props.activeTerminalId}
           visible={props.visible}
           tileFocused={props.tileFocused}
-          tabEditing={isTabEditing}
+          tabEditing={() => isTabEditing() || isMobileOverlayOpen()}
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
@@ -2658,7 +2659,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
-          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
+          suppressAutoFocus={() =>
+            isTabEditing()
+            || isMobileOverlayOpen()
+            || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
           onLayoutChange={() => {
             for (const entry of chatHandlers.values())
               entry.api.noteScrollRange()

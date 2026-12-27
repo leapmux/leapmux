@@ -666,8 +666,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
     menuTestId: 'tab-sheet-row-menu',
     renderLabel: () => <span class={styles.sheetRowLabel}>{tabDisplayLabel(tab())}</span>,
     activate: () => {
-      handleTabChange(tabKey(tab()))
       props.mobile?.onCloseSheet()
+      handleTabChange(tabKey(tab()))
     },
     deferSingleTap: true,
   })
@@ -736,8 +736,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
           onKeyDown={event => moveFocus(event, key, () => close(event.currentTarget))}
           onClick={() => {
             tapController.recordExternalClick(key)
-            props.launcher?.drafts.selectDraft(d.id)
             props.mobile?.onCloseSheet()
+            props.launcher?.drafts.selectDraft(d.id)
           }}
         >
           <span class={styles.draftTabIcon}><Icon icon={draftIcon()} size="xs" /></span>

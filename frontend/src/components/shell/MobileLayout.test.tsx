@@ -1,9 +1,10 @@
 import type { MobileOverlay } from './MobileLayout'
 import type { SwipeDirection } from '~/lib/horizontalSwipe'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createRoot } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { createRoot, createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWIPE_MIN_PX } from '~/lib/horizontalSwipe'
+import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer, setSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { pointerEvent } from '~/test-support/pointer'
 import * as styles from './AppShell.css'
 import { createMobileOverlayState, MobileLayout, nextOverlayForSwipe } from './MobileLayout'
@@ -156,6 +157,112 @@ describe('MobileLayout', () => {
     rendered.unmount()
     swipeAcross(tiles, SWIPE_MIN_PX + 40)
     expect(onSwipe).not.toHaveBeenCalled()
+  })
+
+  describe('soft keyboard focus isolation while an overlay is open', () => {
+    afterEach(() => {
+      setSoftKeyboardVisible(false)
+      cancelSoftKeyboardTransfer()
+      vi.restoreAllMocks()
+    })
+
+    it('blurs focused soft-keyboard targets and cancels bridges on visibilitychange and pageshow while a sidebar is open', () => {
+      const [overlay, setOverlay] = createSignal<MobileOverlay>('left')
+      const originalMatchMedia = window.matchMedia
+      window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+      const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+
+      try {
+        render(() => (
+          <MobileLayout
+            overlay={overlay()}
+            tabBarHidden={false}
+            onCloseSheet={() => {}}
+            onSwipe={() => {}}
+            leftSidebarElement={<input data-testid="sidebar-filter" type="text" />}
+            rightSidebarElement={<div data-testid="sidebar-right">right</div>}
+            tabBarElement={<div data-testid="tab-bar">tab-bar</div>}
+            tileContent={<div data-testid="tile-content">tiles</div>}
+            editorPanel={<textarea data-testid="bg-composer" />}
+          />
+        ))
+
+        const bgComposer = screen.getByTestId('bg-composer')
+        const sidebarFilter = screen.getByTestId('sidebar-filter')
+
+        // Leaving the app with the sidebar open blurs a focused background editable and cancels any bridge.
+        setSoftKeyboardVisible(true)
+        bgComposer.focus()
+        expect(document.activeElement).toBe(bgComposer)
+        primeSoftKeyboardForFocusTransfer()
+        expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+        expect(document.activeElement).not.toBe(bgComposer)
+
+        // Returning from another app while the sidebar is open also blurs a focused sidebar input.
+        sidebarFilter.focus()
+        expect(document.activeElement).toBe(sidebarFilter)
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        expect(document.activeElement).not.toBe(sidebarFilter)
+
+        // Returning via bfcache (`pageshow`) while the sidebar is open blurs a focused editable too.
+        bgComposer.focus()
+        window.dispatchEvent(new Event('pageshow'))
+        expect(document.activeElement).not.toBe(bgComposer)
+
+        // When no mobile overlay is open, switching apps does not interfere with normal editor focus.
+        setOverlay('none')
+        bgComposer.focus()
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        expect(document.activeElement).toBe(bgComposer)
+      }
+      finally {
+        window.matchMedia = originalMatchMedia
+        if (visibilityDescriptor)
+          Object.defineProperty(document, 'visibilityState', visibilityDescriptor)
+        else
+          Reflect.deleteProperty(document, 'visibilityState')
+      }
+    })
+
+    it('blurs an invisible background editable when opening a drawer while no soft keyboard is up, but preserves focus during an in-app keyboard-up peek', () => {
+      const [overlay, setOverlay] = createSignal<MobileOverlay>('none')
+      render(() => (
+        <MobileLayout
+          overlay={overlay()}
+          tabBarHidden={false}
+          onCloseSheet={() => {}}
+          onSwipe={() => {}}
+          leftSidebarElement={<div data-testid="sidebar-left">left</div>}
+          rightSidebarElement={<div data-testid="sidebar-right">right</div>}
+          tabBarElement={<div data-testid="tab-bar">tab-bar</div>}
+          tileContent={<div data-testid="tile-content">tiles</div>}
+          editorPanel={<textarea data-testid="bg-composer" />}
+        />
+      ))
+
+      const bgComposer = screen.getByTestId('bg-composer')
+
+      // Programmatic focus with no keyboard up: opening the drawer blurs the hidden composer.
+      setSoftKeyboardVisible(false)
+      bgComposer.focus()
+      expect(document.activeElement).toBe(bgComposer)
+      setOverlay('left')
+      expect(document.activeElement).not.toBe(bgComposer)
+
+      // Closing and re-opening while a soft keyboard is actively up (in-app peek): keeps focus
+      // until the user switches apps or taps elsewhere.
+      setOverlay('none')
+      setSoftKeyboardVisible(true)
+      bgComposer.focus()
+      setOverlay('left')
+      expect(document.activeElement).toBe(bgComposer)
+    })
   })
 })
 

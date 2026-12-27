@@ -4527,6 +4527,31 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
     expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
   })
+
+  it('suppresses composer auto-focus while a mobile overlay is open', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    const mobileOverlay = createMobileOverlayState()
+
+    renderRenderer(s, tileId, {
+      isMobileLayout: () => true,
+      mobileOverlay,
+      withComposer: true,
+    })
+
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    mobileOverlay.openDrawer('left')
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    mobileOverlay.openDrawer('right')
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    mobileOverlay.toggleSheet()
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    mobileOverlay.closeAll()
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+  })
 })
 
 describe('browser and artifact integration wiring', () => {
