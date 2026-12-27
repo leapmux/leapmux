@@ -3,7 +3,7 @@ title: "CLI 参考"
 description: "查阅适用于所有 leapmux 命令的内容：简称、全局标志、退出码、查找 Hub 的方式、环境变量以及命令使用的文件。"
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 本页列出适用于所有 `leapmux` 命令的内容。如需查看某个命令的参数和标志，请参阅[命令参考](/docs/reference/commands/)。如需学习如何使用该命令，请从[使用命令行](/docs/cli/cli-guide/)开始。
@@ -103,7 +103,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 顺序 | 来源 | 备注 |
 |---|---|---|
-| 1 | `--hub <url>` | 在标签页中也适用。但 `browser`、`artifact publish` 和 `artifact revise` 在标签页中会拒绝它，而 `admin` 无法在标签页中运行。 |
+| 1 | `--hub <url>` | 在标签页中也适用。但 `browser`、`artifact publish`、`artifact revise`、`artifact group publish`、`artifact group revise` 和 `artifact group create` 在标签页中会拒绝它，而 `admin` 无法在标签页中运行。 |
 | 2 | 标签页 | `LEAPMUX_CONTROL_SOCK` 将标签页中的命令连接到该标签页的 Worker。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 已保存的 Hub | 使用 `leapmux context use --hub <url>` 或 `leapmux auth use <url>` 保存。 |

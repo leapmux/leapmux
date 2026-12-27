@@ -124,7 +124,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 [Quake 터미널](/docs/workspace/terminals/)은 ``⌃` `` / ``Ctrl+` ``으로 어떤 탭 위에서든 열고 닫는 셸입니다. 시스템 설정에서 동작 줄이기가 켜져 있으면 애니메이션 없이 열립니다.
 
-**Auto**는 WebGL을 사용합니다. 단, Linux의 LeapMux Desktop에서는 DOM을 사용합니다. 변경은 터미널이 열릴 때 적용되므로, 열려 있는 터미널에 적용하려면 페이지를 새로 고치세요.
+**Auto**는 WebGL을 사용합니다. 단, Linux의 LeapMux Desktop에서는 DOM을 사용합니다. 변경은 터미널이 열릴 때 적용되므로, 열려 있는 터미널에 적용하려면 페이지를 새로고침하세요.
 
 ## 데스크톱(Desktop) {#desktop}
 

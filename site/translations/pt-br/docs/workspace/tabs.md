@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -20,6 +20,7 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 | Arquivo | [Um arquivo ou o diff dele no Git, somente leitura](/docs/workspace/files-and-diffs/) |
 | Imagem | Uma imagem da resposta de um agente |
 | Artefato | [Uma versão de um relatório, de um diagrama ou de um arquivo](/docs/workspace/artifacts/) |
+| Artifact Group (grupo de artefatos) | [Uma pasta de artefatos relacionados](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Todos os seus artefatos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, custos e limites](/docs/agents/usage/). Um workspace tem no máximo uma dessas abas. |
 
@@ -100,6 +101,7 @@ Repita a ação para reabrir a aba que você fechou antes dessa. Cada navegador 
 | Terminal | Um novo shell na mesma pasta, sem a saída antiga |
 | Navegador | O mesmo endereço |
 | Arquivo, imagem ou artefato | A mesma visualização |
+| Grupo de artefatos | A galeria do grupo |
 | Aba pai com as abas filhas | Todas elas, no mesmo grupo |
 
 O LeapMux não pode reabrir uma aba enquanto a máquina dela está offline. A lista não contém uma aba cuja worktree você excluiu junto com ela.

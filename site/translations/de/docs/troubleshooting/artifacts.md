@@ -3,10 +3,10 @@ title: "Probleme mit Artefakten beheben"
 description: "Was zu tun ist, wenn ein Agent kein Artefakt veröffentlichen kann, eine Tabelle einen Fehler zeigt oder ein Link oder eine HTML-Vorschau nicht funktioniert."
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung beschreibt die Seite [Artefakte](/docs/workspace/artifacts/).
+Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung beschreiben die Seiten [Artefakte](/docs/workspace/artifacts/) und [Artefakt-Gruppen](/docs/workspace/artifact-groups/).
 
 ## Ein Agent oder ein Terminal kann kein Artefakt veröffentlichen {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung besch
 2. Wenn der Durchgang des Agents beendet ist, senden Sie eine Nachricht, die den Agent auffordert, die Datei zu veröffentlichen.
 3. Wenn der Agent keine Berechtigung hat, den Socket zu verwenden, erlauben Sie den Befehl in der Genehmigungsanfrage des Agents. Sie können auch die Sandbox-Einstellungen des Agents ändern.
 4. Wenn die Meldung `--kind` verlangt, geben Sie die Art an, zum Beispiel `--kind markdown`. `leapmux artifact publish --help` listet alle Arten auf.
+
+## Eine Artefakt-Gruppe ist zum Veröffentlichen zu groß {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish` oder `leapmux artifact group revise` schlägt fehl, und die Meldung nennt einen Grenzwert.
+
+**Ursache:** Eine dieser Bedingungen trifft zu:
+
+- Die Gruppe hat mehr als 200 Artefakte, mehr als 64 Untergruppen oder mehr als 8 Ordnerebenen.
+- Ein einzelner Befehl veröffentlicht mehr als 50 MiB, oder die gesamte Gruppe umfasst mehr als 100 MiB.
+- Eine Datei ist leer oder größer als 10 MiB.
+
+**Lösung:**
+
+1. Schließen Sie die Dateien aus, die Sie nicht benötigen, zum Beispiel mit `--exclude "*.log"`.
+2. Wenn der Grenzwert für einen einzelnen Befehl überschritten wird, veröffentlichen Sie zuerst einen Teil der Dateien. Fügen Sie die übrigen mit `leapmux artifact group revise <group> <folder>` hinzu.
+3. Wenn die Gruppe immer noch zu groß ist, veröffentlichen Sie mehrere Gruppen.
+
+## Eine neue Version wird abgelehnt, weil die Quelle nicht verfügbar ist {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise` schlägt fehl und meldet **artifact source or revision is unavailable** (Quelle oder Version des Artefakts ist nicht verfügbar).
+
+**Ursache:** Der Workspace des Tabs, der diese Version veröffentlicht hat, ist archiviert. Ein Befehl in einem anderen Tab kann diese Version weder mit noch ohne `--fork` verwenden. Möglicherweise hat LeapMux das Artefakt auch gelöscht.
+
+**Lösung:** Heben Sie die Archivierung des Workspaces auf und führen Sie den Befehl erneut aus. Oder veröffentlichen Sie die Datei mit `leapmux artifact publish` als neues Artefakt.
 
 ## Eine Tabelle zeigt einen Fehler statt Zeilen {#a-table-shows-an-error-instead-of-rows}
 

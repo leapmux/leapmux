@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -20,6 +20,7 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Archivo | [Un archivo o su diff de Git, de solo lectura](/docs/workspace/files-and-diffs/) |
 | Imagen | Una imagen de la respuesta de un agente |
 | Artefacto | [Una versión de un informe, un diagrama o un archivo](/docs/workspace/artifacts/) |
+| Grupo de artefactos (Artifact Group) | [Una carpeta de artefactos relacionados](/docs/workspace/artifact-groups/) |
 | Biblioteca de artefactos (Artifacts Library) | [Todos sus artefactos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un espacio de trabajo tiene como máximo una pestaña de este tipo. |
 
@@ -100,6 +101,7 @@ Repita la acción para volver a abrir la pestaña que cerró antes de esa. Cada 
 | Terminal | Un shell nuevo en la misma carpeta, sin la salida anterior |
 | Navegador | La misma dirección |
 | Archivo, imagen o artefacto | La misma vista |
+| Grupo de artefactos | La galería del grupo |
 | Pestaña padre con sus pestañas hijas | Todas ellas, en el mismo grupo |
 
 LeapMux no puede volver a abrir una pestaña mientras la máquina de esa pestaña está sin conexión. La lista no incluye las pestañas cuyo worktree eliminó junto con ellas.

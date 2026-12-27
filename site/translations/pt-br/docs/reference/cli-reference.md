@@ -3,7 +3,7 @@ title: "Referência da CLI"
 description: "Consulte o que vale para todos os comandos do leapmux: nomes curtos, opções globais, códigos de saída, seleção do Hub, variáveis de ambiente e arquivos."
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 Esta página reúne as informações que valem para todos os comandos do `leapmux`. Para conhecer os argumentos e as opções de um comando, use a [Referência de comandos](/docs/reference/commands/). Para aprender a usar o comando, comece pela página [Usar a linha de comando](/docs/cli/cli-guide/).
@@ -103,7 +103,7 @@ Um comando usa a primeira destas origens que existir:
 
 | Ordem | Origem | Observações |
 |---|---|---|
-| 1 | `--hub <url>` | Também em uma aba. `browser`, `artifact publish` e `artifact revise` recusam essa opção em uma aba, e `admin` não roda em uma aba. |
+| 1 | `--hub <url>` | Também em uma aba. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` e `artifact group create` recusam essa opção em uma aba, e `admin` não roda em uma aba. |
 | 2 | A aba | `LEAPMUX_CONTROL_SOCK` conecta um comando em uma aba ao Worker dela. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | O Hub salvo | Você o salva com `leapmux context use --hub <url>` ou `leapmux auth use <url>`. |

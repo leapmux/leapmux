@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -20,6 +20,7 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 | Fichier | [Un fichier ou son diff Git, en lecture seule](/docs/workspace/files-and-diffs/) |
 | Image | Une image issue de la réponse d’un agent |
 | Artefact | [Une version d’un rapport, d’un diagramme ou d’un fichier](/docs/workspace/artifacts/) |
+| Artifact Group (groupe d’artefacts) | [Un dossier d’artefacts liés](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Tous vos artefacts](/docs/workspace/artifacts/) |
 | Utilisation (Usage) | [Les tokens, les coûts et les limites](/docs/agents/usage/). Un espace de travail en contient un au maximum. |
 
@@ -100,6 +101,7 @@ Recommencez pour rouvrir l’onglet que vous avez fermé avant celui-ci. Chaque 
 | Terminal | Un nouveau shell dans le même dossier, sans l’ancienne sortie |
 | Navigateur | La même adresse |
 | Fichier, image ou artefact | La même vue |
+| Groupe d’artefacts | La galerie du groupe |
 | Parent avec ses onglets enfants | Tous ces onglets, dans le même groupe |
 
 LeapMux ne peut pas rouvrir un onglet lorsque sa machine est hors ligne. La liste ne contient pas les onglets dont vous avez supprimé le worktree en les fermant.

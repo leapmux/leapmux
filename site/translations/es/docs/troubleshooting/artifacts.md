@@ -3,10 +3,10 @@ title: "Resolver problemas de artefactos"
 description: "Qué hacer cuando un agente no puede publicar un artefacto, una tabla muestra un error, un enlace a una versión no se abre o una vista previa HTML no se ejecuta."
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-Cada encabezado es un problema que usted puede observar. Para el uso normal, consulte [Artefactos](/docs/workspace/artifacts/).
+Cada encabezado es un problema que usted puede observar. Para el uso normal, consulte [Artefactos](/docs/workspace/artifacts/) y [Grupos de artefactos](/docs/workspace/artifact-groups/).
 
 ## Un agente o una terminal no puede publicar un artefacto {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ Cada encabezado es un problema que usted puede observar. Para el uso normal, con
 2. Si el turno del agente ya terminó, envíe un mensaje para pedirle que publique el archivo.
 3. Si el agente no tiene permiso para usar el socket, permita el comando en su solicitud de aprobación. También puede cambiar los ajustes del sandbox del agente.
 4. Si el mensaje pide `--kind`, añada el tipo, por ejemplo `--kind markdown`. `leapmux artifact publish --help` enumera todos los tipos.
+
+## Un grupo de artefactos es demasiado grande para publicarlo {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish` o `leapmux artifact group revise` falla, y el mensaje indica un límite.
+
+**Causa:** Se cumple una de estas condiciones:
+
+- El grupo tiene más de 200 artefactos, más de 64 subgrupos o más de 8 niveles de carpetas.
+- Un solo comando publica más de 50 MiB, o el grupo completo supera los 100 MiB.
+- Un archivo está vacío o supera los 10 MiB.
+
+**Solución:**
+
+1. Omita los archivos que no necesita, por ejemplo con `--exclude "*.log"`.
+2. Para el límite de un solo comando, publique primero una parte de los archivos. Añada los demás con `leapmux artifact group revise <group> <folder>`.
+3. Si el grupo sigue siendo demasiado grande, publique varios grupos.
+
+## Se rechaza una versión nueva porque el origen no está disponible {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise` falla con **artifact source or revision is unavailable**.
+
+**Causa:** El espacio de trabajo de la pestaña que publicó esta versión está archivado. Un comando ejecutado en otra pestaña no puede usar esa versión, con o sin `--fork`. También es posible que LeapMux haya eliminado el artefacto.
+
+**Solución:** Desarchive el espacio de trabajo y vuelva a ejecutar el comando. O bien publique el archivo como un artefacto nuevo con `leapmux artifact publish`.
 
 ## Una tabla muestra un error en lugar de filas {#a-table-shows-an-error-instead-of-rows}
 

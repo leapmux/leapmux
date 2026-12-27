@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -98,6 +98,10 @@ LeapMux löscht alte Artefakte, um Speicherplatz freizugeben. Es löscht nie ein
 - **Ein Artefakt, das ein Agent veröffentlicht hat:** LeapMux kann es 7 Tage nach seiner letzten Version löschen.
 - **Ein Artefakt, das Sie gespeichert haben oder das ein Terminal veröffentlicht hat:** Es bleibt erhalten, bis Sie es ausblenden. LeapMux kann es 7 Tage nach dem Ausblenden löschen.
 
+## Artefakt-Gruppen {#artifact-groups}
+
+Eine **Artefakt-Gruppe** enthält zusammengehörige Artefakte, zum Beispiel die Screenshots und den Bericht eines Testlaufs. Sie erscheint als eine Karte im Chat und als eine Zeile in der **Artifacts Library** und öffnet sich als Galerie. Jedes Artefakt darin behält seine eigenen Versionen. Siehe [Artefakt-Gruppen](/docs/workspace/artifact-groups/).
+
 ## HTML-Artefakte {#html-artifacts}
 
 Ein HTML-Artefakt öffnet sich als Seite ohne Skripte. Klicken Sie auf **Run Preview**, um sein Skript auszuführen, und auf **Stop Preview**, um es zu stoppen. Das Skript läuft isoliert: Es kann weder das Netzwerk noch Ihre Dateien noch LeapMux erreichen.
@@ -135,8 +139,10 @@ Ein Agent verwendet diese Befehle während seines Durchgangs, und Sie können si
 Drei Regeln sind in einem Skript nützlich:
 
 - **Titel:** Eine HTML-Seite, ein Bild oder eine Binärdatei liefert keinen Titel. Geben Sie einen mit `--title` an, auch bei jeder neuen Version. Ohne diese Angabe wird der Dateiname zum Titel.
-- **Urheber:** Nur der Agent oder das Terminal, das ein Artefakt veröffentlicht hat, kann ihm eine Version hinzufügen. Wenn ein anderer Agent oder ein anderes Terminal `revise` ausführt, erstellt LeapMux ein neues Artefakt mit Version 1.
+- **Ein anderer Bearbeiter:** Jeder Agent und jeder Terminal-Tab Ihres Kontos kann einem Artefakt eine Version hinzufügen, auch wenn ein anderer Tab es veröffentlicht hat. Übergeben Sie `--fork`, um das Original unverändert zu lassen. Der Befehl erstellt dann ein neues Artefakt mit Version 1.
 - **Zwei Bearbeiter:** Übergeben Sie `--base-revision` mit der `revisionId` der letzten Antwort. Der Befehl schlägt dann fehl, wenn jemand anderes nach Ihrer Version eine weitere veröffentlicht hat.
+
+Wenn Sie einen ganzen Ordner auf einmal veröffentlichen möchten, siehe [Einen Ordner mit einem Befehl veröffentlichen](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Um von der Standardeingabe zu lesen, verwenden Sie `--input -` und geben Sie die Art mit `--kind` an. Um die Bytes eines Artefakts zu erhalten, führen Sie `leapmux artifact get <artifact> --output <file>` aus. Die [Befehlsreferenz für Artefakte](/docs/reference/commands/artifacts/) führt jede Option auf.
 
@@ -147,9 +153,13 @@ Um von der Standardeingabe zu lesen, verwenden Sie `--input -` und geben Sie die
 | Größe eines Artefakts | 10 MiB |
 | CSV- oder TSV-Tabelle | 2.000 Zeilen, 128 Spalten und 20.000 Zellen |
 | PNG-, JPEG-, GIF- oder WebP-Bild | 8.192 Pixel in der Breite und in der Höhe und insgesamt 16.777.216 Pixel |
+| Artefakt-Gruppe | 200 Artefakte und 100 MiB, in höchstens 64 Untergruppen und 8 Ebenen |
+| Ein Befehl, der eine Gruppe veröffentlicht | 50 MiB |
+| Vorschaubild in einer Karte oder in der Galerie | 480 Pixel an der längeren Seite. Ein SVG über 512 KiB zeigt ein Symbol |
 
 ## Verwandte Seiten {#related}
 
+- [Artefakt-Gruppen](/docs/workspace/artifact-groups/): eine Galerie zusammengehöriger Artefakte.
 - [Probleme mit Artefakten beheben](/docs/troubleshooting/artifacts/): fehlgeschlagene Veröffentlichungen, Tabellen, Links oder HTML-Vorschauen.
 - [Dateien und Diffs](/docs/workspace/files-and-diffs/): Öffnen und speichern Sie eine Datei.
 - [Vertrauensmodell](/docs/security/trust-model/): wo der Inhalt liegt und wer ihn lesen kann.

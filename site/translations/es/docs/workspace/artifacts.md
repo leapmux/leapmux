@@ -3,7 +3,7 @@ title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
@@ -98,6 +98,10 @@ LeapMux elimina artefactos antiguos para liberar espacio. Nunca elimina uno que 
 - **Un artefacto que publicó un agente:** LeapMux puede eliminarlo 7 días después de su última versión.
 - **Un artefacto que guardó usted o que publicó una terminal:** Se conserva hasta que usted lo oculte. LeapMux puede eliminarlo 7 días después de que lo oculte.
 
+## Grupos de artefactos {#artifact-groups}
+
+Un **grupo de artefactos** contiene artefactos relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Aparece como una sola tarjeta en el chat y como una sola fila en **Artifacts Library**, y se abre como una galería. Cada artefacto en su interior conserva sus propias versiones. Consulte [Grupos de artefactos](/docs/workspace/artifact-groups/).
+
 ## Artefactos HTML {#html-artifacts}
 
 Un artefacto HTML se abre como una página sin scripts. Haga clic en **Run Preview** para ejecutar su script y en **Stop Preview** para detenerlo. El script se ejecuta de forma aislada: no puede acceder a la red, a los archivos de usted ni a LeapMux.
@@ -135,8 +139,10 @@ Un agente usa estos comandos durante su turno, y usted puede usarlos en una pest
 Tres reglas resultan útiles en un script:
 
 - **Título:** Una página HTML, una imagen o un archivo binario no proporciona ningún título. Indique uno con `--title`, también para cada versión nueva. Si no lo indica, el título es el nombre del archivo.
-- **Autor:** Solo el agente o la terminal que publicó un artefacto puede añadirle una versión. Cuando otro agente u otra terminal ejecuta `revise`, LeapMux crea un artefacto nuevo con la versión 1.
+- **Otro autor:** Cada agente y cada pestaña de terminal de su cuenta puede añadir una versión a un artefacto, incluso cuando lo publicó otro agente u otra terminal. Pase `--fork` para dejar el original tal como está. En ese caso, el comando crea un artefacto nuevo con la versión 1.
 - **Dos autores:** Incluya `--base-revision` con el `revisionId` de la última respuesta. Así, el comando falla si alguien más publicó una versión posterior a la suya.
+
+Para publicar una carpeta completa de una vez, consulte [Publicar una carpeta desde un comando](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Para leer de la entrada estándar, use `--input -` e indique el tipo con `--kind`. Para obtener los bytes de un artefacto, ejecute `leapmux artifact get <artifact> --output <file>`. La [referencia de comandos de artefactos](/docs/reference/commands/artifacts/) enumera todas las opciones.
 
@@ -147,9 +153,13 @@ Para leer de la entrada estándar, use `--input -` e indique el tipo con `--kind
 | Tamaño de un artefacto | 10 MiB |
 | Tabla CSV o TSV | 2000 filas, 128 columnas y 20 000 celdas |
 | Imagen PNG, JPEG, GIF o WebP | 8192 píxeles por lado y 16 777 216 píxeles en total |
+| Grupo de artefactos | 200 artefactos y 100 MiB, en un máximo de 64 subgrupos y 8 niveles |
+| Un solo comando que publica un grupo | 50 MiB |
+| Miniatura en una tarjeta o en la galería | 480 píxeles en el lado más largo. Un SVG de más de 512 KiB muestra un icono |
 
 ## Páginas relacionadas {#related}
 
+- [Grupos de artefactos](/docs/workspace/artifact-groups/): una galería de artefactos relacionados.
 - [Resolver problemas de artefactos](/docs/troubleshooting/artifacts/): una publicación, una tabla, un enlace o una vista previa HTML que falla.
 - [Archivos y diffs](/docs/workspace/files-and-diffs/): abra y guarde un archivo.
 - [Modelo de confianza](/docs/security/trust-model/): dónde está el contenido y quién puede leerlo.

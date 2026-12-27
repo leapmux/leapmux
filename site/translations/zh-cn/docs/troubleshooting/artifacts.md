@@ -3,10 +3,10 @@ title: "解决 artifact 问题"
 description: "智能体无法发布 artifact、表格显示错误、版本链接无法打开，或 HTML 预览无法运行时的处理方法。"
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-每个标题都是您可能看到的一个问题。有关正常使用方法，请参阅 [Artifact](/docs/workspace/artifacts/)。
+每个标题都是您可能看到的一个问题。有关正常使用方法，请参阅 [Artifact](/docs/workspace/artifacts/) 和 [Artifact 分组](/docs/workspace/artifact-groups/)。
 
 ## 智能体或终端无法发布 artifact {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 2. 如果智能体的轮次已结束，请发送一条消息，要求智能体发布该文件。
 3. 如果智能体没有使用该套接字的权限，请在其审批请求中允许该命令。也可以更改智能体的沙盒设置。
 4. 如果消息要求提供 `--kind`，请添加类型，例如 `--kind markdown`。`leapmux artifact publish --help` 会列出所有类型。
+
+## Artifact 分组过大，无法发布 {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish` 或 `leapmux artifact group revise` 失败，并在消息中提示超出限制。
+
+**原因：**\ 存在以下情况之一：
+
+- 该分组包含超过 200 个 artifact、超过 64 个子分组，或文件夹层级超过 8 层。
+- 单条命令发布的数据超过 50 MiB，或整个分组的数据超过 100 MiB。
+- 某个文件为空，或大于 10 MiB。
+
+**解决方法：**
+
+1. 排除不需要的文件，例如使用 `--exclude "*.log"`。
+2. 如果触及单条命令的限制，先发布一部分文件，再使用 `leapmux artifact group revise <group> <folder>` 添加其余文件。
+3. 如果分组仍然过大，改为发布多个分组。
+
+## 新版本因来源不可用而被拒绝 {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise` 失败，并显示 **artifact source or revision is unavailable**。
+
+**原因：**\ 发布该版本的标签页所属的工作空间已归档。无论是否传入 `--fork`，其他标签页中的命令都无法使用该版本。也可能是 LeapMux 已删除该 artifact。
+
+**解决方法：**\ 取消归档该工作空间，然后重新运行该命令。或者，使用 `leapmux artifact publish` 将该文件发布为新的 artifact。
 
 ## 表格显示错误信息，而不是数据行 {#a-table-shows-an-error-instead-of-rows}
 

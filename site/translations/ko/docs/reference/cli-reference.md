@@ -3,7 +3,7 @@ title: "CLI 참조"
 description: "모든 leapmux 명령에 공통으로 적용되는 내용을 찾아봅니다. 짧은 이름, 전역 플래그, 종료 코드, Hub를 찾는 방법, 환경 변수, 사용하는 파일을 정리했습니다."
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 이 페이지에는 모든 `leapmux` 명령에 공통으로 적용되는 내용이 나와 있습니다. 명령 하나의 인수와 플래그는 [명령 참조](/docs/reference/commands/)에서 확인하세요. 명령을 처음 배운다면 [명령줄 사용하기](/docs/cli/cli-guide/)부터 읽으세요.
@@ -103,7 +103,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 순서 | 출처 | 참고 |
 |---|---|---|
-| 1 | `--hub <url>` | 탭에서도 쓸 수 있습니다. 단, 탭에서 `browser`, `artifact publish`, `artifact revise`는 이 플래그를 거부하고, `admin`은 실행되지 않습니다. |
+| 1 | `--hub <url>` | 탭에서도 쓸 수 있습니다. 단, 탭에서 `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise`, `artifact group create`는 이 플래그를 거부하고, `admin`은 실행되지 않습니다. |
 | 2 | 탭 | `LEAPMUX_CONTROL_SOCK`이 탭 안의 명령을 그 탭의 Worker에 연결합니다. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 저장된 Hub | `leapmux context use --hub <url>`이나 `leapmux auth use <url>`로 저장합니다. |

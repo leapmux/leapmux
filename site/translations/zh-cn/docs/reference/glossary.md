@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -37,6 +37,10 @@ Hub 上描述一个[应用](#app)的条目，包括应用的名称、可以返�
 ### Artifact {#artifact}
 
 智能体或脚本保存在 LeapMux 中的文档，例如报告、示意图、表格、图片或网页。每次更改都会生成一个新版本。请参阅 [Artifact](/docs/workspace/artifacts/)。
+
+### Artifact group（artifact 分组） {#artifact-group}
+
+由相关 [artifact](#artifact) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。请参阅 [Artifact 分组](/docs/workspace/artifact-groups/)。
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ LeapMux Desktop 的第一个界面，用于选择 **Solo** 或 **Distributed**�
 
 ### Tab（标签页） {#tab}
 
-tile 中的一项内容，共有八种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
+tile 中的一项内容，共有九种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

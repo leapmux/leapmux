@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -37,6 +37,10 @@ El mensaje situado encima del composer en el que un agente pregunta si puede hac
 ### Artifact (artefacto) {#artifact}
 
 Un documento que un agente o un script guarda en LeapMux, como un informe, un diagrama, una tabla, una imagen o una página web. Cada cambio crea una versión nueva. Consulte [Artefactos](/docs/workspace/artifacts/).
+
+### Artifact group (grupo de artefactos) {#artifact-group}
+
+Una carpeta de [artefactos](#artifact) relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Puede contener subgrupos, y cada artefacto en su interior conserva sus propias versiones. Consulte [Grupos de artefactos](/docs/workspace/artifact-groups/).
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ Un agente auxiliar que otro agente inicia por su cuenta para una parte de su tra
 
 ### Tab (pestaña) {#tab}
 
-Un elemento de un tile, de uno de estos ocho tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library o Usage. Consulte [Pestañas](/docs/workspace/tabs/).
+Un elemento de un tile, de uno de estos nueve tipos: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library o Usage. Consulte [Pestañas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

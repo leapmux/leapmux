@@ -3,10 +3,10 @@ title: "解決 artifact 問題"
 description: "說明代理程式無法發布 artifact、表格顯示錯誤、版本連結無法開啟，或 HTML 預覽無法執行時的處理方式。"
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-每個標題都是您可能看到的一種問題。如需一般用法的說明，請參閱 [Artifact](/docs/workspace/artifacts/)。
+每個標題都是您可能看到的一種問題。如需一般用法的說明，請參閱 [Artifact](/docs/workspace/artifacts/) 與 [Artifact 群組](/docs/workspace/artifact-groups/)。
 
 ## 代理程式或終端機無法發布 artifact {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 2. 如果代理程式的回合已結束，請傳送訊息，要求代理程式發布該檔案。
 3. 如果代理程式沒有使用該 socket 的權限，請在其核准要求中允許該命令。您也可以變更代理程式的沙盒設定。
 4. 如果訊息要求提供 `--kind`，請加上類型，例如 `--kind markdown`。`leapmux artifact publish --help` 會列出所有類型。
+
+## Artifact 群組過大而無法發布 {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish` 或 `leapmux artifact group revise` 失敗，且訊息顯示某項限制。
+
+**原因：**\ 符合下列其中一種情況：
+
+- 群組包含超過 200 個 artifact、超過 64 個子群組，或超過 8 層資料夾。
+- 單一命令發布超過 50 MiB，或整個群組的總容量超過 100 MiB。
+- 其中一個檔案是空的，或大於 10 MiB。
+
+**解決方法：**
+
+1. 排除不需要的檔案，例如使用 `--exclude "*.log"`。
+2. 若是遇到單一命令的限制，請先發布一部分檔案。接著使用 `leapmux artifact group revise <group> <folder>` 新增其餘檔案。
+3. 如果群組仍然過大，請分為多個群組發布。
+
+## 因無法取得來源而拒絕新版本 {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise` 失敗，並顯示 **artifact source or revision is unavailable**（無法取得 artifact 的來源或版本）。
+
+**原因：**\ 發布此版本的分頁位於已封存的工作空間中。其他分頁中的命令無論是否傳入 `--fork`，都無法使用該版本。LeapMux 也可能已刪除該 artifact。
+
+**解決方法：**\ 取消封存該工作空間，然後再次執行命令。或者使用 `leapmux artifact publish`，將檔案發布為新的 artifact。
 
 ## 表格顯示錯誤，而非資料列 {#a-table-shows-an-error-instead-of-rows}
 

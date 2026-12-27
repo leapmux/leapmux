@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -37,6 +37,10 @@ Le message, situé au-dessus du composer, par lequel un agent demande s’il peu
 ### Artifact (artefact) {#artifact}
 
 Un document qu’un agent ou un script enregistre dans LeapMux, comme un rapport, un diagramme, un tableau, une image ou une page web. Chaque modification crée une nouvelle version. Consultez la page [Artefacts](/docs/workspace/artifacts/).
+
+### Artifact group (groupe d’artefacts) {#artifact-group}
+
+Un dossier d’[artefacts](#artifact) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions. Consultez la page [Groupes d’artefacts](/docs/workspace/artifact-groups/).
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ Un assistant qu’un agent démarre de lui-même pour une partie de son travail.
 
 ### Tab (onglet) {#tab}
 
-Un élément d’une tuile, qui appartient à l’un des huit types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
+Un élément d’une tuile, qui appartient à l’un des neuf types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
 
 ### Tile (tuile) {#tile}
 

@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -37,6 +37,10 @@ A mensagem acima do composer em que um agente pergunta se pode fazer algo, como 
 ### Artifact (artefato) {#artifact}
 
 Um documento que um agente ou um script salva no LeapMux, como um relatório, um diagrama, uma tabela, uma imagem ou uma página da web. Cada alteração cria uma nova versão. Consulte [Artefatos](/docs/workspace/artifacts/).
+
+### Artifact group (grupo de artefatos) {#artifact-group}
+
+Uma pasta de [artefatos](#artifact) relacionados, como as capturas de tela e o relatório de uma execução de testes. Ela pode conter subgrupos, e cada artefato nela mantém as próprias versões. Consulte [Grupos de artefatos](/docs/workspace/artifact-groups/).
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ Um auxiliar que um agente inicia por conta própria para uma parte do trabalho d
 
 ### Tab (aba) {#tab}
 
-Um item em um tile, de um destes oito tipos: agente, terminal, navegador, arquivo, imagem, artefato, Artifacts Library (biblioteca de artefatos) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
+Um item em um tile, de um destes nove tipos: agente, terminal, navegador, arquivo, imagem, artefato, grupo de artefatos, Artifacts Library (biblioteca de artefatos) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

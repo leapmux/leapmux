@@ -63,7 +63,7 @@ Run each command as `bun scripts/site-translations.mjs <command>` from the root 
    - A stale page: read `diff`, and change only the passages that it shows. Keep the other sentences, because a person may have corrected them. When the translation already says what the corrected English says, change nothing, but run `check` on every stale page. When `diff` cannot find the old blob, compare the whole page with `source`.
    - A missing page: translate the output of `source`, and write it to the path of the translation.
    - Missing texts: save the output of `strings` in a scratch file, fill in the values, and run `add-strings`.
-4. **Review.** Give each translated page or group of texts to a second agent that did not translate it (see [Review](#review)). Correct what it finds. A rewrite needs a review too, also when only the style changed.
+4. **Review.** Give each translated page or group of texts to a second agent that did not translate it (see [Review](#review)). Correct what it finds. When feedback from one or more languages points to an ambiguous or unclear English sentence, tighten the English text directly, align every language with the tightened English, and tell the user. A rewrite needs a review too, also when only the style changed.
 5. **Record each page** with `stamp` after its review. An English change without an effect on the translation, such as a corrected typo, needs only `stamp`. Stamp only a page whose diff you read.
 6. **Check.** Run `task test-site`, and then `task site`, which builds the pages and finds a link without a target and Markdown that did not render. When you changed the slogan, a heading of the landing page, or a scene label, look at the page at the width of a phone, in Chromium and in WebKit.
 
@@ -132,7 +132,7 @@ The check cannot see these:
 - **Text in a screenshot is English.** An `alt` text that quotes the screen keeps the quoted words in English.
 - **A date layout is a pattern.** Hugo replaces its parts with the real date. Put the parts of "January 2, 2006" into the order of your language, and change no number. Keep the English word `January` or `Jan` where the language writes the name of a month, because Hugo knows only that word: `2 de January de 2006` shows "22 de diciembre de 2026". Write the number `1` where the language counts the months: `2006년 1월 2일`.
 - **Translate the thing, and not the word.** One English word can mean two things. "Rate limit" is the limit of the Hub on requests in one text, and the 5-hour limit of a Claude plan in another, and most languages need two words. `means` in the glossary tells them apart.
-- **An unclear English sentence is a finding.** Read the code or the related page. Correct the English page when it is wrong, and tell the user. The same mistake in several languages also shows that the English text is unclear.
+- **An unclear English sentence is a finding.** Read the code or the related page. When the English page is wrong, ambiguous, or causes the same misunderstanding across languages, tighten the English sentence directly rather than working around it only in the translations. Update every language to match, and tell the user.
 
 ## Natural wording
 

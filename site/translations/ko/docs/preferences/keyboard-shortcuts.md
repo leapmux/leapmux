@@ -111,7 +111,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | 탭 열기 | `⌘Enter` | `Ctrl+Enter` | |
 | 런처를 열어 둔 채 탭 열기 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 에이전트와 터미널에서 사용할 수 있습니다. 탭은 백그라운드에서 열립니다. |
 | 터미널의 첫 명령에서 줄 바꾸기 | `⇧Enter` | `Shift+Enter` | |
-| Refresh New Tab | `⌘R` 또는 `F5` | `Ctrl+R` 또는 `F5` | 컴퓨터, 에이전트, 모델, 브랜치, 파일을 새로 고칩니다. |
+| Refresh New Tab | `⌘R` 또는 `F5` | `Ctrl+R` 또는 `F5` | 컴퓨터, 에이전트, 모델, 브랜치, 파일을 새로고침합니다. |
 | Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 작은 타일의 런처를 크게 만듭니다. |
 | 런처 닫기 | `Esc` | `Esc` | 입력한 내용이 있으면 LeapMux가 몇 초 동안 **Undo**를 표시합니다. |
 

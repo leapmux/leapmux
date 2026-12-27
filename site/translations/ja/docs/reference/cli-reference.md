@@ -3,7 +3,7 @@ title: "CLIリファレンス"
 description: "すべてのleapmuxコマンドに共通する内容を調べられます。短縮名、グローバルフラグ、終了コード、Hubを見つける方法、環境変数、使用するファイルを掲載しています。"
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 このページには、すべての`leapmux`コマンドに共通する内容を掲載しています。個々のコマンドの引数とフラグについては、「[コマンドリファレンス](/docs/reference/commands/)」を参照してください。コマンドの使い方を学ぶには、「[コマンドラインを使う](/docs/cli/cli-guide/)」から始めてください。
@@ -103,7 +103,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 順序 | 指定元 | 備考 |
 |---|---|---|
-| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`artifact publish`、`artifact revise`はこのフラグを受け付けず、`admin`は動作しません。 |
+| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`artifact publish`、`artifact revise`、`artifact group publish`、`artifact group revise`、`artifact group create`はこのフラグを受け付けず、`admin`は動作しません。 |
 | 2 | タブ | `LEAPMUX_CONTROL_SOCK`が、タブの中のコマンドをそのWorkerに接続します。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 保存済みのHub | `leapmux context use --hub <url>`または`leapmux auth use <url>`で保存します。 |

@@ -3,7 +3,7 @@ title: "탭"
 description: "워크스페이스의 탭을 전환하고, 이름을 바꾸고, 닫고, 다시 열고, 옮기는 방법과 사라진 탭을 찾는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 탭에는 에이전트, 터미널, 웹 페이지, 파일 중 하나가 들어 있습니다. 이 페이지에서는 워크스페이스의 탭을 전환하는 방법과, 탭을 닫고, 다시 열고, 옮기는 방법을 설명합니다. 새 탭을 시작하려면 [탭 열기](/docs/workspace/open-a-tab/)를 참고하세요.
@@ -20,6 +20,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 파일 | [파일 또는 그 파일의 Git diff(읽기 전용)](/docs/workspace/files-and-diffs/) |
 | 이미지 | 에이전트의 답변에 있는 이미지 |
 | 아티팩트 | [보고서, 다이어그램, 파일의 한 버전](/docs/workspace/artifacts/) |
+| Artifact Group(아티팩트 그룹) | [서로 관련된 아티팩트를 모아 둔 폴더](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [모든 아티팩트](/docs/workspace/artifacts/) |
 | Usage | [토큰, 비용, 한도](/docs/agents/usage/). 워크스페이스마다 하나만 있을 수 있습니다. |
 
@@ -100,6 +101,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 터미널 | 같은 폴더의 새 셸. 이전 출력은 없습니다 |
 | 브라우저 | 같은 주소 |
 | 파일, 이미지, 아티팩트 | 같은 보기 |
+| 아티팩트 그룹 | 그룹의 갤러리 |
 | 하위 탭이 있는 상위 탭 | 같은 그룹으로 묶인 모든 탭 |
 
 컴퓨터가 오프라인인 동안에는 그 컴퓨터의 탭을 다시 열 수 없습니다. 탭과 함께 워크트리를 삭제한 경우, 그 탭은 목록에 없습니다.

@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -20,6 +20,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 文件 | [文件或其 Git 差异，只读](/docs/workspace/files-and-diffs/) |
 | 图片 | 智能体回答中的图片 |
 | Artifact | [报告、示意图或文件的一个版本](/docs/workspace/artifacts/) |
+| Artifact Group（artifact 分组） | [相关 artifact 的文件夹](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [token、费用和限额](/docs/agents/usage/)。一个工作空间最多有一个。 |
 
@@ -100,6 +101,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 终端 | 相同文件夹中的新 shell，不含旧输出 |
 | 浏览器 | 相同的地址 |
 | 文件、图片或 artifact | 相同的视图 |
+| Artifact 分组 | 该分组的画廊 |
 | 带有子标签页的父标签页 | 所有这些标签页，分组不变 |
 
 如果标签页所在的机器处于离线状态，LeapMux 无法重新打开该标签页。如果您在关闭标签页时一并删除了其 worktree，列表中不会包含该标签页。

@@ -3,10 +3,10 @@ title: "아티팩트 문제 해결하기"
 description: "에이전트가 아티팩트를 게시하지 못하거나, 표에 오류가 표시되거나, 특정 버전의 링크가 열리지 않거나, HTML 미리 보기가 실행되지 않을 때 할 일을 설명합니다."
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-이 페이지의 각 제목은 겪을 수 있는 문제를 나타냅니다. 일반적인 사용 방법은 [아티팩트](/docs/workspace/artifacts/)를 참고하세요.
+이 페이지의 각 제목은 겪을 수 있는 문제를 나타냅니다. 일반적인 사용 방법은 [아티팩트](/docs/workspace/artifacts/)와 [아티팩트 그룹](/docs/workspace/artifact-groups/)을 참고하세요.
 
 ## 에이전트나 터미널이 아티팩트를 게시하지 못할 때 {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 2. 에이전트의 턴이 끝났다면, 파일을 게시하라고 요청하는 메시지를 에이전트에 보내세요.
 3. 에이전트에 소켓을 사용할 권한이 없으면 승인 요청에서 명령을 허용하세요. 에이전트의 샌드박스 설정을 바꿔도 됩니다.
 4. 메시지에서 `--kind`를 요구하면 `--kind markdown`처럼 종류를 추가하세요. `leapmux artifact publish --help`를 실행하면 모든 종류가 표시됩니다.
+
+## 아티팩트 그룹이 너무 커서 게시할 수 없을 때 {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish`나 `leapmux artifact group revise`가 실패하고, 메시지에 제한이 표시됩니다.
+
+**원인:** 다음 조건 중 하나에 해당합니다.
+
+- 그룹에 아티팩트가 200개를 넘거나, 하위 그룹이 64개를 넘거나, 폴더 깊이가 8단계를 넘습니다.
+- 명령 한 번으로 게시하는 크기가 50 MiB를 넘거나, 그룹 전체 크기가 100 MiB를 넘습니다.
+- 비어 있거나 10 MiB보다 큰 파일이 있습니다.
+
+**해결 방법:**
+
+1. `--exclude "*.log"` 등으로 필요 없는 파일을 제외하세요.
+2. 명령 한 번의 제한에 걸린 경우, 파일 일부를 먼저 게시하세요. 나머지는 `leapmux artifact group revise <group> <folder>`로 추가하세요.
+3. 그래도 그룹이 너무 크면 여러 그룹으로 나누어 게시하세요.
+
+## 원본을 사용할 수 없어 새 버전이 거부될 때 {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise`가 **artifact source or revision is unavailable** 메시지와 함께 실패합니다.
+
+**원인:** 이 버전을 게시한 탭의 워크스페이스가 보관되어 있습니다. 다른 탭에서 실행하는 명령은 `--fork` 사용 여부와 관계없이 그 버전을 사용할 수 없습니다. LeapMux가 아티팩트를 삭제했을 수도 있습니다.
+
+**해결 방법:** 워크스페이스의 보관을 해제하고 명령을 다시 실행하세요. 또는 `leapmux artifact publish`로 파일을 새 아티팩트로 게시하세요.
 
 ## 표에 행 대신 오류가 표시될 때 {#a-table-shows-an-error-instead-of-rows}
 

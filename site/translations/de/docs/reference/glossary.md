@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -37,6 +37,10 @@ Die Nachricht über dem Composer, in der ein Agent fragt, ob er etwas tun darf, 
 ### Artifact (Artefakt) {#artifact}
 
 Ein Dokument, das ein Agent oder ein Skript in LeapMux speichert, zum Beispiel ein Bericht, ein Diagramm, eine Tabelle, ein Bild oder eine Webseite. Jede Änderung erzeugt eine neue Version. Siehe [Artefakte](/docs/workspace/artifacts/).
+
+### Artifact group (Artefakt-Gruppe) {#artifact-group}
+
+Ein Ordner mit zusammengehörigen [Artefakten](#artifact), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Er kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen. Siehe [Artefakt-Gruppen](/docs/workspace/artifact-groups/).
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ Ein Helfer, den ein Agent selbst für einen Teil seiner Arbeit startet. Er läuf
 
 ### Tab {#tab}
 
-Ein Element in einer Kachel mit einem von acht Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifacts Library (Artefakt-Bibliothek) oder Usage (Nutzung). Siehe [Tabs](/docs/workspace/tabs/).
+Ein Element in einer Kachel mit einem von neun Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifact Group (Artefakt-Gruppe), Artifacts Library (Artefakt-Bibliothek) oder Usage (Nutzung). Siehe [Tabs](/docs/workspace/tabs/).
 
 ### Tile (Kachel) {#tile}
 

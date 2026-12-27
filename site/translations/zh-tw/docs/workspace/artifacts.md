@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -98,6 +98,10 @@ LeapMux 會刪除舊的 artifact 以釋放空間。LeapMux 絕不會刪除訊息
 - **由代理程式發布的 artifact：**\ 最後一個版本發布滿 7 天後，LeapMux 就可能會刪除該 artifact。
 - **由您儲存或由終端機發布的 artifact：**\ 會一直保留，直到您將其隱藏為止。隱藏滿 7 天後，LeapMux 就可能會刪除該 artifact。
 
+## Artifact 群組 {#artifact-groups}
+
+**artifact 群組**用來存放相關的 artifact，例如一次測試執行的螢幕擷取畫面與報告。artifact 群組在聊天中會顯示為一張卡片，在 **Artifacts Library** 中顯示為單一列，開啟時則顯示為圖庫。其中的每個 artifact 都會保留各自的版本。請參閱 [Artifact 群組](/docs/workspace/artifact-groups/)。
+
 ## HTML artifact {#html-artifacts}
 
 HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview** 可執行其指令碼，按一下 **Stop Preview** 則可停止。指令碼會在隔離的環境中執行，無法存取網路、您的檔案或 LeapMux。
@@ -135,8 +139,10 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 下列 3 項規則在指令碼中很有用：
 
 - **標題：**\ HTML 頁面、圖片或二進位檔案不提供標題。請使用 `--title` 指定標題，每個新版本也都要指定。若未指定，則以檔案名稱作為標題。
-- **作者：**\ 只有發布該 artifact 的代理程式或終端機，才能為其新增版本。由其他代理程式或終端機執行 `revise` 時，LeapMux 會建立新的 artifact，並從版本 1 開始。
+- **其他寫入者：**\ 您帳號中的每個代理程式與終端機分頁都可以為 artifact 新增版本，即使該 artifact 是由其他代理程式或終端機發布的也一樣。傳入 `--fork` 即可保持原 artifact 不變，此時命令會建立新的 artifact，並從版本 1 開始。
 - **兩個寫入者：**\ 傳入 `--base-revision`，並指定上一次回應中的 `revisionId`。如果有其他寫入者在您之後發布了版本，該命令就會失敗。
+
+若要一次發布整個資料夾，請參閱[使用命令發布資料夾](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command)。
 
 若要從標準輸入讀取，請使用 `--input -`，並以 `--kind` 指定類型。若要取得 artifact 的位元組內容，請執行 `leapmux artifact get <artifact> --output <file>`。如需所有旗標的清單，請參閱 [artifact 命令參考資料](/docs/reference/commands/artifacts/)。
 
@@ -147,9 +153,13 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 | 單一 artifact 的大小 | 10 MiB |
 | CSV 或 TSV 表格 | 2,000 列、128 欄與 20,000 個儲存格 |
 | PNG、JPEG、GIF 或 WebP 圖片 | 每邊 8,192 像素，總計 16,777,216 像素 |
+| Artifact 群組 | 200 個 artifact 與 100 MiB，最多 64 個子群組與 8 層 |
+| 發布群組的單一命令 | 50 MiB |
+| 卡片或圖庫中的圖片 | 長邊 480 像素。超過 512 KiB 的 SVG 會顯示圖示。 |
 
 ## 相關頁面 {#related}
 
+- [Artifact 群組](/docs/workspace/artifact-groups/)：由相關 artifact 組成的圖庫。
 - [解決 artifact 問題](/docs/troubleshooting/artifacts/)：發布失敗，或表格、連結或 HTML 預覽無法正常運作。
 - [檔案與差異](/docs/workspace/files-and-diffs/)：開啟並儲存檔案。
 - [信任模型](/docs/security/trust-model/)：內容的所在位置，以及誰可以讀取。

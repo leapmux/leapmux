@@ -166,7 +166,7 @@ LeapMux를 다시 시작하면 탭과 대화가 복원됩니다. 모든 경우�
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
-- **사용하는 에이전트가 목록에 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로 고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
+- **사용하는 에이전트가 목록에 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
 - **브랜치 버튼이 나타나지 않는 경우:** 선택한 폴더가 Git 저장소의 최상위 폴더가 아닙니다. `.git`이 있는 폴더를 선택하세요.
 - **Mac에서 Connect를 클릭할 수 없는 경우:** LeapMux에 아직 전체 디스크 접근 권한(Full Disk Access)이 없습니다. macOS 탭의 3단계를 다시 진행하세요.
 - **에이전트가 프로젝트를 빌드하거나 테스트하지 못하는 경우:** 새 워크트리에는 마지막 커밋의 파일만 있으므로 `node_modules` 폴더와 `.env` 파일이 없습니다. [새 워크트리 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에서 에이전트에 이를 추가해 달라고 요청하는 메시지를 확인할 수 있습니다.

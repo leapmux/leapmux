@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -20,6 +20,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 檔案 | [檔案或其 Git 差異（唯讀）](/docs/workspace/files-and-diffs/) |
 | 圖片 | 代理程式回答中的圖片 |
 | Artifact | [報告、示意圖或檔案的單一版本](/docs/workspace/artifacts/) |
+| Artifact Group（artifact 群組） | [存放相關 artifact 的資料夾](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
 | 用量 | [Token、費用與限額](/docs/agents/usage/)。一個工作空間最多有一個此類型的分頁。 |
 
@@ -100,6 +101,7 @@ source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 | 終端機 | 相同資料夾中的新 shell，不包含先前的輸出 |
 | 瀏覽器 | 相同的網址 |
 | 檔案、圖片或 artifact | 相同的檢視 |
+| Artifact 群組 | 該群組的圖庫 |
 | 父分頁及其子分頁 | 全部分頁，並維持原本的群組 |
 
 當分頁的機器離線時，LeapMux 無法重新開啟該分頁。如果您在關閉分頁時一併刪除了其 worktree，清單就不會包含該分頁。

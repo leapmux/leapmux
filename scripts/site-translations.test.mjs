@@ -283,6 +283,24 @@ describe('pageErrors', () => {
       expect(errors(text).join(','), text).toMatch(/no-break space/)
   })
 
+  it('uses 새로고침하다 instead of 새로 고치다 in Korean', () => {
+    const errors = text => pageErrors(page('Reload the page.'), page(text), 'ko', GLOSSARY).filter(error => error.includes('style of the language'))
+    for (const text of [
+      '페이지를 새로고침하세요.',
+      '새로고침 버튼을 클릭하세요.',
+      '새로고침하지 않아도 변경 사항이 표시됩니다.',
+    ])
+      expect(errors(text), text).toEqual([])
+    for (const text of [
+      '페이지를 새로 고치세요.',
+      '새로 고침 버튼을 클릭하세요.',
+      '페이지를 새로 고쳐도 유지됩니다.',
+      '페이지를 새로 고칠 때까지만 보관합니다.',
+      '파일을 새로 고칩니다.',
+    ])
+      expect(errors(text).join(','), text).toMatch(/새로고침하다/)
+  })
+
   it('wants the form of the language for a product term that has one, and else the English word', () => {
     const glossary = {
       ...GLOSSARY,

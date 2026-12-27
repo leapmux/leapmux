@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: df67414feb3f84a90923e48c9cdc4c5755f77008
 ---
 
 一个工作空间包含一项工作的所有标签页：智能体、终端、文件和网页。本部分的各个页面介绍您每天工作时使用的窗口。
@@ -21,6 +21,7 @@ source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
   {{< card link="/docs/workspace/terminals/" title="终端" icon="terminal" subtitle="在标签页中，或者在标签页上方的面板中打开 shell。" >}}
   {{< card link="/docs/workspace/browser/" title="浏览器标签页" icon="globe-alt" subtitle="与智能体一起使用实时网页。" >}}
   {{< card link="/docs/workspace/artifacts/" title="Artifact" icon="chart-bar" subtitle="查看、引用和保留智能体生成的报告与示意图。" >}}
+  {{< card link="/docs/workspace/artifact-groups/" title="Artifact 分组" icon="photograph" subtitle="逐项浏览相关的屏幕截图和报告，并发布文件夹。" >}}
 {{< /cards >}}
 
 如需了解如何启动智能体并向其下达指示，请参阅[智能体](/docs/agents/)。

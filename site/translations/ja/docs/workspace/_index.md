@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: df67414feb3f84a90923e48c9cdc4c5755f77008
 ---
 
 ワークスペースは、エージェント、ターミナル、ファイル、Webページなど、1つの作業で使うタブをまとめたものです。このセクションの各ページでは、日々の作業で使うウィンドウについて説明します。
@@ -21,6 +21,7 @@ source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
   {{< card link="/docs/workspace/terminals/" title="ターミナル" icon="terminal" subtitle="シェルをタブで開くか、タブの上に重なるパネルで開きます。" >}}
   {{< card link="/docs/workspace/browser/" title="ブラウザータブ" icon="globe-alt" subtitle="実際のWebページを、エージェントと一緒に使います。" >}}
   {{< card link="/docs/workspace/artifacts/" title="アーティファクト" icon="chart-bar" subtitle="エージェントが作成したレポートや図を表示、引用、保管します。" >}}
+  {{< card link="/docs/workspace/artifact-groups/" title="アーティファクトグループ" icon="photograph" subtitle="関連するスクリーンショットやレポートを順に閲覧したり、フォルダーを公開したりします。" >}}
 {{< /cards >}}
 
 エージェントの起動方法と指示の出し方については、「[エージェント](/docs/agents/)」を参照してください。

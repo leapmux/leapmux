@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: df67414feb3f84a90923e48c9cdc4c5755f77008
 ---
 
 Un espacio de trabajo contiene las pestañas de un trabajo concreto: sus agentes, terminales, archivos y páginas web. Las páginas de esta sección describen la ventana en la que trabaja cada día.
@@ -21,6 +21,7 @@ Un espacio de trabajo contiene las pestañas de un trabajo concreto: sus agentes
   {{< card link="/docs/workspace/terminals/" title="Terminales" icon="terminal" subtitle="Abra un shell en una pestaña o en un panel sobre sus pestañas." >}}
   {{< card link="/docs/workspace/browser/" title="Pestañas de navegador" icon="globe-alt" subtitle="Use una página web en vivo junto con sus agentes." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefactos" icon="chart-bar" subtitle="Vea, cite y conserve los informes y diagramas de sus agentes." >}}
+  {{< card link="/docs/workspace/artifact-groups/" title="Grupos de artefactos" icon="photograph" subtitle="Recorra capturas de pantalla e informes relacionados y publique una carpeta." >}}
 {{< /cards >}}
 
 Para iniciar y dirigir un agente, consulte [Agentes](/docs/agents/).

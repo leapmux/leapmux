@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -37,6 +37,10 @@ Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허
 ### Artifact(아티팩트) {#artifact}
 
 보고서, 다이어그램, 표, 이미지, 웹 페이지처럼 에이전트나 스크립트가 LeapMux에 저장하는 문서입니다. 변경할 때마다 새 버전이 생깁니다. [아티팩트](/docs/workspace/artifacts/)를 참고하세요.
+
+### Artifact group(아티팩트 그룹) {#artifact-group}
+
+한 번의 테스트 실행에서 나온 스크린샷과 보고서처럼 서로 관련된 [아티팩트](#artifact)를 모아 둔 폴더입니다. 안에 하위 그룹을 둘 수 있으며, 그룹 안의 각 아티팩트는 자체 버전을 유지합니다. [아티팩트 그룹](/docs/workspace/artifact-groups/)을 참고하세요.
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Tab(탭) {#tab}
 
-타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library, Usage의 여덟 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
+타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, Usage의 아홉 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
 
 ### Tile(타일) {#tile}
 

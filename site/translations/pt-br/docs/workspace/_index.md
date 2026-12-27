@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: df67414feb3f84a90923e48c9cdc4c5755f77008
 ---
 
 Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arquivos e páginas da web. As páginas desta seção descrevem a janela em que você trabalha todos os dias.
@@ -21,6 +21,7 @@ Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arqui
   {{< card link="/docs/workspace/terminals/" title="Terminais" icon="terminal" subtitle="Abra um shell em uma aba ou em um painel acima das suas abas." >}}
   {{< card link="/docs/workspace/browser/" title="Abas de navegador" icon="globe-alt" subtitle="Use uma página da web interativa em conjunto com seus agentes." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefatos" icon="chart-bar" subtitle="Veja, cite e guarde os relatórios e diagramas dos seus agentes." >}}
+  {{< card link="/docs/workspace/artifact-groups/" title="Grupos de artefatos" icon="photograph" subtitle="Navegue por capturas de tela e relatórios relacionados e publique uma pasta." >}}
 {{< /cards >}}
 
 Para iniciar e orientar um agente, consulte [Agentes](/docs/agents/).

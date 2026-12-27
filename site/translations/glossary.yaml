@@ -121,6 +121,14 @@ product_terms:
       zh-tw: ["工件", "成品"]
   - term: artifact group
     means: "A folder of related artifacts in LeapMux, which shows as one card in the chat. Use the form of \"artifact\" for the first word. It is no group of users."
+    ko: "아티팩트 그룹"
+    ja: "アーティファクトグループ"
+    zh-cn: "artifact 分组"
+    zh-tw: "artifact 群組"
+    es: "grupo de artefactos"
+    pt-br: "grupo de artefatos"
+    fr: "groupe d’artefacts"
+    de: "Artefakt-Gruppe"
 
 terms:
   - en: agent
@@ -2019,6 +2027,26 @@ terms:
     avoid:
       zh-cn: ["确认您的身份", "确认身份"]
       fr: ["vérifier votre identité", "vérifiez votre identité"]
+  - en: subgroup
+    means: "A folder nested inside an artifact group."
+    ko: "하위 그룹"
+    ja: "サブグループ"
+    zh-cn: "子分组"
+    zh-tw: "子群組"
+    es: "subgrupo"
+    pt-br: "subgrupo"
+    fr: "sous-groupe"
+    de: "Untergruppe"
+  - en: gallery
+    means: "The visual grid view of an artifact group tab, which shows cards and image thumbnails for its subgroups and artifacts."
+    ko: "갤러리"
+    ja: "ギャラリー"
+    zh-cn: "画廊"
+    zh-tw: "圖庫"
+    es: "galería"
+    pt-br: "galeria"
+    fr: "galerie"
+    de: "Galerie"
 
 # The names that macOS and Windows show in each language. The names of macOS come from the
 # system files of macOS 27. A page gives this name first, and the English one behind it.
@@ -2359,6 +2387,8 @@ register:
       pattern: "(?<![세필중주수개니])요[.!?]"
     - not: "the plain form 한다"
       pattern: "(?<!니)다\\."
+    - not: "새로 고치다 or 새로 고침 (write 새로고침하다 or 새로고침)"
+      pattern: "새로 고[치침칠쳐친칩]"
   ja:
     - not: "あなた"
       pattern: "あなた"

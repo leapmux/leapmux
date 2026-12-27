@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -37,6 +37,10 @@ Hub 上描述[應用程式](#app)的項目：應用程式的名稱、可以返�
 ### Artifact {#artifact}
 
 代理程式或指令碼儲存在 LeapMux 中的文件，例如報告、示意圖、表格、圖片或網頁。每次變更都會建立新版本。請參閱 [Artifact](/docs/workspace/artifacts/)。
+
+### Artifact group（artifact 群組） {#artifact-group}
+
+存放相關 [artifact](#artifact) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。請參閱 [Artifact 群組](/docs/workspace/artifact-groups/)。
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 ### Tab（分頁） {#tab}
 
-位於 tile 中的一個項目，分為 8 種類型：Agent（代理程式）、Terminal（終端機）、Browser（瀏覽器）、File（檔案）、Image（圖片）、Artifact、Artifacts Library（artifact 庫）與 Usage（用量）。請參閱[分頁](/docs/workspace/tabs/)。
+位於 tile 中的一個項目，分為 9 種類型：Agent（代理程式）、Terminal（終端機）、Browser（瀏覽器）、File（檔案）、Image（圖片）、Artifact、Artifact Group（artifact 群組）、Artifacts Library（artifact 庫）與 Usage（用量）。請參閱[分頁](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。
@@ -98,6 +98,10 @@ LeapMux 会删除旧的 artifact 以释放空间。它绝不会删除仍被消�
 - **由智能体发布的 artifact：**\ LeapMux 可以在其最后一个版本发布 7 天后将其删除。
 - **由您保存或由终端发布的 artifact：**\ 在您将其隐藏之前会一直保留。隐藏 7 天后，LeapMux 可以将其删除。
 
+## Artifact 分组 {#artifact-groups}
+
+**artifact 分组**用于存放相关的 artifact，例如一次测试运行的屏幕截图和报告。它在聊天中显示为一张卡片，在 **Artifacts Library** 中显示为一行，打开后以画廊形式呈现。其中的每个 artifact 都会保留各自的版本。请参阅 [Artifact 分组](/docs/workspace/artifact-groups/)。
+
 ## HTML artifact {#html-artifacts}
 
 HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** 可以运行其脚本，点击 **Stop Preview** 可以停止脚本。脚本在隔离环境中运行：它无法访问网络、您的文件或 LeapMux。
@@ -135,8 +139,10 @@ HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** �
 在脚本中，以下三条规则很有用：
 
 - **标题：**\ HTML 页面、图片或二进制文件不提供标题。请使用 `--title` 指定标题，每个新版本也需要指定。如果不指定，则以文件名作为标题。
-- **作者：**\ 只有发布该 artifact 的智能体或终端才能为其添加版本。如果由其他智能体或终端运行 `revise`，LeapMux 会创建一个新的 artifact，版本为 1。
+- **其他写入方：**\ 您账户中的每个智能体和终端标签页都可以为 artifact 添加版本，即使该 artifact 是由其他智能体或终端发布的。传入 `--fork` 可保持原 artifact 不变，此时命令会创建一个版本为 1 的新 artifact。
 - **两方同时写入：**\ 使用 `--base-revision` 传入上次返回结果中的 `revisionId`。这样，如果在您的版本之后有其他人发布了版本，命令就会失败。
+
+如需一次性发布整个文件夹，请参阅[通过命令发布文件夹](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command)。
 
 如需从标准输入读取内容，请使用 `--input -`，并通过 `--kind` 指定类型。如需获取 artifact 的字节内容，请运行 `leapmux artifact get <artifact> --output <file>`。[artifact 命令参考](/docs/reference/commands/artifacts/)列出了每个标志。
 
@@ -147,9 +153,13 @@ HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** �
 | 单个 artifact 的大小 | 10 MiB |
 | CSV 或 TSV 表格 | 2,000 行、128 列和 20,000 个单元格 |
 | PNG、JPEG、GIF 或 WebP 图片 | 每边 8,192 像素，总计 16,777,216 像素 |
+| Artifact 分组 | 200 个 artifact 和 100 MiB，最多 64 个子分组和 8 层 |
+| 单条发布分组的命令 | 50 MiB |
+| 卡片或画廊中的缩略图 | 长边 480 像素。超过 512 KiB 的 SVG 会显示为图标。 |
 
 ## 相关页面 {#related}
 
+- [Artifact 分组](/docs/workspace/artifact-groups/)：相关 artifact 的画廊。
 - [解决 artifact 问题](/docs/troubleshooting/artifacts/)：发布、表格、链接或 HTML 预览失败。
 - [文件与差异](/docs/workspace/files-and-diffs/)：打开和保存文件。
 - [信任模型](/docs/security/trust-model/)：内容存储在何处，以及谁可以读取。

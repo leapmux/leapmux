@@ -56,7 +56,7 @@ LeapMux는 에이전트 {{< agent-provider-count >}}종을 채팅 화면으로 �
 
 ### 런처에 에이전트가 나타나지 않는 이유는 무엇입니까? {#why-does-my-agent-not-appear-in-the-launcher}
 
-선택한 컴퓨터에서 LeapMux가 그 에이전트의 프로그램을 찾지 못한 것입니다. 그 컴퓨터에서 새 터미널을 열고(Windows에서는 WSL이 아닌 PowerShell) `claude` 같은 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 에이전트 목록의 검색 필드 옆에 있는 새로 고침 버튼을 클릭하세요. 다른 원인은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)에서 설명합니다.
+선택한 컴퓨터에서 LeapMux가 그 에이전트의 프로그램을 찾지 못한 것입니다. 그 컴퓨터에서 새 터미널을 열고(Windows에서는 WSL이 아닌 PowerShell) `claude` 같은 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 에이전트 목록의 검색 필드 옆에 있는 새로고침 버튼을 클릭하세요. 다른 원인은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)에서 설명합니다.
 
 ### API 키나 다른 환경 변수는 어디에 설정합니까? {#where-do-i-put-an-api-key-or-another-environment-variable}
 

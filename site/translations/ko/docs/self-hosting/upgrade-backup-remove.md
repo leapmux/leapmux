@@ -136,7 +136,7 @@ LeapMux는 서로 다른 버전이 함께 작동한다고 보장하지 않습니
    leapmux version --hub https://hub.example.com
    ```
 
-그런 다음 열려 있는 브라우저 창을 새로 고치세요. **Workers** 섹션에서 버전이 Hub와 다른 컴퓨터에는 표시가 붙습니다.
+그런 다음 열려 있는 브라우저 창을 새로고침하세요. **Workers** 섹션에서 버전이 Hub와 다른 컴퓨터에는 표시가 붙습니다.
 
 ### 프로그램의 경로가 바뀐 경우 {#when-the-program-has-a-new-path}
 

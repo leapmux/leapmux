@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -98,6 +98,10 @@ LeapMux supprime les anciens artefacts pour libérer de l’espace. Il ne suppri
 - **Un artefact publié par un agent :** LeapMux peut le supprimer 7 jours après sa dernière version.
 - **Un artefact que vous avez enregistré ou qu’un terminal a publié :** il est conservé jusqu’à ce que vous le masquiez. LeapMux peut le supprimer 7 jours après que vous l’avez masqué.
 
+## Groupes d’artefacts {#artifact-groups}
+
+Un **groupe d’artefacts** rassemble des artefacts liés, comme les captures d’écran et le rapport d’une exécution de tests. Il apparaît comme une seule carte dans la discussion et une seule ligne dans **Artifacts Library**, et il s’ouvre sous forme de galerie. Chacun de ses artefacts conserve ses propres versions. Consultez la page [Groupes d’artefacts](/docs/workspace/artifact-groups/).
+
 ## Artefacts HTML {#html-artifacts}
 
 Un artefact HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter son script, et sur **Stop Preview** pour l’arrêter. Le script s’exécute de manière isolée : il ne peut accéder ni au réseau, ni à vos fichiers, ni à LeapMux.
@@ -135,8 +139,10 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
 Trois règles sont utiles dans un script :
 
 - **Titre :** une page HTML, une image ou un fichier binaire ne fournit pas de titre. Indiquez-en un avec `--title`, y compris pour chaque nouvelle version. Sinon, le titre est le nom du fichier.
-- **Auteur :** seul l’agent ou le terminal qui a publié un artefact peut lui ajouter une version. Lorsqu’un autre exécute `revise`, LeapMux crée un nouvel artefact avec la version 1.
+- **Un autre auteur :** chaque agent et chaque onglet de terminal de votre compte peut ajouter une version à un artefact, même lorsqu’un autre agent ou terminal l’a publié. Transmettez `--fork` pour conserver l’original tel quel. La commande crée alors un nouvel artefact avec la version 1.
 - **Deux auteurs simultanés :** transmettez `--base-revision` avec le `revisionId` de la dernière réponse. La commande échoue alors si quelqu’un d’autre a publié une version après la vôtre.
+
+Pour publier tout un dossier en une seule fois, consultez la section [Publier un dossier depuis une commande](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `--kind`. Pour obtenir les octets d’un artefact, exécutez `leapmux artifact get <artifact> --output <file>`. La [référence des commandes d’artefact](/docs/reference/commands/artifacts/) répertorie toutes les options.
 
@@ -147,9 +153,13 @@ Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `-
 | Taille d’un artefact | 10 Mio |
 | Tableau CSV ou TSV | 2 000 lignes, 128 colonnes et 20 000 cellules |
 | Image PNG, JPEG, GIF ou WebP | 8 192 pixels par côté et 16 777 216 pixels au total |
+| Groupe d’artefacts | 200 artefacts et 100 Mio, dans au maximum 64 sous-groupes et 8 niveaux |
+| Une commande qui publie un groupe | 50 Mio |
+| Miniature dans une carte ou dans la galerie | 480 pixels pour le plus grand côté. Un SVG de plus de 512 Kio affiche une icône |
 
 ## Pages associées {#related}
 
+- [Groupes d’artefacts](/docs/workspace/artifact-groups/) : une galerie d’artefacts liés.
 - [Résoudre les problèmes d’artefacts](/docs/troubleshooting/artifacts/) : l’échec d’une publication, d’un tableau, d’un lien ou d’un aperçu HTML.
 - [Fichiers et diffs](/docs/workspace/files-and-diffs/) : ouvrez et enregistrez un fichier.
 - [Modèle de confiance](/docs/security/trust-model/) : l’emplacement du contenu et les personnes qui peuvent le lire.

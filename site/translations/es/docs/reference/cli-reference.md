@@ -3,7 +3,7 @@ title: "Referencia de la CLI"
 description: "Consulte lo común a todos los comandos de leapmux: nombres cortos, opciones globales, códigos de salida, selección del Hub, variables de entorno y archivos."
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 Esta página reúne la información válida para todos los comandos de `leapmux`. Para conocer los argumentos y las opciones de un comando concreto, use la [Referencia de comandos](/docs/reference/commands/). Para aprender a usar el comando, empiece por [Usar la línea de comandos](/docs/cli/cli-guide/).
@@ -103,7 +103,7 @@ Un comando usa la primera de estas fuentes que exista:
 
 | Orden | Fuente | Notas |
 |---|---|---|
-| 1 | `--hub <url>` | También en una pestaña. Allí, `browser`, `artifact publish` y `artifact revise` rechazan esta opción, y `admin` no se ejecuta en una pestaña. |
+| 1 | `--hub <url>` | También en una pestaña. Allí, `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` y `artifact group create` rechazan esta opción, y `admin` no se ejecuta en una pestaña. |
 | 2 | La pestaña | `LEAPMUX_CONTROL_SOCK` conecta un comando de una pestaña con su Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | El Hub guardado | Se guarda con `leapmux context use --hub <url>` o `leapmux auth use <url>`. |

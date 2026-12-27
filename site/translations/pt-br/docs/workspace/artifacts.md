@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
-source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
+source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -98,6 +98,10 @@ O LeapMux exclui artefatos antigos para liberar espaço. Ele nunca exclui um art
 - **Um artefato publicado por um agente:** O LeapMux pode excluí-lo 7 dias depois da última versão.
 - **Um artefato que você salvou ou que um terminal publicou:** Ele é mantido até que você o oculte. O LeapMux pode excluí-lo 7 dias depois que você o oculta.
 
+## Grupos de artefatos {#artifact-groups}
+
+Um **grupo de artefatos** reúne artefatos relacionados, como as capturas de tela e o relatório de uma execução de testes. Ele aparece como um único cartão no chat e como uma única linha na **Artifacts Library**, e abre como uma galeria. Cada artefato nele mantém as próprias versões. Consulte [Grupos de artefatos](/docs/workspace/artifact-groups/).
+
 ## Artefatos HTML {#html-artifacts}
 
 Um artefato HTML é aberto como uma página sem scripts. Para rodar o script dela, clique em **Run Preview**; para encerrá-lo, clique em **Stop Preview**. O script roda em isolamento: ele não consegue acessar a rede, seus arquivos nem o LeapMux.
@@ -135,8 +139,10 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
 Três regras são úteis em um script:
 
 - **Título:** Uma página HTML, uma imagem ou um arquivo binário não fornece título. Informe um com `--title`, inclusive para cada nova versão. Sem essa opção, o título é o nome do arquivo.
-- **Autor:** Somente o agente ou o terminal que publicou um artefato pode adicionar uma versão a ele. Quando outro agente ou outro terminal roda `revise`, o LeapMux cria um novo artefato com a versão 1.
+- **Outro autor:** Cada agente e cada aba de terminal da sua conta pode adicionar uma versão a um artefato, mesmo quando outro agente ou outro terminal o publicou. Passe `--fork` para manter o original como está. Nesse caso, o comando cria um novo artefato com a versão 1.
 - **Duas gravações simultâneas:** Passe `--base-revision` com o `revisionId` da última resposta. Nesse caso, o comando falha se alguém tiver publicado uma versão depois da sua.
+
+Para publicar uma pasta inteira de uma vez, consulte [Publicar uma pasta com um comando](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para obter os bytes de um artefato, rode `leapmux artifact get <artifact> --output <file>`. A [referência dos comandos de artefato](/docs/reference/commands/artifacts/) lista todas as opções.
 
@@ -147,9 +153,13 @@ Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para
 | Tamanho de um artefato | 10 MiB |
 | Tabela CSV ou TSV | 2.000 linhas, 128 colunas e 20.000 células |
 | Imagem PNG, JPEG, GIF ou WebP | 8.192 pixels em cada lado e 16.777.216 pixels no total |
+| Grupo de artefatos | 200 artefatos e 100 MiB, em no máximo 64 subgrupos e 8 níveis |
+| Um comando que publica um grupo | 50 MiB |
+| Miniatura em um cartão ou na galeria | 480 pixels no lado maior. Um SVG acima de 512 KiB mostra um ícone |
 
 ## Páginas relacionadas {#related}
 
+- [Grupos de artefatos](/docs/workspace/artifact-groups/): uma galeria de artefatos relacionados.
 - [Resolver problemas de artefatos](/docs/troubleshooting/artifacts/): falha em uma publicação, tabela, link ou pré-visualização de HTML.
 - [Arquivos e diffs](/docs/workspace/files-and-diffs/): abra e salve um arquivo.
 - [Modelo de confiança](/docs/security/trust-model/): onde o conteúdo fica e quem pode lê-lo.

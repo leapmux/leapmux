@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
+source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -20,6 +20,7 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 | Datei | [Eine Datei oder ihr Git-Diff, schreibgeschützt](/docs/workspace/files-and-diffs/) |
 | Bild | Ein Bild aus der Antwort eines Agents |
 | Artefakt | [Eine Version eines Berichts, eines Diagramms oder einer Datei](/docs/workspace/artifacts/) |
+| Artifact Group (Artefakt-Gruppe) | [Ein Ordner mit zusammengehörigen Artefakten](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [Alle Ihre Artefakte](/docs/workspace/artifacts/) |
 | Usage (Nutzung) | [Tokens, Kosten und Limits](/docs/agents/usage/). Ein Workspace hat höchstens einen solchen Tab. |
 
@@ -100,6 +101,7 @@ Wiederholen Sie dies, um den Tab wieder zu öffnen, den Sie davor geschlossen ha
 | Terminal | Eine neue Shell im selben Ordner, ohne die alte Ausgabe |
 | Browser | Dieselbe Adresse |
 | Datei, Bild oder Artefakt | Dieselbe Ansicht |
+| Artefakt-Gruppe | Die Galerie der Gruppe |
 | Übergeordneter Tab mit seinen untergeordneten Tabs | Alle diese Tabs in derselben Gruppe |
 
 LeapMux kann einen Tab nicht wieder öffnen, solange sein Rechner offline ist. Ein Tab, dessen Worktree Sie zusammen mit ihm gelöscht haben, steht nicht in der Liste.

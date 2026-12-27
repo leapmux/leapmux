@@ -3,10 +3,10 @@ title: "アーティファクトの問題を解決する"
 description: "エージェントがアーティファクトを公開できない、表にエラーが表示される、バージョンへのリンクが開かない、HTMLプレビューが動作しない場合の対処方法を説明します。"
 type: docs
 weight: 6
-source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
+source_blob: ac2ed5cde7f874aa7de5f2f989941f2779d950a5
 ---
 
-各見出しは、発生している問題を表します。通常の使い方については、「[アーティファクト](/docs/workspace/artifacts/)」を参照してください。
+各見出しは、発生している問題を表します。通常の使い方については、「[アーティファクト](/docs/workspace/artifacts/)」と「[アーティファクトグループ](/docs/workspace/artifact-groups/)」を参照してください。
 
 ## エージェントまたはターミナルがアーティファクトを公開できない {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -33,6 +33,30 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 2. エージェントのターンが終了している場合は、ファイルの公開を依頼するメッセージをエージェントに送信します。
 3. エージェントにソケットを使う権限がない場合は、承認リクエストでコマンドを許可します。エージェントのサンドボックスの設定を変更しても解決できます。
 4. メッセージで`--kind`の指定を求められた場合は、`--kind markdown`のように種類を指定します。すべての種類は、`leapmux artifact publish --help`で確認できます。
+
+## アーティファクトグループが大きすぎて公開できない {#an-artifact-group-is-too-large-to-publish}
+
+`leapmux artifact group publish`または`leapmux artifact group revise`が失敗し、メッセージに上限が表示されます。
+
+**原因:** 次のいずれかに当てはまります。
+
+- グループに200個を超えるアーティファクト、64個を超えるサブグループ、または8階層を超えるフォルダーが含まれています。
+- 1回のコマンドで公開する合計サイズが50 MiBを超えているか、グループ全体が100 MiBを超えています。
+- いずれかのファイルが空であるか、10 MiBを超えています。
+
+**対処方法:**
+
+1. `--exclude "*.log"`を使うなどして、不要なファイルを除外します。
+2. 1回のコマンドの上限に達している場合は、一部のファイルを先に公開します。残りのファイルは`leapmux artifact group revise <group> <folder>`で追加します。
+3. それでもグループが大きすぎる場合は、複数のグループに分けて公開します。
+
+## 参照元が利用できないため、新しいバージョンが拒否される {#a-new-version-is-refused-because-the-source-is-unavailable}
+
+`leapmux artifact revise`が**artifact source or revision is unavailable**というエラーで失敗します。
+
+**原因:** 元のバージョンを公開したタブのワークスペースがアーカイブされています。別のタブのコマンドは、`--fork`の有無にかかわらず、そのバージョンを使用できません。LeapMuxがアーティファクトを削除している可能性もあります。
+
+**対処方法:** ワークスペースのアーカイブを解除し、コマンドをもう一度実行してください。または、`leapmux artifact publish`でファイルを新しいアーティファクトとして公開してください。
 
 ## 表に行が表示されず、エラーが表示される {#a-table-shows-an-error-instead-of-rows}
 

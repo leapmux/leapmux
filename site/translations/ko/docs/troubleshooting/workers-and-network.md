@@ -79,7 +79,7 @@ Hub는 등록할 때 Worker의 키를 저장합니다. 나중에 Worker의 `cred
 
 ## 컴퓨터가 온라인인데 "Connection interrupted"가 표시될 때 {#a-machine-is-online-but-says-connection-interrupted}
 
-Hub에는 컴퓨터가 보이지만, 지금 사용하는 창과 컴퓨터 사이의 연결이 끊어졌습니다. 절전 모드에서 깨어났거나 네트워크가 바뀐 뒤에 나타납니다. 컴퓨터의 이름 아래에 있는 **Retry Connection**을 클릭하세요. 그래도 해결되지 않으면 페이지를 새로 고치세요. 그동안에도 에이전트는 계속 작업합니다.
+Hub에는 컴퓨터가 보이지만, 지금 사용하는 창과 컴퓨터 사이의 연결이 끊어졌습니다. 절전 모드에서 깨어났거나 네트워크가 바뀐 뒤에 나타납니다. 컴퓨터의 이름 아래에 있는 **Retry Connection**을 클릭하세요. 그래도 해결되지 않으면 페이지를 새로고침하세요. 그동안에도 에이전트는 계속 작업합니다.
 
 ## LeapMux에 "Worker public key changed"가 표시될 때 {#leapmux-says-worker-public-key-changed}
 

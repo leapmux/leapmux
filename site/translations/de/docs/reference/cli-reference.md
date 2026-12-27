@@ -3,7 +3,7 @@ title: "CLI-Referenz"
 description: "Was für jeden leapmux-Befehl gilt: Kurznamen, globale Optionen, Exit-Codes, die Auswahl des Hubs, Umgebungsvariablen und die Dateien, die er verwendet."
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
 ---
 
 Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die Argumente und Optionen eines einzelnen Befehls finden Sie in der [Befehlsreferenz](/docs/reference/commands/). Um den Befehl kennenzulernen, beginnen Sie mit der Seite [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
@@ -103,7 +103,7 @@ Ein Befehl verwendet die erste dieser Quellen, die existiert:
 
 | Reihenfolge | Quelle | Hinweise |
 |---|---|---|
-| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `artifact publish` und `artifact revise` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
+| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` und `artifact group create` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
 | 2 | Der Tab | `LEAPMUX_CONTROL_SOCK` verbindet einen Befehl in einem Tab mit dessen Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | Der gespeicherte Hub | Sie speichern ihn mit `leapmux context use --hub <url>` oder `leapmux auth use <url>`. |

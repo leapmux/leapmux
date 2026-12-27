@@ -29,7 +29,7 @@ The tab of a group opens on its gallery. A list on the left shows its subgroups 
 
 - **Choose what you see:** **This Folder** shows the subgroups and the artifacts of one folder. **All Items** shows the artifacts of all subgroups together. The buttons below the title show only one kind, such as the images. **List** shows rows instead of pictures.
 - **Open an artifact:** Click its card. The tab then shows the artifact with its versions, as a [tab of its own](/docs/workspace/artifacts/#read-and-compare) does. **Open in Tab** opens such a tab.
-- **Go to the next one:** Click **Previous Item** or **Next Item**, or press `[` or `]`. You go through the artifacts that the gallery showed, so choose the images first to see only them. `Esc` goes back to the gallery.
+- **Go to the next one:** Click **Previous Item** or **Next Item**, or press `[` or `]`. You go through the artifacts that the gallery showed, so filter the gallery to images first to see only them. `Esc` goes back to the gallery.
 - **Open a subgroup:** Click it in the gallery or in the list. **Open Group in Tab** opens it in a tab of its own.
 
 ## Keep, link, and hide a group

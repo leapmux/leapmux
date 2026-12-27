@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
+source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -37,6 +37,10 @@ Claude CodeやCodexなど、ユーザーに代わってコードを書き、コ�
 ### Artifact（アーティファクト） {#artifact}
 
 レポート、図、表、画像、Webページなど、エージェントやスクリプトがLeapMuxに保存するドキュメントです。変更するたびに新しいバージョンが作成されます。「[アーティファクト](/docs/workspace/artifacts/)」を参照してください。
+
+### Artifact group（アーティファクトグループ） {#artifact-group}
+
+1回のテスト実行のスクリーンショットとレポートなど、関連する[アーティファクト](#artifact)をまとめたフォルダーです。サブグループを含めることができ、グループ内の各アーティファクトは独自のバージョンを保持します。「[アーティファクトグループ](/docs/workspace/artifact-groups/)」を参照してください。
 
 ## B {#b}
 
@@ -256,7 +260,7 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Tab（タブ） {#tab}
 
-タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library、Usageの8種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
+タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifact Group、Artifacts Library、Usageの9種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
 
 ### Tile（タイル） {#tile}
 
