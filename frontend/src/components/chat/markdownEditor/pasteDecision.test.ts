@@ -11,6 +11,7 @@ interface FakeClipboard {
   files: File[]
   items?: { kind: string, type: string, getAsFile: () => File | null }[]
   types?: string[]
+  html?: string
 }
 
 function fakeDataTransfer(c: FakeClipboard): DataTransfer {
@@ -18,6 +19,9 @@ function fakeDataTransfer(c: FakeClipboard): DataTransfer {
     files: c.files as unknown as FileList,
     items: (c.items ?? []) as unknown as DataTransferItemList,
     types: c.types ?? [],
+    getData: (type: string) => type === 'text/html'
+      ? c.html ?? ''
+      : '',
   } as unknown as DataTransfer
 }
 
@@ -53,6 +57,17 @@ describe('decidePasteHandling', () => {
       kind: 'forward',
       files: [file],
     })
+  })
+
+  it.each([
+    { label: 'cells with a style sheet', html: '<html><head><style>td { color: red }</style></head><body><table><tr><td>a</td></tr></table></body></html>', kind: 'defer' },
+    { label: 'only an image, with a style sheet', html: '<html><head><style>img { width: 10px }</style></head><body> <img src="https://example.com/a.png" alt="A chart"> </body></html>', kind: 'forward' },
+    { label: 'only an image and an inline style or script inside body', html: '<body><style>img { width: 10px }</style><script>alert(1)</script><img src="https://example.com/a.png"></body>', kind: 'forward' },
+    { label: 'a bare HTML fragment with text', html: '<p>Copied text</p><img src="https://example.com/a.png">', kind: 'defer' },
+    { label: 'nothing', html: '', kind: 'forward' },
+  ])('answers $kind for a picture beside HTML that shows $label', ({ html, kind }) => {
+    const dt = fakeDataTransfer({ files: [makeFile()], types: ['text/html', 'Files'], html })
+    expect(decidePasteHandling(dt, false).kind).toBe(kind)
   })
 
   it('ignores non-file items', () => {

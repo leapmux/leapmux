@@ -1,3 +1,4 @@
+import type { FileAttachment } from '../attachments'
 import type { ControlPrompt, PermissionOption, PlanChoice } from '../model/controlPrompt'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState } from './types'
@@ -7,6 +8,7 @@ import { create } from '@bufbuild/protobuf'
 import { ACP_PERMISSION_KIND } from '~/generated/contracts/acp-protocol'
 import { MCP_ELICITATION_ACTION } from '~/generated/contracts/mcp-elicitation'
 import { ControlDecisionSchema, DialogAction, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import { toProtoAttachments } from '../attachments'
 
 /**
  * The decisions that answer a control request.
@@ -17,12 +19,20 @@ import { ControlDecisionSchema, DialogAction, ElicitationAction } from '~/genera
  * spelled, so the banner and the composer cannot answer one request in two shapes.
  */
 
-/** Choose one option of a permission prompt, with the reason of a refusal. */
-export function permissionDecision(optionId: string, feedback = ''): ControlDecision {
+/** Choose one option of a permission prompt, with the reason and attachments of a refusal. */
+export function permissionDecision(
+  optionId: string,
+  feedback = '',
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision {
   return create(ControlDecisionSchema, {
     kind: {
       case: 'permission',
-      value: { optionId, feedback },
+      value: {
+        optionId,
+        feedback,
+        attachments: toProtoAttachments(attachments),
+      },
     },
   })
 }
@@ -48,12 +58,19 @@ export function approvePlanDecision(approval: PlanApproval, choiceId = ''): Cont
   })
 }
 
-/** Refuse a plan, with what to change. */
-export function refusePlanDecision(feedback = ''): ControlDecision {
+/** Refuse a plan, with what to change and any attached files. */
+export function refusePlanDecision(
+  feedback = '',
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision {
   return create(ControlDecisionSchema, {
     kind: {
       case: 'plan',
-      value: { approve: false, feedback },
+      value: {
+        approve: false,
+        feedback,
+        attachments: toProtoAttachments(attachments),
+      },
     },
   })
 }
@@ -74,15 +91,32 @@ export function planChoiceDecision(choice: PlanChoice, approval: PlanApproval): 
 }
 
 /**
- * Whether typed text and chosen options coexist in ONE answer to question:
+ * Whether typed text, files, and chosen options coexist in ONE answer to question:
  *
- *   - A multiple-choice question's answer holds both: choosing A and typing X answers
- *     A and X.
+ *   - A multiple-choice question's answer holds all of them: choosing A and typing X
+ *     answers A and X.
  *   - A single-choice question is mutually exclusive: choosing an option clears the
- *     typed text, and typing clears the chosen option.
+ *     typed text and the files, typing clears the chosen option, and a file hides it
+ *     (`selectedOptions`).
  */
 export function typedWithOptions(question: ControlQuestion | undefined): boolean {
   return question?.multiSelect === true
+}
+
+/**
+ * The options that answer `page` of a question prompt. A file on a single-choice question
+ * takes the place of its options, because one answer cannot hold both. The state keeps the
+ * earlier option, so it is back when the user removes the file.
+ *
+ * The rule sits here, where the options are read, because many writers can put an option
+ * beside a file: a default of the agent, a stored answer, or a read of a file that ends
+ * after a choice.
+ */
+export function selectedOptions(state: ControlAnswerState, question: ControlQuestion | undefined, page: number): readonly string[] {
+  const fileReplacesOptions = !typedWithOptions(question) && state.pageAttachments(page).length > 0
+  return fileReplacesOptions
+    ? []
+    : state.selections()[page] ?? []
 }
 
 /** The questions of a question prompt. */
@@ -91,15 +125,15 @@ export type QuestionSet = Pick<Extract<ControlPrompt, { kind: 'question' }>, 'qu
 /**
  * Answer a slice of questions starting at `startIndex` in `state`.
  *
- * On single-select questions (`!typedWithOptions`), a selection drops any custom
- * text so one answer cannot carry both.
+ * On a single-choice question (`!typedWithOptions`), a file drops the selection
+ * (`selectedOptions`), and a selection drops the custom text. So one answer never
+ * holds an option beside a text or a file.
  */
 export function questionDecisionFromSlice(
   state: ControlAnswerState,
   questions: readonly ControlQuestion[],
   startIndex = 0,
 ): ControlDecision {
-  const selections = state.selections()
   const customTexts = state.customTexts()
   return create(ControlDecisionSchema, {
     kind: {
@@ -108,13 +142,15 @@ export function questionDecisionFromSlice(
         answers: questions.map((question, offset) => {
           const index = startIndex + offset
           const selected = [
-            ...(selections[index] ?? []),
+            ...selectedOptions(state, question, index),
           ]
+          const dropCustom = selected.length > 0 && !typedWithOptions(question)
           return {
             selected,
-            customText: selected.length > 0 && !typedWithOptions(question)
+            customText: dropCustom
               ? ''
               : customTexts[index] ?? '',
+            attachments: toProtoAttachments(state.pageAttachments(index)),
           }
         }),
       },
@@ -124,7 +160,7 @@ export function questionDecisionFromSlice(
 
 /**
  * Answer the questions from the reader's answer state: the selected option values of
- * each question, and the text typed for it.
+ * each question, the text typed for it, and the files attached to it.
  */
 export function questionDecision(state: ControlAnswerState, prompt: QuestionSet): ControlDecision {
   return questionDecisionFromSlice(state, prompt.questions, 0)
@@ -207,21 +243,30 @@ function firstOptionOf(options: readonly PermissionOption[], ...kinds: string[])
  * A question answers through its own form (`questionDecision`), and a form or a
  * dialog draws its own fields.
  */
-export function composerDecision(prompt: ControlPrompt, text: string): ControlDecision | undefined {
+export function composerDecision(
+  prompt: ControlPrompt,
+  text: string,
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision | undefined {
+  const hasFeedback = text.trim() !== '' || attachments.length > 0
   switch (prompt.kind) {
     case 'permission': {
       const options = prompt.permission.options
-      const option = text.trim() === ''
+      const option = !hasFeedback
         ? firstOptionOf(options, ACP_PERMISSION_KIND.AllowOnce)
         : firstOptionOf(options, ACP_PERMISSION_KIND.RejectOnce, ACP_PERMISSION_KIND.RejectAlways)
       if (!option)
         return undefined
-      return permissionDecision(option.optionId, text.trim() === ''
-        ? ''
-        : text)
+      return permissionDecision(
+        option.optionId,
+        text.trim() === ''
+          ? ''
+          : text,
+        attachments,
+      )
     }
     case 'plan':
-      return refusePlanDecision(text)
+      return refusePlanDecision(text, attachments)
     case 'question':
     case 'elicitation':
     case 'dialog':

@@ -4,7 +4,10 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
@@ -13,7 +16,7 @@ import { nativeToolResult } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { chatScrollContainer, chooseSettingsOption, savedControlAnswer, sendMessage, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { answerControl, chatScrollContainer, chooseSettingsOption, controlButton, expectNoControlBanner, savedControlAnswer, sendMessage, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 for (const decision of ['allow', 'deny'] as const) {
   claudeTest(`returns the actual native ${decision} decision before a protected file changes`, async ({ native }) => {
@@ -180,4 +183,43 @@ claudeTest('a session allow covers the tool for the rest of the session', async 
     secondProof: () => expect(readFileSync(secondFile, 'utf8')).toBe('two'),
     viewProof: () => expect(savedControlAnswer(native.page)).toHaveText('Allow for this session'),
   })
+})
+
+claudeTest('refuses a permission prompt with an attached file and delivers its staged upload path', async ({ native }) => {
+  await chooseSettingsOption(native.page, 'permissionMode-default')
+  await waitForSettingsIdle(native.page)
+  const protectedFile = join(createTestDirectory('claude-perm-attach-'), 'refused.txt')
+  const callId = 'native-permission-attach-refusal'
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(native.provider, callId, `printf refused > ${quotePosixShellArgument(protectedFile)}`),
+      ],
+    },
+    { text: 'Received the attached refusal feedback.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Run the scripted permission probe.'))
+  await native.modelScript.waitForSteps(start + 1)
+  await waitForControlBanner(native.page)
+  expect(existsSync(protectedFile)).toBe(false)
+
+  // Every decision shows while the composer is empty, so this row is the widest one.
+  await expectActionRowAtComposerEdge(native.page, 'a permission')
+  await inNarrowComposer(native.page, () => expectActionRowAtComposerEdge(native.page, 'a permission in a narrow composer'))
+  const source = writeAttachmentFixture('text', 'perm-evidence.txt')
+  await attachFile(native.page, source)
+  await expect(attachmentPills(native.page)).toContainText('perm-evidence.txt')
+  await expectAttachmentStripBetweenBannerAndEditor(native.page)
+
+  await expect(controlButton(native.page, 'deny')).toHaveText('Send Feedback')
+  await expectActionRowAtComposerEdge(native.page, 'a refusal with a file')
+  await answerControl(native.page, 'deny')
+  await expectNoControlBanner(native.page)
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+  expect(existsSync(protectedFile)).toBe(false)
+
+  const result = nativeToolResult(await native.modelScript.requestAt(start + 1), callId)
+  expectStagedUpload(result, source)
+  await expectAnswerRowNamesFile(native.page, 'Sent feedback:', 'perm-evidence.txt')
 })

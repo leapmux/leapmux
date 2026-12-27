@@ -40,16 +40,8 @@ export interface ComposerPlusMenuProps {
   permissionPresets?: ProviderPermissionPresets
   /** Dispatch a settings change (any axis). Optional to match the panel's `onChange?`. */
   onSettingChange?: ProviderSettingChangeHandler
-  /** Open the OS file picker. Disabled during a control request. */
+  /** Open the OS file picker. */
   onAttachFile: () => void
-  /** Whether attaching files is currently allowed (false during control requests). */
-  canAttach: boolean
-  /**
-   * Whether the composer accepts input at all (false for a non-steerable
-   * subagent). Such a composer can neither send nor apply a settings change,
-   * so the settings submenus, the permission actions, and attach all honour it.
-   * The view toggles below stay live: they are local preferences.
-   */
   /**
    * Why the composer accepts no input, when it does not. Its PRESENCE is what
    * disables the attach item and every settings submenu, so a dead item with no
@@ -57,10 +49,11 @@ export interface ComposerPlusMenuProps {
    *
    * It is the SAME string the panel gives the editor as its disabled
    * placeholder, so the box and this menu state one reason and cannot disagree.
+   * The view toggles stay live, because they are local preferences.
    */
   disabledReason?: string
-  /** Specifies why only the attach item is unavailable. */
-  attachmentDisabledReason?: string
+  /** Why the composer takes no file now. Its PRESENCE is what disables the attach item. */
+  attachmentRefusal?: string
   /**
    * Whether a settings change is in flight. A model or effort change relaunches
    * the session and takes seconds, and every settings surface flips its label
@@ -298,14 +291,6 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   // cannot disagree about what is drawn.
   const hasMiddleSection = () => hasMenuRows(structure())
 
-  const attachDisabledReason = () => {
-    if (props.disabledReason)
-      return props.disabledReason
-    if (props.attachmentDisabledReason)
-      return props.attachmentDisabledReason
-    return props.canAttach ? undefined : 'Answer the agent before you attach a file.'
-  }
-
   const permissionActionAvailable = (action: PermissionAction) => {
     const currentPreset = props.permissionPresets?.[action.kind]
     return samePermissionPreset(currentPreset, action.preset) && permissionPresetAvailable(currentPreset, props.optionGroups)
@@ -338,7 +323,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       data-testid="composer-plus-popover"
     >
       <DisabledReasonMenuItem
-        reason={attachDisabledReason()}
+        reason={props.disabledReason || props.attachmentRefusal}
         data-testid="composer-attach-file"
         onClick={() => props.onAttachFile()}
       >

@@ -19,7 +19,8 @@ import (
 
 // controlResponseQueueID keeps application effects idempotent across response retries.
 func controlResponseQueueID(agentID string, plan controlResponsePlan) string {
-	queuesInput := plan.resolution.FollowUp.Text != "" || plan.exitPlanClearingContext() || plan.isPlanPrompt() && (plan.behavior() == contracts.ControlAnswerBehaviorAllow || plan.rejectionMessage() != "")
+	queuesInput := plan.resolution.FollowUp.Text != "" || plan.exitPlanClearingContext() || plan.planRefusalFeedback() != "" ||
+		plan.isPlanPrompt() && plan.behavior() == contracts.ControlAnswerBehaviorAllow
 	if !queuesInput {
 		return ""
 	}
@@ -134,7 +135,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 func (svc *Service) executePlanPromptResponse(agentID string, currentAgent db.Agent, plan controlResponsePlan) error {
 	inputID := controlResponseQueueID(agentID, plan)
 	if plan.behavior() == contracts.ControlAnswerBehaviorDeny {
-		if feedback := plan.rejectionMessage(); feedback != "" {
+		if feedback := plan.planRefusalFeedback(); feedback != "" {
 			_, err := svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
 				ID: inputID, AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, Text: feedback,
 			})

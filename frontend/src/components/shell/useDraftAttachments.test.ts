@@ -2,16 +2,20 @@ import type { DraftAttachmentMeta } from '~/stores/draftTabs.store'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  clearAttachments,
   clearAttachmentsWithPrefix,
   DRAFT_ATTACHMENT_KEY_PREFIX,
   draftAttachmentKey,
   getAttachments,
   MAX_ATTACHMENTS_PER_ITEM,
   MAX_TOTAL_ATTACHMENT_SIZE,
+  setAttachments,
 } from '~/components/chat/attachments'
 import { showWarnToast } from '~/components/common/Toast'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { testAttachment } from '~/test-support/attachments'
+import { holdFileReads } from '~/test-support/fileReads'
 import { useDraftAttachments } from './useDraftAttachments'
 import '~/components/chat/providers'
 
@@ -76,6 +80,69 @@ describe('useDraftAttachments', () => {
     expect(state.payloadError()).toBeUndefined()
     setPrompt('x'.repeat(100))
     expect(state.payloadError()).toContain('10.0 MiB')
+  })
+
+  // Every other writer of the cache changes the list of the launcher too, such as the restore
+  // of a closed draft. A file must not disappear because the hook kept a copy of its own.
+  it('shows a file that another writer put into the cache, and keeps it when a file is added', async () => {
+    const { state } = setupDraftAttachments()
+    const direct = testAttachment({ filename: 'direct.txt' })
+    setAttachments(draftAttachmentKey('draft-1'), [direct])
+    expect(state.attachments()).toEqual([direct])
+
+    await state.addFiles([new File(['own'], 'own.txt', { type: 'text/plain' })])
+    expect(getAttachments(draftAttachmentKey('draft-1')).map(file => file.filename)).toEqual(['direct.txt', 'own.txt'])
+    clearAttachments(draftAttachmentKey('draft-1'))
+    expect(state.attachments()).toEqual([])
+  })
+
+  describe('while the launcher is off the screen', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    /** Mounts the launcher of one stored draft. Another tab unmounts it. */
+    function mountLauncher(drafts: ReturnType<typeof createDraftTabStore>, id: string) {
+      return createRoot((dispose) => {
+        disposals.push(dispose)
+        const state = useDraftAttachments({
+          draftId: () => id,
+          provider: () => AgentProvider.CLAUDE_CODE,
+          prompt: () => '',
+          onMetadataChange: (attachments, user) => drafts.edit(id, { attachments }, user),
+        })
+        return { state, dispose }
+      })
+    }
+
+    it('keeps a file whose read ends after the user left', async () => {
+      const drafts = createDraftTabStore()
+      const { id } = drafts.openDraft({ mode: 'agent', workspaceId: 'ws-1', tileId: 'tile-1' })
+      const first = mountLauncher(drafts, id)
+      const reads = holdFileReads()
+      const pending = first.state.addFiles([new File(['late'], 'late.txt', { type: 'text/plain' })])
+      first.dispose()
+      const second = mountLauncher(drafts, id)
+      reads.finish(0)
+
+      expect(await pending).toBe(1)
+      expect(second.state.attachments().map(file => file.filename)).toEqual(['late.txt'])
+      expect(second.state.payloadError()).toBeUndefined()
+    })
+
+    it('drops a file whose draft was removed during the read', async () => {
+      const drafts = createDraftTabStore()
+      const { id } = drafts.openDraft({ mode: 'agent', workspaceId: 'ws-1', tileId: 'tile-1' })
+      const { state, dispose } = mountLauncher(drafts, id)
+      const reads = holdFileReads()
+      const pending = state.addFiles([new File(['late'], 'late.txt', { type: 'text/plain' })])
+      dispose()
+      drafts.deleteWorkspace('ws-1')
+      reads.finish(0)
+
+      expect(await pending).toBe(0)
+      expect(getAttachments(draftAttachmentKey(id))).toEqual([])
+    })
   })
 
   it('flags incompatible attachments after provider switch and removes only unsupported files', async () => {

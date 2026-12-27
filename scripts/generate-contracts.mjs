@@ -5048,8 +5048,8 @@ export const PROVIDER_PROTOCOLS = [
     title: 'Control answer',
     preamble: [
       'LeapMux owns this vocabulary. The Go worker writes it into the generic prompt and into',
-      'a control answer, and it reads the answer back. The browser reads none of it. Only the',
-      'browser\'s test support builds the same prompt and answers as fixtures.',
+      'a control answer, and it reads the answer back. The browser reads only the headings above',
+      'the attached files. Its test support builds the same prompt and answers as fixtures.',
     ].join('\n// '),
     tables: [
       {
@@ -5081,6 +5081,14 @@ export const PROVIDER_PROTOCOLS = [
         doc: 'the placeholder reason of a refusal with no typed reason',
         readers: ['go'],
         readersWhy: CONTROL_VOCABULARY_READERS_WHY,
+      },
+      {
+        key: 'attachmentHeadings',
+        goTable: 'AttachmentHeading',
+        tsTable: 'ATTACHMENT_HEADING',
+        tsType: 'ControlAnswerAttachmentHeading',
+        owner: 'LeapMux chose',
+        doc: 'the line above the paths of the files that the user attached to an answer',
       },
     ],
   },

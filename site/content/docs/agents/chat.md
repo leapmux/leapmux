@@ -33,9 +33,13 @@ Use one of these ways:
 
 The text and the files of one message can have at most 10 MiB together, and at most 100 files. An agent can have a smaller limit. LeapMux tells you when the agent cannot read a type of file. The [feature matrix](/docs/reference/agent-feature-matrix/) shows which agents read text files, images, PDFs, and other files.
 
+When you [answer a question](/docs/agents/permissions/#answer-a-question), or refuse an action or a plan, you can attach files of every type.
+
 ### How an agent reads a PDF
 
 Some agents, such as Codex, cannot receive a PDF. For these agents, LeapMux saves the PDF on the machine of the agent and gives the agent the path. The agent then opens the file with its own tools, and it can ask for your permission.
+
+LeapMux also saves each file that you attach to an answer or to a refusal, for every agent, and gives the agent the path.
 
 LeapMux saves the file in `.leapmux/uploads/` at the root of the Git worktree. Outside Git, it uses the working directory of the agent.
 

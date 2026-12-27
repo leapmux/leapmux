@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
 import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
@@ -407,5 +410,29 @@ claudeTest.describe('send feedback button labels', () => {
     await focusComposer(page)
     await page.keyboard.type('Please reconsider this approach')
     await expect(rejectBtn).toHaveText('Send Feedback')
+  })
+
+  claudeTest('rejects a plan with an attached file and delivers its staged upload path', async ({ page, authenticatedWorkspace, modelScript }) => {
+    const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider }, { testId: 'attach-reject' })
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
+
+    const before = (await modelScript.status()).requests.length
+    await expectActionRowAtComposerEdge(page, 'a plan')
+    await inNarrowComposer(page, () => expectActionRowAtComposerEdge(page, 'a plan in a narrow composer'))
+    const source = writeAttachmentFixture('text', 'plan-feedback.txt')
+    await attachFile(page, source)
+    await expect(attachmentPills(page)).toContainText('plan-feedback.txt')
+    await expectAttachmentStripBetweenBannerAndEditor(page)
+
+    await expect(planReviewButton(page, 'reject')).toHaveText('Send Feedback')
+    await expectActionRowAtComposerEdge(page, 'a plan refusal with a file')
+    await answerPlanReview(page, 'reject')
+    await expectNoControlBanner(page)
+    await waitForAgentIdle(page)
+
+    const status = await modelScript.status()
+    const followupBodies = status.requests.slice(before).map(req => JSON.stringify(req.body)).join('\n')
+    expectStagedUpload(followupBodies, source)
+    await expectAnswerRowNamesFile(page, 'Sent feedback', 'plan-feedback.txt')
   })
 })

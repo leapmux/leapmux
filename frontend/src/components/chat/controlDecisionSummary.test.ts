@@ -1,5 +1,6 @@
 import type { ControlPrompt, PermissionOption } from './model/controlPrompt'
 import type { ControlQuestion } from './model/question'
+import type { UserMessageAttachment } from './model/row'
 import type { ControlDecision, DialogAction as DialogActionValue, QuestionAnswer } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
@@ -22,8 +23,8 @@ function label(text: string) {
   return { kind: 'label', text }
 }
 
-function feedback(message: string) {
-  return { kind: 'feedback', message }
+function feedback(message: string, attachments: UserMessageAttachment[] = []) {
+  return { kind: 'feedback', message, attachments }
 }
 
 function permissionPrompt(options: PermissionOption[]): ControlPrompt {
@@ -155,6 +156,18 @@ describe('controlDecisionSummary', () => {
         .toEqual(feedback('Use the other file.'))
     })
 
+    // The Worker puts the paths into the text for the agent. The user attached files.
+    it('reads the files of a refusal apart from its reason', () => {
+      const list = 'Attached file (read with your tools):\n- /w/.leapmux/uploads/ab12/err.png'
+      const files = [
+        { filename: 'err.png', mimeType: 'image/png' },
+      ]
+      expect(summary(permissionPrompt([...ALLOW_DENY_OPTIONS]), permission('leapmux:deny', `See this.\n\n${list}`)))
+        .toEqual(feedback('See this.', files))
+      expect(summary(permissionPrompt([...ALLOW_DENY_OPTIONS]), permission('leapmux:deny', list)))
+        .toEqual(feedback('', files))
+    })
+
     // The Worker leaves out the feedback that it delivers as a message of its own, and
     // white space alone is no reason.
     it('reads a refusal with no reason as its option', () => {
@@ -254,6 +267,16 @@ describe('controlDecisionSummary', () => {
           selected: ['Large', 'Small'],
         },
       ]))).toEqual(label('Which color do you prefer?: Blue\nWhich sizes?: Large, Small'))
+    })
+
+    it('reads the names of the attached files after the typed text of their question', () => {
+      expect(summary(prompt(color, sizes), questions([
+        { customText: 'Match this.\n\nAttached files (read with your tools):\n- /w/shot 1.png\n- /w/spec.pdf' },
+        {
+          selected: ['Large'],
+          customText: 'Attached file (read with your tools):\n- /w/__init__.py',
+        },
+      ]))).toEqual(label('Which color do you prefer?: Match this., shot 1.png, spec.pdf\nWhich sizes?: Large, __init__.py'))
     })
 
     // A multiple choice holds its typed text as one more answer.

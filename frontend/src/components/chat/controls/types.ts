@@ -1,4 +1,5 @@
 import type { Accessor, Setter } from 'solid-js'
+import type { FileAttachment } from '../attachments'
 import type { ControlPrompt } from '../model/controlPrompt'
 import type { QuestionOption } from '../model/question'
 import type { PermissionPresetController } from '../providerSettings'
@@ -87,7 +88,16 @@ export interface ControlAnswerState {
   setResponsePending: Setter<boolean>
   responseError: Accessor<string>
   setResponseError: Setter<string>
+  /** Read cached attachments for question `page` (bound by `useControlResponseHandling`). */
+  pageAttachments: (page: number) => readonly FileAttachment[]
+  /** Whether a file for question `page` is still being read (bound by `useControlResponseHandling`). */
+  pageAttachmentsPending: (page: number) => boolean
+  /** Clear cached attachments for question `page` (bound by `useControlResponseHandling`). */
+  clearPageAttachments: (page: number) => void
 }
+
+/** The members of {@link ControlAnswerState} that read the attachment cache. */
+type ControlAnswerAttachments = Pick<ControlAnswerState, 'pageAttachments' | 'pageAttachmentsPending' | 'clearPageAttachments'>
 
 /** The saved shape of a {@link ControlAnswerState}, as it is stored and restored. */
 export interface ControlAnswerSeed {
@@ -104,7 +114,9 @@ export interface ControlAnswerSeed {
  * The one constructor in the repo, so a field added to the interface above
  * cannot be forgotten at a second assembly site.
  */
-export function createControlAnswerState(seed: ControlAnswerSeed = {}): ControlAnswerState {
+export function createControlAnswerState(
+  seed: ControlAnswerSeed & Partial<ControlAnswerAttachments> = {},
+): ControlAnswerState {
   const [selections, setSelections] = createSignal(seed.selections ?? {})
   const [customTexts, setCustomTexts] = createSignal(seed.customTexts ?? {})
   const [currentPage, setCurrentPage] = createSignal(seed.currentPage ?? 0)
@@ -133,6 +145,9 @@ export function createControlAnswerState(seed: ControlAnswerSeed = {}): ControlA
     setResponsePending,
     responseError,
     setResponseError,
+    pageAttachments: seed.pageAttachments ?? (() => []),
+    pageAttachmentsPending: seed.pageAttachmentsPending ?? (() => false),
+    clearPageAttachments: seed.clearPageAttachments ?? (() => {}),
   }
 }
 

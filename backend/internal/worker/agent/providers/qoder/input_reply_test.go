@@ -15,7 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 func commandFrame(sessionID, commandID, state string) []byte {
@@ -615,7 +615,7 @@ func TestQoderExitDuringPDFUploadDoesNotRetireUnsentInput(t *testing.T) {
 			a.opts.WorkingDir = t.TempDir()
 
 			exited := false
-			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 				exited = true
 				a.finishStream()
 			}))
@@ -645,7 +645,7 @@ func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.
 		t.Parallel()
 		a, sink, stdin := newGoalAgent(t)
 		a.opts.WorkingDir = t.TempDir()
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 			a.SetStoppedForTest(true)
 		}))
 
@@ -663,7 +663,7 @@ func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.
 		a.mu.Lock()
 		a.sessionID = ""
 		a.mu.Unlock()
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 			a.mu.Lock()
 			a.sessionID = "session-init"
 			a.mu.Unlock()
@@ -679,7 +679,7 @@ func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.
 		a, _, stdin := newGoalAgent(t)
 		a.opts.WorkingDir = t.TempDir()
 		a.setTurnActive(true)
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 			a.mu.Lock()
 			a.sessionID = "session-2"
 			a.active = false

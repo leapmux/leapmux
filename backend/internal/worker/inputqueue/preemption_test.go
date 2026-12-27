@@ -341,15 +341,15 @@ func TestTheDrainHoldsWhileAPreemptionInterrupts(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			_, store := newStoreFixture(t)
+			startTurn(t, store, true)
+			enqueueMessages(t, store, "a", "b")
+			ctx := testutil.WallClockContext(t)
 			dispatcher := &heldInterruptDispatcher{
 				preemption: true, entered: make(chan chan error), ctx: ctx,
 			}
 			manager := NewManager(store, dispatcher, &recordingObserver{})
 			t.Cleanup(manager.StopAndWait)
-			startTurn(t, store, true)
-			enqueueMessages(t, store, "a", "b")
 
 			type answer struct {
 				result PreemptResult

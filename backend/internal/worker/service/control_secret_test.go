@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -70,6 +71,30 @@ func TestAnswerControl_RefusesASecretOfTwoLines(t *testing.T) {
 	assert.Empty(t, *delivered)
 	requireNoTextInWorkerDatabase(t, svc, testSecret)
 	requireLookupControlRequest(t, context.Background(), svc.Output, "agent-1", hermesSudoRequestID)
+}
+
+// A delivery that fails records no answer, and the browser shows the reason of the
+// failure, without the secret.
+func TestAnswerControl_ShowsAFailedDeliveryOfASecretWithoutTheSecret(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, hermesSudoRequestID, hermesSudoRequest)
+	var delivered [][]byte
+	svc.sendControlResponseFn = func(_ string, answer agent.RawInput) error {
+		delivered = append(delivered, append([]byte(nil), answer.Data...))
+		return errors.New("Hermes refused the answer")
+	}
+
+	response, errs := answerControl(t, d, secretAnswer(testSecret))
+	failure := response.GetError()
+	for _, err := range errs {
+		failure += err.message
+	}
+	assert.Contains(t, failure, "Hermes refused the answer")
+	assert.NotContains(t, failure, testSecret)
+	require.Len(t, delivered, 1)
+	assert.Contains(t, string(delivered[0]), testSecret, "the agent received the secret from memory")
+	requireNoTextInWorkerDatabase(t, svc, testSecret)
+	assert.False(t, transcriptHolds(t, svc, agent.SecretPlaceholder), "no transcript row says that the secret reached the agent")
 }
 
 // secretFollowUpProvider delivers a secret dialog's value in a message to the agent,

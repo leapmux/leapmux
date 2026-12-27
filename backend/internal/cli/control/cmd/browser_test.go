@@ -1322,11 +1322,19 @@ func TestBrowserEval_PrintsTheJSONOfTheResult(t *testing.T) {
 	assert.Equal(t, map[string]any{"title": "App", "n": float64(2)}, data["eval"])
 }
 
+// makeRepository gives dir the parts of a Git repository that LeapMux reads: HEAD, and
+// the directory of info/exclude.
+func makeRepository(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+}
+
 // A screenshot without --out goes to .leapmux/tmp/browser/ under the top
 // level of the git repository, and .leapmux/tmp/ joins .git/info/exclude.
 func TestBrowserScreenshot_WritesUnderTheRepositoryTmpDirectory(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755))
+	makeRepository(t, repo)
 	sub := filepath.Join(repo, "web", "src")
 	require.NoError(t, os.MkdirAll(sub, 0o755))
 	w := &fakeBrowserWorker{}
@@ -2042,7 +2050,7 @@ func TestBrowserPicks_PrintsTheFieldsOfEachPickInJSON(t *testing.T) {
 // two picks of one element keep both images.
 func TestBrowserPicks_SavesEachCropUnderTheRepositoryTmpDirectory(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755))
+	makeRepository(t, repo)
 	t.Chdir(repo)
 	first, second := []byte("\x89PNG\r\n\x1a\nfirst"), []byte("\x89PNG\r\n\x1a\nsecond")
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
@@ -2110,7 +2118,7 @@ func TestBrowserPicks_SavesEachCropUnderTheRepositoryTmpDirectory(t *testing.T) 
 // print the picks again: the Worker already counts them as read.
 func TestBrowserPicks_FailsWhenACropCannotBeSaved(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755))
+	makeRepository(t, repo)
 	// A file where the .leapmux directory belongs makes the output directory
 	// impossible to create.
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".leapmux"), nil, 0o600))

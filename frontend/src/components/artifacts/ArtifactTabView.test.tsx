@@ -1321,7 +1321,8 @@ describe('ArtifactTabView', () => {
 
     await screen.findByRole('heading', { name: 'Flow' })
     fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
-    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    // The export renders the diagram first, which can exceed the default limit of one second on a busy machine.
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce(), { timeout: 5000 })
     expect(getSpy.mock.calls.some(([, req]) => req.representation === ArtifactRepresentation.PREVIEW)).toBe(true)
   })
 

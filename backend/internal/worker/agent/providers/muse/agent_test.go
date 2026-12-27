@@ -13,7 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -550,7 +550,7 @@ func TestMusePDFUploadReleasesSendMuAndClearContextPrunesUncertainChildMaps(t *t
 			return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
 		}})
 		lockedDuringUpload := true
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 			if a.sendMu.TryLock() {
 				lockedDuringUpload = false
 				a.sendMu.Unlock()

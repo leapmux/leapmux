@@ -6,7 +6,10 @@ import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { withCleanup } from '../helpers/cleanup'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { nativeToolResult } from '../helpers/nativeToolResult'
@@ -333,4 +336,28 @@ claudeTest('preserves native option previews in a narrow layout after reload', a
 
 claudeTest('returns a custom native answer after its draft survives reload', async ({ native }) => {
   await exerciseTypedQuestionAnswer(native)
+})
+
+claudeTest('attaches a file to a native question answer and delivers its staged upload path', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const source = writeAttachmentFixture('text', 'question-evidence.txt')
+  const { result } = await exerciseQuestionAnswer(claude(page, modelScript), {
+    questions: [COLOR_Q_2],
+    callId: 'claude-question-attachment',
+    reply: async (banner) => {
+      await expect(banner.getByText('Pick a color')).toBeVisible()
+      await attachFile(page, source)
+      await expect(attachmentPills(page)).toContainText('question-evidence.txt')
+      await expectAttachmentStripBetweenBannerAndEditor(page)
+      await expectActionRowAtComposerEdge(page, 'a question')
+      await inNarrowComposer(page, () => expectActionRowAtComposerEdge(page, 'a question in a narrow composer'))
+      await submitAnswers(page)
+    },
+    readResult: (request, callId) => {
+      expect(request.protocol).toBe('anthropic-messages')
+      return nativeToolResult(request, callId)
+    },
+  })
+
+  expectStagedUpload(result, source)
+  await expectAnswerRowNamesFile(page, COLOR_Q_2.header, 'question-evidence.txt')
 })

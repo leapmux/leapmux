@@ -92,6 +92,21 @@ describe('question renderer', () => {
   // call. A dismissal states no answer, so the provider's own note is all it can draw:
   // a row that drew nothing measured zero height, and the transcript held every later
   // row hidden behind it.
+  it('states the files of an answer by name', () => {
+    const resolved = resolvedCall(toolCallFixture('question', {
+      request: { questions: [] },
+      result: {
+        answers: [
+          { header: 'Layout', answer: 'Match this.\n\nAttached file (read with your tools):\n- /w/__init__.py' },
+          { header: 'Color', answer: null },
+        ],
+      },
+    }))
+    if (!resolved)
+      throw new Error('The answered question carries no result of its own kind.')
+    expect(questionRenderer.resultMeta(resolved).copyableContent?.()).toBe('**Layout** — Match this.\n\n`__init__.py`\n\n**Color** — _no answer_')
+  })
+
   it('draws the note of a result that states no answer', async () => {
     const request = {
       questions: [

@@ -1,11 +1,14 @@
-import type { EditorFocusRequest } from './MarkdownEditor'
+import type { EditorFocusRequest, MarkdownEditorAttachments } from './MarkdownEditor'
 import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { flushStorageWrites, localStorageLoad, PREFIX_COMPOSER_SCHEDULE_DRAFT } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { deferred, flush } from '~/test-support/async'
+import { pasteEvent } from '~/test-support/pasteEvent'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { MarkdownEditor } from './MarkdownEditor'
 
@@ -25,6 +28,23 @@ let gateCompleted = false
 // A WRITE SEAM for one draft key. `saveDraft` throws for the key that the case
 // names, as storage does when a key is not registered. Every other key writes for real.
 let failingSaveKey: string | null = null
+
+vi.mock('~/components/common/Toast', async (importActual) => {
+  const actual = await importActual<typeof import('~/components/common/Toast')>()
+  return {
+    ...actual,
+    showWarnToast: vi.fn(),
+  }
+})
+
+vi.mock('~/api/platformBridge', async (importActual) => {
+  const actual = await importActual<typeof import('~/api/platformBridge')>()
+  return {
+    ...actual,
+    isTauriApp: vi.fn(() => false),
+    readClipboardImage: vi.fn(async () => null),
+  }
+})
 
 vi.mock('~/lib/editor/draftPersistence', async (importActual) => {
   const actual = await importActual<typeof import('~/lib/editor/draftPersistence')>()
@@ -114,7 +134,7 @@ describe('MarkdownEditor send', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           hideInput={hidden()}
           onSend={onSend}
           imperative={{
@@ -160,7 +180,7 @@ describe('MarkdownEditor send', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={() => request.promise}
           onSubmittedDraftCleared={cleared}
           onAfterSend={after}
@@ -208,7 +228,7 @@ describe('MarkdownEditor send', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={() => {}}
           onSubmittedDraftCleared={() => { throw failure }}
           onAfterSend={after}
@@ -235,7 +255,7 @@ describe('MarkdownEditor send', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={() => {}}
           onAfterSend={() => { throw resetFailure }}
           imperative={{
@@ -266,7 +286,7 @@ describe('MarkdownEditor send', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={() => Promise.resolve().then(() => { outside.focus() })}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -316,7 +336,7 @@ describe('MarkdownEditor autofocus', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: FOCUS_KEY }}
+          draftKey={FOCUS_KEY}
           onSend={() => {}}
           {...(suppressAutoFocus === undefined
             ? {}
@@ -418,9 +438,7 @@ describe('MarkdownEditor draft key swaps', () => {
         <button type="button">Launch agent</button>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => {}}
           imperative={{
             focusRef: fn => focus = fn,
@@ -456,9 +474,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => {}}
           onMarkdownChange={report}
           imperative={{
@@ -490,7 +506,7 @@ describe('MarkdownEditor draft key swaps', () => {
     }
   })
 
-  it('keeps the current draft editable when only its metadata changes', async () => {
+  it('keeps the current draft editable when the host states the same draft key again', async () => {
     saveDraft(KEY_A, 'the A document', -1)
     await flushStorageWrites()
     const [revision, setRevision] = createSignal(0)
@@ -499,10 +515,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: KEY_A,
-            controlRequestId: String(revision()),
-          }}
+          draftKey={revision() >= 0 ? KEY_A : undefined}
           onSend={() => {}}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -531,9 +544,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={onSend}
           onDocumentDraftReady={ready}
           imperative={{
@@ -569,9 +580,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => {}}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -612,9 +621,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => {}}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -660,7 +667,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: KEY_A }}
+          draftKey={KEY_A}
           onSend={() => {}}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -697,9 +704,7 @@ describe('MarkdownEditor draft key swaps', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => {}}
           imperative={{
             sendRef: (fn) => { send = fn },
@@ -770,9 +775,7 @@ describe('MarkdownEditor draft saves', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           onSend={() => new Promise<void>((resolve) => { finishSend = resolve })}
           onDraftKeyChanged={next => swappedTo.push(next)}
           imperative={{
@@ -1172,7 +1175,7 @@ describe('MarkdownEditor surface', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="goal"
-          draftKey={{ key: KEY }}
+          draftKey={KEY}
           initialMarkdown="the real objective"
           onSend={() => {}}
         />
@@ -1199,7 +1202,7 @@ describe('MarkdownEditor surface', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: KEY }}
+          draftKey={KEY}
           onSend={() => {}}
           onMarkdownChange={md => seen.push(md)}
         />
@@ -1331,7 +1334,7 @@ describe('MarkdownEditor surface', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={onSend}
           imperative={{
             sendRef: fn => send = fn,
@@ -1357,7 +1360,7 @@ describe('MarkdownEditor surface', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key: DRAFT_KEY }}
+          draftKey={DRAFT_KEY}
           onSend={onSend}
           imperative={{
             sendRef: fn => send = fn,
@@ -1439,7 +1442,7 @@ describe('MarkdownEditor surface', () => {
         <Show when={open()} keyed>
           <MarkdownEditor
             surface="chat"
-            draftKey={{ key: KEY }}
+            draftKey={KEY}
             onSend={() => { setOpen(false) }}
             onSubmittedDraftCleared={cleared}
             onMarkdownChange={md => seen.push(md)}
@@ -1484,7 +1487,7 @@ describe('MarkdownEditor draft metadata', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{ key }}
+          draftKey={key}
           prepareDraft={prepare}
           draftMetadataRecords={metadata}
           onSend={() => {}}
@@ -1526,9 +1529,7 @@ describe('MarkdownEditor draft metadata', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
-          draftKey={{
-            key: key(),
-          }}
+          draftKey={key()}
           prepareDraft={prepare}
           draftMetadataRecords={draftKey => [
             { name: `${PREFIX_COMPOSER_SCHEDULE_DRAFT}${draftKey}`, value: metadataValues[draftKey] },
@@ -1560,5 +1561,189 @@ describe('MarkdownEditor draft metadata', () => {
     expect((await loadDraft('metadata-b')).content).toBe('text b')
     expect(await localStorageLoad(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}metadata-b`)).toBe('changed schedule b')
     view.unmount()
+  })
+})
+
+describe('MarkdownEditor paste and drop', () => {
+  afterEach(() => {
+    vi.mocked(showWarnToast).mockClear()
+    vi.mocked(isTauriApp).mockReturnValue(false)
+    vi.mocked(readClipboardImage).mockClear()
+  })
+
+  function makeDropEvent(files: File[]): DragEvent {
+    const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        files,
+        types: files.length > 0 ? ['Files'] : [],
+      },
+    })
+    return event
+  }
+
+  const png = () => new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
+
+  /**
+   * Mounts an editor, which takes no files unless `attachments` states a handler. The paste
+   * and drop listeners exist when it returns, because the editor adds them right after `onReady`.
+   */
+  async function mountPasteTarget(props: { attachments?: MarkdownEditorAttachments, attachmentRefusal?: string, surface?: 'chat' | 'goal' } = {}) {
+    let ready = false
+    let getContent: (() => string) | undefined
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface={props.surface ?? 'chat'}
+          onSend={() => {}}
+          {...(props.attachments !== undefined
+            ? { attachments: props.attachments }
+            : {})}
+          {...(props.attachmentRefusal !== undefined
+            ? { attachmentRefusal: props.attachmentRefusal }
+            : {})}
+          imperative={{
+            contentRef: (get) => { getContent = get },
+            onReady: () => { ready = true },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+    return {
+      proseMirror: getByTestId(props.surface === 'goal' ? 'goal-editor' : 'composer-editor').querySelector<HTMLElement>('.ProseMirror')!,
+      content: () => getContent?.().trim() ?? '',
+    }
+  }
+
+  /** Dispatches `event` at `target`, and returns the spy on its `stopPropagation`. */
+  function dispatchSpied(target: HTMLElement, event: Event) {
+    const stopPropagation = vi.spyOn(event, 'stopPropagation')
+    target.dispatchEvent(event)
+    return stopPropagation
+  }
+
+  it.each([
+    { label: 'a pasted image file', event: () => pasteEvent({ files: [png()] }) },
+    // "Copy image" in a browser gives the image and an HTML tag, and no plain text.
+    { label: 'an image that a browser copied', event: () => pasteEvent({ files: [png()], data: { 'text/html': '<img src="https://example.com/a.png">' } }) },
+    { label: 'a dropped file', event: () => makeDropEvent([png()]) },
+  ])('blocks $label and warns when the host takes no files', async ({ event: makeEvent }) => {
+    const { proseMirror, content } = await mountPasteTarget()
+    const event = makeEvent()
+    const stopPropagation = dispatchSpied(proseMirror, event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(stopPropagation).toHaveBeenCalledOnce()
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not attach the file')
+    expect(content()).toBe('')
+  })
+
+  // Excel and Word put a picture of the copied text on the clipboard beside the text. The
+  // user copied the text.
+  it.each<{ label: string, surface?: 'chat' | 'goal', takesFiles: boolean, data: Record<string, string>, text: string }>([
+    { label: 'cells into a chat that takes files', takesFiles: true, data: { 'text/plain': 'a\tb\n1\t2', 'text/html': '<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>' }, text: '| 1  | 2  |' },
+    { label: 'a paragraph into a chat that takes files', takesFiles: true, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship <b>it</b></p>' }, text: 'Ship **it**' },
+    { label: 'a paragraph into a chat that takes no files', takesFiles: false, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship it</p>' }, text: 'Ship it' },
+    { label: 'a paragraph into the goal editor', surface: 'goal', takesFiles: false, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship it</p>' }, text: 'Ship it' },
+  ])('pastes the text of $label, and not the picture of it', async ({ surface, takesFiles, data, text }) => {
+    const onPaste = vi.fn()
+    const { proseMirror, content } = await mountPasteTarget({
+      ...(surface !== undefined
+        ? { surface }
+        : {}),
+      ...(takesFiles
+        ? { attachments: { onPaste } }
+        : {}),
+    })
+    dispatchSpied(proseMirror, pasteEvent({ files: [png()], data }))
+
+    expect(content()).toContain(text)
+    expect(onPaste).not.toHaveBeenCalled()
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it.each<{ label: string, data: Record<string, string> }>([
+    { label: 'an image that Chrome or Firefox copied', data: { 'text/html': '<meta charset="utf-8"><img src="https://example.com/a.png" alt="A chart">' } },
+    // Safari also states the address of the image as the plain text.
+    { label: 'an image that Safari copied', data: { 'text/html': '<img src="https://example.com/a.png">', 'text/plain': 'https://example.com/a.png' } },
+    { label: 'a file that a file manager copied', data: { 'text/plain': 'shot.png' } },
+  ])('attaches $label', async ({ data }) => {
+    const onPaste = vi.fn()
+    const { proseMirror, content } = await mountPasteTarget({ attachments: { onPaste } })
+    const file = png()
+    dispatchSpied(proseMirror, pasteEvent({ files: [file], data }))
+
+    expect(onPaste).toHaveBeenCalledExactlyOnceWith([file])
+    expect(content()).toBe('')
+  })
+
+  it('states the reason of the host in the message of a refused file', async () => {
+    const { proseMirror } = await mountPasteTarget({ attachmentRefusal: 'Queueing input…' })
+    dispatchSpied(proseMirror, pasteEvent({ files: [png()] }))
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not attach the file. Queueing input…')
+  })
+
+  it.each([true, false])('tells the host whether a drop held Shift (%s)', async (shiftKey) => {
+    const onDrop = vi.fn<NonNullable<MarkdownEditorAttachments['onDrop']>>()
+    const { proseMirror } = await mountPasteTarget({ attachments: { onDrop } })
+    const event = makeDropEvent([png()])
+    Object.defineProperty(event, 'shiftKey', { value: shiftKey })
+    dispatchSpied(proseMirror, event)
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(event.dataTransfer, shiftKey)
+  })
+
+  describe('with the clipboard of the desktop app, which delivers no image to the page', () => {
+    beforeEach(() => {
+      vi.mocked(isTauriApp).mockReturnValue(true)
+    })
+
+    it('blocks the empty paste without a message when the host takes no files', async () => {
+      const { proseMirror } = await mountPasteTarget()
+      const event = pasteEvent()
+      const stopPropagation = dispatchSpied(proseMirror, event)
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(stopPropagation).toHaveBeenCalledOnce()
+      expect(readClipboardImage).not.toHaveBeenCalled()
+      expect(showWarnToast).not.toHaveBeenCalled()
+    })
+
+    it.each<{ label: string, image: File | null, files: number }>([
+      { label: 'an image', image: png(), files: 1 },
+      { label: 'no image', image: null, files: 0 },
+    ])('gives the host a promise at once, which answers $label', async ({ image, files }) => {
+      const read = deferred<File | null>()
+      vi.mocked(readClipboardImage).mockReturnValueOnce(read.promise)
+      const onPaste = vi.fn<NonNullable<MarkdownEditorAttachments['onPaste']>>()
+      const { proseMirror } = await mountPasteTarget({ attachments: { onPaste } })
+      dispatchSpied(proseMirror, pasteEvent())
+
+      // The host captures its draft now. The image can arrive after a request took the composer.
+      expect(onPaste).toHaveBeenCalledOnce()
+      read.resolve(image)
+      await expect(onPaste.mock.calls[0]![0]).resolves.toHaveLength(files)
+    })
+  })
+
+  it.each([
+    { label: 'plain text', text: 'hello world', html: 'hello world' },
+    { label: 'Markdown', text: '**bold**', html: '<strong>bold</strong>' },
+  ])('pastes $label when the host takes no files', async ({ text, html }) => {
+    const { proseMirror, content } = await mountPasteTarget()
+    const stopPropagation = dispatchSpied(proseMirror, pasteEvent({ data: { 'text/plain': text } }))
+
+    expect(stopPropagation).not.toHaveBeenCalled()
+    expect(showWarnToast).not.toHaveBeenCalled()
+    expect(proseMirror.innerHTML).toContain(html)
+    expect(content()).toBe(text)
+  })
+
+  it('tells the user once when a paste had embedded images', async () => {
+    const { proseMirror, content } = await mountPasteTarget()
+    dispatchSpied(proseMirror, pasteEvent({ data: { 'text/html': '<p>see<img src="data:image/png;base64,AAAA"><img src="data:image/png;base64,BBBB"></p>' } }))
+
+    expect(content()).toBe('see')
+    await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The pasted content has embedded images, which were left out'))
   })
 })

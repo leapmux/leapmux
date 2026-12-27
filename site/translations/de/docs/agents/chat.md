@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
+source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -30,9 +30,13 @@ Verwenden Sie eine dieser Möglichkeiten:
 
 Der Text und die Dateien einer Nachricht dürfen zusammen höchstens 10 MiB groß sein, und eine Nachricht kann höchstens 100 Dateien enthalten. Bei einem Agent kann ein kleineres Limit gelten. LeapMux weist Sie darauf hin, wenn der Agent einen Dateityp nicht lesen kann. Die [Funktionsmatrix](/docs/reference/agent-feature-matrix/) zeigt, welche Agents Textdateien, Bilder, PDFs und andere Dateien lesen.
 
+Wenn Sie [eine Frage beantworten](/docs/agents/permissions/#answer-a-question) oder eine Aktion oder einen Plan ablehnen, können Sie Dateien jeden Typs anhängen.
+
 ### Wie ein Agent eine PDF-Datei liest {#how-an-agent-reads-a-pdf}
 
 Einige Agents, zum Beispiel Codex, können keine PDF-Dateien empfangen. Für diese Agents speichert LeapMux die PDF-Datei auf dem Rechner des Agents und übergibt dem Agent den Pfad. Der Agent öffnet die Datei dann mit seinen eigenen Tools und kann Sie dafür um Erlaubnis bitten.
+
+LeapMux speichert bei jedem Agent auch jede Datei, die Sie an eine Antwort oder eine Ablehnung anhängen, und übergibt dem Agent den Pfad.
 
 LeapMux speichert die Datei in `.leapmux/uploads/` im Stammverzeichnis des Git-Worktrees. Außerhalb von Git verwendet LeapMux das Arbeitsverzeichnis des Agents.
 

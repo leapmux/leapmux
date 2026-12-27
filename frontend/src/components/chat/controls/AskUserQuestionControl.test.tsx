@@ -1,9 +1,13 @@
 import type { Mock } from 'vitest'
+import type { FileAttachment } from '../attachments'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { testAttachment } from '~/test-support/attachments'
+import { decisionValue } from '~/test-support/controlDecisions'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -485,11 +489,9 @@ describe('AskUserQuestionActions', () => {
 
   /** The answer to each question that the one decision `respond` received states. */
   function sentAnswers(respond: Mock<ControlDecisionSender>): Array<{ selected: string[], customText: string }> {
-    const decision = respond.mock.calls[0]?.[0]
-    if (decision?.kind.case !== 'question')
-      throw new TypeError('The question actions sent no question decision.')
-    expect(decision.kind.value.cancelled).toBe(false)
-    return decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
+    const { answers, cancelled } = decisionValue(respond.mock.calls[0]?.[0], 'question')
+    expect(cancelled).toBe(false)
+    return answers.map(({ selected, customText }) => ({ selected, customText }))
   }
 
   // An option click on the first page advances to the second, so YOLO runs
@@ -892,5 +894,166 @@ describe('AskUserQuestionContent selection limits', () => {
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
     expect(state.selections()[0] ?? []).toEqual([])
     expect(state.customTexts()[0]?.trim()).not.toBe('')
+  })
+})
+
+describe('AskUserQuestionControl attachments', () => {
+  const sampleAttachment = testAttachment({ filename: 'screen.png', mimeType: 'image/png' })
+
+  const twoQuestions: ControlQuestion[] = [
+    {
+      question: 'Pick a color',
+      options: [
+        { label: 'Red' },
+        { label: 'Blue' },
+      ],
+    },
+    {
+      question: 'Pick two tools',
+      multiSelect: true,
+      minimumSelections: 2,
+      maximumSelections: 3,
+      options: [
+        { label: 'One' },
+        { label: 'Two' },
+        { label: 'Three' },
+      ],
+    },
+  ]
+
+  it('treats an attachment-only page as answered while keeping an out-of-range partial selection unanswered', async () => {
+    const pageFiles: Record<number, FileAttachment[]> = {
+      0: [sampleAttachment],
+      1: [sampleAttachment],
+    }
+    const clearPageAttachments = vi.fn((page: number) => {
+      delete pageFiles[page]
+    })
+    const state = createControlAnswerState({
+      currentPage: 0,
+      selections: {
+        1: ['One'],
+      },
+      pageAttachments: page => pageFiles[page] ?? [],
+      clearPageAttachments,
+    })
+
+    // Page 0 has only an attachment, so submitting advances to page 1 (which has only 1 of 2 required selections).
+    const submit = vi.fn().mockResolvedValue(undefined)
+    const editor = { get: () => '', set: vi.fn() }
+    expect(trySubmitAskUserQuestion(state, twoQuestions, '', submit, editor)).toBe(false)
+    expect(state.currentPage()).toBe(1)
+    expect(submit).not.toHaveBeenCalled()
+
+    // Render AskUserQuestionActions on page 1: Submit stays disabled, YOLO fills page 1 without overwriting page 0.
+    const request = questionRequest('att-yolo', twoQuestions)
+    render(() => (
+      <AskUserQuestionActions
+        request={request}
+        questions={twoQuestions}
+        answerState={state}
+        hasEditorContent={false}
+        onTriggerSend={vi.fn()}
+        onDecide={vi.fn()}
+        onSubmitAnswers={submit}
+        onReject={vi.fn()}
+        editorContentRef={() => editor}
+      />
+    ))
+
+    expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+
+    // Page 0 kept its attachment and was NOT overwritten with YOLO text.
+    expect(state.customTexts()[0] ?? '').toBe('')
+    expect(pageFiles[0]).toEqual([sampleAttachment])
+    // Page 1's partial selection and stale attachment were cleared and replaced with YOLO text.
+    expect(clearPageAttachments).toHaveBeenCalledExactlyOnceWith(1)
+    expect(state.selections()[1]).toEqual([])
+    expect(state.customTexts()[1]).toBe('Go with the recommended option.')
+  })
+
+  it('clears page attachments when selecting a single-select option', () => {
+    const clearPageAttachments = vi.fn()
+    const state = createControlAnswerState({
+      pageAttachments: page => (page === 0 ? [sampleAttachment] : []),
+      clearPageAttachments,
+    })
+    const questions: ControlQuestion[] = [
+      {
+        question: 'Pick a color',
+        options: [
+          { label: 'Red' },
+          { label: 'Blue' },
+        ],
+      },
+    ]
+    render(() => (
+      <AskUserQuestionContent
+        request={questionRequest('single-clear', questions)}
+        answerState={state}
+        questions={questions}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Red' }))
+    expect(state.selections()[0]).toEqual(['Red'])
+    expect(clearPageAttachments).toHaveBeenCalledExactlyOnceWith(0)
+  })
+
+  /** Draws the options and the actions of one question, as the banner and the footer do. */
+  function renderQuestion(state: ControlAnswerState, question: ControlQuestion, submit = vi.fn(async () => {})) {
+    const request = questionRequest('one', [question])
+    render(() => (
+      <>
+        <AskUserQuestionContent request={request} answerState={state} questions={[question]} />
+        <AskUserQuestionActions
+          request={request}
+          questions={[question]}
+          answerState={state}
+          hasEditorContent={false}
+          onTriggerSend={vi.fn()}
+          onDecide={vi.fn()}
+          onSubmitAnswers={submit}
+          onReject={vi.fn()}
+          editorContentRef={() => ({ get: () => '', set: vi.fn() })}
+        />
+      </>
+    ))
+    return submit
+  }
+
+  it('shows no option as chosen beside the file that takes its place', () => {
+    const [files, setFiles] = createSignal([sampleAttachment])
+    const state = createControlAnswerState({ selections: { 0: ['Red'] }, pageAttachments: () => files() })
+    renderQuestion(state, twoQuestions[0]!)
+    expect(screen.getByRole('radio', { name: 'Red' })).not.toBeChecked()
+    expect(screen.getByTestId('control-submit-btn')).toBeEnabled()
+
+    setFiles([])
+    expect(screen.getByRole('radio', { name: 'Red' })).toBeChecked()
+  })
+
+  it('counts the chosen options of a multiple choice beside a file', () => {
+    const state = createControlAnswerState({
+      selections: { 0: ['One', 'Two', 'Three'] },
+      pageAttachments: () => [sampleAttachment],
+    })
+    renderQuestion(state, { ...twoQuestions[1]!, options: [...twoQuestions[1]!.options, { label: 'Four' }] })
+    expect(screen.getByRole('checkbox', { name: 'One' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Four' })).toBeDisabled()
+  })
+
+  // The submit refuses while a file is being read, and tells the user. The fill must not
+  // run first, because it clears the files of the page and ends the read.
+  it('fills nothing while a file of a page is being read', async () => {
+    const clearPageAttachments = vi.fn()
+    const state = createControlAnswerState({ pageAttachmentsPending: page => page === 0, clearPageAttachments })
+    const submit = renderQuestion(state, twoQuestions[0]!)
+    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    expect(clearPageAttachments).not.toHaveBeenCalled()
+    expect(state.customTexts()[0] ?? '').toBe('')
   })
 })

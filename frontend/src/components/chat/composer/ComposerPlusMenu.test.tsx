@@ -54,8 +54,7 @@ function renderMenu(opts: {
   presets?: ProviderPermissionPresets
   values?: Record<string, string>
   disabledReason?: string
-  attachmentDisabledReason?: string
-  canAttach?: boolean
+  attachmentRefusal?: string
   agentInfo?: boolean
   settingsLoading?: boolean
   branchName?: string
@@ -84,13 +83,12 @@ function renderMenu(opts: {
         ? {}
         : { onSettingChange })}
       onAttachFile={onAttachFile}
-      canAttach={opts.canAttach ?? true}
       {...(opts.disabledReason === undefined
         ? {}
         : { disabledReason: opts.disabledReason })}
-      {...(opts.attachmentDisabledReason === undefined
+      {...(opts.attachmentRefusal === undefined
         ? {}
-        : { attachmentDisabledReason: opts.attachmentDisabledReason })}
+        : { attachmentRefusal: opts.attachmentRefusal })}
       {...(opts.settingsLoading === undefined
         ? {}
         : { settingsLoading: opts.settingsLoading })}
@@ -158,7 +156,6 @@ describe('ComposerPlusMenu structure freeze', () => {
             })}
         onSettingChange={vi.fn()}
         onAttachFile={vi.fn()}
-        canAttach
         workingTree={{
           isWorktree: sources.isWorktree?.() ?? false,
           name: sources.branch?.() ?? '',
@@ -681,21 +678,12 @@ describe('ComposerPlusMenu', () => {
     expect(onToggleSteerOnSend).toHaveBeenCalledOnce()
   })
 
-  it('disables attach during a control request, and says why', () => {
-    renderMenu({ canAttach: false })
-
-    const attach = screen.getByTestId('composer-attach-file')
-    expect(attach).toBeDisabled()
-    expect(reasonOf(attach)).toBe('Answer the agent before you attach a file.')
-  })
-
   it('keeps settings live when only attachments are unavailable', async () => {
     const { onSettingChange } = renderMenu({
       groups: [
         group('model', 'Model', 10, ['opus', 'sonnet']),
       ],
-      canAttach: false,
-      attachmentDisabledReason: 'Queueing input…',
+      attachmentRefusal: 'Queueing input…',
     })
 
     expect(reasonOf(screen.getByTestId('composer-attach-file'))).toBe('Queueing input…')
@@ -741,9 +729,9 @@ describe('ComposerPlusMenu', () => {
   })
 
   it('prefers the disabled reason over the control-request reason', () => {
-    // A disabled composer during a control request is still disabled; the
-    // narrower "unavailable during a control request" would understate it.
-    renderMenu({ canAttach: false, disabledReason: 'No input here.' })
+    // A disabled composer stays disabled during a control request. The narrower
+    // reason would understate it.
+    renderMenu({ attachmentRefusal: 'Answer the agent before you attach a file.', disabledReason: 'No input here.' })
 
     expect(reasonOf(screen.getByTestId('composer-attach-file')))
       .toBe('No input here.')
@@ -1003,7 +991,6 @@ describe('ComposerPlusMenu', () => {
               optionGroups={undefined}
               optionValues={{}}
               onAttachFile={vi.fn()}
-              canAttach
               enterKeyMode={() => 'enter-sends'}
               onToggleEnterMode={vi.fn()}
               showStatusBar={() => true}

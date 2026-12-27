@@ -1,9 +1,11 @@
 import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
+import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ImperativeRef } from '~/lib/imperativeRef'
+import type { ControlRequest } from '~/stores/control.store'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { Tab } from '~/stores/tab.types'
@@ -17,7 +19,7 @@ import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -41,9 +43,9 @@ import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { fakeArtifactGroupWorker, fakeGroupId } from '~/test-support/artifactGroupTree'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
-import { testControlRequest } from '~/test-support/controlRequests'
+import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -2360,18 +2362,23 @@ describe('TileRenderer tab rename', () => {
 
 /**
  * A drop lands where the composer's attachments go, so it obeys the composer's
- * own rule: a SHOWN request takes the input over, and a closed non-blocking
- * question keeps it free.
+ * own eligibility rule: closed non-blocking questions keep the composer free,
+ * eligible control requests (questions allowing custom text and feedback
+ * prompts) accept file drops, and ineligible control requests disable drops.
  */
-describe('TileRenderer fileDropDisabled', () => {
-  function renderDropGuard() {
+describe('TileRenderer fileDropMode', () => {
+  /** Renders a tile with the agent `a1` in focus. The composer mounts while `composerShown` is true. */
+  function renderDropGuard(initiallyShown = true) {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addAgent('a1', tileId)
     const controlStore = createControlStore()
+    const [composerShown, setComposerShown] = createSignal(initiallyShown)
     let renderer: ReturnType<typeof createTileRenderer> | undefined
     renderRenderer(s, tileId, {
       controlStore,
+      withComposer: true,
+      composerShown,
       onRenderer: (r) => {
         renderer = r
       },
@@ -2379,69 +2386,162 @@ describe('TileRenderer fileDropDisabled', () => {
     if (!renderer)
       throw new Error('The renderer did not register.')
     return {
+      setComposerShown,
+      addRequest: (request: Partial<ControlRequest> & Pick<ControlRequest, 'requestId'>) =>
+        controlStore.addRequest('a1', testControlRequest({ agentId: 'a1', claimToken: `tok-${request.requestId}`, ...request })),
       controlStore,
-      fileDropDisabled: () => renderer!.fileDropDisabled(),
+      dropMode: () => renderer!.fileDropMode(),
     }
   }
 
-  it('enables the drop while a closed non-blocking question waits', () => {
-    const { controlStore, fileDropDisabled } = renderDropGuard()
-    controlStore.addRequest('a1', testControlRequest({
-      agentId: 'a1',
-      requestId: 'q1',
-      claimToken: 'tok-q1',
+  const colorQuestion: Partial<ControlRequest> = {
+    prompt: {
+      kind: 'question',
+      questions: [
+        { question: 'Which color?', options: [] },
+      ],
+    },
+  }
+
+  it.each<{ label: string, request: Partial<ControlRequest>, open?: boolean, mode: FileDropMode }>([
+    { label: 'a closed non-blocking question waits', request: { ...colorQuestion, nonBlocking: true }, mode: 'attachOrSend' },
+    { label: 'an open question allows custom text', request: { ...colorQuestion, nonBlocking: true }, open: true, mode: 'attach' },
+    { label: 'a permission takes feedback', request: { editorRole: 'feedback' }, mode: 'attach' },
+    { label: 'a plan takes feedback', request: { editorRole: 'feedback', prompt: { kind: 'plan', text: 'Plan steps' } }, mode: 'attach' },
+  ])('answers $mode while $label', async ({ request, open = false, mode }) => {
+    const { addRequest, controlStore, dropMode } = renderDropGuard()
+    addRequest({ requestId: 'r1', ...request })
+    if (open)
+      controlStore.setQuestionsOpen('a1', true)
+    await waitFor(() => expect(dropMode()).toBe(mode))
+  })
+
+  it.each<{ label: string, request: ControlRequest }>([
+    {
+      label: 'takes no text',
+      request: testControlRequest({
+        agentId: 'a1',
+        requestId: 'd1',
+        editorRole: 'none',
+        prompt: { kind: 'dialog', dialog: { variant: 'confirm', title: 'Sure?' } },
+      }),
+    },
+    {
+      label: 'has a payload fault',
+      request: testFaultedControlRequest('malformed', { agentId: 'a1', requestId: 'f1' }),
+    },
+    {
+      label: 'waits for the answer of another window',
+      request: testControlRequest({
+        agentId: 'a1',
+        requestId: 'p1',
+        editorRole: 'feedback',
+        responseState: ControlResponseState.PENDING,
+        originClientId: 'other-client',
+      }),
+    },
+    {
+      label: 'takes its options only',
+      request: testControlRequest({
+        agentId: 'a1',
+        requestId: 'q1',
+        prompt: {
+          kind: 'question',
+          questions: [
+            { question: 'Choose one', allowCustomText: false, options: [{ label: 'Alpha' }] },
+          ],
+        },
+      }),
+    },
+  ])('disables the drop when the shown request $label', async ({ request }) => {
+    const { controlStore, dropMode } = renderDropGuard()
+    // The composer accepts files before the request arrives, so the request is what disables the drop.
+    await waitFor(() => expect(dropMode()).toBe('attachOrSend'))
+    controlStore.addRequest('a1', request)
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
+  })
+
+  it('follows the page of the shown question', async () => {
+    const { addRequest, dropMode } = renderDropGuard()
+    addRequest({
+      requestId: 'q-mixed',
       prompt: {
         kind: 'question',
         questions: [
-          { question: 'Which color?', options: [] },
+          { question: 'Page one allows custom text', options: [{ label: 'One' }] },
+          { question: 'Page two is select-only', allowCustomText: false, options: [{ label: 'Two' }] },
         ],
       },
-      payload: {
-        request: {
-          tool_name: 'CodexAsyncQuestion',
-          input: { title: 'Which color?' },
-        },
-      },
-      nonBlocking: true,
-    }))
-    expect(fileDropDisabled()).toBe(false)
+    })
+    await waitFor(() => expect(dropMode()).toBe('attach'))
+    fireEvent.click(await screen.findByRole('button', { name: '2' }))
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
   })
 
-  it('disables the drop while the reader has the question open', () => {
-    const { controlStore, fileDropDisabled } = renderDropGuard()
-    controlStore.addRequest('a1', testControlRequest({
-      agentId: 'a1',
-      requestId: 'q1',
-      claimToken: 'tok-q1',
-      prompt: {
-        kind: 'question',
-        questions: [
-          { question: 'Which color?', options: [] },
-        ],
+  // An archived workspace keeps its focused agent and mounts no composer.
+  it('disables the drop while no composer is mounted', async () => {
+    const { setComposerShown, dropMode } = renderDropGuard(false)
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
+    setComposerShown(true)
+    await waitFor(() => expect(dropMode()).toBe('attachOrSend'))
+    setComposerShown(false)
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
+  })
+})
+
+describe('a file that the user drops with Shift', () => {
+  /** Renders the agent `a1` with its composer, and returns the drop handler and the answers that left. */
+  async function renderComposer() {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    const controlStore = createControlStore()
+    const handleControlAnswer = vi.fn(async () => true)
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, tileId, {
+      controlStore,
+      withComposer: true,
+      handleControlAnswer,
+      onRenderer: (r) => {
+        renderer = r
       },
-      payload: {
-        request: {
-          tool_name: 'CodexAsyncQuestion',
-          input: { title: 'Which color?' },
-        },
-      },
-      nonBlocking: true,
-    }))
-    controlStore.setQuestionsOpen('a1', true)
-    expect(fileDropDisabled()).toBe(true)
+    })
+    // A send before this point is refused for another reason, and would prove nothing.
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled())
+    const file = new File(['x'], 'clip.txt', { type: 'text/plain' })
+    return {
+      controlStore,
+      handleControlAnswer,
+      drop: () => renderer!.handleFileDrop({ files: [file], items: [], types: ['Files'] } as unknown as DataTransfer, true),
+    }
+  }
+
+  beforeEach(() => {
+    enqueueAgentInput.mockClear()
   })
 
-  it('disables the drop for a blocking request', () => {
-    const { controlStore, fileDropDisabled } = renderDropGuard()
-    controlStore.addRequest('a1', testControlRequest({
-      agentId: 'a1',
-      requestId: 'b1',
-      claimToken: 'tok-b1',
-      payload: {
-        request: { tool_name: 'Bash', input: {} },
-      },
-    }))
-    expect(fileDropDisabled()).toBe(true)
+  it('leaves the normal chat at once', async () => {
+    const { drop } = await renderComposer()
+    await drop()
+    await waitFor(() => expect(enqueueAgentInput).toHaveBeenCalledOnce())
+  })
+
+  // A send answers the request. Files alone refuse a permission or a plan, and nobody can
+  // take that back.
+  it.each<{ kind: string, request: Partial<ControlRequest> }>([
+    { kind: 'permission', request: { editorRole: 'feedback' } },
+    { kind: 'plan', request: { editorRole: 'feedback', prompt: { kind: 'plan', text: 'Plan steps' } } },
+    { kind: 'question', request: { prompt: { kind: 'question', questions: [{ question: 'Which color?', options: [] }] } } },
+  ])('is only attached while a $kind is shown', async ({ request }) => {
+    const { controlStore, handleControlAnswer, drop } = await renderComposer()
+    controlStore.addRequest('a1', testControlRequest({ agentId: 'a1', requestId: 'r1', claimToken: 'tok-r1', ...request }))
+    await waitFor(() => expect(screen.getByTestId('control-actions')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('composer-editor')).toHaveAttribute('aria-busy', 'false'))
+    await drop()
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1))
+    await settle()
+    expect(handleControlAnswer).not.toHaveBeenCalled()
+    expect(enqueueAgentInput).not.toHaveBeenCalled()
   })
 })
 
@@ -4186,7 +4286,10 @@ describe('browser and artifact integration wiring', () => {
       }))
     }
     expect(onOpenBrowserTab).not.toHaveBeenCalled()
-    expect(toastSpies.warn).toHaveBeenCalledTimes(2)
+    expect(toastSpies.warn.mock.calls).toEqual([
+      ['Cannot reopen offline preview. The originating offline preview tab is closed.'],
+      ['Cannot reopen offline preview. The originating offline preview tab is closed.'],
+    ])
   })
 
   it('opens the file snapshot on its Worker with the current directory and only the file name as title', async () => {
@@ -4363,10 +4466,7 @@ describe('browser and artifact integration wiring', () => {
     publishArtifact.mockClear()
     await chatViewState.props!.onSavePickCrop!('missing-tab', 'pick-2')
     expect(publishArtifact).not.toHaveBeenCalled()
-    expect(toastSpies.warn).toHaveBeenCalledWith(
-      'Cannot save element crop',
-      'The originating browser tab is no longer open.',
-    )
+    expect(toastSpies.warn).toHaveBeenCalledWith('Cannot save element crop. The originating browser tab is no longer open.')
 
     // Archived workspace omits onSavePickCrop on ChatView.
     setArchived(true)
@@ -4441,10 +4541,7 @@ describe('browser and artifact integration wiring', () => {
     renderRenderer(s, tileId, { handleTabSelect, onRevealArtifactOrigin })
 
     chatViewState.props!.onFocusBrowserTab!('closed-tab')
-    expect(toastSpies.warn).toHaveBeenCalledWith(
-      'Browser tab is closed',
-      'The originating browser tab is no longer open.',
-    )
+    expect(toastSpies.warn).toHaveBeenCalledWith('The originating browser tab is no longer open.')
 
     chatViewState.props!.onFocusBrowserTab!('b1')
     expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))

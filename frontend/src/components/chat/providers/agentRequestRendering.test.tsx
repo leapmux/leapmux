@@ -152,6 +152,8 @@ describe.each([
     await settleWorkerReplies()
     expect(container.textContent).not.toContain('Instruction')
     await fireEvent.click(getByRole('button', { name: 'Show prompt' }))
+    // The Markdown worker formats the prompt.
+    await settleWorkerReplies()
     expect(container.querySelector('strong')?.textContent).toBe('Instruction')
   })
 })

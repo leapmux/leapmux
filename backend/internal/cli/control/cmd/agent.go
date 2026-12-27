@@ -404,7 +404,7 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 			Short:   "Refuse a permission prompt, a plan, a question or a dialog",
 			Mutates: true,
 			Args:    map[string]string{"agent": resolve.KindAgent.HelpWithoutSelf(), "request": requestArgHelp},
-			Long: `Refuse a pending request:
+			Long: fmt.Sprintf(`Refuse a pending request:
 
   - A permission prompt: its one-time refusal, with --message as the reason.
   - A plan: the refusal, with --message as what to change.
@@ -412,16 +412,23 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
   - An MCP elicitation: the decline.
   - A dialog: the refusal of a confirm dialog, or the cancel of another.
 
+--attach adds a file to the refusal of a permission prompt or of a plan,
+once for each file, with or without --message. The Worker saves the files on
+the machine of the agent and gives the agent their paths. The reason and the
+files hold at most %d MiB together.
+
 When [request] is omitted and the agent has exactly one pending request, it
 refuses that request automatically. A single globally unique request handle
 also resolves its owning agent automatically.
 
-An agent cannot answer its own requests, or those of an agent that opened it.`,
+An agent cannot answer its own requests, or those of an agent that opened it.`, contracts.MaxAgentInputItemBytes/(1024*1024)),
 			Examples: []cli.Example{
 				{Command: `leapmux agent deny 87a19d5f 3kQ9xZ1b --message "Run the unit tests only"`},
+				{Comment: "Refuse a plan, and attach the log that explains why.", Command: `leapmux agent deny 87a19d5f --message "The migration fails." --attach migrate.log`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.StringP("message", "m", "", "the reason of the refusal, which the agent reads")
+				fs.StringArray("attach", nil, "attach this file to the refusal; repeat it for more than one")
 				addTargetWorkspaceFlag(fs)
 			},
 			Complete: completeOtherAgents,
@@ -436,7 +443,7 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 				"request": requestArgHelp,
 				"text":    `A typed answer, or "-" to read it from standard input. With several questions, write "<question>:<text>".`,
 			},
-			Long: `Answer a pending request with any answer that it offers. "agent requests"
+			Long: fmt.Sprintf(`Answer a pending request with any answer that it offers. "agent requests"
 numbers the options of each request. When [request] is omitted and the agent
 has exactly one pending request, it answers that request automatically.
 
@@ -447,8 +454,10 @@ has exactly one pending request, it answers that request automatically.
     several questions, write each value as "<question>:<value>", such as
     --option 2:1 or --text "1:Use the cache". A question that no --option
     answers keeps the options that the agent selected for it, which "agent
-    requests" shows as its default. With no value at all, the command sends
-    those defaults, which must answer every question that needs an answer.
+    requests" shows as its default. But a text or a file replaces the
+    default of a question that takes one answer. With no value at all, the
+    command sends the defaults, which must answer every question that needs
+    an answer.
   - A permission prompt: --option chooses any option, such as an approval
     for the session. --message gives the reason of a refusing option.
   - A plan: --option chooses one of its choices. --message gives what to
@@ -464,13 +473,21 @@ has exactly one pending request, it answers that request automatically.
     secret at a terminal prompt that does not echo it. No argument takes
     it, because a shell history and a process listing keep each argument.
 
-An agent cannot answer its own requests, or those of an agent that opened it.`,
+--attach adds a file to the answer of a question, or to the reason of a
+refusing option or choice, once for each file. A file needs no text beside
+it. With several questions, write "<question>:<path>", such as
+--attach 2:err.log. The Worker saves the files on the machine of the agent and
+gives the agent their paths. The texts and the files of one answer hold at
+most %d MiB together.
+
+An agent cannot answer its own requests, or those of an agent that opened it.`, contracts.MaxAgentInputItemBytes/(1024*1024)),
 			Examples: []cli.Example{
 				{Comment: "Choose the second option of a question.", Command: "leapmux agent answer 87a19d5f 3kQ9 --option 2"},
 				{Comment: "Choose an option and add typed text without specifying the sole request handle.", Command: `leapmux agent answer 87a19d5f --option 1 --text "Also check metrics"`},
 				{Comment: "Answer an agent's sole pending question or input dialog with typed text.", Command: `leapmux agent answer 87a19d5f --text "v2.4.0"`},
 				{Comment: "Choose two options of a multiple-choice question, and type one more answer.", Command: `leapmux agent answer 87a19d5f 3kQ9 --option 1 --option 3 "Metrics"`},
 				{Comment: "Answer two questions.", Command: `leapmux agent answer 87a19d5f 3kQ9 --option 1:2 "2:Use the staging database"`},
+				{Comment: "Answer the second question with a file.", Command: "leapmux agent answer 87a19d5f 3kQ9 --option 1:2 --attach 2:schema.sql"},
 				{Comment: "Approve a command for the rest of the session.", Command: "leapmux agent answer 87a19d5f 3kQ9 --option 2"},
 				{Comment: "Fill an MCP form.", Command: "leapmux agent answer 87a19d5f 3kQ9 --field repository=leapmux --field private=true"},
 			},
@@ -478,9 +495,17 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 				fs.StringArray("option", nil, `an option by its number, or "<question>:<number>" with several questions; repeat it for more than one`)
 				fs.StringArray("text", nil, `a typed answer (or "-" to read stdin); repeat for more than one`)
 				fs.StringArray("field", nil, "a form field as <name>=<value>; repeat it for more than one")
+				fs.StringArray("attach", nil, `attach this file to the answer, as "<question>:<path>" with several questions; repeat it for more than one`)
 				fs.StringP("message", "m", "", "the reason of a refusing option or choice, which the agent reads")
+				for _, name := range []string{"option", "text", "field", "attach", "message"} {
+					cli.SetFlagGroup(fs, name, "Answer")
+				}
 				addPlanApprovalFlags(fs)
+				for _, name := range []string{"permission-mode", "clear-context"} {
+					cli.SetFlagGroup(fs, name, "Plan Approval")
+				}
 				addTargetWorkspaceFlag(fs)
+				cli.SetFlagGroup(fs, "workspace", "Scope")
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
 				"permission-mode": completeAgentOptionFlag("permission-mode"),

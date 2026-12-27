@@ -3,7 +3,7 @@ title: "권한과 승인"
 description: "새 에이전트가 묻지 않고 하는 일을 알아보고, 더 자주 또는 덜 자주 묻게 하고, 승인 요청과 질문, 계획에 응답하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
+source_blob: 7d162c1bf20d26dcc9c8b33e01bad228721dd7f0
 ---
 
 에이전트는 권한 모드가 허용하지 않는 작업을 하기 전에 사용자에게 묻습니다. 이 페이지에서는 새 에이전트가 묻지 않고 하는 일, 이를 바꾸는 방법, 에이전트에 응답하는 방법을 설명합니다.
@@ -55,18 +55,20 @@ source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 
 - 작업을 허용하려면 **Allow**를 클릭하세요. 요청에 **Once**, **Session** 또는 더 긴 기간이 있으면, 승인이 유효한 기간을 먼저 선택하세요. 에이전트는 더 긴 승인을 자체 설정에 규칙으로 저장할 수 있습니다.
 - 작업을 거부하려면 **Deny**를 클릭하세요. 에이전트는 그 작업을 건너뛰고 턴을 계속합니다.
-- 거부하면서 이유를 알려 주려면 컴포저에 이유를 입력하고 **Send Feedback**을 클릭하세요.
+- 거부하면서 이유를 알려 주려면 컴포저에 이유를 입력하거나 파일을 첨부하고 **Send Feedback**을 클릭하세요.
 - 대신 턴을 중단하려면 요청의 모서리에 있는 정사각형 **Interrupt** 버튼을 클릭하세요.
 
 많은 요청에는 이 버튼들 옆에 빼기 기호, **Smart**, **Bypass**가 표시됩니다. **Smart**와 **Bypass**는 승인과 함께 세션의 모드를 바꿉니다. 빼기 기호(**Unchanged**)는 모드를 그대로 유지합니다.
 
 에이전트가 작업을 거부하는 방법을 제공하지 않으면 LeapMux가 **Cancel**을 표시합니다. 이 버튼은 작업을 거부하고 턴을 끝냅니다.
 
+LeapMux는 거부하거나 답변할 때 첨부한 각 파일을 에이전트가 실행되는 컴퓨터에 [저장하고](/docs/agents/chat/#how-an-agent-reads-a-pdf) 그 경로를 에이전트에 알려 줍니다.
+
 ## 질문에 답하기 {#answer-a-question}
 
 {{< screenshot src="question-prompt-banner" alt="에이전트의 질문. 선택지 세 개와 Type a custom answer라고 표시된 입력란, Stop, YOLO, Submit 버튼이 있습니다." caption="선택지를 고르거나 직접 답을 입력하세요." >}}
 
-선택지를 고르거나 컴포저에 답을 입력하고 **Submit**을 클릭하세요. 선택지를 하나만 고를 수 있는 질문에서는 입력한 텍스트가 선택지를 대신합니다. 여러 개를 고를 수 있는 질문에서는 에이전트가 선택지와 함께 텍스트를 받습니다.
+선택지를 고르거나, 컴포저에 답을 입력하거나, 파일을 첨부한 뒤 **Submit**을 클릭하세요. 선택지를 하나만 고를 수 있는 질문에서는 입력한 텍스트나 첨부한 파일이 선택지를 대신합니다. 여러 개를 고를 수 있는 질문에서는 에이전트가 선택지와 함께 텍스트와 파일을 받습니다.
 
 - **YOLO**는 아직 답하지 않은 각 질문에 "Go with the recommended option."(추천하는 선택지로 진행하세요)이라고 답합니다.
 - **Stop**은 답변을 거부합니다.
@@ -90,7 +92,7 @@ Plan 모드에서 에이전트는 계획을 작성하고 **Plan ready for review
      - Qoder CLI는 묻지 않고 파일을 변경하는 **Accept Edits**를 사용합니다.
    - Grok Build, DeepSeek Harness, Pi에는 이런 선택 항목이 없습니다. 이 에이전트들은 지금의 권한으로 계속합니다.
 3. 계획만 담긴 빈 컨텍스트로 작업을 시작하려면 **Clear Context**를 켜세요. 옆의 숫자는 지금 컨텍스트가 얼마나 찼는지 보여 줍니다.
-4. **Approve**를 클릭하세요. 계획을 바꾸려면 잘못된 점을 컴포저에 입력하고 **Send Feedback**을 클릭하세요. **Reject**는 이유를 알리지 않고 계획을 거부합니다. 두 경우 모두 에이전트는 Plan 모드에 머무릅니다.
+4. **Approve**를 클릭하세요. 계획을 바꾸려면 잘못된 점을 컴포저에 입력하거나 파일을 첨부하고 **Send Feedback**을 클릭하세요. **Reject**는 이유를 알리지 않고 계획을 거부합니다. 두 경우 모두 에이전트는 Plan 모드에 머무릅니다.
 
 OpenCode, Command Code, Hermes는 계획을 작성하지만 승인을 요청하지 않습니다. OpenCode와 Command Code에서 작업을 시작하려면 모드를 직접 바꾸세요.
 
@@ -121,6 +123,7 @@ leapmux agent set <agent> --permissions bypass
 leapmux agent requests
 leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
+leapmux agent deny <agent> --message "The build fails" --attach build.log
 ```
 
 에이전트는 자신의 요청을 승인하거나 자신의 권한을 바꿀 수 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트도 대신 해 줄 수 없습니다. 하지만 에이전트는 자신을 연 에이전트만 아니면 다른 에이전트의 요청을 승인하고 권한을 바꿀 수 있습니다. 자신보다 넓은 권한을 가진 에이전트를 열 수도 있는데, 이를 거부하는 방법은 [신뢰 모델](/docs/security/trust-model/#what-an-agent-can-reach)에서 설명합니다. 질문과 시크릿에는 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)를 사용하세요. 이 명령은 입력을 숨기는 프롬프트에서 시크릿을 요청하며, 명령에 적은 시크릿은 거부합니다.

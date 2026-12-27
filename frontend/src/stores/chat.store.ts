@@ -394,7 +394,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
    * - The loaded messages and pagination flags.
    * - The live tail and span index.
    * - Each composed store's agent value.
-   * useAgentOperations.handleAgentClose supplies the separate control and attachment cleanup.
+   * Its one production caller, forgetRetiredAgents, also forgets the controls and the attachments.
    */
   function forgetAgent(agentId: string) {
     orderedPages.delete(agentId)

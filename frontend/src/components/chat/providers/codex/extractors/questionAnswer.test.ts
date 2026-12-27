@@ -84,6 +84,25 @@ describe('codexQuestionAnswerRow', () => {
     })
   })
 
+  it('states the files of each grouped answer by name, beside their question', () => {
+    const source = {
+      request: {
+        tool_name: CODEX_CONTROL_TOOL.AsyncQuestion,
+        input: {
+          answers: [
+            { title: 'Which layout?', answer: 'Match this.\n\nAttached files (read with your tools):\n- /w/shot 1.png\n- /w/spec.pdf' },
+            { title: 'Which module?', answer: 'Attached file (read with your tools):\n- /w/__init__.py' },
+          ],
+        },
+      },
+    }
+    expect(codexQuestionAnswerRow({ content: 'grouped' }, source)).toEqual({
+      kind: 'user',
+      text: '> Which layout?\n\nMatch this.\n\n`shot 1.png`, `spec.pdf`\n\n> Which module?\n\n`__init__.py`',
+      attachments: [],
+    })
+  })
+
   it('skips malformed grouped answer entries and falls back when none remain', () => {
     const partial = {
       request: {

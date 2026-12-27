@@ -351,10 +351,14 @@ func (d *Dispatcher) invoke(ctx context.Context, caller Caller, req *leapmuxv1.I
 	w = withReplyShape(w, h.streaming)
 	// Recover from handler panics so the goroutine doesn't die silently,
 	// which would leave the frontend waiting until its 30s timeout fires.
+	// The recovery reads this copy and not req: a closure that captures req
+	// keeps the encoded request, with its files, in memory until the handler
+	// returns.
+	method := req.GetMethod()
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("handler panicked",
-				"method", req.GetMethod(),
+				"method", method,
 				"panic", r,
 				"stack", string(debug.Stack()),
 			)

@@ -487,8 +487,10 @@ export function attachContextMenuGesture(
       pressYieldsToSelection = true
       return
     }
-    // A fresh tracked press supersedes a hold that already fired and is waiting
-    // for its release: that release no longer matches `pointerId`.
+    // A fresh tracked press supersedes any prior tracked gesture -- both a
+    // fired hold waiting for its release and an unfired hold whose release
+    // never arrived (otherwise its `holdTimer` would be orphaned past detach).
+    endGesture()
     fired = false
     heldOpen = false
 

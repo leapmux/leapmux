@@ -298,7 +298,7 @@ func museQuestionAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, er
 		switch selected := answer.GetSelected(); {
 		case len(selected) == 0:
 			if utf8.RuneCountInString(typed) > maxMuseQuestionTextRunes {
-				return agent.ControlAnswer{}, agent.InvalidControlDecision("question %d free text exceeds %d characters", i+1, maxMuseQuestionTextRunes)
+				return agent.ControlAnswer{}, agent.InvalidControlDecision("question %d free text exceeds %d characters, including the paths of any attached files", i+1, maxMuseQuestionTextRunes)
 			}
 			entry["freeText"] = typed
 		case question.GetMultiSelect():
@@ -308,7 +308,7 @@ func museQuestionAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, er
 		}
 		if len(answer.GetSelected()) > 0 && agent.TrimJavaScriptSpace(typed) != "" {
 			if utf8.RuneCountInString(typed) > maxMuseQuestionTextRunes {
-				return agent.ControlAnswer{}, agent.InvalidControlDecision("question %d note exceeds %d characters", i+1, maxMuseQuestionTextRunes)
+				return agent.ControlAnswer{}, agent.InvalidControlDecision("question %d note exceeds %d characters, including the paths of any attached files", i+1, maxMuseQuestionTextRunes)
 			}
 			entry["note"] = typed
 		}

@@ -171,6 +171,7 @@ import { RecoveredDrafts } from './RecoveredDrafts'
 import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
+import { forgetRetiredAgents } from './retiredTabCleanup'
 import { SectionDragProvider } from './SectionDragContext'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
@@ -2030,8 +2031,13 @@ export const AppShell: Component = () => {
   useMetadataSweep(() => layoutState(), tabMetadata, {
     isBootstrapped,
     onRetire: (retired, ended) => {
-      for (const tabId of retired)
-        agentInputQueueStore.clearAgent(tabId)
+      forgetRetiredAgents({
+        agentInputQueueStore,
+        agentActivityStore,
+        chatStore,
+        controlStore,
+        releaseAgentComposerActionState: agentComposerActionStates.releaseAgent,
+      }, retired, ended)
       // The Worker clears the status of a tab that ends, and this drops it even
       // when the stream missed that event. A subagent keeps its status while its
       // tab is closed, as it does on the Worker.
@@ -3651,7 +3657,7 @@ export const AppShell: Component = () => {
           createLeftSidebar={displayOpts => createLeftSidebarElement(sidebarOpts(), displayOpts)}
           createRightSidebar={displayOpts => createRightSidebarElement(sidebarOpts(), displayOpts)}
           onFileDrop={tileRenderer.handleFileDrop}
-          fileDropDisabled={tileRenderer.fileDropDisabled()}
+          fileDropMode={tileRenderer.fileDropMode()}
           editorPanel={(
             tileRenderer.focusedAgentId() && !isActiveWorkspaceArchived()
             && <tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />
@@ -3670,7 +3676,7 @@ export const AppShell: Component = () => {
               onCloseWindow={tileRenderer.requestCloseFloatingWindow}
               onActivateWindow={handleActivateFloatingWindow}
               onFileDrop={tileRenderer.handleFileDrop}
-              fileDropDisabled={tileRenderer.fileDropDisabled()}
+              fileDropMode={tileRenderer.fileDropMode()}
             />
           )}
         />

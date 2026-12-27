@@ -17,11 +17,10 @@ import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { Code } from '@connectrpc/connect'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 
 import { workerAgent } from '~/api/workerRpc'
-import { forgetAgentAttachments } from '~/components/chat/attachments'
-import { forgetAgentScheduleDrafts } from '~/components/chat/composer/scheduleDrafts'
 import { ControlResponseDeliveryError } from '~/components/chat/controls/controlResponseError'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
@@ -32,6 +31,7 @@ import { AgentOptionSettlementState, ControlResponseState } from '~/generated/pr
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
+import { ChannelError } from '~/lib/channelError'
 import { getLayoutBridge } from '~/lib/layout'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { getTabInstanceId } from '~/lib/sync/clientId'
@@ -40,6 +40,7 @@ import { setOptionValue } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
 import { resolveLaunchContext } from './launchContext'
 import { suggestedFolderHandlers } from './launchFolder'
+import { forgetRetiredAgents } from './retiredTabCleanup'
 import '~/components/chat/providers'
 
 export interface UseAgentOperationsProps {
@@ -68,6 +69,15 @@ export interface UseAgentOperationsProps {
   releaseAgentComposerActionState: (agentId: string) => void
   /** Optional direct-input hook for auto-promoting `DELEGATED` agent tabs to `NORMAL`. */
   onDirectInput?: ((tab: AgentTab) => void) | undefined
+}
+
+/**
+ * Whether the Worker refused an answer to a control request as invalid. It checks each
+ * answer before it stores or sends anything, so the request still waits, and its state
+ * stays as it is. After any other failure, the browser cannot tell what the Worker did.
+ */
+function isInvalidAnswerRefusal(error: unknown): boolean {
+  return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.InvalidArgument
 }
 
 /** An agent for `openAgentInWorkspace` to open, and where. */
@@ -272,7 +282,8 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
           })
     }
     catch (error) {
-      props.controlStore.setResponseState(request, ControlResponseState.UNSPECIFIED)
+      if (!isInvalidAnswerRefusal(error))
+        props.controlStore.setResponseState(request, ControlResponseState.UNSPECIFIED)
       throw error
     }
     props.controlStore.setResponseState(request, response.state)
@@ -309,8 +320,10 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       })
     }
     catch (error) {
-      for (const entry of entries)
-        props.controlStore.setResponseState(entry.request, ControlResponseState.UNSPECIFIED)
+      if (!isInvalidAnswerRefusal(error)) {
+        for (const entry of entries)
+          props.controlStore.setResponseState(entry.request, ControlResponseState.UNSPECIFIED)
+      }
       throw error
     }
     if (response.error)
@@ -600,32 +613,17 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   }
 
   /**
-   * Reclaim every per-agent store entry a closed agent tab leaves behind.
+   * Forget the state of one agent tab that this client closes.
    *
    * Separate from the tombstone, because the two have different owners: the
    * tombstone is one CRDT op that a caller may want to batch with others, and
-   * this is the local state that NOTHING else reclaims. `forgetAgent` has no
-   * other production caller, and the tombstone-driven metadata sweep drops
-   * `tabMetadata` rows only -- so an agent tab that leaves without this call
-   * strands its loaded window, live tail, span index, to-dos, and input queue
-   * snapshot for the life of the page.
-   *
-   * Every path that retires an agent tab must call it: the ordinary close
-   * below, and the descendant sweep that follows the worker's answer.
+   * this is state that only this client holds. The metadata sweep forgets the
+   * same state when a tab leaves by another path, such as a close in another
+   * window. This call does not wait for that sweep.
    */
   const retireAgentTabLocally = (agentId: string) => {
-    props.controlStore.clearAgent(agentId)
-    forgetAgentAttachments(agentId)
-    void forgetAgentScheduleDrafts(agentId)
-    props.agentInputQueueStore.clearAgent(agentId)
-    props.chatStore.forgetAgent(agentId)
-    // The activity flag goes with the tab, the way the Worker drops its own
-    // entry in CleanupAgent. A subagent close is UI-only, so its run continues
-    // and the flag is left reading `true`; reviving that tab -- the same agent
-    // id -- then paints a spinner and an Interrupt button before any hydration
-    // reply arrives, on a run that may already have ended.
-    props.agentActivityStore.forget(agentId)
-    props.releaseAgentComposerActionState(agentId)
+    const retired = new Set([agentId])
+    forgetRetiredAgents(props, retired, props.metadata.endedTabs(retired))
   }
 
   // Close an agent.

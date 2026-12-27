@@ -101,13 +101,13 @@ func TestReadAttachments(t *testing.T) {
 	})
 	t.Run("the budget counts every file", func(t *testing.T) {
 		_, err := readAttachments([]string{png, notes}, 4+6)
-		requireUsage(t, err, "--attach "+notes+" makes the message too large")
+		requireUsage(t, err, "--attach "+notes+" is too large")
 	})
 	t.Run("an empty budget takes an empty file only", func(t *testing.T) {
 		_, err := readAttachments([]string{empty}, 0)
 		require.NoError(t, err)
 		_, err = readAttachments([]string{png}, 0)
-		requireUsage(t, err, "--attach "+png+" makes the message too large")
+		requireUsage(t, err, "--attach "+png+" is too large")
 	})
 	t.Run("an empty path", func(t *testing.T) {
 		_, err := readAttachments([]string{""}, 1024)
@@ -129,7 +129,7 @@ func TestReadAttachments(t *testing.T) {
 		// The read stops one byte past the budget, so a stream without an
 		// end fails instead of filling the memory of the CLI.
 		_, err := readAttachments([]string{"/dev/zero"}, 1024)
-		requireUsage(t, err, "--attach /dev/zero makes the message too large")
+		requireUsage(t, err, "--attach /dev/zero is too large")
 	})
 }
 
@@ -251,7 +251,7 @@ func TestAgentSendOverIPC_TheTextAndTheAttachmentsShareOneLimit(t *testing.T) {
 	assert.Equal(t, attachment, sent.GetAttachments()[0].GetData())
 
 	f := sendTo(t, id, fits+"x", "--attach", png).requireFailure(t, cli.CodeUsage)
-	assert.Contains(t, f.Message, "--attach "+png+" makes the message too large")
+	assert.Contains(t, f.Message, "--attach "+png+" is too large")
 	assert.Len(t, w.recorded(), 1, "the refused message reached no Worker")
 }
 

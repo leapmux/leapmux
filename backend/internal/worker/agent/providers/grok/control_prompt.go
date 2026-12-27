@@ -156,10 +156,6 @@ func (grokProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.
 	case *leapmuxv1.ControlPrompt_Plan:
 		return agent.AnswerNeutralPlan(input)
 	}
-	if method, _ := acp.ReadControlRequestEnvelope(input.Request.Payload); method == contracts.GrokMethodFolderTrust && input.Decision.GetPermission().GetFeedback() != "" {
-		// resolveGrokFolderTrust sends the decision alone.
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("Grok's folder trust takes no reason")
-	}
 	return acp.AnswerBaseControlRequest(input, grokRejectReason)
 }
 

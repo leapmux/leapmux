@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 )
@@ -72,38 +76,149 @@ func TestApproveDecision(t *testing.T) {
 }
 
 func TestDenyDecision(t *testing.T) {
-	got, err := denyDecision(permissionPrompt(), "Run the unit tests only.")
+	got, err := denyDecision(permissionPrompt(), "Run the unit tests only.", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.PermissionDecision{OptionId: "deny", Feedback: "Run the unit tests only."}), got)
 
 	noRefusal := permissionPrompt()
 	noRefusal.GetPermission().Options = noRefusal.GetPermission().GetOptions()[:2]
-	_, err = denyDecision(noRefusal, "")
+	_, err = denyDecision(noRefusal, "", nil)
 	requireUsage(t, err, "no one-time refusal")
 
-	got, err = denyDecision(planPrompt(), "Backfill in batches.")
+	got, err = denyDecision(planPrompt(), "Backfill in batches.", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.PlanDecision{Feedback: "Backfill in batches."}), got)
 
-	got, err = denyDecision(questionPrompt(databaseQuestion()), "Not now.")
+	got, err = denyDecision(questionPrompt(databaseQuestion()), "Not now.", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Cancelled: true, Feedback: "Not now."}), got)
 
-	got, err = denyDecision(elicitationPrompt(repositorySchema), "")
+	got, err = denyDecision(elicitationPrompt(repositorySchema), "", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.ElicitationDecision{Action: leapmuxv1.ElicitationAction_ELICITATION_ACTION_DECLINE}), got)
-	_, err = denyDecision(elicitationPrompt(repositorySchema), "no")
+	_, err = denyDecision(elicitationPrompt(repositorySchema), "no", nil)
 	requireUsage(t, err, "takes no reason")
 
-	got, err = denyDecision(dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM), "")
+	got, err = denyDecision(dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM), "", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_REFUSE}), got)
-	got, err = denyDecision(dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_EDITOR), "")
+	got, err = denyDecision(dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_EDITOR), "", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL}), got)
 
-	_, err = denyDecision(&leapmuxv1.ControlPrompt{}, "")
+	_, err = denyDecision(&leapmuxv1.ControlPrompt{}, "", nil)
 	requireUsage(t, err, "takes no refusal")
+}
+
+// writeAnswerFile writes a file for --attach, and returns its path.
+func writeAnswerFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func attachmentOf(name, content string) *leapmuxv1.Attachment {
+	return &leapmuxv1.Attachment{Filename: name, Data: []byte(content)}
+}
+
+func TestDenyDecision_Files(t *testing.T) {
+	errLog, spec := writeAnswerFile(t, "err.log", "boom"), writeAnswerFile(t, "spec.md", "# Spec")
+
+	got, err := denyDecision(permissionPrompt(), "See the log.", []string{errLog, spec})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PermissionDecision{
+		OptionId: "deny", Feedback: "See the log.", Attachments: []*leapmuxv1.Attachment{attachmentOf("err.log", "boom"), attachmentOf("spec.md", "# Spec")},
+	}), got)
+
+	got, err = denyDecision(planPrompt(), "", []string{errLog})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PlanDecision{Attachments: []*leapmuxv1.Attachment{attachmentOf("err.log", "boom")}}), got,
+		"a file needs no reason beside it")
+
+	for name, prompt := range map[string]*leapmuxv1.ControlPrompt{
+		"question":    questionPrompt(databaseQuestion()),
+		"elicitation": elicitationPrompt(repositorySchema),
+		"dialog":      dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := denyDecision(prompt, "", []string{errLog})
+			requireUsage(t, err, "takes no files")
+		})
+	}
+
+	_, err = denyDecision(planPrompt(), "", []string{filepath.Join(t.TempDir(), "missing.log")})
+	requireUsage(t, err, "missing.log")
+}
+
+func TestAnswerDecision_Files(t *testing.T) {
+	errLog, spec := writeAnswerFile(t, "err.log", "boom"), writeAnswerFile(t, "spec.md", "# Spec")
+	errLogFile, specFile := attachmentOf("err.log", "boom"), attachmentOf("spec.md", "# Spec")
+
+	got, err := answerDecision(permissionPrompt(), answerSpec{options: []string{"3"}, message: "Not that file.", paths: []string{errLog}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PermissionDecision{OptionId: "deny", Feedback: "Not that file.", Attachments: []*leapmuxv1.Attachment{errLogFile}}), got)
+
+	got, err = answerDecision(planPrompt(), answerSpec{options: []string{"2"}, paths: []string{errLog}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PlanDecision{ChoiceId: "keep", Attachments: []*leapmuxv1.Attachment{errLogFile}}), got)
+
+	got, err = answerDecision(questionPrompt(databaseQuestion()), answerSpec{paths: []string{errLog, spec}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{
+		{Attachments: []*leapmuxv1.Attachment{errLogFile, specFile}},
+	}}), got, "files alone answer a question, and one question needs no number")
+
+	two := questionPrompt(databaseQuestion(), extrasQuestion())
+	got, err = answerDecision(two, answerSpec{options: []string{"1:1"}, texts: []string{"2:See this."}, paths: []string{"2:" + errLog}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{
+		{Selected: []string{"PostgreSQL"}},
+		{CustomText: "See this.", Attachments: []*leapmuxv1.Attachment{errLogFile}},
+	}}), got, "the number states the question of the file")
+
+	singleDefault := databaseQuestion()
+	singleDefault.InitialSelections = &leapmuxv1.QuestionSelections{Values: []string{"SQLite"}}
+	got, err = answerDecision(questionPrompt(singleDefault), answerSpec{paths: []string{errLog}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{{Attachments: []*leapmuxv1.Attachment{errLogFile}}}}), got,
+		"a file replaces the agent's selection of a question that takes one answer, as a text does")
+	multipleDefault := extrasQuestion()
+	multipleDefault.InitialSelections = &leapmuxv1.QuestionSelections{Values: []string{"logs"}}
+	got, err = answerDecision(questionPrompt(multipleDefault), answerSpec{paths: []string{errLog}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{
+		{Selected: []string{"logs"}, Attachments: []*leapmuxv1.Attachment{errLogFile}},
+	}}), got, "a multiple choice keeps the agent's selection beside the file")
+
+	q, winPath, err := questionOf(`2:C:\tmp\err.log`, 2, questionPathValue)
+	require.NoError(t, err)
+	assert.Equal(t, 2, q)
+	assert.Equal(t, `C:\tmp\err.log`, winPath)
+
+	for name, tc := range map[string]struct {
+		prompt *leapmuxv1.ControlPrompt
+		spec   answerSpec
+		want   string
+	}{
+		"a path without its question":               {two, answerSpec{paths: []string{errLog}}, "must say which one"},
+		"a Windows path without its question":       {two, answerSpec{paths: []string{`C:\tmp\err.log`}}, "must say which one"},
+		"a Windows slash path without its question": {two, answerSpec{paths: []string{`C:/tmp/err.log`}}, "must say which one"},
+		"a non-numeric question label":              {two, answerSpec{paths: []string{"a:err.log"}}, "questions 1 to 2"},
+		"a question past the last":                  {two, answerSpec{paths: []string{"3:" + errLog}}, "questions 1 to 2"},
+		"a missing file":                            {two, answerSpec{paths: []string{"2:" + errLog + ".missing"}}, "err.log.missing"},
+		"an empty path":                             {two, answerSpec{paths: []string{"2:"}}, `--attach ""`},
+		"a form":                                    {elicitationPrompt(repositorySchema), answerSpec{fields: []string{"name=a"}, paths: []string{errLog}}, "takes no files"},
+		"a dialog":                                  {dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT), answerSpec{texts: []string{"a"}, paths: []string{errLog}}, "takes no files"},
+		"files and texts over the limit": {two, answerSpec{
+			texts: []string{"1:" + strings.Repeat("x", contracts.MaxAgentInputItemBytes-7)}, paths: []string{"1:" + errLog, "2:" + errLog},
+		}, "err.log is too large"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := answerDecision(tc.prompt, tc.spec)
+			requireUsage(t, err, tc.want)
+		})
+	}
 }
 
 func TestAnswerDecision_Permission(t *testing.T) {
@@ -188,7 +303,19 @@ func TestAnswerDecision_Questions(t *testing.T) {
 	got, err = answerDecision(questionPrompt(defaulted), answerSpec{texts: []string{"Metrics"}})
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"logs"}, CustomText: "Metrics"}}}), got,
-		"a text joins the agent's selection, as in the browser")
+		"a text joins the agent's selection of a multiple-choice question, as in the browser")
+
+	singleDefault := databaseQuestion()
+	singleDefault.InitialSelections = &leapmuxv1.QuestionSelections{Values: []string{"SQLite"}}
+	got, err = answerDecision(questionPrompt(singleDefault), answerSpec{texts: []string{"MySQL"}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "MySQL"}}}), got,
+		"a text replaces the agent's selection of a question that takes one answer, as in the browser")
+	got, err = answerDecision(questionPrompt(singleDefault, singleDefault), answerSpec{texts: []string{"1:MySQL"}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "MySQL"}, {Selected: []string{"SQLite"}}}}), got,
+		"a text replaces the selection of its own question only")
+
 	got, err = answerDecision(questionPrompt(defaulted), answerSpec{})
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"logs"}}}}), got,
@@ -858,6 +985,33 @@ func TestAgentDenyOverIPC_SendsTheReason(t *testing.T) {
 	require.Len(t, answers, 1)
 	assert.Equal(t, "Backfill in batches.", answers[0].GetDecision().GetPlan().GetFeedback())
 	assert.False(t, answers[0].GetDecision().GetPlan().GetApprove())
+}
+
+func TestAgentAnswerAndDenyOverIPC_SendFiles(t *testing.T) {
+	errLog := writeAnswerFile(t, "err.log", "boom")
+	files := []*leapmuxv1.Attachment{attachmentOf("err.log", "boom")}
+	id := fullTestID("ag-2")
+	w := &controlWorker{requests: map[string][]*leapmuxv1.AgentControlRequest{id: {
+		pendingRequest("claim-1", planPrompt()), pendingRequest("claim-2", questionPrompt(databaseQuestion(), extrasQuestion())),
+	}}}
+	startAgentWorker(t, id, w)
+
+	runControl(t, "agent", "deny", id, "claim-1", "--attach", errLog).Data(t)
+	runControl(t, "agent", "answer", id, "claim-2", "--option", "1:1", "--attach", "2:"+errLog).Data(t)
+	answers := w.recordedAnswers()
+	require.Len(t, answers, 2)
+	requireDecision(t, decisionOf(&leapmuxv1.PlanDecision{Attachments: files}), answers[0].GetDecision())
+	requireDecision(t, decisionOf(&leapmuxv1.QuestionDecision{Answers: []*leapmuxv1.QuestionAnswer{
+		{Selected: []string{"PostgreSQL"}}, {Attachments: files},
+	}}), answers[1].GetDecision())
+
+	tooMany := []string{"agent", "deny", id, "claim-1"}
+	for range contracts.MaxAgentInputAttachmentsPerItem + 1 {
+		tooMany = append(tooMany, "--attach", errLog)
+	}
+	f := runControl(t, tooMany...).requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, f.Message, fmt.Sprintf("an answer holds at most %d attachments", contracts.MaxAgentInputAttachmentsPerItem))
+	assert.Len(t, w.recordedAnswers(), 2, "the command sends no part of an answer that it refuses")
 }
 
 func TestAgentAnswerOverIPC_SendsOptionsAndText(t *testing.T) {

@@ -441,7 +441,8 @@ func (ompProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.C
 		if payload.isApproval() {
 			return approvalAnswer(input)
 		}
-		return genericAnswer(input)
+		// A request that omp did not state takes LeapMux's neutral allow or deny.
+		return agent.AnswerAllowDeny(input)
 	case *leapmuxv1.ControlPrompt_Plan:
 		if !payload.isPlanApproval() {
 			return agent.ControlAnswer{}, agent.InvalidControlDecision("the Oh My Pi request is not a plan approval")
@@ -546,16 +547,6 @@ func approvalAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, error)
 		answer.FollowUp = feedback
 	}
 	return answer, err
-}
-
-// genericAnswer answers a request that omp did not state, with LeapMux's
-// neutral allow or deny. The request takes no text, so a decision with
-// feedback does not answer it.
-func genericAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
-	if input.Decision.GetPermission().GetFeedback() != "" {
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("the request takes no feedback")
-	}
-	return agent.AnswerAllowDeny(input)
 }
 
 // dialogAnswer answers a dialog: a confirm takes a confirmation, an input or

@@ -42,6 +42,13 @@ describe('showWarnToast', () => {
     expect(shown[0]!.duration).toBe(3000)
     expect(shown[0]!.el.textContent).toContain('a transient problem')
   })
+  // The toast shows the message of an Error, and never a string in its place.
+  it('accepts no string as the reason', () => {
+    // @ts-expect-error `ToastError` refuses a string.
+    showWarnToast('Failed to rename the Worker', 'remote rejected')
+
+    expect(shown[0]!.el.textContent).not.toContain('remote rejected')
+  })
   it('dismisses a mounted warning when its owner disposes it', () => {
     const dismiss = showWarnToast('Check the selected tab')
     const toast = shown[0]!.el

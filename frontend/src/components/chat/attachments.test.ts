@@ -1,14 +1,23 @@
 import type { FileAttachment } from './attachments'
 import type { AttachmentCapabilities } from './providers/registry'
+import { createMemo, createRenderEffect, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
+import { deleteAccountData } from '~/lib/browserStorage'
+import { deferred } from '~/test-support/async'
+import { testAttachment } from '~/test-support/attachments'
+import { TEST_ACCOUNT } from '~/test-support/testAccount'
 import {
   buildAcceptAttribute,
   clearAttachments,
+  clearAttachmentsWithPrefix,
   collectDroppedAttachmentFiles,
+  controlDraftKeyPrefix,
   describeUnsupportedAttachment,
   forgetAgentAttachments,
   getAttachments,
+  hasAttachmentBucket,
+  hasPendingAttachmentReads,
   inferAttachmentDetails,
   isAttachmentSupported,
   isImageMimeType,
@@ -16,7 +25,9 @@ import {
   nextPastedImageName,
   readFileAsAttachment,
   setAttachments,
+  toProtoAttachments,
   totalAttachmentSize,
+  trackAttachmentRead,
 } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 
@@ -204,22 +215,249 @@ describe('attachment cache', () => {
     expect(getAttachments('agent-2')).toEqual([])
   })
 
-  it('forgets normal and queue-edit attachments for a closed agent', () => {
+  it('forgets normal, queue-edit, and control-request attachments for a closed agent', () => {
     setAttachments('agent-3', [
       { id: 'normal' } as FileAttachment,
     ])
     setAttachments('agent-3-queue-input-1', [
       { id: 'queued' } as FileAttachment,
     ])
+    setAttachments(`${controlDraftKeyPrefix('agent-3')}inst1`, [
+      { id: 'ctrl-feedback' } as FileAttachment,
+    ])
+    setAttachments(`${controlDraftKeyPrefix('agent-3')}inst1-q-0`, [
+      { id: 'ctrl-question' } as FileAttachment,
+    ])
     setAttachments('agent-30', [
       { id: 'other' } as FileAttachment,
+    ])
+    setAttachments(`${controlDraftKeyPrefix('agent-30')}inst2`, [
+      { id: 'other-ctrl' } as FileAttachment,
     ])
 
     forgetAgentAttachments('agent-3')
 
     expect(getAttachments('agent-3')).toEqual([])
     expect(getAttachments('agent-3-queue-input-1')).toEqual([])
+    expect(getAttachments(`${controlDraftKeyPrefix('agent-3')}inst1`)).toEqual([])
+    expect(getAttachments(`${controlDraftKeyPrefix('agent-3')}inst1-q-0`)).toEqual([])
     expect(getAttachments('agent-30')).toHaveLength(1)
+    expect(getAttachments(`${controlDraftKeyPrefix('agent-30')}inst2`)).toHaveLength(1)
+    forgetAgentAttachments('agent-30')
+  })
+
+  it('notifies reactive readers on set, clear, and prefix clear', () => {
+    const key = 'reactive-agent'
+    const ctrlKey = `${controlDraftKeyPrefix(key)}inst-1-q-0`
+    let observedNormal!: () => FileAttachment[]
+    let observedCtrl!: () => FileAttachment[]
+    const dispose = createRoot((disposeRoot) => {
+      observedNormal = createMemo(() => getAttachments(key))
+      observedCtrl = createMemo(() => getAttachments(ctrlKey))
+      return disposeRoot
+    })
+    try {
+      expect(observedNormal()).toEqual([])
+      expect(observedCtrl()).toEqual([])
+
+      const first = { id: 'first', filename: 'a.txt' } as FileAttachment
+      const second = { id: 'second', filename: 'b.txt' } as FileAttachment
+      setAttachments(key, [first])
+      setAttachments(ctrlKey, [second])
+      expect(observedNormal()).toEqual([first])
+      expect(observedCtrl()).toEqual([second])
+
+      clearAttachmentsWithPrefix(controlDraftKeyPrefix(key))
+      expect(observedCtrl()).toEqual([])
+      expect(observedNormal()).toEqual([first])
+
+      clearAttachments(key)
+      expect(observedNormal()).toEqual([])
+    }
+    finally {
+      dispose()
+      forgetAgentAttachments(key)
+    }
+  })
+
+  it('forgets the files and ends the reads when the account data is deleted', async () => {
+    const read = deferred<number>()
+    let observed!: () => FileAttachment[]
+    const dispose = createRoot((disposeRoot) => {
+      observed = createMemo(() => getAttachments('deleted'))
+      return disposeRoot
+    })
+    try {
+      setAttachments('deleted', [testAttachment()])
+      void trackAttachmentRead('deleted', () => read.promise)
+      expect(observed()).toHaveLength(1)
+      await deleteAccountData(TEST_ACCOUNT)
+      expect(observed()).toEqual([])
+      expect(hasPendingAttachmentReads('deleted')).toBe(false)
+    }
+    finally {
+      dispose()
+      read.resolve(0)
+    }
+  })
+
+  // The two tests are one check: the module is shared between the files of a worker, and
+  // the reset hook must leave nothing for the next test. Their order does not matter,
+  // because each one expects an empty cache and then writes it.
+  it.each([1, 2])('starts with an empty cache in test %i of a pair that writes it', () => {
+    expect(getAttachments('leftover')).toEqual([])
+    expect(nextPastedImageName('leftover')).toBe('Pasted Image 1')
+    setAttachments('leftover', [testAttachment()])
+  })
+
+  it('tells an emptied bucket from an absent one', () => {
+    expect(hasAttachmentBucket('emptied')).toBe(false)
+    setAttachments('emptied', [])
+    expect(hasAttachmentBucket('emptied')).toBe(true)
+    clearAttachments('emptied')
+    expect(hasAttachmentBucket('emptied')).toBe(false)
+  })
+
+  it('does not run the readers of an empty bucket when another bucket changes', () => {
+    let runs = 0
+    const dispose = createRoot((disposeRoot) => {
+      const empty = createMemo(() => getAttachments('empty'))
+      createRenderEffect(() => {
+        empty()
+        runs++
+      })
+      return disposeRoot
+    })
+    try {
+      expect(runs).toBe(1)
+      setAttachments('other', [testAttachment()])
+      expect(runs).toBe(1)
+      setAttachments('empty', [testAttachment()])
+      expect(runs).toBe(2)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('does not notify readers when a clear deletes nothing', () => {
+    let runs = 0
+    let reader!: () => FileAttachment[]
+    const dispose = createRoot((disposeRoot) => {
+      reader = createMemo(() => {
+        runs++
+        return getAttachments('reader')
+      })
+      return disposeRoot
+    })
+    try {
+      clearAttachments('absent')
+      clearAttachmentsWithPrefix('absent')
+      expect(runs).toBe(1)
+      setAttachments('reader', [testAttachment()])
+      expect(reader()).toHaveLength(1)
+      clearAttachments('reader')
+      expect(reader()).toEqual([])
+      expect(runs).toBe(3)
+    }
+    finally {
+      dispose()
+    }
+  })
+})
+
+describe('trackAttachmentRead', () => {
+  it('reports a pending read until the last read of the draft ends', async () => {
+    const first = deferred<number>()
+    const second = deferred<number>()
+    let pending!: () => boolean
+    const dispose = createRoot((disposeRoot) => {
+      pending = createMemo(() => hasPendingAttachmentReads('draft'))
+      return disposeRoot
+    })
+    try {
+      expect(pending()).toBe(false)
+      const reads = [
+        trackAttachmentRead('draft', () => first.promise),
+        trackAttachmentRead('draft', () => second.promise),
+      ]
+      expect(pending()).toBe(true)
+      expect(hasPendingAttachmentReads('other')).toBe(false)
+      first.resolve(1)
+      await reads[0]
+      expect(pending()).toBe(true)
+      second.resolve(1)
+      await reads[1]
+      expect(pending()).toBe(false)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('ends the read of a promise that rejects, and passes the rejection on', async () => {
+    const read = deferred<number>()
+    const result = trackAttachmentRead('draft', () => read.promise)
+    read.reject(new Error('unreadable'))
+    await expect(result).rejects.toThrow('unreadable')
+    expect(hasPendingAttachmentReads('draft')).toBe(false)
+  })
+
+  // A caller sends the draft as soon as the answer arrives (Shift+drop).
+  it('ends the read before the caller that waits for it continues', async () => {
+    const read = deferred<number>()
+    const seen = trackAttachmentRead('draft', () => read.promise).then(() => hasPendingAttachmentReads('draft'))
+    read.resolve(1)
+    await expect(seen).resolves.toBe(false)
+  })
+
+  it.each([
+    { label: 'a clear of the draft', clear: () => clearAttachments('agent-ctrl-r1') },
+    { label: 'a clear of its prefix', clear: () => clearAttachmentsWithPrefix('agent-ctrl-') },
+    { label: 'the end of the agent', clear: () => forgetAgentAttachments('agent') },
+  ])('ends a read of a draft that holds no file yet on $label', async ({ clear }) => {
+    const read = deferred<number>()
+    let live!: () => boolean
+    const result = trackAttachmentRead('agent-ctrl-r1', (isLive) => {
+      live = isLive
+      return read.promise
+    })
+    expect(live()).toBe(true)
+    clear()
+    expect(live()).toBe(false)
+    expect(hasPendingAttachmentReads('agent-ctrl-r1')).toBe(false)
+
+    // The end of the old read must not end a read that started after the clear.
+    const next = deferred<number>()
+    const nextResult = trackAttachmentRead('agent-ctrl-r1', () => next.promise)
+    read.resolve(1)
+    await result
+    expect(live()).toBe(false)
+    expect(hasPendingAttachmentReads('agent-ctrl-r1')).toBe(true)
+    next.resolve(1)
+    await nextResult
+    expect(hasPendingAttachmentReads('agent-ctrl-r1')).toBe(false)
+  })
+
+  it('keeps a read of another draft when one draft is cleared', () => {
+    let live!: () => boolean
+    void trackAttachmentRead('agent-10', (isLive) => {
+      live = isLive
+      return new Promise<number>(() => {})
+    })
+    clearAttachments('agent-1')
+    expect(live()).toBe(true)
+  })
+})
+
+describe('toProtoAttachments', () => {
+  it('sends the name, the type, and the bytes of each file, and nothing else', () => {
+    const file = testAttachment({ filename: 'shot.png', mimeType: 'image/png', kind: 'image' })
+    const [proto, ...rest] = toProtoAttachments([file])
+    expect(rest).toEqual([])
+    expect(proto).toStrictEqual({ filename: 'shot.png', mimeType: 'image/png', data: file.data })
+    expect(proto?.data).toBe(file.data)
+    expect(toProtoAttachments([])).toEqual([])
   })
 })
 

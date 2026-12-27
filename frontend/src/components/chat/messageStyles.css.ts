@@ -581,15 +581,23 @@ globalStyle(`${messageBubble} pre, ${bandMessage} pre`, {
   fontVariantLigatures: 'none',
 })
 
-// Attachment list shown inside user message bubbles in chat history
-export const attachmentList = style({
+const attachmentListBase = style({
   display: 'flex',
   flexDirection: 'column',
-  alignItems: 'flex-end',
   gap: '2px',
   fontSize: 'var(--text-8)',
   marginBottom: 'var(--space-2)',
 })
+
+// Attachment list shown inside user message bubbles in chat history
+export const attachmentList = style([attachmentListBase, {
+  alignItems: 'flex-end',
+}])
+
+// The same list in the row of a control answer, which starts at the left edge.
+export const controlResponseAttachmentList = style([attachmentListBase, {
+  alignItems: 'flex-start',
+}])
 
 export const attachmentItem = style({
   display: 'inline-flex',

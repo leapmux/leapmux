@@ -1164,5 +1164,30 @@ describe('attachContextMenuGesture', () => {
       // fling -- must not leave every open menu refusing pointers.
       expect(heldOverMenu()).toBe(false)
     })
+
+    it('cancels a superseded hold timer when a second press starts before release', () => {
+      row.dispatchEvent(pointer('pointerdown', { pointerId: 1, x: 90, y: 110 }))
+      vi.advanceTimersByTime(HOLD_MS / 2)
+      row.dispatchEvent(pointer('pointerdown', { pointerId: 2, x: 90, y: 110 }))
+      detach()
+      detach = () => {}
+
+      vi.advanceTimersByTime(HOLD_MS)
+      expect(onOpen).not.toHaveBeenCalled()
+      expect(heldOverMenu()).toBe(false)
+    })
+
+    it('restarts the hold timer when a second press supersedes an unreleased press', () => {
+      row.dispatchEvent(pointer('pointerdown', { pointerId: 1, x: 90, y: 110 }))
+      vi.advanceTimersByTime(HOLD_MS - 50)
+      row.dispatchEvent(pointer('pointerdown', { pointerId: 2, x: 90, y: 110 }))
+
+      vi.advanceTimersByTime(100)
+      expect(onOpen).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(HOLD_MS - 100)
+      vi.runAllTimers()
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
   })
 })

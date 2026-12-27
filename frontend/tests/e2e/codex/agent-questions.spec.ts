@@ -1,14 +1,18 @@
-import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
+import { expectAnswerRowNamesFile, expectStagedUpload } from '../helpers/controlAttachments'
+import { MCP_FORM_SERVER_NAME } from '../helpers/mcpFormServer'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
 import { chooseQuestionOption, exerciseQuestionAnswer, exerciseQuestionPages, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { currentNativeAgent, nativeModelLastUserText } from '../helpers/nativeScenario'
-import { codexAsyncQuestionToolCall } from '../helpers/providerToolCalls'
-import { chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { codexAsyncQuestionToolCall, mcpToolCall } from '../helpers/providerToolCalls'
+import { clearRecordedToasts, expectToastRecorded } from '../helpers/toast'
+import { answerControl, chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 codexTest.describe('agent questions for Codex', () => {
   codexTest('returns the selected answer to the native question tool', async ({ native }) => {
@@ -477,7 +481,7 @@ codexTest('keeps two active-turn answers paused as one grouped response until th
   expect(JSON.stringify(request.body)).toContain('Round')
 })
 
-codexTest('rejects a file selected after a question opens', async ({ native }) => {
+codexTest('attaches files to an open question without leaking into the normal composer draft and delivers staged paths', async ({ native }) => {
   await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
   await waitForSettingsIdle(native.page)
   const start = await native.modelScript.queue(
@@ -492,30 +496,115 @@ codexTest('rejects a file selected after a question opens', async ({ native }) =
       ],
     },
     { text: 'The question can wait.' },
+    { text: 'Got the attached answer.' },
   )
   await sendMessage(native.page, native.modelScript.prompt('Ask about the color.'))
   await native.modelScript.waitForSteps(start + 2)
   await waitForAgentIdle(native.page)
   await expect(pendingQuestionsBanner(native.page)).toBeVisible()
+
+  const opened = await openPendingQuestions(native.page)
+  const fileInput = native.page.getByTestId('file-input')
+  await expect(fileInput).toBeEnabled()
+  const questionFile = writeAttachmentFixture('text', 'question-choice.txt')
+  await attachFile(native.page, questionFile)
+  await expect(attachmentPills(native.page)).toContainText('question-choice.txt')
+
+  // Closing the question restores the normal composer without leaking the question attachment.
+  await opened.getByTestId('control-answer-later').click()
+  await expectNoControlBanner(native.page)
+  await expect(fileInput).toBeEnabled()
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+
+  // Normal composer keeps its own draft attachments separate from the pending question.
+  await attachFile(native.page, writeAttachmentFixture('text', 'normal-choice.txt'))
+  await expect(attachmentPills(native.page)).toContainText('normal-choice.txt')
+
+  // Reopen the question: question-choice.txt returns, and submitting delivers its staged upload path.
+  await openPendingQuestions(native.page)
+  await expect(attachmentPills(native.page)).toContainText('question-choice.txt')
+  await controlButton(native.page, 'submit').click()
+  await expectNoControlBanner(native.page)
+
+  await native.modelScript.waitForSteps(start + 3)
+  await waitForAgentIdle(native.page)
+  const request = await native.modelScript.requestAt(start + 2)
+  const userText = nativeModelLastUserText(request)
+  expect(userText).toContain(`<${ASYNC_QUESTION_REPLY_TAG}>`)
+  expectStagedUpload(userText, questionFile)
+  await expectAnswerRowNamesFile(native.page, 'Which color?', 'question-choice.txt')
+
+  // Normal draft attachment survives untouched after the question finishes.
+  await expect(attachmentPills(native.page)).toContainText('normal-choice.txt')
+  await visibleOnly(native.page.getByTestId('attachment-remove')).click()
+})
+
+codexTest('refuses a file that the user picked for the chat when a question opened while the file dialog was open', async ({ native }) => {
+  await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
+  await waitForSettingsIdle(native.page)
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        codexAsyncQuestionToolCall('late-dialog-question', [
+          {
+            title: 'Which color?',
+            options: ['Red', 'Blue'],
+          },
+        ]),
+      ],
+    },
+    { text: 'The question can wait.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Ask about the color.'))
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+  await expect(pendingQuestionsBanner(native.page)).toBeVisible()
+
   await native.page.getByTestId('composer-plus-trigger').click()
   const chooserPromise = native.page.waitForEvent('filechooser')
   await native.page.getByTestId('composer-attach-file').click()
   const chooser = await chooserPromise
   const opened = await openPendingQuestions(native.page)
-  const fileInput = native.page.getByTestId('file-input')
-  await expect(fileInput).toBeDisabled()
-  const file = {
-    name: 'late-choice.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('A late selection.'),
-  }
+  await clearRecordedToasts(native.page)
+  const file = writeAttachmentFixture('text', 'late-choice.txt')
   await chooser.setFiles(file)
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toHaveCount(0)
+  await expectToastRecorded(native.page, 'The composer changed while the file dialog was open. Attach the files again.')
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+
+  // The file reached neither draft, and a new selection for the chat works.
   await opened.getByTestId('control-answer-later').click()
-  await expect(fileInput).toBeEnabled()
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toHaveCount(0)
-  await fileInput.setInputFiles(file)
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toContainText('late-choice.txt')
+  await expectNoControlBanner(native.page)
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+  await attachFile(native.page, file)
+  await expect(attachmentPills(native.page)).toContainText('late-choice.txt')
   await visibleOnly(native.page.getByTestId('attachment-remove')).click()
   native.modelScript.allowUnconsumed('the question remains unanswered')
+})
+
+codexTest('rejects file attachments while an ineligible elicitation control prompt is active', async ({ native }) => {
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        mcpToolCall(native.provider, 'codex-ineligible-form', { server: MCP_FORM_SERVER_NAME, tool: 'ask', input: {} }),
+      ],
+    },
+    { text: 'Cancelled.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Call the form server ask tool.'))
+  await native.modelScript.waitForSteps(start + 1)
+
+  const permission = await waitForControlBanner(native.page)
+  await expect(permission).toContainText(`Allow the ${MCP_FORM_SERVER_NAME} MCP server to run tool "ask"?`)
+  await answerControl(native.page, 'allow')
+
+  await expect(native.page.getByTestId('elicitation-form').filter({ visible: true })).toBeVisible()
+  await expect(native.page.getByTestId('file-input')).toBeDisabled()
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+  // A form takes no typed text, so the composer hides its input and shows only the action row.
+  await expectActionRowAtComposerEdge(native.page, 'a form')
+  await inNarrowComposer(native.page, () => expectActionRowAtComposerEdge(native.page, 'a form in a narrow composer'))
+
+  await answerControl(native.page, 'deny')
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
 })

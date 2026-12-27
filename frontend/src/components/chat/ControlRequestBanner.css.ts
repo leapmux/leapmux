@@ -173,16 +173,16 @@ export const controlBannerTitle = style({
 // All action groups wrap and align to the right edge of the composer footer.
 // The editor measures the resulting height and reserves space above the footer.
 //
-// The side padding is the row's own gutter. The footer SLOT insets the whole
-// row, so without this the first and the last control of a decision row sat
-// var(--space-2) closer to the composer edge than every other control there.
+// The row has no side padding of its own. `footerSlot` in
+// `./markdownEditor/MarkdownEditor.css.ts` already keeps it `--space-1` from the
+// right edge of the composer box and from the `[+]` button, the same distance as
+// for the Send button. A padding here would add to that distance.
 export const controlFooter = style({
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: 'var(--space-1)',
-  padding: '0 var(--space-2)',
   backgroundColor: 'var(--background)',
   flexGrow: 1,
   minWidth: 0,

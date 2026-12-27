@@ -14,6 +14,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -355,7 +356,8 @@ func TestGitRepoCache_ZeroSubscribeShelloutsAndDebounce(t *testing.T) {
 func TestGitRepoCache_SerializesOverlappingFlushes(t *testing.T) {
 	t.Parallel()
 
-	clk := quartz.NewMock(t)
+	ctx := testutil.DeadlineContext(t)
+	clk := testutil.NewQuartzMock(t)
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	secondStarted := make(chan struct{}, 1)
@@ -393,15 +395,27 @@ func TestGitRepoCache_SerializesOverlappingFlushes(t *testing.T) {
 		t.Fatal("overlapping runFlush started while first batchFn was still in flight")
 	case <-time.After(30 * time.Millisecond):
 	}
+
+	// Trap the follow-up debounce timer armed in runFlush's defer so clk.Advance
+	// never races ahead of it after the first flush updates the snapshot.
+	followUp := clk.Trap().AfterFunc("git-repo-cache", "debounce")
+	defer followUp.Close()
 	close(releaseFirst)
 
-	// Once the first flush completes, advancing the debounce runs the follow-up flush.
-	require.Eventually(t, func() bool {
-		snap := cache.Snapshot()
-		return len(snap) == 1 && snap[0].GetStatus().GetBranch() == "stale-branch"
-	}, 2*time.Second, 5*time.Millisecond)
-	clk.Advance(50 * time.Millisecond).MustWait(t.Context())
-	<-secondStarted
+	// Once the first flush completes and arms the follow-up debounce timer,
+	// advancing the clock runs the follow-up flush.
+	followUp.MustWait(ctx).MustRelease(ctx)
+	followUp.Close()
+	snap := cache.Snapshot()
+	require.Len(t, snap, 1)
+	assert.Equal(t, "stale-branch", snap[0].GetStatus().GetBranch())
+
+	clk.Advance(50 * time.Millisecond).MustWait(ctx)
+	select {
+	case <-secondStarted:
+	case <-ctx.Done():
+		require.FailNow(t, "follow-up flush never started")
+	}
 	require.Eventually(t, func() bool {
 		snap := cache.Snapshot()
 		return len(snap) == 1 && snap[0].GetStatus().GetBranch() == "fresh-branch"

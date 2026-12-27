@@ -267,6 +267,17 @@ describe('messageLabelText', () => {
     expect(messageLabelText(row)).toBe('Sent feedback:\nuse ripgrep instead')
   })
 
+  it('resolves a message that states only files to their names', () => {
+    expect(messageLabelText(messageOf({
+      content: '',
+      attachments: [
+        { filename: 'shot.png', mime_type: 'image/png' },
+        { filename: 'spec.pdf' },
+      ],
+    }))).toBe('shot.png, spec.pdf')
+    expect(messageLabelText(messageOf({ content: 'Attached file (read with your tools):\n- /w/err.png' }))).toBe('err.png')
+  })
+
   it('uses the generic label for a row that records no decision', () => {
     expect(messageLabelText(makeControlResponseMessage(AgentProvider.CODEX, {}))).toBe('Responded')
   })

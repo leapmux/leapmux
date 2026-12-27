@@ -10,6 +10,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { getOwner, onCleanup } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
 import { queueRowAction } from '~/components/chat/agentInputQueuePolicy'
+import { toProtoAttachments } from '~/components/chat/attachments'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AgentInputKind, AgentInputQueuePauseReason, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -38,14 +39,6 @@ function isDefinitiveEnqueueRefusal(error: unknown): boolean {
 interface QueuedComposerInput {
   agentId: string
   inputId: string
-}
-
-function queueAttachmentsOf(attachments: readonly FileAttachment[]) {
-  return attachments.map(attachment => ({
-    filename: attachment.filename,
-    mimeType: attachment.mimeType,
-    data: attachment.data,
-  }))
 }
 
 /**
@@ -164,7 +157,7 @@ export function createAgentInputQueueOperations(deps: {
       clientId: deps.clientId(),
       expectedVersion: item.version,
       text,
-      attachments: queueAttachmentsOf(fileAttachments),
+      attachments: toProtoAttachments(fileAttachments),
       // An omitted `scheduled_at` keeps the stored schedule, and an empty one
       // clears it.
       ...(scheduledAt !== undefined
@@ -264,7 +257,7 @@ export function createAgentInputQueueOperations(deps: {
           inputId,
           kind: payload.kind,
           text: content,
-          attachments: queueAttachmentsOf(fileAttachments),
+          attachments: toProtoAttachments(fileAttachments),
           scheduledAt,
         })
         enqueueRetry.markAccepted(attempt)

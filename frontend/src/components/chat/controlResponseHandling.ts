@@ -15,7 +15,9 @@ import { localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CONTROL_S
 import { clearDraft } from '~/lib/editor/draftPersistence'
 import { isObject } from '~/lib/jsonPick'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
-import { pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { controlDraftKey, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { ATTACHMENT_READ_PENDING_WARNING } from './attachmentIngestion'
+import { clearAttachments, getAttachments as getCachedAttachments, hasPendingAttachmentReads } from './attachments'
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
@@ -81,6 +83,14 @@ export interface ControlResponseHandlingResult {
    */
   activeControlSurface: Accessor<ControlPrompt | undefined>
   isAskUserQuestion: Accessor<boolean>
+  /**
+   * The draft key of the active request, or of the shown page of a question. The editor
+   * text, the attachments, and the answer that is sent all use this key. Undefined while
+   * the composer shows no request.
+   */
+  activeControlDraftKey: Accessor<string | undefined>
+  /** The attachments of the other pages of the question that `draftKey` belongs to. */
+  siblingAttachments: (draftKey: string) => readonly FileAttachment[]
   editorPlaceholder: Accessor<string | undefined>
   editorPurpose: Accessor<'answer' | 'feedback' | 'none' | undefined>
   /** Whether typed editor content replaces the control's offered options. */
@@ -237,6 +247,28 @@ export function useControlResponseHandling(
       return undefined
     return pages[answerState.currentPage()] ?? pages[0]
   })
+  /**
+   * The draft key of question `page`, for a group of non-blocking questions and for the
+   * pages of a single question request.
+   */
+  const questionDraftKey = (page: number): string | undefined => {
+    if (!props.agentId)
+      return undefined
+    const groupPage = activeQuestionPages()[page]
+    if (groupPage)
+      return controlDraftKey(props.agentId, groupPage.request, groupPage.questionIndex)
+    const request = activeControlRequest()
+    return request
+      ? controlDraftKey(props.agentId, request, page)
+      : undefined
+  }
+  answerState.pageAttachments = (page: number) => getCachedAttachments(questionDraftKey(page) ?? '')
+  answerState.pageAttachmentsPending = (page: number) => hasPendingAttachmentReads(questionDraftKey(page) ?? '')
+  answerState.clearPageAttachments = (page: number) => {
+    const key = questionDraftKey(page)
+    if (key)
+      clearAttachments(key)
+  }
   // The provider of the active request, and the prompt that the Worker read from it.
   // Derived ONCE here, for the composer and for both halves of the banner.
   const activeSurface = createMemo<ControlPrompt | undefined>(() => {
@@ -251,6 +283,35 @@ export function useControlResponseHandling(
   })
 
   const isAskUserQuestion = createMemo(() => activeSurface()?.kind === 'question')
+  const activeControlDraftKey = createMemo(() => {
+    if (!props.agentId)
+      return undefined
+    // Not `questionDraftKey(currentPage())`: the page can be past the end for a moment,
+    // while a group shrinks. `activeQuestionPage` then answers the first page.
+    const page = activeQuestionPage()
+    if (page)
+      return controlDraftKey(props.agentId, page.request, page.questionIndex)
+    const request = activeControlRequest()
+    return request
+      ? controlDraftKey(props.agentId, request, isAskUserQuestion()
+          ? answerState.currentPage()
+          : undefined)
+      : undefined
+  })
+  /** The draft key of each part of the active answer: every page of a question, or the one draft of another prompt. */
+  const answerDraftKeys = (): string[] => {
+    const surface = activeSurface()
+    const keys = surface?.kind === 'question'
+      ? surface.questions.map((_, page) => questionDraftKey(page))
+      : [activeControlDraftKey()]
+    return keys.filter(key => key !== undefined)
+  }
+  const siblingAttachments = (draftKey: string): readonly FileAttachment[] => {
+    const keys = answerDraftKeys()
+    return keys.includes(draftKey)
+      ? keys.filter(key => key !== draftKey).flatMap(key => getCachedAttachments(key))
+      : []
+  }
   const editorPurpose = createMemo(() => {
     const request = activeControlRequest()
     if (!request)
@@ -692,22 +753,21 @@ export function useControlResponseHandling(
     localStorageStore(answerKey(owner), value)
   })
 
-  // Discards every draft of ONE answered request: its editor text, its per-page
-  // question answers, and its saved selection state.
+  // Discards the stored drafts of ONE answered request: its editor text on every page, and
+  // its saved selection state. The control store forgets its attachments when it removes
+  // the request.
   const cleanupControlRequestDrafts = (request: ControlRequest) => {
     if (!request.agentId)
       return
-    const instanceId = requestInstanceId(request)
-    clearDraft(`${request.agentId}-ctrl-${instanceId}`)
+    clearDraft(controlDraftKey(request.agentId, request))
     const pages = questionFor(request)?.questions.length ?? 0
-    for (let page = 0; page < pages; page++) {
-      clearDraft(`${request.agentId}-ctrl-${instanceId}-q-${page}`)
-    }
+    for (let page = 0; page < pages; page++)
+      clearDraft(controlDraftKey(request.agentId, request, page))
     localStorageDrop(answerKey(request))
     if (answerOwner === request)
       answerOwner = null
     if (groupOwner.includes(request))
-      cleanedGroupIds.add(instanceId)
+      cleanedGroupIds.add(requestInstanceId(request))
   }
 
   // Capture the request instance before delivery. Never read a different request from the store to send an answer.
@@ -832,7 +892,23 @@ export function useControlResponseHandling(
     return entries
   }
 
+  /**
+   * Refuses a send while a file of this answer is still being read, and tells the user. The
+   * answer would leave without the file, and an empty answer to a permission approves it.
+   *
+   * A send that waits for the read is no alternative: when the read fails, the answer is
+   * empty again.
+   */
+  const refusesPendingReads = (): boolean => {
+    if (!answerDraftKeys().some(hasPendingAttachmentReads))
+      return false
+    showWarnToast(ATTACHMENT_READ_PENDING_WARNING)
+    return true
+  }
+
   const submitQuestionGroup = async (): Promise<void> => {
+    if (refusesPendingReads())
+      return
     const group = activeQuestionGroup()
     if (group.length > 1) {
       await submitGroupResponse(buildQuestionGroupEntries(group))
@@ -881,7 +957,7 @@ export function useControlResponseHandling(
     const req = activeControlRequest()
     if (!req)
       return
-    if (!answerState.ready())
+    if (!answerState.ready() || refusesPendingReads())
       return false
     const group = activeQuestionGroup()
     if (group.length > 1) {
@@ -927,7 +1003,7 @@ export function useControlResponseHandling(
       // still has to send.
       return sending
     }
-    const decision = composerDecision(req.prompt, content)
+    const decision = composerDecision(req.prompt, content, getCachedAttachments(controlDraftKey(req.agentId, req)))
     if (!decision)
       return false
     return submitResponse(req, { kind: 'decision', decision })
@@ -988,6 +1064,8 @@ export function useControlResponseHandling(
     handleControlSend,
     handleSend,
     isAskUserQuestion,
+    activeControlDraftKey,
+    siblingAttachments,
     editorPlaceholder,
     editorPurpose,
     editorTextReplacesOptions,

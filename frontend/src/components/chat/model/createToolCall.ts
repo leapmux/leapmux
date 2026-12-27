@@ -5,6 +5,7 @@ import type { ToolKind } from './toolKind'
 import type { ToolMetadataEntry } from './toolMetadata'
 import type { ToolRequestByKind } from './tools'
 import type { ImageResultSource } from '~/lib/imageBlocks'
+import { controlAnswerPlainText } from './controlAttachmentBlock'
 import { failedResult, isFileChangeKind, isGenericKind, isProseResult, isProseResultKind, isToolFailureResult, isUnparsedToolResult, unparsedResult } from './toolCall'
 import { deriveToolCallStatus } from './toolCallLifecycle'
 import { isFinishedToolCallStatus } from './toolCallStatus'
@@ -57,10 +58,37 @@ export function buildToolCall<K extends ToolKind>(envelope: ToolCallEnvelope, sp
       ? { truncated }
       : {}),
   }
+  // An agent returns the reason of a refusal as the result of the tool that the user
+  // refused, in a shape of its kind. The Worker puts the paths of the attached files into
+  // that reason, because the agent reads only text.
+  if (draft.status !== 'completed' && draft.result !== undefined)
+    draft.result = withAnswerFileNames(draft.result)
   const fault = toolCallFault(draft)
   if (fault !== null)
     return { ok: false, fault, draft }
   return { ok: true, call: draft as ToolCall<K> }
+}
+
+/**
+ * `value` with the names of the attached files in each of its texts. It returns `value`
+ * itself when no text changes, and it reads only arrays and plain objects.
+ */
+function withAnswerFileNames(value: unknown): unknown {
+  if (typeof value === 'string')
+    return controlAnswerPlainText(value)
+  if (Array.isArray(value)) {
+    const next = value.map(withAnswerFileNames)
+    return next.some((item, i) => item !== value[i])
+      ? next
+      : value
+  }
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype)
+    return value
+  const entries = Object.entries(value)
+  const next = entries.map(([key, item]) => [key, withAnswerFileNames(item)] as const)
+  return next.some(([, item], i) => item !== entries[i]![1])
+    ? Object.fromEntries(next)
+    : value
 }
 
 export function toolCallFault(draft: ToolCallDraft): ToolCallFault | null {

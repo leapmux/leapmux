@@ -482,9 +482,13 @@ func runAgentApprove(inv *cli.Invocation) (any, error) {
 
 func runAgentDeny(inv *cli.Invocation) (any, error) {
 	message := stringFlag(inv, "message")
+	paths, err := attachPaths(inv, "an answer")
+	if err != nil {
+		return nil, err
+	}
 	return runControlAnswer(inv, controlAnswerRequest{
 		decide: func(prompt *leapmuxv1.ControlPrompt, _ []string) (*leapmuxv1.ControlDecision, error) {
-			return denyDecision(prompt, message)
+			return denyDecision(prompt, message, paths)
 		},
 	})
 }
@@ -498,6 +502,10 @@ func runAgentAnswer(inv *cli.Invocation) (any, error) {
 	if err := checkAtMostOneStdinText(rawTexts); err != nil {
 		return nil, err
 	}
+	paths, err := attachPaths(inv, "an answer")
+	if err != nil {
+		return nil, err
+	}
 	stdin := &lazyStdin{r: inv.Stdin}
 	options := inv.StringArray("option")
 	fields := inv.StringArray("field")
@@ -505,7 +513,7 @@ func runAgentAnswer(inv *cli.Invocation) (any, error) {
 	// answerDecision refuses a command line that gives no answer, except for
 	// questions that allow an empty one, which only the prompt can tell.
 	base := answerSpec{
-		options: options, fields: fields, message: stringFlag(inv, "message"), settings: planSettingsOf(inv),
+		options: options, fields: fields, paths: paths, message: stringFlag(inv, "message"), settings: planSettingsOf(inv),
 		askSecret: func(label string) (string, error) {
 			return control.PromptSecret(inv.Context, label+": ", inv.Stdin, errOutOf(inv))
 		},

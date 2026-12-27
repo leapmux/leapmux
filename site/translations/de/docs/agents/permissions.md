@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
+source_blob: 7d162c1bf20d26dcc9c8b33e01bad228721dd7f0
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -55,18 +55,20 @@ Die Anfrage **Permission required** erscheint über dem Composer, zusammen mit d
 
 - Um die Aktion zu erlauben, klicken Sie auf **Allow**. Wenn die Anfrage **Once**, **Session** oder eine längere Dauer anbietet, wählen Sie zuerst aus, wie lange Ihre Genehmigung gilt. Der Agent kann eine längere Genehmigung als Regel in seiner eigenen Konfiguration speichern.
 - Um die Aktion abzulehnen, klicken Sie auf **Deny**. Der Agent arbeitet ohne sie weiter.
-- Um sie mit einer Begründung abzulehnen, geben Sie den Grund in den Composer ein und klicken Sie auf **Send Feedback**.
+- Um sie mit einer Begründung abzulehnen, geben Sie den Grund in den Composer ein oder hängen Sie eine Datei an und klicken Sie auf **Send Feedback**.
 - Um stattdessen den Durchgang zu stoppen, klicken Sie auf die quadratische Schaltfläche **Interrupt** in der Ecke der Anfrage.
 
 Neben diesen Schaltflächen zeigen viele Anfragen ein Minuszeichen, **Smart** und **Bypass**. **Smart** und **Bypass** ändern zusammen mit Ihrer Genehmigung den Modus der Sitzung. Das Minuszeichen (**Unchanged**) behält den Modus bei.
 
 Wenn ein Agent keine Möglichkeit bietet, eine Aktion abzulehnen, zeigt LeapMux **Cancel**. Damit lehnen Sie die Aktion ab und beenden den Durchgang.
 
+LeapMux [speichert jede Datei](/docs/agents/chat/#how-an-agent-reads-a-pdf) einer Ablehnung oder einer Antwort auf dem Rechner des Agents und übergibt dem Agent den Pfad.
+
 ## Eine Frage beantworten {#answer-a-question}
 
 {{< screenshot src="question-prompt-banner" alt="Eine Frage des Agents mit drei Optionen, einem Feld mit dem Text Type a custom answer und den Schaltflächen Stop, YOLO und Submit" caption="Wählen Sie eine Option aus oder geben Sie eine eigene Antwort ein." >}}
 
-Wählen Sie eine Option aus oder geben Sie eine Antwort in den Composer ein und klicken Sie auf **Submit**. Wenn eine Frage nur eine Option zulässt, ersetzt Ihr Text die Option. Wenn sie mehrere Optionen zulässt, erhält der Agent Ihren Text zusammen mit den Optionen.
+Wählen Sie eine Option aus, geben Sie eine Antwort in den Composer ein oder hängen Sie eine Datei an und klicken Sie auf **Submit**. Wenn eine Frage nur eine Option zulässt, ersetzt Ihr Text oder Ihre Datei die Option. Wenn sie mehrere Optionen zulässt, erhält der Agent Ihren Text und Ihre Dateien zusammen mit den Optionen.
 
 - **YOLO** beantwortet jede offene Frage mit „Go with the recommended option.“ (die empfohlene Option verwenden).
 - **Stop** verweigert die Antwort.
@@ -90,7 +92,7 @@ Im Plan-Modus schreibt der Agent einen Plan und bittet Sie mit **Plan ready for 
      - Qoder CLI verwendet den Modus **Accept Edits**, der Dateien ohne Rückfrage ändert.
    - Grok Build, DeepSeek Harness und Pi zeigen keine solche Auswahl. Diese Agents arbeiten mit den Berechtigungen weiter, die sie jetzt haben.
 3. Um die Arbeit mit einem leeren Kontext zu beginnen, der nur den Plan enthält, schalten Sie **Clear Context** ein. Die Zahl daneben zeigt, wie voll der Kontext jetzt ist.
-4. Klicken Sie auf **Approve**. Um den Plan zu ändern, geben Sie in den Composer ein, was falsch ist, und klicken Sie auf **Send Feedback**. **Reject** lehnt den Plan ohne Begründung ab. In beiden Fällen bleibt der Agent im Plan-Modus.
+4. Klicken Sie auf **Approve**. Um den Plan zu ändern, geben Sie in den Composer ein, was falsch ist, oder hängen Sie eine Datei an, und klicken Sie auf **Send Feedback**. **Reject** lehnt den Plan ohne Begründung ab. In beiden Fällen bleibt der Agent im Plan-Modus.
 
 OpenCode, Command Code und Hermes schreiben einen Plan und bitten nicht um eine Genehmigung. Ändern Sie in OpenCode und Command Code den Modus selbst, um die Arbeit zu beginnen.
 
@@ -121,6 +123,7 @@ Antworten Sie einem Agent über ein Terminal oder ein Skript:
 leapmux agent requests
 leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
+leapmux agent deny <agent> --message "The build fails" --attach build.log
 ```
 
 Ein Agent kann seine eigenen Anfragen nicht genehmigen und seine eigenen Berechtigungen nicht ändern. Auch Terminals und Agents, die er geöffnet hat, können dies nicht für ihn tun. Für einen anderen Agent kann er jedoch beides tun, sofern dieser ihn nicht geöffnet hat. Außerdem kann er einen Agent mit weiter reichenden Berechtigungen als seinen eigenen öffnen. Wie Sie das Öffnen eines solchen Agents ablehnen, erklärt die Seite [Vertrauensmodell](/docs/security/trust-model/#what-an-agent-can-reach). Verwenden Sie für Fragen und Secrets [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Dieser Befehl fragt ein Secret mit verdeckter Eingabe ab und akzeptiert kein Secret als Teil des Befehls.

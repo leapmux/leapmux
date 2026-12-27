@@ -28,7 +28,7 @@ function dispatchDragEvent(target: Element, type: string, dataTransfer: FakeData
 describe('ChatDropZone', () => {
   it('shows the overlay while dragging files over the zone and clears it on dragleave', () => {
     const { container, queryByText } = render(() => (
-      <ChatDropZone>
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -44,7 +44,7 @@ describe('ChatDropZone', () => {
   it('clears the overlay after a drop bubbles up to the zone', () => {
     const onDrop = vi.fn()
     const { container, queryByText } = render(() => (
-      <ChatDropZone onDrop={onDrop}>
+      <ChatDropZone mode="attachOrSend" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -67,7 +67,7 @@ describe('ChatDropZone', () => {
     // overlay state.
     const onDrop = vi.fn()
     const { container, queryByText } = render(() => (
-      <ChatDropZone onDrop={onDrop}>
+      <ChatDropZone mode="attachOrSend" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -90,7 +90,7 @@ describe('ChatDropZone', () => {
 
   it('ignores drags that do not contain files', () => {
     const { container, queryByText } = render(() => (
-      <ChatDropZone>
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -104,28 +104,45 @@ describe('ChatDropZone', () => {
     expect(queryByText('Drop files to attach')).toBeFalsy()
   })
 
-  it('does not show the overlay while disabled', () => {
-    const { container, queryByText } = render(() => (
-      <ChatDropZone disabled>
+  // The browser opens a file that no element accepts, in place of LeapMux or in a new tab.
+  it.each(['dragenter', 'dragover', 'drop'])('cancels a %s of a file while it refuses files, and accepts nothing', (type) => {
+    const onDrop = vi.fn()
+    const { getByTestId, queryByText } = render(() => (
+      <ChatDropZone mode="refuse" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
+    const dataTransfer = fakeDataTransfer()
+    const event = dispatchDragEvent(getByTestId('inner'), type, dataTransfer)
 
-    const inner = container.querySelector('[data-testid="inner"]') as HTMLElement
-    dispatchDragEvent(inner, 'dragenter', fakeDataTransfer())
-    expect(queryByText('Drop files to attach')).toBeFalsy()
+    expect(event.defaultPrevented).toBe(true)
+    if (type === 'dragover')
+      expect(dataTransfer.dropEffect).toBe('none')
+    expect(queryByText('Drop files to attach')).toBeNull()
+    expect(onDrop).not.toHaveBeenCalled()
   })
 
-  it('does not invoke onDrop while disabled even when files are present', () => {
-    const onDrop = vi.fn()
-    const { container } = render(() => (
-      <ChatDropZone disabled onDrop={onDrop}>
+  it('leaves a drag without a file to the elements inside', () => {
+    const { getByTestId } = render(() => (
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
+    const text = { ...fakeDataTransfer([]), types: ['text/plain'] }
+    expect(dispatchDragEvent(getByTestId('inner'), 'dragover', text).defaultPrevented).toBe(false)
+  })
 
-    const inner = container.querySelector('[data-testid="inner"]') as HTMLElement
-    dispatchDragEvent(inner, 'drop', fakeDataTransfer())
-    expect(onDrop).not.toHaveBeenCalled()
+  it.each([
+    { mode: 'attachOrSend', offersShift: true },
+    { mode: 'attach', offersShift: false },
+  ] as const)('offers the Shift key in the mode $mode: $offersShift', ({ mode, offersShift }) => {
+    const { getByTestId, queryByText } = render(() => (
+      <ChatDropZone mode={mode}>
+        <div data-testid="inner">child</div>
+      </ChatDropZone>
+    ))
+    dispatchDragEvent(getByTestId('inner'), 'dragenter', fakeDataTransfer())
+    expect(queryByText('Drop files to attach')).not.toBeNull()
+    expect(queryByText('Hold Shift to send immediately') !== null).toBe(offersShift)
   })
 })

@@ -235,14 +235,14 @@ describe('the price list of the price override dialog', () => {
       ],
       [
         'a Worker does not answer',
-        answer({}, { 'w-2': 'timeout' }),
+        answer({}, { 'w-2': new Error('timeout') }),
         'timeout',
       ],
     ])('warns when %s', async (_, result, reason) => {
       const { store } = setup()
       store.refreshModelCatalogAllOnline.mockResolvedValue(result)
       fireEvent.click(await screen.findByTestId('usage-check-prices-btn'))
-      await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not check for new prices on every Worker', reason))
+      await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith(`Could not check for new prices on every Worker. ${reason}`))
       expect(showInfoToast).not.toHaveBeenCalled()
     })
   })

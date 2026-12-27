@@ -9,6 +9,7 @@ import { nativeUserStrings } from './helpers/attachmentModelProbe'
 import { attachFile, attachmentPills, writeAttachmentFixture } from './helpers/attachments'
 import { expectAtBottom, markedParagraphs, requireTopRow, sendLongTurn, waitForScrollRest, waitForThinkingIndicator, watchRow, wheelChatUp } from './helpers/chatScrollStability'
 import { finishCleanup, withCleanup } from './helpers/cleanup'
+import { expectActionRowAtComposerEdge } from './helpers/composerLayout'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { spawnSubagentToolCall } from './helpers/providerToolCalls'
@@ -16,7 +17,7 @@ import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { expectSteerAccepted, QUEUED_INPUT_ROW_TESTID, queuedInputRow, steerButton } from './helpers/steer'
 import { backgroundTaskRows, expectRowBecomesFinal, requireRegistryRow } from './helpers/subagentRegistry'
 import { COARSE_POINTER_METRICS, touchDragGripOnto } from './helpers/touch'
-import { agentTabs, assistantBubbles, closeComposerMenus, composerEditor, fillComposer, focusComposer, inputQueue, interruptButton, loginViaToken, openAgentViaUI, openPlusMenu, openWorkspace, PLATFORM_MOD, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, waitForAgentIdle, waitForEditorDraft } from './helpers/ui'
+import { agentTabs, assistantBubbles, closeComposerMenus, composerEditor, fillComposer, focusComposer, inputQueue, interruptButton, loginViaToken, openAgentViaUI, openPlusMenu, openWorkspace, PLATFORM_MOD, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForEditorDraft } from './helpers/ui'
 import { ensureWorkerOnline, restartWorker, processTest as test } from './process-control-fixtures'
 
 /**
@@ -570,7 +571,7 @@ test.describe('agent input queue', () => {
     })
   })
 
-  test('spaces the pause banner, the queue, the attachments and the composer alike', async ({ page, authenticatedWorkspace }) => {
+  test('spaces the pause banner, the queue and the composer alike, with an attachment inside the composer', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await expect(composerEditor(page)).toBeVisible()
     await pauseQueue(page)
@@ -578,6 +579,23 @@ test.describe('agent input queue', () => {
     await expect(inputQueue(page)).toContainText('a queued input')
     await attachFile(page, writeAttachmentFixture('text', 'notes.txt'))
     await expect(attachmentPills(page)).toContainText('notes.txt')
+    // The strip is a part of the composer box, so it adds no child and no gap to the column.
+    await expect(visibleOnly(page.getByTestId('composer-box')).getByTestId('attachment-strip')).toBeVisible()
+    // The strip keeps the distance of the [+] button from each edge of the box, and from the [+] button itself.
+    const edges = await visibleOnly(page.getByTestId('composer-box')).evaluate((box) => {
+      const rect = (testId: string) => box.querySelector(`[data-testid="${testId}"]`)!.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      const border = Number.parseFloat(getComputedStyle(box).borderTopWidth)
+      const strip = rect('attachment-strip')
+      const plus = rect('composer-plus-trigger')
+      return {
+        plus: Math.round(plus.left - outer.left - border),
+        strip: [strip.left - outer.left - border, strip.top - outer.top - border, outer.right - border - strip.right, plus.top - strip.bottom].map(Math.round),
+      }
+    })
+    expect(edges.plus).toBeGreaterThan(0)
+    expect(edges.strip, 'left, top, right, and the gap to the [+] button').toEqual(Array.from({ length: 4 }, () => edges.plus))
+    await expectActionRowAtComposerEdge(page, 'the normal chat')
 
     // Measure the composer column's flex children.
     // The inner ProseMirror element excludes its container border and padding, so its rectangle cannot measure the actual gap.
@@ -603,18 +621,17 @@ test.describe('agent input queue', () => {
       }
     })
 
-    // The column contains these four children:
+    // The column contains these three children:
     // - The banner.
     // - The queue.
-    // - The attachment strip.
     // - The composer.
-    expect(measured.gaps).toHaveLength(3)
+    expect(measured.gaps).toHaveLength(2)
     // Round the subpixel measurements to compare equal gaps without requiring integer layout coordinates.
     const rounded = measured.gaps.map(gap => Math.round(gap))
-    // Require a positive gap. Three collapsed gaps would also compare equal.
+    // Require a positive gap. Two collapsed gaps would also compare equal.
     expect(rounded[0]).toBeGreaterThan(0)
     expect(rounded, `gaps between the composer column's children (raw: ${measured.gaps.join(', ')})`)
-      .toEqual([rounded[0], rounded[0], rounded[0]])
+      .toEqual([rounded[0], rounded[0]])
     expect(measured.paddings, 'vertical padding of each composer column child')
       .toEqual(measured.paddings.map(() => ['0px', '0px']))
   })

@@ -1,10 +1,12 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor } from 'solid-js'
-import type { FileAttachment, PendingAttachmentFile } from '~/components/chat/attachments'
+import type { AttachmentFiles } from '~/components/chat/attachmentIngestion'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { AttachmentCapabilities } from '~/components/chat/providers/registry'
-import type { AgentProvider, AttachmentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DraftAttachmentMeta } from '~/stores/draftTabs.store'
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { createEffect, createMemo, on } from 'solid-js'
 import {
   ATTACHMENT_COUNT_WARNING,
   ATTACHMENT_SIZE_WARNING,
@@ -15,11 +17,13 @@ import {
   clearAttachments,
   draftAttachmentKey,
   getAttachments,
+  hasPendingAttachmentReads,
   inferAttachmentDetails,
   isAttachmentSupported,
   MAX_ATTACHMENTS_PER_ITEM,
   MAX_TOTAL_ATTACHMENT_SIZE,
-  setAttachments as setAttachmentsCache,
+  setAttachments,
+  toProtoAttachments,
   totalAttachmentSize,
 } from '~/components/chat/attachments'
 import { providerFor } from '~/components/chat/providers/registry'
@@ -31,7 +35,6 @@ export interface UseDraftAttachmentsOptions {
   draftId: Accessor<string>
   provider: Accessor<AgentProvider | undefined>
   prompt: Accessor<string>
-  metadata?: Accessor<readonly DraftAttachmentMeta[]> | undefined
   onMetadataChange: (meta: DraftAttachmentMeta[], user: boolean) => void
 }
 
@@ -41,7 +44,7 @@ export interface UseDraftAttachmentsResult {
   acceptAttribute: Accessor<string | undefined>
   incompatibleAttachments: Accessor<FileAttachment[]>
   payloadError: Accessor<string | undefined>
-  addFiles: (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => Promise<number>
+  addFiles: (files: AttachmentFiles | Promise<AttachmentFiles>, isPastedImage?: boolean) => Promise<number>
   addDroppedDataTransfer: (dataTransfer: DataTransfer) => Promise<number>
   removeAttachment: (id: string) => void
   removeUnsupported: () => void
@@ -54,38 +57,12 @@ function toMeta(list: readonly FileAttachment[]): DraftAttachmentMeta[] {
 }
 
 export function useDraftAttachments(opts: UseDraftAttachmentsOptions): UseDraftAttachmentsResult {
-  const [attachments, setAttachments] = createSignal<FileAttachment[]>([])
-  let lifetime = {}
-  let disposed = false
+  const draftKey = createMemo(() => draftAttachmentKey(opts.draftId()))
+  const attachments = createMemo(() => getAttachments(draftKey()))
 
-  const invalidate = () => {
-    lifetime = {}
-  }
-  onCleanup(() => {
-    disposed = true
-    invalidate()
-  })
-
-  createEffect(on(opts.draftId, (id) => {
-    invalidate()
-    const cached = id
-      ? getAttachments(draftAttachmentKey(id))
-      : []
-    setAttachments(cached)
-    opts.onMetadataChange(toMeta(cached), false)
-  }))
-
-  createEffect(on(() => opts.metadata?.(), (meta) => {
-    if (!meta)
-      return
-    const id = untrack(opts.draftId)
-    if (!id)
-      return
-    const current = untrack(attachments)
-    if (meta.length === current.length && meta.every((item, i) => item.id === current[i]?.id))
-      return
-    setAttachments(getAttachments(draftAttachmentKey(id)))
-  }, { defer: true }))
+  // A stored draft keeps the metadata of its files, but not their bytes. After a reload,
+  // this report removes the metadata of the files that are gone.
+  createEffect(on(draftKey, () => opts.onMetadataChange(toMeta(attachments()), false)))
 
   const capabilities = createMemo(() => {
     const p = opts.provider()
@@ -113,6 +90,9 @@ export function useDraftAttachments(opts: UseDraftAttachmentsOptions): UseDraftA
   })
 
   const payloadError = createMemo(() => {
+    // The agent would start without the file.
+    if (hasPendingAttachmentReads(draftKey()))
+      return 'LeapMux still reads an attached file.'
     const list = attachments()
     if (list.length === 0)
       return undefined
@@ -123,64 +103,40 @@ export function useDraftAttachments(opts: UseDraftAttachmentsOptions): UseDraftA
     return undefined
   })
 
-  const capture = () => ({
-    id: opts.draftId(),
-    key: draftAttachmentKey(opts.draftId()),
-    lifetime,
-  })
-
-  const owns = (snap: ReturnType<typeof capture>) =>
-    !disposed && snap.id !== '' && snap.lifetime === lifetime && snap.id === opts.draftId()
-
-  const write = (next: FileAttachment[], snap: ReturnType<typeof capture>, user: boolean): boolean => {
-    if (!owns(snap))
-      return false
-    setAttachmentsCache(snap.key, next)
-    setAttachments(next)
-    opts.onMetadataChange(toMeta(next), user)
-    return true
+  const write = (next: FileAttachment[], key = draftKey()) => {
+    setAttachments(key, next)
+    // The effect above reports the metadata of a draft that is not shown when the launcher
+    // shows it again.
+    if (key === draftKey())
+      opts.onMetadataChange(toMeta(next), true)
   }
 
   const { addFiles, addDroppedDataTransfer } = createAttachmentIngestion({
-    attachments,
-    capture,
-    owns,
-    write: (next, snap) => write(next, snap, true),
+    attachments: draft => getAttachments(draft.key),
+    // The user can leave the launcher before a read ends. The file still belongs to the draft.
+    capture: () => ({ key: draftKey() }),
+    owns: () => opts.draftId() !== '',
+    write: (next, draft) => write(next, draft.key),
     capabilities: () => capabilities(),
     providerLabel: () => providerLabel(),
     textBytes: getPromptBytes,
   })
 
   const removeAttachment = (id: string) => {
-    const updated = attachments().filter(a => a.id !== id)
-    write(updated, capture(), true)
+    write(attachments().filter(a => a.id !== id))
   }
 
   const removeUnsupported = () => {
     const unsupportedIds = new Set(incompatibleAttachments().map(a => a.id))
     if (unsupportedIds.size === 0)
       return
-    const updated = attachments().filter(a => !unsupportedIds.has(a.id))
-    write(updated, capture(), true)
+    write(attachments().filter(a => !unsupportedIds.has(a.id)))
   }
 
   const clear = (user = false) => {
-    if (disposed)
-      return
-    invalidate()
-    const id = opts.draftId()
-    if (id)
-      clearAttachments(draftAttachmentKey(id))
-    setAttachments([])
+    clearAttachments(draftKey())
     opts.onMetadataChange([], user)
   }
-
-  const toProtoAttachments = (): MessageInitShape<typeof AttachmentSchema>[] =>
-    attachments().map(att => ({
-      filename: att.filename,
-      mimeType: att.mimeType,
-      data: att.data,
-    }))
 
   return {
     attachments,
@@ -193,6 +149,6 @@ export function useDraftAttachments(opts: UseDraftAttachmentsOptions): UseDraftA
     removeAttachment,
     removeUnsupported,
     clear,
-    toProtoAttachments,
+    toProtoAttachments: () => toProtoAttachments(attachments()),
   }
 }

@@ -61,7 +61,13 @@ type gitLocation struct {
 }
 
 // findGitLocation walks up from dir (after filepath.Abs and filepath.Clean)
-// looking for a .git directory or a regular .git file starting with "gitdir:".
+// looking for a .git directory of a repository or a regular .git file starting
+// with "gitdir:".
+//
+// A .git directory without HEAD is no repository, and Git ignores it too. The
+// Codex sandbox makes an empty one as a placeholder and removes it again. A
+// write into it would keep it there, and every directory below it would then
+// look like a part of one repository.
 func findGitLocation(dir string) (gitLocation, bool) {
 	if strings.TrimSpace(dir) == "" {
 		return gitLocation{}, false
@@ -76,7 +82,9 @@ func findGitLocation(dir string) (gitLocation, bool) {
 		fi, statErr := os.Stat(gitPath)
 		if statErr == nil {
 			if fi.IsDir() {
-				return gitLocation{toplevel: cur, gitDir: gitPath}, true
+				if _, headErr := os.Lstat(filepath.Join(gitPath, "HEAD")); headErr == nil {
+					return gitLocation{toplevel: cur, gitDir: gitPath}, true
+				}
 			}
 			if fi.Mode().IsRegular() {
 				if gitDir, ok := parseGitDirFile(cur, gitPath); ok {
@@ -114,7 +122,7 @@ func parseGitDirFile(toplevel, gitFilePath string) (string, bool) {
 }
 
 // GitToplevel walks up from dir looking for a .git entry (either a directory
-// or a regular file starting with "gitdir:"). It returns the directory holding
+// with HEAD or a regular file starting with "gitdir:"). It returns the directory holding
 // .git and true, or "", false when dir is not inside a Git repository.
 func GitToplevel(dir string) (string, bool) {
 	loc, ok := findGitLocation(dir)

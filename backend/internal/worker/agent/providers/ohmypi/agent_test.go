@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1101,7 +1102,7 @@ func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
 				r.emit(`{"type":"agent_start"}`)
 				steer = &agent.SteerRequest{Attachments: pdf, InputID: "input", AttemptID: "attempt"}
 			}
-			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 				r.emit(tc.frames...)
 			}))
 			receipt, err := a.sendInput(nil, "", pdf, steer)
@@ -1128,7 +1129,7 @@ func TestPDFUploadReleasesSessionMu(t *testing.T) {
 		a := r.agent
 		a.workingDir = t.TempDir()
 		lockedDuringUpload := true
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 			if a.sessionMu.TryLock() {
 				lockedDuringUpload = false
 				a.sessionMu.Unlock()
@@ -1144,7 +1145,7 @@ func TestPDFUploadReleasesSessionMu(t *testing.T) {
 		r := newRig(t)
 		a := r.agent
 		a.workingDir = t.TempDir()
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 			a.SetStoppedForTest(true)
 			a.Mu.Lock()
 			a.sessionID = ""

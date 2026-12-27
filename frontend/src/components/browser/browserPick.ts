@@ -1,6 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { AgentProvider, AttachmentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { BrowserPick } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { workerAgentInput } from '~/api/workerRpc'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { AgentInputKind } from '~/generated/proto/leapmux/v1/agent_pb'

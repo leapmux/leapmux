@@ -25,6 +25,7 @@ import { createDraftTabStore, isDraftDirty, newDraft } from '~/stores/draftTabs.
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { srOnly } from '~/styles/shared.css'
 import { settle } from '~/test-support/async'
+import { testAttachment } from '~/test-support/attachments'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { menuOptionLabels, pickMenuValue } from '~/test-support/menu'
 import { withPreferences } from '~/test-support/preferencesProvider'
@@ -530,8 +531,7 @@ describe('launcher lifetime', () => {
     drafts.editForm(draft.id, 'agent', { directoryChoice: 'selected' })
     const editor = await waitForPromptEditor()
 
-    const bytes = new Uint8Array([1, 2, 3])
-    const file = new File([bytes], 'wireframe.png', { type: 'image/png' })
+    const attachment = testAttachment({ filename: 'wireframe.png', mimeType: 'image/png' })
     const saved = newDraft({
       workspaceId: 'ws-test',
       tileId,
@@ -542,10 +542,10 @@ describe('launcher lifetime', () => {
     saved.forms.agent.prompt = 'Check the wireframe'
     saved.forms.agent.attachments = [
       {
-        id: 'att-wire',
-        filename: 'wireframe.png',
-        mimeType: 'image/png',
-        size: bytes.byteLength,
+        id: attachment.id,
+        filename: attachment.filename,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
       },
     ]
     closedTabs.push({
@@ -556,16 +556,7 @@ describe('launcher lifetime', () => {
           kind: 'draft',
           label: 'Check the wireframe',
           draft: saved,
-          attachments: [
-            {
-              id: 'att-wire',
-              file,
-              filename: 'wireframe.png',
-              mimeType: 'image/png',
-              data: bytes,
-              size: bytes.byteLength,
-            },
-          ],
+          attachments: [attachment],
         },
       ],
     })

@@ -22,6 +22,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
 import { deferred, settle } from '~/test-support/async'
+import { testAttachment } from '~/test-support/attachments'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -761,25 +762,15 @@ describe('launch eligibility', () => {
       tileId: 'tile-att',
       mode: 'agent',
     })
-    const bytes = new Uint8Array([1, 2, 3, 4])
-    const file = new File([bytes], 'clip.png', { type: 'image/png' })
-    setAttachments(draftAttachmentKey(d.id), [
-      {
-        id: 'att-1',
-        file,
-        filename: 'clip.png',
-        mimeType: 'image/png',
-        data: bytes,
-        size: bytes.byteLength,
-      },
-    ])
+    const attachment = testAttachment({ filename: 'clip.png', mimeType: 'image/png' })
+    setAttachments(draftAttachmentKey(d.id), [attachment])
     drafts.edit(d.id, {
       attachments: [
         {
-          id: 'att-1',
-          filename: 'clip.png',
-          mimeType: 'image/png',
-          size: bytes.byteLength,
+          id: attachment.id,
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
         },
       ],
     })
@@ -811,25 +802,15 @@ describe('launch eligibility', () => {
     drafts.edit(d.id, { shellStartDir: 'sub' })
     drafts.update(d.id, { mode: 'agent' })
 
-    const bytes = new Uint8Array([9, 8, 7])
-    const file = new File([bytes], 'shot.png', { type: 'image/png' })
-    setAttachments(draftAttachmentKey(d.id), [
-      {
-        id: 'att-bg',
-        file,
-        filename: 'shot.png',
-        mimeType: 'image/png',
-        data: bytes,
-        size: bytes.byteLength,
-      },
-    ])
+    const attachment = testAttachment({ filename: 'shot.png', mimeType: 'image/png' })
+    setAttachments(draftAttachmentKey(d.id), [attachment])
     drafts.edit(d.id, {
       attachments: [
         {
-          id: 'att-bg',
-          filename: 'shot.png',
-          mimeType: 'image/png',
-          size: bytes.byteLength,
+          id: attachment.id,
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
         },
       ],
     })
@@ -943,17 +924,7 @@ describe('launch eligibility', () => {
         },
       ],
     })
-    const inactiveBytes = new Uint8Array([1, 2, 3, 4])
-    setAttachments(draftAttachmentKey(d.id), [
-      {
-        id: 'a2',
-        filename: 'inactive.png',
-        mimeType: 'image/png',
-        size: 4,
-        file: new File([inactiveBytes], 'inactive.png', { type: 'image/png' }),
-        data: inactiveBytes,
-      },
-    ])
+    setAttachments(draftAttachmentKey(d.id), [testAttachment({ id: 'a2', filename: 'inactive.png', mimeType: 'image/png' })])
     drafts.selectDraft(d.id)
     drafts.update(d.id, { mode: 'terminal' })
     let termOrigin: Parameters<typeof creation.openTerminal>[0] | undefined
@@ -1079,26 +1050,16 @@ describe('launch eligibility', () => {
 
     // 2. Authored Agent prompt + attachment: launching Terminal salvages Agent draft with reset Terminal form.
     const authored = launcher.open('agent', { workerId: 'host', workingDir: '/repo' }, a.tileId)!
-    const bytes = new Uint8Array([1, 2, 3])
-    const file = new File([bytes], 'spec.png', { type: 'image/png' })
-    setAttachments(draftAttachmentKey(authored.id), [
-      {
-        id: 'att-salvage',
-        file,
-        filename: 'spec.png',
-        mimeType: 'image/png',
-        data: bytes,
-        size: bytes.byteLength,
-      },
-    ])
+    const attachment = testAttachment({ filename: 'spec.png', mimeType: 'image/png' })
+    setAttachments(draftAttachmentKey(authored.id), [attachment])
     drafts.editForm(authored.id, 'agent', {
       prompt: 'Refactor auth middleware',
       attachments: [
         {
-          id: 'att-salvage',
-          filename: 'spec.png',
-          mimeType: 'image/png',
-          size: bytes.byteLength,
+          id: attachment.id,
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
         },
       ],
     })
@@ -1242,24 +1203,15 @@ describe('launch eligibility', () => {
       mode: 'agent',
       exact: true,
     })
-    const bytes = new Uint8Array([4, 5, 6])
-    const file = new File([bytes], 'note.png', { type: 'image/png' })
-    const savedAttachment = {
-      id: 'att-saved',
-      file,
-      filename: 'note.png',
-      mimeType: 'image/png',
-      data: bytes,
-      size: bytes.byteLength,
-    }
+    const attachment = testAttachment({ filename: 'note.png', mimeType: 'image/png' })
     drafts.editForm(saved.id, 'agent', {
       prompt: 'Saved prompt to restore',
       attachments: [
         {
-          id: 'att-saved',
-          filename: 'note.png',
-          mimeType: 'image/png',
-          size: bytes.byteLength,
+          id: attachment.id,
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
         },
       ],
     })
@@ -1283,7 +1235,7 @@ describe('launch eligibility', () => {
           kind: 'draft',
           label: 'Saved prompt to restore',
           draft: savedSnap,
-          attachments: [savedAttachment],
+          attachments: [attachment],
         },
       ],
     })!
@@ -1318,7 +1270,7 @@ describe('launch eligibility', () => {
           kind: 'draft',
           label: 'Saved prompt to restore',
           draft: savedSnap,
-          attachments: [savedAttachment],
+          attachments: [attachment],
         },
       ],
     })!

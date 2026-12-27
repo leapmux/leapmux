@@ -17,6 +17,7 @@ import { isObject } from '~/lib/jsonPick'
 import { createElicitationForm } from './controls/elicitationForm'
 import { permissionOptionLabel } from './controls/permissionOptionLabels'
 import { questionOptionValue } from './controls/types'
+import { splitControlAnswerText } from './model/controlAttachmentBlock'
 import { KIND_REJECT_ONCE } from './model/controlPrompt'
 
 /**
@@ -112,12 +113,17 @@ function label(text: string): ControlResponseSummary {
   return { kind: 'label', text }
 }
 
+/** The reason of a refusal and its files, when it states one, or null for none. */
+function feedbackSummary(feedback: string): ControlResponseSummary | null {
+  const { text, attachments } = splitControlAnswerText(feedback.trim())
+  return text === '' && attachments.length === 0
+    ? null
+    : { kind: 'feedback', message: text, attachments }
+}
+
 /** The reason of a refusal, when it states one, or else the words of the choice. */
 function feedbackOrLabel(feedback: string, words: string): ControlResponseSummary {
-  const reason = feedback.trim()
-  return reason
-    ? { kind: 'feedback', message: reason }
-    : label(words)
+  return feedbackSummary(feedback) ?? label(words)
 }
 
 /**
@@ -216,23 +222,20 @@ function dismissalSummary(questions: readonly ControlQuestion[]): ControlRespons
 /**
  * What one answer says: the labels of its chosen options, then its typed text,
  * which is one more answer to a multiple-choice question and a note beside the
- * selection where the prompt keeps one. A value that no option of the question
- * states reads as it stands.
+ * selection where the prompt keeps one, then the names of its attached files. A
+ * value that no option of the question states reads as it stands.
  */
 function answerValues(question: ControlQuestion, answer: QuestionAnswer): string[] {
   const values = answer.selected.map(value => question.options.find(option => questionOptionValue(option) === value)?.label ?? value)
-  return [...values, answer.customText]
+  const { text, attachments } = splitControlAnswerText(answer.customText.trim())
+  return [...values, text, ...attachments.map(attachment => attachment.filename)]
     .map(value => value.trim())
     .filter(value => value !== '')
 }
 
 function questionSummary(questions: readonly ControlQuestion[], decision: QuestionDecision): ControlResponseSummary {
-  if (decision.cancelled) {
-    const reason = decision.feedback.trim()
-    return reason
-      ? { kind: 'feedback', message: reason }
-      : dismissalSummary(questions)
-  }
+  if (decision.cancelled)
+    return feedbackSummary(decision.feedback) ?? dismissalSummary(questions)
   const lines = questions.flatMap((question, index) => {
     const answer = decision.answers[index]
     const values = answer

@@ -1,6 +1,5 @@
 import type { ClosedTabReopenLauncher, UseClosedTabReopenOpts } from './useClosedTabReopen'
 import type { AgentTabCreation, PayloadTabCreation, TerminalTabCreation } from './useTabCreation'
-import type { FileAttachment } from '~/components/chat/attachments'
 import type { ArtifactGroupTab, ArtifactTab, FileTab, ImageTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
@@ -18,6 +17,7 @@ import { ChannelError } from '~/lib/channelError'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
+import { testAttachment } from '~/test-support/attachments'
 import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { useClosedTabReopen } from './useClosedTabReopen'
 
@@ -42,18 +42,6 @@ vi.mock('~/components/chat/providers/registry', async (importOriginal) => {
     openAgentRequestOptions: (provider: AgentProvider) => mockOpenAgentRequestOptions(provider),
   }
 })
-
-function makeAttachment(id: string): FileAttachment {
-  const bytes = new Uint8Array([9, 8, 7])
-  return {
-    id,
-    file: new File([bytes], `${id}.png`, { type: 'image/png' }),
-    filename: `${id}.png`,
-    mimeType: 'image/png',
-    data: bytes,
-    size: bytes.byteLength,
-  }
-}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -242,7 +230,7 @@ describe('useClosedTabReopen', () => {
 
     // Workspace draft with binary attachments and metadata.
     const d = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
-    const att = makeAttachment('att-1')
+    const att = testAttachment({ filename: 'att-1.png', mimeType: 'image/png' })
     h.drafts.edit(d.id, {
       prompt: 'Restore me',
       attachments: [
@@ -1387,7 +1375,7 @@ describe('useClosedTabReopen', () => {
   it('does not leak binary attachments when a closed draft has no fallback tile', async () => {
     const h = createHarness({ liveTiles: [] })
     const d = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-gone', mode: 'agent' })
-    const att = makeAttachment('leak-guard')
+    const att = testAttachment()
     const snapshot = structuredClone(unwrap(h.drafts.get(d.id)!))
     h.drafts.closeDraft(d.id)
     clearAttachments(draftAttachmentKey(d.id))

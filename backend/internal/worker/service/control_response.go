@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 type controlResponseRequestMetadata struct {
@@ -200,6 +201,15 @@ func (plan controlResponsePlan) rejectionMessage() string {
 	return plan.decision.Response.Response.Message
 }
 
+// planRefusalFeedback returns the feedback of a refused plan prompt, which the
+// Worker queues as the user's next message, or "" for every other answer.
+func (plan controlResponsePlan) planRefusalFeedback() string {
+	if !plan.isPlanPrompt() || plan.behavior() != contracts.ControlAnswerBehaviorDeny {
+		return ""
+	}
+	return plan.rejectionMessage()
+}
+
 // isPlanPrompt identifies a plan approval that LeapMux handles without forwarding a native response.
 func (plan controlResponsePlan) isPlanPrompt() bool {
 	return plan.resolution.PlanModeControl == agent.PlanModeControlPrompt
@@ -231,6 +241,9 @@ type workerAnswer struct {
 	secretDelivery []byte
 	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
 	originClientID string
+	// uploadBatch holds planned control-attachment files to write right before
+	// claiming the answer and roll back if claiming or definite delivery fails.
+	uploadBatch uploads.Batch
 }
 
 // redactWorkerAnswer prepares chosen for a prompt that asks for a secret. The
@@ -377,8 +390,13 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if plan.resolution.FollowUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER && !plan.resolution.LeapMuxOwned {
 		return errors.New("a question-answer follow-up requires a question that LeapMux owns")
 	}
-	if followUp := plan.resolution.FollowUp; followUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
+	if followUp := plan.resolution.FollowUp; followUp != (agent.ControlFollowUp{}) {
 		if err := inputqueue.ValidateContent(followUp.Kind, followUp.Text, nil); err != nil {
+			return fmt.Errorf("validate the response input: %w", err)
+		}
+	}
+	if feedback := plan.planRefusalFeedback(); feedback != "" {
+		if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, feedback, nil); err != nil {
 			return fmt.Errorf("validate the response input: %w", err)
 		}
 	}
@@ -396,6 +414,17 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
+	discardUploads, err := writeControlUploads(chosen.uploadBatch, "agent_id", agentID, "request_id", requestID)
+	if err != nil {
+		return err
+	}
+	keepUploads := false
+	defer func() {
+		if !keepUploads {
+			discardUploads()
+		}
+	}()
+
 	candidateDeliveryID := id.Generate()
 	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
 	defer unregisterDelivery()
@@ -434,9 +463,13 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	}
 
 	svc.publishAgentControls(bgCtx(), dbAgent.ID)
+	// Set this before the delivery and not after it. The agent can hold the paths
+	// already when the send panics, and the claim then stays pending.
+	keepUploads = true
 	if err := svc.deliverControlOperation(deliveryID, func() error {
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {
+		keepUploads = errors.Is(err, agent.ErrDeliveryUncertain)
 		return err
 	}
 	answer, err := readAnswer()
@@ -501,7 +534,7 @@ func (plan controlResponsePlan) needsTranscriptRow() bool {
 	if plan.resolution.FollowUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
 		return false
 	}
-	if plan.isPlanPrompt() && plan.behavior() == contracts.ControlAnswerBehaviorDeny && plan.rejectionMessage() != "" {
+	if plan.planRefusalFeedback() != "" {
 		return false
 	}
 	if plan.requestMeta.RequestID == "" {

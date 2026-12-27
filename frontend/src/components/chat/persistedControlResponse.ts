@@ -128,10 +128,13 @@ export function resolveControlResponseSummary(cr: PersistedControlResponse, prov
 
 /**
  * Plaintext projection shared by the rail preview: a label renders verbatim; feedback renders the
- * lead + the reason on the next line (the rail then truncates the whole thing).
+ * lead, the reason on the next line, and each attached file on a line of its own (the rail then
+ * truncates the whole thing).
  */
 export function controlResponsePreviewText(display: ControlResponseSummary): string {
-  return display.kind === 'feedback'
-    ? `${CONTROL_RESPONSE_FEEDBACK_LEAD}\n${display.message}`
-    : display.text
+  if (display.kind === 'label')
+    return display.text
+  return [CONTROL_RESPONSE_FEEDBACK_LEAD, display.message, ...display.attachments.map(attachment => attachment.filename)]
+    .filter(line => line !== '')
+    .join('\n')
 }

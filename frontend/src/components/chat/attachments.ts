@@ -1,12 +1,16 @@
 /** Attachment types, cache, and helpers for the agent editor panel. */
 
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
+import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
+import { batch, createSignal } from 'solid-js'
 import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { randomUUID } from '~/lib/idGenerator'
 import { extname } from '~/lib/paths'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import { queueEditDraftKeyPrefix } from './composer/draftIdentity'
 
 const LEADING_SLASHES = /^\/+/
@@ -48,8 +52,29 @@ export const MAX_TOTAL_ATTACHMENT_SIZE = MAX_AGENT_INPUT_ITEM_BYTES
 export const MAX_ATTACHMENTS_PER_ITEM = MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM
 export const DRAFT_ATTACHMENT_KEY_PREFIX = 'draft:'
 
+/**
+ * Capability set accepting any file type. Used for control requests, where the
+ * Worker stages files under `.leapmux/uploads/` and passes their absolute paths
+ * rather than provider-specific multimodal blocks.
+ */
+export const ANY_FILE_ATTACHMENT_CAPABILITIES: AttachmentCapabilities = {
+  text: true,
+  image: true,
+  pdf: true,
+  audio: true,
+  binary: true,
+}
+
 export function draftAttachmentKey(draftId: string): string {
   return `${DRAFT_ATTACHMENT_KEY_PREFIX}${draftId}`
+}
+
+/**
+ * The start of every draft key that belongs to a control request of `agentId`.
+ * `controlDraftKey` of the control store builds the complete key.
+ */
+export function controlDraftKeyPrefix(agentId: string): string {
+  return `${agentId}-ctrl-`
 }
 
 /**
@@ -324,8 +349,13 @@ export function isImageMimeType(mime: string): boolean {
   return SUPPORTED_IMAGE_MIME_TYPES.has(normalizeMimeType(mime))
 }
 
-export function totalAttachmentSize(attachments: FileAttachment[]): number {
+export function totalAttachmentSize(attachments: readonly FileAttachment[]): number {
   return attachments.reduce((sum, a) => sum + a.size, 0)
+}
+
+/** Convert client file attachments to protobuf `Attachment` init shapes. */
+export function toProtoAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof AttachmentSchema>[] {
+  return attachments.map(({ filename, mimeType, data }) => ({ filename, mimeType, data }))
 }
 
 async function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {
@@ -441,55 +471,138 @@ export async function collectDroppedAttachmentFiles(
 }
 
 // ---------------------------------------------------------------------------
-// Per-agent attachment cache (in-memory, keyed by agentId)
+// Attachment cache (in memory, one bucket for each draft key)
 // ---------------------------------------------------------------------------
+
+// One array for every absent bucket, so that a memo over `getAttachments` compares
+// equal when another bucket changes. It is frozen, because all readers share it.
+const NO_ATTACHMENTS: FileAttachment[] = []
+Object.freeze(NO_ATTACHMENTS)
 
 const attachmentCache = new Map<string, FileAttachment[]>()
 const pastedImageCounters = new Map<string, number>()
+/**
+ * The reads in progress of each draft key. A key has an entry only while a read runs.
+ * To clear the key deletes the entry, so a late file cannot enter a draft that the user
+ * answered, sent, or emptied.
+ */
+const attachmentReads = new Map<string, { pending: number }>()
+const [attachmentCacheVersion, setAttachmentCacheVersion] = createSignal(0)
+
+function notifyAttachmentCacheChanged(): void {
+  setAttachmentCacheVersion(v => v + 1)
+}
+
+function forgetAllAttachments(): void {
+  attachmentCache.clear()
+  pastedImageCounters.clear()
+  attachmentReads.clear()
+  notifyAttachmentCacheChanged()
+}
 
 // The files belong to unsent messages of the account. They stay in memory when a
 // session expires, so the user finds them after the next sign-in.
-onAccountDataDeleted(() => {
-  attachmentCache.clear()
-  pastedImageCounters.clear()
-})
+onAccountDataDeleted(forgetAllAttachments)
 
-export function getAttachments(agentId: string): FileAttachment[] {
-  return attachmentCache.get(agentId) ?? []
+// Test files can share this module, so each test starts with an empty cache. The setup
+// of the suite drops the listener above before each test, so the hook adds it again.
+registerTestResetHook(() => {
+  forgetAllAttachments()
+  onAccountDataDeleted(forgetAllAttachments)
+}, 'afterStorageAccount')
+
+export function getAttachments(draftKey: string): FileAttachment[] {
+  attachmentCacheVersion()
+  return attachmentCache.get(draftKey) ?? NO_ATTACHMENTS
 }
 
-export function setAttachments(agentId: string, attachments: FileAttachment[]): void {
-  attachmentCache.set(agentId, attachments)
+/**
+ * Whether a bucket exists for `draftKey`, also when the user removed every file from it.
+ * `getAttachments` answers an empty list in both cases.
+ */
+export function hasAttachmentBucket(draftKey: string): boolean {
+  return attachmentCache.has(draftKey)
 }
 
-export function clearAttachments(agentId: string): void {
-  attachmentCache.delete(agentId)
-  pastedImageCounters.delete(agentId)
+export function setAttachments(draftKey: string, attachments: FileAttachment[]): void {
+  attachmentCache.set(draftKey, attachments)
+  notifyAttachmentCacheChanged()
 }
 
+/** Forgets the files of one draft, and ends its reads in progress. */
+export function clearAttachments(draftKey: string): void {
+  pastedImageCounters.delete(draftKey)
+  const hadFiles = attachmentCache.delete(draftKey)
+  const hadReads = attachmentReads.delete(draftKey)
+  if (hadFiles || hadReads)
+    notifyAttachmentCacheChanged()
+}
+
+/** Forgets the files of every draft whose key starts with `prefix`, and ends their reads in progress. */
 export function clearAttachmentsWithPrefix(prefix: string): void {
-  for (const key of attachmentCache.keys()) {
-    if (key.startsWith(prefix))
-      attachmentCache.delete(key)
-  }
-  for (const key of pastedImageCounters.keys()) {
-    if (key.startsWith(prefix))
-      pastedImageCounters.delete(key)
-  }
+  // A draft can have a read in progress and no bucket yet.
+  const keys = new Set([
+    ...attachmentCache.keys(),
+    ...pastedImageCounters.keys(),
+    ...attachmentReads.keys(),
+  ])
+  // One notification for all of the keys.
+  batch(() => {
+    for (const key of keys) {
+      if (key.startsWith(prefix))
+        clearAttachments(key)
+    }
+  })
 }
 
 export function forgetAgentAttachments(agentId: string): void {
   clearAttachments(agentId)
   clearAttachmentsWithPrefix(queueEditDraftKeyPrefix(agentId))
+  clearAttachmentsWithPrefix(controlDraftKeyPrefix(agentId))
+}
+
+/**
+ * Whether a file for `draftKey` is still being read. A send must wait for it, because the
+ * message or the answer would leave without the file.
+ */
+export function hasPendingAttachmentReads(draftKey: string): boolean {
+  attachmentCacheVersion()
+  return attachmentReads.has(draftKey)
+}
+
+/**
+ * Runs `read` as a read in progress of `draftKey`. `read` gets a predicate that answers
+ * whether the draft still wants the files: a clear of the draft makes it false for good.
+ *
+ * The read ends before a caller that waits for the answer continues, so that caller can send
+ * the draft at once.
+ */
+export function trackAttachmentRead<T>(draftKey: string, read: (isLive: () => boolean) => Promise<T>): Promise<T> {
+  const reads = attachmentReads.get(draftKey) ?? { pending: 0 }
+  reads.pending++
+  attachmentReads.set(draftKey, reads)
+  notifyAttachmentCacheChanged()
+  const isLive = () => attachmentReads.get(draftKey) === reads
+  const end = () => {
+    reads.pending--
+    if (reads.pending === 0 && isLive()) {
+      attachmentReads.delete(draftKey)
+      notifyAttachmentCacheChanged()
+    }
+  }
+  const result = read(isLive)
+  // Registered before the caller can wait for `result`, so `end` runs first.
+  void result.then(end, end)
+  return result
 }
 
 // ---------------------------------------------------------------------------
-// Pasted image counter (per agent, for naming)
+// Pasted image counter (per draft, for naming)
 // ---------------------------------------------------------------------------
 
-export function nextPastedImageName(agentId: string): string {
-  const count = (pastedImageCounters.get(agentId) ?? 0) + 1
-  pastedImageCounters.set(agentId, count)
+export function nextPastedImageName(draftKey: string): string {
+  const count = (pastedImageCounters.get(draftKey) ?? 0) + 1
+  pastedImageCounters.set(draftKey, count)
   return `Pasted Image ${count}`
 }
 

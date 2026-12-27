@@ -179,6 +179,38 @@ describe('the kind-discriminated tool call model', () => {
 // but the degrade is OBSERVABLE: the call states which invariant broke and which
 // kind it was reading, and the reporter warns once per fault code for the operator
 // watching a live session. The census tests read the METADATA, never the warnings.
+// An agent returns the reason of a refusal as the result of the tool that the user
+// refused, and the Worker puts the paths of the attached files into that reason.
+describe('the files of a refusal', () => {
+  const REASON = 'See this.\n\nAttached file (read with your tools):\n- /w/.leapmux/uploads/ab12/__init__.py'
+  const NAMED = 'See this.\n\nAttached file: __init__.py'
+  const envelope = (status: ToolCallStatus) => ({ id: 'call-1', name: 'Bash', lifecycle: TEST_LIFECYCLE(status) })
+
+  it('states the names in the text of a failure and of a declined plan', () => {
+    expect(createToolCall(envelope('failed'), { kind: 'execute', request: { command: 'ls' }, result: failedResult(REASON) }).result)
+      .toEqual(failedResult(NAMED))
+    expect(createToolCall(envelope('failed'), { kind: 'switch_mode', request: {}, statusOverride: 'declined', result: proseResult(REASON) }).result)
+      .toEqual(proseResult(NAMED))
+  })
+
+  // Claude Code gives a refused command the result of a command that printed the reason.
+  it('states the names in a typed result', () => {
+    const result = { commands: [{ output: REASON }], unresolvedTerminals: ['t-1'] }
+    expect(createToolCall(envelope('failed'), { kind: 'execute', request: { command: 'ls' }, result }).result)
+      .toEqual({ commands: [{ output: NAMED }], unresolvedTerminals: ['t-1'] })
+  })
+
+  it('keeps the result of a refusal without a file', () => {
+    const result = { commands: [{ output: 'Not that one.' }], unresolvedTerminals: [] }
+    expect(createToolCall(envelope('failed'), { kind: 'execute', request: { command: 'ls' }, result }).result).toBe(result)
+  })
+
+  it('keeps the same words in the output of a call that completed', () => {
+    const result = { commands: [{ output: REASON }], unresolvedTerminals: [] }
+    expect(createToolCall(envelope('completed'), { kind: 'execute', request: { command: 'cat answer.txt' }, result }).result).toBe(result)
+  })
+})
+
 describe('an observable degradation', () => {
   afterEach(() => {
     __resetToolCallWarningsForTest()

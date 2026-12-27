@@ -13,8 +13,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1038,7 +1038,7 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 			a.sessions["child"] = child
 			var expected error
 			wantStopped := false
-			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			t.Cleanup(uploads.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 				switch change {
 				case "root stopped":
 					a.SetStoppedForTest(true)
