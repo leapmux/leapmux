@@ -190,17 +190,26 @@ describe('createInlineRenameSession', () => {
     }
   })
 
-  it('cancels editing cleanly when the edited item vanishes before an outside gesture', () => {
+  it('cancels editing immediately when the edited item vanishes from lookup', () => {
     const onCommit = vi.fn()
-    const h = createHarness([{ id: 'a', label: 'Alpha' }], { onCommit })
+    let isEditing: (() => boolean) | undefined
+    const h = createHarness([{ id: 'a', label: 'Alpha' }], {
+      onCommit,
+      registerEditing: (fn) => {
+        isEditing = fn
+      },
+    })
     try {
       h.session.startEditing({ id: 'a', label: 'Alpha' })
       h.mountInput()
       h.session.setEditingValue('Orphan')
+      expect(isEditing?.()).toBe(true)
+
       h.setItems([])
+      expect(h.session.editingKey()).toBeNull()
+      expect(isEditing?.()).toBe(false)
 
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-      expect(h.session.editingKey()).toBeNull()
       expect(onCommit).not.toHaveBeenCalled()
     }
     finally {

@@ -2,7 +2,7 @@ import type { ControlRequest } from '~/stores/control.store'
 import { describe, expect, it } from 'vitest'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
-import { controlAcceptsComposerText } from './controlResponseState'
+import { controlAcceptsComposerText, controlEditorPurpose, controlPromptSurface } from './controlResponseState'
 
 function req(overrides: Partial<ControlRequest>): ControlRequest {
   return testControlRequest({ agentId: 'a1', requestId: 'r1', ...overrides })
@@ -161,5 +161,38 @@ describe('controlAcceptsComposerText', () => {
 
     expect(controlAcceptsComposerText(restricted, [restricted, alsoRestricted])).toBe(false)
     expect(controlAcceptsComposerText(restricted, [restricted, allowsText])).toBe(true)
+  })
+})
+
+describe('controlEditorPurpose and controlPromptSurface', () => {
+  it('evaluates per-page allowCustomText when currentPage is supplied and flattens grouped questions', () => {
+    const q1 = req({
+      requestId: 'q1',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Pick only', options: [{ label: 'A' }], allowCustomText: false }],
+      },
+    })
+    const q2 = req({
+      requestId: 'q2',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Explain', options: [{ label: 'B' }] }],
+      },
+    })
+
+    const surface = controlPromptSurface(q1, [q1, q2])
+    expect(surface?.kind).toBe('question')
+    if (surface?.kind === 'question')
+      expect(surface.questions.map(q => q.question)).toEqual(['Pick only', 'Explain'])
+
+    expect(controlEditorPurpose(null)).toBeUndefined()
+    expect(controlEditorPurpose(q1, [q1, q2], 0)).toBe('none')
+    expect(controlEditorPurpose(q1, [q1, q2], 1)).toBe('answer')
+    expect(controlEditorPurpose(q1, [q1, q2])).toBe('answer')
   })
 })

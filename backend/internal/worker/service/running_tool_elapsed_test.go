@@ -245,6 +245,44 @@ func TestRunningToolElapsedSurvivesReleaseSpanRailUntilClosingRow(t *testing.T) 
 		agent.SpanInfo{SpanID: "span-wf", SpanType: "Workflow", Closing: true, NoSpan: true},
 	))
 	assert.Empty(t, replayedRunningTools(t, svc, "agent-release-rail"))
+
+	// Contrast with CloseSpan (abandoned/interrupted tool): drops both the rail and running_tool tracking.
+	require.NoError(t, sink.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		agent.MessageContent{Original: []byte(`{"type":"tool_use","name":"Bash"}`)},
+		agent.SpanInfo{SpanID: "span-abandoned", SpanType: "Bash", Opening: true},
+	))
+	require.Len(t, replayedRunningTools(t, svc, "agent-release-rail"), 1)
+	sink.CloseSpan("span-abandoned")
+	assert.False(t, svc.Output.rootTracker("agent-release-rail").HasSpan("span-abandoned"))
+	assert.Empty(t, replayedRunningTools(t, svc, "agent-release-rail"))
+}
+
+func TestRunningToolElapsedConcurrentPersistAndSessionSwitch(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	svc, sink := setupRootSink(t, "agent-concurrent-span", withClock(clock))
+	sink.UpdateSessionID("sess-1")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 20 {
+			_ = sink.PersistMessage(
+				leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+				agent.MessageContent{Original: []byte(`{"type":"tool_use"}`)},
+				agent.SpanInfo{SpanID: "span-" + string(rune('a'+i)), SpanType: "Bash", Opening: true},
+			)
+		}
+	}()
+	sink.UpdateSessionID("sess-2")
+	<-done
+
+	// Every surviving running tool entry after UpdateSessionID("sess-2") must belong to sess-2.
+	for _, entry := range replayedRunningTools(t, svc, "agent-concurrent-span") {
+		assert.Equal(t, "sess-2", entry[contracts.RunningToolFieldAgentSessionId])
+	}
 }
 
 func TestRunningToolElapsedBroadcastsInitialZeroOnLiveWatchEvents(t *testing.T) {

@@ -2055,6 +2055,29 @@ describe('tabBar mobile variant', () => {
     expect(isEditing?.()).toBe(false)
     expect(onRename).not.toHaveBeenCalled()
   })
+
+  it('ignores click and double-click on the mobile sheet DragHandle', () => {
+    vi.useFakeTimers()
+    try {
+      const onSelect = vi.fn()
+      const onRename = vi.fn()
+      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
+
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
+
+      fireEvent.click(grip, { detail: 1 })
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 50)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      fireEvent.dblClick(grip)
+      expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+      expect(onRename).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /**
