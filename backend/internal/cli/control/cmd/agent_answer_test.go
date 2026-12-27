@@ -191,17 +191,25 @@ func TestAnswerDecision_Files(t *testing.T) {
 		{Selected: []string{"logs"}, Attachments: []*leapmuxv1.Attachment{errLogFile}},
 	}}), got, "a multiple choice keeps the agent's selection beside the file")
 
+	q, winPath, err := questionOf(`2:C:\tmp\err.log`, 2, questionPathValue)
+	require.NoError(t, err)
+	assert.Equal(t, 2, q)
+	assert.Equal(t, `C:\tmp\err.log`, winPath)
+
 	for name, tc := range map[string]struct {
 		prompt *leapmuxv1.ControlPrompt
 		spec   answerSpec
 		want   string
 	}{
-		"a path without its question": {two, answerSpec{paths: []string{errLog}}, "must say which one"},
-		"a question past the last":    {two, answerSpec{paths: []string{"3:" + errLog}}, "questions 1 to 2"},
-		"a missing file":              {two, answerSpec{paths: []string{"2:" + errLog + ".missing"}}, "err.log.missing"},
-		"an empty path":               {two, answerSpec{paths: []string{"2:"}}, `--attach ""`},
-		"a form":                      {elicitationPrompt(repositorySchema), answerSpec{fields: []string{"name=a"}, paths: []string{errLog}}, "takes no files"},
-		"a dialog":                    {dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT), answerSpec{texts: []string{"a"}, paths: []string{errLog}}, "takes no files"},
+		"a path without its question":               {two, answerSpec{paths: []string{errLog}}, "must say which one"},
+		"a Windows path without its question":       {two, answerSpec{paths: []string{`C:\tmp\err.log`}}, "must say which one"},
+		"a Windows slash path without its question": {two, answerSpec{paths: []string{`C:/tmp/err.log`}}, "must say which one"},
+		"a non-numeric question label":              {two, answerSpec{paths: []string{"a:err.log"}}, "questions 1 to 2"},
+		"a question past the last":                  {two, answerSpec{paths: []string{"3:" + errLog}}, "questions 1 to 2"},
+		"a missing file":                            {two, answerSpec{paths: []string{"2:" + errLog + ".missing"}}, "err.log.missing"},
+		"an empty path":                             {two, answerSpec{paths: []string{"2:"}}, `--attach ""`},
+		"a form":                                    {elicitationPrompt(repositorySchema), answerSpec{fields: []string{"name=a"}, paths: []string{errLog}}, "takes no files"},
+		"a dialog":                                  {dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT), answerSpec{texts: []string{"a"}, paths: []string{errLog}}, "takes no files"},
 		"files and texts over the limit": {two, answerSpec{
 			texts: []string{"1:" + strings.Repeat("x", contracts.MaxAgentInputItemBytes-7)}, paths: []string{"1:" + errLog, "2:" + errLog},
 		}, "err.log is too large"},

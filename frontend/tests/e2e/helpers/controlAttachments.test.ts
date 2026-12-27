@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from './controlAttachments'
+import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload, findStagedUploadPath } from './controlAttachments'
 
 /** A page whose visible composer shows these parts, in this order. */
 function pageWithParts(testIds: string[]): Page {
@@ -55,6 +55,14 @@ describe('expectStagedUpload', () => {
     const json = JSON.stringify({ content: text })
     for (const body of [text, json, JSON.stringify({ body: json })])
       expect(() => expectStagedUpload(body, source)).not.toThrow()
+  })
+
+  it('extracts a Windows staged upload path from plain text, JSON, and nested JSON', () => {
+    const staged = 'D:\\a\\leapmux\\leapmux\\.tmp\\staged-upload-test-W2o8WR\\.leapmux\\uploads\\abc123def4567\\notes.txt'
+    const text = `See this.\n\nAttached file (read with your tools):\n- ${staged}`
+    const json = JSON.stringify({ content: text })
+    for (const body of [text, json, JSON.stringify({ body: json })])
+      expect(findStagedUploadPath(body, 'notes.txt')).toBe(staged)
   })
 
   it('refuses a copy with other bytes', () => {

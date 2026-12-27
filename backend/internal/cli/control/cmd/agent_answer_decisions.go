@@ -459,13 +459,27 @@ type questionValue struct {
 	// verbatim reports whether the only question takes the value as it is. A text
 	// that starts with "2:" is then still that text.
 	verbatim bool
+	// drivePaths reports whether a leading Windows drive prefix ("C:\" or "C:/")
+	// belongs to the value itself rather than a question number.
+	drivePaths bool
 }
 
 var (
 	questionOptionValue = questionValue{noun: "n", example: "1"}
 	questionTextValue   = questionValue{noun: "text", example: "Use the cache", verbatim: true}
-	questionPathValue   = questionValue{noun: "path", example: "err.log", verbatim: true}
+	questionPathValue   = questionValue{noun: "path", example: "err.log", verbatim: true, drivePaths: true}
 )
+
+// hasWindowsDrivePrefix reports whether value starts with a Windows drive root
+// such as "C:\" or "C:/".
+func hasWindowsDrivePrefix(value string) bool {
+	if len(value) < 3 || value[1] != ':' {
+		return false
+	}
+	drive := value[0]
+	isLetter := (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')
+	return isLetter && (value[2] == '\\' || value[2] == '/')
+}
 
 // questionOf splits value into the number of the question that it answers
 // and the rest.
@@ -473,7 +487,11 @@ func questionOf(value string, count int, kind questionValue) (int, string, error
 	if count == 1 && kind.verbatim {
 		return 1, value, nil
 	}
-	prefix, rest, found := strings.Cut(value, ":")
+	var prefix, rest string
+	var found bool
+	if !kind.drivePaths || !hasWindowsDrivePrefix(value) {
+		prefix, rest, found = strings.Cut(value, ":")
+	}
 	if !found {
 		if count == 1 {
 			return 1, value, nil

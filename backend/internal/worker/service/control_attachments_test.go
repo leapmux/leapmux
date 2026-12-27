@@ -1001,8 +1001,15 @@ func TestAnswerControlGroup_AttachmentsSharedBatchCapsRollbackAndRetry(t *testin
 			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
 		}, dbAgent)
 		require.NoError(t, err)
-		assert.Contains(t, resolved.text, path1)
-		assert.Contains(t, resolved.text, path2)
+		body := strings.TrimPrefix(resolved.text, "<send_user_message_question_reply>\n")
+		body = strings.TrimSuffix(body, "\n</send_user_message_question_reply>")
+		var replyEntries []struct {
+			Answer string `json:"answer"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &replyEntries))
+		require.Len(t, replyEntries, 2)
+		assert.Contains(t, replyEntries[0].Answer, path1)
+		assert.Contains(t, replyEntries[1].Answer, path2)
 
 		// Idempotent retry writes no second upload batch.
 		retryResp, retryErrs := answerControlGroup(t, d, req)

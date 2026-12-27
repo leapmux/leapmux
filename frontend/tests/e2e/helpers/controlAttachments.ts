@@ -24,16 +24,33 @@ export async function expectAttachmentStripBetweenBannerAndEditor(page: Page): P
 }
 
 /**
+ * Extract the staged upload path for `filename` from plain text, JSON, or nested JSON.
+ * Handles both POSIX paths (`/dir/.leapmux/uploads/<batch>/<name>`) and Windows paths
+ * (`C:\dir\.leapmux\uploads\<batch>\<name>`, including JSON-escaped backslashes).
+ */
+export function findStagedUploadPath(text: string, filename: string): string | undefined {
+  const escapedName = escapeRegExp(filename)
+  const posixChar = '[^\\s"\'`<>\\\\]'
+  const posixMatch = new RegExp(`/${posixChar}+/\\.leapmux/uploads/[a-z0-9]+/${escapedName}`).exec(text)?.[0]
+  if (posixMatch !== undefined)
+    return posixMatch
+
+  const sep = '(?:\\\\+|/)'
+  const winChar = '[^\\s"\'`<>]'
+  const winMatch = new RegExp(`[A-Za-z]:${sep}${winChar}+?${sep}\\.leapmux${sep}uploads${sep}[a-z0-9]+${sep}${escapedName}`).exec(text)?.[0]
+  return winMatch?.replaceAll(/\\+/gu, '\\')
+}
+
+/**
  * Require `text`, which an agent sent to the model, to list exactly one staged upload: a copy of the file at
  * `sourcePath`. The Worker saves each attachment of a control answer under `.leapmux/uploads/<batch>/` and puts the
- * path in the answer. `text` can also be JSON that holds the answer, so a quotation mark or a backslash ends the path.
+ * path in the answer. `text` can also be JSON that holds the answer, so a quotation mark or escaped separator ends the path.
  */
 export function expectStagedUpload(text: string, sourcePath: string): void {
   // The Worker writes "Attached files" for two or more files.
   expect(text).toContain(CONTROL_ANSWER_ATTACHMENT_HEADING.One)
   const name = basename(sourcePath)
-  const pathCharacter = '[^\\s"\'`<>\\\\]'
-  const stagedPath = new RegExp(`/${pathCharacter}+/\\.leapmux/uploads/[a-z0-9]+/${escapeRegExp(name)}`).exec(text)?.[0]
+  const stagedPath = findStagedUploadPath(text, name)
   if (stagedPath === undefined)
     throw new Error(`The text lists no staged upload of ${name}: ${text}`)
   expect(readFileSync(stagedPath).equals(readFileSync(sourcePath)), `${stagedPath} holds the bytes of ${sourcePath}`).toBe(true)
