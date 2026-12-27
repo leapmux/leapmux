@@ -273,6 +273,12 @@ func (s *resumeServices) CloseSpan(spanID string) {
 	}
 }
 
+func (s *resumeServices) ReleaseSpanRail(spanID string) {
+	if dest := s.admittedServices(true); dest != nil {
+		dest.ReleaseSpanRail(spanID)
+	}
+}
+
 func (s *resumeServices) ResetSpans() {
 	if dest := s.admittedServices(true); dest != nil {
 		dest.ResetSpans()

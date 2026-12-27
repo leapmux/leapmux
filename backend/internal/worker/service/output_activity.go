@@ -1793,6 +1793,7 @@ func (h *OutputHandler) clearProcessSessionInfo(sink *agentOutputSink) bool {
 	sink.sessionInfoMu.Lock()
 	defer sink.sessionInfoMu.Unlock()
 	sink.processOutputRetired.Store(true)
+	clear(sink.activeToolSpans)
 	cleared := false
 	for _, key := range processExitSessionInfoKeys {
 		cleared = h.invalidateCachedLiveSessionInfoLocked(sink, key) || cleared

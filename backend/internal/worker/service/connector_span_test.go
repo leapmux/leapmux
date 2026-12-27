@@ -180,11 +180,15 @@ func TestAtomicPersistMessageBranches(t *testing.T) {
 			},
 		))
 		physical.sessionInfoMu.Lock()
-		if physical.activePermissionChecks == nil {
-			physical.activePermissionChecks = make(map[runningToolSpanKey]json.RawMessage)
+		if physical.activeToolSpans == nil {
+			physical.activeToolSpans = make(map[runningToolSpanKey]activeToolSpan)
 		}
-		physical.activePermissionChecks[runningToolSpanKey{spanID: "s1"}] = json.RawMessage(`{}`)
-		physical.activePermissionChecks[runningToolSpanKey{spanID: "s2"}] = json.RawMessage(`{}`)
+		entry1 := physical.activeToolSpans[runningToolSpanKey{spanID: "s1"}]
+		entry1.permissionCheck = json.RawMessage(`{}`)
+		physical.activeToolSpans[runningToolSpanKey{spanID: "s1"}] = entry1
+		entry2 := physical.activeToolSpans[runningToolSpanKey{spanID: "s2"}]
+		entry2.permissionCheck = json.RawMessage(`{}`)
+		physical.activeToolSpans[runningToolSpanKey{spanID: "s2"}] = entry2
 		physical.sessionInfoMu.Unlock()
 
 		seqBefore := svc.Output.activitySeq.Load()
@@ -196,9 +200,7 @@ func TestAtomicPersistMessageBranches(t *testing.T) {
 		svc.Output.WaitActivityRefreshes()
 
 		assert.False(t, physical.currentSpanTracker().HasActiveSpans())
-		physical.sessionInfoMu.Lock()
-		assert.Empty(t, physical.activePermissionChecks, "closing both spans must prune both permission checks")
-		physical.sessionInfoMu.Unlock()
+		assert.Empty(t, physical.permissionCheckSnapshots(), "closing both spans must prune both permission checks")
 		assert.Greater(t, svc.Output.activitySeq.Load(), seqBefore, "emptying active spans must publish root span activity")
 	})
 

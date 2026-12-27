@@ -82,7 +82,6 @@ import { useEditorMinHeight } from './useEditorMinHeight'
 import { ContextUsageGrid } from './widgets/ContextUsageGrid'
 
 export interface AgentEditorPanelProps {
-  onSubmittedDraftCleared?: () => void
   /** Runs when composer DOM mutations, draft swaps, or layout updates change panel height. */
   onLayoutChange?: () => void
   /** See `MarkdownEditorProps.suppressAutoFocus`. Forwarded unchanged. */
@@ -1085,7 +1084,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             ? ctrl.handleControlSend
             : ctrl.handleSend}
           onAfterSend={queueEdit.handleAfterSend}
-          onSubmittedDraftCleared={() => props.onSubmittedDraftCleared?.()}
           onLayoutChange={() => props.onLayoutChange?.()}
           onDraftKeyChanged={(key) => {
             const pending = queueEdit.takePendingText(key)

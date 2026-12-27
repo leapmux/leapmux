@@ -184,19 +184,14 @@ export function MarkdownFileView(props: {
   }
 
   const viewInstanceId = createUniqueId()
-  let contentGeneration = 0
-  let lastScopedContent: Uint8Array | undefined
-  let lastScopedPath: string | undefined
-  const imageScope = createMemo(() => {
-    const path = props.filePath
-    const content = props.content
-    if (path !== lastScopedPath || content !== lastScopedContent) {
-      lastScopedPath = path
-      lastScopedContent = content
-      contentGeneration++
-    }
-    return `file:${viewInstanceId}:${contentGeneration}`
-  })
+  const contentGeneration = createMemo(
+    on(
+      [() => props.filePath, () => props.content],
+      (_inputs, _prevInputs, prev: number | undefined) => (prev ?? 0) + 1,
+    ),
+    0,
+  )
+  const imageScope = () => `file:${viewInstanceId}:${contentGeneration()}`
 
   const renderedContext: MarkdownRenderContext = {
     keepPreviousWhileRendering: true,

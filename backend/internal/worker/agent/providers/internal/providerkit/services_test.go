@@ -49,7 +49,8 @@ func TestOpenToolSpan_SpawnOpensNothingButRecordsItsType(t *testing.T) {
 	msgs := sink.Messages()
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "tc-spawn", msgs[0].SpanID, "the row still carries the span id")
-	assert.Equal(t, []string{"tc-spawn"}, msgs[0].ExtraRunningStarts, "the spawn tracks elapsed time via ExtraRunningStarts")
+	assert.True(t, msgs[0].Opening, "the spawn marks Opening alongside NoSpan so elapsed time tracks it")
+	assert.True(t, msgs[0].NoSpan, "the spawn marks NoSpan so SpanTracker opens no rail")
 }
 
 // A spawn takes no column, so a tool that starts next sits where the spawn

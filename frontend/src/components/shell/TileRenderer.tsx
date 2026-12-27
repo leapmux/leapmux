@@ -98,7 +98,6 @@ import { canSeeThroughWindow, holdPageSeeThrough } from '~/lib/seeThroughWindow'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
-import { shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -192,7 +191,7 @@ interface TileRendererOpts {
     handleTabSelect: (tab: Tab) => void
     handleTabClose: (tab: Tab, opts?: { skipBusyConfirm?: boolean }) => Promise<boolean>
     closeTabTree: (tabs: readonly Tab[], structure: StructuralClose) => Promise<boolean>
-    setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
+    setIsTabEditing: (fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
     restart: AgentRestart
@@ -612,14 +611,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ...mruEditorDeps,
     mruTabs: selectionTabs,
     isArchived: isActiveWorkspaceArchived,
-    acceptsComposerText: (agentId) => {
-      const requests = controlStore.getRequests(agentId)
-      const questionsOpen = controlStore.questionsOpen(agentId)
-      return controlAcceptsComposerText(
-        shownControlRequest(requests, questionsOpen),
-        shownQuestionGroup(requests, questionsOpen),
-      )
-    },
+    acceptsComposerText: agentId => controlAcceptsComposerText(
+      controlStore.shownRequest(agentId),
+      controlStore.shownQuestionGroup(agentId),
+    ),
     visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
@@ -1280,7 +1275,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activeTabKey={selection.activeKeyForTile(tileId)}
         archived={isActiveWorkspaceArchived()}
         closingTabKeys={closingTabKeys()}
-        isEditingRef={fn => setIsTabEditing(tileId, fn)}
+        isEditingRef={setIsTabEditing}
         onSelect={(tab) => {
           focusTile(tileId)
           handleTabSelect(tab)

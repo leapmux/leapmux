@@ -1,7 +1,7 @@
 import { CLICK_AFTER_RELEASE_GRACE_MS, PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
+import { EMBEDDED_UI_SELECTOR } from '~/lib/dragActivators'
 import { monotonicNow } from '~/lib/monotonicNow'
 import { MULTI_TAP_RADIUS_PX } from '~/lib/tapSelect'
-import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
 import { motion } from '~/styles/tokens'
 
 /**
@@ -29,17 +29,8 @@ export const TAP_SLOP_PX = PRESS_SLOP_PX
 /** Maximum distance between two touch taps of a double-tap, matching `tapSelect.ts`. */
 export const DOUBLE_TAP_RADIUS_PX = MULTI_TAP_RADIUS_PX
 
-/**
- * Embedded controls inside a tab row whose presses belong to that control
- * rather than to the row's tap/double-tap gesture. Matches `dragActivators.ts`:
- * a row's primary `<button role="tab" data-drag-row-body="">` stays part of
- * the row body, while close buttons, disclosure chevrons, drag grips, inline
- * inputs, and open menu popovers are excluded.
- */
-const ROW_EMBEDDED_CONTROL_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button:not([data-drag-row-body]), [data-tooltip-box], [data-drag-handle]`
-
 function isEmbeddedRowControl(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest(ROW_EMBEDDED_CONTROL_SELECTOR))
+  return target instanceof Element && Boolean(target.closest(EMBEDDED_UI_SELECTOR))
 }
 
 interface ActivePress {
@@ -50,8 +41,7 @@ interface ActivePress {
   startY: number
   downAt: number
   moved: boolean
-  pairedWithPending: boolean
-  pairedWithTouchTap: boolean
+  paired: boolean
 }
 
 interface CompletedPress {
@@ -60,8 +50,7 @@ interface CompletedPress {
   x: number
   y: number
   at: number
-  pairedWithPending: boolean
-  pairedWithTouchTap: boolean
+  paired: boolean
 }
 
 interface PendingActivation {
@@ -91,13 +80,71 @@ export interface TabRowClickOptions {
   deferSingleTap: boolean
   rowEl?: HTMLElement | undefined
   activate: () => void
-  onDoubleTap: (opts: { focusSync: boolean }) => void
+  onDoubleTap: () => void
 }
 
 export interface TabRowDblClickOptions {
   key: string
   canRename: boolean
-  onDoubleTap: (opts: { focusSync: boolean }) => void
+  onDoubleTap: () => void
+}
+
+export interface TabRowTapHandlersOptions {
+  key: () => string
+  canRename: () => boolean
+  deferSingleTap: () => boolean
+  rowEl?: () => HTMLElement | undefined
+  shouldSuppressClick?: () => boolean
+  activate: () => void
+  onDoubleTap: () => void
+}
+
+export interface TabRowTapHandlers {
+  onPointerDown: (e: PointerEvent) => void
+  onPointerMove: (e: PointerEvent) => void
+  onPointerUp: (e: PointerEvent) => void
+  onPointerCancel: (e: PointerEvent) => void
+  onClick: (e: MouseEvent) => void
+  onDblClick: (e: MouseEvent) => void
+}
+
+/**
+ * Bind a `TabTapController` to a tab row's six pointer/click/dblclick handlers
+ * so `TabBar` and `WorkspaceTabTree` share one wiring path.
+ */
+export function bindTabRowTapHandlers(
+  controller: TabTapController | (() => TabTapController),
+  opts: TabRowTapHandlersOptions,
+): TabRowTapHandlers {
+  const resolveController = () => (typeof controller === 'function' ? controller() : controller)
+  return {
+    onPointerDown: e => resolveController().onRowPointerDown(e, opts.key()),
+    onPointerMove: e => resolveController().onRowPointerMove(e),
+    onPointerUp: e => resolveController().onRowPointerUp(e, opts.key()),
+    onPointerCancel: e => resolveController().onRowPointerCancel(e),
+    onClick: (e) => {
+      const current = resolveController()
+      if (opts.shouldSuppressClick?.()) {
+        current.cancelPending()
+        return
+      }
+      current.onRowClick(e, {
+        key: opts.key(),
+        canRename: opts.canRename(),
+        deferSingleTap: opts.deferSingleTap(),
+        rowEl: opts.rowEl?.(),
+        activate: opts.activate,
+        onDoubleTap: opts.onDoubleTap,
+      })
+    },
+    onDblClick: (e) => {
+      resolveController().onRowDblClick(e, {
+        key: opts.key(),
+        canRename: opts.canRename(),
+        onDoubleTap: opts.onDoubleTap,
+      })
+    },
+  }
 }
 
 export interface TabTapController {
@@ -204,7 +251,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     }
     suppressNativeDblClickKey = null
 
-    let pairedWithPending = false
+    let paired = false
     if (pending !== null) {
       const sameKey = pending.key === key
       const withinRadius = e.pointerType !== 'touch'
@@ -213,15 +260,14 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       // close while the second press is in flight (or if it turns into a scroll
       // or long press).
       cancelPending()
-      pairedWithPending = sameKey && withinRadius
+      paired = sameKey && withinRadius
     }
 
-    let pairedWithTouchTap = false
-    if (!pairedWithPending && e.pointerType === 'touch' && lastTouchTap !== null) {
+    if (!paired && e.pointerType === 'touch' && lastTouchTap !== null) {
       const elapsed = now() - lastTouchTap.at
       const distance = Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y)
       if (lastTouchTap.key === key && elapsed <= TOUCH_DOUBLE_TAP_MS && distance <= DOUBLE_TAP_RADIUS_PX)
-        pairedWithTouchTap = true
+        paired = true
       lastTouchTap = null
     }
     else if (e.pointerType !== 'touch') {
@@ -236,8 +282,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       startY: e.clientY,
       downAt: now(),
       moved: false,
-      pairedWithPending,
-      pairedWithTouchTap,
+      paired,
     }
   }
 
@@ -264,8 +309,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
         x: e.clientX,
         y: e.clientY,
         at: releasedAt,
-        pairedWithPending: press.pairedWithPending,
-        pairedWithTouchTap: press.pairedWithTouchTap,
+        paired: press.paired,
       }
     }
     else {
@@ -280,7 +324,19 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     lastCompletedPress = null
   }
 
+  const recordExternalClick = (tag: string) => {
+    cancelPending()
+    lastTouchTap = null
+    suppressNativeDblClickKey = null
+    prevClickKey = lastClickKey
+    lastClickKey = tag
+  }
+
   const onRowClick = (e: MouseEvent, clickOpts: TabRowClickOptions) => {
+    if (isEmbeddedRowControl(e.target)) {
+      recordExternalClick('__embedded__')
+      return
+    }
     const { key, canRename, deferSingleTap, rowEl, activate, onDoubleTap } = clickOpts
     const currentNow = now()
     const completed = lastCompletedPress
@@ -293,28 +349,14 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     prevClickKey = lastClickKey
     lastClickKey = key
 
-    // Double-tap / double-click recognized from pointer tracking.
-    if (completed && (completed.pairedWithPending || completed.pairedWithTouchTap)) {
+    // Double-tap / double-click recognized from pointer tracking, or a synthetic
+    // second click while a deferred click on the same row is pending.
+    if (completed?.paired || (pending !== null && pending.key === key)) {
       cancelPending()
       lastTouchTap = null
       if (canRename) {
         suppressNativeDblClickKey = key
-        onDoubleTap({ focusSync: true })
-      }
-      else {
-        activate()
-      }
-      return
-    }
-
-    // Synthetic second click while a deferred click on the same row is pending
-    // (for example, mouse click events without pointer events).
-    if (pending !== null && pending.key === key) {
-      cancelPending()
-      lastTouchTap = null
-      if (canRename) {
-        suppressNativeDblClickKey = key
-        onDoubleTap({ focusSync: true })
+        onDoubleTap()
       }
       else {
         activate()
@@ -347,6 +389,10 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
   }
 
   const onRowDblClick = (e: MouseEvent, dblOpts: TabRowDblClickOptions) => {
+    if (isEmbeddedRowControl(e.target)) {
+      recordExternalClick('__embedded__')
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     if (suppressNativeDblClickKey === dblOpts.key) {
@@ -355,18 +401,12 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     }
     cancelPending()
     lastTouchTap = null
-    if (prevClickKey !== null && prevClickKey !== dblOpts.key)
+    if ((prevClickKey !== null && prevClickKey !== dblOpts.key)
+      || (lastClickKey !== null && lastClickKey !== dblOpts.key)) {
       return
+    }
     if (dblOpts.canRename)
-      dblOpts.onDoubleTap({ focusSync: true })
-  }
-
-  const recordExternalClick = (tag: string) => {
-    cancelPending()
-    lastTouchTap = null
-    suppressNativeDblClickKey = null
-    prevClickKey = lastClickKey
-    lastClickKey = tag
+      dblOpts.onDoubleTap()
   }
 
   const dispose = () => {

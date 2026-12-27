@@ -26,6 +26,7 @@ import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, Dropd
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { InlineRenameInput } from '~/components/common/InlineRenameInput'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { PinnedMarker } from '~/components/common/PinnedMarker'
@@ -42,7 +43,7 @@ import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
-import { createTabTapController } from '~/lib/tabDoubleTap'
+import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -192,10 +193,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   let tabListRef: HTMLDivElement | undefined
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
-  createEffect(() => {
-    if (props.mobile?.overlay() !== 'sheet')
-      tapController.cancelPending()
-  })
 
   const realSelection = () => props.tabs.find(tab => tabKey(tab) === props.activeTabKey)
   const displayed = createMemo(() => props.launcher?.drafts.displayedItem(props.tileId, realSelection(), props.tabs))
@@ -228,6 +225,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
     tapController.cancelPending()
     renameSession.startEditing(tab, startOpts)
   }
+  createEffect(() => {
+    const mobile = props.mobile
+    if (mobile && mobile.overlay() !== 'sheet') {
+      tapController.cancelPending()
+      renameSession.cancelEdit()
+    }
+  })
   const items = createMemo<StripItem[]>(() => props.launcher?.drafts.stripForTile(props.tileId, props.tabs) ?? props.tabs.map(tab => ({ kind: 'crdt', tab })))
   const keyOf = (item: StripItem) => item.kind === 'draft'
     ? `draft:${item.draft.id}`
@@ -347,31 +351,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
   catch { /* DragDropProvider context not available */ }
 
-  /** The inline rename input, shared by the strip row and the sheet row. */
-  const TabRenameInput: Component<{ tab: () => Tab }> = renameProps => (
-    <input
-      class={styles.tabEditInput}
-      data-testid="tab-rename-input"
-      type="text"
-      value={renameSession.editingValue()}
-      onInput={e => renameSession.setEditingValue(e.currentTarget.value)}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          renameSession.commitEdit(renameProps.tab())
-        }
-        else if (e.key === 'Escape') {
-          renameSession.cancelEdit()
-        }
-      }}
-      onClick={e => e.stopPropagation()}
-      onDblClick={e => e.stopPropagation()}
-      onFocus={() => renameSession.onInputFocus()}
-      ref={el => renameSession.bindInput(el)}
-    />
-  )
-
   /**
    * Per-row DnD wiring, created by `rowSetup` in the FOR-ROW owner — outside
    * the `<Show>` — because the guarded body activators are a `createEffect`
@@ -488,6 +467,20 @@ export const TabBar: Component<TabBarProps> = (props) => {
         tapController.cancelPending()
       }
     })
+    const tapHandlers = bindTabRowTapHandlers(tapController, {
+      key: () => tabKey(tab()),
+      canRename,
+      deferSingleTap: () => surface.deferSingleTap,
+      rowEl: () => rowDiv,
+      shouldSuppressClick: () => {
+        if (!wasDragging)
+          return false
+        wasDragging = false
+        return true
+      },
+      activate: surface.activate,
+      onDoubleTap: () => startEditing(tab(), { focusSync: true }),
+    })
     return (
       <div
         ref={(el) => {
@@ -515,35 +508,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
           ? 'true'
           : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
-        onPointerDown={e => tapController.onRowPointerDown(e, tabKey(tab()))}
-        onPointerMove={e => tapController.onRowPointerMove(e)}
-        onPointerUp={e => tapController.onRowPointerUp(e, tabKey(tab()))}
-        onPointerCancel={e => tapController.onRowPointerCancel(e)}
-        onClick={(e) => {
-          if (wasDragging) {
-            wasDragging = false
-            tapController.cancelPending()
-            return
-          }
-          const current = tab()
-          tapController.onRowClick(e, {
-            key: tabKey(current),
-            canRename: canRename(),
-            deferSingleTap: surface.deferSingleTap,
-            rowEl: rowDiv,
-            activate: surface.activate,
-            onDoubleTap: opts => startEditing(current, opts),
-          })
-        }}
+        onPointerDown={tapHandlers.onPointerDown}
+        onPointerMove={tapHandlers.onPointerMove}
+        onPointerUp={tapHandlers.onPointerUp}
+        onPointerCancel={tapHandlers.onPointerCancel}
+        onClick={tapHandlers.onClick}
         onAuxClick={surface.onAuxClick}
-        onDblClick={(e) => {
-          const current = tab()
-          tapController.onRowDblClick(e, {
-            key: tabKey(current),
-            canRename: canRename(),
-            onDoubleTap: opts => startEditing(current, opts),
-          })
-        }}
+        onDblClick={tapHandlers.onDblClick}
       >
         <DragHandle visibility={surface.gripVisibility} activators={() => row?.gripActivators()} testId={surface.gripTestId} />
         <Show
@@ -574,7 +545,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </button>
           )}
         >
-          <TabRenameInput tab={tab} />
+          <InlineRenameInput session={renameSession} item={tab()} class={styles.tabEditInput} testId="tab-rename-input" />
         </Show>
         <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
         <Show when={tab().tabStatus}>

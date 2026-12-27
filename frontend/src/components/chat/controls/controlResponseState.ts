@@ -1,4 +1,4 @@
-import type { ControlPayloadFault } from '~/components/chat/model/controlPrompt'
+import type { ControlPayloadFault, ControlPrompt } from '~/components/chat/model/controlPrompt'
 import type { ControlRequest } from '~/stores/control.store'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 
@@ -25,6 +25,58 @@ export function canSendControlResponse(request: ControlRequest | null | undefine
 }
 
 /**
+ * Resolve the effective prompt surface for the shown control request or grouped
+ * non-blocking questions.
+ */
+export function controlPromptSurface(
+  request: ControlRequest | null,
+  questionGroup: readonly ControlRequest[] = [],
+): ControlPrompt | undefined {
+  if (questionGroup.length > 1) {
+    return {
+      kind: 'question',
+      questions: questionGroup.flatMap(entry => entry.prompt.kind === 'question'
+        ? entry.prompt.questions
+        : []),
+    }
+  }
+  return request?.prompt
+}
+
+/**
+ * Derive the composer's editor purpose for the shown control request (or
+ * grouped non-blocking questions).
+ *
+ * When `currentPage` is supplied (mounted composer), a choices-only page hides
+ * the editor (`'none'`). When `currentPage` is omitted (destination routing for
+ * a potentially unmounted tab), a multi-page question returns `'none'` only if
+ * every page forbids custom text.
+ */
+export function controlEditorPurpose(
+  request: ControlRequest | null,
+  questionGroup: readonly ControlRequest[] = [],
+  currentPage?: number,
+): ControlRequest['editorRole'] | undefined {
+  if (!request)
+    return undefined
+  if (!canSendControlResponse(request))
+    return 'none'
+  if (request.editorRole === 'none')
+    return 'none'
+  const surface = controlPromptSurface(request, questionGroup)
+  if (surface?.kind === 'question') {
+    if (currentPage !== undefined) {
+      if (surface.questions[currentPage]?.allowCustomText === false)
+        return 'none'
+    }
+    else if (surface.questions.length > 0 && surface.questions.every(question => question.allowCustomText === false)) {
+      return 'none'
+    }
+  }
+  return request.editorRole
+}
+
+/**
  * Whether the composer can accept text for the active control request (or
  * grouped non-blocking questions). Returns true when no request is shown,
  * because the ordinary chat composer is active.
@@ -36,20 +88,7 @@ export function controlAcceptsComposerText(
   request: ControlRequest | null,
   questionGroup: readonly ControlRequest[] = [],
 ): boolean {
-  if (!request)
-    return true
-  if (!canSendControlResponse(request) || request.editorRole === 'none')
-    return false
-  const questions = questionGroup.length > 1
-    ? questionGroup.flatMap(entry => entry.prompt.kind === 'question'
-        ? entry.prompt.questions
-        : [])
-    : request.prompt.kind === 'question'
-      ? request.prompt.questions
-      : []
-  if (questions.length > 0 && questions.every(question => question.allowCustomText === false))
-    return false
-  return true
+  return controlEditorPurpose(request, questionGroup) !== 'none'
 }
 
 /**

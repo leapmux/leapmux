@@ -120,10 +120,20 @@ func TestHandleOutput_ToolProgressNeverReachesTheStreamingText(t *testing.T) {
 	assert.Equal(t, 0, sink.MessageCount())
 }
 
-// Subagent spawn calls carry NoSpan so they open no rail in SpanTracker, yet
-// claudeSpanInfoFor still records them in ExtraRunningStarts so the Worker
-// tracks and replays their elapsed time alongside regular tool calls.
-func TestClaudeSpanInfoFor_TracksSpawnToolUsesInExtraRunningStarts(t *testing.T) {
+func TestParseClaudeToolProgress_HeartbeatWithSubagentTypeDoesNotClearRetry(t *testing.T) {
+	t.Parallel()
+
+	frame := []byte(`{"type":"tool_progress","tool_use_id":"toolu_sub-heartbeat-0","tool_name":"Agent",` +
+		`"parent_tool_use_id":"toolu_sub","elapsed_time_seconds":30,"heartbeat":true,"subagent_type":"Explore"}`)
+	update, ok := parseClaudeToolProgress(frame, "sess-1")
+	assert.False(t, ok, "a heartbeat frame carrying subagent_type must not emit retry: null")
+	assert.Nil(t, update)
+}
+
+// Subagent spawn calls carry NoSpan alongside Opening: true so they open no
+// rail in SpanTracker, yet still appear in RunningStarts so the Worker tracks
+// and replays their elapsed time alongside regular tool calls.
+func TestClaudeSpanInfoFor_TracksSpawnToolUsesInRunningStarts(t *testing.T) {
 	t.Parallel()
 
 	sink := &outputTestSink{}
@@ -137,9 +147,14 @@ func TestClaudeSpanInfoFor_TracksSpawnToolUsesInExtraRunningStarts(t *testing.T)
 
 	info := claudeSpanInfoFor(services, claudeMsgTypeAssistant, env, "")
 	assert.True(t, info.NoSpan)
-	assert.False(t, info.Opening)
-	assert.Equal(t, []string{"agent-1", "task-2"}, info.ExtraRunningStarts)
-	assert.Equal(t, []string{"bash-1", "agent-1", "task-2"}, info.RunningStarts())
+	assert.True(t, info.Opening)
+	assert.Equal(t, []agent.SpanOpen{
+		{SpanID: "bash-1", SpanType: "Bash"},
+		{SpanID: "task-2", SpanType: "Task", NoSpan: true},
+	}, info.ExtraOpens)
+	assert.Equal(t, []string{"agent-1", "bash-1", "task-2"}, info.RunningStarts())
+	require.Len(t, info.Transition().Open, 1)
+	assert.Equal(t, "bash-1", info.Transition().Open[0].SpanID)
 }
 
 // Claude runs subagents in parallel, so retry updates can interleave. Each must

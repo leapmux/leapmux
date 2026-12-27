@@ -188,20 +188,16 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * LAST -- and a rename in any other tile then read as "not editing", which is
    * the state every guard below is trying to detect.
    *
-   * A REGISTRATION HANDS BACK ITS OWN DEREGISTER, and that deregister removes
-   * the entry only while it is still the installed one. Deleting by tile id
-   * alone is correct today only because Solid disposes the outgoing computation
-   * before it runs the replacement -- an ordering guarantee stated in neither
-   * file. A registration that outlived its deregister would drop the LIVE
-   * accessor and leave every automatic focus unguarded, which is the exact state
-   * the map exists to detect.
+   * A REGISTRATION HANDS BACK ITS OWN DEREGISTER, keyed by an opaque token
+   * object in a Set. Each registration removes only itself, so overlapping
+   * remounts or multiple sidebar trees can never interfere with each other.
    */
-  const tabEditingByTile = new Map<string, () => boolean>()
+  const tabEditingRegistrations = new Set<{ isEditing: () => boolean }>()
 
-  /** Whether a tab rename is open in ANY tile. */
+  /** Whether a tab rename is open in ANY tab surface (tile bar or sidebar). */
   const isTabEditing = (): boolean => {
-    for (const isEditing of tabEditingByTile.values()) {
-      if (isEditing())
+    for (const registration of tabEditingRegistrations) {
+      if (registration.isEditing())
         return true
     }
     return false
@@ -1072,14 +1068,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     requestBrowserOpen,
     handleBrowserOpen,
     submitBrowserDraft,
-    setIsTabEditing: (tileId: string, fn: () => boolean): (() => void) => {
-      tabEditingByTile.set(tileId, fn)
+    setIsTabEditing: (fn: () => boolean): (() => void) => {
+      const registration = { isEditing: fn }
+      tabEditingRegistrations.add(registration)
       return () => {
-        // Only if this registration is still the installed one. A tile that
-        // remounts registers before the outgoing bar cleans up, and an
-        // unconditional delete would then remove the new bar's accessor.
-        if (tabEditingByTile.get(tileId) === fn)
-          tabEditingByTile.delete(tileId)
+        tabEditingRegistrations.delete(registration)
       }
     },
     /**

@@ -918,6 +918,10 @@ func (services *orderedProviderServices) CloseSpan(spanID string) {
 	services.afterSpan("close span", func() { services.ProviderServices.CloseSpan(spanID) })
 }
 
+func (services *orderedProviderServices) ReleaseSpanRail(spanID string) {
+	services.afterSpan("release span rail", func() { services.ProviderServices.ReleaseSpanRail(spanID) })
+}
+
 func (services *orderedProviderServices) ResetSpans() {
 	services.afterSpan("reset spans", func() { services.ProviderServices.ResetSpans() })
 }

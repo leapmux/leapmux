@@ -157,7 +157,8 @@ function wireGenerationProgress(info: Record<string, unknown> | undefined): Live
  * wireSessionInfoToUpdates handles scalar AgentSessionInfo fields separately.
  *
  * The span ID and native session ID together identify the tool row.
- * Other fields can be absent because heartbeat and retry events report different facts.
+ * Other fields can be absent because Worker span-lifecycle elapsed_ms, retry,
+ * output-tail, and permission-check producers report different facts.
  * The retry field has three outcomes:
  * - An absent or unreadable value retains the current retry.
  * - An object supplies a retry update.
@@ -581,7 +582,8 @@ export function handleResultDivider(
 
 /**
  * Clear a tool's live progress when its result row arrives.
- * For example, Claude Code sends periodic heartbeats without a separate progress-clear event when the tool stops.
+ * Live updates (such as Worker span-lifecycle elapsed_ms, subagent retries, or
+ * output tails) do not emit a separate progress-clear event when the tool stops.
  * Use the provider plugin's spanRole hook to identify the result row.
  * This keeps provider parsing at the browser's extraction boundary.
  *

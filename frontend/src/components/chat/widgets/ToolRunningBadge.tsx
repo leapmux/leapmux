@@ -153,7 +153,8 @@ export interface ToolRunningBadgeProps {
  * before it runs.
  *
  * The ticker runs only while at least one non-premeasure running tool is
- * mounted, and freezes while the user holds a text selection.
+ * mounted; while the user holds a text selection, the badge freezes its
+ * displayed view.
  */
 export const ToolRunningBadge: Component<ToolRunningBadgeProps> = (props) => {
   const isTiming = createMemo(() => !props.premeasureMode && props.toolProgress?.()?.startedAtMs !== undefined)

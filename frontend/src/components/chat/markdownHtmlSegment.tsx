@@ -398,7 +398,7 @@ function useLocalMarkdownImageHydration(opts: {
 }): void {
   const imageReadiness = useRequestReadiness(opts.context)
 
-  // Retaining entries keyed by `(mode, workerId, baseDir, workingDir, homeDir, flavor, rawSrc)`
+  // Retaining entries keyed by `(mode, imageScope, workerId, baseDir, workingDir, homeDir, flavor, rawSrc)`
   // across `html()` updates keeps in-flight worker ReadFile RPCs alive across streaming
   // chunks instead of aborting and restarting from byte 0 on every chunk.
   const activeImages = new Map<string, ActiveImageEntry>()

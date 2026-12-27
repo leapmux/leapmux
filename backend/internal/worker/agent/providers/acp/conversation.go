@@ -530,7 +530,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 			// gone, for the whole subagent run.
 			if !StatusIsFinal(tcu.Status) && ObservationIsSpawn(obs) &&
 				!admission.usesCustomSpans() && c.out.markSpanReleased(tcu.ToolCallID) {
-				sink.CloseSpan(tcu.ToolCallID)
+				sink.ReleaseSpanRail(tcu.ToolCallID)
 			}
 		}
 	}

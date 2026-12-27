@@ -3501,6 +3501,7 @@ export const AppShell: Component = () => {
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       registerEditing: tabOps.setIsTabEditing,
+      get mobileDrawerOpen() { return isMobileLayout() && (mobileOverlay() === 'left' || mobileOverlay() === 'right') },
       get closingKeys() { return tabOps.closingTabKeys() },
     },
     // Tile order for sidebar leaf ordering. No active/inactive fork: every

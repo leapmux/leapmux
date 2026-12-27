@@ -18,7 +18,7 @@ import type {
 } from './workspaceTabTree.model'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
+import type { InlineRenameSession, StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { TabTapController } from '~/lib/tabDoubleTap'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
@@ -43,6 +43,7 @@ import { CheckoutRefIcons, shouldShowWorkerIcon, TabRefIcons, useIsMultiWorker, 
 import * as entityRefStyles from '~/components/common/EntityRef.css'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { InlineRenameInput } from '~/components/common/InlineRenameInput'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { PinnedMarker } from '~/components/common/PinnedMarker'
@@ -65,7 +66,7 @@ import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, createKeyLookup, createStableKeys, KeyedFor } from '~/lib/keyedRows'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
-import { createTabTapController } from '~/lib/tabDoubleTap'
+import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
@@ -476,16 +477,10 @@ const TabLeaf: Component<{
   depth: number
   isActive: boolean
   containsCurrent: boolean
-  isEditing: boolean
-  canRename: boolean
   deferSingleTap: boolean
-  tapController: TabTapController
   childContext?: ChildContext | undefined
   onJumpToSourceAgent?: (() => void) | undefined
-  editingValue: string
   onClick: () => void
-  onDblClick: (opts?: StartInlineRenameOptions) => void
-  onRename?: () => void
   tabItemOps: TabItemOps | undefined
   archived: boolean | undefined
   onReopenClosedTab?: () => void
@@ -495,12 +490,11 @@ const TabLeaf: Component<{
   onToggleChildren?: (() => void) | undefined
   onClose?: () => void
   isClosing?: boolean
-  onEditInput: (value: string) => void
-  onEditCommit: () => void
-  onEditCancel: () => void
-  onEditFocus: () => void
-  bindEditInput: (el: HTMLInputElement) => void
 }> = (props) => {
+  const sel = useRowSelection()
+  const edit = useRowEditing()
+  const isEditing = () => edit.session.editingKey() === tabKey(props.tab)
+  const canRename = () => edit.session.canRename(props.tab)
   const [rowEl, setRowEl] = createContextMenuAnchor()
   const tabDrag = useOptionalTabDrag()
   const dragDrop = useDragDropContext()
@@ -528,7 +522,17 @@ const TabLeaf: Component<{
   attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
   createEffect(() => {
     if (dragRow.isActiveDraggable)
-      props.tapController.cancelPending()
+      sel.tapController.cancelPending()
+  })
+
+  const tapHandlers = bindTabRowTapHandlers(sel.tapController, {
+    key: () => tabKey(props.tab),
+    canRename,
+    deferSingleTap: () => props.deferSingleTap,
+    rowEl: () => rowEl(),
+    shouldSuppressClick: () => dragRow.isActiveDraggable,
+    activate: () => props.onClick(),
+    onDoubleTap: () => edit.startEditing(props.tab, { focusSync: true }),
   })
 
   return (
@@ -553,35 +557,16 @@ const TabLeaf: Component<{
       onKeyDown={(event) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault()
-          props.tapController.cancelPending()
+          sel.tapController.cancelPending()
           props.onClick()
         }
       }}
-      onPointerDown={e => props.tapController.onRowPointerDown(e, tabKey(props.tab))}
-      onPointerMove={e => props.tapController.onRowPointerMove(e)}
-      onPointerUp={e => props.tapController.onRowPointerUp(e, tabKey(props.tab))}
-      onPointerCancel={e => props.tapController.onRowPointerCancel(e)}
-      onClick={(e) => {
-        if (dragRow.isActiveDraggable) {
-          props.tapController.cancelPending()
-          return
-        }
-        props.tapController.onRowClick(e, {
-          key: tabKey(props.tab),
-          canRename: props.canRename,
-          deferSingleTap: props.deferSingleTap,
-          rowEl: rowEl(),
-          activate: props.onClick,
-          onDoubleTap: props.onDblClick,
-        })
-      }}
-      onDblClick={(e) => {
-        props.tapController.onRowDblClick(e, {
-          key: tabKey(props.tab),
-          canRename: props.canRename,
-          onDoubleTap: props.onDblClick,
-        })
-      }}
+      onPointerDown={tapHandlers.onPointerDown}
+      onPointerMove={tapHandlers.onPointerMove}
+      onPointerUp={tapHandlers.onPointerUp}
+      onPointerCancel={tapHandlers.onPointerCancel}
+      onClick={tapHandlers.onClick}
+      onDblClick={tapHandlers.onDblClick}
       onAuxClick={(e) => {
         if (e.button !== 1 || !canCloseLeaf() || props.isClosing)
           return
@@ -623,7 +608,7 @@ const TabLeaf: Component<{
             aria-label={`Child Tabs of ${tabDisplayLabel(props.tab)}`}
             onClick={(event) => {
               event.stopPropagation()
-              props.tapController.recordExternalClick('__disclosure__')
+              sel.tapController.recordExternalClick('__disclosure__')
               toggle()()
             }}
           >
@@ -645,28 +630,9 @@ const TabLeaf: Component<{
       </Show>
       <TabRefIcons tab={props.tab} working={props.isWorking} typeIconClass={css.tabIcon} />
       <Show
-        when={!props.isEditing}
+        when={!isEditing()}
         fallback={(
-          <input
-            class={css.tabRenameInput}
-            type="text"
-            value={props.editingValue}
-            onInput={e => props.onEditInput(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                props.onEditCommit()
-              }
-              else if (e.key === 'Escape') {
-                props.onEditCancel()
-              }
-            }}
-            onFocus={() => props.onEditFocus()}
-            onClick={e => e.stopPropagation()}
-            onDblClick={e => e.stopPropagation()}
-            ref={el => props.bindEditInput(el)}
-          />
+          <InlineRenameInput session={edit.session} item={props.tab} class={css.tabRenameInput} />
         )}
       >
         <Tooltip text={tabTooltipText(props.tab)} showWhen={tabTooltipShowWhen(props.tab)}>
@@ -679,7 +645,7 @@ const TabLeaf: Component<{
           </span>
         </Tooltip>
       </Show>
-      <Show when={props.isActive && !props.isEditing}>
+      <Show when={props.isActive && !isEditing()}>
         <Check size={14} class={css.tabIcon} aria-hidden="true" />
       </Show>
       <TabAttentionModeIndicator mode={props.tab.attentionMode} />
@@ -721,7 +687,7 @@ const TabLeaf: Component<{
             onPointerDown={e => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
-              props.tapController.recordExternalClick('__close__')
+              sel.tapController.recordExternalClick('__close__')
               if (props.isClosing)
                 return
               props.onClose?.()
@@ -746,8 +712,8 @@ const TabLeaf: Component<{
             trigger={rowContextMenuTrigger({ 'data-testid': 'workspace-tab-menu-trigger', 'title': 'Tab Actions' })}
             contextMenuFor={rowEl}
             data-testid="tab-tree-leaf-menu"
-            {...(props.onRename !== undefined
-              ? { onRename: props.onRename }
+            {...(canRename()
+              ? { onRename: () => edit.startEditing(props.tab) }
               : {})}
             {...(!props.archived && props.onClose !== undefined
               ? { onClose: props.onClose }
@@ -787,15 +753,8 @@ interface RowSelectionContextValue {
 }
 
 interface RowEditingContextValue {
-  editingTabKey: Accessor<string | null>
-  editingValue: Accessor<string>
-  setEditingValue: (v: string) => void
-  canRename: (tab: Tab) => boolean
+  session: InlineRenameSession<Tab>
   startEditing: (tab: Tab, opts?: StartInlineRenameOptions) => void
-  commitEdit: (tab: Tab) => void
-  cancelEdit: () => void
-  onInputFocus: () => void
-  bindInput: (el: HTMLInputElement) => void
 }
 
 interface BranchActionsContextValue {
@@ -830,7 +789,6 @@ function useBranchActions(): BranchActionsContextValue {
 
 const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly TabNode[] }> = (props) => {
   const sel = useRowSelection()
-  const edit = useRowEditing()
   const isClosingProps = () => {
     const isClosing = sel.tabItemOps()?.closingKeys?.has(tabKey(props.tab))
     return isClosing !== undefined
@@ -864,18 +822,8 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       depth={props.depth}
       isActive={tabKey(props.tab) === sel.activeTabKey()}
       containsCurrent={sel.currentAncestor() === `tab:${tabKey(props.tab)}`}
-      isEditing={edit.editingTabKey() === tabKey(props.tab)}
-      canRename={edit.canRename(props.tab)}
       deferSingleTap={sel.deferSingleTap()}
-      tapController={sel.tapController}
-      editingValue={edit.editingValue()}
       onClick={() => sel.onTabClick(props.tab.type, props.tab.id)}
-      onDblClick={opts => edit.startEditing(props.tab, opts)}
-      {...(edit.canRename(props.tab)
-        ? {
-            onRename: () => edit.startEditing(props.tab),
-          }
-        : {})}
       onToggleChildren={props.childNodes.length > 0
         ? () => sel.setCollapsedMany([`tab:${tabKey(props.tab)}`], !sel.isCollapsed(`tab:${tabKey(props.tab)}`))
         : undefined}
@@ -891,11 +839,6 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
         : {})}
       onClose={() => sel.tabItemOps()?.onClose?.(props.tab)}
       {...isClosingProps()}
-      onEditInput={v => edit.setEditingValue(v)}
-      onEditCommit={() => edit.commitEdit(props.tab)}
-      onEditCancel={edit.cancelEdit}
-      onEditFocus={edit.onInputFocus}
-      bindEditInput={edit.bindInput}
     />
   )
 }
@@ -1468,17 +1411,13 @@ function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[])
   return true
 }
 
-let nextEditingSourceId = 0
-
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   const isMobileLayout = useIsMobileLayout()
-  const editingSourceId = `sidebar-tab-tree:${++nextEditingSourceId}`
+  const deferSingleTap = () => props.tabItemOps?.mobileDrawerOpen !== undefined
+    ? props.tabItemOps.mobileDrawerOpen
+    : isMobileLayout()
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
-  createEffect(() => {
-    isMobileLayout()
-    tapController.cancelPending()
-  })
   const pins = useContext(CheckoutPinsContext)
   const places = createMemo<readonly ResolvedPin[]>(
     () => pins?.forWorkspace(props.workspaceId) ?? [],
@@ -1580,13 +1519,20 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     lookup: key => tabByKey().get(key),
     canRename,
     onCommit: (tab, value) => props.tabItemOps?.onRename?.(tab, value),
-    registerEditing: fn => props.tabItemOps?.registerEditing?.(editingSourceId, fn),
+    registerEditing: fn => props.tabItemOps?.registerEditing?.(fn),
   })
 
   const startEditing = (tab: Tab, startOpts?: StartInlineRenameOptions) => {
     tapController.cancelPending()
     renameSession.startEditing(tab, startOpts)
   }
+
+  createEffect(() => {
+    if (!deferSingleTap()) {
+      tapController.cancelPending()
+      renameSession.cancelEdit()
+    }
+  })
 
   const isCollapsed = (key: string) => isWorkspaceTreeRowCollapsed(props.workspaceId, key)
   const toggleCollapsed = (key: string) => toggleWorkspaceTreeRowCollapsed(props.workspaceId, key)
@@ -1721,7 +1667,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     currentAncestor,
     tabItemOps: () => props.tabItemOps,
     onTabClick: (type, id) => props.onTabClick(type, id),
-    deferSingleTap: isMobileLayout,
+    deferSingleTap,
     tapController,
     isCollapsed,
     toggleCollapsed,
@@ -1734,15 +1680,8 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       .filter((t): t is Tab => t !== undefined),
   }
   const editing: RowEditingContextValue = {
-    editingTabKey: renameSession.editingKey,
-    editingValue: renameSession.editingValue,
-    setEditingValue: renameSession.setEditingValue,
-    canRename,
+    session: renameSession,
     startEditing,
-    commitEdit: renameSession.commitEdit,
-    cancelEdit: renameSession.cancelEdit,
-    onInputFocus: renameSession.onInputFocus,
-    bindInput: renameSession.bindInput,
   }
   const actions: BranchActionsContextValue = {
     get branchActions() {

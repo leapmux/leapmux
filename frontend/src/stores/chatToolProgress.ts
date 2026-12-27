@@ -79,9 +79,10 @@ export interface ToolProgressEntry {
  * optional because a family reports only what it knows.
  *
  * `retry` distinguishes three states on purpose: absent leaves the entry's
- * retry alone (a heartbeat), an object sets it, and `null` clears it (the CLI's
- * resolved-retry signal). `permissionCheck` uses the same three states: absent
- * leaves it, `true` sets it, and `null` clears it.
+ * retry alone (for example an elapsed_ms or output-tail update), an object sets
+ * it, and `null` clears it (the CLI's resolved-retry signal). `permissionCheck`
+ * uses the same three states: absent leaves it, `true` sets it, and `null`
+ * clears it.
  */
 export interface ToolProgressUpdate extends MessageSpanIdentity {
   /** Monotonic elapsed duration reported by the Worker at emit or replay time. */

@@ -17,7 +17,15 @@ import (
 )
 
 // SpanOpen describes one span opened alongside a persisted message.
-type SpanOpen = spantrack.SpanOpen
+// NoSpan marks a tool call (such as a subagent spawn) that tracks elapsed time
+// through running_tool without opening a rail in SpanTracker.
+type SpanOpen struct {
+	SpanID       string
+	ParentSpanID string
+	SpanType     string
+	Color        int32
+	NoSpan       bool
+}
 
 // SpanInfo groups span-related metadata for a persisted message.
 type SpanInfo struct {
@@ -30,16 +38,13 @@ type SpanInfo struct {
 	Closing         bool
 	ExtraOpens      []SpanOpen
 	ExtraCloses     []string
-	// ExtraRunningStarts lists tool call span IDs started by this row that carry
-	// NoSpan (such as subagent spawns) and therefore open no rail in SpanTracker.
-	// The sink still tracks their elapsed time through running_tool until their
-	// closing row arrives or the turn ends.
-	ExtraRunningStarts []string
-	// NoSpan marks a row that carries a SpanID but deliberately owns no span --
+	// NoSpan marks a row that carries a SpanID but deliberately owns no rail --
 	// a subagent spawn. Its SpanColor of 0 is the ANSWER, not a gap to fill, so
 	// the persist path must not substitute the connector's color for it. Without
 	// this the spawn card takes a rail color that matches no rail anywhere,
 	// whenever its ParentSpanID happens to identify a span that is still open.
+	// When Opening or Closing is also true, the sink still tracks running_tool
+	// elapsed time until the closing row arrives or the turn ends.
 	NoSpan bool
 }
 
@@ -48,7 +53,6 @@ type SpanInfo struct {
 func (s SpanInfo) Clone() SpanInfo {
 	s.ExtraOpens = slices.Clone(s.ExtraOpens)
 	s.ExtraCloses = slices.Clone(s.ExtraCloses)
-	s.ExtraRunningStarts = slices.Clone(s.ExtraRunningStarts)
 	return s
 }
 
@@ -63,8 +67,7 @@ func (s SpanInfo) IsZero() bool {
 		!s.Closing &&
 		!s.NoSpan &&
 		len(s.ExtraOpens) == 0 &&
-		len(s.ExtraCloses) == 0 &&
-		len(s.ExtraRunningStarts) == 0
+		len(s.ExtraCloses) == 0
 }
 
 // Transition builds the atomic SpanTracker transition carried by s.
@@ -79,8 +82,13 @@ func (s SpanInfo) Transition() spantrack.SpanTransition {
 		})
 	}
 	for _, open := range s.ExtraOpens {
-		if open.SpanID != "" {
-			transition.Open = append(transition.Open, open)
+		if !open.NoSpan && open.SpanID != "" {
+			transition.Open = append(transition.Open, spantrack.SpanOpen{
+				SpanID:       open.SpanID,
+				ParentSpanID: open.ParentSpanID,
+				SpanType:     open.SpanType,
+				Color:        open.Color,
+			})
 		}
 	}
 	if s.Closing && !s.NoSpan && s.SpanID != "" {
@@ -116,7 +124,13 @@ func (s SpanInfo) RunningCloses() []string {
 // RunningStarts returns the distinct non-empty tool span IDs started by this
 // row that remain open after it, excluding any ID that the same row also closes.
 func (s SpanInfo) RunningStarts() []string {
-	closes := s.RunningCloses()
+	return s.RunningStartsExcluding(s.RunningCloses())
+}
+
+// RunningStartsExcluding returns the distinct non-empty tool span IDs started by
+// this row, excluding any ID in closes so callers that already computed
+// RunningCloses do not compute it twice.
+func (s SpanInfo) RunningStartsExcluding(closes []string) []string {
 	var starts []string
 	appendUnique := func(id string) {
 		if id == "" || slices.Contains(closes, id) || slices.Contains(starts, id) {
@@ -124,14 +138,11 @@ func (s SpanInfo) RunningStarts() []string {
 		}
 		starts = append(starts, id)
 	}
-	if s.Opening && !s.NoSpan {
+	if s.Opening {
 		appendUnique(s.SpanID)
 	}
 	for _, open := range s.ExtraOpens {
 		appendUnique(open.SpanID)
-	}
-	for _, spanID := range s.ExtraRunningStarts {
-		appendUnique(spanID)
 	}
 	return starts
 }
@@ -392,8 +403,9 @@ type TranscriptServices interface {
 	// PersistTurnEndUnpublished stores a turn-end divider row with
 	// LANDMARK_KIND_TURN_END and empty-completion validation, without emitting
 	// live turn-end activity effects (AgentEvent_TurnEnd, git-status broadcast,
-	// or permission-check pruning). Providers call this when a turn ends while
-	// another turn still owns live activity, or when storing a historical divider.
+	// permission-check pruning, or running-tool pruning). Providers call this when
+	// a turn ends while another turn still owns live activity, or when storing a
+	// historical divider.
 	PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error
 }
 
@@ -470,13 +482,18 @@ type TurnServices interface {
 // SpanServices owns transcript span state.
 type SpanServices interface {
 	OpenSpan(spanID string, parentSpanID string)
-	// CloseSpan frees a span's column. The recorded span type SURVIVES it (only
-	// ResetSpans clears types), because a provider's closing message reads that
-	// type back through GetSpanType. A provider that states a spawn only AFTER
-	// its tool call started (Claude's
-	// task_started for a Workflow run) calls this to give back the span it
-	// already opened, while the call itself keeps running.
+	// CloseSpan frees a span's column and ends its live tool tracking (output
+	// tail, permission checks, and running_tool elapsed time). The recorded span
+	// type SURVIVES it (only ResetSpans clears types), because a provider's
+	// closing message reads that type back through GetSpanType.
 	CloseSpan(spanID string)
+	// ReleaseSpanRail frees ONLY the span's visual display column while the tool
+	// call keeps running. Live tool tracking (running_tool elapsed time,
+	// permission checks, and output tail) and the recorded span type survive
+	// until the tool's closing row or turn end. A provider that identifies a
+	// spawn only AFTER its tool call started (Claude's task_started for a
+	// Workflow or dynamic subagent, or ACP's late-recognized spawn) calls this.
+	ReleaseSpanRail(spanID string)
 	ResetSpans()
 	SetSpanType(spanID, spanType string)
 	GetSpanType(spanID string) string

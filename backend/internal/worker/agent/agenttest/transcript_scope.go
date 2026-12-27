@@ -93,6 +93,7 @@ func (scope *sinkTranscriptScope) CaptureTranscript(content agent.MessageContent
 
 func (scope *sinkTranscriptScope) OpenSpan(id, parent string)   { scope.tracker.OpenSpan(id, parent) }
 func (scope *sinkTranscriptScope) CloseSpan(id string)          { scope.tracker.CloseSpan(id) }
+func (scope *sinkTranscriptScope) ReleaseSpanRail(id string)    { scope.tracker.CloseSpan(id) }
 func (scope *sinkTranscriptScope) ResetSpans()                  { scope.tracker.Reset() }
 func (scope *sinkTranscriptScope) SetSpanType(id, kind string)  { scope.tracker.SetSpanType(id, kind) }
 func (scope *sinkTranscriptScope) GetSpanType(id string) string { return scope.tracker.GetSpanType(id) }

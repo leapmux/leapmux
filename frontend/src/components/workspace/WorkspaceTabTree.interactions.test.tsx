@@ -443,7 +443,7 @@ describe('WorkspaceTabTree interactions', () => {
         onTabClick={() => {}}
         tabItemOps={{
           onRename,
-          registerEditing: (_id, fn) => {
+          registerEditing: (fn) => {
             registeredReader = fn
             return deregister
           },
@@ -474,6 +474,56 @@ describe('WorkspaceTabTree interactions', () => {
 
     view.unmount()
     expect(deregister).toHaveBeenCalledOnce()
+  })
+
+  it('cancels pending deferred tap and active rename when tabItemOps.mobileDrawerOpen flips to false', () => {
+    vi.useFakeTimers()
+    try {
+      const onTabClick = vi.fn()
+      const onRename = vi.fn()
+      let registeredReader: (() => boolean) | undefined
+      const [drawerOpen, setDrawerOpen] = createSignal(true)
+      renderTree(() => (
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
+          activeTabKey={null}
+          onTabClick={onTabClick}
+          tabItemOps={{
+            onRename,
+            registerEditing: (fn) => {
+              registeredReader = fn
+              return () => {}
+            },
+            get mobileDrawerOpen() { return drawerOpen() },
+          }}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workspaceId="ws-1"
+        />
+      ))
+
+      const leaf = screen.getByTestId('tab-tree-leaf')
+      fireEvent.click(leaf, { detail: 1 })
+      expect(onTabClick).not.toHaveBeenCalled()
+      setDrawerOpen(false)
+      vi.advanceTimersByTime(400)
+      expect(onTabClick).not.toHaveBeenCalled()
+
+      setDrawerOpen(true)
+      fireEvent.dblClick(leaf)
+      const input = screen.getByDisplayValue('Agent 1') as HTMLInputElement
+      fireEvent.input(input, { target: { value: 'Abandoned Drawer Rename' } })
+      expect(registeredReader?.()).toBe(true)
+
+      setDrawerOpen(false)
+      expect(registeredReader?.()).toBe(false)
+      expect(screen.queryByDisplayValue('Abandoned Drawer Rename')).toBeNull()
+      expect(onRename).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens inline rename on a touch double-tap in desktop layout without synthesizing dblclick', () => {

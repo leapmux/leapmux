@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 
 export type EditorInsertMode = 'block' | 'inline'
@@ -25,12 +25,15 @@ export interface EditorRef {
 }
 
 const registry = new Map<string, EditorRef>()
-const [registryVersion, setRegistryVersion] = createSignal(0)
+const [registryVersions, setRegistryVersions] = createStore<Record<string, number>>({})
 /** Pending inserts to flush when an editor ref is registered. */
 const pendingInserts = new Map<string, PendingInsert[]>()
 
 // The text belongs to an editor of the account.
-onAccountDataDeleted(() => pendingInserts.clear())
+onAccountDataDeleted(() => {
+  pendingInserts.clear()
+  setRegistryVersions(reconcile({}))
+})
 
 interface PendingInsert {
   text: string
@@ -87,7 +90,7 @@ export function registerEditorRef(agentId: string, ref: EditorRef): () => void {
     writable: () => registry.get(agentId) === editor && ref.writable(),
   })
   registry.set(agentId, editor)
-  setRegistryVersion(v => v + 1)
+  setRegistryVersions(agentId, v => (v ?? 0) + 1)
   const release = () => {
     if (registry.get(agentId) === editor)
       unregisterEditorRef(agentId)
@@ -118,11 +121,11 @@ export function registerEditorRef(agentId: string, ref: EditorRef): () => void {
 
 export function unregisterEditorRef(agentId: string): void {
   if (registry.delete(agentId))
-    setRegistryVersion(v => v + 1)
+    setRegistryVersions(agentId, v => (v ?? 0) + 1)
 }
 
 export function getEditorRef(agentId: string): EditorRef | undefined {
-  registryVersion()
+  void registryVersions[agentId]
   return registry.get(agentId)
 }
 

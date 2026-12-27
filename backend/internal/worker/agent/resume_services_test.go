@@ -160,6 +160,7 @@ func (r *resumeRecorder) RequeueDroppedInput(dropped agent.SteerRequest) error {
 }
 func (r *resumeRecorder) OpenSpan(spanID string, parentSpanID string) { r.record("OpenSpan") }
 func (r *resumeRecorder) CloseSpan(spanID string)                     { r.record("CloseSpan") }
+func (r *resumeRecorder) ReleaseSpanRail(spanID string)               { r.record("ReleaseSpanRail") }
 func (r *resumeRecorder) ResetSpans()                                 { r.record("ResetSpans") }
 func (r *resumeRecorder) SetSpanType(spanID, spanType string)         { r.record("SetSpanType") }
 func (r *resumeRecorder) GetSpanType(spanID string) string            { r.record("GetSpanType"); return "" }

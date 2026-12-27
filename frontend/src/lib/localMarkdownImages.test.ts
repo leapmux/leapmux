@@ -809,6 +809,50 @@ describe('scoped freshness revalidation', () => {
     m1.release()
   })
 
+  it('keeps revalidating against a live stamped blob even after an unstamped entry is cached for the same path', async () => {
+    const pngV1 = makePngBytes(40, 30, 64)
+    const pngUnstamped = makePngBytes(50, 30, 72)
+
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      content: pngV1,
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m1' }))
+    expect(m1.result).toMatchObject({ kind: 'ok', url: 'blob:test/1' })
+
+    // A second scope receives an unstamped response (modTime === '') for the same path.
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      totalSize: BigInt(pngUnstamped.byteLength),
+      modTime: '',
+    })
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      content: pngUnstamped,
+      totalSize: BigInt(pngUnstamped.byteLength),
+      modTime: '',
+    })
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m2' }))
+    expect(m2.result).toMatchObject({ kind: 'ok', url: 'blob:test/2' })
+
+    // A third scope must still stat-revalidate against the live stamped T1 entry in blobCache
+    // instead of skipping statWorkerFile and re-reading the whole file.
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const m3 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m3' }))
+    expect(m3.result).toEqual(m1.result)
+    expect(statWorkerFileMock).toHaveBeenCalledTimes(2)
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(2)
+    m1.release()
+    m2.release()
+    m3.release()
+  })
+
   it('falls back across candidate paths during statWorkerFile revalidation across scopes', async () => {
     const png = makePngBytes(40, 20, 64)
     readWorkerFileMock.mockResolvedValueOnce({

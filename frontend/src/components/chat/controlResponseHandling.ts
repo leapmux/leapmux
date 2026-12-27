@@ -21,7 +21,7 @@ import { clearAttachments, getAttachments as getCachedAttachments, hasPendingAtt
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
-import { canAnswerControlRequest, canSendControlResponse } from './controls/controlResponseState'
+import { canAnswerControlRequest, canSendControlResponse, controlEditorPurpose } from './controls/controlResponseState'
 import { decidePlanModeToggle } from './planModeToggle'
 import { pluginFor } from './providers/registry'
 import './providers'
@@ -312,24 +312,9 @@ export function useControlResponseHandling(
       ? keys.filter(key => key !== draftKey).flatMap(key => getCachedAttachments(key))
       : []
   }
-  const editorPurpose = createMemo(() => {
-    const request = activeControlRequest()
-    if (!request)
-      return undefined
-    if (!canAnswerControlRequest(request))
-      return 'none'
-    // A payload LeapMux could not read composes no answer, and the Worker states no
-    // editor for it. The banner offers no decision for this request either, and the
-    // stop is the way out.
-    if (request.payloadFault)
-      return 'none'
-    // The Worker states the purpose. A question page that takes its options only
-    // offers no editor, whatever the purpose of the prompt.
-    const surface = activeSurface()
-    if (surface?.kind === 'question' && surface.questions[answerState.currentPage()]?.allowCustomText === false)
-      return 'none'
-    return request.editorRole
-  })
+  const editorPurpose = createMemo(() =>
+    controlEditorPurpose(activeControlRequest(), activeQuestionGroup(), answerState.currentPage()),
+  )
   const editorTextReplacesOptions = createMemo(() => {
     if (editorPurpose() === 'none')
       return false

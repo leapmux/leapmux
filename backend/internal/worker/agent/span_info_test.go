@@ -17,21 +17,23 @@ func TestSpanInfoRunningStartsAndCloses(t *testing.T) {
 			ExtraOpens: []SpanOpen{
 				{SpanID: "s2"},
 				{SpanID: "s1"},
+				{SpanID: "spawn-1", NoSpan: true},
+				{SpanID: "s2", NoSpan: true},
 				{SpanID: ""},
 			},
-			ExtraRunningStarts: []string{"spawn-1", "s2", ""},
 		}
 		assert.Equal(t, []string{"s1", "s2", "spawn-1"}, info.RunningStarts())
 		assert.Empty(t, info.RunningCloses())
+		assert.Len(t, info.Transition().Open, 3)
 		assert.False(t, info.IsZero())
 	})
 
-	t.Run("NoSpan subagent spawn tracks start via ExtraRunningStarts and closes via Closing", func(t *testing.T) {
+	t.Run("NoSpan subagent spawn tracks start via Opening and closes via Closing", func(t *testing.T) {
 		t.Parallel()
 		open := SpanInfo{
-			SpanID:             "spawn-1",
-			NoSpan:             true,
-			ExtraRunningStarts: []string{"spawn-1"},
+			SpanID:  "spawn-1",
+			Opening: true,
+			NoSpan:  true,
 		}
 		assert.Empty(t, open.Transition().Open, "NoSpan spawn opens no rail")
 		assert.Equal(t, []string{"spawn-1"}, open.RunningStarts())
@@ -55,15 +57,22 @@ func TestSpanInfoRunningStartsAndCloses(t *testing.T) {
 			ExtraOpens:  []SpanOpen{{SpanID: "still-open"}, {SpanID: "also-closed"}},
 			ExtraCloses: []string{"also-closed"},
 		}
-		assert.Equal(t, []string{"instant-1", "also-closed"}, info.RunningCloses())
+		closes := info.RunningCloses()
+		assert.Equal(t, []string{"instant-1", "also-closed"}, closes)
 		assert.Equal(t, []string{"still-open"}, info.RunningStarts())
+		assert.Equal(t, []string{"still-open"}, info.RunningStartsExcluding(closes))
 	})
 
-	t.Run("Clone copies ExtraRunningStarts independently", func(t *testing.T) {
+	t.Run("Clone copies ExtraOpens and ExtraCloses independently", func(t *testing.T) {
 		t.Parallel()
-		orig := SpanInfo{ExtraRunningStarts: []string{"a", "b"}}
+		orig := SpanInfo{
+			ExtraOpens:  []SpanOpen{{SpanID: "a", NoSpan: true}},
+			ExtraCloses: []string{"b"},
+		}
 		cloned := orig.Clone()
-		cloned.ExtraRunningStarts[0] = "mutated"
-		assert.Equal(t, []string{"a", "b"}, orig.ExtraRunningStarts)
+		cloned.ExtraOpens[0].SpanID = "mutated"
+		cloned.ExtraCloses[0] = "mutated"
+		assert.Equal(t, "a", orig.ExtraOpens[0].SpanID)
+		assert.Equal(t, "b", orig.ExtraCloses[0])
 	})
 }

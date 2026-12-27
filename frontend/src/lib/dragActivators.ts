@@ -38,7 +38,7 @@ export type DragActivatorProps = Record<string, (event: PointerEvent) => void>
  * on a row body, so the two lists already compose where the wider one is
  * wanted.
  */
-const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button:not([data-drag-row-body]), [data-tooltip-box], [data-drag-handle]`
+export const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button:not([data-drag-row-body]), [data-tooltip-box], [data-drag-handle]`
 
 /**
  * Wrap a draggable's `dragActivators` for a ROW BODY: the press must start on

@@ -1,6 +1,8 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { observeComposerLayout } from './observeComposerLayout'
+
+const originalResizeObserver = globalThis.ResizeObserver
 
 beforeAll(() => {
   installControllableResizeObserver()
@@ -9,6 +11,10 @@ beforeAll(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+})
+
+afterAll(() => {
+  globalThis.ResizeObserver = originalResizeObserver
 })
 
 function mountPanel(initialHeight: number) {
@@ -62,6 +68,24 @@ describe('observeComposerLayout', () => {
     el.appendChild(spinner)
     el.setAttribute('data-expanded', '')
     await Promise.resolve()
+    expect(onLayoutChange).not.toHaveBeenCalled()
+
+    dispose()
+  })
+
+  it('skips getBoundingClientRect reads when mutations occur only inside data-layout-probe nodes', async () => {
+    const { el } = mountPanel(80)
+    const probe = document.createElement('span')
+    probe.setAttribute('data-layout-probe', '')
+    el.appendChild(probe)
+    const onLayoutChange = vi.fn()
+    const dispose = observeComposerLayout(el, onLayoutChange)
+    const rectSpy = vi.mocked(el.getBoundingClientRect)
+    rectSpy.mockClear()
+
+    probe.replaceChildren(document.createTextNode('typing on one line'))
+    await Promise.resolve()
+    expect(rectSpy).not.toHaveBeenCalled()
     expect(onLayoutChange).not.toHaveBeenCalled()
 
     dispose()

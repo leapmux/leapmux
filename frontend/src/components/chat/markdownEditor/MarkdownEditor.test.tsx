@@ -182,7 +182,7 @@ describe('MarkdownEditor send', () => {
           surface="chat"
           draftKey={DRAFT_KEY}
           onSend={() => request.promise}
-          onSubmittedDraftCleared={cleared}
+          onLayoutChange={cleared}
           onAfterSend={after}
           imperative={{
             sendRef: fn => send = fn,
@@ -193,6 +193,7 @@ describe('MarkdownEditor send', () => {
     ))
     await waitFor(() => expect(send).toBeTypeOf('function'))
     await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('last line'))
+    cleared.mockClear()
     const sending = send?.()
     expect(cleared).not.toHaveBeenCalled()
     if (result === 'edited')
@@ -230,7 +231,7 @@ describe('MarkdownEditor send', () => {
           surface="chat"
           draftKey={DRAFT_KEY}
           onSend={() => {}}
-          onSubmittedDraftCleared={() => { throw failure }}
+          onLayoutChange={() => { throw failure }}
           onAfterSend={after}
           imperative={{
             sendRef: fn => send = fn,
@@ -1548,7 +1549,7 @@ describe('MarkdownEditor surface', () => {
             surface="chat"
             draftKey={KEY}
             onSend={() => { setOpen(false) }}
-            onSubmittedDraftCleared={cleared}
+            onLayoutChange={cleared}
             onMarkdownChange={md => seen.push(md)}
             imperative={{
               sendRef: (fn) => { send = fn },
@@ -1559,6 +1560,7 @@ describe('MarkdownEditor surface', () => {
     ))
     await waitFor(() => expect(send).toBeTypeOf('function'))
     await waitFor(() => expect(seen.at(-1)).toContain('the sent message'))
+    cleared.mockClear()
     const before = seen.length
 
     await send?.()

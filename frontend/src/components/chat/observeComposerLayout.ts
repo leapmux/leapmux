@@ -29,6 +29,10 @@ const LAYOUT_ATTRIBUTE_FILTER = [
  * after teardown so sibling chat panes record the taller viewport when the
  * composer unmounts.
  */
+function isLayoutProbeMutation(record: MutationRecord): boolean {
+  return record.target instanceof Element && Boolean(record.target.closest('[data-layout-probe]'))
+}
+
 export function observeComposerLayout(
   el: HTMLElement,
   onLayoutChange: () => void,
@@ -36,8 +40,8 @@ export function observeComposerLayout(
   let lastHeight = el.getBoundingClientRect().height
   let disposed = false
 
-  const checkHeight = () => {
-    if (disposed || !el.isConnected)
+  const checkHeight = (records: MutationRecord[]) => {
+    if (disposed || !el.isConnected || records.every(isLayoutProbeMutation))
       return
     const nextHeight = el.getBoundingClientRect().height
     if (nextHeight !== lastHeight) {

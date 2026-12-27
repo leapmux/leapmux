@@ -130,8 +130,13 @@ export function createInlineRenameSession<T>(opts: InlineRenameSessionOptions<T>
   }
 
   createEffect(() => {
-    if (editingKey() === null)
+    const key = editingKey()
+    if (key === null)
       return
+    if (!opts.lookup(key)) {
+      setEditingKey(null)
+      return
+    }
     const leaveIfOutside = (event: Event): void => {
       const target = event.target
       if (renameInputEl && target instanceof Node && renameInputEl.contains(target))
@@ -139,10 +144,10 @@ export function createInlineRenameSession<T>(opts: InlineRenameSessionOptions<T>
       if (event.type === 'focusin' && !renameHeldCaret())
         return
       const item = untrack(() => {
-        const key = editingKey()
-        return key === null
+        const currentKey = editingKey()
+        return currentKey === null
           ? undefined
-          : opts.lookup(key)
+          : opts.lookup(currentKey)
       })
       if (item)
         commitEdit(item)

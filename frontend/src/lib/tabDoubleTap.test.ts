@@ -93,7 +93,7 @@ describe('createTabTapController', () => {
       })
 
       expect(activate).toHaveBeenCalledOnce()
-      expect(onDoubleTap).toHaveBeenCalledExactlyOnceWith({ focusSync: true })
+      expect(onDoubleTap).toHaveBeenCalledTimes(1)
 
       // A trailing browser dblclick on the same row is suppressed without bubbling.
       const dbl = makeDblClick()
@@ -186,7 +186,7 @@ describe('createTabTapController', () => {
       // Same-tab second click + dblclick renames.
       ctrl.onRowClick(makeClick(2), { key: 'b', canRename: true, deferSingleTap: false, activate, onDoubleTap })
       ctrl.onRowDblClick(makeDblClick(), { key: 'b', canRename: true, onDoubleTap })
-      expect(onDoubleTap).toHaveBeenCalledExactlyOnceWith({ focusSync: true })
+      expect(onDoubleTap).toHaveBeenCalledTimes(1)
 
       // Close button click sliding neighbor under pointer blocks dblclick on neighbor.
       ctrl.recordExternalClick('__close__')
@@ -269,7 +269,7 @@ describe('createTabTapController', () => {
       })
 
       expect(activate).not.toHaveBeenCalled()
-      expect(onDoubleTap).toHaveBeenCalledExactlyOnceWith({ focusSync: true })
+      expect(onDoubleTap).toHaveBeenCalledTimes(1)
 
       // Advancing further never triggers a stale switch.
       vi.advanceTimersByTime(1000)
@@ -463,6 +463,50 @@ describe('createTabTapController', () => {
       ctrl.onRowClick(makeClick(1, { clientX: 40 }), { key: 'a', canRename: false, deferSingleTap: true, rowEl: row, activate, onDoubleTap })
       expect(activate).toHaveBeenCalledTimes(2)
       expect(onDoubleTap).toHaveBeenCalledTimes(2)
+
+      ctrl.dispose()
+    })
+
+    it('ignores clicks and double-clicks targeting embedded row controls and blocks row-then-control dblclick', () => {
+      vi.useFakeTimers()
+      const ctrl = createTabTapController()
+      const activate = vi.fn()
+      const onDoubleTap = vi.fn()
+      const row = document.createElement('div')
+      const dragHandle = document.createElement('span')
+      dragHandle.dataset.dragHandle = ''
+      const menuButton = document.createElement('button')
+      row.append(dragHandle, menuButton)
+      document.body.appendChild(row)
+
+      // Clicking or double-clicking a drag handle inside the row must neither activate nor rename.
+      const handleClick = makeClick(1)
+      Object.defineProperty(handleClick, 'target', { value: dragHandle })
+      ctrl.onRowClick(handleClick, { key: 'a', canRename: true, deferSingleTap: true, rowEl: row, activate, onDoubleTap })
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 50)
+      expect(activate).not.toHaveBeenCalled()
+
+      const handleDblClick = makeClick(2)
+      Object.defineProperty(handleDblClick, 'target', { value: dragHandle })
+      ctrl.onRowDblClick(handleDblClick, { key: 'a', canRename: true, onDoubleTap })
+      expect(onDoubleTap).not.toHaveBeenCalled()
+
+      // Double-clicking an embedded menu trigger button must not bubble into inline rename.
+      const menuDblClick = makeClick(2)
+      Object.defineProperty(menuDblClick, 'target', { value: menuButton })
+      ctrl.onRowDblClick(menuDblClick, { key: 'a', canRename: true, onDoubleTap })
+      expect(onDoubleTap).not.toHaveBeenCalled()
+
+      // Clicking row 'a' then rapidly clicking an external control (shifting prevClickKey='a',
+      // lastClickKey='__disclosure__') must NOT allow a synthesized dblclick on 'a' to rename.
+      const rowClick = makeClick(1)
+      Object.defineProperty(rowClick, 'target', { value: row })
+      ctrl.onRowClick(rowClick, { key: 'a', canRename: true, deferSingleTap: false, rowEl: row, activate, onDoubleTap })
+      ctrl.recordExternalClick('__disclosure__')
+      const rowDblClick = makeClick(2)
+      Object.defineProperty(rowDblClick, 'target', { value: row })
+      ctrl.onRowDblClick(rowDblClick, { key: 'a', canRename: true, onDoubleTap })
+      expect(onDoubleTap).not.toHaveBeenCalled()
 
       ctrl.dispose()
     })

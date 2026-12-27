@@ -3999,7 +3999,7 @@ func TestClaudeSpanInfoForMixedSpawnAndMultiToolEnvelope(t *testing.T) {
 	mixed := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &mixedSpawnEnv, "parent-1")
 	assert.Equal(t, "spawn-1", mixed.SpanID)
 	assert.True(t, mixed.NoSpan)
-	assert.False(t, mixed.Opening)
+	assert.True(t, mixed.Opening)
 	assert.Zero(t, mixed.SpanColor)
 	assert.Equal(t, []agent.SpanOpen{{SpanID: "bash-1", ParentSpanID: "parent-1", SpanType: "Bash"}}, mixed.ExtraOpens)
 	assert.Empty(t, mixed.ExtraCloses)

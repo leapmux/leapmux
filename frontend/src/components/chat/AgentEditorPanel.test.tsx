@@ -2356,11 +2356,12 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
-          onSubmittedDraftCleared={cleared}
+          onLayoutChange={cleared}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+    cleared.mockClear()
     fireEvent.click(screen.getByTestId('send-button'))
 
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith('', [attachment], ''))
@@ -2423,7 +2424,7 @@ describe('agent editor panel', () => {
   })
 
   it('clears only the submitted draft after an agent switch', async () => {
-    const onSubmittedDraftCleared = vi.fn()
+    const onLayoutChange = vi.fn()
     vi.useRealTimers()
     const [agentId, setAgentId] = createSignal('a1')
     const attachmentA = testAttachment({ filename: 'attachment-a.txt' })
@@ -2443,7 +2444,7 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
-          onSubmittedDraftCleared={onSubmittedDraftCleared}
+          onLayoutChange={onLayoutChange}
         />
       </PreferencesProvider>
     ))
@@ -2465,6 +2466,7 @@ describe('agent editor panel', () => {
 
     setAgentId('a2')
     await waitFor(() => expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('draft b'))
+    onLayoutChange.mockClear()
     finishEnqueue?.()
     // Wait on the draft that the send clears, not on the composer re-opening:
     // the attachment paths open one microtask before the editor clears its
@@ -2475,7 +2477,7 @@ describe('agent editor panel', () => {
     expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('draft b')
     expect((await loadDraft('a2')).content).toBe('draft b')
     expect(getAttachments('a1')).toEqual([])
-    expect(onSubmittedDraftCleared).not.toHaveBeenCalled()
+    expect(onLayoutChange).not.toHaveBeenCalled()
     expect(getAttachments('a2')).toEqual([attachmentB])
   })
 

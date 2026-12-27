@@ -54,7 +54,7 @@ func TestRunningToolElapsedLifecycleAndReplay(t *testing.T) {
 	require.NoError(t, sink.PersistMessage(
 		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"type":"tool_use","name":"Agent"}`)},
-		agent.SpanInfo{SpanID: "span-a", SpanType: "Agent", NoSpan: true, ExtraRunningStarts: []string{"span-a"}},
+		agent.SpanInfo{SpanID: "span-a", SpanType: "Agent", Opening: true, NoSpan: true},
 	))
 	clock.Advance(5 * time.Second).MustWait(t.Context())
 
@@ -154,7 +154,7 @@ func TestRunningToolElapsedTurnEndSessionChangeAndResetCleanup(t *testing.T) {
 	require.NoError(t, sink.PersistMessage(
 		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"type":"tool_use"}`)},
-		agent.SpanInfo{SpanID: "span-nospan", SpanType: "Agent", NoSpan: true, ExtraRunningStarts: []string{"span-nospan"}},
+		agent.SpanInfo{SpanID: "span-nospan", SpanType: "Agent", Opening: true, NoSpan: true},
 	))
 
 	// Turn end prunes entries not in SpanTracker while preserving open spans.
@@ -186,6 +186,65 @@ func TestRunningToolElapsedTurnEndSessionChangeAndResetCleanup(t *testing.T) {
 	stop.Delivered(target)
 	stop.SettleIdleStop()
 	assert.Empty(t, replayedRunningTools(t, svc, "agent-cleanup"))
+}
+
+func TestRunningToolElapsedClearedOnProcessExit(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	svc, sink := setupRootSink(t, "agent-exit-cleanup", withClock(clock))
+	sink.UpdateSessionID("sess-1")
+
+	require.NoError(t, sink.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		agent.MessageContent{Original: []byte(`{"type":"tool_use"}`)},
+		agent.SpanInfo{SpanID: "span-crash", SpanType: "Bash", Opening: true},
+	))
+	clock.Advance(10 * time.Second).MustWait(t.Context())
+	require.Len(t, replayedRunningTools(t, svc, "agent-exit-cleanup"), 1)
+
+	svc.Output.invalidateExitedProcessSessionInfo("agent-exit-cleanup", sink)
+
+	assert.Empty(t, replayedRunningTools(t, svc, "agent-exit-cleanup"),
+		"exited process must not replay growing running_tool elapsed_ms")
+	snap := svc.Output.SessionInfoSnapshot("agent-exit-cleanup")
+	assert.NotContains(t, snap, contracts.SessionInfoKeyRunningTool,
+		"SessionInfoSnapshot must omit running_tool after process exit")
+}
+
+func TestRunningToolElapsedSurvivesReleaseSpanRailUntilClosingRow(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	svc, sink := setupRootSink(t, "agent-release-rail", withClock(clock))
+	sink.UpdateSessionID("sess-1")
+
+	require.NoError(t, sink.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		agent.MessageContent{Original: []byte(`{"type":"tool_use","name":"Workflow"}`)},
+		agent.SpanInfo{SpanID: "span-wf", SpanType: "Workflow", Opening: true},
+	))
+	clock.Advance(4 * time.Second).MustWait(t.Context())
+	require.True(t, svc.Output.rootTracker("agent-release-rail").HasSpan("span-wf"))
+
+	// Releasing the display rail (Claude task_started / ACP late-recognized spawn)
+	// frees the SpanTracker column without dropping running_tool elapsed tracking.
+	sink.ReleaseSpanRail("span-wf")
+	assert.False(t, svc.Output.rootTracker("agent-release-rail").HasSpan("span-wf"))
+
+	clock.Advance(6 * time.Second).MustWait(t.Context())
+	replayed := replayedRunningTools(t, svc, "agent-release-rail")
+	require.Len(t, replayed, 1)
+	assert.Equal(t, "span-wf", replayed[0][contracts.RunningToolFieldSpanId])
+	assert.EqualValues(t, 10000, replayed[0][contracts.RunningToolFieldElapsedMs])
+
+	// Closing the workflow row drops the running_tool entry cleanly.
+	require.NoError(t, sink.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		agent.MessageContent{Original: []byte(`{"type":"tool_result"}`)},
+		agent.SpanInfo{SpanID: "span-wf", SpanType: "Workflow", Closing: true, NoSpan: true},
+	))
+	assert.Empty(t, replayedRunningTools(t, svc, "agent-release-rail"))
 }
 
 func TestRunningToolElapsedBroadcastsInitialZeroOnLiveWatchEvents(t *testing.T) {

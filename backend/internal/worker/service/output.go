@@ -1409,11 +1409,10 @@ type agentOutputSink struct {
 	usageWorkingDir string
 	lastSessionInfo map[string][]byte
 	// The root mutation lock and sessionInfoMu both protect retirement writes.
-	processOutputRetired   atomic.Bool
-	retired                atomic.Bool
-	activePermissionChecks map[runningToolSpanKey]json.RawMessage
-	activeRunningTools     map[runningToolSpanKey]time.Time
-	progress               *generationProgressPublisher
+	processOutputRetired atomic.Bool
+	retired              atomic.Bool
+	activeToolSpans      map[runningToolSpanKey]activeToolSpan
+	progress             *generationProgressPublisher
 
 	// catalogMu protects comparison identity and final catalog admission.
 	// A nested no-op replaces the identity without storing another catalog value.
@@ -1441,10 +1440,13 @@ func (s *agentOutputSink) PersistMessage(source leapmuxv1.MessageSource, content
 	mutation := s.h.transcriptMutationMutex(s.rootAgentID)
 	mutation.RLock()
 	result, err := s.h.persistPreparedMessage(s.agentID, s.agentProvider, source, s.scopeMessage(content), span, s.currentSpanTracker(), todoEvent)
-	if err == nil && len(result.closedSpanIDs) > 0 && content.WriteReceipt.ClaimOutputCompletion() {
-		for _, spanID := range result.closedSpanIDs {
-			owner.dropOutputTail(spanID)
+	if err == nil {
+		if len(result.closedSpanIDs) > 0 && content.WriteReceipt.ClaimOutputCompletion() {
+			for _, spanID := range result.closedSpanIDs {
+				owner.dropOutputTail(spanID)
+			}
 		}
+		s.applyPersistedToolSpans(&result)
 	}
 	mutation.RUnlock()
 	s.finishSpanTransition(result)
@@ -1470,7 +1472,7 @@ func (s *agentOutputSink) PersistTurnEnd(content agent.MessageContent, span agen
 // PersistTurnEndUnpublished stores a turn-end divider row with
 // LANDMARK_KIND_TURN_END and empty-completion validation, without emitting
 // live turn-end activity effects (AgentEvent_TurnEnd, git-status broadcast,
-// or permission-check pruning).
+// permission-check pruning, or running-tool pruning).
 func (s *agentOutputSink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
 	return s.persistTurnEnd(content, span, false)
 }
@@ -1540,6 +1542,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 			owner.dropOutputTail(spanID)
 		}
 	}
+	s.applyPersistedToolSpans(&result)
 	if content.IdempotencyKey != "" {
 		rows, err := s.h.queries.ClaimAgentTurnEnd(bgCtx(), db.ClaimAgentTurnEndParams{
 			AgentID: s.agentID, AgentSessionID: content.AgentSessionID, IdempotencyKey: content.IdempotencyKey,
@@ -1557,14 +1560,9 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	if owner.currentLocked() {
 		tracker := s.currentSpanTracker()
 		s.sessionInfoMu.Lock()
-		for key := range s.activePermissionChecks {
+		for key := range s.activeToolSpans {
 			if !tracker.HasSpan(key.spanID) {
-				delete(s.activePermissionChecks, key)
-			}
-		}
-		for key := range s.activeRunningTools {
-			if !tracker.HasSpan(key.spanID) {
-				delete(s.activeRunningTools, key)
+				delete(s.activeToolSpans, key)
 			}
 		}
 		s.sessionInfoMu.Unlock()
@@ -1760,41 +1758,27 @@ func (s *agentOutputSink) currentSpanTracker() *SpanTracker {
 	return s.spanTracker.Load()
 }
 
-func (s *agentOutputSink) deletePermissionChecksForSpan(spanID string) {
-	if spanID == "" {
+func (s *agentOutputSink) deleteActiveToolSpans(spanIDs ...string) {
+	if s == nil || len(spanIDs) == 0 {
 		return
 	}
 	s.sessionInfoMu.Lock()
-	for key := range s.activePermissionChecks {
-		if key.spanID == spanID {
-			delete(s.activePermissionChecks, key)
+	if len(s.activeToolSpans) > 0 {
+		for key := range s.activeToolSpans {
+			if key.spanID != "" && slices.Contains(spanIDs, key.spanID) {
+				delete(s.activeToolSpans, key)
+			}
 		}
 	}
 	s.sessionInfoMu.Unlock()
 }
 
-func (s *agentOutputSink) clearPermissionChecks() {
-	s.sessionInfoMu.Lock()
-	clear(s.activePermissionChecks)
-	s.sessionInfoMu.Unlock()
-}
-
-func (s *agentOutputSink) deleteRunningToolForSpan(spanID string) {
-	if spanID == "" {
+func (s *agentOutputSink) clearActiveToolSpans() {
+	if s == nil {
 		return
 	}
 	s.sessionInfoMu.Lock()
-	for key := range s.activeRunningTools {
-		if key.spanID == spanID {
-			delete(s.activeRunningTools, key)
-		}
-	}
-	s.sessionInfoMu.Unlock()
-}
-
-func (s *agentOutputSink) clearRunningTools() {
-	s.sessionInfoMu.Lock()
-	clear(s.activeRunningTools)
+	clear(s.activeToolSpans)
 	s.sessionInfoMu.Unlock()
 }
 
@@ -1813,40 +1797,61 @@ func (s *agentOutputSink) now() time.Time {
 	return time.Now()
 }
 
-// recordRunningToolStarted records when a live tool span opened and enqueues an
-// initial elapsed_ms: 0 running_tool update so connected browsers can anchor a
-// local timer without client/Worker clock skew. Re-recording an already open
-// span preserves its original start instant and emits nothing.
-func (s *agentOutputSink) recordRunningToolStarted(sessionID, spanID string) bool {
-	if s == nil || spanID == "" || !s.registeredCurrent() || s.turnPublisherSink().processOutputRetired.Load() {
-		return false
+// recordRunningToolStarts records when live tool spans opened and returns
+// initial elapsed_ms: 0 running_tool events to enqueue after lock release so
+// connected browsers can anchor a local timer without client/Worker clock skew.
+// Re-recording an already open span preserves its original start instant and
+// emits nothing.
+func (s *agentOutputSink) recordRunningToolStarts(sessionID string, spanIDs ...string) []*leapmuxv1.AgentEvent {
+	if s == nil || len(spanIDs) == 0 {
+		return nil
 	}
-	key := runningToolSpanKey{sessionID: sessionID, spanID: spanID}
 	s.sessionInfoMu.Lock()
 	defer s.sessionInfoMu.Unlock()
-	if _, exists := s.activeRunningTools[key]; exists {
-		return false
+	if !s.registeredCurrent() || s.turnPublisherSink().processOutputRetired.Load() {
+		return nil
 	}
-	if s.activeRunningTools == nil {
-		s.activeRunningTools = make(map[runningToolSpanKey]time.Time)
+	var events []*leapmuxv1.AgentEvent
+	for _, spanID := range spanIDs {
+		if spanID == "" {
+			continue
+		}
+		key := runningToolSpanKey{sessionID: sessionID, spanID: spanID}
+		entry := s.activeToolSpans[key]
+		if entry.hasStartedAt {
+			continue
+		}
+		if s.activeToolSpans == nil {
+			s.activeToolSpans = make(map[runningToolSpanKey]activeToolSpan)
+		}
+		entry.startedAt = s.now()
+		entry.hasStartedAt = true
+		s.activeToolSpans[key] = entry
+		if s.h == nil || s.h.watcher == nil {
+			continue
+		}
+		if event := sessionInfoEvent(s.agentID, map[string]any{
+			contracts.SessionInfoKeyRunningTool: runningToolStartPayload(sessionID, spanID, 0),
+		}); event != nil {
+			events = append(events, event)
+		}
 	}
-	s.activeRunningTools[key] = s.now()
-	if s.h == nil || s.h.watcher == nil {
-		return false
+	return events
+}
+
+// applyPersistedToolSpans updates activeToolSpans while the caller still holds
+// the transcript mutation read lock, preventing concurrent updateSessionID,
+// SettleIdleStop, or process-exit retirement from racing with span recording.
+func (s *agentOutputSink) applyPersistedToolSpans(result *messagePersistenceResult) {
+	if s == nil || result == nil {
+		return
 	}
-	event := sessionInfoEvent(s.agentID, map[string]any{
-		contracts.SessionInfoKeyRunningTool: runningToolStartPayload(sessionID, spanID, 0),
-	})
-	if event == nil {
-		return false
-	}
-	s.h.watcher.EnqueueAgentEvent(s.agentID, event)
-	return true
+	s.deleteActiveToolSpans(result.closedSpanIDs...)
+	result.startedEvents = s.recordRunningToolStarts(result.toolSessionID, result.startedToolIDs...)
 }
 
 func (s *agentOutputSink) rebindSpanTrackerLocked() bool {
-	s.clearPermissionChecks()
-	s.clearRunningTools()
+	s.clearActiveToolSpans()
 	hadActive := s.currentSpanTracker() != nil && s.currentSpanTracker().HasActiveSpans()
 	kind := spanTrackerRoot
 	if s.root != nil {
@@ -1866,16 +1871,10 @@ func (s *agentOutputSink) finishSpanTransition(result messagePersistenceResult) 
 	if s == nil {
 		return
 	}
-	for _, spanID := range result.closedSpanIDs {
-		s.deletePermissionChecksForSpan(spanID)
-		s.deleteRunningToolForSpan(spanID)
-	}
-	for _, spanID := range result.endedToolIDs {
-		s.deletePermissionChecksForSpan(spanID)
-		s.deleteRunningToolForSpan(spanID)
-	}
-	for _, spanID := range result.startedToolIDs {
-		s.recordRunningToolStarted(result.toolSessionID, spanID)
+	if s.h != nil && s.h.watcher != nil {
+		for _, event := range result.startedEvents {
+			s.h.watcher.EnqueueAgentEvent(s.agentID, event)
+		}
 	}
 	if s.root == nil && s.registeredCurrent() {
 		if result.spanCommit.BecameActive {
@@ -1890,22 +1889,27 @@ func (s *agentOutputSink) openSpanOnTracker(tracker *SpanTracker, spanID, parent
 	if tracker.OpenSpan(spanID, parentSpanID) && s.root == nil && s.registeredCurrent() {
 		s.h.publishSpanActivity(s.agentID, settleImmediate)
 	}
-	if s.recordRunningToolStarted(s.currentMessageSessionID(), spanID) && s.h != nil && s.h.watcher != nil {
+	if events := s.recordRunningToolStarts(s.currentMessageSessionID(), spanID); len(events) > 0 && s.h != nil && s.h.watcher != nil {
+		for _, event := range events {
+			s.h.watcher.EnqueueAgentEvent(s.agentID, event)
+		}
 		s.h.watcher.DrainAgentEvents(s.agentID)
 	}
 }
 
 func (s *agentOutputSink) closeSpanOnTracker(tracker *SpanTracker, spanID string) {
-	s.deletePermissionChecksForSpan(spanID)
-	s.deleteRunningToolForSpan(spanID)
+	s.deleteActiveToolSpans(spanID)
+	s.releaseSpanRailOnTracker(tracker, spanID)
+}
+
+func (s *agentOutputSink) releaseSpanRailOnTracker(tracker *SpanTracker, spanID string) {
 	if tracker.CloseSpan(spanID) && s.root == nil && s.registeredCurrent() {
 		s.h.publishSpanActivity(s.agentID, settleHeld)
 	}
 }
 
 func (s *agentOutputSink) resetSpansOnTracker(tracker *SpanTracker) {
-	s.clearPermissionChecks()
-	s.clearRunningTools()
+	s.clearActiveToolSpans()
 	if tracker.Reset() && s.root == nil && s.registeredCurrent() {
 		s.h.publishSpanActivity(s.agentID, settleImmediate)
 	}
@@ -1920,6 +1924,10 @@ func (s *agentOutputSink) CloseSpan(spanID string) {
 	// the drop sits on both events.
 	s.progress.dropTail(spanID)
 	s.closeSpanOnTracker(s.currentSpanTracker(), spanID)
+}
+
+func (s *agentOutputSink) ReleaseSpanRail(spanID string) {
+	s.releaseSpanRailOnTracker(s.currentSpanTracker(), spanID)
 }
 
 func (s *agentOutputSink) ResetSpans() {
@@ -2440,14 +2448,9 @@ func (s *agentOutputSink) updateSessionID(sessionID string, update nativeSession
 		// when both lifetimes use the same native ID.
 		liveCleared = s.h.invalidateCachedLiveSessionInfoLocked(s, contracts.SessionInfoKeyModelAPIRetry)
 	}
-	for key := range s.activePermissionChecks {
+	for key := range s.activeToolSpans {
 		if newLifetime || key.sessionID != sessionID {
-			delete(s.activePermissionChecks, key)
-		}
-	}
-	for key := range s.activeRunningTools {
-		if newLifetime || key.sessionID != sessionID {
-			delete(s.activeRunningTools, key)
+			delete(s.activeToolSpans, key)
 		}
 	}
 	s.sessionInfoMu.Unlock()
@@ -2777,6 +2780,12 @@ type runningToolSpanKey struct {
 	spanID    string
 }
 
+type activeToolSpan struct {
+	startedAt       time.Time
+	hasStartedAt    bool
+	permissionCheck json.RawMessage
+}
+
 // cachePermissionCheckLocked retains active checks only. The caller holds sessionInfoMu.
 func (s *agentOutputSink) cachePermissionCheckLocked(value any) {
 	encoded, err := json.Marshal(value)
@@ -2798,29 +2807,49 @@ func (s *agentOutputSink) cachePermissionCheckLocked(value any) {
 	}
 	switch string(fields[contracts.RunningToolFieldPermissionCheck]) {
 	case "true":
-		if s.activePermissionChecks == nil {
-			s.activePermissionChecks = make(map[runningToolSpanKey]json.RawMessage)
+		if s.activeToolSpans == nil {
+			s.activeToolSpans = make(map[runningToolSpanKey]activeToolSpan)
 		}
-		s.activePermissionChecks[key] = encoded
+		entry := s.activeToolSpans[key]
+		entry.permissionCheck = encoded
+		s.activeToolSpans[key] = entry
 	case "null":
-		delete(s.activePermissionChecks, key)
+		entry, ok := s.activeToolSpans[key]
+		if !ok {
+			return
+		}
+		entry.permissionCheck = nil
+		if !entry.hasStartedAt {
+			delete(s.activeToolSpans, key)
+		} else {
+			s.activeToolSpans[key] = entry
+		}
 	}
+}
+
+func (s *agentOutputSink) sortedActiveToolSpanKeysLocked() []runningToolSpanKey {
+	keys := make([]runningToolSpanKey, 0, len(s.activeToolSpans))
+	for key := range s.activeToolSpans {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b runningToolSpanKey) int {
+		return cmp.Or(cmp.Compare(a.sessionID, b.sessionID), cmp.Compare(a.spanID, b.spanID))
+	})
+	return keys
 }
 
 // permissionCheckSnapshots returns active checks in session and span order.
 func (s *agentOutputSink) permissionCheckSnapshots() []json.RawMessage {
 	s.sessionInfoMu.Lock()
 	defer s.sessionInfoMu.Unlock()
-	keys := make([]runningToolSpanKey, 0, len(s.activePermissionChecks))
-	for key := range s.activePermissionChecks {
-		keys = append(keys, key)
+	if len(s.activeToolSpans) == 0 {
+		return nil
 	}
-	slices.SortFunc(keys, func(a, b runningToolSpanKey) int {
-		return cmp.Or(cmp.Compare(a.sessionID, b.sessionID), cmp.Compare(a.spanID, b.spanID))
-	})
-	checks := make([]json.RawMessage, 0, len(keys))
-	for _, key := range keys {
-		checks = append(checks, s.activePermissionChecks[key])
+	var checks []json.RawMessage
+	for _, key := range s.sortedActiveToolSpanKeysLocked() {
+		if check := s.activeToolSpans[key].permissionCheck; len(check) > 0 {
+			checks = append(checks, check)
+		}
 	}
 	return checks
 }
@@ -2830,20 +2859,17 @@ func (s *agentOutputSink) permissionCheckSnapshots() []json.RawMessage {
 func (s *agentOutputSink) runningToolSnapshots() []map[string]any {
 	s.sessionInfoMu.Lock()
 	defer s.sessionInfoMu.Unlock()
-	if len(s.activeRunningTools) == 0 {
+	if s.processOutputRetired.Load() || len(s.activeToolSpans) == 0 {
 		return nil
 	}
 	now := s.now()
-	keys := make([]runningToolSpanKey, 0, len(s.activeRunningTools))
-	for key := range s.activeRunningTools {
-		keys = append(keys, key)
-	}
-	slices.SortFunc(keys, func(a, b runningToolSpanKey) int {
-		return cmp.Or(cmp.Compare(a.sessionID, b.sessionID), cmp.Compare(a.spanID, b.spanID))
-	})
-	snapshots := make([]map[string]any, 0, len(keys))
-	for _, key := range keys {
-		elapsedMs := now.Sub(s.activeRunningTools[key]).Milliseconds()
+	var snapshots []map[string]any
+	for _, key := range s.sortedActiveToolSpanKeysLocked() {
+		entry := s.activeToolSpans[key]
+		if !entry.hasStartedAt {
+			continue
+		}
+		elapsedMs := now.Sub(entry.startedAt).Milliseconds()
 		snapshots = append(snapshots, runningToolStartPayload(key.sessionID, key.spanID, elapsedMs))
 	}
 	return snapshots
@@ -3165,6 +3191,9 @@ func (h *OutputHandler) persistAndEnqueue(agentID string, agentProvider leapmuxv
 		logTodoPersistenceFailure(agentID, span.SpanType, result.todoError)
 	}()
 	result, err = h.persistPreparedMessage(agentID, agentProvider, source, content, span, tracker, event)
+	if err == nil {
+		sink.applyPersistedToolSpans(&result)
+	}
 	return err
 }
 
@@ -3222,8 +3251,8 @@ type messagePersistenceResult struct {
 	spanCommit     spantrack.CommitResult
 	closedSpanIDs  []string
 	startedToolIDs []string
-	endedToolIDs   []string
 	toolSessionID  string
+	startedEvents  []*leapmuxv1.AgentEvent
 }
 
 func (h *OutputHandler) persistMessageRow(
@@ -3259,15 +3288,15 @@ func (h *OutputHandler) persistMessageRow(
 
 	var (
 		transition     spantrack.SpanTransition
+		closedSpanIDs  []string
 		startedToolIDs []string
-		endedToolIDs   []string
 	)
 	if liveCurrent && liveTracker != nil {
 		transition = effectiveSpan.Transition()
+		closedSpanIDs = effectiveSpan.RunningCloses()
 		if content.Completion == "" {
-			startedToolIDs = effectiveSpan.RunningStarts()
+			startedToolIDs = effectiveSpan.RunningStartsExcluding(closedSpanIDs)
 		}
-		endedToolIDs = effectiveSpan.RunningCloses()
 	}
 
 	var depth, spanColor int32
@@ -3303,8 +3332,8 @@ func (h *OutputHandler) persistMessageRow(
 			}
 		}
 		return write, seq, true, messagePersistenceResult{
+			closedSpanIDs:  closedSpanIDs,
 			startedToolIDs: startedToolIDs,
-			endedToolIDs:   endedToolIDs,
 			toolSessionID:  write.params.AgentSessionID,
 		}, nil
 	}
@@ -3350,9 +3379,8 @@ func (h *OutputHandler) persistMessageRow(
 	}
 	return write, seq, true, messagePersistenceResult{
 		spanCommit:     commitResult,
-		closedSpanIDs:  transition.Close,
+		closedSpanIDs:  closedSpanIDs,
 		startedToolIDs: startedToolIDs,
-		endedToolIDs:   endedToolIDs,
 		toolSessionID:  write.params.AgentSessionID,
 	}, nil
 }

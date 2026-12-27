@@ -688,11 +688,13 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 // reserves the tool_use row's color against sink.
 //
 // An assistant envelope takes the FIRST tool_use block's id and tool name as
-// its primary span and collects any remaining distinct non-spawn tool_use
-// blocks in ExtraOpens. A user envelope takes the first tool_result's
-// tool_use_id (looking up its type in sink) as its primary closing span and
-// collects any remaining distinct tool_result ids in ExtraCloses. Every other
-// envelope belongs to no span.
+// its primary span (with Opening: true, and NoSpan: true for subagent spawns)
+// and collects any remaining distinct tool_use blocks in ExtraOpens (with
+// NoSpan: true on spawn entries so they track running_tool elapsed time without
+// opening a rail). A user envelope takes the first tool_result's tool_use_id
+// (looking up its type in sink) as its primary closing span and collects any
+// remaining distinct tool_result ids in ExtraCloses. Every other envelope
+// belongs to no span.
 //
 // Reserving (not opening) is what makes the color available at persist time
 // while the span is still closed, so the tool_use row can carry the color its
@@ -706,20 +708,22 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 // Root and child transcript writes supply their own tracker and parent span ID.
 func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnvelope, parentSpanID string) agent.SpanInfo {
 	info := agent.SpanInfo{ParentSpanID: parentSpanID}
+	var seen map[string]struct{}
+	claimUnique := func(id string) bool {
+		if id == info.SpanID {
+			return false
+		}
+		if seen == nil {
+			seen = make(map[string]struct{})
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return false
+		}
+		seen[id] = struct{}{}
+		return true
+	}
 	switch msgType {
 	case claudeMsgTypeAssistant:
-		var seen map[string]struct{}
-		var seenSpawn map[string]struct{}
-		recordSpawn := func(id string) {
-			if seenSpawn == nil {
-				seenSpawn = make(map[string]struct{})
-			}
-			if _, duplicate := seenSpawn[id]; duplicate {
-				return
-			}
-			seenSpawn[id] = struct{}{}
-			info.ExtraRunningStarts = append(info.ExtraRunningStarts, id)
-		}
 		for _, block := range env.ContentBlocks() {
 			if block.Type != "tool_use" || block.ID == "" {
 				continue
@@ -729,36 +733,23 @@ func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnve
 				info.SpanID = block.ID
 				info.SpanType = block.Name
 				info.NoSpan = spawns
-				info.Opening = !spawns
-				if info.Opening {
+				info.Opening = true
+				if !spawns {
 					info.SpanColor = sink.ReserveSpanColor(info.SpanID, parentSpanID)
-				} else if spawns {
-					recordSpawn(block.ID)
 				}
 				continue
 			}
-			if spawns {
-				recordSpawn(block.ID)
+			if !claimUnique(block.ID) {
 				continue
 			}
-			if info.Opening && block.ID == info.SpanID {
-				continue
-			}
-			if seen == nil {
-				seen = make(map[string]struct{})
-			}
-			if _, duplicate := seen[block.ID]; duplicate {
-				continue
-			}
-			seen[block.ID] = struct{}{}
 			info.ExtraOpens = append(info.ExtraOpens, agent.SpanOpen{
 				SpanID:       block.ID,
 				ParentSpanID: parentSpanID,
 				SpanType:     block.Name,
+				NoSpan:       spawns,
 			})
 		}
 	case claudeMsgTypeUser:
-		var seen map[string]struct{}
 		for _, block := range env.ContentBlocks() {
 			if block.Type != "tool_result" || block.ToolUseID == "" {
 				continue
@@ -769,16 +760,9 @@ func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnve
 				info.Closing = true
 				continue
 			}
-			if block.ToolUseID == info.SpanID {
+			if !claimUnique(block.ToolUseID) {
 				continue
 			}
-			if seen == nil {
-				seen = make(map[string]struct{})
-			}
-			if _, duplicate := seen[block.ToolUseID]; duplicate {
-				continue
-			}
-			seen[block.ToolUseID] = struct{}{}
 			info.ExtraCloses = append(info.ExtraCloses, block.ToolUseID)
 		}
 	}
@@ -1104,6 +1088,9 @@ type claudeToolProgress struct {
 	// frame's OWN tool_use_id is synthetic (`agent_<messageId>` for a subagent
 	// retry), so it identifies nothing the transcript holds and is never read.
 	ParentToolUseID string `json:"parent_tool_use_id"`
+	// Heartbeat marks the `tool_heartbeat` family. Ignored even when
+	// subagent_type is present so a heartbeat never clears an active retry badge.
+	Heartbeat bool `json:"heartbeat"`
 	// SubagentType discriminates the agent_api_retry family. It is read for that
 	// alone and never broadcast: the tool card takes the subagent's name from the
 	// tool_use row's own input.
@@ -1148,9 +1135,10 @@ func parseClaudeToolProgress(content []byte, sessionID string) (map[string]any, 
 		slog.Warn("invalid claude tool_progress JSON", "error", err)
 		return nil, false
 	}
-	// A frame with no parent identifies no tool_use row, so nothing could carry its
-	// badge. The field is nullable on the wire, and a null decodes to "".
-	if frame.ParentToolUseID == "" || frame.SubagentType == "" {
+	// Heartbeat frames never carry retry resolution, and a frame with no parent
+	// identifies no tool_use row. The parent field is nullable on the wire, and a
+	// null decodes to "".
+	if frame.Heartbeat || frame.ParentToolUseID == "" || frame.SubagentType == "" {
 		return nil, false
 	}
 

@@ -85,6 +85,7 @@ func (NopServiceFacets) RequeueDroppedInput(SteerRequest) error           { retu
 
 func (NopServiceFacets) OpenSpan(string, string)               {}
 func (NopServiceFacets) CloseSpan(string)                      {}
+func (NopServiceFacets) ReleaseSpanRail(string)                {}
 func (NopServiceFacets) ResetSpans()                           {}
 func (NopServiceFacets) SetSpanType(string, string)            {}
 func (NopServiceFacets) GetSpanType(string) string             { return "" }
