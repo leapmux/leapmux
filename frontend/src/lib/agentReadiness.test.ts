@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { AgentCheckEntry } from './agentReadiness'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import {
@@ -16,8 +17,11 @@ import {
   agentReadinessBadge,
   agentSignInLabel,
   checkFailedBadge,
+  describeAgentModels,
+  formatLaunchPath,
   isAgentFault,
   isNotInstalledAgent,
+  orderedDiagnosticProviders,
   parseBacktickSegments,
   selectedExecutablePath,
   summarizeAgentModels,
@@ -55,6 +59,13 @@ describe('agentReadiness', () => {
     expect(isNotInstalledAgent(shadowed)).toBe(false)
     expect(isAgentFault({ status: 'done', diagnostic: shadowed })).toBe(true)
     expect(agentAlertVariant({ status: 'done', diagnostic: shadowed })).toBe('warning')
+
+    const brokenOverride = diag({
+      readiness: AgentProviderReadiness.NOT_FOUND,
+      commandOverride: 'LEAPMUX_ZCODE_SCRIPT=/missing/zcode.cjs',
+    })
+    expect(isNotInstalledAgent(brokenOverride)).toBe(false)
+    expect(isAgentFault({ status: 'done', diagnostic: brokenOverride })).toBe(true)
   })
 
   it('classifies faults, alert variants, sign-in labels, paths, and model summaries', () => {
@@ -142,5 +153,42 @@ describe('agentReadiness', () => {
       { text: 'Unclosed `tick stays literal', code: false },
     ])
     expect(parseBacktickSegments('')).toEqual([])
+  })
+
+  it('formats launch PATH using OS or Windows path detection, orders providers, and describes models', () => {
+    expect(formatLaunchPath(['/usr/local/bin', '/usr/bin'], 'linux')).toBe('/usr/local/bin:/usr/bin')
+    expect(formatLaunchPath(['C:\\Users\\dev\\bin', 'C:\\Windows\\System32'], 'windows')).toBe('C:\\Users\\dev\\bin;C:\\Windows\\System32')
+    expect(formatLaunchPath(['C:\\Users\\dev\\bin', 'C:\\Windows\\System32'], 'Windows')).toBe('C:\\Users\\dev\\bin;C:\\Windows\\System32')
+    expect(formatLaunchPath(['C:\\Users\\dev\\bin', 'D:\\Tools'])).toBe('C:\\Users\\dev\\bin;D:\\Tools')
+    expect(formatLaunchPath(['\\\\server\\share\\bin', 'C:\\Tools'])).toBe('\\\\server\\share\\bin;C:\\Tools')
+    expect(formatLaunchPath(['/opt/bin', '/usr/bin'])).toBe('/opt/bin:/usr/bin')
+    expect(formatLaunchPath([], 'windows')).toBe('')
+
+    const unknownProvider = 999 as AgentProvider
+    const diagMap = new Map<AgentProvider, AgentCheckEntry>([
+      [unknownProvider, { status: 'checking' }],
+      [AgentProvider.CODEX, { status: 'checking' }],
+      [AgentProvider.CLAUDE_CODE, { status: 'checking' }],
+    ])
+    expect(orderedDiagnosticProviders(diagMap)).toEqual([
+      AgentProvider.CLAUDE_CODE,
+      AgentProvider.CODEX,
+      unknownProvider,
+    ])
+
+    expect(describeAgentModels(diag())).toBeNull()
+    const single = diag({
+      available: create(AvailableAgentProviderSchema, {
+        provider: AgentProvider.CODEX,
+        optionGroups: [
+          create(AvailableOptionGroupSchema, {
+            id: 'model',
+            defaultValue: 'gpt-6.2-sol',
+            options: [create(AvailableOptionSchema, { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' })],
+          }),
+        ],
+      }),
+    })
+    expect(describeAgentModels(single)).toEqual({ countText: '1 model', defaultModel: 'gpt-6.2-sol' })
   })
 })

@@ -1,11 +1,13 @@
 package launch
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
@@ -33,4 +35,23 @@ func TestFindExecutablesOrdersMatchesAndSkipsInvalidDirectories(t *testing.T) {
 		[]string{name},
 	)
 	assert.Equal(t, []string{firstFile, secondFile}, got)
+}
+
+func TestFindExecutablesWindowsPathExtPriorityAndEmptyInputs(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, findExecutables(nil, ".EXE;.CMD", []string{"codex"}, true))
+	assert.Nil(t, findExecutables([]string{t.TempDir()}, ".EXE;.CMD", nil, true))
+	assert.Nil(t, findExecutables([]string{t.TempDir()}, ".EXE;.CMD", []string{"../bad"}, true))
+
+	dir := t.TempDir()
+	cmdFile := filepath.Join(dir, "Codex.CMD")
+	exeFile := filepath.Join(dir, "codex.exe")
+	subDir := filepath.Join(dir, "codex.bat")
+	require.NoError(t, os.WriteFile(cmdFile, []byte("@echo off\r\n"), 0o600))
+	require.NoError(t, os.WriteFile(exeFile, []byte("exe"), 0o600))
+	require.NoError(t, os.Mkdir(subDir, 0o700))
+
+	got := findExecutables([]string{dir}, ".EXE;.CMD;.BAT", []string{"codex"}, true)
+	assert.Equal(t, []string{exeFile, cmdFile}, got)
 }

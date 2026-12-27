@@ -490,6 +490,61 @@ func TestDoctorProvider_Regressions(t *testing.T) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, "version probe timed out", rows[0].(map[string]any)["version_error"])
 	})
+
+	t.Run("prefers error-free worker environment across concurrent providers and flags NOT_FOUND with CommandOverride as fault", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "w-env", Online: true}},
+		}
+		wk := &fakeDiagnoseWorker{
+			name: "env-box",
+			os:   "linux",
+			fn: func(_ context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
+				if req.GetProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE {
+					return &leapmuxv1.DiagnoseAgentProviderResponse{
+						Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+							Provider:        req.GetProvider(),
+							Readiness:       leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND,
+							CommandOverride: "LEAPMUX_ZCODE_SCRIPT=/missing/zcode.cjs",
+							Hint:            "Fix LEAPMUX_ZCODE_SCRIPT.",
+						},
+						Environment: &leapmuxv1.AgentLaunchEnvironment{
+							Shell: "/bin/zsh",
+							Error: "transient login shell timeout",
+						},
+					}, nil
+				}
+				return &leapmuxv1.DiagnoseAgentProviderResponse{
+					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+						Provider:  req.GetProvider(),
+						Readiness: leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND,
+					},
+					Environment: &leapmuxv1.AgentLaunchEnvironment{
+						Shell:      "/bin/zsh",
+						LoginShell: true,
+						Path:       []string{"/usr/local/bin", "/usr/bin"},
+					},
+				}, nil
+			},
+		}
+		h := startHubChannelHarness(t, hub, wk)
+
+		outJSON := runControl(t, "doctor", "--provider", "all", "--hub", h.url, "--json")
+		assert.Equal(t, cli.ExitFailure, outJSON.Code)
+		var env struct {
+			Data doctorProviderReport `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(outJSON.Stdout), &env))
+		assert.False(t, env.Data.Healthy)
+		require.Len(t, env.Data.Workers, 1)
+		assert.Empty(t, env.Data.Workers[0].Error)
+		assert.Equal(t, []string{"/usr/local/bin", "/usr/bin"}, env.Data.Workers[0].Path)
+
+		outText := runControlText(t, "doctor", "--provider", "all", "--hub", h.url)
+		assert.Equal(t, cli.ExitFailure, outText.Code)
+		assert.Contains(t, outText.Stdout, "[fail] ZCode")
+		assert.Contains(t, outText.Stdout, "Fix LEAPMUX_ZCODE_SCRIPT.")
+		assert.NotContains(t, outText.Stdout, "transient login shell timeout")
+	})
 }
 
 func errTestChannelOpenFailed() error {

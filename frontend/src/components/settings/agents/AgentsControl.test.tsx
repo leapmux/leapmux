@@ -578,4 +578,102 @@ describe('AgentsControl', () => {
     expect(screen.getByText('/usr/local/bin:/usr/bin')).toBeTruthy()
     expect(screen.queryByText('transient shell timeout')).toBeNull()
   })
+
+  it('replaces an earlier sweep error when a sibling succeeds, lets single-agent refresh update environment, and reports empty diagnostics', async () => {
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-1', online: true }),
+    ])
+    mocks.listAvailableProviders.mockResolvedValue(create(ListAvailableProvidersResponseSchema, { providers: [] }))
+
+    let sweepNumber = 0
+    const slowClaude = deferred<DiagnoseAgentProviderResponse>()
+    mocks.diagnoseAgentProvider.mockImplementation((_workerId: string, req: { provider: AgentProvider, refresh?: boolean }) => {
+      if (sweepNumber === 0 && req.refresh && req.provider === AgentProvider.CODEX) {
+        return Promise.resolve(create(DiagnoseAgentProviderResponseSchema, {
+          environment: create(AgentLaunchEnvironmentSchema, {
+            shell: '/bin/bash',
+            loginShell: false,
+            path: ['/custom/bin'],
+          }),
+          diagnostic: create(AgentProviderDiagnosticSchema, {
+            provider: AgentProvider.CODEX,
+            readiness: AgentProviderReadiness.READY,
+            version: '0.200.0',
+          }),
+        }))
+      }
+      if (sweepNumber === 0) {
+        if (req.provider === AgentProvider.CLAUDE_CODE)
+          return slowClaude.promise
+        if (req.provider === AgentProvider.PI) {
+          return Promise.resolve(create(DiagnoseAgentProviderResponseSchema, {
+            environment: create(AgentLaunchEnvironmentSchema, {
+              shell: '/usr/bin/zsh',
+              error: 'initial shell timeout',
+            }),
+          }))
+        }
+        return Promise.resolve(create(DiagnoseAgentProviderResponseSchema, {
+          environment: create(AgentLaunchEnvironmentSchema, {
+            shell: '/usr/bin/zsh',
+            error: 'initial shell timeout',
+          }),
+          diagnostic: create(AgentProviderDiagnosticSchema, {
+            provider: req.provider,
+            readiness: req.provider === AgentProvider.CODEX
+              ? AgentProviderReadiness.READY
+              : AgentProviderReadiness.NOT_FOUND,
+          }),
+        }))
+      }
+      return Promise.resolve(create(DiagnoseAgentProviderResponseSchema, {
+        environment: create(AgentLaunchEnvironmentSchema, {
+          shell: '/usr/bin/zsh',
+          error: 'shell broke on recheck',
+        }),
+        diagnostic: create(AgentProviderDiagnosticSchema, {
+          provider: req.provider,
+          readiness: AgentProviderReadiness.NOT_FOUND,
+        }),
+      }))
+    })
+
+    render(() => <AgentsControl />)
+    await waitFor(() => {
+      expect(screen.getByText('Not checked')).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /build-box/i }))
+    await waitFor(() => {
+      expect(screen.getByText('initial shell timeout')).toBeTruthy()
+      expect(screen.getByText('Empty diagnostic response.')).toBeTruthy()
+    })
+
+    // Sibling error-free reply replaces the earlier transient error in the same sweep.
+    slowClaude.resolve(diagResponse(AgentProvider.CLAUDE_CODE, AgentProviderReadiness.READY))
+    await waitFor(() => {
+      expect(screen.getByText('/usr/local/bin:/usr/bin')).toBeTruthy()
+      expect(screen.queryByText('initial shell timeout')).toBeNull()
+    })
+
+    // Single-agent refresh overwrites the environment directly.
+    const codexRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.CODEX}`)
+    fireEvent.click(within(codexRow).getByRole('button', { name: 'Check Again' }))
+    await waitFor(() => {
+      expect(screen.getByText('/custom/bin')).toBeTruthy()
+      expect(screen.getByText('0.200.0')).toBeTruthy()
+    })
+
+    // A new full worker Check Again replaces the previous sweep's error-free environment if the shell now fails.
+    sweepNumber = 1
+    const panel = screen.getByTestId('agent-diagnostic-panel')
+    const [workerCheckAgain] = within(panel).getAllByRole('button', { name: 'Check Again' })
+    await waitFor(() => {
+      expect((workerCheckAgain as HTMLButtonElement).disabled).toBe(false)
+    })
+    fireEvent.click(workerCheckAgain!)
+    await waitFor(() => {
+      expect(screen.getByText('shell broke on recheck')).toBeTruthy()
+    })
+  })
 })
