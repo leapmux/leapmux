@@ -580,6 +580,20 @@ test.describe('agent input queue', () => {
     await expect(attachmentPills(page)).toContainText('notes.txt')
     // The strip is a part of the composer box, so it adds no child and no gap to the column.
     await expect(visibleOnly(page.getByTestId('composer-box')).getByTestId('attachment-strip')).toBeVisible()
+    // The strip keeps the distance of the [+] button from each edge of the box, and from the [+] button itself.
+    const edges = await visibleOnly(page.getByTestId('composer-box')).evaluate((box) => {
+      const rect = (testId: string) => box.querySelector(`[data-testid="${testId}"]`)!.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      const border = Number.parseFloat(getComputedStyle(box).borderTopWidth)
+      const strip = rect('attachment-strip')
+      const plus = rect('composer-plus-trigger')
+      return {
+        plus: Math.round(plus.left - outer.left - border),
+        strip: [strip.left - outer.left - border, strip.top - outer.top - border, outer.right - border - strip.right, plus.top - strip.bottom].map(Math.round),
+      }
+    })
+    expect(edges.plus).toBeGreaterThan(0)
+    expect(edges.strip, 'left, top, right, and the gap to the [+] button').toEqual(Array.from({ length: 4 }, () => edges.plus))
 
     // Measure the composer column's flex children.
     // The inner ProseMirror element excludes its container border and padding, so its rectangle cannot measure the actual gap.
