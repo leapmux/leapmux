@@ -20,13 +20,14 @@ const (
 )
 
 var (
-	urlPattern             = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>)\]}]+`)
-	bearerPattern          = regexp.MustCompile(`(?i)\b(Bearer[ \t]+)([^\s"',;)}\]]+)`)
+	quotedPlaceholder      = regexp.QuoteMeta(placeholder)
+	urlPattern             = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://(?:` + quotedPlaceholder + `|[^\s"'<>)\]}])+`)
+	bearerPattern          = regexp.MustCompile(`(?i)\b(Bearer[ \t]+)(?:` + quotedPlaceholder + `|[^\s"',;)}\]])+`)
 	knownTokenPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{8,}|xox[A-Za-z]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{12,}|eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,})`)
-	equalsAssignPattern    = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*[ \t]*=[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|[^\s,;&)}\]]+)`)
+	equalsAssignPattern    = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*[ \t]*=[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;&)}\]])+)`)
 	jsonAssignPattern      = regexp.MustCompile(`(?i)("[A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*"[ \t]*:[ \t]*)"[^"\n]+"`)
-	lineColonAssignPattern = regexp.MustCompile(`(?m)(?i)^([ \t]*[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|[^\s,;)}\]]+)`)
-	compoundColonPattern   = regexp.MustCompile(`(?i)(^|[ \t])((?:[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*|[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*)[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|[^\s,;)}\]]+)`)
+	lineColonAssignPattern = regexp.MustCompile(`(?m)(?i)^([ \t]*[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
+	compoundColonPattern   = regexp.MustCompile(`(?i)(^|[ \t])((?:[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*|[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*)[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
 	emailPattern           = regexp.MustCompile(`(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
 )
 

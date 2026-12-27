@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,14 +25,20 @@ import (
 )
 
 type fakeDiagnoseWorker struct {
-	name string
-	fn   func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error)
+	name       string
+	fn         func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error)
+	timedProbe chan struct{}
 }
 
 func (f *fakeDiagnoseWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
 		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: f.name})
+	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
+		if f.timedProbe != nil {
+			<-f.timedProbe
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListBrowserDevServersResponse{})
 	case leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure:
 		var in leapmuxv1.DiagnoseAgentProviderRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -73,11 +80,12 @@ func TestDoctorProvider_UsageAndOfflineWorker(t *testing.T) {
 }
 
 func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
-	t.Run("one provider across online and offline Workers in JSON, TSV, and text", func(t *testing.T) {
+	t.Run("one provider across two online Workers and an offline Worker in JSON, TSV, and text", func(t *testing.T) {
 		hub := &recordingHub{
 			workers: []*leapmuxv1.Worker{
 				{Id: "w1", Online: true},
-				{Id: "w2", Online: false},
+				{Id: "w2", Online: true},
+				{Id: "w3", Online: false},
 			},
 		}
 		wk := &fakeDiagnoseWorker{
@@ -118,7 +126,7 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 		}
 		h := startHubChannelHarness(t, hub, wk)
 
-		// JSON output: exit 1, healthy=false, both Workers represented.
+		// JSON output: exit 1, healthy=false, all three Workers represented in order.
 		oJSON := runControl(t, "doctor", "--provider", "codex", "--hub", h.url, "--json")
 		assert.Equal(t, cli.ExitFailure, oJSON.Code)
 		var env struct {
@@ -126,37 +134,47 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(oJSON.Stdout), &env), oJSON.Stdout)
 		assert.False(t, env.Data.Healthy)
-		require.Len(t, env.Data.Providers, 2)
-		assert.Equal(t, "w1", env.Data.Providers[0].WorkerID)
-		assert.Equal(t, "build-box", env.Data.Providers[0].Worker)
-		assert.True(t, env.Data.Providers[0].Online)
-		assert.Equal(t, "codex", env.Data.Providers[0].Provider)
-		assert.Equal(t, "signed_out", env.Data.Providers[0].Readiness)
-		assert.Equal(t, "0.180.0", env.Data.Providers[0].Version)
-		assert.Equal(t, "signed_out", env.Data.Providers[0].SignIn)
-		assert.Equal(t, "~/.local/bin/codex", env.Data.Providers[0].Path)
-		assert.Equal(t, 1, env.Data.Providers[0].Models)
-		assert.Equal(t, "gpt-6.2-sol", env.Data.Providers[0].DefaultModel)
-		assert.Equal(t, "w2", env.Data.Providers[1].WorkerID)
-		assert.False(t, env.Data.Providers[1].Online)
-		assert.Equal(t, "worker_offline", env.Data.Providers[1].Readiness)
-		require.Len(t, env.Data.Workers, 2)
+		require.Len(t, env.Data.Providers, 3)
+		for i, wantID := range []string{"w1", "w2"} {
+			assert.Equal(t, wantID, env.Data.Providers[i].WorkerID)
+			assert.Equal(t, "build-box", env.Data.Providers[i].Worker)
+			assert.True(t, env.Data.Providers[i].Online)
+			assert.Equal(t, "codex", env.Data.Providers[i].Provider)
+			assert.Equal(t, "signed_out", env.Data.Providers[i].Readiness)
+			assert.Equal(t, "0.180.0", env.Data.Providers[i].Version)
+			assert.Equal(t, "signed_out", env.Data.Providers[i].SignIn)
+			assert.Equal(t, "~/.local/bin/codex", env.Data.Providers[i].Path)
+			assert.Equal(t, 1, env.Data.Providers[i].Models)
+			assert.Equal(t, "gpt-6.2-sol", env.Data.Providers[i].DefaultModel)
+		}
+		assert.Equal(t, "w3", env.Data.Providers[2].WorkerID)
+		assert.False(t, env.Data.Providers[2].Online)
+		assert.Equal(t, "worker_offline", env.Data.Providers[2].Readiness)
+		require.Len(t, env.Data.Workers, 3)
+		assert.Equal(t, "w1", env.Data.Workers[0].WorkerID)
 		assert.Equal(t, "/usr/bin/zsh", env.Data.Workers[0].Shell)
+		assert.Equal(t, "w2", env.Data.Workers[1].WorkerID)
+		assert.Equal(t, "/usr/bin/zsh", env.Data.Workers[1].Shell)
+		assert.Equal(t, "w3", env.Data.Workers[2].WorkerID)
+		assert.False(t, env.Data.Workers[2].Online)
 
-		// Text output matches structured layout.
+		// Text output matches structured layout for both online Workers and the offline Worker.
 		oText := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url)
 		assert.Equal(t, cli.ExitFailure, oText.Code)
-		assert.Contains(t, oText.Stdout, "build-box (online)")
-		assert.Contains(t, oText.Stdout, "[fail] Codex")
+		assert.Equal(t, 2, strings.Count(oText.Stdout, "build-box (online)"))
+		assert.Equal(t, 2, strings.Count(oText.Stdout, "[fail] Codex"))
 		assert.Contains(t, oText.Stdout, "~/.local/bin/codex (also /usr/local/bin/codex)")
 		assert.Contains(t, oText.Stdout, "OPENAI_API_KEY: not set")
+		assert.Contains(t, oText.Stdout, "w3 (offline)")
 		assert.Contains(t, oText.Stdout, "[warn] not checked")
 
-		// TSV output prints Providers table.
+		// TSV output prints Providers table with all three Workers.
 		oTSV := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url, "--format", "tsv")
 		assert.Equal(t, cli.ExitFailure, oTSV.Code)
 		assert.Contains(t, oTSV.Stdout, "WORKER ID\tWORKER\tONLINE\tPROVIDER\tREADINESS")
 		assert.Contains(t, oTSV.Stdout, "w1\tbuild-box\ttrue\tcodex\tsigned_out")
+		assert.Contains(t, oTSV.Stdout, "w2\tbuild-box\ttrue\tcodex\tsigned_out")
+		assert.Contains(t, oTSV.Stdout, "w3\tw3\tfalse\tcodex\tworker_offline")
 	})
 
 	t.Run("all mode treats not_found without file as healthy and not_found with file or check_failed as fault", func(t *testing.T) {
@@ -236,79 +254,134 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 }
 
 func TestDoctorProvider_UsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *testing.T) {
-	hub := &recordingHub{
-		workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
-	}
-	var (
-		inFlight      atomic.Int32
-		peakInFlight  atomic.Int32
-		totalCalls    atomic.Int32
-		firstEntered  = make(chan struct{})
-		release       = make(chan struct{})
-		deadlinesMu   sync.Mutex
-		seenDeadlines []time.Duration
-		firstOnce     sync.Once
-	)
-	wk := &fakeDiagnoseWorker{
-		name: "ipc-worker",
-		fn: func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
-			cur := inFlight.Add(1)
-			defer inFlight.Add(-1)
-			for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
-			}
-			totalCalls.Add(1)
-			if deadline, ok := ctx.Deadline(); ok {
-				deadlinesMu.Lock()
-				seenDeadlines = append(seenDeadlines, time.Until(deadline))
-				deadlinesMu.Unlock()
-			}
-			firstOnce.Do(func() { close(firstEntered) })
-			<-release
-			return &leapmuxv1.DiagnoseAgentProviderResponse{
-				Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
-					Provider:  req.GetProvider(),
-					Readiness: leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY,
-				},
-			}, nil
-		},
-	}
-
-	// Start local IPC server and limit the timed lane HTTPClient to 100 ms, as in TestBrowserCalls_UseTheUntimedLane.
-	startSpawnIPC(t, hub, wk)
-	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-	t.Setenv(controlenv.TabIDVariable, "agent-1")
-	peer, err := control.NewClientFromEnv("")
-	require.NoError(t, err)
-	ipc, ok := peer.(*control.WorkerIPCClient)
-	require.True(t, ok)
-	capped := *ipc.HTTPClient
-	capped.Timeout = 100 * time.Millisecond
-	ipc.HTTPClient = &capped
-
-	// Confirm the timed lane gives up at 100 ms while our doctor calls wait > 150 ms on the untimed lane.
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		res := diagnoseWorkerProviders(s, hub.workers[0], agentlabels.AllProviders(), true, false)
-		for _, r := range res.rows {
-			assert.Equal(t, "ready", r.Readiness, "provider=%s err=%s", r.Provider, r.Error)
+	t.Run("end-to-end command sends a 1-hour deadline through openStreamSession", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
 		}
-	}()
+		var (
+			mu       sync.Mutex
+			deadline time.Duration
+		)
+		wk := &fakeDiagnoseWorker{
+			name: "ipc-worker",
+			fn: func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
+				if d, ok := ctx.Deadline(); ok {
+					mu.Lock()
+					deadline = time.Until(d)
+					mu.Unlock()
+				}
+				return &leapmuxv1.DiagnoseAgentProviderResponse{
+					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+						Provider:  req.GetProvider(),
+						Readiness: leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY,
+					},
+				}, nil
+			},
+		}
+		startSpawnIPC(t, hub, wk)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		t.Setenv(controlenv.TabIDVariable, "agent-1")
 
-	<-firstEntered
-	time.Sleep(180 * time.Millisecond)
-	close(release)
-	<-done
+		out := runControl(t, "doctor", "--provider", "codex")
+		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		mu.Lock()
+		got := deadline
+		mu.Unlock()
+		assert.True(t, got >= 59*time.Minute && got <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", got)
+	})
 
-	assert.Equal(t, int32(len(agentlabels.AllProviders())), totalCalls.Load())
-	assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency), "at most 4 calls may run concurrently per Worker")
-	assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2), "multiple calls should run in parallel")
-	require.NotEmpty(t, seenDeadlines)
-	for _, d := range seenDeadlines {
-		assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
-	}
+	t.Run("15 held providers outlive a 100 ms timed lane and cap concurrency at 4", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+		}
+		var (
+			inFlight      atomic.Int32
+			peakInFlight  atomic.Int32
+			totalCalls    atomic.Int32
+			firstEntered  = make(chan struct{})
+			release       = make(chan struct{})
+			probeRelease  = make(chan struct{})
+			deadlinesMu   sync.Mutex
+			seenDeadlines []time.Duration
+			firstOnce     sync.Once
+		)
+		t.Cleanup(func() {
+			close(probeRelease)
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		})
+		wk := &fakeDiagnoseWorker{
+			name:       "ipc-worker",
+			timedProbe: probeRelease,
+			fn: func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
+				cur := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
+				}
+				totalCalls.Add(1)
+				if deadline, ok := ctx.Deadline(); ok {
+					deadlinesMu.Lock()
+					seenDeadlines = append(seenDeadlines, time.Until(deadline))
+					deadlinesMu.Unlock()
+				}
+				firstOnce.Do(func() { close(firstEntered) })
+				<-release
+				return &leapmuxv1.DiagnoseAgentProviderResponse{
+					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+						Provider:  req.GetProvider(),
+						Readiness: leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY,
+					},
+				}, nil
+			},
+		}
+
+		// Start local IPC server and limit the timed lane HTTPClient to 100 ms, as in TestBrowserCalls_UseTheUntimedLane.
+		startSpawnIPC(t, hub, wk)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		t.Setenv(controlenv.TabIDVariable, "agent-1")
+		peer, err := control.NewClientFromEnv("")
+		require.NoError(t, err)
+		ipc, ok := peer.(*control.WorkerIPCClient)
+		require.True(t, ok)
+		capped := *ipc.HTTPClient
+		capped.Timeout = 100 * time.Millisecond
+		ipc.HTTPClient = &capped
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			res := diagnoseWorkerProviders(s, hub.workers[0], agentlabels.AllProviders(), true, false)
+			for _, r := range res.rows {
+				assert.Equal(t, "ready", r.Readiness, "provider=%s err=%s", r.Provider, r.Error)
+			}
+		}()
+
+		<-firstEntered
+		// Confirm a held RPC on the timed lane gives up at its 100 ms limit while the untimed calls stay alive.
+		var probeResp leapmuxv1.ListBrowserDevServersResponse
+		probeErr := callInnerRPC(ctx, ipc, "worker-A", leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, &leapmuxv1.ListBrowserDevServersRequest{}, &probeResp)
+		require.Error(t, probeErr, "the timed lane must give up at its 100 ms limit")
+		select {
+		case <-done:
+			t.Fatal("diagnoseWorkerProviders ended while the Worker still held its calls")
+		default:
+		}
+		close(release)
+		<-done
+
+		assert.Equal(t, int32(len(agentlabels.AllProviders())), totalCalls.Load())
+		assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency), "at most 4 calls may run concurrently per Worker")
+		assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2), "multiple calls should run in parallel")
+		require.NotEmpty(t, seenDeadlines)
+		for _, d := range seenDeadlines {
+			assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
+		}
+	})
 }

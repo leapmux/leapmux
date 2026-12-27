@@ -132,6 +132,16 @@ export const helpText = style({
   color: 'var(--muted-foreground)',
 })
 
+// Override Oat's `[role="alert"] { display: flex; gap: var(--space-3) }` so the
+// bold label flows inline with the error or hint and `alertLine` stacks below.
+export const alertBlock = style({
+  selectors: {
+    '&[role="alert"]': {
+      display: 'block',
+    },
+  },
+})
+
 export const alertLine = style({
   display: 'block',
   marginTop: '2px',

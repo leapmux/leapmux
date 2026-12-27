@@ -1378,10 +1378,16 @@ type fakeProvidersWorker struct {
 	refreshFn    func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error)
 	listCalls    atomic.Int32
 	refreshCalls atomic.Int32
+	timedProbe   chan struct{}
 }
 
 func (f *fakeProvidersWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
+		if f.timedProbe != nil {
+			<-f.timedProbe
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListBrowserDevServersResponse{})
 	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
 		f.listCalls.Add(1)
 		f.mu.Lock()
@@ -1553,6 +1559,24 @@ func TestAgentProviders_OptionsSingleMissingRefreshAndWorkers(t *testing.T) {
 
 		data := runControl(t, "agent", "providers", "--options", "--worker", "worker-B", "--hub", h.url).Data(t)
 		assert.Equal(t, "worker-B", data["worker_id"])
+		h.mu.Lock()
+		_, openedWorkerA := h.workers["worker-A"]
+		_, openedWorkerB := h.workers["worker-B"]
+		h.mu.Unlock()
+		assert.False(t, openedWorkerA, "must not open a channel to worker-A when --worker worker-B is selected")
+		assert.True(t, openedWorkerB, "must open a channel to worker-B")
+		rows := data["providers"].([]any)
+		require.Len(t, rows, 1)
+		codex := rows[0].(map[string]any)
+		assert.Equal(t, "Codex", codex["name"])
+		assert.Equal(t, "2026-12-27T14:00:00Z", codex["option_groups_updated_at"])
+		groups := codex["option_groups"].([]any)
+		require.Len(t, groups, 1)
+		choices := groups[0].(map[string]any)["choices"].([]any)
+		require.Len(t, choices, 1)
+		choice := choices[0].(map[string]any)
+		assert.Equal(t, "gpt-6.2-sol", choice["id"])
+		assert.Equal(t, "openai", choice["vendor"])
 
 		hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
 		off := runControl(t, "agent", "providers", "--options", "--worker", "worker-off", "--hub", h.url)
@@ -1562,76 +1586,129 @@ func TestAgentProviders_OptionsSingleMissingRefreshAndWorkers(t *testing.T) {
 }
 
 func TestAgentProviders_RefreshUsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *testing.T) {
-	allProviders := agentlabels.AllProviders()
-	avail := make([]*leapmuxv1.AvailableAgentProvider, 0, len(allProviders))
-	for _, p := range allProviders {
-		avail = append(avail, &leapmuxv1.AvailableAgentProvider{Provider: p})
-	}
-	var (
-		inFlight      atomic.Int32
-		peakInFlight  atomic.Int32
-		firstEntered  = make(chan struct{})
-		release       = make(chan struct{})
-		deadlinesMu   sync.Mutex
-		seenDeadlines []time.Duration
-		firstOnce     sync.Once
-	)
-	wk := &fakeProvidersWorker{
-		providers: avail,
-		refreshFn: func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error) {
-			cur := inFlight.Add(1)
-			defer inFlight.Add(-1)
-			for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
+	t.Run("end-to-end command sends a 1-hour deadline through openStreamSession", func(t *testing.T) {
+		var (
+			mu       sync.Mutex
+			deadline time.Duration
+		)
+		wk := &fakeProvidersWorker{
+			providers: []*leapmuxv1.AvailableAgentProvider{
+				sampleCodexAvailable("gpt-6.2-sol", "2026-12-27T14:00:00Z"),
+			},
+			refreshFn: func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error) {
+				if d, ok := ctx.Deadline(); ok {
+					mu.Lock()
+					deadline = time.Until(d)
+					mu.Unlock()
+				}
+				return &leapmuxv1.RefreshProviderOptionCatalogResponse{
+					Provider: sampleCodexAvailable("gpt-6.2-sol", "2026-12-27T15:00:00Z"),
+				}, nil
+			},
+		}
+		hub := &recordingHub{workers: workerRows("worker-A")}
+		startSpawnIPC(t, hub, wk)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		t.Setenv(controlenv.TabIDVariable, "agent-1")
+
+		out := runControl(t, "agent", "providers", "--options", "--refresh")
+		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		mu.Lock()
+		got := deadline
+		mu.Unlock()
+		assert.True(t, got >= 59*time.Minute && got <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", got)
+	})
+
+	t.Run("15 held providers outlive a 100 ms timed lane and cap concurrency at 4", func(t *testing.T) {
+		allProviders := agentlabels.AllProviders()
+		avail := make([]*leapmuxv1.AvailableAgentProvider, 0, len(allProviders))
+		for _, p := range allProviders {
+			avail = append(avail, &leapmuxv1.AvailableAgentProvider{Provider: p})
+		}
+		var (
+			inFlight      atomic.Int32
+			peakInFlight  atomic.Int32
+			firstEntered  = make(chan struct{})
+			release       = make(chan struct{})
+			probeRelease  = make(chan struct{})
+			deadlinesMu   sync.Mutex
+			seenDeadlines []time.Duration
+			firstOnce     sync.Once
+		)
+		t.Cleanup(func() {
+			close(probeRelease)
+			select {
+			case <-release:
+			default:
+				close(release)
 			}
-			if deadline, ok := ctx.Deadline(); ok {
-				deadlinesMu.Lock()
-				seenDeadlines = append(seenDeadlines, time.Until(deadline))
-				deadlinesMu.Unlock()
-			}
-			firstOnce.Do(func() { close(firstEntered) })
-			<-release
-			return &leapmuxv1.RefreshProviderOptionCatalogResponse{
-				Provider: &leapmuxv1.AvailableAgentProvider{Provider: req.GetProvider()},
-			}, nil
-		},
-	}
+		})
+		wk := &fakeProvidersWorker{
+			providers:  avail,
+			timedProbe: probeRelease,
+			refreshFn: func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error) {
+				cur := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
+				}
+				if deadline, ok := ctx.Deadline(); ok {
+					deadlinesMu.Lock()
+					seenDeadlines = append(seenDeadlines, time.Until(deadline))
+					deadlinesMu.Unlock()
+				}
+				firstOnce.Do(func() { close(firstEntered) })
+				<-release
+				return &leapmuxv1.RefreshProviderOptionCatalogResponse{
+					Provider: &leapmuxv1.AvailableAgentProvider{Provider: req.GetProvider()},
+				}, nil
+			},
+		}
 
-	hub := &recordingHub{workers: workerRows("worker-A")}
-	startSpawnIPC(t, hub, wk)
-	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-	t.Setenv(controlenv.TabIDVariable, "agent-1")
-	peer, err := control.NewClientFromEnv("")
-	require.NoError(t, err)
-	ipc, ok := peer.(*control.WorkerIPCClient)
-	require.True(t, ok)
-	capped := *ipc.HTTPClient
-	capped.Timeout = 100 * time.Millisecond
-	ipc.HTTPClient = &capped
+		hub := &recordingHub{workers: workerRows("worker-A")}
+		startSpawnIPC(t, hub, wk)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		t.Setenv(controlenv.TabIDVariable, "agent-1")
+		peer, err := control.NewClientFromEnv("")
+		require.NoError(t, err)
+		ipc, ok := peer.(*control.WorkerIPCClient)
+		require.True(t, ok)
+		capped := *ipc.HTTPClient
+		capped.Timeout = 100 * time.Millisecond
+		ipc.HTTPClient = &capped
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
 
-	done := make(chan struct{})
-	var errs []string
-	go func() {
-		defer close(done)
-		_, errs = refreshProviderCatalogs(s, "worker-A", avail)
-	}()
+		done := make(chan struct{})
+		var errs []string
+		go func() {
+			defer close(done)
+			_, errs = refreshProviderCatalogs(s, "worker-A", avail)
+		}()
 
-	<-firstEntered
-	time.Sleep(180 * time.Millisecond)
-	close(release)
-	<-done
+		<-firstEntered
+		// Confirm a held RPC on the timed lane gives up at its 100 ms limit while the untimed calls stay alive.
+		var probeResp leapmuxv1.ListBrowserDevServersResponse
+		probeErr := callInnerRPC(ctx, ipc, "worker-A", leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, &leapmuxv1.ListBrowserDevServersRequest{}, &probeResp)
+		require.Error(t, probeErr, "the timed lane must give up at its 100 ms limit")
+		select {
+		case <-done:
+			t.Fatal("refreshProviderCatalogs ended while the Worker still held its calls")
+		default:
+		}
+		close(release)
+		<-done
 
-	for i, e := range errs {
-		assert.Empty(t, e, "provider %v refresh failed", allProviders[i])
-	}
-	assert.Equal(t, int32(len(allProviders)), wk.refreshCalls.Load())
-	assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency))
-	assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2))
-	require.NotEmpty(t, seenDeadlines)
-	for _, d := range seenDeadlines {
-		assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
-	}
+		for i, e := range errs {
+			assert.Empty(t, e, "provider %v refresh failed", allProviders[i])
+		}
+		assert.Equal(t, int32(len(allProviders)), wk.refreshCalls.Load())
+		assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency))
+		assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2))
+		require.NotEmpty(t, seenDeadlines)
+		for _, d := range seenDeadlines {
+			assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
+		}
+	})
 }

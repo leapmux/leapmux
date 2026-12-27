@@ -175,8 +175,6 @@ export const metadata = style({
   wordBreak: 'break-all',
 })
 
-export const mobileLabel = style({ display: 'none' })
-
 globalStyle(`${panel} button`, {
   maxWidth: '100%',
   whiteSpace: 'normal',
@@ -207,15 +205,5 @@ globalStyle(`${tableWrap} ${fleetTable}`, {
 globalStyle(`${fleetTable} thead, ${fleetTable} colgroup`, {
   '@container': {
     [compactFleetQuery]: { display: 'none' },
-  },
-})
-globalStyle(`${fleetTable} ${mobileLabel}`, {
-  '@container': {
-    [compactFleetQuery]: {
-      display: 'block',
-      fontSize: 'var(--text-8)',
-      color: 'var(--muted-foreground)',
-      marginBottom: '2px',
-    },
   },
 })

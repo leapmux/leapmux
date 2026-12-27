@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { codexTest } from '../codex-fixtures'
@@ -7,6 +9,7 @@ import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
 import { createNativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { retryUntilPass } from '../helpers/retryUntilPass'
+import { hubSpawnEnv } from '../helpers/server'
 import { expandSidebarSection, openWorkspace, sidebarSectionHeader } from '../helpers/ui'
 import { nativeContext, nativeLaunch } from './scenarios'
 
@@ -39,10 +42,19 @@ codexTest('diagnoses a failing agent from the Worker menu, recovers on Check Aga
       expect(onlineIds.includes(offlineWorker.workerId)).toBe(false)
     })
 
+    const baseHome = initial.leapmuxServer.agentEnv?.HOME
+    expect(baseHome).toBeTruthy()
+    const homeBin = join(baseHome!, '.local', 'bin')
+    mkdirSync(homeBin, { recursive: true })
+    const basePath = hubSpawnEnv(initial.leapmuxServer.agentEnv).PATH
+
     await withNativeStartupWorker(initial, launch, {
       failRuntime: true,
       workerName: diagWorkerName,
-    }, async (workerId, failingWrapper) => {
+      workerEnvironment: wrapper => ({
+        PATH: [wrapper.directory, homeBin, basePath].filter(Boolean).join(delimiter),
+      }),
+    }, async (workerId, failingWrapper, worker) => {
       await openWorkspace(page, workspaceId)
 
       const workersSection = sidebarSectionHeader(page, 'workers')
@@ -74,6 +86,7 @@ codexTest('diagnoses a failing agent from the Worker menu, recovers on Check Aga
       const alert = codexRow.getByRole('alert')
       await expect(alert).toBeVisible()
       await expect(alert).toContainText('Cannot start.')
+      await expect(alert).toContainText('Native startup failed')
       await expect(alert.locator('code')).toBeVisible()
 
       // The stopped second Worker displays the offline notice.
@@ -92,15 +105,17 @@ codexTest('diagnoses a failing agent from the Worker menu, recovers on Check Aga
         await expect(codexRow.getByText('Ready', { exact: true })).toBeVisible()
       }, () => workingWrapper.dispose())
 
-      // Copy the sanitized report and confirm it omits the Worker name and home directory.
+      // Copy the sanitized report and confirm it omits the Worker name and the diagnosed Worker's home directory.
       await detail.getByRole('button', { name: 'Copy Report' }).click()
+      await expect(detail.getByRole('button', { name: 'Copied' })).toBeVisible()
       const copied = await page.evaluate(() => navigator.clipboard.readText())
       expect(copied).toContain('LeapMux Agent Diagnostics')
       expect(copied).toContain('Codex: Ready')
       expect(copied).not.toContain(diagWorkerName)
-      const workerHome = leapmuxServer.agentEnv?.HOME
-      if (workerHome)
-        expect(copied).not.toContain(workerHome)
+      const workerHome = worker.server.agentEnv?.HOME
+      expect(workerHome).toBeTruthy()
+      expect(copied).not.toContain(workerHome!)
+      expect(copied).toContain(join('~', '.local', 'bin'))
     })
   })
 })

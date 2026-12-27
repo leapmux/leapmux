@@ -655,6 +655,12 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 			t.Setenv(profilePeerLiteralEnv, "overwrite in child and gate")
 
 			const candidate = "leapmux_profile_matrix"
+			const plain = "leapmux_profile_matrix_plain"
+			binDir := t.TempDir()
+			testutil.WriteExecutable(t, filepath.Join(binDir, candidate), "#!/bin/sh\nexit 0\n")
+			testutil.WriteExecutable(t, filepath.Join(binDir, plain), "#!/bin/sh\nexit 0\n")
+			t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
 			locator := Binaries("leapmux_profile_matrix_missing", candidate)
 			const login = true
 			profileReads := func(t *testing.T) {
@@ -666,6 +672,23 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 			}
 			require.Equal(t, []Resolution{Found}, ScanAvailability(t.Context(), shell, login, []Locator{locator}))
 			profileReads(t)
+
+			shadowLookup := locator.Lookup(testutil.WallClockContext(t), shell, login)
+			assert.Equal(t, Found, shadowLookup.Resolution)
+			assert.Equal(t, candidate, shadowLookup.Command)
+			assert.True(t, shadowLookup.ShellCallable, "shell callable shadowing an executable must report ShellCallable=true")
+			profileReads(t)
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, login, candidate))
+			profileReads(t)
+
+			plainLookup := Binaries("leapmux_profile_matrix_missing", plain).Lookup(testutil.WallClockContext(t), shell, login)
+			assert.Equal(t, Found, plainLookup.Resolution)
+			assert.Equal(t, plain, plainLookup.Command)
+			assert.False(t, plainLookup.ShellCallable, "plain executable must report ShellCallable=false")
+			profileReads(t)
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, login, plain))
+			profileReads(t)
+
 			logUnixProfileShell(t, shell, login)
 			spec, err := locator.Resolve(t.Context(), shell, login, "Shell matrix")
 			require.NoError(t, err)

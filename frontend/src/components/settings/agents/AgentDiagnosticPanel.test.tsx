@@ -15,6 +15,7 @@ import {
   AvailableOptionSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AgentDiagnosticPanel } from './AgentDiagnosticPanel'
+import * as styles from './Agents.css'
 
 const clipboardMocks = vi.hoisted(() => ({
   copyTextToClipboard: vi.fn(),
@@ -74,6 +75,7 @@ describe('AgentDiagnosticPanel', () => {
           provider: AgentProvider.HERMES,
           readiness: AgentProviderReadiness.START_FAILED,
           error: 'missing dependency',
+          hint: 'Open a terminal on this Worker, and run `hermes` to see the full error.',
         }),
       }],
       [AgentProvider.ZCODE, {
@@ -140,12 +142,24 @@ describe('AgentDiagnosticPanel', () => {
     expect(qoderRow.textContent).toContain('Checking…')
     expect(within(qoderRow).queryByRole('button')).toBeNull()
 
-    // Backticked command in hint renders as <code> without backticks.
+    // Backticked command in hint renders as <code> without backticks, and fault alerts override Oat's flex layout so label, error, and stacked hint render inline/block as in the mockup.
     const codexRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.CODEX}`)
     const codexAlert = within(codexRow).getByRole('alert')
     const codeEl = codexAlert.querySelector('code')
     expect(codeEl?.textContent).toBe('codex')
     expect(codexAlert.textContent).not.toContain('`')
+    expect(codexAlert.classList.contains(styles.alertBlock)).toBe(true)
+
+    const hermesRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.HERMES}`)
+    const hermesAlert = within(hermesRow).getByRole('alert')
+    expect(hermesAlert.classList.contains(styles.alertBlock)).toBe(true)
+    expect(hermesAlert.textContent).toContain('missing dependency')
+    expect(hermesAlert.querySelector('code')?.textContent).toBe('hermes')
+    expect(hermesAlert.querySelector(`.${styles.alertLine}`)?.textContent).toContain('hermes')
+
+    const devinRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.DEVIN}`)
+    const devinAlert = within(devinRow).getByRole('alert')
+    expect(devinAlert.classList.contains(styles.alertBlock)).toBe(true)
 
     // Plain NOT_FOUND agent appears in Not installed, not as a card.
     expect(screen.queryByTestId(`agent-diagnostic-row-${AgentProvider.GROK_BUILD}`)).toBeNull()

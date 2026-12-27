@@ -16,7 +16,6 @@ export {
   machineLabel,
   machineMeta,
   metadata,
-  mobileLabel,
   mutedState,
   panel,
   sectionHeading,
@@ -165,8 +164,24 @@ export const diffFallback = style({
   maxHeight: '360px',
 })
 
+export const mobileLabel = style({ display: 'none' })
+
 globalStyle(`${fleetTable} ${switchCell}`, {
   '@container': {
     [compactFleetQuery]: { display: 'flex' },
   },
+})
+globalStyle(`${fleetTable} ${mobileLabel}`, {
+  '@container': {
+    [compactFleetQuery]: { display: 'inline', flex: 1, fontWeight: 500 },
+  },
+})
+globalStyle(`${footerRow} td:empty`, {
+  '@container': {
+    [compactFleetQuery]: { display: 'none' },
+  },
+})
+globalStyle(`${switchCell} button.outline`, {
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
 })

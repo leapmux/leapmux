@@ -49,6 +49,12 @@ func TestRedactorTextScrubsTokensURLsEmailsAssignmentsAndSecrets(t *testing.T) {
 			forbidden: []string{"alice", "hunter2", "api_key=abc", "foo=bar"},
 		},
 		{
+			name:      "url containing configured secret still redacts userinfo and query",
+			input:     "request failed for https://alice:plain-credential-value-99@api.example.com/v1?session=xyz",
+			want:      "request failed for https://[redacted]@api.example.com/v1?[redacted]",
+			forbidden: []string{"alice", "plain-credential-value-99", "session=xyz"},
+		},
+		{
 			name:      "email address",
 			input:     "signed in as ada.lovelace+dev@example.co.uk",
 			want:      "signed in as [redacted]",
@@ -59,6 +65,18 @@ func TestRedactorTextScrubsTokensURLsEmailsAssignmentsAndSecrets(t *testing.T) {
 			input:     `API_KEY=myval123 auth_token="quoted val" client_secret='single' DB_PASSWORD=pw123 {"accessToken": "tok-abc"} x-api-key: hdrval`,
 			want:      `API_KEY=[redacted] auth_token=[redacted] client_secret=[redacted] DB_PASSWORD=[redacted] {"accessToken": "[redacted]"} x-api-key: [redacted]`,
 			forbidden: []string{"myval123", "quoted val", "single", "pw123", "tok-abc", "hdrval"},
+		},
+		{
+			name:      "assignments and bearer holding known token or configured secret keep clean placeholder",
+			input:     "OPENAI_API_KEY=sk-ant-api03-12345678 DEEPSEEK_API_KEY=plain-credential-value-99 Authorization: Bearer plain-credential-value-99 x-api-key: sk-ant-api03-12345678\napi_key: plain-credential-value-99",
+			want:      "OPENAI_API_KEY=[redacted] DEEPSEEK_API_KEY=[redacted] Authorization: Bearer [redacted] x-api-key: [redacted]\napi_key: [redacted]",
+			forbidden: []string{"sk-ant", "plain-credential-value-99", "[redacted]]"},
+		},
+		{
+			name:      "bracket-delimited URL and compound assignment with embedded secret preserve outer brackets",
+			input:     "[https://alice:plain-credential-value-99@api.example.com/v1?session=xyz] [API_KEY=prefix-plain-credential-value-99-suffix] Bearer prefix-plain-credential-value-99-suffix",
+			want:      "[https://[redacted]@api.example.com/v1?[redacted]] [API_KEY=[redacted]] Bearer [redacted]",
+			forbidden: []string{"alice", "session=xyz", "prefix-", "-suffix", "plain-credential-value-99"},
 		},
 		{
 			name:      "explicit environment secret and short secret",
@@ -109,10 +127,13 @@ func TestRedactorTruncates10KiBKeepingHeadAndTailAfterRedaction(t *testing.T) {
 
 	r := redact.New("/home/ada", []string{"secret-straddling-the-cut-point"})
 
-	head := "HEAD_CAUSE " + strings.Repeat("a", 2020) + " "
-	// Place a token right around the 2 KiB head cut boundary and another near the tail cut.
-	middle := "sk-headcut1234567890 " + strings.Repeat("m", 6500) + " secret-straddling-the-cut-point "
-	tail := strings.Repeat("z", 2000) + " TAIL_STDERR"
+	// Place the head token starting at byte 2039 so a pre-redaction cut at byte
+	// 2045 would leave only "sk-hea" (< 8 suffix chars, bypassing knownTokenPattern).
+	head := "HEAD_CAUSE " + strings.Repeat("a", 2027) + " "
+	// Place the tail secret so a pre-redaction cut at len-2046 splits it in half
+	// (leaving only "g-the-cut-point", bypassing literal secret replacement).
+	middle := "sk-headcut1234567890 " + strings.Repeat("m", 6500) + " secret-straddling-the-cut-point"
+	tail := " " + strings.Repeat("z", 2018) + " TAIL_STDERR"
 	input := head + middle + tail
 	assert.Greater(t, len(input), 10<<10)
 
@@ -121,6 +142,7 @@ func TestRedactorTruncates10KiBKeepingHeadAndTailAfterRedaction(t *testing.T) {
 	assert.True(t, utf8.ValidString(got))
 	assert.True(t, strings.HasPrefix(got, "HEAD_CAUSE "))
 	assert.True(t, strings.HasSuffix(got, " TAIL_STDERR"))
+	assert.NotContains(t, got, "sk-hea")
 	assert.NotContains(t, got, "sk-headcut")
 	assert.NotContains(t, got, "1234567890")
 	assert.NotContains(t, got, "secret-straddling")

@@ -359,7 +359,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
                                   </span>
                                 </div>
                                 <Show when={expanded()}>
-                                  <Alert variant="danger" label={`${badge.label}.`}>
+                                  <Alert variant="danger" label={`${badge.label}.`} class={styles.alertBlock}>
                                     {errEntry().error}
                                   </Alert>
                                 </Show>
@@ -418,7 +418,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
                                 </div>
                                 <Show when={expanded()}>
                                   <Show when={fault() && (diag().error || diag().hint)}>
-                                    <Alert variant={agentAlertVariant(doneEntry())} label={`${badge().label}.`}>
+                                    <Alert variant={agentAlertVariant(doneEntry())} label={`${badge().label}.`} class={styles.alertBlock}>
                                       <Show when={diag().error}>
                                         {err => <span class={styles.mono}>{err()}</span>}
                                       </Show>
