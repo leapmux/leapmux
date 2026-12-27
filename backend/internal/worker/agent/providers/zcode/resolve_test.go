@@ -1510,7 +1510,7 @@ func TestInspectInstallation(t *testing.T) {
 			resolve: stub.deps(),
 			lookupCommand: func(_ context.Context, _ string, _ bool, name string) launch.Lookup {
 				assert.Equal(t, "zcode", name)
-				return launch.Lookup{Resolution: launch.Found, Command: "zcode", ShellCallable: false}
+				return launch.Lookup{Resolution: launch.Found, Command: "zcode", Path: zcodePath, ShellCallable: false}
 			},
 			cliVersion: func(_ context.Context, _ launch.Locator, _ string, _ agent.Options, _ time.Duration) (string, error) {
 				return "3.20.1", nil
@@ -1568,6 +1568,30 @@ func TestInspectInstallation(t *testing.T) {
 		assert.Equal(t, script, inst.Path)
 		assert.Equal(t, "3.18.2", inst.Version)
 		assert.NoError(t, inst.VersionErr)
+	})
+
+	t.Run("cliVersion timeout preserves resolved Command, ShellCallable, and Path", func(t *testing.T) {
+		t.Parallel()
+		stub := newZCodeStubDeps()
+		stub.nameProbe = launch.ProbeYes
+		zcodePath := testutil.NativeAbsPath("/usr/local/bin/zcode")
+		stub.paths["zcode"] = zcodePath
+
+		ctx, cancel := context.WithCancel(t.Context())
+		inst := inspectInstallationWith(ctx, agent.Options{APITimeout: time.Second}, zcodeInspectDeps{
+			resolve: stub.deps(),
+			lookupCommand: func(_ context.Context, _ string, _ bool, name string) launch.Lookup {
+				return launch.Lookup{Resolution: launch.Found, Command: name, Path: zcodePath, ShellCallable: false}
+			},
+			cliVersion: func(_ context.Context, _ launch.Locator, _ string, _ agent.Options, _ time.Duration) (string, error) {
+				cancel()
+				return "", context.DeadlineExceeded
+			},
+		})
+		assert.Equal(t, "zcode", inst.Command)
+		assert.Equal(t, zcodePath, inst.Path)
+		assert.False(t, inst.ShellCallable)
+		assert.ErrorIs(t, inst.VersionErr, context.DeadlineExceeded)
 	})
 
 	t.Run("hanging shell ends within APITimeout with VersionErr and empty Path", func(t *testing.T) {

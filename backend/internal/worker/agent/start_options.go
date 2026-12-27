@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -239,6 +240,15 @@ func (o Options) EffectiveAPITimeout() time.Duration {
 		return o.APITimeout
 	}
 	return DefaultAPITimeout
+}
+
+// EffectiveHomeDir returns Options.HomeDir or falls back to os.UserHomeDir.
+func (o Options) EffectiveHomeDir() string {
+	if o.HomeDir != "" {
+		return o.HomeDir
+	}
+	homeDir, _ := os.UserHomeDir()
+	return homeDir
 }
 
 // ValidateSessionSource checks that Session is internally consistent.

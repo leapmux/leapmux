@@ -22,10 +22,12 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
 type fakeDiagnoseWorker struct {
 	name       string
+	os         string
 	fn         func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error)
 	timedProbe chan struct{}
 }
@@ -33,7 +35,7 @@ type fakeDiagnoseWorker struct {
 func (f *fakeDiagnoseWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
-		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: f.name})
+		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: f.name, Os: f.os})
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
 		if f.timedProbe != nil {
 			<-f.timedProbe
@@ -140,16 +142,16 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 			assert.Equal(t, "build-box", env.Data.Providers[i].Worker)
 			assert.True(t, env.Data.Providers[i].Online)
 			assert.Equal(t, "codex", env.Data.Providers[i].Provider)
-			assert.Equal(t, "signed_out", env.Data.Providers[i].Readiness)
+			assert.Equal(t, doctorReadinessSignedOut, env.Data.Providers[i].Readiness)
 			assert.Equal(t, "0.180.0", env.Data.Providers[i].Version)
-			assert.Equal(t, "signed_out", env.Data.Providers[i].SignIn)
+			assert.Equal(t, doctorSignInSignedOut, env.Data.Providers[i].SignIn)
 			assert.Equal(t, "~/.local/bin/codex", env.Data.Providers[i].Path)
 			assert.Equal(t, 1, env.Data.Providers[i].Models)
 			assert.Equal(t, "gpt-6.2-sol", env.Data.Providers[i].DefaultModel)
 		}
 		assert.Equal(t, "w3", env.Data.Providers[2].WorkerID)
 		assert.False(t, env.Data.Providers[2].Online)
-		assert.Equal(t, "worker_offline", env.Data.Providers[2].Readiness)
+		assert.Equal(t, doctorReadinessWorkerOffline, env.Data.Providers[2].Readiness)
 		require.Len(t, env.Data.Workers, 3)
 		assert.Equal(t, "w1", env.Data.Workers[0].WorkerID)
 		assert.Equal(t, "/usr/bin/zsh", env.Data.Workers[0].Shell)
@@ -244,13 +246,109 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 		foundCheckFailed := false
 		for _, r := range env.Data.Providers {
 			if r.Provider == "claude-code" {
-				assert.Equal(t, "check_failed", r.Readiness)
+				assert.Equal(t, doctorReadinessCheckFailed, r.Readiness)
 				assert.NotEmpty(t, r.Error)
 				foundCheckFailed = true
 			}
 		}
 		assert.True(t, foundCheckFailed)
 	})
+}
+
+type untimedLaneProbeTracker struct {
+	inFlight      atomic.Int32
+	peakInFlight  atomic.Int32
+	totalCalls    atomic.Int32
+	firstEntered  chan struct{}
+	release       chan struct{}
+	probeRelease  chan struct{}
+	deadlinesMu   sync.Mutex
+	seenDeadlines []time.Duration
+	firstOnce     sync.Once
+}
+
+func newUntimedLaneProbeTracker(t *testing.T) *untimedLaneProbeTracker {
+	t.Helper()
+	tr := &untimedLaneProbeTracker{
+		firstEntered: make(chan struct{}),
+		release:      make(chan struct{}),
+		probeRelease: make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		close(tr.probeRelease)
+		select {
+		case <-tr.release:
+		default:
+			close(tr.release)
+		}
+	})
+	return tr
+}
+
+func (tr *untimedLaneProbeTracker) enter(ctx context.Context) func() {
+	cur := tr.inFlight.Add(1)
+	for old := tr.peakInFlight.Load(); cur > old && !tr.peakInFlight.CompareAndSwap(old, cur); old = tr.peakInFlight.Load() {
+	}
+	tr.totalCalls.Add(1)
+	if deadline, ok := ctx.Deadline(); ok {
+		tr.deadlinesMu.Lock()
+		tr.seenDeadlines = append(tr.seenDeadlines, time.Until(deadline))
+		tr.deadlinesMu.Unlock()
+	}
+	tr.firstOnce.Do(func() { close(tr.firstEntered) })
+	<-tr.release
+	return func() { tr.inFlight.Add(-1) }
+}
+
+func runUntimedLaneConcurrencyProbe(
+	t *testing.T,
+	hub *recordingHub,
+	wk controlipc.LocalDispatcher,
+	tr *untimedLaneProbeTracker,
+	runFn func(s *session),
+) {
+	t.Helper()
+	startSpawnIPC(t, hub, wk)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.TabIDVariable, "agent-1")
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc, ok := peer.(*control.WorkerIPCClient)
+	require.True(t, ok)
+	capped := *ipc.HTTPClient
+	capped.Timeout = 100 * time.Millisecond
+	ipc.HTTPClient = &capped
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runFn(s)
+	}()
+
+	<-tr.firstEntered
+	// Confirm a held RPC on the timed lane gives up at its 100 ms limit while the untimed calls stay alive.
+	var probeResp leapmuxv1.ListBrowserDevServersResponse
+	probeErr := callInnerRPC(ctx, ipc, "worker-A", leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, &leapmuxv1.ListBrowserDevServersRequest{}, &probeResp)
+	require.Error(t, probeErr, "the timed lane must give up at its 100 ms limit")
+	select {
+	case <-done:
+		t.Fatal("untimed-lane call ended while the Worker still held its calls")
+	default:
+	}
+	close(tr.release)
+	<-done
+
+	assert.Equal(t, int32(len(agentlabels.AllProviders())), tr.totalCalls.Load())
+	assert.LessOrEqual(t, tr.peakInFlight.Load(), int32(providerCheckConcurrency), "at most 4 calls may run concurrently per Worker")
+	assert.GreaterOrEqual(t, tr.peakInFlight.Load(), int32(2), "multiple calls should run in parallel")
+	require.NotEmpty(t, tr.seenDeadlines)
+	for _, d := range tr.seenDeadlines {
+		assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
+	}
 }
 
 func TestDoctorProvider_UsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *testing.T) {
@@ -294,41 +392,12 @@ func TestDoctorProvider_UsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *t
 		hub := &recordingHub{
 			workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
 		}
-		var (
-			inFlight      atomic.Int32
-			peakInFlight  atomic.Int32
-			totalCalls    atomic.Int32
-			firstEntered  = make(chan struct{})
-			release       = make(chan struct{})
-			probeRelease  = make(chan struct{})
-			deadlinesMu   sync.Mutex
-			seenDeadlines []time.Duration
-			firstOnce     sync.Once
-		)
-		t.Cleanup(func() {
-			close(probeRelease)
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-		})
+		tr := newUntimedLaneProbeTracker(t)
 		wk := &fakeDiagnoseWorker{
 			name:       "ipc-worker",
-			timedProbe: probeRelease,
+			timedProbe: tr.probeRelease,
 			fn: func(ctx context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
-				cur := inFlight.Add(1)
-				defer inFlight.Add(-1)
-				for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
-				}
-				totalCalls.Add(1)
-				if deadline, ok := ctx.Deadline(); ok {
-					deadlinesMu.Lock()
-					seenDeadlines = append(seenDeadlines, time.Until(deadline))
-					deadlinesMu.Unlock()
-				}
-				firstOnce.Do(func() { close(firstEntered) })
-				<-release
+				defer tr.enter(ctx)()
 				return &leapmuxv1.DiagnoseAgentProviderResponse{
 					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
 						Provider:  req.GetProvider(),
@@ -337,51 +406,92 @@ func TestDoctorProvider_UsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *t
 				}, nil
 			},
 		}
-
-		// Start local IPC server and limit the timed lane HTTPClient to 100 ms, as in TestBrowserCalls_UseTheUntimedLane.
-		startSpawnIPC(t, hub, wk)
-		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-		t.Setenv(controlenv.TabIDVariable, "agent-1")
-		peer, err := control.NewClientFromEnv("")
-		require.NoError(t, err)
-		ipc, ok := peer.(*control.WorkerIPCClient)
-		require.True(t, ok)
-		capped := *ipc.HTTPClient
-		capped.Timeout = 100 * time.Millisecond
-		ipc.HTTPClient = &capped
-
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
+		runUntimedLaneConcurrencyProbe(t, hub, wk, tr, func(s *session) {
 			res := diagnoseWorkerProviders(s, hub.workers[0], agentlabels.AllProviders(), true, false)
 			for _, r := range res.rows {
-				assert.Equal(t, "ready", r.Readiness, "provider=%s err=%s", r.Provider, r.Error)
+				assert.Equal(t, doctorReadinessReady, r.Readiness, "provider=%s err=%s", r.Provider, r.Error)
 			}
-		}()
-
-		<-firstEntered
-		// Confirm a held RPC on the timed lane gives up at its 100 ms limit while the untimed calls stay alive.
-		var probeResp leapmuxv1.ListBrowserDevServersResponse
-		probeErr := callInnerRPC(ctx, ipc, "worker-A", leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, &leapmuxv1.ListBrowserDevServersRequest{}, &probeResp)
-		require.Error(t, probeErr, "the timed lane must give up at its 100 ms limit")
-		select {
-		case <-done:
-			t.Fatal("diagnoseWorkerProviders ended while the Worker still held its calls")
-		default:
-		}
-		close(release)
-		<-done
-
-		assert.Equal(t, int32(len(agentlabels.AllProviders())), totalCalls.Load())
-		assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency), "at most 4 calls may run concurrently per Worker")
-		assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2), "multiple calls should run in parallel")
-		require.NotEmpty(t, seenDeadlines)
-		for _, d := range seenDeadlines {
-			assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
-		}
+		})
 	})
+}
+
+func TestDoctorProvider_Regressions(t *testing.T) {
+	t.Run("doctor --provider allows temporary SSH policy", func(t *testing.T) {
+		t.Parallel()
+		cmd := newDoctorCommand(time.Second)
+		require.NoError(t, cmd.Flags().Set("provider", "codex"))
+		allowed, waitHint := commandAllowsTemporarySsh(&cli.Invocation{Command: cmd})
+		assert.True(t, allowed, "doctor --provider must allow temporary SSH bridges")
+		assert.False(t, waitHint)
+
+		plainCmd := newDoctorCommand(time.Second)
+		plainAllowed, _ := commandAllowsTemporarySsh(&cli.Invocation{Command: plainCmd})
+		assert.False(t, plainAllowed, "plain doctor without --provider must not enable temporary SSH")
+	})
+
+	t.Run("channel open failure in --provider all mode sets non-empty provider label", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "w-err", Online: true}},
+		}
+		h := startHubChannelHarness(t, hub, &fakeDiagnoseWorker{name: "bad-box"})
+		hub.refuseChannelOpen = errTestChannelOpenFailed()
+
+		out := runControlText(t, "doctor", "--provider", "all", "--hub", h.url)
+		assert.Equal(t, cli.ExitFailure, out.Code)
+		assert.NotContains(t, out.Stdout, "[fail]                    check failed", "provider column must not be blank")
+		assert.Contains(t, out.Stdout, "All providers")
+
+		outJSON := runControl(t, "doctor", "--provider", "all", "--hub", h.url, "--json")
+		var env struct {
+			Data doctorProviderReport `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(outJSON.Stdout), &env))
+		require.Len(t, env.Data.Providers, 1)
+		assert.Equal(t, "all", env.Data.Providers[0].Provider)
+	})
+
+	t.Run("version_error is preserved in JSON and text output and Windows PATH uses semicolons", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "w-win", Online: true}},
+		}
+		wk := &fakeDiagnoseWorker{
+			name: "win-box",
+			os:   "windows",
+			fn: func(_ context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
+				return &leapmuxv1.DiagnoseAgentProviderResponse{
+					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+						Provider:     req.GetProvider(),
+						Readiness:    leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY,
+						VersionError: "version probe timed out",
+						SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+					},
+					Environment: &leapmuxv1.AgentLaunchEnvironment{
+						Shell: `C:\Program Files\PowerShell\7\pwsh.exe`,
+						Path:  []string{`C:\Users\~\AppData\Roaming\npm`, `C:\Windows\System32`},
+					},
+				}, nil
+			},
+		}
+		h := startHubChannelHarness(t, hub, wk)
+
+		outText := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url)
+		require.Equal(t, cli.ExitOK, outText.Code, outText.Stderr)
+		assert.Contains(t, outText.Stdout, "version probe timed out")
+		assert.Contains(t, outText.Stdout, `C:\Users\~\AppData\Roaming\npm;C:\Windows\System32`)
+		assert.NotContains(t, outText.Stdout, `npm:C:\Windows`)
+
+		outJSON := runControl(t, "doctor", "--provider", "codex", "--hub", h.url, "--json")
+		require.Equal(t, cli.ExitOK, outJSON.Code, outJSON.Stderr)
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(outJSON.Stdout), &env))
+		rows := env.Data["providers"].([]any)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "version probe timed out", rows[0].(map[string]any)["version_error"])
+	})
+}
+
+func errTestChannelOpenFailed() error {
+	return cli.Newf(cli.CodeUnavailable, "channel refused")
 }

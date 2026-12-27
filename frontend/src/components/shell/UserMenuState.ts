@@ -144,7 +144,7 @@ export const PreferencesAddress: Component = () => {
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
 const [showTroubleshootingDialog, setShowTroubleshootingDialog] = createSignal(false)
 
-export function openPreferencesTarget(category: PreferencesTargetCategory, route?: string): void {
+function openPreferencesTarget(category: PreferencesTargetCategory, route?: string): void {
   clearPreferencesTarget()
   if (route) {
     const signal = currentWorkerTrustScope()?.signal

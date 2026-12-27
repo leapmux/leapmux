@@ -6,7 +6,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // devinStaticOptionGroups holds the static modes and the launch option.
@@ -23,13 +22,12 @@ func Registration() agent.Registration {
 	return agent.Registration{
 		Fork: agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		// A fork opens the new session with session/load, which takes the directories.
-		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true, CheckAtStart: true},
-		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-		Plugin:              devinProvider{},
-		Start:               Start,
-		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(devinLocator, "Devin"),
-		Locator:             devinLocator,
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true, CheckAtStart: true},
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		Plugin:       devinProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      devinLocator,
 		// Devin lists the models of the account, so the session is the only source of them.
 		DefaultModels: nil,
 		OptionGroups:  devinStaticOptionGroups,

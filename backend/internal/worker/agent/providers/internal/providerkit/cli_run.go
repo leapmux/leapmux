@@ -85,6 +85,41 @@ func RunCLI(ctx context.Context, run CLIRun) ([]byte, error) {
 	return res.Stdout, nil
 }
 
+// SignInTimeout caps short non-interactive CLI sign-in probes.
+const SignInTimeout = 15 * time.Second
+
+// RunSignInCLI runs a short provider sign-in command and returns its CLIResult.
+// On transport, startup, or timeout failure it preserves ctx.Err() and
+// otherwise returns failMsg without copying stdout or stderr, so PII such as
+// email addresses cannot leak into diagnostics.
+func RunSignInCLI(
+	ctx context.Context,
+	locator launch.Locator,
+	label string,
+	opts agent.Options,
+	args []string,
+	maxOutput int,
+	failMsg string,
+) (CLIResult, error) {
+	res, err := RunCLIResult(ctx, CLIRun{
+		Locator:    locator,
+		Label:      label,
+		Shell:      opts.Shell,
+		LoginShell: opts.LoginShell,
+		Args:       args,
+		WorkingDir: opts.WorkingDir,
+		Timeout:    SignInTimeout,
+		MaxOutput:  maxOutput,
+	})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return CLIResult{}, ctxErr
+		}
+		return CLIResult{}, errors.New(failMsg)
+	}
+	return res, nil
+}
+
 // RunCLIResult runs one command and returns its native stdout, stderr, and exit
 // code. A non-zero exit code from the started program is returned in CLIResult
 // with a nil error; startup, timeout, shell-preamble, and truncation failures
@@ -159,25 +194,22 @@ func RunCLIResult(ctx context.Context, run CLIRun) (res CLIResult, resultErr err
 	body, ready := AfterPreamble(stdout.Bytes(), delimiter)
 	stderrStr := stderr.String()
 	runErr = stderr.ExitError(runErr, ready)
+	var (
+		exitCode int
+		resErr   error
+	)
 	if err := errors.Join(runErr, cleanupErr); err != nil {
 		if ctx.Err() != nil && (startErr != nil || pipes.owner.CanceledWhileRunning()) && !errors.Is(runErr, shellwrap.ErrNoCandidate) {
 			return CLIResult{}, fmt.Errorf("`%s` did not answer within %s: %w", strings.Join(append([]string{run.Label}, run.Args...), " "), run.Timeout, ctx.Err())
 		}
 		var exitErr *exec.ExitError
-		if ready && cleanupErr == nil && errors.As(runErr, &exitErr) && !errors.Is(runErr, shellwrap.ErrNoCandidate) {
-			if stdout.Truncated {
-				return CLIResult{}, fmt.Errorf("the output exceeds %d bytes", run.MaxOutput)
-			}
-			return CLIResult{
-				Stdout:   body,
-				Stderr:   []byte(stderrStr),
-				ExitCode: exitErr.ExitCode(),
-				exitErr:  runErr,
-			}, nil
+		if !ready || cleanupErr != nil || !errors.As(runErr, &exitErr) || errors.Is(runErr, shellwrap.ErrNoCandidate) {
+			return CLIResult{}, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderrStr))
 		}
-		return CLIResult{}, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderrStr))
+		exitCode = exitErr.ExitCode()
+		resErr = runErr
 	}
-	if stdout.Truncated {
+	if exitCode == 0 && stdout.Truncated {
 		return CLIResult{}, fmt.Errorf("the output exceeds %d bytes", run.MaxOutput)
 	}
 	if !ready {
@@ -186,7 +218,8 @@ func RunCLIResult(ctx context.Context, run CLIRun) (res CLIResult, resultErr err
 	return CLIResult{
 		Stdout:   body,
 		Stderr:   []byte(stderrStr),
-		ExitCode: 0,
+		ExitCode: exitCode,
+		exitErr:  resErr,
 	}, nil
 }
 

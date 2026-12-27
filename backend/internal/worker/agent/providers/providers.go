@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/antigravity"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
@@ -18,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/devin"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/grok"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/hermes"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/muse"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/ohmypi"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/opencode"
@@ -30,7 +32,7 @@ import (
 // supports, in enum order. A caller that needs a variant registry -- a test that
 // wraps one provider's plugin -- starts from this list.
 func Registrations() []agent.Registration {
-	return []agent.Registration{
+	regs := []agent.Registration{
 		claude.Registration(),
 		codex.Registration(),
 		copilot.Registration(),
@@ -47,6 +49,12 @@ func Registrations() []agent.Registration {
 		muse.Registration(),
 		antigravity.Registration(),
 	}
+	for i := range regs {
+		if regs[i].InspectInstallation == nil && len(regs[i].Locator.Candidates()) > 0 {
+			regs[i].InspectInstallation = providerkit.InspectCLI(regs[i].Locator, agentlabels.DisplayName(regs[i].Provider))
+		}
+	}
+	return regs
 }
 
 // Registry builds the registry of every provider this worker supports.

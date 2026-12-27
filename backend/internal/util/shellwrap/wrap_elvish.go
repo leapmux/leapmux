@@ -49,8 +49,9 @@ func elvishProbeResult(name, present, absent string, nativeOnly bool) string {
 		return "if (__lm_builtin:has-external " + quote(name) + ") { __lm_builtin:echo " +
 			presentValue + " } else { __lm_builtin:echo " + quote(absent) + " }\n"
 	}
+	externalValue := quote(present+":external:") + "(__lm_path:abs (__lm_builtin:search-external " + quote(name) + "))"
 	return "if " + elvishProfileCallable(quote(name+"~")) + " { __lm_builtin:echo " + quote(present+":shell") +
-		" } elif (__lm_builtin:has-external " + quote(name) + ") { __lm_builtin:echo " + quote(present+":external") +
+		" } elif (__lm_builtin:has-external " + quote(name) + ") { __lm_builtin:echo " + externalValue +
 		" } else { __lm_builtin:echo " + quote(absent) + " }\n"
 }
 

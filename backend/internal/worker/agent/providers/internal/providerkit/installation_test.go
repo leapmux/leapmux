@@ -47,6 +47,11 @@ func TestParseVersionOutput(t *testing.T) {
 		{name: "grok", input: "grok 2.0.0\n", want: "2.0.0", ok: true},
 		{name: "ansi color wrapped", input: "\x1b[32mv3.4.5\x1b[0m\n", want: "3.4.5", ok: true},
 		{name: "second line holds version", input: "Welcome\nversion 4.5.6\n", want: "4.5.6", ok: true},
+		{name: "four-part version", input: "tool 1.2.3.4\n", want: "1.2.3.4", ok: true},
+		{name: "four-part prerelease", input: "tool 1.2.3.4-rc.1\n", want: "1.2.3.4-rc.1", ok: true},
+		{name: "rejects trailing letters", input: "token 1.2abc\n", want: "", ok: false},
+		{name: "rejects protocol slash", input: "HTTP/1.1\n", want: "", ok: false},
+		{name: "prefers version line over node runtime warning", input: "Warning: Node.js v22.14.0 is experimental\nmycli 1.2.3\n", want: "1.2.3", ok: true},
 		{name: "no version", input: "usage: tool [flags]\n", want: "", ok: false},
 		{name: "empty", input: "", want: "", ok: false},
 	}

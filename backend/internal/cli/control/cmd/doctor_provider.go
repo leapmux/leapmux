@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -30,6 +31,64 @@ const providerCheckDeadline = time.Hour
 // a single Worker, because each check starts several login shells.
 const providerCheckConcurrency = 4
 
+type doctorReadiness string
+
+const (
+	doctorReadinessReady         doctorReadiness = "ready"
+	doctorReadinessNotFound      doctorReadiness = "not_found"
+	doctorReadinessSignedOut     doctorReadiness = "signed_out"
+	doctorReadinessNeedsApproval doctorReadiness = "needs_approval"
+	doctorReadinessTimedOut      doctorReadiness = "timed_out"
+	doctorReadinessStartFailed   doctorReadiness = "start_failed"
+	doctorReadinessUndetermined  doctorReadiness = "undetermined"
+	doctorReadinessCheckFailed   doctorReadiness = "check_failed"
+	doctorReadinessWorkerOffline doctorReadiness = "worker_offline"
+)
+
+func (r doctorReadiness) label() string {
+	switch r {
+	case doctorReadinessReady:
+		return "ready"
+	case doctorReadinessNotFound:
+		return "not found"
+	case doctorReadinessSignedOut:
+		return "signed out"
+	case doctorReadinessNeedsApproval:
+		return "needs approval"
+	case doctorReadinessTimedOut:
+		return "timed out"
+	case doctorReadinessStartFailed:
+		return "cannot start"
+	case doctorReadinessUndetermined:
+		return "unknown"
+	case doctorReadinessCheckFailed:
+		return "check failed"
+	case doctorReadinessWorkerOffline:
+		return "offline"
+	default:
+		return string(r)
+	}
+}
+
+type doctorSignIn string
+
+const (
+	doctorSignInSignedIn  doctorSignIn = "signed_in"
+	doctorSignInSignedOut doctorSignIn = "signed_out"
+	doctorSignInUnknown   doctorSignIn = "unknown"
+)
+
+func (s doctorSignIn) label() string {
+	switch s {
+	case doctorSignInSignedIn:
+		return "signed in"
+	case doctorSignInSignedOut:
+		return "signed out"
+	default:
+		return "unknown"
+	}
+}
+
 func completeDoctorProviderFlag(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
 	matches, dir := completeProviderFlag(cmd, args, word)
 	if strings.HasPrefix("all", word) {
@@ -54,9 +113,10 @@ type doctorProviderRow struct {
 	Worker          string                     `json:"worker" table:"WORKER"`
 	Online          bool                       `json:"online" table:"ONLINE"`
 	Provider        string                     `json:"provider" table:"PROVIDER"`
-	Readiness       string                     `json:"readiness" table:"READINESS"`
+	Readiness       doctorReadiness            `json:"readiness" table:"READINESS"`
 	Version         string                     `json:"version" table:"VERSION"`
-	SignIn          string                     `json:"sign_in" table:"SIGN IN"`
+	VersionError    string                     `json:"version_error,omitempty" table:"-"`
+	SignIn          doctorSignIn               `json:"sign_in" table:"SIGN IN"`
 	Path            string                     `json:"path" table:"PATH"`
 	Models          int                        `json:"models" table:"MODELS"`
 	DefaultModel    string                     `json:"default_model" table:"DEFAULT MODEL"`
@@ -80,6 +140,13 @@ type doctorProviderWorker struct {
 	LoginShell bool     `json:"login_shell"`
 	Path       []string `json:"path"`
 	Error      string   `json:"error"`
+
+	os string
+}
+
+type doctorWorkerResult struct {
+	worker doctorProviderWorker
+	rows   []doctorProviderRow
 }
 
 // doctorProviderReport is the output of `leapmux doctor --provider`.
@@ -97,6 +164,54 @@ type doctorProviderReport struct {
 // NDJSON) so primaryListField projects Providers without Workers competing.
 type doctorProviderList struct {
 	Providers []doctorProviderRow `json:"providers"`
+}
+
+// runWorkerProviderCalls opens one timed Worker channel, switches it to the
+// untimed IPC lane, optionally runs init on that channel, and fans out items
+// with providerCheckConcurrency and a per-call providerCheckDeadline.
+func runWorkerProviderCalls[T any](
+	s *session,
+	workerID string,
+	items []T,
+	initFn func(w workerCall) error,
+	callFn func(ctx context.Context, w workerCall, idx int, item T),
+) error {
+	openSetup := s.timed()
+	defer openSetup.Close()
+	return withWorkerChannel(openSetup.ctx, s.c, workerID, func(w workerCall) error {
+		openSetup.Close()
+		untimedIPCLane(&w)
+		if initFn != nil {
+			if err := initFn(w); err != nil {
+				return err
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		return fanOutProviderCalls(s.ctx, w, items, callFn)
+	})
+}
+
+func fanOutProviderCalls[T any](
+	parentCtx context.Context,
+	w workerCall,
+	items []T,
+	callFn func(ctx context.Context, w workerCall, idx int, item T),
+) error {
+	var g errgroup.Group
+	g.SetLimit(providerCheckConcurrency)
+	for i, item := range items {
+		idx := i
+		val := item
+		g.Go(func() error {
+			callCtx, cancel := context.WithTimeout(parentCtx, providerCheckDeadline)
+			defer cancel()
+			callFn(callCtx, w, idx, val)
+			return nil
+		})
+	}
+	return g.Wait()
 }
 
 func runDoctorProvider(inv *cli.Invocation, providerRaw string, refresh bool) (any, error) {
@@ -124,7 +239,7 @@ func runDoctorProvider(inv *cli.Invocation, providerRaw string, refresh bool) (a
 		setup.Close()
 		return nil, err
 	}
-	if inv.Changed(workerFlag) {
+	if setup.hasActiveWorkerFilter() {
 		workerID, resolveErr := setup.resolveFilterWorker()
 		if resolveErr != nil {
 			setup.Close()
@@ -149,11 +264,7 @@ func runDoctorProvider(inv *cli.Invocation, providerRaw string, refresh bool) (a
 	}
 	setup.Close()
 
-	type workerResult struct {
-		worker doctorProviderWorker
-		rows   []doctorProviderRow
-	}
-	perWorker := make([]workerResult, len(workers))
+	perWorker := make([]doctorWorkerResult, len(workers))
 
 	var wg errgroup.Group
 	wg.SetLimit(defaultWorkerProbeLimit)
@@ -198,125 +309,106 @@ func runDoctorProvider(inv *cli.Invocation, providerRaw string, refresh bool) (a
 	return output, nil
 }
 
+func syntheticDoctorRow(
+	workerID string,
+	workerName string,
+	online bool,
+	providerAlias string,
+	providerEnum leapmuxv1.AgentProvider,
+	readiness doctorReadiness,
+	errMsg string,
+) doctorProviderRow {
+	return doctorProviderRow{
+		WorkerID:     workerID,
+		Worker:       workerName,
+		Online:       online,
+		Provider:     providerAlias,
+		Readiness:    readiness,
+		SignIn:       doctorSignInUnknown,
+		Error:        errMsg,
+		Commands:     []string{},
+		Executables:  []doctorProviderExecutable{},
+		Variables:    []doctorProviderVariable{},
+		providerEnum: providerEnum,
+	}
+}
+
+func fallbackProviderIdentity(providers []leapmuxv1.AgentProvider, allMode bool, allLabel string) (string, leapmuxv1.AgentProvider) {
+	if !allMode && len(providers) == 1 {
+		return agentlabels.CLIAlias(providers[0]), providers[0]
+	}
+	return allLabel, leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+}
+
 func diagnoseWorkerProviders(
 	s *session,
 	wk *leapmuxv1.Worker,
 	providers []leapmuxv1.AgentProvider,
 	allMode bool,
 	refresh bool,
-) struct {
-	worker doctorProviderWorker
-	rows   []doctorProviderRow
-} {
-	type resType = struct {
-		worker doctorProviderWorker
-		rows   []doctorProviderRow
-	}
+) doctorWorkerResult {
 	workerID := wk.GetId()
 	workerLabel := cli.ShortID(workerID)
 
 	if !wk.GetOnline() {
-		rowProvider := ""
-		var enumVal leapmuxv1.AgentProvider
-		if !allMode && len(providers) == 1 {
-			enumVal = providers[0]
-			rowProvider = agentlabels.CLIAlias(enumVal)
-		}
-		return resType{
+		rowProvider, enumVal := fallbackProviderIdentity(providers, allMode, "")
+		return doctorWorkerResult{
 			worker: doctorProviderWorker{
 				WorkerID: workerID,
 				Worker:   workerLabel,
 				Online:   false,
 				Path:     []string{},
 			},
-			rows: []doctorProviderRow{{
-				WorkerID:     workerID,
-				Worker:       workerLabel,
-				Online:       false,
-				Provider:     rowProvider,
-				Readiness:    "worker_offline",
-				SignIn:       "unknown",
-				Commands:     []string{},
-				Executables:  []doctorProviderExecutable{},
-				Variables:    []doctorProviderVariable{},
-				providerEnum: enumVal,
-			}},
+			rows: []doctorProviderRow{
+				syntheticDoctorRow(workerID, workerLabel, false, rowProvider, enumVal, doctorReadinessWorkerOffline, ""),
+			},
 		}
 	}
 
-	openSetup := s.timed()
 	var (
 		resolvedName = workerLabel
+		workerOS     string
 		workerEnv    *leapmuxv1.AgentLaunchEnvironment
 		envMu        sync.Mutex
 		rows         = make([]doctorProviderRow, len(providers))
 	)
-	openErr := withWorkerChannel(openSetup.ctx, s.c, workerID, func(w workerCall) error {
-		openSetup.Close()
-		untimedIPCLane(&w)
-
-		// Best-effort read of the Worker's display name.
+	openErr := runWorkerProviderCalls(s, workerID, providers, func(w workerCall) error {
+		// Best-effort read of the Worker's display name and OS.
 		infoCtx, infoCancel := context.WithTimeout(s.ctx, doctorCheckTimeout)
+		defer infoCancel()
 		var infoResp leapmuxv1.GetWorkerSystemInfoResponse
-		if err := w.Call(infoCtx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &infoResp); err == nil && infoResp.GetName() != "" {
-			resolvedName = infoResp.GetName()
+		if err := w.Call(infoCtx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &infoResp); err == nil {
+			if infoResp.GetName() != "" {
+				resolvedName = infoResp.GetName()
+			}
+			workerOS = infoResp.GetOs()
 		}
-		infoCancel()
-
-		var g errgroup.Group
-		g.SetLimit(providerCheckConcurrency)
-		for i, p := range providers {
-			pIdx := i
-			provider := p
-			g.Go(func() error {
-				callCtx, cancel := context.WithTimeout(s.ctx, providerCheckDeadline)
-				defer cancel()
-				var resp leapmuxv1.DiagnoseAgentProviderResponse
-				err := w.Call(
-					callCtx,
-					leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure,
-					&leapmuxv1.DiagnoseAgentProviderRequest{Provider: provider, Refresh: refresh},
-					&resp,
-				)
-				if err != nil {
-					rows[pIdx] = doctorProviderRow{
-						WorkerID:     workerID,
-						Worker:       resolvedName,
-						Online:       true,
-						Provider:     agentlabels.CLIAlias(provider),
-						Readiness:    "check_failed",
-						SignIn:       "unknown",
-						Error:        err.Error(),
-						Commands:     []string{},
-						Executables:  []doctorProviderExecutable{},
-						Variables:    []doctorProviderVariable{},
-						providerEnum: provider,
-					}
-					return nil
-				}
-				if env := resp.GetEnvironment(); env != nil {
-					envMu.Lock()
-					if workerEnv == nil {
-						workerEnv = env
-					}
-					envMu.Unlock()
-				}
-				rows[pIdx] = doctorProviderRowFromProto(workerID, resolvedName, provider, resp.GetDiagnostic())
-				return nil
-			})
+		return nil
+	}, func(callCtx context.Context, w workerCall, pIdx int, provider leapmuxv1.AgentProvider) {
+		var resp leapmuxv1.DiagnoseAgentProviderResponse
+		err := w.Call(
+			callCtx,
+			leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure,
+			&leapmuxv1.DiagnoseAgentProviderRequest{Provider: provider, Refresh: refresh},
+			&resp,
+		)
+		if err != nil {
+			rows[pIdx] = syntheticDoctorRow(workerID, resolvedName, true, agentlabels.CLIAlias(provider), provider, doctorReadinessCheckFailed, err.Error())
+			return
 		}
-		return g.Wait()
+		if env := resp.GetEnvironment(); env != nil {
+			envMu.Lock()
+			if workerEnv == nil || (workerEnv.GetError() != "" && env.GetError() == "") {
+				workerEnv = env
+			}
+			envMu.Unlock()
+		}
+		rows[pIdx] = doctorProviderRowFromProto(workerID, resolvedName, provider, resp.GetDiagnostic())
 	})
-	openSetup.Close()
 
 	if openErr != nil {
-		rowProvider := ""
-		var enumVal leapmuxv1.AgentProvider
-		if !allMode && len(providers) == 1 {
-			enumVal = providers[0]
-			rowProvider = agentlabels.CLIAlias(enumVal)
-		}
-		return resType{
+		rowProvider, enumVal := fallbackProviderIdentity(providers, allMode, "all")
+		return doctorWorkerResult{
 			worker: doctorProviderWorker{
 				WorkerID: workerID,
 				Worker:   workerLabel,
@@ -324,19 +416,9 @@ func diagnoseWorkerProviders(
 				Path:     []string{},
 				Error:    openErr.Error(),
 			},
-			rows: []doctorProviderRow{{
-				WorkerID:     workerID,
-				Worker:       workerLabel,
-				Online:       true,
-				Provider:     rowProvider,
-				Readiness:    "check_failed",
-				SignIn:       "unknown",
-				Error:        openErr.Error(),
-				Commands:     []string{},
-				Executables:  []doctorProviderExecutable{},
-				Variables:    []doctorProviderVariable{},
-				providerEnum: enumVal,
-			}},
+			rows: []doctorProviderRow{
+				syntheticDoctorRow(workerID, workerLabel, true, rowProvider, enumVal, doctorReadinessCheckFailed, openErr.Error()),
+			},
 		}
 	}
 
@@ -345,6 +427,7 @@ func diagnoseWorkerProviders(
 		Worker:   resolvedName,
 		Online:   true,
 		Path:     []string{},
+		os:       workerOS,
 	}
 	if workerEnv != nil {
 		wkReport.Shell = workerEnv.GetShell()
@@ -354,7 +437,7 @@ func diagnoseWorkerProviders(
 		}
 		wkReport.Error = workerEnv.GetError()
 	}
-	return resType{worker: wkReport, rows: rows}
+	return doctorWorkerResult{worker: wkReport, rows: rows}
 }
 
 func doctorProviderRowFromProto(
@@ -403,6 +486,7 @@ func doctorProviderRowFromProto(
 		Provider:        agentlabels.CLIAlias(provider),
 		Readiness:       doctorReadinessToken(diag.GetReadiness()),
 		Version:         diag.GetVersion(),
+		VersionError:    diag.GetVersionError(),
 		SignIn:          doctorSignInToken(diag.GetSignIn()),
 		Path:            selectedPath,
 		Models:          modelsCount,
@@ -419,84 +503,26 @@ func doctorProviderRowFromProto(
 	}
 }
 
-func doctorReadinessToken(r leapmuxv1.AgentProviderReadiness) string {
-	switch r {
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY:
-		return "ready"
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND:
-		return "not_found"
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_SIGNED_OUT:
-		return "signed_out"
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NEEDS_APPROVAL:
-		return "needs_approval"
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_TIMED_OUT:
-		return "timed_out"
-	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_START_FAILED:
-		return "start_failed"
-	default:
-		return "undetermined"
-	}
+func doctorReadinessToken(r leapmuxv1.AgentProviderReadiness) doctorReadiness {
+	return doctorReadiness(cmp.Or(enumToken(r), string(doctorReadinessUndetermined)))
 }
 
-func doctorSignInToken(s leapmuxv1.AgentSignInState) string {
-	switch s {
-	case leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN:
-		return "signed_in"
-	case leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT:
-		return "signed_out"
-	default:
-		return "unknown"
-	}
+func doctorSignInToken(s leapmuxv1.AgentSignInState) doctorSignIn {
+	return doctorSignIn(cmp.Or(enumToken(s), string(doctorSignInUnknown)))
 }
 
 func doctorProviderRowIsNotInstalled(row doctorProviderRow) bool {
-	return row.Readiness == "not_found" && len(row.Executables) == 0
+	return row.Readiness == doctorReadinessNotFound && len(row.Executables) == 0 && row.CommandOverride == ""
 }
 
 func doctorProviderRowIsFault(row doctorProviderRow, allMode bool) bool {
 	switch row.Readiness {
-	case "ready", "worker_offline":
+	case doctorReadinessReady, doctorReadinessWorkerOffline:
 		return false
-	case "not_found":
-		return !allMode || len(row.Executables) > 0
+	case doctorReadinessNotFound:
+		return !allMode || len(row.Executables) > 0 || row.CommandOverride != ""
 	default:
 		return true
-	}
-}
-
-func doctorReadinessLabel(readiness string) string {
-	switch readiness {
-	case "ready":
-		return "ready"
-	case "not_found":
-		return "not found"
-	case "signed_out":
-		return "signed out"
-	case "needs_approval":
-		return "needs approval"
-	case "timed_out":
-		return "timed out"
-	case "start_failed":
-		return "cannot start"
-	case "undetermined":
-		return "unknown"
-	case "check_failed":
-		return "check failed"
-	case "worker_offline":
-		return "offline"
-	default:
-		return readiness
-	}
-}
-
-func doctorSignInLabel(signIn string) string {
-	switch signIn {
-	case "signed_in":
-		return "signed in"
-	case "signed_out":
-		return "signed out"
-	default:
-		return "unknown"
 	}
 }
 
@@ -504,10 +530,50 @@ func doctorProviderDisplayName(row doctorProviderRow) string {
 	if row.providerEnum != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
 		return agentlabels.DisplayName(row.providerEnum)
 	}
+	if row.Provider == "all" {
+		return "All providers"
+	}
 	if p, ok := agentlabels.ParseProvider(row.Provider); ok {
 		return agentlabels.DisplayName(p)
 	}
 	return row.Provider
+}
+
+type doctorTextWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (tw *doctorTextWriter) printf(format string, args ...any) {
+	if tw.err != nil {
+		return
+	}
+	_, tw.err = fmt.Fprintf(tw.w, format, args...)
+}
+
+func (tw *doctorTextWriter) println(args ...any) {
+	if tw.err != nil {
+		return
+	}
+	_, tw.err = fmt.Fprintln(tw.w, args...)
+}
+
+func (tw *doctorTextWriter) writeStatusLine(row doctorProviderRow, detail string) {
+	tag := "[ok]"
+	if row.Readiness != doctorReadinessReady {
+		tag = "[fail]"
+	}
+	name := termsanitize.SingleLine(doctorProviderDisplayName(row))
+	tw.printf("  %-6s %-18s %s\n", tag, name, detail)
+}
+
+func (tw *doctorTextWriter) writeErrorAndHint(row doctorProviderRow) {
+	if row.Error != "" {
+		tw.printf("         error: %s\n", termsanitize.SingleLine(row.Error))
+	}
+	if row.Hint != "" {
+		tw.printf("         fix: %s\n", termsanitize.SingleLine(row.Hint))
+	}
 }
 
 func (r doctorProviderReport) RenderText(w io.Writer) error {
@@ -516,139 +582,104 @@ func (r doctorProviderReport) RenderText(w io.Writer) error {
 		rowsByWorker[row.WorkerID] = append(rowsByWorker[row.WorkerID], row)
 	}
 
+	tw := &doctorTextWriter{w: w}
 	for _, wk := range r.Workers {
 		state := "offline"
 		if wk.Online {
 			state = "online"
 		}
-		if _, err := fmt.Fprintf(w, "%s (%s)\n", termsanitize.SingleLine(wk.Worker), state); err != nil {
-			return err
-		}
+		tw.printf("%s (%s)\n", termsanitize.SingleLine(wk.Worker), state)
 		if !wk.Online {
-			if _, err := fmt.Fprintln(w, "  [warn] not checked"); err != nil {
-				return err
-			}
+			tw.println("  [warn] not checked")
 			continue
 		}
 		rows := rowsByWorker[wk.WorkerID]
 		if r.allMode {
-			var notInstalled []string
-			for _, row := range rows {
-				if doctorProviderRowIsNotInstalled(row) {
-					notInstalled = append(notInstalled, termsanitize.SingleLine(doctorProviderDisplayName(row)))
-					continue
-				}
-				tag := "[ok]"
-				if row.Readiness != "ready" {
-					tag = "[fail]"
-				}
-				name := termsanitize.SingleLine(doctorProviderDisplayName(row))
-				detail := doctorReadinessLabel(row.Readiness)
-				if row.Readiness == "ready" && row.Version != "" {
-					detail = fmt.Sprintf("ready (%s)", termsanitize.SingleLine(row.Version))
-				}
-				if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, name, detail); err != nil {
-					return err
-				}
-				if row.Readiness != "ready" {
-					if row.Error != "" {
-						if _, err := fmt.Fprintf(w, "         error: %s\n", termsanitize.SingleLine(row.Error)); err != nil {
-							return err
-						}
-					}
-					if row.Hint != "" {
-						if _, err := fmt.Fprintf(w, "         fix: %s\n", termsanitize.SingleLine(row.Hint)); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			if len(notInstalled) > 0 {
-				if _, err := fmt.Fprintf(w, "  Not installed: %s\n", strings.Join(notInstalled, ", ")); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-
-		for _, row := range rows {
-			tag := "[ok]"
-			if row.Readiness != "ready" {
-				tag = "[fail]"
-			}
-			name := termsanitize.SingleLine(doctorProviderDisplayName(row))
-			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, name, doctorReadinessLabel(row.Readiness)); err != nil {
-				return err
-			}
-			if cmdLine := formatDoctorCommandLine(row); cmdLine != "" {
-				if _, err := fmt.Fprintf(w, "         command:  %s\n", termsanitize.SingleLine(cmdLine)); err != nil {
-					return err
-				}
-			}
-			if row.CommandOverride != "" {
-				if _, err := fmt.Fprintf(w, "         override: %s\n", termsanitize.SingleLine(row.CommandOverride)); err != nil {
-					return err
-				}
-			}
-			if row.Version != "" {
-				if _, err := fmt.Fprintf(w, "         version:  %s\n", termsanitize.SingleLine(row.Version)); err != nil {
-					return err
-				}
-			}
-			if _, err := fmt.Fprintf(w, "         sign-in:  %s\n", doctorSignInLabel(row.SignIn)); err != nil {
-				return err
-			}
-			if row.Models > 0 {
-				if row.DefaultModel != "" {
-					if _, err := fmt.Fprintf(w, "         models:   %d (default %s)\n", row.Models, termsanitize.SingleLine(row.DefaultModel)); err != nil {
-						return err
-					}
-				} else {
-					if _, err := fmt.Fprintf(w, "         models:   %d\n", row.Models); err != nil {
-						return err
-					}
-				}
-			}
-			if wk.Shell != "" {
-				shellLine := termsanitize.SingleLine(wk.Shell)
-				if wk.LoginShell {
-					shellLine += " (login shell)"
-				}
-				if _, err := fmt.Fprintf(w, "         shell:    %s\n", shellLine); err != nil {
-					return err
-				}
-			}
-			if wk.Error != "" {
-				if _, err := fmt.Fprintf(w, "         env err:  %s\n", termsanitize.SingleLine(wk.Error)); err != nil {
-					return err
-				}
-			} else if len(wk.Path) > 0 {
-				if _, err := fmt.Fprintf(w, "         PATH:     %s\n", termsanitize.SingleLine(strings.Join(wk.Path, ":"))); err != nil {
-					return err
-				}
-			}
-			for _, v := range row.Variables {
-				status := "not set"
-				if v.Set {
-					status = "set"
-				}
-				if _, err := fmt.Fprintf(w, "         %s: %s\n", termsanitize.SingleLine(v.Name), status); err != nil {
-					return err
-				}
-			}
-			if row.Error != "" {
-				if _, err := fmt.Fprintf(w, "         error: %s\n", termsanitize.SingleLine(row.Error)); err != nil {
-					return err
-				}
-			}
-			if row.Hint != "" {
-				if _, err := fmt.Fprintf(w, "         fix: %s\n", termsanitize.SingleLine(row.Hint)); err != nil {
-					return err
-				}
-			}
+			renderAllModeWorker(tw, rows)
+		} else {
+			renderSingleProviderWorker(tw, wk, rows)
 		}
 	}
-	return nil
+	return tw.err
+}
+
+func renderAllModeWorker(tw *doctorTextWriter, rows []doctorProviderRow) {
+	var notInstalled []string
+	for _, row := range rows {
+		if doctorProviderRowIsNotInstalled(row) {
+			notInstalled = append(notInstalled, termsanitize.SingleLine(doctorProviderDisplayName(row)))
+			continue
+		}
+		detail := row.Readiness.label()
+		if row.Readiness == doctorReadinessReady && row.Version != "" {
+			detail = fmt.Sprintf("ready (%s)", termsanitize.SingleLine(row.Version))
+		}
+		tw.writeStatusLine(row, detail)
+		if row.Readiness != doctorReadinessReady {
+			tw.writeErrorAndHint(row)
+		}
+	}
+	if len(notInstalled) > 0 {
+		tw.printf("  Not installed: %s\n", strings.Join(notInstalled, ", "))
+	}
+}
+
+func renderSingleProviderWorker(tw *doctorTextWriter, wk doctorProviderWorker, rows []doctorProviderRow) {
+	for _, row := range rows {
+		tw.writeStatusLine(row, row.Readiness.label())
+		if cmdLine := formatDoctorCommandLine(row); cmdLine != "" {
+			tw.printf("         command:  %s\n", termsanitize.SingleLine(cmdLine))
+		}
+		if row.CommandOverride != "" {
+			tw.printf("         override: %s\n", termsanitize.SingleLine(row.CommandOverride))
+		}
+		if row.Version != "" {
+			tw.printf("         version:  %s\n", termsanitize.SingleLine(row.Version))
+		} else if row.VersionError != "" {
+			tw.printf("         version:  %s\n", termsanitize.SingleLine(row.VersionError))
+		}
+		tw.printf("         sign-in:  %s\n", row.SignIn.label())
+		if row.Models > 0 {
+			if row.DefaultModel != "" {
+				tw.printf("         models:   %d (default %s)\n", row.Models, termsanitize.SingleLine(row.DefaultModel))
+			} else {
+				tw.printf("         models:   %d\n", row.Models)
+			}
+		}
+		if wk.Shell != "" {
+			shellLine := termsanitize.SingleLine(wk.Shell)
+			if wk.LoginShell {
+				shellLine += " (login shell)"
+			}
+			tw.printf("         shell:    %s\n", shellLine)
+		}
+		if wk.Error != "" {
+			tw.printf("         env err:  %s\n", termsanitize.SingleLine(wk.Error))
+		} else if len(wk.Path) > 0 {
+			sep := workerPathListSeparator(wk.os, wk.Path)
+			tw.printf("         PATH:     %s\n", termsanitize.SingleLine(strings.Join(wk.Path, sep)))
+		}
+		for _, v := range row.Variables {
+			status := "not set"
+			if v.Set {
+				status = "set"
+			}
+			tw.printf("         %s: %s\n", termsanitize.SingleLine(v.Name), status)
+		}
+		tw.writeErrorAndHint(row)
+	}
+}
+
+func workerPathListSeparator(workerOS string, entries []string) string {
+	if strings.EqualFold(workerOS, "windows") {
+		return ";"
+	}
+	for _, entry := range entries {
+		if len(entry) >= 3 && entry[1] == ':' && (entry[2] == '\\' || entry[2] == '/') {
+			return ";"
+		}
+	}
+	return ":"
 }
 
 func formatDoctorCommandLine(row doctorProviderRow) string {

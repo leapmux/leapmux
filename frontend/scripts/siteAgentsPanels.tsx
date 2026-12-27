@@ -1,6 +1,7 @@
 import { render } from 'solid-js/web'
 import * as styles from '../src/components/settings/agents/Agents.css'
 import { AgentsControl } from '../src/components/settings/agents/AgentsControl'
+import { AGENTS_DIAGNOSTICS_HELP } from '../src/lib/agentReadiness'
 import { defaultTheme } from '../src/styles/themes/default'
 import '@knadh/oat/oat.min.css'
 import '../src/styles/global.css'
@@ -14,9 +15,7 @@ document.documentElement.setAttribute('data-theme', params.get('theme') === 'dar
 render(() => (
   <main class={styles.panel} style={{ 'padding': 'var(--space-6)', 'max-width': '48rem', 'margin': 'auto' }}>
     <h2>Agents on your Workers</h2>
-    <p class={styles.subtitle}>
-      Check whether each agent can start on each of your Workers, and see what stops one. A check starts the program of each agent and stops it again. The gateway of Hermes can stay running. A check sends no message to a model.
-    </p>
+    <p class={styles.subtitle}>{AGENTS_DIAGNOSTICS_HELP}</p>
     <AgentsControl />
   </main>
 ), document.body)

@@ -6,7 +6,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // ompLocator finds the omp CLI on the user's PATH.
@@ -76,7 +75,6 @@ func Registration() agent.Registration {
 		Plugin:              ompProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(ompLocator, "Oh My Pi"),
 		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
 		Locator:             ompLocator,
 		AgentDir:            &agentdir.Spec{Prefix: "ohmypi"},

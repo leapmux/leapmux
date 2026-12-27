@@ -20,6 +20,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
+import type { StandalonePanelMediaOptions } from './sitePanelMediaServer'
 import type { SshEnvironmentFiles } from './siteSshHost'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -78,21 +79,31 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
 
-async function captureAgentsViews(recorded: Record<string, ClipRect>) {
-  const { startAgentsMedia } = await import('./siteAgentsServer')
-  const fixture = await startAgentsMedia()
+interface StandalonePanelCaptureOptions {
+  media: StandalonePanelMediaOptions
+  viewport: { width: number, height: number }
+  outputName: string
+  clipLabel: string
+  waitUntilReady: (page: Page) => Promise<void>
+}
+
+async function captureStandalonePanelViews(
+  recorded: Record<string, ClipRect>,
+  opts: StandalonePanelCaptureOptions,
+) {
+  const { startStandalonePanelMedia } = await import('./sitePanelMediaServer')
+  const fixture = await startStandalonePanelMedia(opts.media)
   try {
     const browser = await chromium.launch()
     try {
       const page = await browser.newPage({
-        viewport: { width: 820, height: 1120 },
+        viewport: opts.viewport,
         deviceScaleFactor: 2,
       })
       for (const theme of ['light', 'dark'] as const) {
         await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
-        await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
-        await page.getByTestId('agent-diagnostic-panel').getByText('Not installed', { exact: true }).waitFor({ timeout: 90_000 })
-        await snap(page, 'preferences-agents', theme, await requireBox(page.locator('main'), 'agents diagnostics status'), recorded)
+        await opts.waitUntilReady(page)
+        await snap(page, opts.outputName, theme, await requireBox(page.locator('main'), opts.clipLabel), recorded)
       }
     }
     finally {
@@ -104,29 +115,51 @@ async function captureAgentsViews(recorded: Record<string, ClipRect>) {
   }
 }
 
+async function captureAgentsViews(recorded: Record<string, ClipRect>) {
+  await captureStandalonePanelViews(recorded, {
+    media: {
+      name: 'agents',
+      fixtureFile: './siteAgentsFixture.ts',
+      aliasedModules: [
+        '~/api/workerRpc',
+        '~/components/shell/UserMenuState',
+        '~/context/AuthContext',
+        '~/lib/listAllWorkers',
+        '~/stores/workerInfo.store',
+      ],
+      entryScript: 'scripts/siteAgentsPanels.tsx',
+      routePath: '/agents-view',
+    },
+    viewport: { width: 820, height: 1120 },
+    outputName: 'preferences-agents',
+    clipLabel: 'agents diagnostics status',
+    waitUntilReady: async (page) => {
+      await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
+      await page.getByTestId('agent-diagnostic-panel').getByText('Not installed', { exact: true }).waitFor({ timeout: 90_000 })
+    },
+  })
+}
+
 async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
-  const { startDevtoolsMedia } = await import('./siteDevtoolsServer')
-  const fixture = await startDevtoolsMedia()
-  try {
-    const browser = await chromium.launch()
-    try {
-      const page = await browser.newPage({
-        viewport: { width: 760, height: 960 },
-        deviceScaleFactor: 2,
-      })
-      for (const theme of ['light', 'dark'] as const) {
-        await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
-        await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
-        await snap(page, 'preferences-devtools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
-      }
-    }
-    finally {
-      await browser.close()
-    }
-  }
-  finally {
-    await fixture.close()
-  }
+  await captureStandalonePanelViews(recorded, {
+    media: {
+      name: 'devtools',
+      fixtureFile: './siteDevtoolsFixture.ts',
+      aliasedModules: [
+        '~/api/devtools',
+        '~/context/AuthContext',
+        '~/stores/workerInfo.store',
+      ],
+      entryScript: 'scripts/siteDevtoolsPanels.tsx',
+      routePath: '/setup-view',
+    },
+    viewport: { width: 760, height: 960 },
+    outputName: 'preferences-devtools',
+    clipLabel: 'developer tools status',
+    waitUntilReady: async (page) => {
+      await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
+    },
+  })
 }
 
 /**

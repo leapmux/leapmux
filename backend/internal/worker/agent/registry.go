@@ -291,7 +291,6 @@ type Registry struct {
 //   - a Locator that states no way, or two ways, to find the program;
 //   - FixedPermissionModes without a static permission-mode group;
 //   - a permission preset that validatePermissionPresets refuses;
-//   - a helper with a blank name or a nil HelperFunc;
 //   - an AgentDir that agentdir.Spec.Validate refuses, and two AgentDir specs
 //     with one prefix.
 //

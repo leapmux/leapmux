@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -352,8 +353,9 @@ esac
 
 		var probed atomic.Bool
 		reg := agent.Registration{
-			Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-			Plugin:   agent.ProviderDefaults{},
+			Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			Plugin:              agent.ProviderDefaults{},
+			CredentialVariables: []string{"OPENAI_API_KEY"},
 			// Custom locator succeeds even though ReadEnvironment fails on brokenShell.
 			Locator: launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 				return shellwrap.Spec{Program: "/bin/true"}, launch.Found
@@ -588,4 +590,106 @@ func TestDiagnoseProvider_RedactsShellProfileAndWorkerProcessSecrets(t *testing.
 		assert.Contains(t, res.Diagnostic.GetError(), "[redacted]")
 		assertNoLeakInDiagnosis(t, res, secretVal, home)
 	})
+}
+
+func TestDiagnoseProvider_SignedOutCheckSignInDoesNotCacheCatalogProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixtures use POSIX shells")
+	}
+	binDir := t.TempDir()
+	const binName = "fake-signin-cache-cli"
+	testutil.WriteExecutable(t, filepath.Join(binDir, binName), "#!/bin/sh\nexit 0\n")
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	var signedIn atomic.Bool
+	var probeCalls atomic.Int32
+	reg := agent.Registration{
+		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
+		Plugin:   agent.ProviderDefaults{},
+		Locator:  launch.Binaries(binName),
+		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+		CheckSignIn: func(context.Context, agent.Options) (leapmuxv1.AgentSignInState, error) {
+			if signedIn.Load() {
+				return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, nil
+			}
+			return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, nil
+		},
+		ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			probeCalls.Add(1)
+			model := "signed-out-model"
+			if signedIn.Load() {
+				model = "signed-in-model"
+			}
+			return agent.CatalogProbe{
+				OptionGroups: probeTestGroups(model),
+				SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+			}, nil
+		},
+	}
+	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+	opts := agent.Options{Shell: "/bin/sh"}
+
+	res1, err := m.DiagnoseProvider(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, opts, false)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_SIGNED_OUT, res1.Diagnostic.GetReadiness())
+
+	signedIn.Store(true)
+	res2, err := m.DiagnoseProvider(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, opts, false)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY, res2.Diagnostic.GetReadiness())
+	assert.False(t, res2.ProbeCached, "a probe run while CheckSignIn reported SIGNED_OUT must not stay cached")
+	assert.Equal(t, int32(2), probeCalls.Load())
+	assert.Equal(t, "signed-in-model", optionids.GroupByID(res2.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+}
+
+func TestDiagnoseProvider_MissingCustomLocatorReportsCommandOverride(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixtures use POSIX shells")
+	}
+	home := t.TempDir()
+	badOverride := filepath.Join(home, "missing", "zcode.cjs")
+	reg := agent.Registration{
+		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Plugin:   agent.ProviderDefaults{},
+		Locator: launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+			return shellwrap.Spec{}, launch.Missing
+		}),
+		Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+		InspectInstallation: func(context.Context, agent.Options) agent.Installation {
+			return agent.Installation{Override: badOverride}
+		},
+		ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			t.Fatal("ProbeCatalog must not run when lookup is Missing")
+			return agent.CatalogProbe{}, nil
+		},
+	}
+	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+	res, err := m.DiagnoseProvider(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, agent.Options{
+		Shell:   "/bin/sh",
+		HomeDir: home,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND, res.Diagnostic.GetReadiness())
+	assert.Equal(t, "~/missing/zcode.cjs", res.Diagnostic.GetCommandOverride())
+	assert.Contains(t, res.Diagnostic.GetHint(), "~/missing/zcode.cjs")
+}
+
+func TestRedactProbeError_SkipsShellProbeWhenNoCredentialVariables(t *testing.T) {
+	t.Parallel()
+	reg := agent.Registration{
+		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		Plugin:   agent.ProviderDefaults{},
+		Locator:  launch.Binaries("devin"),
+		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+	}
+	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+	home := t.TempDir()
+	got := m.RedactProbeError(t.Context(), leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, agent.Options{
+		Shell:   filepath.Join(t.TempDir(), "nonexistent-shell"),
+		HomeDir: home,
+	}, fmt.Errorf("failed in %s with Bearer secret-token-1234567890", home))
+	assert.Contains(t, got, "failed in ~")
+	assert.Contains(t, got, "[redacted]")
+	assert.NotContains(t, got, "secret-token-1234567890")
+	assert.NotEqual(t, "the agent did not start", got)
 }

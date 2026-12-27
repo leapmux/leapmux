@@ -24,7 +24,7 @@ const (
 // recognizable version number.
 var ErrNoVersion = errors.New("version output contains no version number")
 
-var versionPattern = regexp.MustCompile(`(?:^|[^0-9A-Za-z.])v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z._+-]*[0-9A-Za-z])?)`)
+var versionPattern = regexp.MustCompile(`(?:^|[\s(:=])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z._+-]*[0-9A-Za-z])?)(?:$|[\s),.:;])`)
 
 // InspectCLI builds an InstallationFunc that runs `<program> --version` with a
 // 10-second timeout.
@@ -75,11 +75,30 @@ func CLIVersion(ctx context.Context, locator launch.Locator, label string, opts 
 
 func parseVersionOutput(raw []byte) (string, bool) {
 	cleaned := termsanitize.Text(string(raw))
+	var fallback string
 	for line := range strings.SplitSeq(cleaned, "\n") {
 		match := versionPattern.FindStringSubmatch(line)
-		if len(match) >= 2 && match[1] != "" {
-			return match[1], true
+		if len(match) < 2 || match[1] == "" {
+			continue
 		}
+		if isPreambleWarningLine(line) {
+			if fallback == "" {
+				fallback = match[1]
+			}
+			continue
+		}
+		return match[1], true
+	}
+	if fallback != "" {
+		return fallback, true
 	}
 	return "", false
+}
+
+func isPreambleWarningLine(line string) bool {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	return strings.HasPrefix(lower, "warning:") ||
+		strings.HasPrefix(lower, "(node:") ||
+		strings.Contains(lower, "deprecationwarning") ||
+		strings.Contains(lower, "experimentalwarning")
 }

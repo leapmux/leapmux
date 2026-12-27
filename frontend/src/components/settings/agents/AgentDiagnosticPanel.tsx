@@ -1,9 +1,10 @@
+import type { JSX } from 'solid-js'
 import type {
   AgentLaunchEnvironment,
   AgentProvider,
   AgentProviderDiagnostic,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { AgentCheckEntry } from '~/lib/agentReadiness'
+import type { AgentCheckEntry, AgentReadinessBadge } from '~/lib/agentReadiness'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -16,15 +17,17 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
-import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import {
   agentAlertVariant,
   agentReadinessBadge,
   agentSignInLabel,
   checkFailedBadge,
+  describeAgentModels,
+  formatLaunchPath,
   isAgentFault,
   isNotInstalledAgent,
+  orderedDiagnosticProviders,
   parseBacktickSegments,
   selectedExecutablePath,
 } from '~/lib/agentReadiness'
@@ -56,22 +59,22 @@ function HintText(props: { text: string }) {
 }
 
 function ModelsValue(props: { diagnostic: AgentProviderDiagnostic }) {
-  const modelGroup = () => props.diagnostic.available?.optionGroups.find(g => g.id === 'model')
-  const count = () => modelGroup()?.options.length ?? 0
-  const def = () => modelGroup()?.defaultValue || modelGroup()?.currentValue || ''
+  const summary = createMemo(() => describeAgentModels(props.diagnostic))
   return (
-    <Show when={count() > 0} fallback="Not available">
-      {`${count()} ${count() === 1
-        ? 'model'
-        : 'models'}`}
-      <Show when={def()}>
-        {value => (
-          <>
-            {'. Default: '}
-            <code class={styles.mono}>{value()}</code>
-          </>
-        )}
-      </Show>
+    <Show when={summary()} fallback="Not available">
+      {info => (
+        <>
+          {info().countText}
+          <Show when={info().defaultModel}>
+            {value => (
+              <>
+                {'. Default: '}
+                <code class={styles.mono}>{value()}</code>
+              </>
+            )}
+          </Show>
+        </>
+      )}
     </Show>
   )
 }
@@ -162,6 +165,164 @@ function DiagnosticFieldTable(props: { diagnostic: AgentProviderDiagnostic }) {
   )
 }
 
+interface AgentRowHeaderProps {
+  provider: AgentProvider
+  name: string
+  expanded: boolean
+  badge: AgentReadinessBadge
+  meta?: JSX.Element
+  onToggle: () => void
+  onRefresh: () => void
+}
+
+function AgentRowHeader(props: AgentRowHeaderProps) {
+  return (
+    <div class={styles.agentLine}>
+      <button
+        type="button"
+        class={styles.agentToggle}
+        aria-expanded={props.expanded}
+        onClick={() => props.onToggle()}
+      >
+        <Icon
+          icon={props.expanded
+            ? ChevronDown
+            : ChevronRight}
+          size="xs"
+          class={styles.machineIcon}
+          aria-hidden="true"
+        />
+        <AgentProviderIcon provider={props.provider} size={16} />
+        <span class={styles.machineLabel}>{props.name}</span>
+      </button>
+      <span class="badge compact" data-variant={props.badge.variant}>{props.badge.label}</span>
+      {props.meta}
+      <span class={styles.agentRefresh}>
+        <RefreshButton
+          title="Check Again"
+          iconSize="xs"
+          onClick={() => props.onRefresh()}
+        />
+      </span>
+    </div>
+  )
+}
+
+interface AgentDiagnosticRowProps {
+  provider: AgentProvider
+  entry: AgentCheckEntry
+  expanded: boolean
+  onToggle: () => void
+  onCheckAgent: () => void
+}
+
+function AgentDiagnosticRow(props: AgentDiagnosticRowProps) {
+  const name = () => agentProviderLabel(props.provider)
+  const errorEntry = () => (props.entry.status === 'error'
+    ? props.entry
+    : undefined)
+  const doneEntry = () => (props.entry.status === 'done'
+    ? props.entry
+    : undefined)
+
+  return (
+    <div class={styles.agentCard} data-testid={`agent-diagnostic-row-${props.provider}`}>
+      <Switch>
+        <Match when={props.entry.status === 'checking'}>
+          <div class={styles.agentLine}>
+            <AgentProviderIcon provider={props.provider} size={16} />
+            <span class={styles.machineLabel}>{name()}</span>
+            <span class={styles.checkingInline}>
+              <Spinner size="xs" />
+              Checking…
+            </span>
+          </div>
+        </Match>
+        <Match when={errorEntry()}>
+          {(errEntry) => {
+            const badge = checkFailedBadge()
+            return (
+              <>
+                <AgentRowHeader
+                  provider={props.provider}
+                  name={name()}
+                  expanded={props.expanded}
+                  badge={badge}
+                  onToggle={props.onToggle}
+                  onRefresh={props.onCheckAgent}
+                />
+                <Show when={props.expanded}>
+                  <Alert variant="danger" label={`${badge.label}.`} class={styles.alertBlock}>
+                    {errEntry().error}
+                  </Alert>
+                </Show>
+              </>
+            )
+          }}
+        </Match>
+        <Match when={doneEntry()}>
+          {(done) => {
+            const diag = () => done().diagnostic
+            const badge = () => agentReadinessBadge(diag())
+            const selectedPath = () => selectedExecutablePath(diag())
+            const fault = () => isAgentFault(done())
+            return (
+              <>
+                <AgentRowHeader
+                  provider={props.provider}
+                  name={name()}
+                  expanded={props.expanded}
+                  badge={badge()}
+                  onToggle={props.onToggle}
+                  onRefresh={props.onCheckAgent}
+                  meta={(
+                    <>
+                      <Show when={diag().version}>
+                        {ver => <span class={styles.agentVersion}>{ver()}</span>}
+                      </Show>
+                      <Show
+                        when={diag().shellFunction}
+                        fallback={(
+                          <Show when={selectedPath()}>
+                            {path => <ClippedText text={path()} class={styles.agentPathMono} />}
+                          </Show>
+                        )}
+                      >
+                        <span class={styles.agentPath}>Alias or function of the shell</span>
+                      </Show>
+                    </>
+                  )}
+                />
+                <Show when={props.expanded}>
+                  <Show when={fault() && (diag().error || diag().hint)}>
+                    <Alert variant={agentAlertVariant(done())} label={`${badge().label}.`} class={styles.alertBlock}>
+                      <Show when={diag().error}>
+                        {err => <span class={styles.mono}>{err()}</span>}
+                      </Show>
+                      <Show when={diag().hint}>
+                        {hint => (
+                          <span
+                            class={diag().error
+                              ? styles.alertLine
+                              : undefined}
+                          >
+                            <HintText text={hint()} />
+                          </span>
+                        )}
+                      </Show>
+                    </Alert>
+                  </Show>
+                  <DiagnosticFieldTable diagnostic={diag()} />
+                </Show>
+              </>
+            )
+          }}
+        </Match>
+      </Switch>
+    </div>
+  )
+}
+
 export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
   const [expandedMap, setExpandedMap] = createSignal<Record<number, boolean>>({})
   const seenFaults = new Set<AgentProvider>()
@@ -196,21 +357,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
     }))
   }
 
-  const orderedProviders = createMemo(() => {
-    const out: AgentProvider[] = []
-    const seen = new Set<AgentProvider>()
-    for (const p of PROVIDER_DISPLAY_ORDER) {
-      if (props.diagnostics.has(p)) {
-        out.push(p)
-        seen.add(p)
-      }
-    }
-    for (const p of props.diagnostics.keys()) {
-      if (!seen.has(p))
-        out.push(p)
-    }
-    return out
-  })
+  const orderedProviders = createMemo(() => orderedDiagnosticProviders(props.diagnostics))
 
   const installedProviders = createMemo(() => orderedProviders().filter((p) => {
     const entry = props.diagnostics.get(p)
@@ -290,7 +437,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
                 <Show when={!env().error && env().path.length > 0}>
                   <dt class={styles.kvTerm}>PATH</dt>
                   <dd class={styles.kvValue}>
-                    <span class={styles.mono}>{env().path.join(':')}</span>
+                    <span class={styles.mono}>{formatLaunchPath(env().path, props.workerOs)}</span>
                   </dd>
                 </Show>
               </dl>
@@ -308,141 +455,16 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
           <For each={installedProviders()}>
             {(provider) => {
               const entry = () => props.diagnostics.get(provider)
-              const expanded = () => Boolean(expandedMap()[provider])
-              const name = () => agentProviderLabel(provider)
               return (
                 <Show when={entry()}>
                   {current => (
-                    <div class={styles.agentCard} data-testid={`agent-diagnostic-row-${provider}`}>
-                      <Switch>
-                        <Match when={current().status === 'checking'}>
-                          <div class={styles.agentLine}>
-                            <AgentProviderIcon provider={provider} size={16} />
-                            <span class={styles.machineLabel}>{name()}</span>
-                            <span class={styles.checkingInline}>
-                              <Spinner size="xs" />
-                              Checking…
-                            </span>
-                          </div>
-                        </Match>
-                        <Match when={current().status === 'error'}>
-                          {(() => {
-                            const errEntry = () => current() as Extract<AgentCheckEntry, { status: 'error' }>
-                            const badge = checkFailedBadge()
-                            return (
-                              <>
-                                <div class={styles.agentLine}>
-                                  <button
-                                    type="button"
-                                    class={styles.agentToggle}
-                                    aria-expanded={expanded()}
-                                    onClick={() => toggleExpanded(provider)}
-                                  >
-                                    <Icon
-                                      icon={expanded()
-                                        ? ChevronDown
-                                        : ChevronRight}
-                                      size="xs"
-                                      class={styles.machineIcon}
-                                      aria-hidden="true"
-                                    />
-                                    <AgentProviderIcon provider={provider} size={16} />
-                                    <span class={styles.machineLabel}>{name()}</span>
-                                  </button>
-                                  <span class="badge compact" data-variant={badge.variant}>{badge.label}</span>
-                                  <span class={styles.agentRefresh}>
-                                    <RefreshButton
-                                      title="Check Again"
-                                      iconSize="xs"
-                                      onClick={() => props.onCheckAgent(provider)}
-                                    />
-                                  </span>
-                                </div>
-                                <Show when={expanded()}>
-                                  <Alert variant="danger" label={`${badge.label}.`} class={styles.alertBlock}>
-                                    {errEntry().error}
-                                  </Alert>
-                                </Show>
-                              </>
-                            )
-                          })()}
-                        </Match>
-                        <Match when={current().status === 'done'}>
-                          {(() => {
-                            const doneEntry = () => current() as Extract<AgentCheckEntry, { status: 'done' }>
-                            const diag = () => doneEntry().diagnostic
-                            const badge = () => agentReadinessBadge(diag())
-                            const selectedPath = () => selectedExecutablePath(diag())
-                            const fault = () => isAgentFault(doneEntry())
-                            return (
-                              <>
-                                <div class={styles.agentLine}>
-                                  <button
-                                    type="button"
-                                    class={styles.agentToggle}
-                                    aria-expanded={expanded()}
-                                    onClick={() => toggleExpanded(provider)}
-                                  >
-                                    <Icon
-                                      icon={expanded()
-                                        ? ChevronDown
-                                        : ChevronRight}
-                                      size="xs"
-                                      class={styles.machineIcon}
-                                      aria-hidden="true"
-                                    />
-                                    <AgentProviderIcon provider={provider} size={16} />
-                                    <span class={styles.machineLabel}>{name()}</span>
-                                  </button>
-                                  <span class="badge compact" data-variant={badge().variant}>{badge().label}</span>
-                                  <Show when={diag().version}>
-                                    {ver => <span class={styles.agentVersion}>{ver()}</span>}
-                                  </Show>
-                                  <Show
-                                    when={diag().shellFunction}
-                                    fallback={(
-                                      <Show when={selectedPath()}>
-                                        {path => <ClippedText text={path()} class={styles.agentPathMono} />}
-                                      </Show>
-                                    )}
-                                  >
-                                    <span class={styles.agentPath}>Alias or function of the shell</span>
-                                  </Show>
-                                  <span class={styles.agentRefresh}>
-                                    <RefreshButton
-                                      title="Check Again"
-                                      iconSize="xs"
-                                      onClick={() => props.onCheckAgent(provider)}
-                                    />
-                                  </span>
-                                </div>
-                                <Show when={expanded()}>
-                                  <Show when={fault() && (diag().error || diag().hint)}>
-                                    <Alert variant={agentAlertVariant(doneEntry())} label={`${badge().label}.`} class={styles.alertBlock}>
-                                      <Show when={diag().error}>
-                                        {err => <span class={styles.mono}>{err()}</span>}
-                                      </Show>
-                                      <Show when={diag().hint}>
-                                        {hint => (
-                                          <span
-                                            class={diag().error
-                                              ? styles.alertLine
-                                              : undefined}
-                                          >
-                                            <HintText text={hint()} />
-                                          </span>
-                                        )}
-                                      </Show>
-                                    </Alert>
-                                  </Show>
-                                  <DiagnosticFieldTable diagnostic={diag()} />
-                                </Show>
-                              </>
-                            )
-                          })()}
-                        </Match>
-                      </Switch>
-                    </div>
+                    <AgentDiagnosticRow
+                      provider={provider}
+                      entry={current()}
+                      expanded={Boolean(expandedMap()[provider])}
+                      onToggle={() => toggleExpanded(provider)}
+                      onCheckAgent={() => props.onCheckAgent(provider)}
+                    />
                   )}
                 </Show>
               )

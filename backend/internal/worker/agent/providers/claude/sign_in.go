@@ -5,15 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
-
-const signInTimeout = 15 * time.Second
 
 // CheckSignIn runs `claude auth status --json` and decodes only `loggedIn` and
 // `authenticated`. Third-party provider setups return UNSPECIFIED because they
@@ -23,29 +21,32 @@ func CheckSignIn(ctx context.Context, opts agent.Options) (leapmuxv1.AgentSignIn
 }
 
 func checkSignInWith(ctx context.Context, opts agent.Options, locator launch.Locator) (leapmuxv1.AgentSignInState, error) {
-	home := opts.HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if detectThirdPartyProvider(home, opts.WorkingDir) {
-		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, nil
-	}
-	res, err := providerkit.RunCLIResult(ctx, providerkit.CLIRun{
-		Locator:    locator,
-		Label:      "Claude Code",
+	ctx, cancel := context.WithTimeout(ctx, providerkit.SignInTimeout)
+	defer cancel()
+
+	getenv := os.Getenv
+	if snapshot, result := launch.ShellEnv(ctx, shellenv.Options{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
-		Args:       []string{"auth", "status", "--json"},
-		WorkingDir: opts.WorkingDir,
-		Timeout:    signInTimeout,
-		MaxOutput:  64 << 10,
-	})
+		Variables:  thirdPartyProviderEnvVars,
+	}); result == launch.ProbeYes {
+		values := snapshot.Values
+		getenv = func(key string) string { return values[key] }
+	}
+	if detectThirdPartyProviderWithEnv(opts.EffectiveHomeDir(), opts.WorkingDir, getenv) {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, nil
+	}
+	res, err := providerkit.RunSignInCLI(
+		ctx,
+		locator,
+		"Claude Code",
+		opts,
+		[]string{"auth", "status", "--json"},
+		64<<10,
+		"claude code auth status failed",
+	)
 	if err != nil {
-		// Never copy stdout or stderr into the error: auth status output may include an email address.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, ctxErr
-		}
-		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, errors.New("claude code auth status failed")
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, err
 	}
 	var status struct {
 		LoggedIn      *bool `json:"loggedIn"`

@@ -1,5 +1,11 @@
-import type { AgentProviderDiagnostic } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AgentProviderDiagnostic } from '~/generated/proto/leapmux/v1/agent_pb'
+import { OPTION_ID_MODEL } from '~/components/chat/settingsGroups'
+import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
 import { AgentProviderReadiness, AgentSignInState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { detectFlavor, flavorFromOs } from '~/lib/paths'
+import { pluralize } from '~/lib/plural'
+
+export const AGENTS_DIAGNOSTICS_HELP = 'Check whether each agent can start on each of your Workers, and see what stops one. A check starts the program of each agent and stops it again. The gateway of Hermes can stay running. A check sends no message to a model.'
 
 export type AgentBadgeVariant = 'success' | 'warning' | 'danger' | 'secondary'
 
@@ -18,8 +24,15 @@ export interface HintSegment {
   code: boolean
 }
 
+export interface AgentModelsSummary {
+  countText: string
+  defaultModel: string
+}
+
 export function isNotInstalledAgent(diagnostic: AgentProviderDiagnostic): boolean {
-  return diagnostic.readiness === AgentProviderReadiness.NOT_FOUND && diagnostic.executables.length === 0
+  return diagnostic.readiness === AgentProviderReadiness.NOT_FOUND
+    && diagnostic.executables.length === 0
+    && !diagnostic.commandOverride
 }
 
 export function agentReadinessBadge(diagnostic: AgentProviderDiagnostic): AgentReadinessBadge {
@@ -83,18 +96,50 @@ export function selectedExecutablePath(diagnostic: AgentProviderDiagnostic): str
   return diagnostic.executables.find(e => e.selected)?.path ?? ''
 }
 
-export function summarizeAgentModels(diagnostic: AgentProviderDiagnostic): string | null {
-  const modelGroup = diagnostic.available?.optionGroups.find(g => g.id === 'model')
+export function formatLaunchPath(entries: readonly string[], workerOs?: string): string {
+  const isWindows = workerOs
+    ? flavorFromOs(workerOs) === 'win32'
+    : entries.some(entry => detectFlavor(entry) === 'win32')
+  return entries.join(isWindows
+    ? ';'
+    : ':')
+}
+
+export function orderedDiagnosticProviders(
+  diagnostics: ReadonlyMap<AgentProvider, AgentCheckEntry>,
+): AgentProvider[] {
+  const out: AgentProvider[] = []
+  const seen = new Set<AgentProvider>()
+  for (const p of PROVIDER_DISPLAY_ORDER) {
+    if (diagnostics.has(p)) {
+      out.push(p)
+      seen.add(p)
+    }
+  }
+  for (const p of diagnostics.keys()) {
+    if (!seen.has(p))
+      out.push(p)
+  }
+  return out
+}
+
+export function describeAgentModels(diagnostic: AgentProviderDiagnostic): AgentModelsSummary | null {
+  const modelGroup = diagnostic.available?.optionGroups.find(g => g.id === OPTION_ID_MODEL)
   if (!modelGroup || modelGroup.options.length === 0)
     return null
-  const count = modelGroup.options.length
-  const countText = `${count} ${count === 1
-    ? 'model'
-    : 'models'}`
-  const def = modelGroup.defaultValue || modelGroup.currentValue
-  return def
-    ? `${countText}. Default: ${def}`
-    : countText
+  return {
+    countText: pluralize(modelGroup.options.length, 'model'),
+    defaultModel: modelGroup.defaultValue || modelGroup.currentValue || '',
+  }
+}
+
+export function summarizeAgentModels(diagnostic: AgentProviderDiagnostic): string | null {
+  const summary = describeAgentModels(diagnostic)
+  if (!summary)
+    return null
+  return summary.defaultModel
+    ? `${summary.countText}. Default: ${summary.defaultModel}`
+    : summary.countText
 }
 
 /**

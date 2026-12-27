@@ -119,6 +119,19 @@ func TestRunCLIRefusesTooMuchOutput(t *testing.T) {
 	assert.Contains(t, err.Error(), "exceeds 4 bytes", "a cut record cannot be read")
 }
 
+func TestRunCLIPreservesExitErrorAndStderrWhenStdoutTruncated(t *testing.T) {
+	t.Parallel()
+	_, err := RunCLI(context.Background(), CLIRun{
+		Locator: fakeProgram(t, `printf '0123456789'; echo 'fatal boom' >&2; exit 3`), Label: "Tool", Shell: "/bin/sh",
+		Timeout: 30 * time.Second, MaxOutput: 4,
+	})
+	require.Error(t, err)
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 3, exit.ExitCode())
+	assert.Contains(t, err.Error(), "fatal boom")
+}
+
 func TestRunCLIStopsAProgramThatDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())

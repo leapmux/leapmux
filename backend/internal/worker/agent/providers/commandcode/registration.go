@@ -5,7 +5,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var commandcodeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE]...)
@@ -29,7 +28,6 @@ func Registration() agent.Registration {
 		Plugin:              commandcodeProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(commandcodeLocator, "Command Code"),
 		CheckSignIn:         CheckSignIn,
 		CredentialVariables: []string{"COMMAND_CODE_API_KEY"},
 		Locator:             commandcodeLocator,

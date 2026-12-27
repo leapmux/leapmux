@@ -51,11 +51,11 @@ func (a *Agent) startDaemon(workerArgs []string) error {
 	return a.registerMcpFormsBestEffort()
 }
 
+var errQoderNoAuthenticatedIdentity = errors.New("the Qoder daemon has no authenticated identity")
+
 // openDaemonSession initializes and authenticates the private Qoder SDK daemon,
 // reads custom models, opens a session, and runs the stream initialize exchange
 // that supplies the live model and output-style catalog.
-var errQoderNoAuthenticatedIdentity = errors.New("the Qoder daemon has no authenticated identity")
-
 func (a *Agent) openDaemonSession(workerArgs []string) error {
 	auth := map[string]any{"type": "qodercli"}
 	if a.credentials.jobToken != "" {

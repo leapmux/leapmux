@@ -7,7 +7,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var nativeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS]...)
@@ -58,7 +57,6 @@ func Registration() agent.Registration {
 		Plugin:              deepseekHarnessProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(nativeLocator, "DeepSeek Harness"),
 		CredentialVariables: []string{"DEEPSEEK_API_KEY"},
 		Locator:             nativeLocator,
 		DefaultModels:       nil,

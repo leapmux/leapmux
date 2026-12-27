@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/redact"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // ProviderDiagnosis is the complete diagnostic result for one agent provider on
@@ -115,16 +114,13 @@ func (m *Manager) DiagnoseProvider(
 		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 
-	homeDir := opts.HomeDir
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
-	}
+	homeDir := opts.EffectiveHomeDir()
 	redactor := buildDiagnosticRedactor(homeDir, reg.CredentialVariables, env.Values)
 
 	// Step 2: Unsettled environment or non-Found lookup returns without probing.
 	if !env.Result.Settled() || lookup.Resolution == launch.Unknown {
 		diag.Readiness = leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_UNDETERMINED
-		diag.Hint = diagnosticHint(diag.Readiness, agentName, "", diag.Executables)
+		diag.Hint = diagnosticHint(diag.Readiness, agentName, "", diag.Executables, "")
 		redactDiagnosis(redactor, diag, envProto)
 		return ProviderDiagnosis{Diagnostic: diag, Environment: envProto}, nil
 	}
@@ -134,21 +130,26 @@ func (m *Manager) DiagnoseProvider(
 		if len(candidates) > 0 {
 			cmdName = candidates[0]
 		}
-		diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables)
+		if isCustom && reg.InspectInstallation != nil {
+			inst := reg.InspectInstallation(ctx, opts)
+			if err := ctx.Err(); err != nil {
+				return ProviderDiagnosis{}, err
+			}
+			diag.CommandOverride = inst.Override
+		}
+		diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables, diag.CommandOverride)
 		redactDiagnosis(redactor, diag, envProto)
 		return ProviderDiagnosis{Diagnostic: diag, Environment: envProto}, nil
 	}
 
-	// Step 3: Run installation inspection, sign-in check, ProgramPath, and catalog probe concurrently.
+	// Step 3: Run installation inspection, sign-in check, and catalog probe concurrently.
 	var (
-		inst           Installation
-		signInState    leapmuxv1.AgentSignInState
-		signInErr      error
-		programPath    string
-		programPathRes launch.ProbeResult
-		probe          CatalogProbe
-		probeErr       error
-		step3          sync.WaitGroup
+		inst        Installation
+		signInState leapmuxv1.AgentSignInState
+		signInErr   error
+		probe       CatalogProbe
+		probeErr    error
+		step3       sync.WaitGroup
 	)
 	if reg.InspectInstallation != nil {
 		step3.Go(func() {
@@ -158,13 +159,6 @@ func (m *Manager) DiagnoseProvider(
 	if reg.CheckSignIn != nil {
 		step3.Go(func() {
 			signInState, signInErr = reg.CheckSignIn(ctx, opts)
-		})
-	}
-	if !isCustom && lookup.Command != "" {
-		step3.Go(func() {
-			pathCtx, pathCancel := context.WithTimeout(ctx, apiTimeout)
-			defer pathCancel()
-			programPath, programPathRes = launch.ProgramPath(pathCtx, shell, opts.LoginShell, lookup.Command)
 		})
 	}
 	step3.Go(func() {
@@ -196,8 +190,8 @@ func (m *Manager) DiagnoseProvider(
 		}
 	} else {
 		diag.ShellFunction = lookup.ShellCallable
-		if !lookup.ShellCallable && programPathRes == launch.ProbeYes && programPath != "" {
-			selectExecutable(diag.Executables, programPath)
+		if !lookup.ShellCallable && lookup.Path != "" {
+			selectExecutable(diag.Executables, lookup.Path)
 		}
 	}
 
@@ -208,6 +202,11 @@ func (m *Manager) DiagnoseProvider(
 			finalSignIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
 		} else {
 			finalSignIn = signInState
+		}
+		if finalSignIn == leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT {
+			// Prevent a catalog probe that succeeded while signed out from staying
+			// cached for 60s and returning stale models after the user signs in.
+			m.invalidateCatalogProbeCache(provider, opts)
 		}
 	} else {
 		finalSignIn = probe.SignIn
@@ -225,7 +224,7 @@ func (m *Manager) DiagnoseProvider(
 	} else if cmdName == "" && len(candidates) > 0 {
 		cmdName = candidates[0]
 	}
-	diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables)
+	diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables, diag.CommandOverride)
 
 	// Step 7: Redact every text and path before returning.
 	redactDiagnosis(redactor, diag, envProto)
@@ -255,6 +254,10 @@ func (m *Manager) RedactProbeError(
 	if reg, ok := m.registry.Registration(provider); ok {
 		credVars = reg.CredentialVariables
 	}
+	homeDir := opts.EffectiveHomeDir()
+	if len(credVars) == 0 {
+		return buildDiagnosticRedactor(homeDir, nil, nil).Text(err.Error())
+	}
 	shell := opts.Shell
 	if shell == "" {
 		shell = terminal.ResolveDefaultShell()
@@ -264,10 +267,6 @@ func (m *Manager) RedactProbeError(
 	env := launch.ReadEnvironment(envCtx, shell, opts.LoginShell, credVars)
 	if !env.Result.Settled() {
 		return "the agent did not start"
-	}
-	homeDir := opts.HomeDir
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
 	}
 	return buildDiagnosticRedactor(homeDir, credVars, env.Values).Text(err.Error())
 }
@@ -308,15 +307,21 @@ func redactDiagnosis(r *redact.Redactor, diag *leapmuxv1.AgentProviderDiagnostic
 }
 
 func selectExecutable(executables []*leapmuxv1.AgentExecutable, programPath string) {
-	cleanTarget := filepath.Clean(programPath)
 	for _, e := range executables {
-		cleanEntry := filepath.Clean(e.Path)
-		if runtime.GOOS == "windows" {
-			if strings.EqualFold(cleanEntry, cleanTarget) {
-				e.Selected = true
-				return
-			}
-		} else if cleanEntry == cleanTarget {
+		if pathutil.SamePath(e.Path, programPath) {
+			e.Selected = true
+			return
+		}
+	}
+	// Some shells (such as Nushell) expand symlinks on the resolved executable
+	// path while FindExecutables records the unexpanded PATH entry.
+	resolvedTarget, err := filepath.EvalSymlinks(programPath)
+	if err != nil {
+		return
+	}
+	for _, e := range executables {
+		resolvedEntry, err := filepath.EvalSymlinks(e.Path)
+		if err == nil && pathutil.SamePath(resolvedEntry, resolvedTarget) {
 			e.Selected = true
 			return
 		}
@@ -343,9 +348,13 @@ func diagnosticHint(
 	agentName string,
 	command string,
 	executables []*leapmuxv1.AgentExecutable,
+	commandOverride string,
 ) string {
 	switch readiness {
 	case leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_NOT_FOUND:
+		if commandOverride != "" {
+			return fmt.Sprintf("The configured %s override (%s) was not found. Update or unset the override, then check again.", agentName, commandOverride)
+		}
 		if len(executables) > 0 {
 			return fmt.Sprintf("The shell of this Worker does not find %s, although %s exists. Check the startup files of the shell.", command, executables[0].Path)
 		}

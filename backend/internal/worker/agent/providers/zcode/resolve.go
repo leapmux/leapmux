@@ -862,20 +862,16 @@ type zcodeInspectDeps struct {
 	installedVersion func(script string) (string, error)
 }
 
-func zcodeProductionInspectDeps() zcodeInspectDeps {
-	return zcodeInspectDeps{
+// inspectInstallation describes the ZCode program that resolveZCodeLaunch selects.
+func inspectInstallation(ctx context.Context, opts agent.Options) agent.Installation {
+	return inspectInstallationWith(ctx, opts, zcodeInspectDeps{
 		resolve: zcodeProductionDeps(),
 		lookupCommand: func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup {
 			return launch.Binaries(name).Lookup(ctx, shellPath, loginShell)
 		},
 		cliVersion:       providerkit.CLIVersion,
 		installedVersion: installedVersionForScript,
-	}
-}
-
-// inspectInstallation describes the ZCode program that resolveZCodeLaunch selects.
-func inspectInstallation(ctx context.Context, opts agent.Options) agent.Installation {
-	return inspectInstallationWith(ctx, opts, zcodeProductionInspectDeps())
+	})
 }
 
 func inspectInstallationWith(ctx context.Context, opts agent.Options, deps zcodeInspectDeps) agent.Installation {
@@ -920,27 +916,11 @@ func inspectInstallationWith(ctx context.Context, opts agent.Options, deps zcode
 			ShellCallable: lookup.ShellCallable,
 		}
 		if !lookup.ShellCallable {
-			path, pathRes := deps.resolve.resolveProgramPath(ctx, shell, opts.LoginShell, cmdName)
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return agent.Installation{VersionErr: ctxErr}
-			}
-			if pathRes == launch.ProbeYes && path != "" {
-				inst.Path = path
-			}
+			inst.Path = lookup.Path
 		}
-		remaining := timeout
-		if deadline, ok := ctx.Deadline(); ok {
-			remaining = time.Until(deadline)
-			if remaining <= 0 {
-				return agent.Installation{VersionErr: context.DeadlineExceeded}
-			}
-		}
-		version, versionErr := deps.cliVersion(ctx, launch.Binaries(cmdName), "ZCode", opts, remaining)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			if versionErr == nil {
-				versionErr = ctxErr
-			}
-			return agent.Installation{VersionErr: versionErr}
+		version, versionErr := deps.cliVersion(ctx, launch.Binaries(cmdName), "ZCode", opts, timeout)
+		if ctxErr := ctx.Err(); ctxErr != nil && versionErr == nil {
+			versionErr = ctxErr
 		}
 		inst.Version = version
 		inst.VersionErr = versionErr

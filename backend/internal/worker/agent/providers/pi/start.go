@@ -99,7 +99,9 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 	}
 	var signIn leapmuxv1.AgentSignInState
 	if len(bytes.TrimSpace(modelsRaw)) > 0 {
-		if decodeErr := a.applyAvailableModels(modelsRaw); decodeErr == nil {
+		if decodeErr := a.applyAvailableModels(modelsRaw); decodeErr != nil {
+			slog.Warn("pi get_available_models unmarshal failed", "error", decodeErr)
+		} else {
 			a.Mu.Lock()
 			hasModels := len(a.availableModels) > 0
 			a.Mu.Unlock()

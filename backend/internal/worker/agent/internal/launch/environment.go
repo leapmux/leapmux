@@ -114,9 +114,14 @@ func findExecutables(path []string, pathExt string, names []string, isWindows bo
 		return nil
 	}
 
-	var exts []string
+	var winCandidates []string
 	if isWindows {
-		exts = parsePathExt(pathExt)
+		exts := parsePathExt(pathExt)
+		for _, name := range validNames {
+			for _, target := range windowsCandidateFilenames(name, exts) {
+				winCandidates = append(winCandidates, strings.ToLower(target))
+			}
+		}
 	}
 
 	seenDirs := make(map[string]struct{}, len(path))
@@ -142,48 +147,60 @@ func findExecutables(path []string, pathExt string, names []string, isWindows bo
 			continue
 		}
 
-		if isWindows {
-			entries, err := os.ReadDir(cleanDir)
-			if err != nil {
-				continue
-			}
-			for _, name := range validNames {
-				for _, target := range windowsCandidateFilenames(name, exts) {
-					for _, entry := range entries {
-						if !strings.EqualFold(entry.Name(), target) {
-							continue
-						}
-						candidate := filepath.Join(cleanDir, entry.Name())
-						fi, err := os.Stat(candidate)
-						if err != nil || fi.IsDir() {
-							continue
-						}
-						fileKey := strings.ToLower(candidate)
-						if _, dup := seenFiles[fileKey]; dup {
-							continue
-						}
-						seenFiles[fileKey] = struct{}{}
-						found = append(found, candidate)
-					}
-				}
-			}
-			continue
-		}
-
-		for _, name := range validNames {
-			candidate := filepath.Join(cleanDir, name)
-			fi, err := os.Stat(candidate)
-			if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
-				continue
-			}
-			if _, dup := seenFiles[candidate]; dup {
-				continue
-			}
-			seenFiles[candidate] = struct{}{}
-			found = append(found, candidate)
-		}
+		found = appendExecutablesInDir(found, cleanDir, validNames, winCandidates, isWindows, seenFiles)
 	}
 
+	return found
+}
+
+func appendExecutablesInDir(
+	found []string,
+	cleanDir string,
+	validNames []string,
+	winCandidates []string,
+	isWindows bool,
+	seenFiles map[string]struct{},
+) []string {
+	if isWindows {
+		entries, err := os.ReadDir(cleanDir)
+		if err != nil {
+			return found
+		}
+		byLowerName := make(map[string][]string, len(entries))
+		for _, entry := range entries {
+			lower := strings.ToLower(entry.Name())
+			byLowerName[lower] = append(byLowerName[lower], entry.Name())
+		}
+		for _, lowerTarget := range winCandidates {
+			for _, actualName := range byLowerName[lowerTarget] {
+				candidate := filepath.Join(cleanDir, actualName)
+				fi, err := os.Stat(candidate)
+				if err != nil || fi.IsDir() {
+					continue
+				}
+				fileKey := strings.ToLower(candidate)
+				if _, dup := seenFiles[fileKey]; dup {
+					continue
+				}
+				seenFiles[fileKey] = struct{}{}
+				found = append(found, candidate)
+			}
+		}
+		return found
+	}
+
+	for _, name := range validNames {
+		candidate := filepath.Join(cleanDir, name)
+		fi, err := os.Stat(candidate)
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+			continue
+		}
+		if _, dup := seenFiles[candidate]; dup {
+			continue
+		}
+		seenFiles[candidate] = struct{}{}
+		found = append(found, candidate)
+	}
 	return found
 }
 

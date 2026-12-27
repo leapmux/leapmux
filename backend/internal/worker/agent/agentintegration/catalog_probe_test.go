@@ -728,3 +728,104 @@ func TestProbeProviderOptionCatalog_DetachedProbeDoesNotPopulateCache(t *testing
 		assert.Equal(t, "fresh", optionids.GroupByID(probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
 	})
 }
+
+func TestProbeProviderOptionCatalog_RefreshDoesNotJoinStaleInFlightProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var calls atomic.Int32
+		releaseFirst := make(chan struct{})
+		releaseSecond := make(chan struct{})
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(_ context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+				n := calls.Add(1)
+				if n == 1 {
+					<-releaseFirst
+					return agent.CatalogProbe{
+						OptionGroups: probeTestGroups("stale-model"),
+						SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+					}, nil
+				}
+				<-releaseSecond
+				return agent.CatalogProbe{
+					OptionGroups: probeTestGroups("fresh-model"),
+					SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+				}, nil
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		type result struct {
+			probe agent.CatalogProbe
+			err   error
+		}
+		res1 := make(chan result, 1)
+		res2 := make(chan result, 1)
+		go func() {
+			p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+			res1 <- result{p, err}
+		}()
+		synctest.Wait()
+		require.Equal(t, int32(1), calls.Load())
+
+		go func() {
+			p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, true)
+			res2 <- result{p, err}
+		}()
+		synctest.Wait()
+		require.Equal(t, int32(2), calls.Load(), "refresh=true must start a fresh probe instead of joining an older in-flight probe")
+
+		// Release the fresh probe first, then let the superseded older probe finish afterward.
+		close(releaseSecond)
+		r2 := <-res2
+		require.NoError(t, r2.err)
+		assert.Equal(t, "fresh-model", optionids.GroupByID(r2.probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		close(releaseFirst)
+		r1 := <-res1
+		require.NoError(t, r1.err)
+		assert.Equal(t, "stale-model", optionids.GroupByID(r1.probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		// A subsequent non-refresh call must see the fresh result, not the superseded probe.
+		r3, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.True(t, r3.Cached)
+		assert.Equal(t, "fresh-model", optionids.GroupByID(r3.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+	})
+}
+
+func TestProbeProviderOptionCatalog_KeysCacheByOptions(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var calls atomic.Int32
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+				calls.Add(1)
+				return agent.CatalogProbe{
+					OptionGroups: probeTestGroups("model-" + opts.Shell),
+					SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+				}, nil
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		p1, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{Shell: "/bin/sh"}, false)
+		require.NoError(t, err)
+		assert.Equal(t, "model-/bin/sh", optionids.GroupByID(p1.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		p2, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{Shell: "/bin/zsh"}, false)
+		require.NoError(t, err)
+		assert.False(t, p2.Cached, "distinct options must not hit another option set's cache entry")
+		assert.Equal(t, "model-/bin/zsh", optionids.GroupByID(p2.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+		assert.Equal(t, int32(2), calls.Load())
+	})
+}

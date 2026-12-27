@@ -26,6 +26,7 @@ import {
   SETTING_KEY_TERMINAL_SEE_THROUGH,
   SETTING_KEY_TRUSTED_LINK_DOMAINS,
 } from '~/generated/contracts/user-settings'
+import { AGENTS_DIAGNOSTICS_HELP } from '~/lib/agentReadiness'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
 import { canSeeThroughWindow } from '~/lib/seeThroughWindow'
@@ -475,7 +476,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'agents.diagnostics',
     category: 'agents',
     label: 'Agents on your Workers',
-    help: 'Check whether each agent can start on each of your Workers, and see what stops one. A check starts the program of each agent and stops it again. The gateway of Hermes can stay running. A check sends no message to a model.',
+    help: AGENTS_DIAGNOSTICS_HELP,
     keywords: [
       'agent',
       'agents',

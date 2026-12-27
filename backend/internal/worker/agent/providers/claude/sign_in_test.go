@@ -75,4 +75,43 @@ func TestCheckSignIn(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, state)
 	})
+
+	t.Run("login-shell third-party variable skips auth status and returns UNSPECIFIED", func(t *testing.T) {
+		home := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte("export CLAUDE_CODE_USE_BEDROCK=1\n"), 0o600))
+		t.Setenv("HOME", home)
+		t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+		bin := filepath.Join(t.TempDir(), "claude")
+		testutil.WriteExecutable(t, bin, "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n")
+
+		state, err := checkSignInWith(testutil.WallClockContext(t), agent.Options{
+			Shell:      "/bin/sh",
+			LoginShell: true,
+			HomeDir:    home,
+			WorkingDir: t.TempDir(),
+		}, signInProgramLocator(bin))
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, state)
+	})
+
+	t.Run("empty WorkingDir does not read Worker process CWD settings", func(t *testing.T) {
+		cwd := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, ".claude", "settings.json"), []byte(`{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}`), 0o600))
+		t.Chdir(cwd)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+		t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+		t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+		bin := filepath.Join(t.TempDir(), "claude")
+		testutil.WriteExecutable(t, bin, "#!/bin/sh\necho '{\"loggedIn\":true}'\n")
+
+		state, err := checkSignInWith(testutil.WallClockContext(t), agent.Options{
+			Shell:   "/bin/sh",
+			HomeDir: home,
+		}, signInProgramLocator(bin))
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, state)
+	})
 }

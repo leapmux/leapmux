@@ -38,7 +38,7 @@ const doctorCheckTimeout = 5 * time.Second
 var detectDoctorOpenSSH = sshworker.DetectSSH
 
 func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:              "doctor",
 		Short:            "Check local daemons, Hub connectivity, auth, pins, and online Workers",
 		QuietUnsupported: true,
@@ -63,6 +63,10 @@ func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
 			return runDoctor(inv, workerTimeout)
+		},
+	}), commandSshPolicy{
+		temporaryCheck: func(inv *cli.Invocation) (bool, bool) {
+			return inv.Changed("provider"), false
 		},
 	})
 }

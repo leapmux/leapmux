@@ -5,7 +5,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // The permission modes of Codex. Each is the native approval policy that Codex
@@ -126,7 +125,6 @@ func Registration() agent.Registration {
 		Plugin:              codexProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(codexLocator, "Codex"),
 		CredentialVariables: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 		Locator:             codexLocator,
 		DefaultModels:       codexDefaultModels,

@@ -1,21 +1,19 @@
 import type { AgentLaunchEnvironment, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentCheckEntry } from '~/lib/agentReadiness'
-import { PROVIDER_DISPLAY_NAME, PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
+import { agentProviderLabel } from '~/lib/agentProviders'
 import {
   agentReadinessBadge,
   agentSignInLabel,
   checkFailedBadge,
+  formatLaunchPath,
   isNotInstalledAgent,
+  orderedDiagnosticProviders,
   summarizeAgentModels,
 } from '~/lib/agentReadiness'
 
 export interface AgentReportWorker {
   version?: string | undefined
   os?: string | undefined
-}
-
-function providerName(provider: AgentProvider): string {
-  return PROVIDER_DISPLAY_NAME[provider] ?? 'Unknown'
 }
 
 /**
@@ -45,7 +43,7 @@ export function formatAgentReport(
       lines.push(`  Error: ${environment.error}`)
     }
     else if (environment.path.length > 0) {
-      lines.push(`  PATH: ${environment.path.join(':')}`)
+      lines.push(`  PATH: ${formatLaunchPath(environment.path, worker.os)}`)
     }
   }
   else {
@@ -55,24 +53,11 @@ export function formatAgentReport(
   const notInstalled: string[] = []
   const agentBlocks: string[][] = []
 
-  const orderedProviders: AgentProvider[] = []
-  const seen = new Set<AgentProvider>()
-  for (const p of PROVIDER_DISPLAY_ORDER) {
-    if (diagnostics.has(p)) {
-      orderedProviders.push(p)
-      seen.add(p)
-    }
-  }
-  for (const p of diagnostics.keys()) {
-    if (!seen.has(p))
-      orderedProviders.push(p)
-  }
-
-  for (const provider of orderedProviders) {
+  for (const provider of orderedDiagnosticProviders(diagnostics)) {
     const entry = diagnostics.get(provider)
     if (!entry)
       continue
-    const name = providerName(provider)
+    const name = agentProviderLabel(provider)
     if (entry.status === 'checking') {
       agentBlocks.push([`${name}: Checking…`])
       continue

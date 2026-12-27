@@ -19,9 +19,9 @@ import { useAuth } from '~/context/AuthContext'
 import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
 import { AgentProviderReadiness } from '~/generated/proto/leapmux/v1/agent_pb'
 import { agentAlertVariant, isAgentFault } from '~/lib/agentReadiness'
-import { formatMachineOS } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { listAllWorkers } from '~/lib/listAllWorkers'
+import { formatMachineOS } from '~/lib/machineOs'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { pluralize } from '~/lib/plural'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -73,14 +73,6 @@ function summarizeWorkerDiagnostics(diagnostics: ReadonlyMap<AgentProvider, Agen
 function workerLabel(workerId: string): string {
   const info = workerInfoStore.workerInfo(workerId)
   return info?.name.trim() || workerInfoStore.getName(workerId).trim() || workerId
-}
-
-function workerOs(workerId: string): string {
-  return workerInfoStore.workerInfo(workerId)?.os || workerInfoStore.getOs(workerId) || ''
-}
-
-function workerVersion(workerId: string): string | undefined {
-  return workerInfoStore.workerInfo(workerId)?.version
 }
 
 function AgentsSession(props: { scopeSignal: AbortSignal }) {
@@ -219,6 +211,51 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
     }
   }
 
+  async function diagnoseProvider(opts: {
+    workerId: string
+    provider: AgentProvider
+    refresh: boolean
+    signal: AbortSignal
+    isStale: () => boolean
+    selectEnvironment: (current: AgentLaunchEnvironment | undefined, incoming: AgentLaunchEnvironment | undefined) => AgentLaunchEnvironment | undefined
+  }) {
+    try {
+      const resp = await workerAgent.diagnoseAgentProvider(
+        opts.workerId,
+        { provider: opts.provider, refresh: opts.refresh },
+        { signal: opts.signal, waitWhileConnected: true, retryUnavailable: false },
+      )
+      if (opts.signal.aborted || opts.isStale())
+        return
+      updateRow(opts.workerId, (row) => {
+        const nextMap = new Map(row.diagnostics)
+        if (resp.diagnostic) {
+          nextMap.set(opts.provider, { status: 'done', diagnostic: resp.diagnostic })
+        }
+        else {
+          nextMap.set(opts.provider, { status: 'error', error: 'Empty diagnostic response.' })
+        }
+        return {
+          ...row,
+          environment: opts.selectEnvironment(row.environment, resp.environment),
+          diagnostics: nextMap,
+        }
+      })
+    }
+    catch (err) {
+      if (opts.signal.aborted || isAbortError(err) || opts.isStale())
+        return
+      updateRow(opts.workerId, (row) => {
+        const nextMap = new Map(row.diagnostics)
+        nextMap.set(opts.provider, { status: 'error', error: formatErrorMessage(err) })
+        return {
+          ...row,
+          diagnostics: nextMap,
+        }
+      })
+    }
+  }
+
   async function checkWorker(workerId: string, refresh: boolean) {
     if (sessionSignal.aborted)
       return
@@ -248,46 +285,38 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
       diagnostics: initialDiagnostics,
     }))
 
+    // Track whether this sweep has already received an environment, preferring
+    // error-free replies over transient errors from concurrent siblings while
+    // still replacing stale environment data from an earlier sweep.
+    let sweepEnvSeen = false
+    let sweepHasGoodEnv = false
+
     try {
       await mapWithConcurrency(PROVIDER_DISPLAY_ORDER, 4, async (provider) => {
         if (signal.aborted)
           return
         const agentKey = `${workerId}:${provider}`
-        try {
-          const resp = await workerAgent.diagnoseAgentProvider(
-            workerId,
-            { provider, refresh },
-            { signal, waitWhileConnected: true, retryUnavailable: false },
-          )
-          if (signal.aborted || workerVersions.get(workerId) !== version || agentVersions.get(agentKey) !== version)
-            return
-          updateRow(workerId, (row) => {
-            const nextMap = new Map(row.diagnostics)
-            if (resp.diagnostic) {
-              nextMap.set(provider, { status: 'done', diagnostic: resp.diagnostic })
+        await diagnoseProvider({
+          workerId,
+          provider,
+          refresh,
+          signal,
+          isStale: () => workerVersions.get(workerId) !== version || agentVersions.get(agentKey) !== version,
+          selectEnvironment: (prev, incoming) => {
+            if (!incoming)
+              return prev
+            if (!sweepEnvSeen) {
+              sweepEnvSeen = true
+              sweepHasGoodEnv = !incoming.error
+              return incoming
             }
-            else {
-              nextMap.set(provider, { status: 'error', error: 'Empty diagnostic response.' })
-            }
-            return {
-              ...row,
-              environment: resp.environment ?? row.environment,
-              diagnostics: nextMap,
-            }
-          })
-        }
-        catch (err) {
-          if (signal.aborted || isAbortError(err) || workerVersions.get(workerId) !== version || agentVersions.get(agentKey) !== version)
-            return
-          updateRow(workerId, (row) => {
-            const nextMap = new Map(row.diagnostics)
-            nextMap.set(provider, { status: 'error', error: formatErrorMessage(err) })
-            return {
-              ...row,
-              diagnostics: nextMap,
-            }
-          })
-        }
+            if (sweepHasGoodEnv && incoming.error)
+              return prev
+            if (!incoming.error)
+              sweepHasGoodEnv = true
+            return incoming
+          },
+        })
       })
     }
     finally {
@@ -328,38 +357,13 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
     })
 
     try {
-      const resp = await workerAgent.diagnoseAgentProvider(
+      await diagnoseProvider({
         workerId,
-        { provider, refresh: true },
-        { signal, waitWhileConnected: true, retryUnavailable: false },
-      )
-      if (signal.aborted || agentVersions.get(agentKey) !== version || (workerVersions.get(workerId) ?? 0) > version)
-        return
-      updateRow(workerId, (row) => {
-        const nextMap = new Map(row.diagnostics)
-        if (resp.diagnostic) {
-          nextMap.set(provider, { status: 'done', diagnostic: resp.diagnostic })
-        }
-        else {
-          nextMap.set(provider, { status: 'error', error: 'Empty diagnostic response.' })
-        }
-        return {
-          ...row,
-          environment: resp.environment ?? row.environment,
-          diagnostics: nextMap,
-        }
-      })
-    }
-    catch (err) {
-      if (signal.aborted || isAbortError(err) || agentVersions.get(agentKey) !== version || (workerVersions.get(workerId) ?? 0) > version)
-        return
-      updateRow(workerId, (row) => {
-        const nextMap = new Map(row.diagnostics)
-        nextMap.set(provider, { status: 'error', error: formatErrorMessage(err) })
-        return {
-          ...row,
-          diagnostics: nextMap,
-        }
+        provider,
+        refresh: true,
+        signal,
+        isStale: () => agentVersions.get(agentKey) !== version || (workerVersions.get(workerId) ?? 0) > version,
+        selectEnvironment: (prev, incoming) => incoming ?? prev,
       })
     }
     finally {
@@ -400,7 +404,7 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
 
   createEffect(() => {
     const target = preferencesTarget('agents')
-    if (!target || loading())
+    if (!target || loading() || listingError())
       return
     const matched = rows().find(r => r.id === target)
     if (matched) {
@@ -433,7 +437,7 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
 
       <Show when={listingError()}>
         {err => (
-          <Alert variant="warning" label="Could not list all Workers:">
+          <Alert variant="warning" label="Could not list all Workers:" class={styles.alertBlock}>
             <span class={styles.inlineError}>
               <span>{err()}</span>
               <button type="button" class="outline" onClick={() => void loadWorkers()}>Retry</button>
@@ -472,8 +476,8 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
                   const row = createMemo(() => rowsById().get(workerId))
                   const selected = () => expandedWorkerId() === workerId
                   const name = () => workerLabel(workerId)
-                  const os = () => workerOs(workerId)
-                  const version = () => workerVersion(workerId)
+                  const os = () => workerInfoStore.workerInfo(workerId)?.os || workerInfoStore.getOs(workerId) || ''
+                  const version = () => workerInfoStore.workerInfo(workerId)?.version
                   const summary = createMemo(() => {
                     const current = row()
                     return current
@@ -630,8 +634,14 @@ function AgentsSession(props: { scopeSignal: AbortSignal }) {
 
 export function AgentsControl() {
   const { workerTrustScope } = useAuth()
+  const activeScope = () => {
+    const scope = workerTrustScope()
+    return scope && scope.userId && !scope.signal.aborted
+      ? scope
+      : undefined
+  }
   return (
-    <Show when={workerTrustScope()} keyed>
+    <Show when={activeScope()} keyed>
       {scope => <AgentsSession scopeSignal={scope.signal} />}
     </Show>
   )

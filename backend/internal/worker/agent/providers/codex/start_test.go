@@ -327,6 +327,28 @@ func TestProbeCatalogSignIn(t *testing.T) {
 			assert.Empty(t, sink.UsageAccounts(), "catalog probe must not store account metadata")
 		})
 	}
+
+	t.Run("empty model list still probes account sign-in", func(t *testing.T) {
+		agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+			Binary:    "codex",
+			HelperRun: "TestHelperCodexConcurrentStartup",
+			WantEnv:   "LEAPMUX_TEST_CODEX_STARTUP",
+			Env: []string{
+				"LEAPMUX_TEST_CODEX_PROBE_ACCOUNT=signed-out",
+				"LEAPMUX_TEST_CODEX_EMPTY_CATALOG=true",
+			},
+		})
+		sink := &agenttest.Sink{}
+		probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+			AgentID:        "codex-probe-empty-signed-out",
+			WorkingDir:     t.TempDir(),
+			Shell:          testutil.TestShell(),
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     10 * time.Second,
+		}, agent.NewProviderServices(sink))
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, probe.SignIn)
+	})
 }
 
 func TestProbeAccountSignInDoesNotMarkRecoveryRequired(t *testing.T) {

@@ -282,20 +282,6 @@ func (a *Agent) beginInputAuthenticationCheck() <-chan singleflight.Result {
 	})
 }
 
-// checkInputAuthentication reads the account state once, before this
-// process's first input. It establishes that Codex reports an account; it
-// does not claim to prove model entitlement or that the server will accept a
-// token.
-//
-// A successful check records inputAuthenticationChecked, so later preparation
-// avoids another account/read. A malformed response or a transient transport
-// failure leaves the flag false, marks nothing, and stays a visible failure:
-// the next input checks again rather than trusting an unreadable answer.
-//
-// Codex keeps its credential storage to itself: this method sends Codex's own
-// account/read request and reads its answer. LeapMux reads no token, no
-// auth.json, and no operating-system credential store, and forces no
-// rotation.
 type codexAccountReadResult struct {
 	account            json.RawMessage
 	hasAccount         bool
@@ -328,22 +314,30 @@ func decodeCodexAccountRead(resp json.RawMessage) (codexAccountReadResult, error
 	}, nil
 }
 
-// probeAccountSignIn sends account/read for a catalog probe and classifies the
-// sign-in state without mutating recovery state or storing account metadata.
-func (a *Agent) probeAccountSignIn() leapmuxv1.AgentSignInState {
+func (a *Agent) readAccount() (decoded codexAccountReadResult, authRejected bool, err error) {
 	params, err := json.Marshal(map[string]any{"refreshToken": false})
 	if err != nil {
-		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+		return codexAccountReadResult{}, false, fmt.Errorf("marshal account/read params: %w", err)
 	}
 	resp, err := a.SendRequest(codexMethodAccountRead, params, a.APITimeout())
 	if err != nil {
-		if codexAuthenticationRejection(err) {
+		return codexAccountReadResult{}, codexAuthenticationRejection(err), fmt.Errorf("codex account/read: %w", err)
+	}
+	decoded, err = decodeCodexAccountRead(resp)
+	if err != nil {
+		return codexAccountReadResult{}, false, err
+	}
+	return decoded, false, nil
+}
+
+// probeAccountSignIn sends account/read for a catalog probe and classifies the
+// sign-in state without mutating recovery state or storing account metadata.
+func (a *Agent) probeAccountSignIn() leapmuxv1.AgentSignInState {
+	decoded, authRejected, err := a.readAccount()
+	if err != nil {
+		if authRejected {
 			return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
 		}
-		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
-	}
-	decoded, err := decodeCodexAccountRead(resp)
-	if err != nil {
 		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
 	}
 	if decoded.hasAccount || !decoded.requiresOpenaiAuth {
@@ -352,14 +346,24 @@ func (a *Agent) probeAccountSignIn() leapmuxv1.AgentSignInState {
 	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
 }
 
+// checkInputAuthentication reads the account state once, before this
+// process's first input. It establishes that Codex reports an account; it
+// does not claim to prove model entitlement or that the server will accept a
+// token.
+//
+// A successful check records inputAuthenticationChecked, so later preparation
+// avoids another account/read. A malformed response or a transient transport
+// failure leaves the flag false, marks nothing, and stays a visible failure:
+// the next input checks again rather than trusting an unreadable answer.
+//
+// Codex keeps its credential storage to itself: this method sends Codex's own
+// account/read request and reads its answer. LeapMux reads no token, no
+// auth.json, and no operating-system credential store, and forces no
+// rotation.
 func (a *Agent) checkInputAuthentication() error {
-	params, err := json.Marshal(map[string]any{"refreshToken": false})
+	decoded, authRejected, err := a.readAccount()
 	if err != nil {
-		return fmt.Errorf("marshal account/read params: %w", err)
-	}
-	resp, err := a.SendRequest(codexMethodAccountRead, params, a.APITimeout())
-	if err != nil {
-		if codexAuthenticationRejection(err) {
+		if authRejected {
 			// A rejection the account/read RPC itself reported -- the
 			// workspace-routing discovery unauthorized case reaches here before
 			// any content turn exists. Mark the process, so a later input asks
@@ -367,10 +371,6 @@ func (a *Agent) checkInputAuthentication() error {
 			// stale process indefinitely.
 			a.markAuthenticationRecoveryRequired()
 		}
-		return fmt.Errorf("codex account/read: %w", err)
-	}
-	decoded, err := decodeCodexAccountRead(resp)
-	if err != nil {
 		return err
 	}
 	if decoded.hasAccount {

@@ -37,6 +37,8 @@ func (svc *Service) handleDiagnoseAgentProvider(
 		switch {
 		case errors.Is(err, context.Canceled) && ctx.Err() != nil:
 			_ = sender.SendError(int32(codes.Canceled), "agent diagnostic canceled")
+		case errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
+			_ = sender.SendError(int32(codes.DeadlineExceeded), "agent diagnostic timed out")
 		case errors.Is(err, agent.ErrManagerClosed):
 			sendUnavailable(sender, "worker is shutting down")
 		default:
@@ -78,19 +80,26 @@ func (svc *Service) persistProbedCatalog(
 			shouldStore = false
 		}
 	}
-	var sanitized []*leapmuxv1.AvailableOptionGroup
 	if shouldStore {
-		sanitized = registry.SanitizeProviderOptionCatalog(provider, groups)
+		sanitized := registry.SanitizeProviderOptionCatalog(provider, groups)
 		if len(sanitized) > 0 {
-			persistSanitizedProviderOptionCatalog(bgCtx(), svc.Queries, provider, sanitized)
+			if persistSanitizedProviderOptionCatalog(bgCtx(), svc.Queries, provider, sanitized) {
+				if stored := loadCachedProviderOptionCatalog(bgCtx(), svc.Queries, provider); len(stored.groups) > 0 {
+					return stored
+				}
+			}
+			// Upsert failed or no DB is configured: return the freshly probed
+			// catalog rather than falling back to a stale database row.
+			return cachedProviderCatalog{groups: sanitized, updatedAt: time.Now().UTC()}
 		}
 	}
-	stored := loadCachedProviderOptionCatalogs(bgCtx(), svc.Queries)[provider]
-	if len(stored.groups) > 0 {
+	if stored := loadCachedProviderOptionCatalog(bgCtx(), svc.Queries, provider); len(stored.groups) > 0 {
 		return stored
 	}
-	if len(sanitized) > 0 {
-		return cachedProviderCatalog{groups: sanitized, updatedAt: time.Now().UTC()}
+	if cached {
+		if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
+			return cachedProviderCatalog{groups: sanitized, updatedAt: time.Now().UTC()}
+		}
 	}
 	return cachedProviderCatalog{}
 }

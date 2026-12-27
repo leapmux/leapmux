@@ -7,7 +7,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // copilotBinaryName is the CLI this provider launches: the preferred name of
@@ -78,7 +77,6 @@ func Registration() agent.Registration {
 		Plugin:              copilotProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(copilotLocator, "GitHub Copilot"),
 		CredentialVariables: []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"},
 		Locator:             copilotLocator,
 		// The account decides which models exist, so the catalog is read from the

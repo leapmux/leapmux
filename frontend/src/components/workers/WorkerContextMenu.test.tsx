@@ -107,7 +107,7 @@ describe('WorkerContextMenu', () => {
     expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
   })
 
-  it('places Developer tools directly below Mention in chat and above SSH and tunnel items', async () => {
+  it('places Check Agents and Developer Tools directly below Mention in Chat and above SSH and tunnel items', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
     const onCheckAgents = vi.fn()

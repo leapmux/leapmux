@@ -134,7 +134,6 @@ func Registration() agent.Registration {
 		Plugin:              qoderProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(qoderLocator, "Qoder"),
 		CredentialVariables: []string{"QODER_JOB_TOKEN", "QODER_SERVICE_ACCOUNT_KEY", "QODER_PERSONAL_ACCESS_TOKEN"},
 		Locator:             qoderLocator,
 		// The account decides which models exist, so the catalog is read from the

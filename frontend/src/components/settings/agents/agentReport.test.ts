@@ -68,9 +68,16 @@ describe('formatAgentReport', () => {
       ],
     ])
 
-    const report = formatAgentReport({ version: '0.9.0', os: 'Linux' }, env, diagnostics)
-    expect(report).toContain('LeapMux: 0.9.0')
-    expect(report).toContain('OS: Linux')
+    const report = formatAgentReport(
+      { version: '0.9.0', os: 'Linux', name: 'build-box', id: 'worker-1' } as unknown as { version: string, os: string },
+      env,
+      diagnostics,
+    )
+    expect(report.split('\n').slice(0, 3)).toEqual([
+      'LeapMux Agent Diagnostics',
+      'LeapMux: 0.9.0',
+      'OS: Linux',
+    ])
     expect(report).toContain('Shell: /usr/bin/zsh (login shell)')
     expect(report).toContain('PATH: ~/.local/bin:/usr/bin')
     expect(report).toContain('Codex: Signed out')
@@ -125,5 +132,15 @@ describe('formatAgentReport', () => {
     expect(report).toContain('Programs: None')
     expect(report).toContain('Version: version timed out')
     expect(report).toContain('Error: exit status 1')
+  })
+
+  it('joins PATH entries with semicolons on Windows Workers', () => {
+    const env = create(AgentLaunchEnvironmentSchema, {
+      shell: 'pwsh.exe',
+      loginShell: false,
+      path: ['C:\\Users\\dev\\bin', 'C:\\Program Files\\Git\\cmd'],
+    })
+    const report = formatAgentReport({ version: '0.9.0', os: 'Windows' }, env, new Map())
+    expect(report).toContain('PATH: C:\\Users\\dev\\bin;C:\\Program Files\\Git\\cmd')
   })
 })

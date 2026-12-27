@@ -166,16 +166,20 @@ func TestParseCommandProbe(t *testing.T) {
 	t.Run("command mode distinguishes external and shell callables and rejects bare yes", func(t *testing.T) {
 		t.Parallel()
 		entries, gotPath := parseCommandProbe(
-			"probe:start\nprobe:0:yes:external\nprobe:1:yes:shell\nprobe:2:no\nprobe:complete\n",
+			"probe:start\nprobe:0:yes:external:"+path+"\nprobe:1:yes:shell\nprobe:2:no\nprobe:complete\n",
 			"probe", []string{"ext", "fn", "gone"}, false,
 		)
 		assert.Empty(t, gotPath)
-		assert.Equal(t, commandProbeEntry{result: ProbeYes, shellCallable: false}, entries["ext"])
+		assert.Equal(t, commandProbeEntry{result: ProbeYes, shellCallable: false, path: path}, entries["ext"])
 		assert.Equal(t, commandProbeEntry{result: ProbeYes, shellCallable: true}, entries["fn"])
 		assert.Equal(t, commandProbeEntry{result: ProbeNo, shellCallable: false}, entries["gone"])
 
 		bad, _ := parseCommandProbe("probe:start\nprobe:0:yes\nprobe:complete\n", "probe", []string{"ext"}, false)
 		assert.Nil(t, bad)
+		badNoPath, _ := parseCommandProbe("probe:start\nprobe:0:yes:external\nprobe:complete\n", "probe", []string{"ext"}, false)
+		assert.Nil(t, badNoPath)
+		badRelPath, _ := parseCommandProbe("probe:start\nprobe:0:yes:external:relative/bin\nprobe:complete\n", "probe", []string{"ext"}, false)
+		assert.Nil(t, badRelPath)
 	})
 }
 

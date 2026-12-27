@@ -33,16 +33,25 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, _ agent.ProviderServi
 	if _, err := providerkit.CLIVersion(ctx, commandcodeLocator, "Command Code", opts, opts.EffectiveStartupTimeout()); err != nil && !errors.Is(err, providerkit.ErrNoVersion) {
 		return agent.CatalogProbe{}, err
 	}
-	getenv := os.Getenv
+	getenv := commandcodeShellEnv(ctx, opts)
+	return agent.CatalogProbe{OptionGroups: probeCatalogLocal(opts, getenv)}, nil
+}
+
+func commandcodeShellEnv(ctx context.Context, opts agent.Options) func(string) string {
 	if snapshot, result := launch.ShellEnv(ctx, shellenv.Options{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Variables:  []string{"CMD_LOCAL_ONLY", "COMMANDCODE_API_ENV"},
 	}); result == launch.ProbeYes {
 		values := snapshot.Values
-		getenv = func(key string) string { return values[key] }
+		return func(key string) string { return values[key] }
 	}
-	return agent.CatalogProbe{OptionGroups: probeCatalogLocal(opts, getenv)}, nil
+	return os.Getenv
+}
+
+func isLocalOnlySetup(ctx context.Context, opts agent.Options) bool {
+	home := userHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
+	return resolveLocalOnly(home, commandcodeShellEnv(ctx, opts))
 }
 
 func probeCatalogLocal(opts agent.Options, getenv func(string) string) []*leapmuxv1.AvailableOptionGroup {

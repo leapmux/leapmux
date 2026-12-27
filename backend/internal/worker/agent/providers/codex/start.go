@@ -91,7 +91,8 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 		if err := ctx.Err(); err != nil {
 			return agent.CatalogProbe{}, err
 		}
-		return agent.CatalogProbe{}, errors.New("codex model discovery returned no models")
+		signIn := a.probeAccountSignIn()
+		return agent.CatalogProbe{SignIn: signIn}, errors.New("codex model discovery returned no models")
 	}
 	a.Mu.Lock()
 	a.availableModels = models

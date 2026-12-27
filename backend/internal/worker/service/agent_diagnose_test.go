@@ -83,6 +83,12 @@ func TestDiagnoseAgentProvider_CanceledContextAndClosedManager(t *testing.T) {
 	require.Len(t, wCanceled.errors, 1)
 	assert.Equal(t, int32(codes.Canceled), wCanceled.errors[0].code)
 
+	expiredCtx, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	wDeadline := diagnoseProviderRPC(t, expiredCtx, dispatcher, owner, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, false)
+	require.Len(t, wDeadline.errors, 1)
+	assert.Equal(t, int32(codes.DeadlineExceeded), wDeadline.errors[0].code)
+
 	assert.Empty(t, svc.Agents.StopAll(time.Second))
 	wClosed := diagnoseProviderRPC(t, t.Context(), dispatcher, owner, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, false)
 	require.Len(t, wClosed.errors, 1)
@@ -287,5 +293,60 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		assert.Equal(t, "gpt-6.2-sol", codexMG.GetDefaultValue())
 		codexStored := loadCachedProviderOptionCatalogs(t.Context(), svc.Queries)[codexProvider]
 		require.NotEmpty(t, codexStored.groups)
+	})
+}
+
+func TestPersistProbedCatalog_FallbacksWhenCachedOrUpsertFails(t *testing.T) {
+	t.Parallel()
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+
+	t.Run("cached probe with nil Queries returns sanitized live groups", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+		svc.Queries = nil
+
+		liveGroups := []*leapmuxv1.AvailableOptionGroup{{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "cached-live-model",
+			Mutable:      true,
+			Options:      []*leapmuxv1.AvailableOption{testModelOptionWithEffort("cached-live-model", "Cached Live")},
+		}}
+		got := svc.persistProbedCatalog(provider, liveGroups, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, true)
+		mg := optionids.GroupByID(got.groups, agent.OptionIDModel)
+		require.NotNil(t, mg, "cached probe must return sanitized live groups even when no DB row exists")
+		assert.Equal(t, "cached-live-model", mg.GetDefaultValue())
+	})
+
+	t.Run("failed upsert returns freshly probed groups instead of stale DB row", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+
+		recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, []*leapmuxv1.AvailableOptionGroup{{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "stale-db-model",
+			Mutable:      true,
+			Options:      []*leapmuxv1.AvailableOption{testModelOptionWithEffort("stale-db-model", "Stale DB")},
+		}})
+
+		// Make SQLite read-only so Upsert fails while SELECT still returns the stale row.
+		_, err := svc.DB.ExecContext(t.Context(), "PRAGMA query_only = ON")
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = svc.DB.ExecContext(context.Background(), "PRAGMA query_only = OFF") })
+
+		freshGroups := []*leapmuxv1.AvailableOptionGroup{{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "fresh-live-model",
+			Mutable:      true,
+			Options:      []*leapmuxv1.AvailableOption{testModelOptionWithEffort("fresh-live-model", "Fresh Live")},
+		}}
+		got := svc.persistProbedCatalog(provider, freshGroups, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, false)
+		mg := optionids.GroupByID(got.groups, agent.OptionIDModel)
+		require.NotNil(t, mg)
+		assert.Equal(t, "fresh-live-model", mg.GetDefaultValue())
 	})
 }

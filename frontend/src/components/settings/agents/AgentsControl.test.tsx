@@ -16,6 +16,7 @@ import {
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { deferred, settle } from '~/test-support/async'
+import * as styles from './Agents.css'
 import { AgentsControl } from './AgentsControl'
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   clearTarget: vi.fn(),
 }))
 
-const [trustScope, setTrustScope] = createSignal<{ userId: string, signal: AbortSignal } | null>(null)
+const [trustScope, setTrustScope] = createSignal<{ userId: string | null, signal: AbortSignal } | null>(null)
 const [targetSignal, setTargetSignal] = createSignal<string | null>(null)
 const [workerMetadata, setWorkerMetadata] = createSignal<Record<string, { name: string, os: string, version?: string }>>({})
 
@@ -480,5 +481,101 @@ describe('AgentsControl', () => {
     await waitFor(() => {
       expect(mocks.clearTarget).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('preserves a deep-link target across a listing failure and applies it after Retry succeeds', async () => {
+    mocks.listAllWorkers
+      .mockRejectedValueOnce(new Error('hub unavailable'))
+      .mockResolvedValueOnce([
+        create(WorkerSchema, { id: 'w-1', online: true }),
+        create(WorkerSchema, { id: 'w-2', online: true }),
+      ])
+    mocks.listAvailableProviders.mockResolvedValue(create(ListAvailableProvidersResponseSchema, { providers: [] }))
+    mocks.diagnoseAgentProvider.mockImplementation((_workerId: string, req: { provider: AgentProvider }) =>
+      Promise.resolve(diagResponse(req.provider, AgentProviderReadiness.NOT_FOUND)),
+    )
+
+    setTargetSignal('w-2')
+    render(() => <AgentsControl />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('hub unavailable')
+    expect(mocks.clearTarget).not.toHaveBeenCalled()
+    expect(alert.classList.contains(styles.alertBlock)).toBe(true)
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(mocks.clearTarget).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('agent-diagnostic-panel')).toBeTruthy()
+    })
+    expect(mocks.diagnoseAgentProvider).toHaveBeenCalledWith(
+      'w-2',
+      expect.objectContaining({ refresh: false }),
+      expect.anything(),
+    )
+  })
+
+  it('does not mount or list Workers when workerTrustScope has no userId or is aborted', async () => {
+    const active = new AbortController()
+    setTrustScope({ userId: null, signal: active.signal })
+    const { unmount } = render(() => <AgentsControl />)
+    await settle()
+    expect(mocks.listAllWorkers).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('agents-diagnostics')).toBeNull()
+    unmount()
+
+    const aborted = new AbortController()
+    aborted.abort()
+    setTrustScope({ userId: 'u-1', signal: aborted.signal })
+    render(() => <AgentsControl />)
+    await settle()
+    expect(mocks.listAllWorkers).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('agents-diagnostics')).toBeNull()
+  })
+
+  it('keeps an error-free launch environment when a concurrent provider reply carries a transient environment error', async () => {
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-1', online: true }),
+    ])
+    mocks.listAvailableProviders.mockResolvedValue(create(ListAvailableProvidersResponseSchema, { providers: [] }))
+
+    const slowCodex = deferred<DiagnoseAgentProviderResponse>()
+    mocks.diagnoseAgentProvider.mockImplementation((_workerId: string, req: { provider: AgentProvider }) => {
+      if (req.provider === AgentProvider.CODEX)
+        return slowCodex.promise
+      return Promise.resolve(diagResponse(req.provider, AgentProviderReadiness.NOT_FOUND))
+    })
+
+    render(() => <AgentsControl />)
+    await waitFor(() => {
+      expect(screen.getByText('Not checked')).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /build-box/i }))
+    await waitFor(() => {
+      expect(mocks.diagnoseAgentProvider).toHaveBeenCalledTimes(PROVIDER_DISPLAY_ORDER.length)
+      expect(screen.getByText('/usr/local/bin:/usr/bin')).toBeTruthy()
+    })
+
+    // Resolve the slower concurrent provider last with a transient shell-environment error; the panel must keep the error-free PATH.
+    slowCodex.resolve(create(DiagnoseAgentProviderResponseSchema, {
+      environment: create(AgentLaunchEnvironmentSchema, {
+        shell: '/usr/bin/zsh',
+        loginShell: true,
+        error: 'transient shell timeout',
+      }),
+      diagnostic: create(AgentProviderDiagnosticSchema, {
+        provider: AgentProvider.CODEX,
+        readiness: AgentProviderReadiness.READY,
+      }),
+    }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready')).toBeTruthy()
+    })
+
+    expect(screen.getByText('/usr/local/bin:/usr/bin')).toBeTruthy()
+    expect(screen.queryByText('transient shell timeout')).toBeNull()
   })
 })

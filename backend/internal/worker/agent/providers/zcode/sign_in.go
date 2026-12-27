@@ -12,10 +12,7 @@ import (
 // CheckSignIn reports SIGNED_IN when ZCode's credential file exists, without
 // opening or decrypting it. Otherwise it returns UNSPECIFIED.
 func CheckSignIn(_ context.Context, opts agent.Options) (leapmuxv1.AgentSignInState, error) {
-	home := opts.HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := opts.EffectiveHomeDir()
 	if home == "" {
 		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, nil
 	}

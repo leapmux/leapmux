@@ -5,7 +5,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // museModeAutoReview is LeapMux's permission mode of the Smart preset: Muse's onRequest
@@ -52,7 +51,7 @@ func Registration() agent.Registration {
 	return agent.Registration{
 		Fork:        agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories: agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, InspectInstallation: providerkit.InspectCLI(museLocator, "Muse Code"), CredentialVariables: []string{"META_API_KEY"}, Locator: museLocator,
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, CredentialVariables: []string{"META_API_KEY"}, Locator: museLocator,
 		DefaultModels: []*agent.ModelInfo{agent.AccountDefaultModelEntry("Use the model that Muse selects")}, OptionGroups: groups, AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true, FixedPermissionModes: true,
 		PermissionPresets: agent.PermissionPresets{
 			// Auto-review lets the model of Muse's :auto-review profile judge each approval first.

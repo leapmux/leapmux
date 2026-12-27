@@ -8,7 +8,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var antigravityLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI]...)
@@ -22,16 +21,15 @@ func swarmGroup(enabled bool) *leapmuxv1.AvailableOptionGroup {
 
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
-		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
-		Plugin:              antigravityProvider{},
-		Start:               Start,
-		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(antigravityLocator, "Antigravity"),
-		Locator:             antigravityLocator,
-		DefaultModels:       []*agent.ModelInfo{antigravityAccountDefaultModel()},
-		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("", false), swarmGroup(false)},
+		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
+		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+		Plugin:        antigravityProvider{},
+		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
+		Locator:       antigravityLocator,
+		DefaultModels: []*agent.ModelInfo{antigravityAccountDefaultModel()},
+		OptionGroups:  []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("", false), swarmGroup(false)},
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.AntigravityModeAuto},
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.AntigravityModeBypass},

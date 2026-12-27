@@ -6,7 +6,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // piLocator finds the Pi CLI on the user's PATH, the preferred name first.
@@ -21,7 +20,6 @@ func Registration() agent.Registration {
 		Plugin:              piProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(piLocator, "Pi"),
 		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
 		Locator:             piLocator,
 		DefaultModels:       piDefaultModels,

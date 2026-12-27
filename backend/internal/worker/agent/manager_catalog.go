@@ -56,7 +56,7 @@ func (m *Manager) OptionGroupsWithLive(agentID string, provider leapmuxv1.AgentP
 	if running {
 		return groups, live
 	}
-	return m.forReaders(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), false
+	return m.CompleteCatalog(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), false
 }
 
 // LiveOptionGroups samples one live provider's catalog for a settings publication.
@@ -93,7 +93,7 @@ func (m *Manager) LiveOptionGroups(agentID string, provider leapmuxv1.AgentProvi
 		}
 	}
 	m.mu.Unlock()
-	return m.forReaders(live, provider)
+	return m.CompleteCatalog(live, provider)
 }
 
 // ModelFacts carries model metadata looked up from the Worker's model catalog.
@@ -106,12 +106,6 @@ type ModelFacts struct {
 // the default model and fills context windows and model vendors from the model
 // catalog. It copies the model group before mutating it.
 func (m *Manager) CompleteCatalog(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
-	return m.forReaders(groups, provider)
-}
-
-// forReaders completes a catalog for the callers outside this package: it marks the default model, and it adds the context
-// window and vendor of each model. It copies the model group before a change.
-func (m *Manager) forReaders(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
 	return m.withModelFacts(m.registry.withModelGroupDefaultMarked(groups, provider), provider)
 }
 
@@ -231,12 +225,12 @@ func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentPro
 	// refresh.
 	if liveGroups := p.OptionGroups(); len(liveGroups) > 0 {
 		m.refreshCachedCatalog(agentID, entry, liveGroups)
-		return m.forReaders(liveGroups, provider), true, true, cached
+		return m.CompleteCatalog(liveGroups, provider), true, true, cached
 	}
 	// Transiently-empty live read: serve the freshest known cached catalog (refreshCachedCatalog
 	// keeps it), NOT a caller's persisted snapshot.
 	isLive := cached.registration == entry && !exiting && len(cached.groups) > 0
-	return m.forReaders(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, isLive, cached
+	return m.CompleteCatalog(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, isLive, cached
 }
 
 // OptionGroupsForRow returns an agent's option-group catalog, preferring a running agent's live
@@ -271,7 +265,7 @@ func (m *Manager) OptionGroupsForRowWithLive(agentID string, provider leapmuxv1.
 	// Surface the row's model even when no selectable model group was built (a dynamic-model ACP
 	// provider with a model-default env override but no discovered catalog), so the remote CLI's
 	// by-id model read doesn't report "" for a model the row holds.
-	return ensureModelGroup(m.forReaders(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel), false
+	return ensureModelGroup(m.CompleteCatalog(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel), false
 }
 
 // refreshCachedCatalog keeps the cache coherent with the live catalog while the agent

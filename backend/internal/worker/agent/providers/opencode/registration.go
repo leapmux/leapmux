@@ -36,7 +36,6 @@ func Registration() agent.Registration {
 		Plugin:              opencodeProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(opencodeLocator, "OpenCode"),
 		CheckSignIn:         CheckSignIn,
 		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
 		Locator:             opencodeLocator,

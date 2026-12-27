@@ -5,7 +5,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var hermesLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES]...)
@@ -45,7 +44,6 @@ func Registration() agent.Registration {
 		Plugin:              hermesProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
-		InspectInstallation: providerkit.InspectCLI(hermesLocator, "Hermes"),
 		Locator:             hermesLocator,
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{permissionModeGroup("")},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort, contracts.HermesOptionFastMode},

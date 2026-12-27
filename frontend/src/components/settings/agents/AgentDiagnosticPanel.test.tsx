@@ -322,4 +322,25 @@ describe('AgentDiagnosticPanel', () => {
     fireEvent.click(within(codexRow).getByRole('button', { name: 'Check Again' }))
     expect(onCheckAgent).toHaveBeenCalledWith(AgentProvider.CODEX)
   })
+
+  it('joins PATH entries with semicolons on Windows Workers', () => {
+    render(() => (
+      <AgentDiagnosticPanel
+        workerName="win-box"
+        workerVersion="0.9.1"
+        workerOs="windows"
+        environment={create(AgentLaunchEnvironmentSchema, {
+          shell: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+          loginShell: false,
+          path: ['C:\\Users\\dev\\AppData\\Local\\bin', 'C:\\Program Files\\nodejs'],
+        })}
+        diagnostics={new Map()}
+        checking={false}
+        onCheckWorker={() => {}}
+        onCheckAgent={() => {}}
+      />
+    ))
+
+    expect(screen.getByText('C:\\Users\\dev\\AppData\\Local\\bin;C:\\Program Files\\nodejs')).toBeTruthy()
+  })
 })

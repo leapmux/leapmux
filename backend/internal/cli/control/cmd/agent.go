@@ -1113,6 +1113,10 @@ type providerList struct {
 	Providers []providerRow `json:"providers"`
 }
 
+func (l providerList) RenderTextWithOptions(w io.Writer, opts cli.TableOptions) error {
+	return cli.WriteTableWithOptions(w, l.Providers, opts)
+}
+
 func (l providerList) QuietLines() []string {
 	out := make([]string, 0, len(l.Providers))
 	for _, p := range l.Providers {
@@ -1148,7 +1152,8 @@ func (l providerOptionsTextList) RenderText(w io.Writer) error {
 			}
 		}
 		if len(row.OptionGroups) > 0 {
-			if _, err := fmt.Fprintln(w, strings.TrimPrefix(row.OptionGroups.TextValue(), "\n")); err != nil {
+			text := termsanitize.Text(strings.TrimPrefix(row.OptionGroups.TextValue(), "\n"))
+			if _, err := fmt.Fprintln(w, text); err != nil {
 				return err
 			}
 		}
@@ -1174,49 +1179,37 @@ type providerOptionTSVList struct {
 
 func buildProviderOptionTSV(workerID string, rows []providerRow) providerOptionTSVList {
 	out := make([]providerOptionTSVRow, 0)
+	appendGroupRows := func(prov string, group optionGroup, modelID string) {
+		for _, choice := range group.Choices {
+			isDefault := choice.ID != "" && (choice.ID == group.Default || (group.Default == "" && choice.ID == group.Current))
+			ctxStr := ""
+			if choice.ContextWindow > 0 {
+				ctxStr = strconv.FormatInt(choice.ContextWindow, 10)
+			}
+			out = append(out, providerOptionTSVRow{
+				Worker:   workerID,
+				Provider: prov,
+				Group:    group.ID,
+				Model:    modelID,
+				Value:    choice.ID,
+				Name:     choice.Name,
+				Vendor:   choice.Vendor,
+				Context:  ctxStr,
+				Default:  strconv.FormatBool(isDefault),
+			})
+		}
+	}
 	for _, row := range rows {
 		prov := agentlabels.CLIAlias(row.providerEnum)
 		if prov == "" {
 			prov = row.Name
 		}
 		for _, group := range row.OptionGroups {
-			for _, choice := range group.Choices {
-				isDefault := choice.ID != "" && (choice.ID == group.Default || (group.Default == "" && choice.ID == group.Current))
-				ctxStr := ""
-				if choice.ContextWindow > 0 {
-					ctxStr = strconv.FormatInt(choice.ContextWindow, 10)
-				}
-				out = append(out, providerOptionTSVRow{
-					Worker:   workerID,
-					Provider: prov,
-					Group:    group.ID,
-					Model:    "",
-					Value:    choice.ID,
-					Name:     choice.Name,
-					Vendor:   choice.Vendor,
-					Context:  ctxStr,
-					Default:  strconv.FormatBool(isDefault),
-				})
-				if group.ID == optionids.Model {
+			appendGroupRows(prov, group, "")
+			if group.ID == optionids.Model {
+				for _, choice := range group.Choices {
 					for _, sub := range choice.SubGroups {
-						for _, subChoice := range sub.Choices {
-							subDefault := subChoice.ID != "" && (subChoice.ID == sub.Default || (sub.Default == "" && subChoice.ID == sub.Current))
-							subCtx := ""
-							if subChoice.ContextWindow > 0 {
-								subCtx = strconv.FormatInt(subChoice.ContextWindow, 10)
-							}
-							out = append(out, providerOptionTSVRow{
-								Worker:   workerID,
-								Provider: prov,
-								Group:    sub.ID,
-								Model:    choice.ID,
-								Value:    subChoice.ID,
-								Name:     subChoice.Name,
-								Vendor:   subChoice.Vendor,
-								Context:  subCtx,
-								Default:  strconv.FormatBool(subDefault),
-							})
-						}
+						appendGroupRows(prov, sub, choice.ID)
 					}
 				}
 			}
@@ -1232,45 +1225,56 @@ func refreshProviderCatalogs(
 ) ([]*leapmuxv1.AvailableAgentProvider, []string) {
 	updated := slices.Clone(available)
 	refreshErrors := make([]string, len(available))
-	openSetup := s.timed()
-	openErr := withWorkerChannel(openSetup.ctx, s.c, workerID, func(w workerCall) error {
-		openSetup.Close()
-		untimedIPCLane(&w)
-
-		var g errgroup.Group
-		g.SetLimit(providerCheckConcurrency)
-		for i, avail := range available {
-			idx := i
-			provider := avail.GetProvider()
-			g.Go(func() error {
-				callCtx, cancel := context.WithTimeout(s.ctx, providerCheckDeadline)
-				defer cancel()
-				var resp leapmuxv1.RefreshProviderOptionCatalogResponse
-				err := w.Call(
-					callCtx,
-					leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
-					&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider},
-					&resp,
-				)
-				if err != nil {
-					refreshErrors[idx] = err.Error()
-					return nil
-				}
-				if resp.GetProvider() != nil {
-					updated[idx] = resp.GetProvider()
-				}
-				return nil
-			})
-		}
-		return g.Wait()
+	openErr := runWorkerProviderCalls(s, workerID, available, nil, func(callCtx context.Context, w workerCall, idx int, avail *leapmuxv1.AvailableAgentProvider) {
+		refreshOneProviderCatalog(callCtx, w, avail.GetProvider(), updated, refreshErrors, idx)
 	})
-	openSetup.Close()
 	if openErr != nil {
 		for i := range refreshErrors {
 			refreshErrors[i] = openErr.Error()
 		}
 	}
 	return updated, refreshErrors
+}
+
+func refreshOneProviderCatalog(
+	callCtx context.Context,
+	w workerCall,
+	provider leapmuxv1.AgentProvider,
+	updated []*leapmuxv1.AvailableAgentProvider,
+	refreshErrors []string,
+	idx int,
+) {
+	var resp leapmuxv1.RefreshProviderOptionCatalogResponse
+	err := w.Call(
+		callCtx,
+		leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider},
+		&resp,
+	)
+	if err != nil {
+		refreshErrors[idx] = err.Error()
+		return
+	}
+	if resp.GetProvider() != nil {
+		updated[idx] = resp.GetProvider()
+	}
+}
+
+func filterAvailableProviders(
+	availableList []*leapmuxv1.AvailableAgentProvider,
+	filterProvider leapmuxv1.AgentProvider,
+	workerID string,
+) ([]*leapmuxv1.AvailableAgentProvider, error) {
+	if filterProvider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		return availableList, nil
+	}
+	for _, available := range availableList {
+		if available.GetProvider() == filterProvider {
+			return []*leapmuxv1.AvailableAgentProvider{available}, nil
+		}
+	}
+	return nil, cli.Newf(cli.CodeNotFound, "%s is not available on Worker %s", agentProviderName(filterProvider), cli.ShortID(workerID)).
+		WithHint("run `leapmux doctor --provider %s` to see why", agentlabels.CLIAlias(filterProvider))
 }
 
 // runAgentProviders lists the agent providers a worker supports.
@@ -1290,75 +1294,62 @@ func runAgentProviders(inv *cli.Invocation) (any, error) {
 		filterProvider = p
 	}
 
+	s, reqSession, closeAll, err := openWaitableSession(inv, refresh)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAll()
+
+	workerID, err := reqSession.workerScope()
+	if err != nil {
+		return nil, err
+	}
+	if err := maybePreflightWorker(reqSession.ctx, reqSession.c, workerID); err != nil {
+		return nil, err
+	}
+
 	var (
-		s        *session
-		setup    *session
-		workerID string
-		resp     leapmuxv1.ListAvailableProvidersResponse
-		err      error
+		availableList []*leapmuxv1.AvailableAgentProvider
+		refreshErrors []string
 	)
 	if refresh {
-		s, err = openStreamSession(inv)
-		if err != nil {
-			return nil, err
-		}
-		defer s.Close()
-		setup = s.timed()
-		workerID, err = setup.workerScope()
-		if err != nil {
-			setup.Close()
-			return nil, err
-		}
-		if err := maybePreflightWorker(setup.ctx, setup.c, workerID); err != nil {
-			setup.Close()
-			return nil, err
-		}
-		if err := callInnerRPC(setup.ctx, setup.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
-			setup.Close()
-			return nil, err
-		}
-		setup.Close()
-	} else {
-		s, err = openSession(inv)
-		if err != nil {
-			return nil, err
-		}
-		defer s.Close()
-		workerID, err = s.workerScope()
-		if err != nil {
-			return nil, err
-		}
-		if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
-			return nil, err
-		}
-		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
-			return nil, err
-		}
-	}
-
-	availableList := resp.GetProviders()
-	if filterProvider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
-		var matched []*leapmuxv1.AvailableAgentProvider
-		for _, available := range availableList {
-			if available.GetProvider() == filterProvider {
-				matched = append(matched, available)
-				break
+		// Share one E2EE worker channel across ListAvailableProviders and all
+		// RefreshProviderOptionCatalog RPCs to avoid a redundant Noise handshake.
+		openErr := withWorkerChannel(reqSession.ctx, reqSession.c, workerID, func(w workerCall) error {
+			var resp leapmuxv1.ListAvailableProvidersResponse
+			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+				return err
 			}
+			filtered, filterErr := filterAvailableProviders(resp.GetProviders(), filterProvider, workerID)
+			if filterErr != nil {
+				return filterErr
+			}
+			availableList = slices.Clone(filtered)
+			if len(availableList) == 0 {
+				return nil
+			}
+			refreshErrors = make([]string, len(availableList))
+			untimedIPCLane(&w)
+			return fanOutProviderCalls(s.ctx, w, availableList, func(callCtx context.Context, w workerCall, idx int, avail *leapmuxv1.AvailableAgentProvider) {
+				refreshOneProviderCatalog(callCtx, w, avail.GetProvider(), availableList, refreshErrors, idx)
+			})
+		})
+		if openErr != nil {
+			return nil, openErr
 		}
-		if len(matched) == 0 {
-			return nil, cli.Newf(cli.CodeNotFound, "%s is not available on Worker %s", agentProviderName(filterProvider), cli.ShortID(workerID)).
-				WithHint("run `leapmux doctor --provider %s` to see why", agentlabels.CLIAlias(filterProvider))
-		}
-		availableList = matched
-	}
-
-	var refreshErrors []string
-	if refresh && len(availableList) > 0 {
-		availableList, refreshErrors = refreshProviderCatalogs(s, workerID, availableList)
 		for i, errMsg := range refreshErrors {
 			if errMsg != "" && inv.Printer != nil {
 				_ = inv.Printer.Notice("could not refresh %s: %s (keeping stored catalog)", agentProviderName(availableList[i].GetProvider()), errMsg)
 			}
+		}
+	} else {
+		var resp leapmuxv1.ListAvailableProvidersResponse
+		if err := callInnerRPC(reqSession.ctx, reqSession.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+			return nil, err
+		}
+		availableList, err = filterAvailableProviders(resp.GetProviders(), filterProvider, workerID)
+		if err != nil {
+			return nil, err
 		}
 	}
 
