@@ -2,6 +2,7 @@ import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
 import { expectAnswerRowNamesFile, expectStagedUpload } from '../helpers/controlAttachments'
 import { MCP_FORM_SERVER_NAME } from '../helpers/mcpFormServer'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
@@ -599,6 +600,9 @@ codexTest('rejects file attachments while an ineligible elicitation control prom
   await expect(native.page.getByTestId('elicitation-form').filter({ visible: true })).toBeVisible()
   await expect(native.page.getByTestId('file-input')).toBeDisabled()
   await expect(attachmentPills(native.page)).toHaveCount(0)
+  // A form takes no typed text, so the composer hides its input and shows only the action row.
+  await expectActionRowAtComposerEdge(native.page, 'a form')
+  await inNarrowComposer(native.page, () => expectActionRowAtComposerEdge(native.page, 'a form in a narrow composer'))
 
   await answerControl(native.page, 'deny')
   await native.modelScript.waitForSteps(start + 2)

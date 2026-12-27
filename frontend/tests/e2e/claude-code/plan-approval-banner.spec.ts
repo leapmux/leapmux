@@ -4,6 +4,7 @@ import { expect } from '@playwright/test'
 import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
 import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
@@ -416,12 +417,15 @@ claudeTest.describe('send feedback button labels', () => {
     await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     const before = (await modelScript.status()).requests.length
+    await expectActionRowAtComposerEdge(page, 'a plan')
+    await inNarrowComposer(page, () => expectActionRowAtComposerEdge(page, 'a plan in a narrow composer'))
     const source = writeAttachmentFixture('text', 'plan-feedback.txt')
     await attachFile(page, source)
     await expect(attachmentPills(page)).toContainText('plan-feedback.txt')
     await expectAttachmentStripBetweenBannerAndEditor(page)
 
     await expect(planReviewButton(page, 'reject')).toHaveText('Send Feedback')
+    await expectActionRowAtComposerEdge(page, 'a plan refusal with a file')
     await answerPlanReview(page, 'reject')
     await expectNoControlBanner(page)
     await waitForAgentIdle(page)

@@ -6,6 +6,7 @@ import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmu
 import { claudeTest } from '../claude-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
 import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
@@ -202,12 +203,16 @@ claudeTest('refuses a permission prompt with an attached file and delivers its s
   await waitForControlBanner(native.page)
   expect(existsSync(protectedFile)).toBe(false)
 
+  // Every decision shows while the composer is empty, so this row is the widest one.
+  await expectActionRowAtComposerEdge(native.page, 'a permission')
+  await inNarrowComposer(native.page, () => expectActionRowAtComposerEdge(native.page, 'a permission in a narrow composer'))
   const source = writeAttachmentFixture('text', 'perm-evidence.txt')
   await attachFile(native.page, source)
   await expect(attachmentPills(native.page)).toContainText('perm-evidence.txt')
   await expectAttachmentStripBetweenBannerAndEditor(native.page)
 
   await expect(controlButton(native.page, 'deny')).toHaveText('Send Feedback')
+  await expectActionRowAtComposerEdge(native.page, 'a refusal with a file')
   await answerControl(native.page, 'deny')
   await expectNoControlBanner(native.page)
   await native.modelScript.waitForSteps(start + 2)

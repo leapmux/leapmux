@@ -8,6 +8,7 @@ import { claudeTest } from '../claude-fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { withCleanup } from '../helpers/cleanup'
+import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
 import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
@@ -347,6 +348,8 @@ claudeTest('attaches a file to a native question answer and delivers its staged 
       await attachFile(page, source)
       await expect(attachmentPills(page)).toContainText('question-evidence.txt')
       await expectAttachmentStripBetweenBannerAndEditor(page)
+      await expectActionRowAtComposerEdge(page, 'a question')
+      await inNarrowComposer(page, () => expectActionRowAtComposerEdge(page, 'a question in a narrow composer'))
       await submitAnswers(page)
     },
     readResult: (request, callId) => {

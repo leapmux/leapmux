@@ -9,6 +9,7 @@ import { nativeUserStrings } from './helpers/attachmentModelProbe'
 import { attachFile, attachmentPills, writeAttachmentFixture } from './helpers/attachments'
 import { expectAtBottom, markedParagraphs, requireTopRow, sendLongTurn, waitForScrollRest, waitForThinkingIndicator, watchRow, wheelChatUp } from './helpers/chatScrollStability'
 import { finishCleanup, withCleanup } from './helpers/cleanup'
+import { expectActionRowAtComposerEdge } from './helpers/composerLayout'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { spawnSubagentToolCall } from './helpers/providerToolCalls'
@@ -594,6 +595,7 @@ test.describe('agent input queue', () => {
     })
     expect(edges.plus).toBeGreaterThan(0)
     expect(edges.strip, 'left, top, right, and the gap to the [+] button').toEqual(Array.from({ length: 4 }, () => edges.plus))
+    await expectActionRowAtComposerEdge(page, 'the normal chat')
 
     // Measure the composer column's flex children.
     // The inner ProseMirror element excludes its container border and padding, so its rectangle cannot measure the actual gap.
