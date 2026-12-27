@@ -10,6 +10,7 @@ import {
 
 afterEach(() => {
   removeControllableIntersectionObserver()
+  vi.unstubAllGlobals()
 })
 
 describe('createRevealed', () => {
@@ -140,6 +141,7 @@ describe('createRevealed', () => {
   // asked for rather than a component that never renders at all.
   it('counts the element as revealed where the API is absent', () => {
     removeControllableIntersectionObserver()
+    vi.stubGlobal('IntersectionObserver', undefined)
     createRoot((dispose) => {
       const reveal = createRevealed()
       reveal.observe(document.createElement('div'))

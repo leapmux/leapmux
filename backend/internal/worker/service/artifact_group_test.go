@@ -1784,7 +1784,7 @@ func TestArtifactGroupViewerTab(t *testing.T) {
 
 	// Nothing overwrites the row of an open viewer.
 	owner := f.direct.UserID.String()
-	file := fileTabPayload("/work/file.txt", "/work")
+	file := fileTabPayload(testutil.NativeAbsPath("/work/file.txt"), testutil.NativeAbsPath("/work"))
 	require.ErrorIs(t, f.svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: owner, TabID: "viewer", Payload: file}), ErrInvalidTabPayload)
 	require.ErrorIs(t, f.svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: owner, TabID: "new", Payload: got.GetPayload()}), ErrInvalidTabPayload)
 	require.NoError(t, f.svc.Queries.UpsertWorkerTabPayload(t.Context(), db.UpsertWorkerTabPayloadParams{
@@ -1893,7 +1893,7 @@ func TestArtifactGroupRevisionDetectsProvenanceIgnoresSourcePathAndBumpsSubgroup
 	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		Title: "Suite",
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-a/a.md"},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: testutil.NativeAbsPath("/work-a/a.md")},
 			groupItem("sub/nested/b.md", "# Drop me"),
 		},
 	})
@@ -1908,7 +1908,7 @@ func TestArtifactGroupRevisionDetectsProvenanceIgnoresSourcePathAndBumpsSubgroup
 	sameCheckout := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		TargetGroupId: groupID,
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md"},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: testutil.NativeAbsPath("/work-b/a.md")},
 			groupItem("sub/nested/b.md", "# Drop me"),
 		},
 	})
@@ -1925,7 +1925,7 @@ func TestArtifactGroupRevisionDetectsProvenanceIgnoresSourcePathAndBumpsSubgroup
 	revised := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		TargetGroupId: groupID,
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md", BrowserProvenance: prov},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: testutil.NativeAbsPath("/work-b/a.md"), BrowserProvenance: prov},
 			groupItem("sub/nested/b.md", "# Drop me"),
 		},
 	})
@@ -1938,7 +1938,7 @@ func TestArtifactGroupRevisionDetectsProvenanceIgnoresSourcePathAndBumpsSubgroup
 		TargetGroupId: groupID,
 		PruneMissing:  true,
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md", BrowserProvenance: prov},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: testutil.NativeAbsPath("/work-b/a.md"), BrowserProvenance: prov},
 		},
 	})
 	assert.EqualValues(t, 1, pruned.GetUnchangedCount())
@@ -2060,8 +2060,8 @@ func TestArtifactCatalogRootGroupContentFiltersAndExplicitReceiptItems(t *testin
 	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		Title: "Order Check",
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "z-notes.md", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Z Notes", SourcePath: "/work/docs/z.md", Source: []byte("# Z")},
-			{RelativePath: "a/metrics.csv", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Title: "Metrics", SourcePath: "/work/data/metrics.csv", Source: []byte("k,v\n1,2\n")},
+			{RelativePath: "z-notes.md", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Z Notes", SourcePath: testutil.NativeAbsPath("/work/docs/z.md"), Source: []byte("# Z")},
+			{RelativePath: "a/metrics.csv", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Title: "Metrics", SourcePath: testutil.NativeAbsPath("/work/data/metrics.csv"), Source: []byte("k,v\n1,2\n")},
 		},
 	})
 	require.Len(t, published.GetItems(), 2)
@@ -2091,7 +2091,7 @@ func TestArtifactCatalogRootGroupContentFiltersAndExplicitReceiptItems(t *testin
 
 	sourcePathCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
 		Mode:       leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY,
-		SourcePath: "/work/data/metrics.csv",
+		SourcePath: testutil.NativeAbsPath("/work/data/metrics.csv"),
 		Limit:      2,
 	})
 	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(sourcePathCatalog.GetEntries()))
@@ -2102,4 +2102,25 @@ func TestArtifactCatalogRootGroupContentFiltersAndExplicitReceiptItems(t *testin
 		Limit: 2,
 	})
 	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(queryCatalog.GetEntries()))
+}
+
+func TestQueryArtifactFamiliesRefusesUnmintedOwner(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	for _, tc := range []struct {
+		name            string
+		excludeArchived int64
+		topLevelOnly    bool
+	}{
+		{name: "active", excludeArchived: 1},
+		{name: "top-level", topLevelOnly: true},
+		{name: "all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rows, err := queryArtifactFamilies(t.Context(), f.svc.Queries, userid.UserID{}, parsedArtifactFilter{excludeArchived: tc.excludeArchived}, tc.topLevelOnly, artifactListPosition{}, 10)
+			require.ErrorIs(t, err, errArtifactAccess)
+			assert.Nil(t, rows)
+		})
+	}
 }

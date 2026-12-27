@@ -80,7 +80,11 @@ func (r catalogRow) before(other catalogRow) bool {
 
 // queryArtifactFamilies runs the matching family listing query for the caller's
 // archive visibility and top-level scope.
-func queryArtifactFamilies(ctx context.Context, q *db.Queries, ownerID string, filter parsedArtifactFilter, topLevelOnly bool, position artifactListPosition, pageSize int64) ([]db.ListArtifactFamiliesRow, error) {
+func queryArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, topLevelOnly bool, position artifactListPosition, pageSize int64) ([]db.ListArtifactFamiliesRow, error) {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
 	if filter.excludeArchived == 1 {
 		raw, err := q.ListActiveArtifactFamilies(ctx, filter.listActiveParams(ownerID, topLevelOnly, position, pageSize))
 		if err != nil {
@@ -109,18 +113,14 @@ func queryArtifactFamilies(ctx context.Context, q *db.Queries, ownerID string, f
 // scanArtifactFamilies returns up to need families after a position. SQLite folds
 // ASCII letters only, so Go filters a query with other letters across several reads.
 func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, topLevelOnly bool, position artifactListPosition, need int) ([]db.ListArtifactFamiliesRow, error) {
-	ownerID, ok := userid.OwnerFilter(owner)
-	if !ok {
-		return nil, errArtifactAccess
-	}
 	if !filter.unicodeFilterInGo {
-		return queryArtifactFamilies(ctx, q, ownerID, filter, topLevelOnly, position, int64(need))
+		return queryArtifactFamilies(ctx, q, owner, filter, topLevelOnly, position, int64(need))
 	}
 	direct := filter.excludeArchived == 0
 	var rows []db.ListArtifactFamiliesRow
 	cursor := position
 	for {
-		batch, err := queryArtifactFamilies(ctx, q, ownerID, filter, topLevelOnly, cursor, catalogScanBatch)
+		batch, err := queryArtifactFamilies(ctx, q, owner, filter, topLevelOnly, cursor, catalogScanBatch)
 		if err != nil {
 			return nil, err
 		}

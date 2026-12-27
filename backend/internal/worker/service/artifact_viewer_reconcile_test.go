@@ -188,7 +188,7 @@ func TestOrphanReconcilerSkipsOpenArtifactGroupViewerTab(t *testing.T) {
 	require.NoError(t, f.svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
 		UserID:  owner,
 		TabID:   "file-orphan",
-		Payload: fileTabPayload("/work/a.txt", "/work"),
+		Payload: fileTabPayload(testutil.NativeAbsPath("/work/a.txt"), testutil.NativeAbsPath("/work")),
 	}))
 
 	var reaped []string

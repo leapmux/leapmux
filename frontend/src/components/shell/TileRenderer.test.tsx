@@ -137,14 +137,18 @@ const localLinkCaptures = vi.hoisted(() => ({
 const artifactViewState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/artifacts/ArtifactTabView').ArtifactTabView>[0],
 }))
-vi.mock('~/components/artifacts/ArtifactTabView', () => ({
-  ArtifactTabView: (props: NonNullable<typeof artifactViewState.props>) => {
-    artifactViewState.props = props
-    localLinkCaptures.artifactMounts += 1
-    localLinkCaptures.artifact = useMarkdownLocalLinks()
-    return <div data-testid="artifact-reader" />
-  },
-}))
+vi.mock('~/components/artifacts/ArtifactTabView', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/artifacts/ArtifactTabView')>()
+  return {
+    ...actual,
+    ArtifactTabView: (props: NonNullable<typeof artifactViewState.props>) => {
+      artifactViewState.props = props
+      localLinkCaptures.artifactMounts += 1
+      localLinkCaptures.artifact = useMarkdownLocalLinks()
+      return <div data-testid="artifact-reader" />
+    },
+  }
+})
 const editorPanelState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/chat/AgentEditorPanel').AgentEditorPanel>[0],
 }))

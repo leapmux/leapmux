@@ -1,8 +1,10 @@
 package codex
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -247,21 +249,37 @@ func TestCodexTurnRetrySendsTheRetainedInputAfterRevert(t *testing.T) {
 	// real turns accept a steer.
 	assert.NotContains(t, sink.TurnActives(), false)
 	kinds := sink.TurnKinds()
+	seqs := sink.TurnSeqs()
+	require.Len(t, seqs, len(kinds))
 	require.GreaterOrEqual(t, len(kinds), 3)
 	assert.Contains(t, kinds[:beforeRetry], leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE)
-	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, kinds[len(kinds)-1])
+	// Publishers across retry.Start() and handleTurnStarted can arrive at the
+	// test sink out of order; sort by publication sequence as the real sink does.
+	type turnPub struct {
+		seq  uint64
+		kind leapmuxv1.AgentInputKind
+	}
+	retryPubs := make([]turnPub, 0, len(kinds)-beforeRetry)
+	for i := beforeRetry; i < len(kinds); i++ {
+		retryPubs = append(retryPubs, turnPub{seq: seqs[i], kind: kinds[i]})
+	}
+	require.NotEmpty(t, retryPubs)
+	slices.SortStableFunc(retryPubs, func(a, b turnPub) int {
+		return cmp.Compare(a.seq, b.seq)
+	})
+	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, retryPubs[len(retryPubs)-1].kind)
 	accepted := false
-	for _, kind := range kinds[beforeRetry:] {
-		if kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE {
+	for _, pub := range retryPubs {
+		if pub.kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE {
 			accepted = true
 		}
 		if accepted {
-			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, kind, "the accepted turn remains steerable")
+			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, pub.kind, "the accepted turn remains steerable")
 		} else {
-			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_UNSPECIFIED, kind, "the retry gap is not steerable")
+			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_UNSPECIFIED, pub.kind, "the retry gap is not steerable")
 		}
 	}
-	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_UNSPECIFIED, kinds[beforeRetry], "retry acceptance closes steering immediately")
+	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_UNSPECIFIED, retryPubs[0].kind, "retry acceptance closes steering immediately")
 }
 
 func TestCodexTurnRetryStartWaitsForSettingsPublication(t *testing.T) {
