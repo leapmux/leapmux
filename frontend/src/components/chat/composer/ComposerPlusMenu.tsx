@@ -40,14 +40,8 @@ export interface ComposerPlusMenuProps {
   permissionPresets?: ProviderPermissionPresets
   /** Dispatch a settings change (any axis). Optional to match the panel's `onChange?`. */
   onSettingChange?: ProviderSettingChangeHandler
-  /** Open the OS file picker. Disabled while `canAttach` is false. */
+  /** Open the OS file picker. */
   onAttachFile: () => void
-  /**
-   * Whether the composer accepts attachments now. A control request accepts them
-   * too, unless its prompt takes no typed text, its saved answer still loads, or
-   * its answer is on the way to the Worker.
-   */
-  canAttach: boolean
   /**
    * Why the composer accepts no input, when it does not. Its PRESENCE is what
    * disables the attach item and every settings submenu, so a dead item with no
@@ -58,8 +52,8 @@ export interface ComposerPlusMenuProps {
    * The view toggles stay live, because they are local preferences.
    */
   disabledReason?: string
-  /** Specifies why only the attach item is unavailable. */
-  attachmentDisabledReason?: string
+  /** Why the composer takes no file now. Its PRESENCE is what disables the attach item. */
+  attachmentRefusal?: string
   /**
    * Whether a settings change is in flight. A model or effort change relaunches
    * the session and takes seconds, and every settings surface flips its label
@@ -297,14 +291,6 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   // cannot disagree about what is drawn.
   const hasMiddleSection = () => hasMenuRows(structure())
 
-  const attachDisabledReason = () => {
-    if (props.disabledReason)
-      return props.disabledReason
-    if (props.attachmentDisabledReason)
-      return props.attachmentDisabledReason
-    return props.canAttach ? undefined : 'Answer the agent before you attach a file.'
-  }
-
   const permissionActionAvailable = (action: PermissionAction) => {
     const currentPreset = props.permissionPresets?.[action.kind]
     return samePermissionPreset(currentPreset, action.preset) && permissionPresetAvailable(currentPreset, props.optionGroups)
@@ -337,7 +323,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       data-testid="composer-plus-popover"
     >
       <DisabledReasonMenuItem
-        reason={attachDisabledReason()}
+        reason={props.disabledReason || props.attachmentRefusal}
         data-testid="composer-attach-file"
         onClick={() => props.onAttachFile()}
       >

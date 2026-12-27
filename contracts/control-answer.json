@@ -1,5 +1,5 @@
 {
-  "_readme": "LeapMux's own words in a control answer, which the Worker writes and reads. options holds the ids of LeapMux's own Allow and Deny: the Worker offers them for a request that its provider does not read into options of the runtime's own (agent.AllowDenyOptions, agent.GenericPermissionPrompt), and it reads a decision that chooses one of them as a plain allow or deny. A provider also adds the Deny to a runtime's list that offers no refusal (agent.WithRefusal). The leapmux: prefix keeps both apart from every option id that a runtime states. The browser's test support builds the same generic prompt as a fixture. messages holds the placeholder reason of a refusal that the user typed no reason for: agent.DenyResponse writes it, because a runtime such as Claude Code rejects an empty reason. The Worker treats it as no feedback (agent.NormalizeRejectionMessage). A saved answer's display reads the neutral decision, which never holds the placeholder, so a bare refusal reads as the words of its button, not as the placeholder. behaviors holds the behavior of the neutral answer envelope ({response:{request_id, response:{behavior, ...}}}): agent.AllowResponse and agent.DenyResponse write it, and each provider's resolution reads it.",
+  "_readme": "LeapMux's own words in a control answer, which the Worker writes. The Worker reads the options and the behaviors back, and the browser reads the headings. options holds the ids of LeapMux's own Allow and Deny: the Worker offers them for a request that its provider does not read into options of the runtime's own (agent.AllowDenyOptions, agent.GenericPermissionPrompt), and it reads a decision that chooses one of them as a plain allow or deny. A provider also adds the Deny to a runtime's list that offers no refusal (agent.WithRefusal). The leapmux: prefix keeps both apart from every option id that a runtime states. The browser's test support builds the same generic prompt as a fixture. messages holds the placeholder reason of a refusal that the user typed no reason for: agent.DenyResponse writes it, because a runtime such as Claude Code rejects an empty reason. The Worker treats it as no feedback (agent.NormalizeRejectionMessage). A saved answer's display reads the neutral decision, which never holds the placeholder, so a bare refusal reads as the words of its button, not as the placeholder. behaviors holds the behavior of the neutral answer envelope ({response:{request_id, response:{behavior, ...}}}): agent.AllowResponse and agent.DenyResponse write it, and each provider's resolution reads it. attachmentHeadings holds the line above the list of the files that the user attached to an answer: One for one file, and Many for more. The Worker saves each file and adds the heading and one `- <path>` line for each file to the end of the typed text, because an agent reads that text and nothing else (service.appendControlAttachmentPaths). The browser finds the same block in a stored answer and shows the file names in its place (splitControlAnswerText).",
   "behaviors": {
     "Allow": "allow",
     "Deny": "deny"
@@ -10,5 +10,9 @@
   },
   "messages": {
     "RejectedByUser": "Rejected by user."
+  },
+  "attachmentHeadings": {
+    "One": "Attached file (read with your tools):",
+    "Many": "Attached files (read with your tools):"
   }
 }

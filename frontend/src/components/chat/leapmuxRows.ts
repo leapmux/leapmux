@@ -3,6 +3,7 @@ import { fromJson } from '@bufbuild/protobuf'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { AgentMessageSenderSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { isObject, pickString } from '~/lib/jsonPick'
+import { splitControlAnswerText } from './model/controlAttachmentBlock'
 
 // The rows LeapMux writes ITSELF, read once for every provider.
 //
@@ -84,6 +85,24 @@ export function withAgentMessageSender(row: ChatRow, metadata: unknown): ChatRow
   return sender === null
     ? row
     : { ...row, sender }
+}
+
+/**
+ * The row with the files that its text lists apart from the text, when the row is
+ * the answer to a control request.
+ *
+ * Some agents get such an answer as a message: Codex for an async question, and an
+ * agent whose refusal takes no reason. The Worker then puts the paths of the attached
+ * files into the text (see splitControlAnswerText). A message from another agent
+ * keeps its text, because no user attached a file to it.
+ */
+export function withControlAnswerAttachments(row: ChatRow): ChatRow {
+  if (row.kind !== 'user' || row.sender !== undefined)
+    return row
+  const { text, attachments } = splitControlAnswerText(row.text)
+  return attachments.length === 0
+    ? row
+    : { ...row, text, attachments: [...row.attachments, ...attachments] }
 }
 
 /** The notice LeapMux writes when the reader sends a plan into execution. */

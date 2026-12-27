@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -2512,7 +2513,7 @@ func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
 				})
 				a.HandleOutput([]byte(`{"type":"agent_start"}`))
 				request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "in", AttemptID: "att"}
-				t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+				t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 					a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 					if replacement {
 						a.HandleOutput([]byte(`{"type":"agent_start"}`))
@@ -2539,7 +2540,7 @@ func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
 	a := rig.agent
 	a.workingDir = testutil.NewGitRepo(t)
 	pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
-	t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+	t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	}))
@@ -2563,7 +2564,7 @@ func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
 				rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 					return json.RawMessage(`{"disposition":"handled"}`), true, ""
 				})
-				t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+				t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 					a.Mu.Lock()
 					a.extensionCommands = map[string]bool{"local": true}
 					a.Mu.Unlock()
@@ -2596,7 +2597,7 @@ func TestPDFUploadReleasesSessionMuAndRechecksStop(t *testing.T) {
 			return json.RawMessage(`{"disposition":"started"}`), true, ""
 		})
 		lockedDuringUpload := true
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 			if a.sessionMu.TryLock() {
 				lockedDuringUpload = false
 				a.sessionMu.Unlock()
@@ -2613,7 +2614,7 @@ func TestPDFUploadReleasesSessionMuAndRechecksStop(t *testing.T) {
 		a := rig.agent
 		a.workingDir = t.TempDir()
 		a.sessionFile = "session-1"
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 			a.SetStoppedForTest(true)
 			a.Mu.Lock()
 			a.sessionFile = ""

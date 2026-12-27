@@ -13,6 +13,7 @@ import { SelectMenu } from '~/components/common/SelectMenu'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { UsagePriceOverrideSchema } from '~/generated/proto/leapmux/v1/usage_pb'
+import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { findPricedModel, vendorModels } from '~/lib/modelCatalog'
 import { formatWorkerFanoutSummary, usageStore } from '~/stores/usage.store'
@@ -163,7 +164,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
       await loadPrices()
       const failure = Object.values(errors)[0] ?? Object.values(responses).map(({ status }) => status?.lastError).find(Boolean)
       if (failure) {
-        showWarnToast('Could not check for new prices on every Worker', failure)
+        showWarnToast(`Could not check for new prices on every Worker. ${formatErrorMessage(failure)}`)
       }
       else {
         showInfoToast(prices()?.status.version === before

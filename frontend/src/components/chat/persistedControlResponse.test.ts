@@ -229,7 +229,7 @@ describe('resolveControlResponseSummary', () => {
       prompt,
       decision: permissionDecision('no', 'Use the other file.'),
     }), AgentProvider.CODEX))
-      .toEqual({ kind: 'feedback', message: 'Use the other file.' })
+      .toEqual({ kind: 'feedback', message: 'Use the other file.', attachments: [] })
   })
 
   // The answer bytes beside the metadata never word the row, so a row that states no
@@ -278,6 +278,15 @@ describe('resolveControlResponseSummary', () => {
 describe('controlResponsePreviewText', () => {
   it('renders a label verbatim and feedback under the lead', () => {
     expect(controlResponsePreviewText({ kind: 'label', text: 'Allow' })).toBe('Allow')
-    expect(controlResponsePreviewText({ kind: 'feedback', message: 'do X' })).toBe('Sent feedback:\ndo X')
+    expect(controlResponsePreviewText({ kind: 'feedback', message: 'do X', attachments: [] })).toBe('Sent feedback:\ndo X')
+  })
+
+  it('states the attached files after the reason, and alone without one', () => {
+    const attachments = [
+      { filename: 'err.png', mimeType: 'image/png' },
+      { filename: 'spec.pdf' },
+    ]
+    expect(controlResponsePreviewText({ kind: 'feedback', message: 'do X', attachments })).toBe('Sent feedback:\ndo X\nerr.png\nspec.pdf')
+    expect(controlResponsePreviewText({ kind: 'feedback', message: '', attachments })).toBe('Sent feedback:\nerr.png\nspec.pdf')
   })
 })

@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridgeModule from '~/api/platformBridge'
+import * as toast from '~/components/common/Toast'
 import * as userMenuState from '~/components/shell/UserMenuState'
 import {
   SshBinarySource,
@@ -911,6 +912,34 @@ describe('SshHostDialog', () => {
       expect(onSaved).toHaveBeenCalledWith({ gatewayWorkerId: 'gw-2', host: updated })
       expect(onClose).toHaveBeenCalledOnce()
     })
+  })
+
+  it('says that the Worker kept its old name, and why, when only its rename failed', async () => {
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const linked = (displayName: string) => makeHost({
+      id: 'ssh-linked',
+      target: 'gpu-box',
+      displayName,
+      workerId: 'w-gpu',
+      state: SshHostState.CONNECTED,
+    })
+    mockUpdate.mockResolvedValueOnce(linked('New GPU'))
+    mockRenameWorker.mockRejectedValueOnce(new Error('remote rejected'))
+    render(() => (
+      <SshHostDialog
+        existingHost={{ gatewayWorkerId: 'gw-1', host: linked('Old GPU') }}
+        gatewayWorkers={SINGLE_GATEWAY}
+        workers={[
+          create(WorkerSchema, { id: 'w-gpu', online: true }),
+        ]}
+        onClose={vi.fn()}
+      />
+    ))
+    fireEvent.input(screen.getByTestId('ssh-host-display-name-input'), {
+      target: { value: 'New GPU' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save'))
+    await waitFor(() => expect(warnToast).toHaveBeenCalledExactlyOnceWith('SSH host saved, but the Worker kept its old name. remote rejected'))
   })
 
   it('syncs displayName changes to the linked remote Worker when online and not reconnecting', async () => {

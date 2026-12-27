@@ -7,19 +7,37 @@ export type PasteAction
     | { kind: 'tauri-clipboard' }
     | { kind: 'defer' }
 
-export function decidePasteHandling(dt: DataTransfer, isTauri: boolean): PasteAction {
-  const directFiles = [...dt.files]
-  if (directFiles.length > 0)
-    return { kind: 'forward', files: directFiles }
+/**
+ * Whether pasted HTML shows a text. "Copy Image" of a browser gives HTML too, but it holds
+ * only the image. The plain text cannot answer this question: Safari states the address of
+ * the image there, and a file manager states the file name.
+ */
+function showsText(html: string): boolean {
+  if (html === '')
+    return false
+  const { body } = new DOMParser().parseFromString(html, 'text/html')
+  return (body.textContent ?? '').trim() !== ''
+}
 
-  const itemFiles = [
-    ...(dt.items ?? []),
-  ]
-    .filter(it => it.kind === 'file')
-    .map(it => it.getAsFile())
-    .filter((f): f is File => f !== null)
-  if (itemFiles.length > 0)
-    return { kind: 'forward', files: itemFiles }
+/**
+ * What a paste into the editor does: hand its files to the host, read the clipboard of the
+ * desktop app, or let the editor insert the text.
+ *
+ * Office applications put a picture of the copied text beside the text. The user copied the
+ * text, so it wins over the picture.
+ */
+export function decidePasteHandling(dt: DataTransfer, isTauri: boolean): PasteAction {
+  const files = dt.files.length > 0
+    ? [...dt.files]
+    : [...(dt.items ?? [])]
+        .filter(item => item.kind === 'file')
+        .map(item => item.getAsFile())
+        .filter((file): file is File => file !== null)
+  if (files.length > 0) {
+    return showsText(dt.getData('text/html'))
+      ? { kind: 'defer' }
+      : { kind: 'forward', files }
+  }
 
   if (isTauri && dt.types.length === 0)
     return { kind: 'tauri-clipboard' }

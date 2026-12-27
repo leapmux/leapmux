@@ -48,11 +48,6 @@ globalStyle(`${container}:not([data-plus])`, {
   },
 })
 
-export const aboveInputSlot = style({
-  padding: 'var(--space-2) var(--space-2) 0',
-  flexShrink: 0,
-})
-
 /**
  * The editor row holds the editor body and the two overlay slots: the `[+]`
  * button (left) and the action cluster (right). The slots are absolutely

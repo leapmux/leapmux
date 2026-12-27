@@ -213,6 +213,16 @@ func isJSONObject(payload []byte) bool {
 	return controlPayloadFault(payload) == leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_UNSPECIFIED
 }
 
+// checkPromptTakesText refuses text for a prompt whose editor purpose is NONE,
+// because no answer of its runtime carries the text. The Worker states the paths
+// of attached files in the text, so this refuses files too.
+func checkPromptTakesText(prompt *leapmuxv1.ControlPrompt, text string) error {
+	if text != "" && prompt.GetEditorPurpose() == leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE {
+		return InvalidControlDecision("this prompt takes no text or files")
+	}
+	return nil
+}
+
 // PermissionDecisionOf returns the permission decision of input and the
 // option that it chooses, checked against the options of its prompt. The
 // feedback is the reason of a refusal, so only a refusing option takes it: no
@@ -230,6 +240,9 @@ func PermissionDecisionOf(input ControlAnswerInput) (*leapmuxv1.PermissionDecisi
 		return nil, nil, InvalidControlDecision("the prompt offers no option %q", decision.GetOptionId())
 	}
 	option := prompt.GetOptions()[i]
+	if err := checkPromptTakesText(input.Prompt, decision.GetFeedback()); err != nil {
+		return nil, nil, err
+	}
 	if decision.GetFeedback() != "" && !IsRefusalOption(option) {
 		return nil, nil, InvalidControlDecision("feedback and files are the reason of a refusal, and %q does not refuse the call", option.GetOptionId())
 	}

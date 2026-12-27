@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1356,7 +1357,7 @@ func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
 				r.emit(subagentEvent("Probe", start))
 			}
 			request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "input", AttemptID: "attempt"}
-			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 				for _, event := range tc.events {
 					r.emit(subagentEvent("Probe", event))
 				}
@@ -1400,7 +1401,7 @@ func TestChildPDFUploadChecksStoppedBeforeWriteAndReleasesSessionMu(t *testing.T
 		r.emit(frameTaskStart, frameStarted)
 		key := subagentRowKey(a.sessionID, "Probe")
 		lockedDuringUpload := true
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(a.workingDir, func() {
 			if a.sessionMu.TryLock() {
 				lockedDuringUpload = false
 				a.sessionMu.Unlock()

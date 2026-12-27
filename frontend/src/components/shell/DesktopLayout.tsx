@@ -1,6 +1,7 @@
 import type { Accessor, Component, JSX } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { LayoutRetry } from './useWorkspaceCreation'
+import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
@@ -174,7 +175,8 @@ interface DesktopLayoutProps {
   quakePanel?: JSX.Element
   floatingWindowLayer?: JSX.Element
   onFileDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
-  fileDropDisabled?: boolean
+  /** What a file drop on the chat area does. */
+  fileDropMode: FileDropMode
   setToggleLeftSidebar?: (fn: () => void) => void
   setToggleRightSidebar?: (fn: () => void) => void
   setExpandLeftSidebar?: (fn: (() => void) | undefined) => void
@@ -545,9 +547,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
               {...(props.onFileDrop !== undefined
                 ? { onDrop: props.onFileDrop }
                 : {})}
-              {...(props.fileDropDisabled !== undefined
-                ? { disabled: props.fileDropDisabled }
-                : {})}
+              mode={props.fileDropMode}
             >
               {/*
                   Key TilingLayout on the active workspace id so the

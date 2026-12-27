@@ -673,10 +673,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
           }
           catch (renameErr) {
             if (!disposed) {
-              showWarnToast(
-                'SSH host saved, but the Worker kept its old name',
-                formatErrorMessage(renameErr, 'Could not rename the remote Worker.'),
-              )
+              showWarnToast(`SSH host saved, but the Worker kept its old name. ${formatErrorMessage(renameErr, 'Try the rename again.')}`)
             }
           }
         }

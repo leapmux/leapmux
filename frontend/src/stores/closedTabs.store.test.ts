@@ -1,12 +1,12 @@
 import type { DraftTab } from './draftTabs.store'
 import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
-import type { FileAttachment } from '~/components/chat/attachments'
 import { create } from '@bufbuild/protobuf'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { testAttachment } from '~/test-support/attachments'
 import { deserializeClosedTabs, serializeClosedTabs } from './closedTabs.persistence'
 import {
   closedTabItemFromTab,
@@ -15,18 +15,6 @@ import {
   orderClosedTabsForRestore,
 } from './closedTabs.store'
 import { createDraftTabStore } from './draftTabs.store'
-
-function makeAttachment(id: string): FileAttachment {
-  const bytes = new Uint8Array([1, 2, 3])
-  return {
-    id,
-    file: new File([bytes], `${id}.png`, { type: 'image/png' }),
-    filename: `${id}.png`,
-    mimeType: 'image/png',
-    data: bytes,
-    size: bytes.byteLength,
-  }
-}
 
 function makeDraft(workspaceId: string, prompt: string, id?: string): DraftTab {
   const drafts = createDraftTabStore()
@@ -121,7 +109,7 @@ describe('createClosedTabStore', () => {
             label: `Draft ${i}`,
             draft,
             attachments: [
-              makeAttachment(`att-${i}`),
+              testAttachment({ id: `att-${i}` }),
             ],
           },
         ],
@@ -150,7 +138,7 @@ describe('createClosedTabStore', () => {
           label: 'Retry',
           draft: extraDraft,
           attachments: [
-            makeAttachment('att-retry'),
+            testAttachment({ id: 'att-retry' }),
           ],
         },
       ],
@@ -210,7 +198,7 @@ describe('createClosedTabStore', () => {
           label: 'One',
           draft: d1,
           attachments: [
-            makeAttachment('a1'),
+            testAttachment({ id: 'a1' }),
           ],
         },
       ],
@@ -225,7 +213,7 @@ describe('createClosedTabStore', () => {
           label: 'Two',
           draft: d2,
           attachments: [
-            makeAttachment('a2'),
+            testAttachment({ id: 'a2' }),
           ],
         },
       ],

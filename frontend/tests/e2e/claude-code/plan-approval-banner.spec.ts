@@ -4,7 +4,7 @@ import { expect } from '@playwright/test'
 import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
-import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
 import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
@@ -429,5 +429,6 @@ claudeTest.describe('send feedback button labels', () => {
     const status = await modelScript.status()
     const followupBodies = status.requests.slice(before).map(req => JSON.stringify(req.body)).join('\n')
     expectStagedUpload(followupBodies, source)
+    await expectAnswerRowNamesFile(page, 'Sent feedback', 'plan-feedback.txt')
   })
 })

@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js'
+import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { GridAxis } from '~/stores/layout.store'
@@ -24,7 +25,8 @@ interface FloatingWindowLayerProps {
   onGeometryChange?: () => void
   editorPanel?: (windowId: string) => JSX.Element | false
   onFileDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
-  fileDropDisabled?: boolean
+  /** What a file drop on the chat area does. */
+  fileDropMode: FileDropMode
 }
 
 /**
@@ -74,9 +76,7 @@ export const FloatingWindowLayer: Component<FloatingWindowLayerProps> = (props) 
               {...(props.onFileDrop !== undefined
                 ? { onDrop: props.onFileDrop }
                 : {})}
-              {...(props.fileDropDisabled !== undefined
-                ? { disabled: props.fileDropDisabled }
-                : {})}
+              mode={props.fileDropMode}
             >
               <TilingLayout
                 root={win.layoutRoot}

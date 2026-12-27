@@ -201,6 +201,15 @@ func (plan controlResponsePlan) rejectionMessage() string {
 	return plan.decision.Response.Response.Message
 }
 
+// planRefusalFeedback returns the feedback of a refused plan prompt, which the
+// Worker queues as the user's next message, or "" for every other answer.
+func (plan controlResponsePlan) planRefusalFeedback() string {
+	if !plan.isPlanPrompt() || plan.behavior() != contracts.ControlAnswerBehaviorDeny {
+		return ""
+	}
+	return plan.rejectionMessage()
+}
+
 // isPlanPrompt identifies a plan approval that LeapMux handles without forwarding a native response.
 func (plan controlResponsePlan) isPlanPrompt() bool {
 	return plan.resolution.PlanModeControl == agent.PlanModeControlPrompt
@@ -386,11 +395,9 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 			return fmt.Errorf("validate the response input: %w", err)
 		}
 	}
-	if plan.isPlanPrompt() && plan.behavior() == contracts.ControlAnswerBehaviorDeny {
-		if feedback := plan.rejectionMessage(); feedback != "" {
-			if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, feedback, nil); err != nil {
-				return fmt.Errorf("validate the response input: %w", err)
-			}
+	if feedback := plan.planRefusalFeedback(); feedback != "" {
+		if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, feedback, nil); err != nil {
+			return fmt.Errorf("validate the response input: %w", err)
 		}
 	}
 	if plan.settings != nil && (!plan.hasDecision || plan.behavior() != contracts.ControlAnswerBehaviorAllow ||
@@ -527,7 +534,7 @@ func (plan controlResponsePlan) needsTranscriptRow() bool {
 	if plan.resolution.FollowUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
 		return false
 	}
-	if plan.isPlanPrompt() && plan.behavior() == contracts.ControlAnswerBehaviorDeny && plan.rejectionMessage() != "" {
+	if plan.planRefusalFeedback() != "" {
 		return false
 	}
 	if plan.requestMeta.RequestID == "" {

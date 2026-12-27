@@ -111,7 +111,7 @@ export interface MarkdownEditorAttachments {
    */
   onPaste?: (files: File[] | Promise<File[]>) => void
   /** Called when files are dropped onto the editor. Prevents ProseMirror from inserting inline content. */
-  onDrop?: (dataTransfer: DataTransfer) => void
+  onDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
 }
 
 export type EditorFocusRequest = (isCurrent?: () => boolean) => void
@@ -151,6 +151,8 @@ interface MarkdownEditorProps {
   draftMetadataRecords?: (key: string) => readonly DraftMetadataRecord[]
   onDocumentDraftReady?: (key: string | null) => void
   attachments?: MarkdownEditorAttachments
+  /** Why the host takes no files now, for the toast of a refused paste or drop. */
+  attachmentRefusal?: string
   imperative?: MarkdownEditorImperative
   /**
    * Send the document. `chord` is the send key that the user pressed; the Send
@@ -224,9 +226,8 @@ interface MarkdownEditorProps {
    * debounce, so a host can read the live document immediately when needed.
    */
   onDocChange?: (hasText: boolean) => void
+  /** Content above the text input row, inside the box: a control request, and the attached files. */
   banner?: JSX.Element
-  /** Optional content rendered between `banner` and the text input row inside the composer box. */
-  aboveInput?: JSX.Element
   /**
    * The action row for the box, and the layout it needs.
    *
@@ -941,8 +942,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // Intercept paste/drop file events before ProseMirror processes them.
     // This keeps files in the attachment flow instead of inserting inline
     // Base64 images into the editor body. A host that takes no files now gets a
-    // toast instead, but text on the same clipboard still pastes.
-    const warnFileRefused = () => showWarnToast('Could not attach the file')
+    // toast instead. `decidePasteHandling` leaves a paste of text to the editor.
+    const warnFileRefused = () => showWarnToast(props.attachmentRefusal === undefined
+      ? 'Could not attach the file'
+      : `Could not attach the file. ${props.attachmentRefusal}`)
     const handlePaste = (e: ClipboardEvent) => {
       const dt = e.clipboardData
       if (!dt)
@@ -950,12 +953,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       const action = decidePasteHandling(dt, isTauriApp())
       if (action.kind === 'defer')
         return
-      const onPaste = props.attachments?.onPaste
-      // Office applications put a picture of the copied text beside the text.
-      if (!onPaste && dt.getData('text/plain'))
-        return
       e.preventDefault()
       e.stopPropagation()
+      const onPaste = props.attachments?.onPaste
       if (action.kind === 'forward') {
         if (onPaste)
           onPaste(action.files)
@@ -982,7 +982,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         e.stopPropagation()
         const onDrop = props.attachments?.onDrop
         if (onDrop)
-          onDrop(e.dataTransfer)
+          onDrop(e.dataTransfer, e.shiftKey)
         else
           warnFileRefused()
       }
@@ -1184,10 +1184,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // mounts two copies of it. `children` memoizes the resolved node, which is
   // what makes the question below safe to ask.
   const plusNode = children(() => props.plus)
-  const aboveInputNode = children(() => props.aboveInput)
-
-  const hasAboveInput = () =>
-    aboveInputNode.toArray().some(node => node != null && node !== false && node !== '')
 
   /**
    * Whether the `[+]` slot renders anything at all.
@@ -1235,9 +1231,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       }}
     >
       {props.banner}
-      <Show when={hasAboveInput()}>
-        <div class={styles.aboveInputSlot}>{aboveInputNode()}</div>
-      </Show>
       {/* The box is unusable when the build failed, and it looks identical to
           an empty one. Say what happened, so the reader knows to reload rather
           than retyping into a field that will never send. */}

@@ -3,6 +3,7 @@ import { CODEX_ASYNC_QUESTION_INPUT, CODEX_CONTROL_TOOL } from '~/generated/cont
 import { isObject, pickString } from '~/lib/jsonPick'
 import { getToolInput, getToolName } from '~/utils/controlResponse'
 import { leapmuxUserRow } from '../../../leapmuxRows'
+import { controlAnswerMarkdown } from '../../../model/controlAttachmentBlock'
 
 function formatQuotedQuestion(title: string, answer: string): string {
   const question = title.split('\n').map(line => `> ${line.replace(/\r$/, '')}`).join('\n')
@@ -25,7 +26,7 @@ export function codexQuestionAnswerRow(payload: unknown, source: unknown): ChatR
       const answer = entry[CODEX_ASYNC_QUESTION_INPUT.Answer]
       if (!title.trim() || typeof answer !== 'string')
         continue
-      formatted.push(formatQuotedQuestion(title, answer))
+      formatted.push(formatQuotedQuestion(title, controlAnswerMarkdown(answer)))
     }
     if (formatted.length > 0) {
       return {

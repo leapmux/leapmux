@@ -1283,6 +1283,11 @@ describe('messageBubble rawJson', () => {
 
       const content = screen.getByTestId('message-content')
       expect(callbacks.runIdle()).toBeGreaterThan(0)
+      // The first highlight of a page replaces the code block. Handle that change here, so that
+      // the click below causes the only mutation that is left.
+      await settleWorkerReplies()
+      callbacks.deliverMutations(content)
+      callbacks.runIdle()
       const btn = await waitFor(() => {
         const b = content.querySelector('.copy-code-button')
         expect(b).toBeInTheDocument()

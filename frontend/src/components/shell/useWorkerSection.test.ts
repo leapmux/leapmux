@@ -2201,7 +2201,8 @@ describe('useWorkerSection', () => {
           sshHost: sshEntry,
           name: 'Failing Rename',
         })
-        expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        // The toast shows the message of an error that it gets as the second argument.
+        expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to rename the Worker', expect.objectContaining({ message: 'gateway rejected' }))
         dispose()
       })
     })
@@ -2245,7 +2246,7 @@ describe('useWorkerSection', () => {
         expect(mockUpdateSshHost).not.toHaveBeenCalled()
         expect(mockApplyRenamed).not.toHaveBeenCalled()
         expect(mockRemoveName).not.toHaveBeenCalled()
-        expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to rename the Worker', expect.objectContaining({ message: 'remote rejected' }))
         dispose()
       })
     })
@@ -2302,7 +2303,7 @@ describe('useWorkerSection', () => {
           expect(mockUpdateSshHost.mock.calls[0]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-1', id: 'ssh-primary' })
           expect(mockUpdateSshHost.mock.calls[1]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-2', id: 'ssh-sibling' })
           expect(mockApplyRenamed).toHaveBeenLastCalledWith('w-multi', 'Multi GPU')
-          expect(mockShowWarnToast).toHaveBeenCalledOnce()
+          expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Renamed the Worker, but some SSH gateways still show the old name. gw-2 busy')
         }
         finally {
           sshHostsStore.reset()

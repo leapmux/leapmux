@@ -2,6 +2,7 @@ import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
+import { testAttachment } from '~/test-support/attachments'
 import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 describe('draftTabs', () => {
@@ -577,12 +578,7 @@ describe('draftTabs', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
     setAttachments(draftAttachmentKey(d.id), [
-      {
-        id: 'a1',
-        filename: 'img.png',
-        mimeType: 'image/png',
-        data: new Uint8Array([1, 2]),
-      } as never,
+      testAttachment({ id: 'a1', filename: 'img.png', mimeType: 'image/png' }),
     ])
     drafts.resetAfterBackgroundLaunch(d.id)
     expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
@@ -663,12 +659,7 @@ describe('draftTabs', () => {
     const current = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
     drafts.update(current.id, { leftId: 'tab-left', rightId: 'tab-right', implicit: true })
     setAttachments(draftAttachmentKey(current.id), [
-      {
-        id: 'old-att',
-        filename: 'old.png',
-        mimeType: 'image/png',
-        data: new Uint8Array([1]),
-      } as never,
+      testAttachment({ id: 'old-att', filename: 'old.png', mimeType: 'image/png' }),
     ])
 
     const replacement = drafts.openDraft({ workspaceId: 'ws', tileId: 'other-tile', mode: 'agent' }, [], undefined, false)
@@ -676,12 +667,7 @@ describe('draftTabs', () => {
     const snap = structuredClone(unwrap(replacement))
     drafts.remove(replacement.id)
     setAttachments(draftAttachmentKey(snap.id), [
-      {
-        id: 'new-att',
-        filename: 'new.png',
-        mimeType: 'image/png',
-        data: new Uint8Array([2]),
-      } as never,
+      testAttachment({ id: 'new-att', filename: 'new.png', mimeType: 'image/png' }),
     ])
 
     const restored = drafts.replaceDraft(current.id, snap, true)

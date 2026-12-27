@@ -204,6 +204,9 @@ function rowPreviewText(extraction: ChatRowExtraction): string | null {
   const quotable = quotableTextForRow(row)
   if (quotable !== null)
     return quotable
+  // A message can state files and no text.
+  if (row?.kind === 'user')
+    return row.attachments.flatMap(attachment => attachment.filename ?? []).join(', ') || null
   if (row?.kind === 'divider')
     return row.divider.label.trim() || null
   return null

@@ -213,6 +213,11 @@ func (p customControlProvider) AnswerControlRequest(input agent.ControlAnswerInp
 			return agent.ControlAnswer{}, err
 		}
 		return agent.ControlAnswer{Content: agent.DenyResponse(input.RequestID, "ok")}, nil
+	case *leapmuxv1.ControlPrompt_Dialog:
+		if _, _, err := agent.DialogDecisionOf(input); err != nil {
+			return agent.ControlAnswer{}, err
+		}
+		return agent.ControlAnswer{Content: agent.DenyResponse(input.RequestID, "ok")}, nil
 	default:
 		return agent.ControlAnswer{}, agent.InvalidControlDecision("unsupported prompt")
 	}
@@ -504,25 +509,47 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		})
 		require.Len(t, errs, 1)
 		assert.Equal(t, codeInvalidArgument, errs[0].code)
-		assert.Contains(t, errs[0].message, "this prompt does not accept file attachments")
+		assert.Contains(t, errs[0].message, "a dialog prompt takes a dialog decision")
 		assertRejectedBeforeWrite(t, svc, *delivered, "req-1")
 	})
 
-	t.Run("CONTROL_EDITOR_PURPOSE_NONE rejects attachments", func(t *testing.T) {
+	// The composer of such a prompt answers nothing, so only a client that skips the
+	// browser can send text or files with a decision.
+	t.Run("a prompt that takes no text rejects text and files", func(t *testing.T) {
 		t.Parallel()
-		svc, d, delivered := customProviderFixture(t, customControlProvider{
-			prompt: &leapmuxv1.ControlPrompt{
-				Kind:          &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{Options: agent.AllowDenyOptions()}},
-				EditorPurpose: leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE,
-			},
-		}, t.TempDir())
-		_, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
-			AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1",
-			Decision: permissionDecisionWith(contracts.ControlAnswerOptionDeny, "", smallFile),
-		})
-		require.Len(t, errs, 1)
-		assert.Equal(t, codeInvalidArgument, errs[0].code)
-		assertRejectedBeforeWrite(t, svc, *delivered, "req-1")
+		noText := leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE
+		permission := &leapmuxv1.ControlPrompt{EditorPurpose: noText, Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{Options: agent.AllowDenyOptions()}}}
+		plan := &leapmuxv1.ControlPrompt{EditorPurpose: noText, Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{}}}
+		question := &leapmuxv1.ControlPrompt{EditorPurpose: noText, Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
+			Questions: []*leapmuxv1.ControlQuestion{{Question: "Which one?", Options: []*leapmuxv1.QuestionOption{{Label: "This"}}}},
+		}}}
+		files := []*leapmuxv1.Attachment{smallFile}
+		for name, tt := range map[string]struct {
+			prompt   *leapmuxv1.ControlPrompt
+			decision *leapmuxv1.ControlDecision
+		}{
+			"permission text": {permission, permissionDecisionWith(contracts.ControlAnswerOptionDeny, "not this one")},
+			"permission file": {permission, permissionDecisionWith(contracts.ControlAnswerOptionDeny, "", smallFile)},
+			"plan text":       {plan, agenttest.PlanDecision(&leapmuxv1.PlanDecision{Feedback: "not this one"})},
+			"plan file":       {plan, agenttest.PlanDecision(&leapmuxv1.PlanDecision{Attachments: files})},
+			"question text":   {question, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{CustomText: "not this one"})},
+			"question file":   {question, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Attachments: files})},
+			"dismissal text": {question, &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+				Cancelled: true, Feedback: "not this one",
+			}}}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				svc, d, delivered := customProviderFixture(t, customControlProvider{prompt: tt.prompt}, t.TempDir())
+				_, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
+					AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1", Decision: tt.decision,
+				})
+				require.Len(t, errs, 1)
+				assert.Equal(t, codeInvalidArgument, errs[0].code)
+				assert.Contains(t, errs[0].message, "this prompt takes no text or files")
+				assertRejectedBeforeWrite(t, svc, *delivered, "req-1")
+			})
+		}
 	})
 
 	t.Run("runtime dropping refusal feedback rejects attachments with zero files", func(t *testing.T) {

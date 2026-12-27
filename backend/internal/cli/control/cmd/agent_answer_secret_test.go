@@ -78,7 +78,7 @@ func TestAnswerDecision_ASecretDialogRefusesASecretOnTheCommandLine(t *testing.T
 func TestApproveAndDenyOfASecretDialog(t *testing.T) {
 	_, err := approveDecision(secretDialogPrompt(), planSettings{})
 	requireUsage(t, err, "asks for a secret")
-	got, err := denyDecision(secretDialogPrompt(), "")
+	got, err := denyDecision(secretDialogPrompt(), "", nil)
 	require.NoError(t, err)
 	requireDecision(t, decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL}), got)
 }

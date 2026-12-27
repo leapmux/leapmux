@@ -602,6 +602,51 @@ func TestGitToplevel_InvalidGitFileIgnored(t *testing.T) {
 	})
 }
 
+// The Codex sandbox makes an empty .git directory where a command could make a
+// repository. Git ignores it, because it has no HEAD.
+func TestGitDirectoryWithoutHeadIsNoRepository(t *testing.T) {
+	t.Parallel()
+
+	placeholderIn := func(t *testing.T, dir string) (workDir, gitDir string) {
+		t.Helper()
+		gitDir = filepath.Join(dir, ".git")
+		workDir = filepath.Join(dir, "sub")
+		require.NoError(t, os.MkdirAll(gitDir, 0o755))
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		return workDir, gitDir
+	}
+
+	t.Run("outside a repository", func(t *testing.T) {
+		t.Parallel()
+		workDir, gitDir := placeholderIn(t, t.TempDir())
+
+		_, ok := GitToplevel(workDir)
+		assert.False(t, ok)
+		dir, ok := Dir(workDir)
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join(workDir, ".leapmux"), dir)
+
+		require.NoError(t, EnsureExcluded(workDir))
+		entries, err := os.ReadDir(gitDir)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "Codex removes the placeholder only when it is empty")
+	})
+
+	t.Run("inside a repository", func(t *testing.T) {
+		t.Parallel()
+		repo := testutil.NewGitRepo(t)
+		workDir, gitDir := placeholderIn(t, filepath.Join(repo, "nested"))
+
+		toplevel, ok := GitToplevel(workDir)
+		require.True(t, ok)
+		assert.Equal(t, repo, toplevel, "the search goes on to the repository around it")
+		require.NoError(t, EnsureExcluded(workDir))
+		entries, err := os.ReadDir(gitDir)
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+}
+
 func TestGitInfoExcludePath_CommonDirEdgeCases(t *testing.T) {
 	t.Parallel()
 

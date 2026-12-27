@@ -22,6 +22,7 @@ import (
 const (
 	controlKindPermission  = "permission"
 	controlKindPlan        = "plan"
+	controlKindQuestion    = "question"
 	controlKindElicitation = "elicitation"
 	// controlKindUnreadable is a request whose payload the Worker cannot
 	// read. It takes no answer.

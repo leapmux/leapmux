@@ -3,9 +3,11 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { deleteAccountData } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { testAttachment } from '~/test-support/attachments'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_ACCOUNT } from '~/test-support/testAccount'
 import { getAttachments, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from './composer/scheduleDrafts'
@@ -395,6 +397,12 @@ describe('createQueueEditSession pending text', () => {
     await vi.waitFor(() => expect(session.activeEditingInput()).toBeDefined())
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
     expect(session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+  })
+
+  it('forgets the text of an edit when the account data is deleted', async () => {
+    const { session } = await adopt()
+    await deleteAccountData(TEST_ACCOUNT)
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBeUndefined()
   })
 
   it('forgets the text of an edit that ended before an editor opened it', async () => {

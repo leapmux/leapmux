@@ -2,7 +2,7 @@ import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
-import { expectStagedUpload } from '../helpers/controlAttachments'
+import { expectAnswerRowNamesFile, expectStagedUpload } from '../helpers/controlAttachments'
 import { MCP_FORM_SERVER_NAME } from '../helpers/mcpFormServer'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
@@ -531,6 +531,7 @@ codexTest('attaches files to an open question without leaking into the normal co
   const userText = nativeModelLastUserText(request)
   expect(userText).toContain(`<${ASYNC_QUESTION_REPLY_TAG}>`)
   expectStagedUpload(userText, questionFile)
+  await expectAnswerRowNamesFile(native.page, 'Which color?', 'question-choice.txt')
 
   // Normal draft attachment survives untouched after the question finishes.
   await expect(attachmentPills(native.page)).toContainText('normal-choice.txt')

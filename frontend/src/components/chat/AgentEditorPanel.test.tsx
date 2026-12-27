@@ -34,6 +34,7 @@ import { holdFileReads } from '~/test-support/fileReads'
 import { pasteEvent } from '~/test-support/pasteEvent'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_USER_ID } from '~/test-support/testAccount'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { AgentEditorPanel } from './AgentEditorPanel'
 import { ATTACHMENT_COUNT_WARNING, ATTACHMENT_READ_PENDING_WARNING, ATTACHMENT_SIZE_WARNING } from './attachmentIngestion'
@@ -200,8 +201,7 @@ interface RenderPanelOptions {
   queuedInputDispatch?: QueuedInputDispatch
   onRetryPendingSend?: AgentEditorPanelProps['onRetryPendingSend']
   onRetryTurn?: AgentEditorPanelProps['onRetryTurn']
-  addFilesRef?: AgentEditorPanelProps['addFilesRef']
-  addDropDataTransferRef?: AgentEditorPanelProps['addDropDataTransferRef']
+  dropFilesRef?: AgentEditorPanelProps['dropFilesRef']
 }
 
 function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent) {
@@ -291,11 +291,8 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
         {...(options.onRetryTurn !== undefined
           ? { onRetryTurn: options.onRetryTurn }
           : {})}
-        {...(options.addFilesRef !== undefined
-          ? { addFilesRef: options.addFilesRef }
-          : {})}
-        {...(options.addDropDataTransferRef !== undefined
-          ? { addDropDataTransferRef: options.addDropDataTransferRef }
+        {...(options.dropFilesRef !== undefined
+          ? { dropFilesRef: options.dropFilesRef }
           : {})}
         branchActions={stubBranchMenuActions()}
         branchWorkerId={workerId}
@@ -2239,7 +2236,6 @@ describe('agent editor panel', () => {
     setAttachments('a1', [attachment])
     let finishEnqueue: (() => void) | undefined
     const cleared = vi.fn()
-    let send: (() => void | Promise<void>) | undefined
     const onSendMessage = vi.fn(() => new Promise<void>((resolve) => {
       finishEnqueue = resolve
     }))
@@ -2251,19 +2247,15 @@ describe('agent editor panel', () => {
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
           onSubmittedDraftCleared={cleared}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
-    await waitFor(() => expect(send).toBeTypeOf('function'))
-    expect(screen.getByTestId('send-button')).not.toBeDisabled()
+    await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('send-button'))
 
-    const sending = send?.()
-
-    expect(onSendMessage).toHaveBeenCalledWith('', [attachment], '')
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith('', [attachment], ''))
     expect(screen.getByTestId('file-input')).toBeDisabled()
     finishEnqueue?.()
-    await sending
     expect(cleared).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByTestId('file-input')).not.toBeDisabled())
   })
@@ -2275,8 +2267,6 @@ describe('agent editor panel', () => {
   it('accepts an attachment while the send spinner still holds its debounce', async () => {
     vi.useRealTimers()
     let finishEnqueue: (() => void) | undefined
-    let send: (() => void) | undefined
-    let addFiles: ((files: File[]) => Promise<number>) | undefined
     const onSendMessage = vi.fn(() => new Promise<void>((resolve) => {
       finishEnqueue = resolve
     }))
@@ -2288,13 +2278,9 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
-          triggerSendRef={(value) => { send = value }}
-          addFilesRef={(fn) => { addFiles = fn }}
         />
       </PreferencesProvider>
     ))
-    await waitFor(() => expect(send).toBeTypeOf('function'))
-    await waitFor(() => expect(addFiles).toBeTypeOf('function'))
 
     await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
 
@@ -2304,7 +2290,7 @@ describe('agent editor panel', () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout'],
     })
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith('queued text', undefined, ''))
     expect(screen.getByTestId('file-input')).toBeDisabled()
     expect(screen.getByTestId('send-spinner')).toBeInTheDocument()
@@ -2315,9 +2301,8 @@ describe('agent editor panel', () => {
     // The enqueue settled, so every attachment path opens again -- while the
     // spinner still shows, which is what proves the two are separate.
     expect(screen.getByTestId('send-spinner')).toBeInTheDocument()
-    await expect(addFiles?.([
-      new File(['hello'], 'hello.txt', { type: 'text/plain' }),
-    ])).resolves.toBe(1)
+    await attachFiles(new File(['hello'], 'hello.txt', { type: 'text/plain' }))
+    await waitFor(() => expect(getAttachments('a1').map(file => file.filename)).toEqual(['hello.txt']))
 
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     expect(screen.getByTestId('composer-attach-file')).not.toBeDisabled()
@@ -2331,22 +2316,13 @@ describe('agent editor panel', () => {
     const onSubmittedDraftCleared = vi.fn()
     vi.useRealTimers()
     const [agentId, setAgentId] = createSignal('a1')
-    const attachment = (id: string) => ({
-      id,
-      file: new File([id], `${id}.txt`, { type: 'text/plain' }),
-      filename: `${id}.txt`,
-      mimeType: 'text/plain',
-      data: new TextEncoder().encode(id),
-      size: id.length,
-    })
-    const attachmentA = attachment('attachment-a')
-    const attachmentB = attachment('attachment-b')
+    const attachmentA = testAttachment({ filename: 'attachment-a.txt' })
+    const attachmentB = testAttachment({ filename: 'attachment-b.txt' })
     setAttachments('a1', [attachmentA])
     setAttachments('a2', [attachmentB])
     saveDraft('a1', 'draft a', -1)
     saveDraft('a2', 'draft b', -1)
     let finishEnqueue: (() => void) | undefined
-    let send: (() => void) | undefined
     const onSendMessage = vi.fn(() => new Promise<void>((resolve) => {
       finishEnqueue = resolve
     }))
@@ -2358,13 +2334,11 @@ describe('agent editor panel', () => {
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
           onSubmittedDraftCleared={onSubmittedDraftCleared}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
-    await waitFor(() => expect(send).toBeTypeOf('function'))
     await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     expect(onSendMessage).toHaveBeenCalledWith('draft a', [attachmentA], '')
 
     setAgentId('a2')
@@ -2491,7 +2465,6 @@ describe('agent editor panel', () => {
       finishSave = resolve
     }))
     saveDraft('a1-queue-owned-a1', 'saved a1 edit', -1)
-    let send: (() => void) | undefined
     render(() => (
       <PreferencesProvider>
         <AgentEditorPanel
@@ -2503,13 +2476,12 @@ describe('agent editor panel', () => {
           queueClientId="client-a"
           onBeginQueueEdit={onBeginQueueEdit}
           onUpdateQueueItem={onUpdateQueueItem}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('saved a1 edit'))
     await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     // The item holds no schedule and the save keeps it so, so the save omits it.
     expect(onUpdateQueueItem).toHaveBeenCalledWith('a1', expect.objectContaining({ id: 'owned-a1' }), 'saved a1 edit', [], undefined)
 
@@ -3081,7 +3053,6 @@ describe('agent editor panel schedule send', () => {
     // schedule keeps whatever the Worker holds.
     const stored = '2099-06-01T12:00:00.000Z'
     const onUpdateQueueItem = vi.fn<NonNullable<AgentEditorPanelProps['onUpdateQueueItem']>>(() => Promise.resolve())
-    let send: (() => void) | undefined
     render(() => (
       <PreferencesProvider>
         <AgentEditorPanel
@@ -3097,13 +3068,12 @@ describe('agent editor panel schedule send', () => {
             text: 'full a1',
           })}
           onUpdateQueueItem={onUpdateQueueItem}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(editorText()).toHaveTextContent('full a1'))
     expect(screen.getByTestId('schedule-send-trigger')).toHaveAttribute('data-scheduled', 'true')
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     await waitFor(() => expect(onUpdateQueueItem).toHaveBeenCalled())
     expect(onUpdateQueueItem).toHaveBeenCalledWith('a1', expect.objectContaining({ id: 'owned-a1' }), 'full a1', [], undefined)
   })
@@ -3112,7 +3082,6 @@ describe('agent editor panel schedule send', () => {
     vi.useRealTimers()
     const stored = '2099-06-01T12:00:00.000Z'
     const onUpdateQueueItem = vi.fn<NonNullable<AgentEditorPanelProps['onUpdateQueueItem']>>(() => Promise.resolve())
-    let send: (() => void) | undefined
     render(() => (
       <PreferencesProvider>
         <AgentEditorPanel
@@ -3128,7 +3097,6 @@ describe('agent editor panel schedule send', () => {
             text: 'full a1',
           })}
           onUpdateQueueItem={onUpdateQueueItem}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
@@ -3137,7 +3105,7 @@ describe('agent editor panel schedule send', () => {
     fireEvent.click(screen.getByTestId('schedule-send-clear'))
     expect(screen.getByTestId('schedule-send-trigger')).not.toHaveAttribute('data-scheduled')
 
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     await waitFor(() => expect(onUpdateQueueItem).toHaveBeenCalled())
     expect(onUpdateQueueItem.mock.calls[0]?.[4]).toBe('')
   })
@@ -3149,7 +3117,6 @@ describe('agent editor panel schedule send', () => {
     const queueA1 = ownedEditQueue('a1', stored)
     const queueA2 = create(AgentInputQueueSnapshotSchema, { pauseReason: AgentInputQueuePauseReason.MANUAL, items: [] })
     const onUpdateQueueItem = vi.fn<NonNullable<AgentEditorPanelProps['onUpdateQueueItem']>>(() => Promise.resolve())
-    let send: (() => void) | undefined
     render(() => (
       <PreferencesProvider>
         <AgentEditorPanel
@@ -3163,7 +3130,6 @@ describe('agent editor panel schedule send', () => {
           queueClientId="client-a"
           onBeginQueueEdit={() => Promise.resolve({ snapshot: queueA1, attachments: [], text: 'full a1' })}
           onUpdateQueueItem={onUpdateQueueItem}
-          triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
     ))
@@ -3178,7 +3144,7 @@ describe('agent editor panel schedule send', () => {
     await waitFor(() => expect(editorText()).toHaveTextContent('full a1'))
 
     await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
-    send?.()
+    fireEvent.click(screen.getByTestId('send-button'))
     await waitFor(() => expect(onUpdateQueueItem).toHaveBeenCalled())
     expect(onUpdateQueueItem.mock.calls[0]?.[4]).toBe(applied.toISOString())
   })
@@ -3666,6 +3632,14 @@ function dropTransfer(...files: File[]) {
   return { files, items: [], types: ['Files'] } as unknown as DataTransfer
 }
 
+/** Drops `file` on the editor itself, with or without the Shift key. */
+function dropOnEditor(file: File, shiftKey = false) {
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: dropTransfer(file) })
+  Object.defineProperty(event, 'shiftKey', { value: shiftKey })
+  composerDocument().dispatchEvent(event)
+}
+
 /** The editable document of the mounted composer. */
 function composerDocument(): HTMLElement {
   const document = screen.getByTestId('composer-editor').querySelector<HTMLElement>('.ProseMirror')
@@ -3710,7 +3684,9 @@ describe('agent editor panel control request attachments', () => {
     const normalPill = await screen.findByTestId('attachment-pill')
     expect(normalPill).toHaveTextContent('normal.txt')
     await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
-    expect(screen.getByTestId('composer-box')).toContainElement(normalPill)
+    const composerBox = screen.getByTestId('composer-box')
+    expect(composerBox).toContainElement(normalPill)
+    const partsWithTheStrip = composerBox.childElementCount
     expect(normalPill.compareDocumentPosition(composerDocument()) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 
     addControlRequest(controlStore, {
@@ -3728,8 +3704,10 @@ describe('agent editor panel control request attachments', () => {
     })
     await waitForControlActionsReady()
 
-    // The request has its own empty draft, so the file of the chat is out of sight.
+    // The request has its own empty draft, so the file of the chat is out of sight. The
+    // banner took the place of the strip, and the strip left no empty wrapper behind.
     expect(screen.queryByTestId('attachment-pill')).toBeNull()
+    expect(composerBox.childElementCount).toBe(partsWithTheStrip)
     expect(screen.getByTestId('file-input')).not.toBeDisabled()
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     expect(screen.getByTestId('composer-attach-file')).not.toBeDisabled()
@@ -3891,36 +3869,26 @@ describe('agent editor panel control request attachments', () => {
     expect(screen.getByRole('checkbox', { name: 'Beta' })).not.toBeDisabled()
   })
 
-  interface AttachEntryPoints {
-    addFiles: Parameters<NonNullable<AgentEditorPanelProps['addFilesRef']>>[0]
-    addDrop: Parameters<NonNullable<AgentEditorPanelProps['addDropDataTransferRef']>>[0]
-  }
+  type DropFiles = Parameters<NonNullable<AgentEditorPanelProps['dropFilesRef']>>[0]
 
-  it.each<{ label: string, attach: (entry: AttachEntryPoints) => unknown }>([
+  it.each<{ label: string, attach: (dropFiles: DropFiles) => unknown }>([
     { label: 'a paste into the editor', attach: () => pasteImage(composerDocument(), 'clip.png') },
     {
       label: 'a drop on the editor',
-      attach: () => {
-        const event = new Event('drop', { bubbles: true, cancelable: true })
-        Object.defineProperty(event, 'dataTransfer', {
-          value: dropTransfer(new File([new Uint8Array([137, 80, 78, 71])], 'clip.png', { type: 'image/png' })),
-        })
-        composerDocument().dispatchEvent(event)
-      },
+      attach: () => dropOnEditor(new File([new Uint8Array([137, 80, 78, 71])], 'clip.png', { type: 'image/png' })),
     },
-    { label: 'addFilesRef', attach: ({ addFiles }) => addFiles([new File(['x'], 'clip.txt', { type: 'text/plain' })]) },
-    { label: 'addDropDataTransferRef', attach: ({ addDrop }) => addDrop(dropTransfer(new File(['x'], 'clip.txt', { type: 'text/plain' }))) },
+    { label: 'a drop beside the editor', attach: dropFiles => dropFiles(dropTransfer(new File(['x'], 'clip.txt', { type: 'text/plain' })), false) },
   ])('answers a single choice with the file that $label attached, and not with the option', async ({ attach }) => {
     vi.useRealTimers()
     const controlStore = createControlStore()
     const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(true)
-    let addFiles: AttachEntryPoints['addFiles'] | undefined
-    let addDrop: AttachEntryPoints['addDrop'] | undefined
+    let dropFiles: DropFiles | undefined
     renderPanel({
       controlStore,
       onControlAnswer,
-      addFilesRef: (fn) => { addFiles = fn },
-      addDropDataTransferRef: (fn) => { addDrop = fn },
+      dropFilesRef: (fn) => {
+        dropFiles = fn
+      },
     })
     addControlRequest(controlStore, {
       requestId: 'q-entry',
@@ -3932,7 +3900,7 @@ describe('agent editor panel control request attachments', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'One' }))
     expect(screen.getByRole('radio', { name: 'One' })).toBeChecked()
 
-    attach({ addFiles: addFiles!, addDrop: addDrop! })
+    attach(dropFiles!)
     await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1))
     expect(screen.getByRole('radio', { name: 'One' })).not.toBeChecked()
     // The read ends some microtasks after the pill appears, and a send during a read is refused.
@@ -3968,10 +3936,54 @@ describe('agent editor panel control request attachments', () => {
 
     expect(screen.getByTestId('file-input')).toBeDisabled()
     expect(pasteImage(composerDocument(), 'blocked.png').defaultPrevented).toBe(true)
-    expect(warnToast).toHaveBeenCalledWith('Could not attach the file')
+    expect(warnToast).toHaveBeenCalledWith('Could not attach the file. Answer the agent before you attach a file.')
     expect(composerDocument().textContent).not.toContain('data:image')
     expect(screen.queryByTestId('attachment-strip')).toBeNull()
     expect(screen.queryByTestId('attachment-pill')).toBeNull()
+  })
+
+  // The menu item and the toast must state one reason, and the true one: a request whose
+  // saved answer still loads does accept a file, a moment later.
+  it.each<{ reason: string, refuse: (setup: { controlStore: ReturnType<typeof createControlStore> }) => Promise<void> }>([
+    {
+      reason: 'Queueing input…',
+      refuse: async () => {
+        await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
+        getEditorRef('a1')!.set('hello')
+        await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+        fireEvent.click(screen.getByTestId('send-button'))
+        await waitFor(() => expect(screen.getByTestId('file-input')).toBeDisabled())
+      },
+    },
+    {
+      reason: 'Loading your saved answer…',
+      refuse: async ({ controlStore }) => {
+        addControlRequest(controlStore, { requestId: 'r1', claimToken: 'tok-r1', editorRole: 'feedback', ...permissionRequest() })
+      },
+    },
+    {
+      reason: 'Submitting answer…',
+      refuse: async ({ controlStore }) => {
+        addControlRequest(controlStore, { requestId: 'r1', claimToken: 'tok-r1', editorRole: 'feedback', ...permissionRequest() })
+        await waitForControlActionsReady()
+        fireEvent.click(screen.getByTestId('control-deny-btn'))
+        await waitFor(() => expect(screen.getByTestId('file-input')).toBeDisabled())
+      },
+    },
+  ])('states "$reason" in the menu and in the toast of a refused paste', async ({ reason, refuse }) => {
+    vi.useRealTimers()
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const controlStore = createControlStore()
+    renderPanel({
+      controlStore,
+      onSendMessage: () => new Promise(() => {}),
+      onControlAnswer: () => new Promise(() => {}),
+    })
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    await refuse({ controlStore })
+    pasteImage(composerDocument(), 'refused.png')
+    expect(warnToast).toHaveBeenCalledExactlyOnceWith(`Could not attach the file. ${reason}`)
+    expect(reasonOf(screen.getByTestId('composer-attach-file'))).toBe(reason)
   })
 
   it.each<{ kind: 'permission' | 'plan', request: RequestFields, refusal: Record<string, unknown> }>([
@@ -4172,28 +4184,28 @@ describe('agent editor panel files still being read', () => {
     await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('chat.txt'))
   })
 
-  // TileRenderer sends the composer after a Shift+drop that added a file. The composer
-  // shows another draft by then, so the count must not permit that send.
-  it('reports no added file when a request opened while the dropped file was being read', async () => {
+  // The composer shows another draft when the read ends. The file joins the chat, and a
+  // send would answer the request that the user did not see.
+  it('sends nothing when a request opened while a file dropped with Shift was being read', async () => {
     vi.useRealTimers()
     const controlStore = createControlStore()
-    let addDrop: Parameters<NonNullable<AgentEditorPanelProps['addDropDataTransferRef']>>[0] | undefined
-    renderPanel({
-      controlStore,
-      addDropDataTransferRef: (fn) => {
-        addDrop = fn
-      },
-    })
-    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    const onSendMessage = vi.fn()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(true)
+    renderPanel({ controlStore, onSendMessage, onControlAnswer })
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
     const reads = holdFileReads()
-    const added = addDrop!(dropTransfer(new File(['chat'], 'chat.txt', { type: 'text/plain' })))
+    dropOnEditor(new File(['chat'], 'chat.txt', { type: 'text/plain' }), true)
     await reads.waitForCount(1)
     addControlRequest(controlStore, { requestId: 'r1', claimToken: 'tok-r1', editorRole: 'feedback', ...permissionRequest() })
     await waitForControlActionsReady()
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
     reads.finish(0)
 
-    await expect(added).resolves.toBe(0)
-    expect(filenames('a1')).toEqual(['chat.txt'])
+    await waitFor(() => expect(filenames('a1')).toEqual(['chat.txt']))
+    await settle()
+    expect(onSendMessage).not.toHaveBeenCalled()
+    expect(onControlAnswer).not.toHaveBeenCalled()
   })
 
   it('sends no chat message while a file is being read, and sends the file after the read', async () => {
@@ -4220,6 +4232,38 @@ describe('agent editor panel files still being read', () => {
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledOnce())
     expect(onSendMessage).toHaveBeenCalledWith('hello', [sent, expect.objectContaining({ filename: 'late.txt' })], '')
     await waitFor(() => expect(getAttachments('a1')).toEqual([]))
+  })
+
+  it('counts the typed text of a chat message in the size limit of its files', async () => {
+    vi.useRealTimers()
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    renderPanel()
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    // Two bytes for each letter, so a count of characters would accept the file.
+    getEditorRef('a1')!.set('é'.repeat(10))
+    const big = (size: number) => {
+      const file = new File(['x'], 'big.txt', { type: 'text/plain' })
+      Object.defineProperty(file, 'size', { value: size })
+      return file
+    }
+    await attachFiles(big(MAX_TOTAL_ATTACHMENT_SIZE - 19))
+    await waitFor(() => expect(warnToast).toHaveBeenCalledExactlyOnceWith(ATTACHMENT_SIZE_WARNING))
+    expect(getAttachments('a1')).toEqual([])
+    await attachFiles(big(MAX_TOTAL_ATTACHMENT_SIZE - 20))
+    await waitFor(() => expect(filenames('a1')).toEqual(['big.txt']))
+  })
+
+  // The user closes the tab of the agent while a large file is being read.
+  it('drops a file whose agent closed during the read', async () => {
+    vi.useRealTimers()
+    renderPanel()
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    const reads = holdFileReads()
+    await attachFiles(new File(['late'], 'late.txt', { type: 'text/plain' }))
+    forgetAgentAttachments('a1')
+    reads.finish(0)
+    await settle()
+    expect(getAttachments('a1')).toEqual([])
   })
 
   it('sends the chat message after a read that failed', async () => {
@@ -4262,6 +4306,27 @@ describe('agent editor panel files still being read', () => {
     expect(screen.queryByRole('button', { name: 'Send Feedback' })).toBeNull()
     if (kind === 'question')
       expect(screen.getByRole('radio', { name: 'One' })).toBeChecked()
+  })
+})
+
+describe('agent editor panel drop on the editor', () => {
+  // The overlay covers the editor too, and it says "Hold Shift to send immediately".
+  it.each([
+    { label: 'sends a chat message with a file that the user drops with Shift', shiftKey: true, sends: 1 },
+    { label: 'only attaches a file that the user drops without Shift', shiftKey: false, sends: 0 },
+  ])('$label', async ({ shiftKey, sends }) => {
+    vi.useRealTimers()
+    const onSendMessage = vi.fn(async () => {})
+    renderPanel({ onSendMessage })
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).not.toBeDisabled())
+    dropOnEditor(new File(['x'], 'clip.txt', { type: 'text/plain' }), shiftKey)
+    if (sends > 0)
+      await waitFor(() => expect(onSendMessage).toHaveBeenCalledExactlyOnceWith('', [expect.objectContaining({ filename: 'clip.txt' })], ''))
+    else
+      await screen.findByTestId('attachment-pill')
+    await settle()
+    expect(onSendMessage).toHaveBeenCalledTimes(sends)
   })
 })
 

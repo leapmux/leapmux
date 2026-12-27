@@ -45,6 +45,9 @@ func QuestionDecisionOf(input ControlAnswerInput) (*leapmuxv1.QuestionDecision, 
 		return nil, nil, InvalidControlDecision("a question prompt takes a question decision")
 	}
 	questions := prompt.GetQuestions()
+	if err := checkPromptTakesText(input.Prompt, decision.GetFeedback()); err != nil {
+		return nil, nil, err
+	}
 	if decision.GetCancelled() {
 		if len(decision.GetAnswers()) > 0 {
 			return nil, nil, InvalidControlDecision("a cancelled answer states no answers")
@@ -58,7 +61,11 @@ func QuestionDecisionOf(input ControlAnswerInput) (*leapmuxv1.QuestionDecision, 
 		return nil, nil, InvalidControlDecision("the prompt asks %d questions, and the decision answers %d", len(questions), len(decision.GetAnswers()))
 	}
 	for i, question := range questions {
-		if err := checkQuestionAnswer(i+1, question, QuestionAnswerAt(decision, i)); err != nil {
+		answer := QuestionAnswerAt(decision, i)
+		if err := checkPromptTakesText(input.Prompt, TrimJavaScriptSpace(answer.GetCustomText())); err != nil {
+			return nil, nil, err
+		}
+		if err := checkQuestionAnswer(i+1, question, answer); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -154,6 +161,9 @@ func PlanDecisionOf(input ControlAnswerInput) (*leapmuxv1.PlanDecision, error) {
 			return nil, InvalidControlDecision("the choice %q does not %s the plan", id, map[bool]string{true: "approve", false: "refuse"}[decision.GetApprove()])
 		}
 		refuses = effect == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_REFUSE
+	}
+	if err := checkPromptTakesText(input.Prompt, decision.GetFeedback()); err != nil {
+		return nil, err
 	}
 	if decision.GetFeedback() != "" && !refuses {
 		return nil, InvalidControlDecision("feedback and files say what to change in a refused plan, and this decision does not refuse it")

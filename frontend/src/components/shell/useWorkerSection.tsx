@@ -638,10 +638,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         }
       }))
       if (failures.length > 0 && isCurrent()) {
-        showWarnToast(
-          'Renamed the Worker, but some SSH gateways still show the old name',
-          formatErrorMessage(failures[0], 'Could not update the name on every SSH gateway.'),
-        )
+        showWarnToast(`Renamed the Worker, but some SSH gateways still show the old name. ${formatErrorMessage(failures[0], 'Try the rename again.')}`)
       }
     }
 
@@ -685,7 +682,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }
     catch (err) {
       if (isCurrent())
-        showWarnToast('Failed to rename the Worker', formatErrorMessage(err, 'Could not rename the Worker.'))
+        showWarnToast('Failed to rename the Worker', err)
     }
   }
 

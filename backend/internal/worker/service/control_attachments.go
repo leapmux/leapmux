@@ -71,9 +71,6 @@ func stageControlAttachments(workingDir string, inputs []agent.ControlAnswerInpu
 	var attachments []*leapmuxv1.Attachment
 	var textBytes int64
 	for _, input := range inputs {
-		if decisionHasAttachments(input.Decision) && input.Prompt.GetEditorPurpose() == leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE {
-			return uploads.Batch{}, agent.InvalidControlDecision("this prompt does not accept file attachments")
-		}
 		for _, text := range decisionTexts(input.Decision) {
 			textBytes += int64(len(text))
 		}
@@ -157,5 +154,5 @@ func appendControlAttachmentPaths(existing string, paths []string) string {
 		return existing
 	}
 	return uploads.AppendPathList(agent.TrimJavaScriptSpace(existing),
-		"Attached file (read with your tools):", "Attached files (read with your tools):", paths)
+		contracts.ControlAnswerAttachmentHeadingOne, contracts.ControlAnswerAttachmentHeadingMany, paths)
 }

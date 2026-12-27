@@ -8,7 +8,7 @@ import { isObject } from '~/lib/jsonPick'
 import { createLogger } from '~/lib/logger'
 import { protoJsonTodoToItem } from '~/stores/chatTodoStore'
 import { messageCompletionFromProto, parseAssembledMessage } from './assembledMessage'
-import { leapmuxUserRow, withAgentMessageSender } from './leapmuxRows'
+import { leapmuxUserRow, withAgentMessageSender, withControlAnswerAttachments } from './leapmuxRows'
 import { dividerMetaFromMessage } from './model/divider'
 import { approvedReviewIdsOf, withApprovedReviews } from './model/notification'
 import { normalizeOutputFilePaths } from './model/outputFilePaths'
@@ -100,6 +100,10 @@ export function extractChatRow(
   let completion = recorded
   const row = (value: ChatRow): ChatRowExtraction => ({ kind: 'row', row: value, completion })
   const unsupported = (): ChatRowExtraction => ({ kind: 'unsupported', payload, completion })
+  // No provider reads what the Worker wrote into a message: the sender in the row's
+  // metadata, and the paths of the files that the user attached to an answer.
+  const messageRow = (value: ChatRow): ChatRowExtraction =>
+    row(withControlAnswerAttachments(withAgentMessageSender(value, rowMetadata(parsed))))
 
   try {
     if (category.kind === 'artifact_publication')
@@ -187,7 +191,7 @@ export function extractChatRow(
     if (category.kind === 'user_content' && !plugin) {
       const userRow = leapmuxUserRow(parsed.parentObject)
       return userRow
-        ? row(withAgentMessageSender(userRow, rowMetadata(parsed)))
+        ? messageRow(userRow)
         : unsupported()
     }
     const extract = plugin?.transcript.extractRow
@@ -222,10 +226,8 @@ export function extractChatRow(
     const extracted = extract(input)
     if (!extracted)
       return unsupported()
-    // The Worker states the sender of a message that another agent sent in the
-    // row's metadata, which no provider reads.
     if (extracted.kind === 'user')
-      return row(withAgentMessageSender(extracted, rowMetadata(parsed)))
+      return messageRow(extracted)
     const outputFilePaths = plugin?.transcript.outputFilePaths
     if (extracted.kind !== 'tool' || !outputFilePaths)
       return row(extracted)

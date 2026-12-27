@@ -395,6 +395,8 @@ Refuse a pending request:
 - An MCP elicitation: the decline.
 - A dialog: the refusal of a confirm dialog, or the cancel of another.
 
+`--attach` adds a file to the refusal of a permission prompt or of a plan, once for each file, with or without `--message`. The Worker saves the files on the machine of the agent and gives the agent their paths. The reason and the files hold at most 10 MiB together.
+
 When [request] is omitted and the agent has exactly one pending request, it refuses that request automatically. A single globally unique request handle also resolves its owning agent automatically.
 
 An agent cannot answer its own requests, or those of an agent that opened it.
@@ -412,23 +414,29 @@ leapmux agent deny <agent> [request] [flags]
 | Flag | Description |
 |---|---|
 | `-m, --message string` | the reason of the refusal, which the agent reads |
+| `--attach string` | attach this file to the refusal; repeat it for more than one (repeatable) |
 
 _Common: `[request]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent deny 87a19d5f 3kQ9xZ1b --message "Run the unit tests only"
+
+# Refuse a plan, and attach the log that explains why.
+leapmux agent deny 87a19d5f --message "The migration fails." --attach migrate.log
 ```
 
 ### `leapmux agent answer`
 
 Answer a pending request with any answer that it offers. "agent requests" numbers the options of each request. When [request] is omitted and the agent has exactly one pending request, it answers that request automatically.
 
-- A question: `--option` chooses an option, and `--text` (or a text argument) gives a typed answer. Use `--text` when omitting [request] so the typed text is never parsed as a request handle. A multiple-choice question takes both: the answer then holds the chosen options and the text. With several questions, write each value as "&lt;question&gt;:&lt;value&gt;", such as `--option` 2:1 or `--text` "1:Use the cache". A question that no `--option` answers keeps the options that the agent selected for it, which "agent requests" shows as its default. With no value at all, the command sends those defaults, which must answer every question that needs an answer.
+- A question: `--option` chooses an option, and `--text` (or a text argument) gives a typed answer. Use `--text` when omitting [request] so the typed text is never parsed as a request handle. A multiple-choice question takes both: the answer then holds the chosen options and the text. With several questions, write each value as "&lt;question&gt;:&lt;value&gt;", such as `--option` 2:1 or `--text` "1:Use the cache". A question that no `--option` answers keeps the options that the agent selected for it, which "agent requests" shows as its default. But a text or a file replaces the default of a question that takes one answer. With no value at all, the command sends the defaults, which must answer every question that needs an answer.
 - A permission prompt: `--option` chooses any option, such as an approval for the session. `--message` gives the reason of a refusing option.
 - A plan: `--option` chooses one of its choices. `--message` gives what to change, and `--permission-mode` and `--clear-context` apply to an approval.
 - An MCP elicitation: `--field` fills the form, once for each field, or once for each value of a list field. A field that "agent requests" lists with a condition takes a value only when the condition holds, and a field that it does not list keeps its default. `--option` chooses an accept choice. The command asks for each secret field at a terminal prompt, and no `--field` takes it.
 - An input or editor dialog: `--text` or a text argument.
 - A secret dialog, such as a sudo password: the command asks for the secret at a terminal prompt that does not echo it. No argument takes it, because a shell history and a process listing keep each argument.
+
+`--attach` adds a file to the answer of a question, or to the reason of a refusing option or choice, once for each file. A file needs no text beside it. With several questions, write "&lt;question&gt;:&lt;path&gt;", such as `--attach` 2:err.log. The Worker saves the files on the machine of the agent and gives the agent their paths. The texts and the files of one answer hold at most 10 MiB together.
 
 An agent cannot answer its own requests, or those of an agent that opened it.
 
@@ -448,6 +456,7 @@ leapmux agent answer <agent> [request] [text]... [flags]
 | `--option string` | an option by its number, or "&lt;question&gt;:&lt;number&gt;" with several questions; repeat it for more than one (repeatable) |
 | `--text string` | a typed answer (or "-" to read stdin); repeat for more than one (repeatable) |
 | `--field string` | a form field as &lt;name&gt;=&lt;value&gt;; repeat it for more than one (repeatable) |
+| `--attach string` | attach this file to the answer, as "&lt;question&gt;:&lt;path&gt;" with several questions; repeat it for more than one (repeatable) |
 | `-m, --message string` | the reason of a refusing option or choice, which the agent reads |
 | `--permission-mode string` | with a plan's approval, the permission mode to implement it in (default: the agent's own) |
 | `--clear-context` | with a plan's approval, implement it in a fresh context |
@@ -469,6 +478,9 @@ leapmux agent answer 87a19d5f 3kQ9 --option 1 --option 3 "Metrics"
 
 # Answer two questions.
 leapmux agent answer 87a19d5f 3kQ9 --option 1:2 "2:Use the staging database"
+
+# Answer the second question with a file.
+leapmux agent answer 87a19d5f 3kQ9 --option 1:2 --attach 2:schema.sql
 
 # Approve a command for the rest of the session.
 leapmux agent answer 87a19d5f 3kQ9 --option 2

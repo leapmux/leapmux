@@ -586,7 +586,7 @@ describe('copilot native tool rendering', () => {
   })
 
   // A running edit has only ASKED to change the file; the finished one changed it.
-  it('separates a requested file change from a confirmed one', () => {
+  it('separates a requested file change from a confirmed one', async () => {
     const args = {
       command: 'str_replace',
       path: '/project/parity.ts',
@@ -594,6 +594,8 @@ describe('copilot native tool rendering', () => {
       new_str: 'after',
     }
     const request = renderRow(start(args, COPILOT_TOOL.StrReplaceEditor))
+    // The diff worker makes the lines of a file change.
+    await settleWorkerReplies()
     expect(request.container.textContent).toContain('Requested changes')
     expect(request.container.querySelector('[data-file-diff]')?.textContent).toContain('after')
 

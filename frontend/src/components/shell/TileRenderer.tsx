@@ -17,6 +17,7 @@ import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from '~/components/
 import type { LibraryFocus } from '~/components/artifacts/libraryPosition'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
+import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
@@ -2549,42 +2550,25 @@ export function createTileRenderer(opts: TileRendererOpts) {
   })
   const requestInputRecovery = opts.tab.restart.requestLoginRecovery
 
-  // Refs for ChatDropZone integration: addFiles and triggerSend from AgentEditorPanel.
-  const addFilesRef = createImperativeRef<(files: FileList | File[]) => Promise<number>>()
-  const addDropDataTransferRef = createImperativeRef<(dataTransfer: DataTransfer) => Promise<number>>()
-  const triggerSendRef = createImperativeRef<() => void | Promise<void>>()
+  // The drop handler of the mounted composer, for a drop beside its editor (`ChatDropZone`).
+  const dropFilesRef = createImperativeRef<(dataTransfer: DataTransfer, shiftKey: boolean) => Promise<void>>()
 
-  // Clear refs when no agent is focused to avoid stale closures.
+  // Clear the ref when no agent is focused to avoid a stale closure.
   createEffect(() => {
-    if (!focusedAgentId()) {
-      addFilesRef.set(undefined)
-      addDropDataTransferRef.set(undefined)
-      triggerSendRef.set(undefined)
-    }
+    if (!focusedAgentId())
+      dropFilesRef.set(undefined)
   })
 
   const handleFileDrop = async (dataTransfer: DataTransfer, shiftKey: boolean) => {
-    const addDrop = addDropDataTransferRef()
-    if (addDrop) {
-      const addedCount = await addDrop(dataTransfer)
-      if (shiftKey && addedCount > 0)
-        void triggerSendRef()?.()
-      return
-    }
-    const addFiles = addFilesRef()
-    if (!addFiles)
-      return
-    const addedCount = await addFiles(dataTransfer.files)
-    if (shiftKey && addedCount > 0)
-      void triggerSendRef()?.()
+    await dropFilesRef()?.(dataTransfer, shiftKey)
   }
 
-  // The mounted composer states whether it accepts files. No composer is mounted for a tab
-  // that is no agent, and for an archived workspace, and then nothing accepts a drop.
-  const [composerAcceptsAttachments, setComposerAcceptsAttachments] = createSignal(false)
+  // The mounted composer states what a drop does. No composer is mounted for a tab that is
+  // no agent, and for an archived workspace, and then nothing accepts a file.
+  const [fileDropMode, setFileDropMode] = createSignal<FileDropMode>('refuse')
 
   const FocusedAgentEditorPanel: Component<{ containerHeight: number }> = (props) => {
-    onCleanup(() => setComposerAcceptsAttachments(false))
+    onCleanup(() => setFileDropMode('refuse'))
     const agentId = () => focusedAgentId()!
     const subagentReadOnly = () => isSubagentReadOnly(agentId())
     // The composer's WorkingTreeChip: one call answers both "can these actions
@@ -2687,10 +2671,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onPreemptQueueItem={withReaderInput(queueOps.preemptQueueItem)}
           onSetQueuePaused={queueOps.setQueuePaused}
           onRecoverInputProcess={recovery => requestInputRecovery(agentId(), recovery)}
-          addFilesRef={(fn) => { addFilesRef.set(fn) }}
-          addDropDataTransferRef={(fn) => { addDropDataTransferRef.set(fn) }}
-          triggerSendRef={(fn) => { triggerSendRef.set(fn) }}
-          onAcceptsAttachmentsChange={setComposerAcceptsAttachments}
+          dropFilesRef={(fn) => { dropFilesRef.set(fn) }}
+          onFileDropModeChange={setFileDropMode}
           focusRef={(fn) => { focusEditorRef.set(fn) }}
           onControlAnswer={withReaderInput(agentOps.handleControlAnswer)}
           onControlAnswerGroup={withReaderInput(agentOps.handleControlAnswerGroup)}
@@ -2912,7 +2894,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string, signal?: AbortSignal) =>
       runManagedArtifactReveal('', workerId, agentId, seq, messageId, signal),
     handleFileDrop,
-    fileDropDisabled: () => !composerAcceptsAttachments(),
+    fileDropMode,
     requestCloseFloatingWindow,
   }
 }

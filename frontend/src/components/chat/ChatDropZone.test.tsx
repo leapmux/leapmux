@@ -28,7 +28,7 @@ function dispatchDragEvent(target: Element, type: string, dataTransfer: FakeData
 describe('ChatDropZone', () => {
   it('shows the overlay while dragging files over the zone and clears it on dragleave', () => {
     const { container, queryByText } = render(() => (
-      <ChatDropZone>
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -44,7 +44,7 @@ describe('ChatDropZone', () => {
   it('clears the overlay after a drop bubbles up to the zone', () => {
     const onDrop = vi.fn()
     const { container, queryByText } = render(() => (
-      <ChatDropZone onDrop={onDrop}>
+      <ChatDropZone mode="attachOrSend" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -67,7 +67,7 @@ describe('ChatDropZone', () => {
     // overlay state.
     const onDrop = vi.fn()
     const { container, queryByText } = render(() => (
-      <ChatDropZone onDrop={onDrop}>
+      <ChatDropZone mode="attachOrSend" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -90,7 +90,7 @@ describe('ChatDropZone', () => {
 
   it('ignores drags that do not contain files', () => {
     const { container, queryByText } = render(() => (
-      <ChatDropZone>
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -105,10 +105,10 @@ describe('ChatDropZone', () => {
   })
 
   // The browser opens a file that no element accepts, in place of LeapMux or in a new tab.
-  it.each(['dragenter', 'dragover', 'drop'])('cancels a %s of a file while disabled, and accepts nothing', (type) => {
+  it.each(['dragenter', 'dragover', 'drop'])('cancels a %s of a file while it refuses files, and accepts nothing', (type) => {
     const onDrop = vi.fn()
     const { getByTestId, queryByText } = render(() => (
-      <ChatDropZone disabled onDrop={onDrop}>
+      <ChatDropZone mode="refuse" onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
@@ -124,11 +124,25 @@ describe('ChatDropZone', () => {
 
   it('leaves a drag without a file to the elements inside', () => {
     const { getByTestId } = render(() => (
-      <ChatDropZone>
+      <ChatDropZone mode="attachOrSend">
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
     const text = { ...fakeDataTransfer([]), types: ['text/plain'] }
     expect(dispatchDragEvent(getByTestId('inner'), 'dragover', text).defaultPrevented).toBe(false)
+  })
+
+  it.each([
+    { mode: 'attachOrSend', offersShift: true },
+    { mode: 'attach', offersShift: false },
+  ] as const)('offers the Shift key in the mode $mode: $offersShift', ({ mode, offersShift }) => {
+    const { getByTestId, queryByText } = render(() => (
+      <ChatDropZone mode={mode}>
+        <div data-testid="inner">child</div>
+      </ChatDropZone>
+    ))
+    dispatchDragEvent(getByTestId('inner'), 'dragenter', fakeDataTransfer())
+    expect(queryByText('Drop files to attach')).not.toBeNull()
+    expect(queryByText('Hold Shift to send immediately') !== null).toBe(offersShift)
   })
 })

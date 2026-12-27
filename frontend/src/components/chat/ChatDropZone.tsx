@@ -2,10 +2,16 @@ import type { Component, JSX } from 'solid-js'
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import * as styles from './ChatDropZone.css'
 
+/**
+ * What a file drop does: nothing, attach the files, or attach them and also send them when
+ * the user holds Shift.
+ */
+export type FileDropMode = 'refuse' | 'attach' | 'attachOrSend'
+
 interface ChatDropZoneProps {
   children: JSX.Element
   onDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
-  disabled?: boolean
+  mode: FileDropMode
 }
 
 export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
@@ -20,13 +26,13 @@ export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
     setIsDragOver(false)
   }
 
-  // A disabled zone cancels the drag too. The browser opens a file that no element
+  // A zone that refuses files cancels the drag too. The browser opens a file that no element
   // accepts, in place of LeapMux or in a new tab.
   const handleDragEnter = (e: DragEvent) => {
     if (!hasFiles(e))
       return
     e.preventDefault()
-    if (props.disabled)
+    if (props.mode === 'refuse')
       return
     dragCounter++
     if (dragCounter === 1)
@@ -38,7 +44,7 @@ export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
       return
     e.preventDefault()
     if (e.dataTransfer) {
-      e.dataTransfer.dropEffect = props.disabled
+      e.dataTransfer.dropEffect = props.mode === 'refuse'
         ? 'none'
         : 'copy'
     }
@@ -54,7 +60,7 @@ export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
     e.preventDefault()
     e.stopPropagation()
     resetDragState()
-    if (props.disabled || !e.dataTransfer?.files.length)
+    if (props.mode === 'refuse' || !e.dataTransfer?.files.length)
       return
     props.onDrop?.(e.dataTransfer, e.shiftKey)
   }
@@ -87,7 +93,9 @@ export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
         <div class={styles.dropOverlay}>
           <div class={styles.dropOverlayContent}>
             <span class={styles.dropOverlayTitle}>Drop files to attach</span>
-            <span class={styles.dropOverlayHint}>Hold Shift to send immediately</span>
+            <Show when={props.mode === 'attachOrSend'}>
+              <span class={styles.dropOverlayHint}>Hold Shift to send immediately</span>
+            </Show>
           </div>
         </div>
       </Show>

@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -317,7 +318,7 @@ func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing
 			return providerkit.ValidateTextImageAndPDFAttachment("test", att)
 		}
 		lockedDuringUpload := true
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(dir, func() {
 			if b.SessionMuForTest().TryLock() {
 				lockedDuringUpload = false
 				b.SessionMuForTest().Unlock()
@@ -350,7 +351,7 @@ func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing
 		b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
 			return providerkit.ValidateTextImageAndPDFAttachment("test", att)
 		}
-		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(dir, func() {
 			b.SetStoppedForTest(true)
 		}))
 

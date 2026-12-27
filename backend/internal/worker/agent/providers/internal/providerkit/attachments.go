@@ -8,7 +8,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 // EncodeDataURI builds a data URI from a MIME type and raw bytes.
@@ -104,17 +103,6 @@ func BuildInlineTextAttachmentBlock(attachment agent.ClassifiedAttachment) strin
 	}
 	builder.WriteString("</attached-file>")
 	return builder.String()
-}
-
-// AttachmentFileName returns a file name for an attachment that the Worker
-// writes into a directory of its own. The name is the base name of filename,
-// so the file stays inside the directory, and it is unique within one message:
-// a second `notes.md` becomes `notes-2.md`, or the next free number when
-// another file of the message has that name too. fallback replaces a filename
-// that has no base name, such as "" or "..". taken holds the names that the
-// message already uses, and AttachmentFileName adds the name it returns.
-func AttachmentFileName(filename, fallback string, taken map[string]bool) string {
-	return uploads.UniqueFileName(filename, fallback, taken)
 }
 
 // attachedFileAttribute escapes an attribute value of the attached-file

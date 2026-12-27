@@ -3,6 +3,7 @@ import type { ToolKindRenderer } from './renderer'
 import Vote from 'lucide-solid/icons/vote'
 import { Show } from 'solid-js'
 import { pluralize } from '~/lib/plural'
+import { controlAnswerMarkdown } from '../../model/controlAttachmentBlock'
 import { withBlockKeyScope } from '../../renderContext'
 import { CollapsibleContent } from '../CollapsibleContent'
 import { questionBodyMarkdown } from '../questionBody'
@@ -15,7 +16,9 @@ import { proseMeta } from './proseResult'
  */
 function resultMarkdown(result: QuestionResult): string {
   return [
-    ...result.answers.map(answer => `**${answer.header}** — ${answer.answer ?? '_no answer_'}`),
+    ...result.answers.map(({ header, answer }) => `**${header}** — ${answer === null
+      ? '_no answer_'
+      : controlAnswerMarkdown(answer)}`),
     ...(result.note
       ? [result.note]
       : []),

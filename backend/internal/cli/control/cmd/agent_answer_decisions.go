@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 )
@@ -120,17 +121,31 @@ func approveDecision(prompt *leapmuxv1.ControlPrompt, settings planSettings) (*l
 //   - An MCP elicitation: the decline.
 //   - A dialog: the refusal of a confirm dialog, or the cancel of another.
 //
-// An MCP elicitation and a dialog take no reason.
-func denyDecision(prompt *leapmuxv1.ControlPrompt, message string) (*leapmuxv1.ControlDecision, error) {
+// The files at paths go with the reason of a permission prompt or a plan. An
+// MCP elicitation and a dialog take no reason.
+func denyDecision(prompt *leapmuxv1.ControlPrompt, message string, paths []string) (*leapmuxv1.ControlDecision, error) {
 	switch kind := prompt.GetKind().(type) {
 	case *leapmuxv1.ControlPrompt_Permission:
 		option := firstOptionOfKind(kind.Permission.GetOptions(), leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE)
 		if option == nil {
 			return nil, cli.Usagef("the request offers no one-time refusal").WithHint(answerHint)
 		}
-		return decisionOf(&leapmuxv1.PermissionDecision{OptionId: option.GetOptionId(), Feedback: message}), nil
+		attachments, err := readRefusalAttachments(message, paths)
+		if err != nil {
+			return nil, err
+		}
+		return decisionOf(&leapmuxv1.PermissionDecision{OptionId: option.GetOptionId(), Feedback: message, Attachments: attachments}), nil
 	case *leapmuxv1.ControlPrompt_Plan:
-		return decisionOf(&leapmuxv1.PlanDecision{Feedback: message}), nil
+		attachments, err := readRefusalAttachments(message, paths)
+		if err != nil {
+			return nil, err
+		}
+		return decisionOf(&leapmuxv1.PlanDecision{Feedback: message, Attachments: attachments}), nil
+	}
+	if len(paths) > 0 {
+		return nil, cli.Usagef("the refusal of a %s takes no files, so --attach does not apply", controlPromptKind(prompt))
+	}
+	switch prompt.GetKind().(type) {
 	case *leapmuxv1.ControlPrompt_Question:
 		return decisionOf(&leapmuxv1.QuestionDecision{Cancelled: true, Feedback: message}), nil
 	}
@@ -150,6 +165,12 @@ func denyDecision(prompt *leapmuxv1.ControlPrompt, message string) (*leapmuxv1.C
 	return nil, cli.Usagef("a %s request takes no refusal", controlPromptKind(prompt))
 }
 
+// readRefusalAttachments reads the files that go with message, the reason of a
+// refusal.
+func readRefusalAttachments(message string, paths []string) ([]*leapmuxv1.Attachment, error) {
+	return readAttachments(paths, int64(contracts.MaxAgentInputItemBytes-len(message)))
+}
+
 // answerSpec is what `agent answer` gives.
 type answerSpec struct {
 	// texts are the positional texts. A question prompt of several questions
@@ -157,6 +178,9 @@ type answerSpec struct {
 	texts []string
 	// options are the --option values: a number, or "<question>:<number>".
 	options []string
+	// paths are the --attach values. A question prompt of several questions takes
+	// each as "<question>:<path>".
+	paths []string
 	// fields are the --field values: "<name>=<value>".
 	fields   []string
 	message  string
@@ -166,12 +190,12 @@ type answerSpec struct {
 	askSecret func(label string) (string, error)
 }
 
-// answersEveryQuestion reports whether answers holds a value for each
-// question that needs one: an option or a text, or nothing for a question
-// that allows an empty answer, as "agent requests" states with "or nothing".
+// answersEveryQuestion reports whether the defaults in answers give a value for
+// each question that needs one. A question that allows an empty answer needs
+// none, as "agent requests" states with "or nothing".
 func answersEveryQuestion(questions []*leapmuxv1.ControlQuestion, answers []*leapmuxv1.QuestionAnswer) bool {
 	for i, q := range questions {
-		if !q.GetAllowEmpty() && len(answers[i].GetSelected()) == 0 && answers[i].GetCustomText() == "" {
+		if !q.GetAllowEmpty() && len(answers[i].GetSelected()) == 0 {
 			return false
 		}
 	}
@@ -181,11 +205,11 @@ func answersEveryQuestion(questions []*leapmuxv1.ControlQuestion, answers []*lea
 // answerDecision is the decision of `agent answer`, which can choose any
 // answer that the prompt offers:
 //
-//   - A permission prompt: the option --option gives, with --message as the
-//     reason of a refusal.
-//   - A plan: the choice --option gives, with --message as what to change
-//     and the plan settings for an approval.
-//   - Questions: the options and the texts. A question that they leave
+//   - A permission prompt: the option --option gives, with --message and
+//     --attach as the reason of a refusal.
+//   - A plan: the choice --option gives, with --message and --attach as what to
+//     change and the plan settings for an approval.
+//   - Questions: the options, the texts, and the files. A question that they leave
 //     unanswered takes the options that the agent selected for it, as the
 //     browser's answer starts from them. With no value at all, the command
 //     sends those, which must answer every question that needs an answer.
@@ -207,6 +231,9 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		return nil, cli.Usagef("--message gives the reason of a refusal, which a %s answer does not take", kind).
 			WithHint(`refuse it with "leapmux agent deny <agent> <request> --message <text>"`)
 	}
+	if len(spec.paths) > 0 && kind != controlKindPermission && kind != controlKindPlan && kind != controlKindQuestion {
+		return nil, cli.Usagef("a %s answer takes no files, so --attach does not apply", kind)
+	}
 	switch p := prompt.GetKind().(type) {
 	case *leapmuxv1.ControlPrompt_Permission:
 		if err := refuseTexts(spec, kind); err != nil {
@@ -216,7 +243,13 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err != nil {
 			return nil, err
 		}
-		return decisionOf(&leapmuxv1.PermissionDecision{OptionId: p.Permission.GetOptions()[n-1].GetOptionId(), Feedback: spec.message}), nil
+		attachments, err := readRefusalAttachments(spec.message, spec.paths)
+		if err != nil {
+			return nil, err
+		}
+		return decisionOf(&leapmuxv1.PermissionDecision{
+			OptionId: p.Permission.GetOptions()[n-1].GetOptionId(), Feedback: spec.message, Attachments: attachments,
+		}), nil
 	case *leapmuxv1.ControlPrompt_Plan:
 		if err := refuseTexts(spec, kind); err != nil {
 			return nil, err
@@ -229,22 +262,26 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err != nil {
 			return nil, err
 		}
+		attachments, err := readRefusalAttachments(spec.message, spec.paths)
+		if err != nil {
+			return nil, err
+		}
 		choice := p.Plan.GetChoices()[n-1]
 		return decisionOf(&leapmuxv1.PlanDecision{
-			Approve: choice.GetEffect() == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_APPROVE, ChoiceId: choice.GetId(), Feedback: spec.message,
+			Approve: choice.GetEffect() == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_APPROVE, ChoiceId: choice.GetId(), Feedback: spec.message, Attachments: attachments,
 			PermissionMode: spec.settings.permissionMode, ClearContext: spec.settings.clearContext,
 		}), nil
 	case *leapmuxv1.ControlPrompt_Question:
 		questions := p.Question.GetQuestions()
-		answers, err := questionAnswers(questions, spec.options, spec.texts)
+		answers, err := questionAnswers(questions, spec)
 		if err != nil {
 			return nil, err
 		}
 		// With values, the Worker checks the answer and states what is missing.
 		// With none, the command would send only the defaults, so it says here
 		// what the command line lacks.
-		if len(spec.options) == 0 && len(spec.texts) == 0 && !answersEveryQuestion(questions, answers) {
-			return nil, cli.Usagef("give an answer with --option <n> or a text").
+		if len(spec.options) == 0 && len(spec.texts) == 0 && len(spec.paths) == 0 && !answersEveryQuestion(questions, answers) {
+			return nil, cli.Usagef("give an answer with --option <n>, a text, or --attach <path>").
 				WithHint(`refuse to answer with "leapmux agent deny <agent> <request>"`)
 		}
 		return decisionOf(&leapmuxv1.QuestionDecision{Answers: answers}), nil
@@ -340,14 +377,16 @@ func optionNumber(value string, count int, noun string) (int, error) {
 	return n, nil
 }
 
-// questionAnswers builds one answer for each question from the --option
-// values and the texts. A prompt of one question takes "<n>" or "1:<n>" and
-// one text as it is. A prompt of several questions takes "<question>:<n>"
-// and "<question>:<text>", so each value says which question it answers.
-// A multiple-choice question takes options and a text together; the Worker
-// checks every other rule. A question that no --option chooses for keeps
-// the options that the agent selected for it, if it states any.
-func questionAnswers(questions []*leapmuxv1.ControlQuestion, options, texts []string) ([]*leapmuxv1.QuestionAnswer, error) {
+// questionAnswers builds one answer for each question from the --option values,
+// the texts, and the --attach values. A prompt of one question takes "<n>" or
+// "1:<n>", and one text or path as it is. A prompt of several questions takes
+// "<question>:<n>", "<question>:<text>", and "<question>:<path>", so each value
+// says which question it answers. A multiple-choice question takes options, a
+// text, and files together; the Worker checks every other rule. A question that
+// no --option chooses for keeps the options that the agent selected for it, if it
+// states any. But a text or a file replaces them when the question takes one
+// answer.
+func questionAnswers(questions []*leapmuxv1.ControlQuestion, spec answerSpec) ([]*leapmuxv1.QuestionAnswer, error) {
 	if len(questions) == 0 {
 		return nil, cli.Usagef("the request asks no question")
 	}
@@ -355,8 +394,8 @@ func questionAnswers(questions []*leapmuxv1.ControlQuestion, options, texts []st
 	for i := range answers {
 		answers[i] = &leapmuxv1.QuestionAnswer{}
 	}
-	for _, value := range options {
-		q, rest, err := questionOf(value, len(questions), false)
+	for _, value := range spec.options {
+		q, rest, err := questionOf(value, len(questions), questionOptionValue)
 		if err != nil {
 			return nil, err
 		}
@@ -375,8 +414,10 @@ func questionAnswers(questions []*leapmuxv1.ControlQuestion, options, texts []st
 		}
 		answers[q-1].Selected = append(answers[q-1].Selected, chosen)
 	}
-	for _, value := range texts {
-		q, text, err := questionOf(value, len(questions), true)
+	// The texts and the files of all questions share the limit of one answer.
+	budget := int64(contracts.MaxAgentInputItemBytes)
+	for _, value := range spec.texts {
+		q, text, err := questionOf(value, len(questions), questionTextValue)
 		if err != nil {
 			return nil, err
 		}
@@ -387,20 +428,49 @@ func questionAnswers(questions []*leapmuxv1.ControlQuestion, options, texts []st
 			return nil, cli.Usagef("the text of question %d is empty", q)
 		}
 		answers[q-1].CustomText = text
+		budget -= int64(len(text))
+	}
+	for _, value := range spec.paths {
+		q, path, err := questionOf(value, len(questions), questionPathValue)
+		if err != nil {
+			return nil, err
+		}
+		attachments, err := readAttachments([]string{path}, budget)
+		if err != nil {
+			return nil, err
+		}
+		answers[q-1].Attachments = append(answers[q-1].Attachments, attachments...)
+		budget -= int64(len(attachments[0].GetData()))
 	}
 	for i, question := range questions {
-		if len(answers[i].Selected) == 0 && question.GetInitialSelections() != nil {
-			answers[i].Selected = slices.Clone(question.GetInitialSelections().GetValues())
+		answer := answers[i]
+		replacesDefault := (answer.CustomText != "" || len(answer.Attachments) > 0) && !question.GetMultiSelect()
+		if len(answer.Selected) == 0 && !replacesDefault && question.GetInitialSelections() != nil {
+			answer.Selected = slices.Clone(question.GetInitialSelections().GetValues())
 		}
 	}
 	return answers, nil
 }
 
+// questionValue is one kind of value that can state the question it answers.
+type questionValue struct {
+	// noun and example complete the hint of a value that states no question.
+	noun, example string
+	// verbatim reports whether the only question takes the value as it is. A text
+	// that starts with "2:" is then still that text.
+	verbatim bool
+}
+
+var (
+	questionOptionValue = questionValue{noun: "n", example: "1"}
+	questionTextValue   = questionValue{noun: "text", example: "Use the cache", verbatim: true}
+	questionPathValue   = questionValue{noun: "path", example: "err.log", verbatim: true}
+)
+
 // questionOf splits value into the number of the question that it answers
-// and the rest. With one question, a text is all rest: a text that starts
-// with "2:" is still that text.
-func questionOf(value string, count int, isText bool) (int, string, error) {
-	if count == 1 && isText {
+// and the rest.
+func questionOf(value string, count int, kind questionValue) (int, string, error) {
+	if count == 1 && kind.verbatim {
 		return 1, value, nil
 	}
 	prefix, rest, found := strings.Cut(value, ":")
@@ -408,12 +478,8 @@ func questionOf(value string, count int, isText bool) (int, string, error) {
 		if count == 1 {
 			return 1, value, nil
 		}
-		form := "<question>:<n>"
-		if isText {
-			form = "<question>:<text>"
-		}
 		return 0, "", cli.Usagef("the request asks %d questions, so %q must say which one it answers", count, value).
-			WithHint("write it as %s, such as 2:%s", form, map[bool]string{false: "1", true: "Use the cache"}[isText])
+			WithHint("write it as <question>:<%s>, such as 2:%s", kind.noun, kind.example)
 	}
 	q, err := strconv.Atoi(strings.TrimSpace(prefix))
 	if err != nil || q < 1 || q > count {

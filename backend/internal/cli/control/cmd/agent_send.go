@@ -77,9 +77,9 @@ func readSendSpec(inv *cli.Invocation, now time.Time) (sendSpec, error) {
 		}
 		scheduledAt = timefmt.Format(sched.At)
 	}
-	paths := inv.StringArray("attach")
-	if len(paths) > contracts.MaxAgentInputAttachmentsPerItem {
-		return sendSpec{}, cli.Usagef("a message holds at most %d attachments; --attach gives %d", contracts.MaxAgentInputAttachmentsPerItem, len(paths))
+	paths, err := attachPaths(inv, "a message")
+	if err != nil {
+		return sendSpec{}, err
 	}
 	text := ""
 	if len(paths) == 0 || inv.HasArg("text") || inv.Changed("file") {
@@ -153,9 +153,19 @@ func parseSendAt(raw string, now time.Time) (parsedSchedule, error) {
 	return parsedSchedule{At: parsed, Relative: false}, nil
 }
 
+// attachPaths returns the values of --attach. holder is what holds the files,
+// such as "a message", and it limits their number.
+func attachPaths(inv *cli.Invocation, holder string) ([]string, error) {
+	paths := inv.StringArray("attach")
+	if len(paths) > contracts.MaxAgentInputAttachmentsPerItem {
+		return nil, cli.Usagef("%s holds at most %d attachments; --attach gives %d", holder, contracts.MaxAgentInputAttachmentsPerItem, len(paths))
+	}
+	return paths, nil
+}
+
 // readAttachments reads the files of --attach, in order. budget is the count
 // of bytes that the attachments may hold together: what remains of the limit
-// of one message after its text. Each attachment keeps its file's name and
+// of one message or answer after its text. Each attachment keeps its file's name and
 // states no media type, so the Worker infers the type with the classifier
 // that its provider policies use.
 func readAttachments(paths []string, budget int64) ([]*leapmuxv1.Attachment, error) {
@@ -204,7 +214,7 @@ func readAttachment(path string, budget int64) ([]byte, error) {
 }
 
 // attachmentTooLarge refuses the file at path, which does not fit in what
-// remains of the limit of one message.
+// remains of the limit of one message or answer.
 func attachmentTooLarge(path string) error {
-	return cli.Usagef("--attach %s makes the message too large: its text and its attachments hold at most %d bytes together", path, contracts.MaxAgentInputItemBytes)
+	return cli.Usagef("--attach %s is too large: the text and the attachments hold at most %d bytes together", path, contracts.MaxAgentInputItemBytes)
 }

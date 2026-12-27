@@ -70,16 +70,12 @@ func SanitizeBaseName(filename, fallback string) string {
 	return base
 }
 
-// UniqueFileName sanitizes filename (falling back to fallback when filename has
-// no valid base name), makes it unique within taken, and adds it to taken.
-func UniqueFileName(filename, fallback string, taken map[string]bool) string {
-	return uniqueName(SanitizeBaseName(filename, fallback), taken)
-}
-
 // FileNameForAttachment sanitizes filename with a kind-appropriate fallback,
 // appends a matching image extension or .pdf when missing, and returns a name
-// that is unique within taken and fits maxFileNameBytes. An image or PDF name
-// with no stem, such as ".png", takes the fallback. taken holds the names of one
+// that is unique within taken and fits maxFileNameBytes. The name is a base name,
+// so the file stays inside the directory of its batch. A second `notes.md`
+// becomes `notes-2.md`, or takes the next free number. An image or PDF name with
+// no stem, such as ".png", takes the fallback. taken holds the names of one
 // batch: start with an empty map, and let this function add each name.
 func FileNameForAttachment(filename, mimeType string, kind contracts.AttachmentMediaKind, taken map[string]bool) string {
 	var fallback string

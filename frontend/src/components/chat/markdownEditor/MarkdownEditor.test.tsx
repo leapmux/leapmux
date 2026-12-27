@@ -1588,7 +1588,7 @@ describe('MarkdownEditor paste and drop', () => {
    * Mounts an editor, which takes no files unless `attachments` states a handler. The paste
    * and drop listeners exist when it returns, because the editor adds them right after `onReady`.
    */
-  async function mountPasteTarget(props: { attachments?: MarkdownEditorAttachments, surface?: 'chat' | 'goal' } = {}) {
+  async function mountPasteTarget(props: { attachments?: MarkdownEditorAttachments, attachmentRefusal?: string, surface?: 'chat' | 'goal' } = {}) {
     let ready = false
     let getContent: (() => string) | undefined
     const { getByTestId } = render(() => (
@@ -1598,6 +1598,9 @@ describe('MarkdownEditor paste and drop', () => {
           onSend={() => {}}
           {...(props.attachments !== undefined
             ? { attachments: props.attachments }
+            : {})}
+          {...(props.attachmentRefusal !== undefined
+            ? { attachmentRefusal: props.attachmentRefusal }
             : {})}
           imperative={{
             contentRef: (get) => { getContent = get },
@@ -1636,24 +1639,58 @@ describe('MarkdownEditor paste and drop', () => {
     expect(content()).toBe('')
   })
 
-  // Excel and Word put a picture of the copied text on the clipboard beside the text.
-  it.each(['chat', 'goal'] as const)('pastes the text of a clipboard that also holds a picture of it when the %s editor takes no files', async (surface) => {
-    const { proseMirror, content } = await mountPasteTarget({ surface })
-    dispatchSpied(proseMirror, pasteEvent({ files: [png()], data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship it</p>' } }))
+  // Excel and Word put a picture of the copied text on the clipboard beside the text. The
+  // user copied the text.
+  it.each<{ label: string, surface?: 'chat' | 'goal', takesFiles: boolean, data: Record<string, string>, text: string }>([
+    { label: 'cells into a chat that takes files', takesFiles: true, data: { 'text/plain': 'a\tb\n1\t2', 'text/html': '<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>' }, text: '| 1  | 2  |' },
+    { label: 'a paragraph into a chat that takes files', takesFiles: true, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship <b>it</b></p>' }, text: 'Ship **it**' },
+    { label: 'a paragraph into a chat that takes no files', takesFiles: false, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship it</p>' }, text: 'Ship it' },
+    { label: 'a paragraph into the goal editor', surface: 'goal', takesFiles: false, data: { 'text/plain': 'Ship it', 'text/html': '<p>Ship it</p>' }, text: 'Ship it' },
+  ])('pastes the text of $label, and not the picture of it', async ({ surface, takesFiles, data, text }) => {
+    const onPaste = vi.fn()
+    const { proseMirror, content } = await mountPasteTarget({
+      ...(surface !== undefined
+        ? { surface }
+        : {}),
+      ...(takesFiles
+        ? { attachments: { onPaste } }
+        : {}),
+    })
+    dispatchSpied(proseMirror, pasteEvent({ files: [png()], data }))
 
-    expect(content()).toBe('Ship it')
+    expect(content()).toContain(text)
+    expect(onPaste).not.toHaveBeenCalled()
     expect(showWarnToast).not.toHaveBeenCalled()
   })
 
-  it('gives the pasted files to a host that takes them', async () => {
-    const onPaste = vi.fn<NonNullable<MarkdownEditorAttachments['onPaste']>>()
+  it.each<{ label: string, data: Record<string, string> }>([
+    { label: 'an image that Chrome or Firefox copied', data: { 'text/html': '<meta charset="utf-8"><img src="https://example.com/a.png" alt="A chart">' } },
+    // Safari also states the address of the image as the plain text.
+    { label: 'an image that Safari copied', data: { 'text/html': '<img src="https://example.com/a.png">', 'text/plain': 'https://example.com/a.png' } },
+    { label: 'a file that a file manager copied', data: { 'text/plain': 'shot.png' } },
+  ])('attaches $label', async ({ data }) => {
+    const onPaste = vi.fn()
     const { proseMirror, content } = await mountPasteTarget({ attachments: { onPaste } })
     const file = png()
-    dispatchSpied(proseMirror, pasteEvent({ files: [file], data: { 'text/plain': 'caption' } }))
+    dispatchSpied(proseMirror, pasteEvent({ files: [file], data }))
 
     expect(onPaste).toHaveBeenCalledExactlyOnceWith([file])
     expect(content()).toBe('')
-    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('states the reason of the host in the message of a refused file', async () => {
+    const { proseMirror } = await mountPasteTarget({ attachmentRefusal: 'Queueing input…' })
+    dispatchSpied(proseMirror, pasteEvent({ files: [png()] }))
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not attach the file. Queueing input…')
+  })
+
+  it.each([true, false])('tells the host whether a drop held Shift (%s)', async (shiftKey) => {
+    const onDrop = vi.fn<NonNullable<MarkdownEditorAttachments['onDrop']>>()
+    const { proseMirror } = await mountPasteTarget({ attachments: { onDrop } })
+    const event = makeDropEvent([png()])
+    Object.defineProperty(event, 'shiftKey', { value: shiftKey })
+    dispatchSpied(proseMirror, event)
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(event.dataTransfer, shiftKey)
   })
 
   describe('with the clipboard of the desktop app, which delivers no image to the page', () => {
@@ -1708,33 +1745,5 @@ describe('MarkdownEditor paste and drop', () => {
 
     expect(content()).toBe('see')
     await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The pasted content has embedded images, which were left out'))
-  })
-
-  it('renders aboveInput between banner and editorRow when non-empty and omits the wrapper when empty', async () => {
-    const [showStrip, setShowStrip] = createSignal(true)
-    const { getByTestId, queryByTestId } = render(() => (
-      <PreferencesProvider>
-        <MarkdownEditor
-          surface="chat"
-          onSend={() => {}}
-          banner={<div data-testid="test-banner">Banner</div>}
-          aboveInput={showStrip() ? <div data-testid="test-above-input">Strip</div> : undefined}
-        />
-      </PreferencesProvider>
-    ))
-
-    const box = getByTestId('composer-box')
-    const banner = getByTestId('test-banner')
-    const above = getByTestId('test-above-input')
-    const aboveWrapper = above.parentElement!
-    const editor = getByTestId('composer-editor')
-    const countWithAbove = box.children.length
-    expect(banner.compareDocumentPosition(above) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(above.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-    setShowStrip(false)
-    await waitFor(() => expect(queryByTestId('test-above-input')).toBeNull())
-    expect(aboveWrapper.isConnected).toBe(false)
-    expect(box.children).toHaveLength(countWithAbove - 1)
   })
 })

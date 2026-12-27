@@ -8,7 +8,8 @@
     "_readme",
     "behaviors",
     "options",
-    "messages"
+    "messages",
+    "attachmentHeadings"
   ],
   "$defs": {
     "table": {
@@ -75,6 +76,9 @@
       "$ref": "#/$defs/table"
     },
     "messages": {
+      "$ref": "#/$defs/table"
+    },
+    "attachmentHeadings": {
       "$ref": "#/$defs/table"
     }
   }

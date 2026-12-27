@@ -309,7 +309,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     draftId: () => launch.draft.id,
     provider: agentProvider,
     prompt: () => form.prompt,
-    metadata: () => form.attachments,
     onMetadataChange: (attachments, user) => edit({ attachments }, user),
   })
 

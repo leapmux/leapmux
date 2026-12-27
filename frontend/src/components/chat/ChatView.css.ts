@@ -282,10 +282,16 @@ export const loadingFirstViewIndicator = style([
   },
 ])
 
+/** Spaces the attachment strip from the composer box and from what stands above it there. */
+export const composerAttachments = style({
+  padding: 'var(--space-2) var(--space-2) 0',
+  flexShrink: 0,
+})
+
 export const inputArea = style({
   // ONE declaration owns every vertical gap in this column: the pause banner,
   // the input queue and the composer box. The attachment strip is a part of the
-  // composer box, whose `aboveInputSlot` spaces it.
+  // composer box, where `composerAttachments` spaces it.
   //
   // Each of those children keeps its own vertical padding at zero. Padding
   // ADDS where two children meet. It never collapses the way margin does.

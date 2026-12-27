@@ -36,13 +36,18 @@ function withStores<T>(
 }
 
 let seq = 0
-function add(id: string, tileId: string) {
+/** The next position in the strip. A position sorts as text, so `p10` would come before `p9`. */
+function nextPosition(): string {
   seq += 1
+  return `p${String(seq).padStart(4, '0')}`
+}
+
+function add(id: string, tileId: string) {
   addTestTab({
     type: TabType.AGENT,
     id,
     tileId,
-    position: `p${seq}`,
+    position: nextPosition(),
     workerId: 'w-1',
   })
 }
@@ -236,12 +241,11 @@ describe('tabSelection', () => {
     it('ignores the tile of a stored tab that now lives in another workspace', () => {
       withStores(({ selection, harness }) => {
         seedWorkspace(harness, 'ws-other', 'other-root')
-        seq += 1
         addTestTab({
           type: TabType.AGENT,
           id: 'moved',
           tileId: 'other-root',
-          position: `p${seq}`,
+          position: nextPosition(),
           workerId: 'w-1',
         })
 

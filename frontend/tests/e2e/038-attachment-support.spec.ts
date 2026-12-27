@@ -69,7 +69,7 @@ test.describe('attachment support', () => {
     await expect(attachmentPills(page)).toHaveCount(0)
   })
 
-  test('keeps a pending file read out of another tab and preserves both existing drafts', async ({ page, authenticatedWorkspace }) => {
+  test('adds a file to the tab that it was attached to when the read ends in another tab', async ({ page, authenticatedWorkspace }) => {
     await expect(composerEditor(page)).toBeVisible()
     await attachFile(page, writeAttachmentFixture('text', 'original.txt'))
     await expect(attachmentPills(page)).toContainText('original.txt')
@@ -86,8 +86,9 @@ test.describe('attachment support', () => {
     await expect(attachmentPills(page)).toContainText('destination.txt')
     await tabById(page, originalId).click()
     await waitForSettingsHydrated(page)
-    await expect(attachmentPills(page)).toHaveCount(1)
-    await expect(attachmentPills(page)).toContainText('original.txt')
+    await expect(attachmentPills(page)).toHaveCount(2)
+    await expect(attachmentPills(page).filter({ hasText: 'original.txt' })).toHaveCount(1)
+    await expect(attachmentPills(page).filter({ hasText: 'pending.txt' })).toHaveCount(1)
   })
 
   test('keeps removals and completed additions while another file read is pending', async ({ page, authenticatedWorkspace }) => {

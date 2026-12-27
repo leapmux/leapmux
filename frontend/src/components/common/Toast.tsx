@@ -10,8 +10,15 @@ const log = createLogger('toast')
 
 type ToastType = 'danger' | 'success'
 
+/**
+ * The caught value behind a toast. A string is refused, because `formatErrorMessage` shows
+ * only the message of an `Error`, and the user would never read the string. Put a reason that
+ * is a string into the message of the toast.
+ */
+type ToastError<E> = E extends string ? never : E
+
 /** Show a warning toast and log the error at warn level. */
-export function showWarnToast(message: string, err?: unknown, options?: { signal?: AbortSignal }) {
+export function showWarnToast<E = undefined>(message: string, err?: ToastError<E>, options?: { signal?: AbortSignal }) {
   log.warn(message, err)
   return renderToast(formatErrorMessage(err, message), 'danger', undefined, undefined, undefined, options?.signal)
 }
@@ -45,7 +52,7 @@ export function showWarnToastWithLoggedCause(message: string, err: unknown) {
  * reader choosing a toast helper then sees every option in one place, and the
  * import it costs is one predicate with no cycle back to the components layer.
  */
-export function showWarnToastUnlessDisconnected(message: string, err: unknown) {
+export function showWarnToastUnlessDisconnected<E>(message: string, err: ToastError<E>) {
   if (isDisconnectError(err)) {
     log.debug('suppressed a background failure that the dropped connection explains', { message, err })
     return
@@ -62,13 +69,13 @@ export function showWarnToastUnlessDisconnected(message: string, err: unknown) {
  * a user who looks away for four seconds would otherwise find a frozen UI with
  * the only explanation already gone.
  */
-export function showStickyWarnToast(message: string, err?: unknown) {
+export function showStickyWarnToast<E = undefined>(message: string, err?: ToastError<E>) {
   log.warn(message, err)
   renderToast(formatErrorMessage(err, message), 'danger', 0)
 }
 
 /** Show an error toast and log the error at error level. */
-export function showErrorToast(message: string, err?: unknown) {
+export function showErrorToast<E = undefined>(message: string, err?: ToastError<E>) {
   log.error(message, err)
   renderToast(formatErrorMessage(err, message), 'danger')
 }

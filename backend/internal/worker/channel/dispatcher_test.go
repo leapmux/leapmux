@@ -3,11 +3,13 @@ package channel
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1130,4 +1132,44 @@ func TestShapedWriter_RejectsUnarySendResponse(t *testing.T) {
 	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "streaming-method"}, w)
 	require.ErrorContains(t, sendErr, "SendResponse is not valid on a server-streaming method")
 	assert.Empty(t, w.frames)
+}
+
+// requestWithWeakPayload returns a request and a weak pointer to its payload.
+// It must not be inlined: the test would then keep the payload in its own frame.
+//
+//go:noinline
+func requestWithWeakPayload() (*leapmuxv1.InnerRpcRequest, weak.Pointer[byte]) {
+	payload := make([]byte, 1<<20)
+	return &leapmuxv1.InnerRpcRequest{Method: "test", Payload: payload}, weak.Make(&payload[0])
+}
+
+// A control answer or a message can carry 10 MiB of files, and its handler can
+// wait for the agent. The encoded request must not stay in memory for that time.
+func TestDispatcher_ReleasesTheRequestWhileTheHandlerRuns(t *testing.T) {
+	t.Parallel()
+	for name, dispatch := range map[string]func(*Dispatcher, context.Context, Caller, *leapmuxv1.InnerRpcRequest, ResponseWriter){
+		"DispatchWith":  (*Dispatcher).DispatchWith,
+		"DispatchAsync": (*Dispatcher).DispatchAsync,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			req, payload := requestWithWeakPayload()
+			released := make(chan bool, 1)
+			d := NewDispatcher()
+			d.Handle("test", Registration{}, func(_ context.Context, _ Caller, req *leapmuxv1.InnerRpcRequest, _ ResponseWriter) {
+				size := len(req.GetPayload())
+				// One collection can miss the payload, because it can start before the
+				// last frame that held the payload returns.
+				for range 20 {
+					runtime.GC()
+					if payload.Value() == nil {
+						break
+					}
+				}
+				released <- size == 1<<20 && payload.Value() == nil
+			})
+			dispatch(d, t.Context(), LocalAgentCaller(userid.MustNew("u")), req, &stubWriter{})
+			assert.True(t, <-released, "the payload is free while the handler still runs")
+		})
+	}
 }

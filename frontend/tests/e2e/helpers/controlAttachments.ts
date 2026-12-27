@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { expect } from '@playwright/test'
+import { CONTROL_ANSWER_ATTACHMENT_HEADING } from '../../../src/generated/contracts/control-answer'
 import { escapeRegExp } from '../../../src/lib/regexp'
 import { visibleOnly } from './ui'
 
@@ -29,11 +30,23 @@ export async function expectAttachmentStripBetweenBannerAndEditor(page: Page): P
  */
 export function expectStagedUpload(text: string, sourcePath: string): void {
   // The Worker writes "Attached files" for two or more files.
-  expect(text).toContain('Attached file (read with your tools):')
+  expect(text).toContain(CONTROL_ANSWER_ATTACHMENT_HEADING.One)
   const name = basename(sourcePath)
   const pathCharacter = '[^\\s"\'`<>\\\\]'
   const stagedPath = new RegExp(`/${pathCharacter}+/\\.leapmux/uploads/[a-z0-9]+/${escapeRegExp(name)}`).exec(text)?.[0]
   if (stagedPath === undefined)
     throw new Error(`The text lists no staged upload of ${name}: ${text}`)
   expect(readFileSync(stagedPath).equals(readFileSync(sourcePath)), `${stagedPath} holds the bytes of ${sourcePath}`).toBe(true)
+}
+
+/**
+ * Require the transcript row that shows an answer to state the attached file by its name. `words` identifies the row.
+ * The answer that the agent received holds an instruction and the path instead, which no row may show, the row of a
+ * refused tool call included.
+ */
+export async function expectAnswerRowNamesFile(page: Page, words: string, filename: string): Promise<void> {
+  const rows = visibleOnly(page.getByTestId('message-content'))
+  await expect(rows.filter({ hasText: words }).filter({ hasText: filename }).last()).toBeVisible()
+  await expect(rows.filter({ hasText: CONTROL_ANSWER_ATTACHMENT_HEADING.One })).toHaveCount(0)
+  await expect(rows.filter({ hasText: '.leapmux/uploads/' })).toHaveCount(0)
 }

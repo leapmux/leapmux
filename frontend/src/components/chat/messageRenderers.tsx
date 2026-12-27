@@ -19,7 +19,7 @@ import { inlineFlex } from '~/styles/shared.css'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
 import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
-import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
+import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseAttachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { parseUserBrowserPickSegments } from './model/browserPickBlock'
 import { CONTROL_RESPONSE_FEEDBACK_LEAD } from './persistedControlResponse'
@@ -182,6 +182,27 @@ function AgentMessageSenderLine(props: { sender: AgentMessageSender, context?: U
   )
 }
 
+/** The files that the user attached, one name on each line. `class` places the list in its row. */
+function MessageAttachmentList(props: { class: string, attachments: readonly UserMessageAttachment[] }): JSX.Element {
+  return (
+    <div class={props.class}>
+      <For each={props.attachments}>
+        {att => (
+          <span class={attachmentItem}>
+            <Icon
+              icon={att.mimeType?.startsWith('image/')
+                ? FileImageIcon
+                : FileIcon}
+              size="xs"
+            />
+            {att.filename ?? 'Unnamed file'}
+          </span>
+        )}
+      </For>
+    </div>
+  )
+}
+
 /**
  * Provider-neutral renderer for user messages persisted as
  * `{"content":"...", "attachments":[...]}` by the LeapMux service layer.
@@ -219,21 +240,7 @@ export function UserContentMessage(props: {
         {sender => <AgentMessageSenderLine sender={sender} context={props.context} />}
       </Show>
       <Show when={hasAttachments()}>
-        <div class={attachmentList}>
-          <For each={props.attachments}>
-            {att => (
-              <span class={attachmentItem}>
-                <Icon
-                  icon={att.mimeType?.startsWith('image/')
-                    ? FileImageIcon
-                    : FileIcon}
-                  size="xs"
-                />
-                {att.filename ?? 'Unnamed file'}
-              </span>
-            )}
-          </For>
-        </div>
+        <MessageAttachmentList class={attachmentList} attachments={props.attachments} />
       </Show>
       <Show when={hasText()}>
         <MarkdownTocHost context={props.context}>
@@ -273,9 +280,9 @@ export function UserContentMessage(props: {
  * Render a persisted control-response row (issue #258).
  *
  * The shared markup for the two display kinds, and nothing else: a feedback block
- * renders the user's typed reason as markdown under the "Sent feedback:" lead, and a
- * label renders line-broken plain text (a multi-question answer joins its lines with
- * `\n`).
+ * renders the attached files and the user's typed reason as markdown under the "Sent
+ * feedback:" lead, and a label renders line-broken plain text (a multi-question answer
+ * joins its lines with `\n`).
  *
  * The label/feedback derivation happens in LAYER 1, which reads the prompt and the
  * decision that the Worker recorded with the answer, once for every reader of the row
@@ -292,7 +299,12 @@ export function renderControlResponseRow(
       <div class={controlResponseMessage}>
         <div>
           <div>{CONTROL_RESPONSE_FEEDBACK_LEAD}</div>
-          <MarkdownText text={display.message} context={context} />
+          <Show when={display.attachments.length > 0}>
+            <MessageAttachmentList class={controlResponseAttachmentList} attachments={display.attachments} />
+          </Show>
+          <Show when={display.message !== ''}>
+            <MarkdownText text={display.message} context={context} />
+          </Show>
         </div>
       </div>
     )

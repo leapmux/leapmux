@@ -101,17 +101,12 @@ func workspaceTrustConfigurationPhrase(words []string) string {
 //
 //   - Trust allows, and takes no feedback.
 //   - Do not trust denies with no message.
-//   - A decision with feedback fails: the saved answer keeps the decision
-//     alone, so a reason would reach nobody.
+//   - PermissionDecisionOf refuses a decision with feedback, because the prompt
+//     takes no text: the saved answer keeps the decision alone.
 func AnswerWorkspaceTrust(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
-	decision, option, err := agent.PermissionDecisionOf(input)
+	_, option, err := agent.PermissionDecisionOf(input)
 	if err != nil {
 		return agent.ControlAnswer{}, err
-	}
-	if decision.GetFeedback() != "" {
-		// ResolveWorkspaceTrustResponse sends the decision alone, so a
-		// reason would reach nobody.
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("the workspace-trust question takes no reason")
 	}
 	switch option.GetOptionId() {
 	case WorkspaceTrustOptionTrust:

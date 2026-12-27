@@ -7,7 +7,7 @@ export const strip = style({
   gap: 'var(--space-2)',
   overflowX: 'auto',
   scrollbarWidth: 'none',
-  // The host owns the gap to the neighbours: `aboveInputSlot` in the composer,
+  // The host owns the gap to the neighbours: `composerAttachments` in the composer,
   // and `composerField` in the tab launcher. The pills'
   // focus ring survives the loss: the project draws it INSIDE the element
   // (`outline-offset: -2px` in `~/styles/global.css.ts`), so this scroll

@@ -6,7 +6,7 @@ import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmu
 import { claudeTest } from '../claude-fixtures'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
-import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
@@ -216,4 +216,5 @@ claudeTest('refuses a permission prompt with an attached file and delivers its s
 
   const result = nativeToolResult(await native.modelScript.requestAt(start + 1), callId)
   expectStagedUpload(result, source)
+  await expectAnswerRowNamesFile(native.page, 'Sent feedback:', 'perm-evidence.txt')
 })

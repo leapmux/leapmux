@@ -512,6 +512,9 @@ describe('extractChatRow user content', () => {
     }
   })
 
+  const registeredProviders = Object.values(AgentProvider)
+    .filter((value): value is AgentProvider => typeof value === 'number' && pluginFor(value) !== undefined)
+
   // The Worker states the sender of a message from another agent in the row's
   // metadata, which no provider reads. The shared entry adds it after every
   // provider's extraction, so a provider cannot drop it.
@@ -524,9 +527,6 @@ describe('extractChatRow user content', () => {
       ...parsed({ content: 'Run the tests' }, provider),
       messageMetadata: metadata,
     })
-    const registered = Object.values(AgentProvider)
-      .filter((value): value is AgentProvider => typeof value === 'number' && pluginFor(value) !== undefined)
-
     it('states the sender for a provider that has no plugin', () => {
       expect(rowOf(extractChatRow(undefined, withMetadata(AgentProvider.UNSPECIFIED), { kind: 'user_content' })))
         .toEqual({
@@ -538,8 +538,8 @@ describe('extractChatRow user content', () => {
     })
 
     it('states the sender for every registered provider', () => {
-      expect(registered).toHaveLength(15)
-      for (const provider of registered) {
+      expect(registeredProviders).toHaveLength(15)
+      for (const provider of registeredProviders) {
         expect(rowOf(extractChatRow(provider, withMetadata(provider), { kind: 'user_content' })), AgentProvider[provider])
           .toEqual({
             kind: 'user',
@@ -561,6 +561,53 @@ describe('extractChatRow user content', () => {
         messageMetadata: metadata,
       }
       expect(rowOf(extractChatRow(undefined, resolved, { kind: 'user_content' }))).toEqual({ kind: 'hidden' })
+    })
+  })
+
+  // Some agents get the reason of a refusal as a message of its own. The Worker puts
+  // the paths of the attached files into that text, because the agent reads only text.
+  describe('an answer that the Worker sent as a message', () => {
+    const content = 'See this.\n\nAttached file (read with your tools):\n- /w/.leapmux/uploads/ab12/__init__.py'
+
+    it('states the attached files apart from the text for every registered provider', () => {
+      for (const provider of [undefined, ...registeredProviders]) {
+        expect(rowOf(extractChatRow(provider, parsed({ content }, provider), { kind: 'user_content' })), String(provider))
+          .toEqual({
+            kind: 'user',
+            text: 'See this.',
+            attachments: [
+              { filename: '__init__.py' },
+            ],
+          })
+      }
+    })
+
+    it('adds the files to the ones that the message states', () => {
+      const payload = {
+        content,
+        attachments: [
+          { filename: 'shot.png', mime_type: 'image/png' },
+        ],
+      }
+      expect(rowOf(extractChatRow(undefined, parsed(payload), { kind: 'user_content' }))).toEqual({
+        kind: 'user',
+        text: 'See this.',
+        attachments: [
+          { filename: 'shot.png', mimeType: 'image/png' },
+          { filename: '__init__.py' },
+        ],
+      })
+    })
+
+    // Another agent wrote that text itself, and the user attached no file.
+    it('keeps the text of a message from another agent', () => {
+      const resolved = {
+        ...parsed({ content }),
+        messageMetadata: {
+          [MESSAGE_METADATA_FIELD.AgentMessageSender]: { tabId: 'sender-tab', provider: 'AGENT_PROVIDER_CLAUDE_CODE' },
+        },
+      }
+      expect(rowOf(extractChatRow(undefined, resolved, { kind: 'user_content' }))).toMatchObject({ kind: 'user', text: content, attachments: [] })
     })
   })
 

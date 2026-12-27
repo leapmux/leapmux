@@ -21,8 +21,6 @@ import { Code } from '@connectrpc/connect'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 
 import { workerAgent } from '~/api/workerRpc'
-import { forgetAgentAttachments } from '~/components/chat/attachments'
-import { forgetAgentScheduleDrafts } from '~/components/chat/composer/scheduleDrafts'
 import { ControlResponseDeliveryError } from '~/components/chat/controls/controlResponseError'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
@@ -42,6 +40,7 @@ import { setOptionValue } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
 import { resolveLaunchContext } from './launchContext'
 import { suggestedFolderHandlers } from './launchFolder'
+import { forgetRetiredAgents } from './retiredTabCleanup'
 import '~/components/chat/providers'
 
 export interface UseAgentOperationsProps {
@@ -614,32 +613,17 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   }
 
   /**
-   * Reclaim every per-agent store entry a closed agent tab leaves behind.
+   * Forget the state of one agent tab that this client closes.
    *
    * Separate from the tombstone, because the two have different owners: the
    * tombstone is one CRDT op that a caller may want to batch with others, and
-   * this is the local state that NOTHING else reclaims. `forgetAgent` has no
-   * other production caller, and the tombstone-driven metadata sweep drops
-   * `tabMetadata` rows only -- so an agent tab that leaves without this call
-   * strands its loaded window, live tail, span index, to-dos, and input queue
-   * snapshot for the life of the page.
-   *
-   * Every path that retires an agent tab must call it: the ordinary close
-   * below, and the descendant sweep that follows the worker's answer.
+   * this is state that only this client holds. The metadata sweep forgets the
+   * same state when a tab leaves by another path, such as a close in another
+   * window. This call does not wait for that sweep.
    */
   const retireAgentTabLocally = (agentId: string) => {
-    props.controlStore.clearAgent(agentId)
-    forgetAgentAttachments(agentId)
-    void forgetAgentScheduleDrafts(agentId)
-    props.agentInputQueueStore.clearAgent(agentId)
-    props.chatStore.forgetAgent(agentId)
-    // The activity flag goes with the tab, the way the Worker drops its own
-    // entry in CleanupAgent. A subagent close is UI-only, so its run continues
-    // and the flag is left reading `true`; reviving that tab -- the same agent
-    // id -- then paints a spinner and an Interrupt button before any hydration
-    // reply arrives, on a run that may already have ended.
-    props.agentActivityStore.forget(agentId)
-    props.releaseAgentComposerActionState(agentId)
+    const retired = new Set([agentId])
+    forgetRetiredAgents(props, retired, props.metadata.endedTabs(retired))
   }
 
   // Close an agent.

@@ -17,6 +17,7 @@ import { useAgentOperations } from '~/components/shell/useAgentOperations'
 import { ControlDecisionSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlGroupResponseSchema, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { AgentStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
@@ -1467,11 +1468,10 @@ describe('useAgentOperations', () => {
 
     /**
      * A descendant the optimistic sweep could not see never goes through
-     * `handleTabClose`, so this pass is the ONLY thing that retires it -- and a
-     * bare tombstone would leave its chat-store entry (loaded window, live tail,
-     * command streams, span index, and to-dos), its input queue snapshot, its control-store
-     * entry and its attachments allocated for the life of the page. Nothing else
-     * reclaims them: `forgetAgent` has no other caller.
+     * `handleTabClose`, so this pass is what retires it here. Its chat-store
+     * entry (loaded window, live tail, command streams, span index, and to-dos),
+     * its input queue snapshot, its control-store entry, and its attachments go
+     * at once, and do not wait for the metadata sweep.
      */
     it('reclaims per-agent store state for each subagent it retires', async () => {
       await createRoot(async (dispose) => {
@@ -1507,6 +1507,35 @@ describe('useAgentOperations', () => {
           expect(agentInputQueueStore.clearAgent).toHaveBeenCalledWith('a-kid')
           expect(clearAgent).toHaveBeenCalledWith('a-kid')
           expect(releaseAgentComposerActionState).toHaveBeenCalledWith('a-kid')
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    // The same ID can return to the layout, and the Worker sends the prompts and
+    // the activity of an agent only when they change.
+    it('keeps the activity and the prompts of a subagent whose tab closes', () => {
+      createRoot((dispose) => {
+        try {
+          const { ops, metadata, agentActivityStore, controlStore, chatStore } = setup()
+          metadata.applyAgentStateLevel('w-1', create(AgentStateLevelSchema, { agentId: 'child', parentAgentId: 'root', title: 'Review' }))
+          agentActivityStore.seedPublished('child', AgentActivityState.WORKING)
+          controlStore.addRequest('child', testControlRequest({ requestId: 'r-1', agentId: 'child' }))
+
+          ops.retireAgentTabLocally('child')
+
+          expect(agentActivityStore.publishedState('child')).toBe(AgentActivityState.WORKING)
+          expect(controlStore.getRequests('child').map(request => request.requestId)).toEqual(['r-1'])
+          expect(chatStore.forgetAgent, 'the state of the view goes').toHaveBeenCalledWith('child')
+
+          // The Worker ends the subagent, so its state goes with the next close.
+          metadata.removeAgentState('w-1', 'child')
+          ops.retireAgentTabLocally('child')
+
+          expect(agentActivityStore.publishedStateIfKnown('child')).toBeUndefined()
+          expect(controlStore.getRequests('child')).toEqual([])
         }
         finally {
           dispose()

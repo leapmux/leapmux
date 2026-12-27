@@ -1,5 +1,6 @@
 import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
+import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -42,7 +43,7 @@ import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { fakeArtifactGroupWorker, fakeGroupId } from '~/test-support/artifactGroupTree'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
@@ -2365,7 +2366,7 @@ describe('TileRenderer tab rename', () => {
  * eligible control requests (questions allowing custom text and feedback
  * prompts) accept file drops, and ineligible control requests disable drops.
  */
-describe('TileRenderer fileDropDisabled', () => {
+describe('TileRenderer fileDropMode', () => {
   /** Renders a tile with the agent `a1` in focus. The composer mounts while `composerShown` is true. */
   function renderDropGuard(initiallyShown = true) {
     const s = createSetup()
@@ -2389,7 +2390,7 @@ describe('TileRenderer fileDropDisabled', () => {
       addRequest: (request: Partial<ControlRequest> & Pick<ControlRequest, 'requestId'>) =>
         controlStore.addRequest('a1', testControlRequest({ agentId: 'a1', claimToken: `tok-${request.requestId}`, ...request })),
       controlStore,
-      dropDisabled: () => renderer!.fileDropDisabled(),
+      dropMode: () => renderer!.fileDropMode(),
     }
   }
 
@@ -2402,17 +2403,17 @@ describe('TileRenderer fileDropDisabled', () => {
     },
   }
 
-  it.each<{ label: string, request: Partial<ControlRequest>, open?: boolean }>([
-    { label: 'a closed non-blocking question waits', request: { ...colorQuestion, nonBlocking: true } },
-    { label: 'an open question allows custom text', request: { ...colorQuestion, nonBlocking: true }, open: true },
-    { label: 'a permission takes feedback', request: { editorRole: 'feedback' } },
-    { label: 'a plan takes feedback', request: { editorRole: 'feedback', prompt: { kind: 'plan', text: 'Plan steps' } } },
-  ])('enables the drop while $label', async ({ request, open = false }) => {
-    const { addRequest, controlStore, dropDisabled } = renderDropGuard()
+  it.each<{ label: string, request: Partial<ControlRequest>, open?: boolean, mode: FileDropMode }>([
+    { label: 'a closed non-blocking question waits', request: { ...colorQuestion, nonBlocking: true }, mode: 'attachOrSend' },
+    { label: 'an open question allows custom text', request: { ...colorQuestion, nonBlocking: true }, open: true, mode: 'attach' },
+    { label: 'a permission takes feedback', request: { editorRole: 'feedback' }, mode: 'attach' },
+    { label: 'a plan takes feedback', request: { editorRole: 'feedback', prompt: { kind: 'plan', text: 'Plan steps' } }, mode: 'attach' },
+  ])('answers $mode while $label', async ({ request, open = false, mode }) => {
+    const { addRequest, controlStore, dropMode } = renderDropGuard()
     addRequest({ requestId: 'r1', ...request })
     if (open)
       controlStore.setQuestionsOpen('a1', true)
-    await waitFor(() => expect(dropDisabled()).toBe(false))
+    await waitFor(() => expect(dropMode()).toBe(mode))
   })
 
   it.each<{ label: string, request: ControlRequest }>([
@@ -2453,15 +2454,15 @@ describe('TileRenderer fileDropDisabled', () => {
       }),
     },
   ])('disables the drop when the shown request $label', async ({ request }) => {
-    const { controlStore, dropDisabled } = renderDropGuard()
+    const { controlStore, dropMode } = renderDropGuard()
     // The composer accepts files before the request arrives, so the request is what disables the drop.
-    await waitFor(() => expect(dropDisabled()).toBe(false))
+    await waitFor(() => expect(dropMode()).toBe('attachOrSend'))
     controlStore.addRequest('a1', request)
-    await waitFor(() => expect(dropDisabled()).toBe(true))
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
   })
 
   it('follows the page of the shown question', async () => {
-    const { addRequest, dropDisabled } = renderDropGuard()
+    const { addRequest, dropMode } = renderDropGuard()
     addRequest({
       requestId: 'q-mixed',
       prompt: {
@@ -2472,19 +2473,75 @@ describe('TileRenderer fileDropDisabled', () => {
         ],
       },
     })
-    await waitFor(() => expect(dropDisabled()).toBe(false))
+    await waitFor(() => expect(dropMode()).toBe('attach'))
     fireEvent.click(await screen.findByRole('button', { name: '2' }))
-    await waitFor(() => expect(dropDisabled()).toBe(true))
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
   })
 
   // An archived workspace keeps its focused agent and mounts no composer.
   it('disables the drop while no composer is mounted', async () => {
-    const { setComposerShown, dropDisabled } = renderDropGuard(false)
-    await waitFor(() => expect(dropDisabled()).toBe(true))
+    const { setComposerShown, dropMode } = renderDropGuard(false)
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
     setComposerShown(true)
-    await waitFor(() => expect(dropDisabled()).toBe(false))
+    await waitFor(() => expect(dropMode()).toBe('attachOrSend'))
     setComposerShown(false)
-    await waitFor(() => expect(dropDisabled()).toBe(true))
+    await waitFor(() => expect(dropMode()).toBe('refuse'))
+  })
+})
+
+describe('a file that the user drops with Shift', () => {
+  /** Renders the agent `a1` with its composer, and returns the drop handler and the answers that left. */
+  async function renderComposer() {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    const controlStore = createControlStore()
+    const handleControlAnswer = vi.fn(async () => true)
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, tileId, {
+      controlStore,
+      withComposer: true,
+      handleControlAnswer,
+      onRenderer: (r) => {
+        renderer = r
+      },
+    })
+    // A send before this point is refused for another reason, and would prove nothing.
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled())
+    const file = new File(['x'], 'clip.txt', { type: 'text/plain' })
+    return {
+      controlStore,
+      handleControlAnswer,
+      drop: () => renderer!.handleFileDrop({ files: [file], items: [], types: ['Files'] } as unknown as DataTransfer, true),
+    }
+  }
+
+  beforeEach(() => {
+    enqueueAgentInput.mockClear()
+  })
+
+  it('leaves the normal chat at once', async () => {
+    const { drop } = await renderComposer()
+    await drop()
+    await waitFor(() => expect(enqueueAgentInput).toHaveBeenCalledOnce())
+  })
+
+  // A send answers the request. Files alone refuse a permission or a plan, and nobody can
+  // take that back.
+  it.each<{ kind: string, request: Partial<ControlRequest> }>([
+    { kind: 'permission', request: { editorRole: 'feedback' } },
+    { kind: 'plan', request: { editorRole: 'feedback', prompt: { kind: 'plan', text: 'Plan steps' } } },
+    { kind: 'question', request: { prompt: { kind: 'question', questions: [{ question: 'Which color?', options: [] }] } } },
+  ])('is only attached while a $kind is shown', async ({ request }) => {
+    const { controlStore, handleControlAnswer, drop } = await renderComposer()
+    controlStore.addRequest('a1', testControlRequest({ agentId: 'a1', requestId: 'r1', claimToken: 'tok-r1', ...request }))
+    await waitFor(() => expect(screen.getByTestId('control-actions')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('composer-editor')).toHaveAttribute('aria-busy', 'false'))
+    await drop()
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1))
+    await settle()
+    expect(handleControlAnswer).not.toHaveBeenCalled()
+    expect(enqueueAgentInput).not.toHaveBeenCalled()
   })
 })
 

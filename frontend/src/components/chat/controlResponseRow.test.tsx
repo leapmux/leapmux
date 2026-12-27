@@ -36,10 +36,35 @@ describe('renderControlResponseRow', () => {
   })
 
   it('renders feedback under the "Sent feedback:" lead as markdown', async () => {
-    const { container } = row({ kind: 'feedback', message: 'use ripgrep instead' })
+    const { container } = row({ kind: 'feedback', message: 'use ripgrep instead', attachments: [] })
     await settleWorkerReplies()
     expect(container.textContent).toContain('Sent feedback:')
     expect(container.textContent).toContain('use ripgrep instead')
+  })
+
+  it('renders the attached files between the lead and the reason', async () => {
+    const { container } = row({
+      kind: 'feedback',
+      message: 'See this.',
+      attachments: [
+        { filename: 'err.png', mimeType: 'image/png' },
+        { filename: '__init__.py' },
+      ],
+    })
+    await settleWorkerReplies()
+    expect(container.textContent?.trim()).toBe('Sent feedback:err.png__init__.pySee this.')
+  })
+
+  it('renders the attached files alone when the refusal states no reason', async () => {
+    const { container } = row({
+      kind: 'feedback',
+      message: '',
+      attachments: [
+        { filename: 'err.png', mimeType: 'image/png' },
+      ],
+    })
+    await settleWorkerReplies()
+    expect(container.textContent).toBe('Sent feedback:err.png')
   })
 
   // An empty label is a row the reader cannot read anything out of, and the chokepoint
@@ -99,6 +124,21 @@ describe('renderMessageContent control_response dispatch', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('Sent feedback:')
     expect(text).toContain('add tests')
+  })
+
+  // Markdown reads `__init__` as bold text, and the backslash of `\\.leapmux` as an escape.
+  it.each([
+    '/w/.leapmux/uploads/ab12/__init__.py',
+    String.raw`C:\src\app\.leapmux\uploads\ab12\__init__.py`,
+  ])('renders the name of an attached file, and not the text for the agent: %s', async (path) => {
+    const response = {
+      ...RESPONSE,
+      prompt: permission,
+      decision: decided('deny', `See this.\n\nAttached file (read with your tools):\n- ${path}`),
+    }
+    const { container } = renderRow(response, AgentProvider.CLAUDE_CODE)
+    await settleWorkerReplies()
+    expect(container.textContent?.trim()).toBe('Sent feedback:__init__.pySee this.')
   })
 
   it('uses the generic label for malformed original response content', () => {

@@ -8,7 +8,7 @@ import { claudeTest } from '../claude-fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { withCleanup } from '../helpers/cleanup'
-import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
+import { expectAnswerRowNamesFile, expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { nativeToolResult } from '../helpers/nativeToolResult'
@@ -356,4 +356,5 @@ claudeTest('attaches a file to a native question answer and delivers its staged 
   })
 
   expectStagedUpload(result, source)
+  await expectAnswerRowNamesFile(page, COLOR_Q_2.header, 'question-evidence.txt')
 })

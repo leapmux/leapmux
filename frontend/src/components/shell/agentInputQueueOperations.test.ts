@@ -1,4 +1,3 @@
-import type { FileAttachment } from '~/components/chat/attachments'
 import type { AgentTab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
@@ -18,6 +17,7 @@ import { ChannelError } from '~/lib/channelError'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createChatStore } from '~/stores/chat.store'
 import { deferred } from '~/test-support/async'
+import { testAttachment } from '~/test-support/attachments'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
 
@@ -84,18 +84,6 @@ function snapshotOf(revision: bigint, itemIds: string[]) {
 
 function transcriptMessage(id: string, seq = 1n, source: MessageSource = MessageSource.USER) {
   return create(AgentChatMessageSchema, { id, seq, source })
-}
-
-function attachment(filename: string): FileAttachment {
-  const data = new Uint8Array([1, 2, 3])
-  return {
-    id: filename,
-    file: new File([data], filename, { type: 'text/plain' }),
-    filename,
-    mimeType: 'text/plain',
-    data,
-    size: data.byteLength,
-  }
 }
 
 interface SetupOptions {
@@ -426,16 +414,20 @@ describe('createAgentInputQueueOperations composer send', () => {
     enqueueAgentInput.mockRejectedValueOnce(new Error('answer lost'))
     enqueueAgentInput.mockResolvedValueOnce({ snapshot: undefined })
     const files = [
-      attachment('notes.txt'),
+      testAttachment({ filename: 'notes.txt' }),
     ]
 
     await expect(ops.sendMessage('deploy it', files)).rejects.toThrow('answer lost')
     await ops.sendMessage('deploy it', [
-      attachment('notes.txt'),
+      testAttachment({ filename: 'notes.txt' }),
     ])
 
     expect(enqueueAgentInput).toHaveBeenCalledTimes(2)
     expect(sentInputId(1)).toBe(sentInputId(0))
+    // Only the name, the type, and the bytes of a file leave the browser.
+    expect(enqueueAgentInput.mock.calls[0]![1]).toMatchObject({
+      attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: files[0]!.data }],
+    })
   })
 
   // A queue snapshot that holds the input proves that the Worker took it. The

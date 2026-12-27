@@ -72,6 +72,57 @@ func TestFileNameForAttachmentPrefixesEveryReservedDeviceName(t *testing.T) {
 	assert.Equal(t, "console.txt", textName("console.txt", map[string]bool{}))
 }
 
+func TestFileNameForAttachmentStaysInsideAndUnique(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "notes.md", textName("notes.md", taken))
+	assert.Equal(t, "notes-2.md", textName("notes.md", taken))
+	assert.Equal(t, "notes-3.md", textName("dir/notes.md", taken))
+	assert.Equal(t, "passwd", textName("../../etc/passwd", taken), "a path cannot leave the directory")
+	assert.Equal(t, "evil.txt", textName(`..\..\evil.txt`, taken))
+	assert.Equal(t, "attachment.txt", textName("", taken))
+	assert.Equal(t, "attachment-2.txt", textName("..", taken))
+	assert.Equal(t, ".gitignore", textName(".gitignore", taken), "a dot file keeps its name")
+	taken = map[string]bool{"a-2.txt": true}
+	assert.Equal(t, "a.txt", textName("a.txt", taken))
+	assert.Equal(t, "a-3.txt", textName("a.txt", taken), "a number another file took is skipped")
+}
+
+// A drive prefix, a Windows stream name, and a control character never reach
+// the file system or break the line that states the name.
+func TestFileNameForAttachmentReplacesColonsAndControlCharacters(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "C_evil.txt", textName("C:evil.txt", taken))
+	assert.Equal(t, "evil.txt", textName(`C:\Users\me\evil.txt`, taken))
+	assert.Equal(t, "file.txt_stream", textName("file.txt:stream", taken))
+	assert.Equal(t, "two_lines.png", textName("two\nlines.png", taken))
+	assert.Equal(t, "tab_and_bell_.png", textName("tab\tand\abell\x7f.png", taken))
+}
+
+func TestFileNameForAttachmentDeduplicatesCaseInsensitively(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "Notes.md", textName("Notes.md", taken))
+	assert.Equal(t, "notes-2.md", textName("notes.md", taken))
+	assert.Equal(t, "NOTES-3.md", textName("NOTES.md", taken))
+}
+
+func TestFileNameForAttachmentSanitizesWindowsIllegalNames(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "a_b_c_d_e_f.txt", textName(`a<b>c"d|e?f.txt`, taken))
+	assert.Equal(t, "star_.txt", textName("star*.txt", taken))
+	assert.Equal(t, "trailing", textName("trailing. . ", taken))
+	assert.Equal(t, "attachment.txt", textName("...", taken))
+	assert.Equal(t, "attachment-2.txt", textName("   ", taken))
+	assert.Equal(t, "_CON", textName("CON", taken))
+	assert.Equal(t, "_nul.txt", textName("nul.txt", taken))
+	assert.Equal(t, "_Com1.tar.gz", textName("Com1.tar.gz", taken))
+	assert.Equal(t, "_LPT9", textName("LPT9", taken))
+	assert.Equal(t, "console.txt", textName("console.txt", taken))
+}
+
 // An agent's file reader decides by the extension whether a file is an image.
 // So each type that the Worker classifies as an image has an extension in
 // imageExtensions, and each of those extensions reads back as that type. A new

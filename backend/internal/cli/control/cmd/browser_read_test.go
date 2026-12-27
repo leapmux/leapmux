@@ -193,7 +193,7 @@ func TestBrowserDownloads_PrintsAnEmptyList(t *testing.T) {
 // offset after the bytes already copied, under its own deadline.
 func TestBrowserDownloadsSave_CopiesTheDownloadUnderTheRepositoryTmpDirectory(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755))
+	makeRepository(t, repo)
 	t.Chdir(repo)
 	const content = "0123456789ab"
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
@@ -294,7 +294,7 @@ func TestBrowserDownloadsSave_LeavesNoFileWhenTheCopyFails(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				repo := t.TempDir()
-				require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755))
+				makeRepository(t, repo)
 				t.Chdir(repo)
 				w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 					leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure: answerDownloads(testDownloads()...),

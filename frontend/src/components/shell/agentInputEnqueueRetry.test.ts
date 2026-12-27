@@ -1,6 +1,7 @@
 import type { FileAttachment } from '~/components/chat/attachments'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AgentInputKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { testAttachment } from '~/test-support/attachments'
 import { AnsweringWorker, holdWorkerReplies, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { createAgentInputEnqueueRetry, MAX_PENDING_ATTEMPTS } from './agentInputEnqueueRetry'
 
@@ -22,15 +23,7 @@ afterAll(() => {
 })
 
 function attachment(filename: string, data: number[]): FileAttachment {
-  const bytes = new Uint8Array(data)
-  return {
-    id: filename,
-    file: new File([bytes], filename, { type: 'text/plain' }),
-    filename,
-    mimeType: 'text/plain',
-    data: bytes,
-    size: bytes.byteLength,
-  }
+  return testAttachment({ filename, data: new Uint8Array(data) })
 }
 
 function message(text: string) {
