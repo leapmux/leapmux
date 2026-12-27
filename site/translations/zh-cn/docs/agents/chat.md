@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
+source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -30,9 +30,13 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 一条消息中的文本和文件合计最多 10 MiB，文件最多 100 个。智能体自身的上限可能更低。如果智能体无法读取某种类型的文件，LeapMux 会告诉您。[功能矩阵](/docs/reference/agent-feature-matrix/)列出了哪些智能体可以读取文本文件、图片、PDF 和其他文件。
 
+[回答问题](/docs/agents/permissions/#answer-a-question)时，或者拒绝操作或计划时，可以附加任何类型的文件。
+
 ### 智能体如何读取 PDF {#how-an-agent-reads-a-pdf}
 
 某些智能体（例如 Codex）无法接收 PDF。对于这些智能体，LeapMux 会将 PDF 保存在智能体所在的机器上，并将路径告诉智能体。智能体随后用自己的工具打开该文件，并可能请求您的许可。
+
+对于所有智能体，LeapMux 也会保存您在回答或拒绝时附加的每个文件，并将路径告诉智能体。
 
 LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中。如果不在 Git 仓库中，则使用智能体的工作目录。
 

@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
+source_blob: 7d162c1bf20d26dcc9c8b33e01bad228721dd7f0
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -55,18 +55,20 @@ A solicitação **Permission required** aparece acima do composer, com o comando
 
 - Para permitir a ação, clique em **Allow**. Se a solicitação oferecer **Once**, **Session** ou um período mais longo, selecione antes por quanto tempo a sua aprovação vale. O agente pode salvar uma aprovação mais longa como uma regra na própria configuração.
 - Para recusar a ação, clique em **Deny**. O agente continua sem ela.
-- Para recusá-la e dizer o motivo, digite o motivo no composer e clique em **Send Feedback**.
+- Para recusá-la e dizer o motivo, digite o motivo no composer ou anexe um arquivo e clique em **Send Feedback**.
 - Se preferir encerrar o turno, clique no botão quadrado **Interrupt** no canto da solicitação.
 
 Ao lado desses botões, muitas solicitações mostram um sinal de menos, **Smart** e **Bypass**. **Smart** e **Bypass** mudam o modo da sessão junto com a sua aprovação. O sinal de menos (**Unchanged**) mantém o modo.
 
 Se um agente não oferece uma forma de recusar uma ação, o LeapMux mostra **Cancel**. Esse botão recusa a ação e encerra o turno.
 
+O LeapMux [salva cada arquivo](/docs/agents/chat/#how-an-agent-reads-a-pdf) de uma recusa ou de uma resposta na máquina do agente e informa o caminho ao agente.
+
 ## Responder a uma pergunta {#answer-a-question}
 
 {{< screenshot src="question-prompt-banner" alt="Pergunta de um agente com três opções, um campo com o texto Type a custom answer e os botões Stop, YOLO e Submit" caption="Selecione uma opção ou digite a sua própria resposta." >}}
 
-Selecione uma opção ou digite uma resposta no composer e clique em **Submit**. Se uma pergunta aceita apenas uma opção, o seu texto substitui a opção. Se ela aceita várias opções, o agente recebe o seu texto junto com elas.
+Selecione uma opção, digite uma resposta no composer ou anexe um arquivo e clique em **Submit**. Se uma pergunta aceita apenas uma opção, o seu texto ou o seu arquivo substitui a opção. Se ela aceita várias opções, o agente recebe o seu texto e os seus arquivos junto com elas.
 
 - **YOLO** responde a cada pergunta em aberto com “Go with the recommended option.” (Use a opção recomendada.)
 - **Stop** recusa a pergunta sem dar uma resposta.
@@ -90,7 +92,7 @@ No modo Plan, o agente escreve um plano e pede a sua aprovação com **Plan read
      - O Qoder CLI usa **Accept Edits**, que altera arquivos sem perguntar.
    - O Grok Build, o DeepSeek Harness e o Pi não mostram essa opção. Eles continuam com as permissões que têm no momento.
 3. Para começar o trabalho com um contexto vazio que contém somente o plano, ative **Clear Context**. O número ao lado mostra quanto do contexto está ocupado no momento.
-4. Clique em **Approve**. Para mudar o plano, digite no composer o que está errado e clique em **Send Feedback**. **Reject** recusa o plano sem informar um motivo. Nos dois casos, o agente permanece no modo Plan.
+4. Clique em **Approve**. Para mudar o plano, digite no composer o que está errado ou anexe um arquivo e clique em **Send Feedback**. **Reject** recusa o plano sem informar um motivo. Nos dois casos, o agente permanece no modo Plan.
 
 O OpenCode, o Command Code e o Hermes escrevem um plano e não pedem aprovação. No OpenCode e no Command Code, mude o modo você mesmo para começar o trabalho.
 
@@ -121,6 +123,7 @@ Responda a um agente a partir de um terminal ou de um script:
 leapmux agent requests
 leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
+leapmux agent deny <agent> --message "The build fails" --attach build.log
 ```
 
 Um agente não pode aprovar as próprias solicitações nem alterar as próprias permissões. Um terminal ou um agente que ele abriu também não pode fazer isso por ele. No entanto, um agente pode fazer as duas coisas por outro agente que não o tenha aberto. Ele também pode abrir um agente com permissões mais amplas do que as próprias, e a página [Modelo de confiança](/docs/security/trust-model/#what-an-agent-can-reach) explica como recusar isso. Para perguntas e segredos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). O comando solicita um segredo sem mostrar o que você digita e recusa um segredo incluído na própria linha de comando.

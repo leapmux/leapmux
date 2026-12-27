@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
+source_blob: 7d162c1bf20d26dcc9c8b33e01bad228721dd7f0
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -55,18 +55,20 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 - 如需允许该操作，请点击 **Allow**。如果审批请求提供了 **Once**、**Session** 或更长的时间，请先选择批准的有效期。对于有效期更长的批准，智能体可以将其作为规则保存在自己的配置中。
 - 如需拒绝该操作，请点击 **Deny**。智能体会跳过该操作，继续工作。
-- 如需拒绝并说明原因，请在 composer 中输入原因，然后点击 **Send Feedback**。
+- 如需拒绝并说明原因，请在 composer 中输入原因或附加文件，然后点击 **Send Feedback**。
 - 如需改为停止轮次，请点击审批请求角落的方形 **Interrupt** 按钮。
 
 在这些按钮旁边，许多审批请求还会显示减号、**Smart** 和 **Bypass**。**Smart** 和 **Bypass** 会在您批准的同时更改会话的模式。减号（**Unchanged**）保持模式不变。
 
 如果智能体没有提供拒绝操作的方式，LeapMux 会显示 **Cancel**。点击它会拒绝该操作并结束轮次。
 
+LeapMux 会将拒绝或回答时附加的每个文件[保存](/docs/agents/chat/#how-an-agent-reads-a-pdf)在智能体所在的机器上，并将路径告诉智能体。
+
 ## 回答问题 {#answer-a-question}
 
 {{< screenshot src="question-prompt-banner" alt="智能体提出的问题，其中有三个选项、一个显示 Type a custom answer 文本的字段，以及 Stop、YOLO 和 Submit 按钮" caption="选择一个选项，或输入自己的答案。" >}}
 
-选择一个选项或在 composer 中输入答案，然后点击 **Submit**。如果问题只能选择一个选项，您输入的文本会取代所选选项。如果问题可以选择多个选项，智能体会同时收到您的文本和所选选项。
+选择一个选项、在 composer 中输入答案或附加文件，然后点击 **Submit**。如果问题只能选择一个选项，您的文本或文件会取代所选选项。如果问题可以选择多个选项，智能体会同时收到您的文本、文件和所选选项。
 
 - **YOLO** 会用“Go with the recommended option.”（采用推荐的选项）回答每个尚未回答的问题。
 - **Stop** 表示拒绝回答。
@@ -90,7 +92,7 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
      - Qoder CLI 使用 **Accept Edits**，它无需询问即可更改文件。
    - Grok Build、DeepSeek Harness 和 Pi 不显示此类选项。它们会使用当前的权限继续。
 3. 如需以只包含计划的空上下文开始工作，请开启 **Clear Context**。旁边的数字表示上下文当前的占用程度。
-4. 点击 **Approve**。如需更改计划，请在 composer 中输入需要修改的地方，然后点击 **Send Feedback**。**Reject** 会直接拒绝计划，不说明原因。在这两种情况下，智能体都会停留在 Plan 模式。
+4. 点击 **Approve**。如需更改计划，请在 composer 中输入需要修改的地方或附加文件，然后点击 **Send Feedback**。**Reject** 会直接拒绝计划，不说明原因。在这两种情况下，智能体都会停留在 Plan 模式。
 
 OpenCode、Command Code 和 Hermes 会编写计划，但不请求批准。在 OpenCode 和 Command Code 中，请自行更改模式以开始工作。
 
@@ -121,6 +123,7 @@ leapmux agent set <agent> --permissions bypass
 leapmux agent requests
 leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
+leapmux agent deny <agent> --message "The build fails" --attach build.log
 ```
 
 智能体不能批准自己的请求，也不能更改自己的权限。它打开的终端或智能体也不能代它执行这些操作。但是，对于其他智能体，它可以执行这两种操作，只有打开它的那个智能体除外。它还可以打开权限比自己更大的智能体，[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)介绍了如何拒绝这一操作。对于问题和机密信息，请使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。该命令会在隐藏输入内容的提示符处要求输入机密信息，并拒绝直接写在命令中的机密信息。

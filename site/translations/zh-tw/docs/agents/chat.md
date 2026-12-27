@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
+source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -30,9 +30,13 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 
 一則訊息的文字與檔案合計最多 10 MiB，檔案最多 100 個。個別代理程式的上限可能更低。如果代理程式無法讀取某種類型的檔案，LeapMux 會告知您。[功能矩陣](/docs/reference/agent-feature-matrix/)列出哪些代理程式可以讀取文字檔、圖片、PDF 與其他檔案。
 
+[回答問題](/docs/agents/permissions/#answer-a-question)時，或是拒絕動作或計畫時，可以附加任何類型的檔案。
+
 ### 代理程式如何讀取 PDF {#how-an-agent-reads-a-pdf}
 
 部分代理程式（例如 Codex）無法接收 PDF。對於這些代理程式，LeapMux 會將 PDF 儲存在代理程式所在的機器上，並將路徑提供給代理程式。代理程式接著會以自己的工具開啟檔案，並可能要求您授予權限。
+
+對於所有代理程式，LeapMux 也會儲存您在回答或拒絕時附加的每個檔案，並將路徑提供給代理程式。
 
 LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/`。若不在 Git 儲存庫中，則使用代理程式的工作目錄。
 

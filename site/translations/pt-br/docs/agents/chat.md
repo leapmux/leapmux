@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
+source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -30,9 +30,13 @@ Use uma destas formas:
 
 O texto e os arquivos de uma mensagem podem somar no máximo 10 MiB, com no máximo 100 arquivos. Um agente pode ter um limite menor. O LeapMux avisa quando o agente não consegue ler um tipo de arquivo. A [matriz de recursos](/docs/reference/agent-feature-matrix/) mostra quais agentes leem arquivos de texto, imagens, PDFs e outros arquivos.
 
+Quando você [responde a uma pergunta](/docs/agents/permissions/#answer-a-question), ou recusa uma ação ou um plano, pode anexar arquivos de qualquer tipo.
+
 ### Como um agente lê um PDF {#how-an-agent-reads-a-pdf}
 
 Alguns agentes, como o Codex, não conseguem receber um PDF. Para esses agentes, o LeapMux salva o PDF na máquina do agente e informa o caminho a ele. Em seguida, o agente abre o arquivo com as próprias ferramentas e pode pedir a sua permissão.
+
+O LeapMux também salva cada arquivo que você anexa a uma resposta ou a uma recusa, para todos os agentes, e informa o caminho ao agente.
 
 O LeapMux salva o arquivo em `.leapmux/uploads/`, na raiz da worktree do Git. Fora do Git, usa o diretório de trabalho do agente.
 
