@@ -181,11 +181,11 @@ export function wireRunningToolToUpdate(value: unknown): ToolProgressUpdate | un
     spanId,
     agentSessionId: pickString(value, RUNNING_TOOL_FIELD.AgentSessionId),
   }
-  // Use a finite, non-negative elapsed time.
-  // A non-finite value produces an invalid duration label, and a negative value is not a duration.
-  const elapsed = pickCounter(value, RUNNING_TOOL_FIELD.ElapsedSeconds)
-  if (elapsed !== undefined)
-    update.elapsedSeconds = elapsed
+  // Use a finite, non-negative elapsed duration in milliseconds.
+  // A non-finite or negative value cannot anchor a valid start instant.
+  const elapsedMs = pickCounter(value, RUNNING_TOOL_FIELD.ElapsedMs)
+  if (elapsedMs !== undefined)
+    update.elapsedMs = elapsedMs
   if (RUNNING_TOOL_FIELD.Retry in value) {
     const retry = wireRunningToolRetry(value[RUNNING_TOOL_FIELD.Retry])
     // Omit an unreadable retry so the store retains its current value.

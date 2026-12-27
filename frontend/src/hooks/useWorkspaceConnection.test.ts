@@ -1405,19 +1405,26 @@ describe('agentMessage sub-handlers', () => {
   it('routes running_tool to the chat store, not the session store, in handleAgentSessionInfo', () => {
     createRoot((dispose) => {
       const stores = sessionInfoStores()
-      const msg = agentMessage({
-        type: 'agent_session_info',
-        info: {
-          running_tool: {
-            span_id: 'toolu_A',
-            agent_session_id: 'sess-1',
-            tool_name: 'Bash',
-            elapsed_seconds: 30,
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const msg = agentMessage({
+          type: 'agent_session_info',
+          info: {
+            running_tool: {
+              span_id: 'toolu_A',
+              agent_session_id: 'sess-1',
+              tool_name: 'Bash',
+              elapsed_ms: 30_000,
+            },
           },
-        },
-      })
-      expect(handleAgentSessionInfo('a1', parseMessageContent(msg), stores)).toBe(true)
-      expect(stores.chatStore.getToolProgress('a1', TOOL_A)).toEqual({ elapsedSeconds: 30 })
+        })
+        expect(handleAgentSessionInfo('a1', parseMessageContent(msg), stores)).toBe(true)
+        expect(stores.chatStore.getToolProgress('a1', TOOL_A)).toEqual({ startedAtMs: now - 30_000 })
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       // Tool progress is separate from AgentSessionInfo. Its updates create no stored session-info
       // field.
 
@@ -2136,8 +2143,8 @@ describe('clearOfflineAgentState', () => {
     const chatStore = createChatStore()
     const agentSessionStore = createAgentSessionStore()
     const agentActivityStore = createAgentActivityStore()
-    chatStore.applyToolProgress('a1', { ...TOOL_A, elapsedSeconds: 30 })
-    chatStore.applyToolProgress('a1', { ...TOOL_B, elapsedSeconds: 90 })
+    chatStore.applyToolProgress('a1', { ...TOOL_A, elapsedMs: 30_000 })
+    chatStore.applyToolProgress('a1', { ...TOOL_B, elapsedMs: 90_000 })
     agentSessionStore.applyProgress('a1', {
       revision: 1,
       thinkingTokens: 500,
@@ -2170,13 +2177,13 @@ describe('clearOfflineAgentState', () => {
   it('leaves another agent on a healthy worker untouched', () => {
     createRoot((dispose) => {
       const s = seededStores()
-      s.chatStore.applyToolProgress('a2', { ...TOOL_A, elapsedSeconds: 60 })
+      s.chatStore.applyToolProgress('a2', { ...TOOL_A, elapsedMs: 60_000 })
       s.agentSessionStore.applyProgress('a2', { revision: 1, thinkingTokens: 700 })
       s.agentActivityStore.apply('a2', AgentActivityState.WORKING)
 
       clearOfflineAgentState('a1', s)
 
-      expect(s.chatStore.getToolProgress('a2', TOOL_A)?.elapsedSeconds).toBe(60)
+      expect(s.chatStore.getToolProgress('a2', TOOL_A)?.startedAtMs).toBeTypeOf('number')
       expect(s.agentSessionStore.getProgress('a2').thinkingTokens).toBe(700)
       expect(s.agentActivityStore.isBusy('a2')).toBe(true)
       dispose()

@@ -10,28 +10,19 @@ import { quotePosixShellArgument } from '../helpers/shellArguments'
 import { ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, chooseSettingsOption, expectAssistantAnswer, expectSettingsChip, sendMessage, toolRows, toolRunningBadge, waitForAgentStarted, waitForSettingsIdle } from '../helpers/ui'
 
 /**
- * The heartbeat case checks a native CLI tool_progress event in the browser.
- * Backend and component tests cover each part of its path separately:
+ * Checks the running-tool elapsed-time badge for a live native Claude Bash tool
+ * in the browser, and verifies badge removal once the tool ends.
  *
- * - The handler.
- * - The storage.
- * - The transport.
- * - The badge.
+ * Backend and component tests cover each layer separately:
  *
- * This case checks their complete path and badge removal after the actual tool ends.
+ * - The Worker span lifecycle and replay.
+ * - The store and transport decoder.
+ * - The badge ticker and rendering.
  *
- * Claude emits the first heartbeat after thirty seconds. The command must remain active past that interval.
- * Default permission mode can stop Bash before it starts. Apply Bypass before the command.
- * The command starts a private HTTP server. An explicit request ends it without a fixed duration.
- * The configured agent refuses file-polling loops, so the command uses this request protocol.
+ * Default permission mode can stop Bash before it starts, so the test switches
+ * to Bypass Permissions first. The command starts a private HTTP server so an
+ * explicit request ends it cleanly without a fixed sleep.
  */
-/**
- * The native timer needs an assertion deadline longer than the project's thirty-second default.
- * Installed Claude 2.1.284 uses IEr=30000 in YFn. The timer reads no environment override.
- * Worker delivery and browser rendering can delay the first event beyond that default deadline.
- * Ninety seconds includes another heartbeat and remains below the test deadline.
- */
-const FIRST_HEARTBEAT_DEADLINE_MS = 90_000
 
 /** Wait for the native command to report the port that its server actually binds. */
 async function waitForBoundPort(portFile: string): Promise<number> {
@@ -65,7 +56,7 @@ setTimeout(() => server.close(), 180000).unref()
 
     await waitForAgentStarted(page)
 
-    // Default permission mode can stop Bash before it starts. Bypass permits the actual heartbeat command.
+    // Default permission mode can stop Bash before it starts. Bypass permits the long-running command.
     await chooseSettingsOption(page, 'permissionMode-bypassPermissions')
     await expectSettingsChip(page, 'Bypass Permissions')
     await waitForSettingsIdle(page)
@@ -77,7 +68,7 @@ setTimeout(() => server.close(), 180000).unref()
     await modelScript.waitForSteps(answerStep + 1)
     await expectAssistantAnswer(page)
 
-    // Script the Bash decision. The actual native command supplies the heartbeat.
+    // Script the Bash decision. The Worker anchors elapsed time when the tool span opens.
     const serverStep = await modelScript.queue({
       toolCalls: [
         bashToolCall(AgentProvider.CLAUDE_CODE, 'run-server', `node ${quotePosixShellArgument(script)}`),
@@ -89,14 +80,14 @@ setTimeout(() => server.close(), 180000).unref()
     // Visible locators exclude hidden premeasure rows.
     await expect(toolRows(page).first()).toBeVisible()
 
-    // Require the server's actual port file. A tool that fails immediately can still create a card without a heartbeat.
+    // Require the server's actual port file. A tool that fails immediately can still create a card before the badge appears.
     const port = await waitForBoundPort(portFile)
 
     const badge = toolRunningBadge(page)
 
-    // Use the existing native timer exception described by FIRST_HEARTBEAT_DEADLINE_MS.
-    await expect(badge).toBeVisible({ timeout: FIRST_HEARTBEAT_DEADLINE_MS })
-    // Keep the anchored duration format. A delayed first event can report a later heartbeat.
+    // The shared ticker renders the elapsed badge starting at 5 seconds.
+    await expect(badge).toBeVisible()
+    // Keep the anchored duration format.
     // The format rejects each of these labels:
     //
     // - A NaN.

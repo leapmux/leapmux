@@ -709,6 +709,17 @@ func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnve
 	switch msgType {
 	case claudeMsgTypeAssistant:
 		var seen map[string]struct{}
+		var seenSpawn map[string]struct{}
+		recordSpawn := func(id string) {
+			if seenSpawn == nil {
+				seenSpawn = make(map[string]struct{})
+			}
+			if _, duplicate := seenSpawn[id]; duplicate {
+				return
+			}
+			seenSpawn[id] = struct{}{}
+			info.ExtraRunningStarts = append(info.ExtraRunningStarts, id)
+		}
 		for _, block := range env.ContentBlocks() {
 			if block.Type != "tool_use" || block.ID == "" {
 				continue
@@ -721,10 +732,16 @@ func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnve
 				info.Opening = !spawns
 				if info.Opening {
 					info.SpanColor = sink.ReserveSpanColor(info.SpanID, parentSpanID)
+				} else if spawns {
+					recordSpawn(block.ID)
 				}
 				continue
 			}
-			if spawns || (info.Opening && block.ID == info.SpanID) {
+			if spawns {
+				recordSpawn(block.ID)
+				continue
+			}
+			if info.Opening && block.ID == info.SpanID {
 				continue
 			}
 			if seen == nil {
@@ -1084,26 +1101,19 @@ func (a *Agent) claudeHandleToolProgress(content []byte) {
 // live capture.
 type claudeToolProgress struct {
 	// ParentToolUseID is the tool_use id of the tool the frame describes. The
-	// frame's OWN tool_use_id is synthetic in every family that reaches us --
-	// `<realId>-heartbeat-<n>` for a heartbeat, `agent_<messageId>` for a
-	// subagent retry -- so it identifies nothing the transcript holds and is
-	// never read here.
+	// frame's OWN tool_use_id is synthetic (`agent_<messageId>` for a subagent
+	// retry), so it identifies nothing the transcript holds and is never read.
 	ParentToolUseID string `json:"parent_tool_use_id"`
-	// ElapsedSeconds is a RawMessage for the reason parseThinkingTokens gives
-	// for estimated_tokens: a typed field would make the whole frame fail to
-	// decode on a malformed count, and the badge would lose a heartbeat it could
-	// otherwise read.
-	ElapsedSeconds json.RawMessage `json:"elapsed_time_seconds"`
-	Heartbeat      bool            `json:"heartbeat"`
 	// SubagentType discriminates the agent_api_retry family. It is read for that
 	// alone and never broadcast: the tool card takes the subagent's name from the
 	// tool_use row's own input.
 	SubagentType  string               `json:"subagent_type"`
 	SubagentRetry *claudeSubagentRetry `json:"subagent_retry"`
-	// The frame also carries `tool_name`. No field captures it, on purpose: the
-	// card already shows the tool's name from the tool_use row, so nothing reads
-	// it here -- and an absent field cannot fail the decode, which a mistyped
-	// `tool_name` would otherwise do, costing the badge a readable heartbeat.
+	// The frame also carries `tool_name` and `elapsed_time_seconds`. Neither is
+	// captured: the card reads the tool name from the persisted row, and the
+	// Worker tracks elapsed time uniformly for every open tool span across all
+	// providers. Leaving unused fields out also prevents a mistyped field from
+	// failing JSON decode.
 }
 
 // claudeSubagentRetry is the retry state an `agent_api_retry` frame carries
@@ -1126,23 +1136,12 @@ type claudeSubagentRetry struct {
 // browser keys its live entry by the pair, so a frame that stated no session
 // would leave the badge unreachable from the row that owns it.
 //
-// The CLI emits five families under this one type. Two reach LeapMux:
-//
-//   - tool_heartbeat -- every 30 seconds, for every tool call of the MAIN agent
-//     (a tool running inside a subagent gets none). It carries the elapsed
-//     time, and no frame marks the end: the CLI clears its timer in the tool
-//     call's `finally`. The frontend drops the entry when the tool_result row
-//     lands, so no "ended" message is needed here.
-//   - agent_api_retry -- a Task call whose subagent hit an API error. Its
-//     elapsed_time_seconds is always 0, so it must NOT touch the elapsed value
-//     the heartbeats maintain; the update omits the key entirely. When the
-//     retry succeeds the CLI repeats the frame with subagent_retry ABSENT, and
-//     that is the only resolved signal, so an explicit nil retry is sent to
-//     clear the badge.
-//
-// The other three are unreachable: bash_progress and powershell_progress need
-// CLAUDE_CODE_REMOTE or a container id, and repl_tool_call needs the REPL tool.
-// They are dropped rather than guessed at.
+// Only the `agent_api_retry` family produces a broadcast here: a Task call
+// whose subagent hit an API error. When the retry succeeds the CLI repeats the
+// frame with subagent_retry ABSENT, and that is the only resolved signal, so an
+// explicit nil retry is sent to clear the badge. `tool_heartbeat` frames are
+// ignored because the Worker now emits and replays elapsed_ms for every open
+// tool span across all providers and subagents.
 func parseClaudeToolProgress(content []byte, sessionID string) (map[string]any, bool) {
 	var frame claudeToolProgress
 	if err := json.Unmarshal(content, &frame); err != nil {
@@ -1151,30 +1150,15 @@ func parseClaudeToolProgress(content []byte, sessionID string) (map[string]any, 
 	}
 	// A frame with no parent identifies no tool_use row, so nothing could carry its
 	// badge. The field is nullable on the wire, and a null decodes to "".
-	if frame.ParentToolUseID == "" {
+	if frame.ParentToolUseID == "" || frame.SubagentType == "" {
 		return nil, false
 	}
 
-	update := map[string]any{
+	return map[string]any{
 		contracts.RunningToolFieldSpanId:         frame.ParentToolUseID,
 		contracts.RunningToolFieldAgentSessionId: sessionID,
-	}
-	switch {
-	case frame.Heartbeat:
-		// An unreadable elapsed time OMITS the key rather than shipping a 0. The
-		// frontend merges each update into the span's entry, so an omitted key
-		// keeps the last good value; a 0 means "not measured yet" there and would
-		// blank a badge that already reads "1m 30s". The CLI computes the value
-		// off the wall clock, so a backward clock step gives a negative one.
-		if elapsed, ok := claudeNonNegativeCount(frame.ElapsedSeconds); ok {
-			update[contracts.RunningToolFieldElapsedSeconds] = elapsed
-		}
-	case frame.SubagentType != "":
-		update[contracts.RunningToolFieldRetry] = claudeSubagentRetryMap(frame.SubagentRetry)
-	default:
-		return nil, false
-	}
-	return update, true
+		contracts.RunningToolFieldRetry:          claudeSubagentRetryMap(frame.SubagentRetry),
+	}, true
 }
 
 // claudeSubagentRetryMap renders the retry state for the wire. A nil retry

@@ -93,6 +93,9 @@ export function ToolUseLayout(props: {
           {...(props.context?.textSelectionActive === undefined
             ? {}
             : { textSelectionActive: props.context.textSelectionActive })}
+          {...(props.context?.premeasureMode === undefined
+            ? {}
+            : { premeasureMode: props.context.premeasureMode })}
         />
         <Show when={hasActions()}>
           <ToolHeaderActions

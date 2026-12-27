@@ -263,8 +263,8 @@ func TestBroadcastSessionInfo_RunningToolNeverDeduped(t *testing.T) {
 	running := func() map[string]any {
 		return map[string]any{
 			contracts.SessionInfoKeyRunningTool: map[string]any{
-				contracts.RunningToolFieldSpanId:         "toolu_A",
-				contracts.RunningToolFieldElapsedSeconds: int64(30),
+				contracts.RunningToolFieldSpanId:    "toolu_A",
+				contracts.RunningToolFieldElapsedMs: int64(30000),
 			},
 		}
 	}
@@ -275,15 +275,15 @@ func TestBroadcastSessionInfo_RunningToolNeverDeduped(t *testing.T) {
 	// A nested value change ships the whole sub-map, as it does for every key.
 	sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyRunningTool: map[string]any{
-			contracts.RunningToolFieldSpanId:         "toolu_A",
-			contracts.RunningToolFieldElapsedSeconds: int64(60),
+			contracts.RunningToolFieldSpanId:    "toolu_A",
+			contracts.RunningToolFieldElapsedMs: int64(60000),
 		},
 	})
 	infos := mock.snapshot()
 	require.Len(t, infos, 3)
 	update, ok := infos[2][contracts.SessionInfoKeyRunningTool].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, float64(60), update[contracts.RunningToolFieldElapsedSeconds])
+	assert.Equal(t, float64(60000), update[contracts.RunningToolFieldElapsedMs])
 }
 
 // TestBroadcastSessionInfo_ConcurrentCallsAreRaceFree drives many

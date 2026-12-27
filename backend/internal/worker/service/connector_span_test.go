@@ -181,10 +181,10 @@ func TestAtomicPersistMessageBranches(t *testing.T) {
 		))
 		physical.sessionInfoMu.Lock()
 		if physical.activePermissionChecks == nil {
-			physical.activePermissionChecks = make(map[permissionCheckKey]json.RawMessage)
+			physical.activePermissionChecks = make(map[runningToolSpanKey]json.RawMessage)
 		}
-		physical.activePermissionChecks[permissionCheckKey{spanID: "s1"}] = json.RawMessage(`{}`)
-		physical.activePermissionChecks[permissionCheckKey{spanID: "s2"}] = json.RawMessage(`{}`)
+		physical.activePermissionChecks[runningToolSpanKey{spanID: "s1"}] = json.RawMessage(`{}`)
+		physical.activePermissionChecks[runningToolSpanKey{spanID: "s2"}] = json.RawMessage(`{}`)
 		physical.sessionInfoMu.Unlock()
 
 		seqBefore := svc.Output.activitySeq.Load()

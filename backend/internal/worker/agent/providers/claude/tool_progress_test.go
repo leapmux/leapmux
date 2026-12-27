@@ -2,7 +2,6 @@ package claude
 
 import (
 	"encoding/json"
-	"fmt"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -43,48 +42,35 @@ func runningToolUpdate(t *testing.T, sink *outputTestSink) map[string]any {
 	return update
 }
 
-func TestHandleOutput_ToolProgressHeartbeatBroadcastsTheRunningTool(t *testing.T) {
+// Heartbeat frames are ignored because the Worker now emits and replays
+// elapsed_ms for every open tool span across all providers and subagents.
+func TestHandleOutput_ToolProgressHeartbeatIsIgnored(t *testing.T) {
 	t.Parallel()
 
 	sink := &outputTestSink{}
 	agent := newTestAgent(agent.NewProviderServices(sink))
 	agent.HandleOutput([]byte(claudeHeartbeatFrame))
 
-	update := runningToolUpdate(t, sink)
-	// Keyed on parent_tool_use_id. The frame's own tool_use_id is the synthetic
-	// "<realId>-heartbeat-0", which matches no row in the transcript.
-	assert.Equal(t, "toolu_01TZ7EZih11vksrqCqRgGVi2", update[contracts.RunningToolFieldSpanId])
-	assert.Equal(t, int64(30), update[contracts.RunningToolFieldElapsedSeconds])
-	assert.NotContains(t, update, contracts.RunningToolFieldRetry,
-		"a heartbeat says nothing about a retry, so it must not clear one")
+	_, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
+	assert.False(t, ok, "heartbeat frames must not broadcast running_tool")
 
-	// Ephemeral: nothing reaches the timeline, and nothing reaches the streaming
-	// text tail.
+	// Ephemeral: nothing reaches the timeline or notifications either.
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
 }
 
 // The span id alone does not address a tool_use row: it is unique inside one
 // provider session, and the browser keys its live entry by the pair. The
-// producer must therefore state the session it runs in, for BOTH families.
+// producer must therefore state the session it runs in.
 func TestHandleOutput_ToolProgressStatesTheAgentSession(t *testing.T) {
 	t.Parallel()
 
-	for name, frame := range map[string]string{
-		"heartbeat":     claudeHeartbeatFrame,
-		"subagentRetry": claudeSubagentRetryFrame,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	sink := &outputTestSink{}
+	agent := newTestAgent(agent.NewProviderServices(sink))
+	sink.UpdateSessionID("sess-1")
+	agent.HandleOutput([]byte(claudeSubagentRetryFrame))
 
-			sink := &outputTestSink{}
-			agent := newTestAgent(agent.NewProviderServices(sink))
-			sink.UpdateSessionID("sess-1")
-			agent.HandleOutput([]byte(frame))
-
-			assert.Equal(t, "sess-1", runningToolUpdate(t, sink)[contracts.RunningToolFieldAgentSessionId])
-		})
-	}
+	assert.Equal(t, "sess-1", runningToolUpdate(t, sink)[contracts.RunningToolFieldAgentSessionId])
 }
 
 // The session the update states must be the one the worker stamps on the rows,
@@ -97,7 +83,7 @@ func TestHandleOutput_ToolProgressFollowsASessionTheCLIReports(t *testing.T) {
 	agent := newTestAgent(agent.NewProviderServices(sink))
 	sink.UpdateSessionID("sess-1")
 	agent.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"sess-2"}`))
-	agent.HandleOutput([]byte(claudeHeartbeatFrame))
+	agent.HandleOutput([]byte(claudeSubagentRetryFrame))
 
 	assert.Equal(t, "sess-2", runningToolUpdate(t, sink)[contracts.RunningToolFieldAgentSessionId])
 }
@@ -110,7 +96,7 @@ func TestHandleOutput_ToolProgressShipsAnEmptySessionUnchanged(t *testing.T) {
 
 	sink := &outputTestSink{}
 	agent := newTestAgent(agent.NewProviderServices(sink))
-	agent.HandleOutput([]byte(claudeHeartbeatFrame))
+	agent.HandleOutput([]byte(claudeSubagentRetryFrame))
 
 	update := runningToolUpdate(t, sink)
 	require.Contains(t, update, contracts.RunningToolFieldAgentSessionId)
@@ -131,38 +117,44 @@ func TestHandleOutput_ToolProgressNeverReachesTheStreamingText(t *testing.T) {
 
 	agent.HandleOutput([]byte(claudeHeartbeatFrame))
 	agent.HandleOutput([]byte(claudeSubagentRetryFrame))
-
+	assert.Equal(t, 0, sink.MessageCount())
 }
 
-func TestHandleOutput_ToolProgressHeartbeatsRaiseTheElapsedTime(t *testing.T) {
+// Subagent spawn calls carry NoSpan so they open no rail in SpanTracker, yet
+// claudeSpanInfoFor still records them in ExtraRunningStarts so the Worker
+// tracks and replays their elapsed time alongside regular tool calls.
+func TestClaudeSpanInfoFor_TracksSpawnToolUsesInExtraRunningStarts(t *testing.T) {
 	t.Parallel()
 
 	sink := &outputTestSink{}
-	agent := newTestAgent(agent.NewProviderServices(sink))
-	for i, elapsed := range []int{30, 60, 90} {
-		agent.HandleOutput([]byte(fmt.Sprintf(
-			`{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-%d","tool_name":"Bash",`+
-				`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":%d,"heartbeat":true}`, i, elapsed)))
-	}
+	services := agent.NewProviderServices(sink)
+	env := &messageEnvelope{}
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant","message":{"content":[`+
+		`{"type":"tool_use","id":"agent-1","name":"Agent","input":{}},`+
+		`{"type":"tool_use","id":"bash-1","name":"Bash","input":{}},`+
+		`{"type":"tool_use","id":"task-2","name":"Task","input":{}}`+
+		`]}}`), env))
 
-	update := runningToolUpdate(t, sink)
-	assert.Equal(t, int64(90), update[contracts.RunningToolFieldElapsedSeconds])
-
-	broadcasts := sink.SessionInfoCount()
-	assert.Equal(t, 3, broadcasts, "every heartbeat ships; the badge steps at each one")
+	info := claudeSpanInfoFor(services, claudeMsgTypeAssistant, env, "")
+	assert.True(t, info.NoSpan)
+	assert.False(t, info.Opening)
+	assert.Equal(t, []string{"agent-1", "task-2"}, info.ExtraRunningStarts)
+	assert.Equal(t, []string{"bash-1", "agent-1", "task-2"}, info.RunningStarts())
 }
 
-// Claude runs tools in parallel, so two heartbeats can interleave. Each must
+// Claude runs subagents in parallel, so retry updates can interleave. Each must
 // address its own card.
 func TestHandleOutput_ToolProgressKeepsParallelToolsApart(t *testing.T) {
 	t.Parallel()
 
 	sink := &outputTestSink{}
 	agent := newTestAgent(agent.NewProviderServices(sink))
-	agent.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0","tool_name":"Bash",` +
-		`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":30,"heartbeat":true}`))
-	agent.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"toolu_B-heartbeat-0","tool_name":"Read",` +
-		`"parent_tool_use_id":"toolu_B","elapsed_time_seconds":30,"heartbeat":true}`))
+	agent.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"agent_msg_A","tool_name":"Agent",` +
+		`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":0,"subagent_type":"Explore",` +
+		`"subagent_retry":{"agent_id":"a-1","attempt":1,"max_retries":5,"retry_delay_ms":1000,"error_status":529,"error_category":"overloaded"}}`))
+	agent.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"agent_msg_B","tool_name":"Agent",` +
+		`"parent_tool_use_id":"toolu_B","elapsed_time_seconds":0,"subagent_type":"Plan",` +
+		`"subagent_retry":{"agent_id":"a-2","attempt":2,"max_retries":5,"retry_delay_ms":2000,"error_status":529,"error_category":"overloaded"}}`))
 
 	infos := sink.SessionInfos()
 	require.Len(t, infos, 2)
@@ -181,9 +173,9 @@ func TestHandleOutput_ToolProgressSubagentRetryCarriesEveryField(t *testing.T) {
 
 	update := runningToolUpdate(t, sink)
 	assert.Equal(t, "toolu_01LPaMFvQw8He49JbtUk7MZx", update[contracts.RunningToolFieldSpanId])
-	// elapsed_time_seconds is always 0 on this family, so the key must be absent
-	// rather than shipped as a 0 that would reset the heartbeat's clock.
-	assert.NotContains(t, update, contracts.RunningToolFieldElapsedSeconds)
+	// elapsed_ms is owned by the Worker's span lifecycle, never overwritten by a
+	// subagent retry frame.
+	assert.NotContains(t, update, contracts.RunningToolFieldElapsedMs)
 
 	retry, ok := update[contracts.RunningToolFieldRetry].(map[string]any)
 	require.True(t, ok, "an unresolved retry ships an object")
@@ -287,23 +279,23 @@ func TestHandleOutput_ToolProgressDropsAnUndecodableRetry(t *testing.T) {
 	}
 }
 
-// The update carries the span identity and the elapsed time, and NOTHING else.
+// The update carries the span identity and retry state, and NOTHING else.
 // The card already shows the tool's name and a subagent's type from the tool_use
 // row, so broadcasting either here would store a value no component reads.
 //
 // `tool_name` is also not captured at all, which is what keeps a MISTYPED one
 // harmless: an unknown field is skipped, while a `tool_name` field of the wrong
-// type would fail the whole decode and cost the badge a readable heartbeat.
+// type would fail the whole decode and cost the badge a readable retry update.
 func TestHandleOutput_ToolProgressCarriesOnlyWhatTheBadgeRenders(t *testing.T) {
 	t.Parallel()
 
 	for name, line := range map[string]string{
-		"a well-formed frame": `{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0","tool_name":"Bash",` +
-			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":30,"heartbeat":true}`,
-		"no tool name": `{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0",` +
-			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":30,"heartbeat":true}`,
-		"a mistyped tool name": `{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0","tool_name":42,` +
-			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":30,"heartbeat":true}`,
+		"a well-formed frame": `{"type":"tool_progress","tool_use_id":"agent_x","tool_name":"Agent",` +
+			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":0,"subagent_type":"Explore"}`,
+		"no tool name": `{"type":"tool_progress","tool_use_id":"agent_x",` +
+			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":0,"subagent_type":"Explore"}`,
+		"a mistyped tool name": `{"type":"tool_progress","tool_use_id":"agent_x","tool_name":42,` +
+			`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":0,"subagent_type":"Explore"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -317,7 +309,7 @@ func TestHandleOutput_ToolProgressCarriesOnlyWhatTheBadgeRenders(t *testing.T) {
 			assert.Equal(t, map[string]any{
 				contracts.RunningToolFieldSpanId:         "toolu_A",
 				contracts.RunningToolFieldAgentSessionId: "sess-1",
-				contracts.RunningToolFieldElapsedSeconds: int64(30),
+				contracts.RunningToolFieldRetry:          nil,
 			}, update)
 		})
 	}
@@ -354,58 +346,6 @@ func TestClaudeNonNegativeCount(t *testing.T) {
 			assert.Equal(t, tc.wantOk, ok)
 		})
 	}
-}
-
-// A heartbeat whose elapsed time does not read OMITS the key rather than
-// shipping a 0. The frontend merges each update into the span's entry, so an
-// omitted key keeps the last good elapsed time while a 0 means "not measured
-// yet" and blanks the badge. The CLI derives the value from the wall clock, so
-// a backward clock step is a real source of a negative one.
-func TestHandleOutput_ToolProgressOmitsAnUnreadableElapsedTime(t *testing.T) {
-	t.Parallel()
-
-	for name, elapsed := range map[string]string{
-		"negative":       `-5`,
-		"quoted":         `"30"`,
-		"null":           `null`,
-		"absent":         ``,
-		"out of range":   `1e300`,
-		"not a number":   `{"a":1}`,
-		"float overflow": `1e400`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			sink := &outputTestSink{}
-			agent := newTestAgent(agent.NewProviderServices(sink))
-			line := `{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0","tool_name":"Bash",` +
-				`"parent_tool_use_id":"toolu_A","heartbeat":true`
-			if elapsed != "" {
-				line += `,"elapsed_time_seconds":` + elapsed
-			}
-			agent.HandleOutput([]byte(line + `}`))
-
-			update := runningToolUpdate(t, sink)
-			// The frame still ships -- it identifies a running tool -- but with no
-			// elapsed key, so the badge holds whatever it already showed.
-			assert.Equal(t, "toolu_A", update[contracts.RunningToolFieldSpanId])
-			assert.NotContains(t, update, contracts.RunningToolFieldElapsedSeconds)
-		})
-	}
-}
-
-// A real zero still ships. It is the agent's own measurement, and only the
-// frontend decides that a 0 renders nothing.
-func TestHandleOutput_ToolProgressShipsAMeasuredZero(t *testing.T) {
-	t.Parallel()
-
-	sink := &outputTestSink{}
-	agent := newTestAgent(agent.NewProviderServices(sink))
-	agent.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-0","tool_name":"Bash",` +
-		`"parent_tool_use_id":"toolu_A","elapsed_time_seconds":0,"heartbeat":true}`))
-
-	update := runningToolUpdate(t, sink)
-	assert.Equal(t, int64(0), update[contracts.RunningToolFieldElapsedSeconds])
 }
 
 // The shared clamp must give the thinking-token estimate the same answers it

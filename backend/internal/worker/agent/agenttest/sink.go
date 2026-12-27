@@ -244,17 +244,18 @@ type Message struct {
 	TranscriptOnly       bool
 	// Retracted marks a committed row that a native eviction later deleted.
 	// The fake keeps the attempt visible at its recorded position.
-	Retracted       bool
-	ParentSpanID    string
-	ConnectorSpanID string
-	SpanID          string
-	SpanType        string
-	Opening         bool
-	Closing         bool
-	ExtraOpens      []agent.SpanOpen
-	ExtraCloses     []string
-	SpanColor       int32
-	LandmarkKind    leapmuxv1.LandmarkKind
+	Retracted          bool
+	ParentSpanID       string
+	ConnectorSpanID    string
+	SpanID             string
+	SpanType           string
+	Opening            bool
+	Closing            bool
+	ExtraOpens         []agent.SpanOpen
+	ExtraCloses        []string
+	ExtraRunningStarts []string
+	SpanColor          int32
+	LandmarkKind       leapmuxv1.LandmarkKind
 	// NoSpan mirrors SpanInfo.NoSpan.
 	// The row carries a span ID but owns no span.
 	// Its span_color stays zero. Persistence must not copy a color from the connector.
@@ -348,7 +349,7 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 	s.messages = append(s.messages, Message{Source: source, AgentSessionID: identity.sessionID, IdempotencyKey: identity.key, Content: append([]byte(nil), content.Original...), SupplementalContent: append([]byte(nil), content.Supplemental...),
 		NativeInputID: content.NativeInputID, NativeTurnID: content.NativeTurnID, InputTurnOutcome: content.InputTurnOutcome,
 		stored:   s.PersistErr == nil,
-		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Opening: span.Opening, Closing: span.Closing, ExtraOpens: slices.Clone(span.ExtraOpens), ExtraCloses: slices.Clone(span.ExtraCloses), SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
+		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Opening: span.Opening, Closing: span.Closing, ExtraOpens: slices.Clone(span.ExtraOpens), ExtraCloses: slices.Clone(span.ExtraCloses), ExtraRunningStarts: slices.Clone(span.ExtraRunningStarts), SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
 		TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if s.PersistErr == nil {
 		if liveCurrent {

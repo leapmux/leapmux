@@ -282,6 +282,7 @@ func (r *agentStopRequest) SettleIdleStop() {
 			if r.scope.publisher == nil || candidate.turnPublisher() == r.scope.publisher {
 				resetSink = candidate
 				resetSink.clearPermissionChecks()
+				resetSink.clearRunningTools()
 				if r.beforeIdleReset != nil {
 					r.beforeIdleReset()
 				}

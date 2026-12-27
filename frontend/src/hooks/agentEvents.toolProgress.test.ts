@@ -3,7 +3,7 @@ import type { MessageSpanIdentity } from '~/lib/messageSpan'
 /// <reference types="vitest/globals" />
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AgentChatMessageSchema, AgentProvider, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { applyNotificationMetadata, dropFinishedToolProgress, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleResultDivider, wireRunningToolToUpdate } from '~/hooks/agentEvents'
 import { parseMessageContent } from '~/lib/messageParser'
@@ -55,23 +55,23 @@ function sessionInfoMessage(info: unknown) {
 }
 
 describe('wireRunningToolToUpdate', () => {
-  it('translates a heartbeat payload', () => {
+  it('translates an elapsed_ms payload', () => {
     expect(wireRunningToolToUpdate({
       span_id: 'toolu_A',
       agent_session_id: SESSION,
       tool_name: 'Bash',
-      elapsed_seconds: 30,
+      elapsed_ms: 30_000,
     }))
       .toEqual({
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
   })
 
   // The store keys an entry by the session and the span together, so the
   // translation must carry the session the producer stated.
   it('reads the agent session the payload states', () => {
-    expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: 'other-session', elapsed_seconds: 30 })?.agentSessionId)
+    expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: 'other-session', elapsed_ms: 30_000 })?.agentSessionId)
       .toBe('other-session')
   })
 
@@ -97,14 +97,14 @@ describe('wireRunningToolToUpdate', () => {
       })
   })
 
-  // A heartbeat supplies no output tail. Retain the tail from the last output frame because the
+  // An elapsed update supplies no output tail. Retain the tail from the last output frame because the
   // two event types report different fields.
 
   it('leaves the tail off an update that states none', () => {
-    expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: SESSION, elapsed_seconds: 30 }))
+    expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: SESSION, elapsed_ms: 30_000 }))
       .toEqual({
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
   })
 
@@ -112,7 +112,7 @@ describe('wireRunningToolToUpdate', () => {
   // The progress update and its row therefore use the same key.
   it('reads a missing or unusable agent session as an empty string', () => {
     for (const value of [undefined, null, 42, {}]) {
-      expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: value, elapsed_seconds: 30 })?.agentSessionId)
+      expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: value, elapsed_ms: 30_000 })?.agentSessionId)
         .toBe('')
     }
   })
@@ -139,11 +139,11 @@ describe('wireRunningToolToUpdate', () => {
       agent_session_id: SESSION,
       tool_name: 'Agent',
       subagent_type: 'Explore',
-      elapsed_seconds: 30,
+      elapsed_ms: 30_000,
     })
     expect(update).toEqual({
       ...span('toolu_A'),
-      elapsedSeconds: 30,
+      elapsedMs: 30_000,
     })
   })
 
@@ -160,12 +160,12 @@ describe('wireRunningToolToUpdate', () => {
     })
   })
 
-  it('leaves `retry` absent when the payload omits it, so a heartbeat cannot clear one', () => {
+  it('leaves `retry` absent when the payload omits it, so an elapsed update cannot clear one', () => {
     const update = wireRunningToolToUpdate({
       span_id: 'toolu_A',
       agent_session_id: SESSION,
       tool_name: 'Bash',
-      elapsed_seconds: 30,
+      elapsed_ms: 30_000,
     })
     expect(update && 'retry' in update).toBe(false)
   })
@@ -187,7 +187,7 @@ describe('wireRunningToolToUpdate', () => {
       span_id: 'toolu_A',
       agent_session_id: SESSION,
       tool_name: 'Bash',
-      elapsed_seconds: 30,
+      elapsed_ms: 30_000,
     })
     expect(update && 'permissionCheck' in update).toBe(false)
   })
@@ -205,23 +205,23 @@ describe('wireRunningToolToUpdate', () => {
       expect(wireRunningToolToUpdate(value)).toBeUndefined()
   })
 
-  it('drops an elapsed time that is not a usable number', () => {
-    // Without validation, NaN and Infinity reach formatDuration and produce an invalid label on the card.
+  it('drops an elapsed duration that is not a usable number', () => {
+    // Without validation, NaN and Infinity produce an invalid start anchor.
     // A negative elapsed time is not a duration.
     for (const elapsed of [
       Number.NaN,
       Number.POSITIVE_INFINITY,
       -5,
-      '30',
+      '30000',
       null,
     ]) {
       const update = wireRunningToolToUpdate({
         span_id: 'toolu_A',
         agent_session_id: SESSION,
         tool_name: 'Bash',
-        elapsed_seconds: elapsed,
+        elapsed_ms: elapsed,
       })
-      expect(update && 'elapsedSeconds' in update).toBe(false)
+      expect(update && 'elapsedMs' in update).toBe(false)
     }
   })
 
@@ -247,19 +247,16 @@ describe('wireRunningToolToUpdate', () => {
     expect(wireRunningToolToUpdate({ span_id: 'toolu_A', agent_session_id: SESSION, retry: null })?.retry).toBeNull()
   })
 
-  it('forwards a zero elapsed time -- the badge, not this, decides it shows nothing', () => {
-    // A zero elapsed time is still a supplied value. The translator must preserve it even when a
-    // normal heartbeat reports a positive value.
-
+  it('forwards a zero elapsed duration -- the Worker emits 0 when a tool span opens', () => {
     expect(wireRunningToolToUpdate({
       span_id: 'toolu_A',
       agent_session_id: SESSION,
       tool_name: 'Bash',
-      elapsed_seconds: 0,
+      elapsed_ms: 0,
     }))
       .toEqual({
         ...span('toolu_A'),
-        elapsedSeconds: 0,
+        elapsedMs: 0,
       })
   })
 
@@ -289,17 +286,24 @@ describe('handleAgentSessionInfo running_tool', () => {
 
   it('applies a running_tool payload to the chat store and consumes the message', () => {
     createRoot((dispose) => {
-      const s = stores()
-      const msg = sessionInfoMessage({
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Bash',
-          elapsed_seconds: 30,
-        },
-      })
-      expect(handleAgentSessionInfo('a1', parseMessageContent(msg), s)).toBe(true)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({ elapsedSeconds: 30 })
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        const msg = sessionInfoMessage({
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Bash',
+            elapsed_ms: 30_000,
+          },
+        })
+        expect(handleAgentSessionInfo('a1', parseMessageContent(msg), s)).toBe(true)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({ startedAtMs: now - 30_000 })
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
@@ -322,7 +326,7 @@ describe('handleAgentSessionInfo running_tool', () => {
           span_id: 'toolu_A',
           agent_session_id: SESSION,
           tool_name: 'Bash',
-          elapsed_seconds: 30,
+          elapsed_ms: 30_000,
         },
       })
       handleAgentMessage('a1', msg, s, 'live')
@@ -342,93 +346,121 @@ describe('handleAgentSessionInfo running_tool', () => {
     })
   })
 
-  it('merges a retry over a heartbeat without rewinding the elapsed time', () => {
+  it('merges a retry over an elapsed anchor without rewinding it', () => {
     createRoot((dispose) => {
-      const s = stores()
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Agent',
-          elapsed_seconds: 90,
-        },
-      })), s)
-      // The retry family reports elapsed_time_seconds 0, which the worker omits.
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Agent',
-          subagent_type: 'Explore',
-          retry: RETRY_WIRE,
-        },
-      })), s)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({
-        elapsedSeconds: 90,
-        retry: RETRY,
-      })
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Agent',
+            elapsed_ms: 90_000,
+          },
+        })), s)
+        // A retry frame omits elapsed_ms so it keeps the anchor unchanged.
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Agent',
+            subagent_type: 'Explore',
+            retry: RETRY_WIRE,
+          },
+        })), s)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({
+          startedAtMs: now - 90_000,
+          retry: RETRY,
+        })
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
 
-  it('clears the retry on the resolved signal and keeps the elapsed time', () => {
+  it('clears the retry on the resolved signal and keeps the start anchor', () => {
     createRoot((dispose) => {
-      const s = stores()
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Agent',
-          elapsed_seconds: 90,
-          retry: RETRY_WIRE,
-        },
-      })), s)
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Agent',
-          retry: null,
-        },
-      })), s)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.retry).toBeUndefined()
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Agent',
+            elapsed_ms: 90_000,
+            retry: RETRY_WIRE,
+          },
+        })), s)
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Agent',
+            retry: null,
+          },
+        })), s)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.retry).toBeUndefined()
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBe(now - 90_000)
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
 
   it('starts and ends the permission check from the running_tool payload', () => {
     createRoot((dispose) => {
-      const s = stores()
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, elapsed_seconds: 90 },
-      })), s)
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, permission_check: true },
-      })), s)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.permissionCheck).toBe(true)
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, permission_check: null },
-      })), s)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.permissionCheck).toBeUndefined()
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, elapsed_ms: 90_000 },
+        })), s)
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, permission_check: true },
+        })), s)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.permissionCheck).toBe(true)
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: { span_id: 'toolu_A', agent_session_id: SESSION, permission_check: null },
+        })), s)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.permissionCheck).toBeUndefined()
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBe(now - 90_000)
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
 
   // The store uses the session ID and span ID together.
-  // A heartbeat must not update another session that reuses the span ID.
+  // An update must not touch another session that reuses the span ID.
   it('keeps the entries of two provider sessions apart', () => {
     createRoot((dispose) => {
-      const s = stores()
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: { span_id: 'toolu_A', agent_session_id: 'sess-1', elapsed_seconds: 30 },
-      })), s)
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        running_tool: { span_id: 'toolu_A', agent_session_id: 'sess-2', elapsed_seconds: 90 },
-      })), s)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A', 'sess-1'))?.elapsedSeconds).toBe(30)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A', 'sess-2'))?.elapsedSeconds).toBe(90)
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: { span_id: 'toolu_A', agent_session_id: 'sess-1', elapsed_ms: 30_000 },
+        })), s)
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          running_tool: { span_id: 'toolu_A', agent_session_id: 'sess-2', elapsed_ms: 90_000 },
+        })), s)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A', 'sess-1'))?.startedAtMs).toBe(now - 30_000)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A', 'sess-2'))?.startedAtMs).toBe(now - 90_000)
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
@@ -438,62 +470,83 @@ describe('handleAgentSessionInfo running_tool', () => {
   // carry its badge, so the progress badge of a running span must survive them.
   it('consumes a running_tool the translation rejects and preserves the progress badge', () => {
     createRoot((dispose) => {
-      const s = stores()
-      s.chatStore.applyToolProgress('a1', {
-        ...span('toolu_A'),
-        elapsedSeconds: 30,
-      })
-      for (const value of [
-        'x',
-        42,
-        {},
-        { agent_session_id: SESSION, tool_name: 'Bash', elapsed_seconds: 30 },
-      ])
-        expect(handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({ running_tool: value })), s)).toBe(true)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({ elapsedSeconds: 30 })
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        s.chatStore.applyToolProgress('a1', {
+          ...span('toolu_A'),
+          elapsedMs: 30_000,
+        })
+        for (const value of [
+          'x',
+          42,
+          {},
+          { agent_session_id: SESSION, tool_name: 'Bash', elapsed_ms: 30_000 },
+        ])
+          expect(handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({ running_tool: value })), s)).toBe(true)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toEqual({ startedAtMs: now - 30_000 })
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
 
   it('clears all tool progress when running_tool is null', () => {
     createRoot((dispose) => {
-      const s = stores()
-      s.chatStore.applyToolProgress('a1', {
-        ...span('toolu_A'),
-        elapsedSeconds: 30,
-        outputTail: 'running',
-      })
-      s.chatStore.applyToolProgress('a1', {
-        ...span('toolu_B'),
-        elapsedSeconds: 60,
-      })
-      s.chatStore.applyToolProgress('a2', {
-        ...span('toolu_A'),
-        elapsedSeconds: 15,
-      })
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        s.chatStore.applyToolProgress('a1', {
+          ...span('toolu_A'),
+          elapsedMs: 30_000,
+          outputTail: 'running',
+        })
+        s.chatStore.applyToolProgress('a1', {
+          ...span('toolu_B'),
+          elapsedMs: 60_000,
+        })
+        s.chatStore.applyToolProgress('a2', {
+          ...span('toolu_A'),
+          elapsedMs: 15_000,
+        })
 
-      expect(handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({ running_tool: null })), s)).toBe(true)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
-      expect(s.chatStore.getToolProgress('a1', span('toolu_B'))).toBeUndefined()
-      expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.elapsedSeconds).toBe(15)
+        expect(handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({ running_tool: null })), s)).toBe(true)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
+        expect(s.chatStore.getToolProgress('a1', span('toolu_B'))).toBeUndefined()
+        expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.startedAtMs).toBe(now - 15_000)
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
 
   it('still applies the scalar keys of a payload that carries both', () => {
     createRoot((dispose) => {
-      const s = stores()
-      handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
-        total_cost_usd: 1.5,
-        running_tool: {
-          span_id: 'toolu_A',
-          agent_session_id: SESSION,
-          tool_name: 'Bash',
-          elapsed_seconds: 30,
-        },
-      })), s)
-      expect(s.agentSessionStore.getInfo('a1').totalCostUsd).toBe(1.5)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      const now = 1_000_000
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const s = stores()
+        handleAgentSessionInfo('a1', parseMessageContent(sessionInfoMessage({
+          total_cost_usd: 1.5,
+          running_tool: {
+            span_id: 'toolu_A',
+            agent_session_id: SESSION,
+            tool_name: 'Bash',
+            elapsed_ms: 30_000,
+          },
+        })), s)
+        expect(s.agentSessionStore.getInfo('a1').totalCostUsd).toBe(1.5)
+        expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBe(now - 30_000)
+      }
+      finally {
+        vi.restoreAllMocks()
+      }
       dispose()
     })
   })
@@ -515,12 +568,12 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
     // a live check cannot survive a turn or agent boundary.
     chatStore.applyToolProgress('a1', {
       ...span('toolu_A'),
-      elapsedSeconds: 30,
+      elapsedMs: 30_000,
       permissionCheck: true,
     })
     chatStore.applyToolProgress('a1', {
       ...span('toolu_B'),
-      elapsedSeconds: 60,
+      elapsedMs: 60_000,
     })
     const agentSessionStore = createAgentSessionStore()
     // The thinking counter and tool badges both describe the live turn.
@@ -647,7 +700,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       const s = boundaryStores()
       s.chatStore.applyToolProgress('a2', {
         ...span('toolu_A'),
-        elapsedSeconds: 45,
+        elapsedMs: 45_000,
       })
       s.agentSessionStore.applyProgress('a2', {
         revision: 1,
@@ -662,7 +715,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       })
       expect(handleAgentSessionInfo('a1', parseMessageContent(reset), s)).toBe(true)
       expectNothingLive(s)
-      expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.elapsedSeconds).toBe(45)
+      expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       expect(s.agentSessionStore.getProgress('a2').thinkingTokens).toBe(120)
       expect(s.agentSessionStore.getProgress('a2').output).toEqual({ bytes: 512, minimum: false })
       dispose()
@@ -704,7 +757,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       s.controlStore.reconcileAgentControls('a1', [req])
       expect(s.controlStore.getRequests('a1')[0]?.agentProvider).toBe(AgentProvider.DEVIN)
       expect(running(s.chatStore)).toHaveLength(2)
-      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       expect(s.agentSessionStore.getProgress('a1').thinkingTokens).toBe(500)
       expect(s.agentSessionStore.getProgress('a1').output?.bytes).toBe(2048)
       dispose()
@@ -725,11 +778,11 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       const s = boundaryStores()
       s.chatStore.applyToolProgress('a2', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       handleAgentInactive('a1', { agentSessionId: 'sess-1' } as unknown as AgentStatusChange, 'live', s)
       expectNothingLive(s)
-      expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(s.chatStore.getToolProgress('a2', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
   })
@@ -742,7 +795,7 @@ describe('dropFinishedToolProgress', () => {
     // finished call cannot leave one behind.
     chatStore.applyToolProgress('a1', {
       ...span('toolu_A'),
-      elapsedSeconds: 30,
+      elapsedMs: 30_000,
       permissionCheck: true,
     })
     return chatStore
@@ -813,7 +866,7 @@ describe('dropFinishedToolProgress', () => {
       }
       const stranger = agentMessage(content, { spanId: 'toolu_A', agentSessionId: 'other-session' })
       dropFinishedToolProgress('a1', stranger, parseMessageContent(stranger), chatStore)
-      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
 
       const own = agentMessage(content, { spanId: 'toolu_A' })
       dropFinishedToolProgress('a1', own, parseMessageContent(own), chatStore)
@@ -842,7 +895,7 @@ describe('dropFinishedToolProgress', () => {
         { spanId: 'toolu_A' },
       )
       dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
-      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
   })
@@ -859,7 +912,7 @@ describe('dropFinishedToolProgress', () => {
         },
       })
       dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
-      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
   })
@@ -869,7 +922,7 @@ describe('dropFinishedToolProgress', () => {
       const chatStore = seeded()
       chatStore.applyToolProgress('a1', {
         ...span('toolu_B'),
-        elapsedSeconds: 60,
+        elapsedMs: 60_000,
       })
       const msg = agentMessage(
         {
@@ -884,7 +937,7 @@ describe('dropFinishedToolProgress', () => {
       )
       dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
-      expect(chatStore.getToolProgress('a1', span('toolu_B'))?.elapsedSeconds).toBe(60)
+      expect(chatStore.getToolProgress('a1', span('toolu_B'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
   })

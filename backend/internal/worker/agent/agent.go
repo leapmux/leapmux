@@ -30,6 +30,11 @@ type SpanInfo struct {
 	Closing         bool
 	ExtraOpens      []SpanOpen
 	ExtraCloses     []string
+	// ExtraRunningStarts lists tool call span IDs started by this row that carry
+	// NoSpan (such as subagent spawns) and therefore open no rail in SpanTracker.
+	// The sink still tracks their elapsed time through running_tool until their
+	// closing row arrives or the turn ends.
+	ExtraRunningStarts []string
 	// NoSpan marks a row that carries a SpanID but deliberately owns no span --
 	// a subagent spawn. Its SpanColor of 0 is the ANSWER, not a gap to fill, so
 	// the persist path must not substitute the connector's color for it. Without
@@ -43,6 +48,7 @@ type SpanInfo struct {
 func (s SpanInfo) Clone() SpanInfo {
 	s.ExtraOpens = slices.Clone(s.ExtraOpens)
 	s.ExtraCloses = slices.Clone(s.ExtraCloses)
+	s.ExtraRunningStarts = slices.Clone(s.ExtraRunningStarts)
 	return s
 }
 
@@ -57,7 +63,8 @@ func (s SpanInfo) IsZero() bool {
 		!s.Closing &&
 		!s.NoSpan &&
 		len(s.ExtraOpens) == 0 &&
-		len(s.ExtraCloses) == 0
+		len(s.ExtraCloses) == 0 &&
+		len(s.ExtraRunningStarts) == 0
 }
 
 // Transition builds the atomic SpanTracker transition carried by s.
@@ -85,6 +92,48 @@ func (s SpanInfo) Transition() spantrack.SpanTransition {
 		}
 	}
 	return transition
+}
+
+// RunningCloses returns the distinct non-empty tool span IDs ended by this row,
+// including NoSpan tool calls (such as subagent spawns) that carry Closing: true.
+func (s SpanInfo) RunningCloses() []string {
+	var closes []string
+	appendUnique := func(id string) {
+		if id == "" || slices.Contains(closes, id) {
+			return
+		}
+		closes = append(closes, id)
+	}
+	if s.Closing {
+		appendUnique(s.SpanID)
+	}
+	for _, spanID := range s.ExtraCloses {
+		appendUnique(spanID)
+	}
+	return closes
+}
+
+// RunningStarts returns the distinct non-empty tool span IDs started by this
+// row that remain open after it, excluding any ID that the same row also closes.
+func (s SpanInfo) RunningStarts() []string {
+	closes := s.RunningCloses()
+	var starts []string
+	appendUnique := func(id string) {
+		if id == "" || slices.Contains(closes, id) || slices.Contains(starts, id) {
+			return
+		}
+		starts = append(starts, id)
+	}
+	if s.Opening && !s.NoSpan {
+		appendUnique(s.SpanID)
+	}
+	for _, open := range s.ExtraOpens {
+		appendUnique(open.SpanID)
+	}
+	for _, spanID := range s.ExtraRunningStarts {
+		appendUnique(spanID)
+	}
+	return starts
 }
 
 // AutoRetryLease keeps a provider owner current through one queue mutation.

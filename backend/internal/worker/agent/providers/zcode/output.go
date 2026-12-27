@@ -1196,20 +1196,10 @@ func (a *Agent) recordZCodeToolStarted(payload zcodeToolUpdated) {
 	// separately, so both are dropped.
 	a.ClearCumulativeOutput(payload.spanID())
 	a.zcodeSinkForToolCall(payload.spanID()).ReportProgress(agent.ResetOutputProgress(payload.spanID()))
-	// This used to broadcast a `zcode_running_tool` session-info key that nothing
-	// read. The shared channel for "which tool is running" is now
-	// contracts.SessionInfoKeyRunningTool, which the tool card renders as a live
-	// badge. ZCode does not feed it yet: the badge shows an elapsed time or a
-	// retry state, and the app-server reports neither for a tool call, so an entry
-	// from here would render nothing. Broadcast one from this site (span_id =
-	// payload.spanID()) once ZCode reports either. The clear needs no code --
-	// the frontend drops a span's entry when its result row lands, and
-	// closeZCodeToolCall already persists that row with Closing: true.
-	//
-	// The other route to a ZCode badge needs nothing from the app-server: the
-	// browser can count from the tool_use row's own timestamp, which would give
-	// every provider a badge at once.
-	// https://github.com/leapmux/leapmux/issues/439
+	// The Worker service tracks running-tool elapsed time uniformly when the
+	// tool span opens in OpenToolSpan, so ZCode needs no provider-specific
+	// running_tool broadcast here. closeZCodeToolCall persists the closing row
+	// with Closing: true, which ends the live entry on both Worker and browser.
 }
 
 // streamZCodeToolProgress reports the native combined byte total when present.

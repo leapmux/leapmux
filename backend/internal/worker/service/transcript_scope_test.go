@@ -296,7 +296,7 @@ func TestStaleTranscriptFrameSpansCannotMutateRetiredOrNewSessionSink(t *testing
 		svc.Output.invalidateExitedProcessSessionInfo("frame-spans-retired", services)
 		require.True(t, rootSink.processOutputRetired.Load())
 		rootSink.sessionInfoMu.Lock()
-		rootSink.activePermissionChecks = map[permissionCheckKey]json.RawMessage{
+		rootSink.activePermissionChecks = map[runningToolSpanKey]json.RawMessage{
 			{sessionID: "sess-1", spanID: "live-span"}: json.RawMessage(`{}`),
 		}
 		rootSink.sessionInfoMu.Unlock()
