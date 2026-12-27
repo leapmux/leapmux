@@ -53,6 +53,7 @@ type optionGroup struct {
 type option struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
+	Vendor        string         `json:"vendor,omitempty"`
 	Description   string         `json:"description,omitempty"`
 	ContextWindow int64          `json:"context_window,omitempty"`
 	SubGroups     optionCatalog  `json:"sub_groups,omitempty"`
@@ -76,6 +77,7 @@ func optionGroupsOf(groups []*leapmuxv1.AvailableOptionGroup) optionCatalog {
 			choices = append(choices, option{
 				ID:            choice.GetId(),
 				Name:          choice.GetName(),
+				Vendor:        choice.GetModelVendor(),
 				Description:   choice.GetDescription(),
 				ContextWindow: choice.GetContextWindow(),
 				SubGroups:     optionGroupsOf(choice.GetSubGroups()),
@@ -149,6 +151,9 @@ func (catalog optionCatalog) appendText(out *strings.Builder, indent string) {
 			fmt.Fprintf(out, "\n%s  %s %s%s", indent, marker, choice.ID, pad)
 			if choice.Name != "" && choice.Name != choice.ID {
 				fmt.Fprintf(out, "  %s", choice.Name)
+			}
+			if choice.Vendor != "" {
+				fmt.Fprintf(out, " [%s]", choice.Vendor)
 			}
 			if choice.ContextWindow != 0 {
 				fmt.Fprintf(out, " (%dk ctx)", choice.ContextWindow/1000)

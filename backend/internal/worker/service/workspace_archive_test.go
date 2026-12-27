@@ -816,6 +816,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	unguarded := map[string]string{
 		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                    "creates a tab, so it addresses no archived one",
 		leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure: "refreshes Worker-wide provider option catalogs, not a tab or workspace",
+		leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure:        "diagnoses Worker-wide agent installation and startup, not a tab or workspace",
 		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:              "creates a tab, so it addresses no archived one",
 		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:              "addresses the workspace, not one tab",
 		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:          "configures Worker-wide agent skills, not a tab or workspace",

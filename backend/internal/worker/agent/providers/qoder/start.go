@@ -26,19 +26,26 @@ var (
 // ProbeCatalog starts an ephemeral Qoder SDK daemon, authenticates, reads
 // custom models and the stream initialize catalog, and exits without
 // registering MCP servers for forms or starting the background usage loop.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, workerArgs, err := spawnQoder(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, workerArgs, err := spawnQoder(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer func() {
 		a.Process.Stop()
 		_ = a.Wait()
 	}()
 	if err := a.openDaemonSession(workerArgs); err != nil {
-		return nil, a.FinalizeStartupCause(err)
+		var signIn leapmuxv1.AgentSignInState
+		if errors.Is(err, errQoderNoAuthenticatedIdentity) {
+			signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+		}
+		return agent.CatalogProbe{SignIn: signIn}, a.FinalizeStartupCause(err)
 	}
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+	}, nil
 }
 
 // qoderAgentEnv pins SDK startup settings and removes inherited session identity.

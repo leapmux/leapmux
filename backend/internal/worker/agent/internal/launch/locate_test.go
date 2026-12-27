@@ -158,10 +158,25 @@ func TestParseCommandProbe(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			results, gotPath := parseCommandProbe(test.output, "probe", []string{"node"}, true)
-			assert.Equal(t, test.result, results["node"])
+			assert.Equal(t, test.result, results["node"].result)
 			assert.Equal(t, test.path, gotPath)
 		})
 	}
+
+	t.Run("command mode distinguishes external and shell callables and rejects bare yes", func(t *testing.T) {
+		t.Parallel()
+		entries, gotPath := parseCommandProbe(
+			"probe:start\nprobe:0:yes:external\nprobe:1:yes:shell\nprobe:2:no\nprobe:complete\n",
+			"probe", []string{"ext", "fn", "gone"}, false,
+		)
+		assert.Empty(t, gotPath)
+		assert.Equal(t, commandProbeEntry{result: ProbeYes, shellCallable: false}, entries["ext"])
+		assert.Equal(t, commandProbeEntry{result: ProbeYes, shellCallable: true}, entries["fn"])
+		assert.Equal(t, commandProbeEntry{result: ProbeNo, shellCallable: false}, entries["gone"])
+
+		bad, _ := parseCommandProbe("probe:start\nprobe:0:yes\nprobe:complete\n", "probe", []string{"ext"}, false)
+		assert.Nil(t, bad)
+	})
 }
 
 // TestLaunchLocatorValid pins that a locator states exactly one way to find the

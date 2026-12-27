@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -1430,7 +1431,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		cached := loadCachedProviderOptionCatalogs(ctx, svc.Queries)
 		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
 		for _, provider := range providers {
-			available = append(available, buildAvailableAgentProvider(registry, provider, cached[provider]))
+			available = append(available, buildAvailableAgentProvider(svc.Agents, provider, cached[provider]))
 		}
 		sendProtoResponse(sender, &leapmuxv1.ListAvailableProvidersResponse{Providers: available})
 	})
@@ -1454,51 +1455,55 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// opts carries the startup timeout. The Manager starts it when the probe
 		// runs, because the probe can first wait for the probes of other providers.
 		opts := svc.baseAgentOptions("", "", provider)
-		groups, err := svc.Agents.ProbeProviderOptionCatalog(ctx, provider, opts)
+		probe, err := svc.Agents.ProbeProviderOptionCatalog(ctx, provider, opts, true)
 		if err != nil {
 			switch {
 			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
 				_ = sender.SendError(int32(codes.Canceled), "provider catalog refresh canceled")
-			case errors.Is(err, context.DeadlineExceeded):
-				_ = sender.SendError(int32(codes.DeadlineExceeded), "provider catalog refresh timed out")
 			case errors.Is(err, agent.ErrManagerClosed):
 				sendUnavailable(sender, "worker is shutting down")
+			case probe.SignIn == leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT:
+				sendFailedPrecondition(sender, "the agent is not signed in on this Worker")
 			case errors.Is(err, agent.ErrStartupCanceled):
 				sendFailedPrecondition(sender, "provider requires interactive credential approval; start a session to refresh its models")
 			case errors.Is(err, agent.ErrCatalogProbeControlRefused):
 				sendFailedPrecondition(sender, "provider requires interactive approval; start a session to refresh its models")
+			case errors.Is(err, context.DeadlineExceeded):
+				_ = sender.SendError(int32(codes.DeadlineExceeded), "provider catalog refresh timed out")
 			default:
-				sendFailedPrecondition(sender, err.Error())
+				sendFailedPrecondition(sender, svc.Agents.RedactProbeError(ctx, provider, opts, err))
 			}
 			return
 		}
-		var cachedForResponse []*leapmuxv1.AvailableOptionGroup
-		if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
-			persistSanitizedProviderOptionCatalog(bgCtx(), svc.Queries, provider, sanitized)
-			cachedForResponse = sanitized
-		} else {
-			cachedForResponse = loadCachedProviderOptionCatalogs(ctx, svc.Queries)[provider]
-		}
+		cachedForResponse := svc.persistProbedCatalog(provider, probe.OptionGroups, probe.SignIn, probe.Cached)
 		sendProtoResponse(sender, &leapmuxv1.RefreshProviderOptionCatalogResponse{
-			Provider: buildAvailableAgentProvider(registry, provider, cachedForResponse),
+			Provider: buildAvailableAgentProvider(svc.Agents, provider, cachedForResponse),
 		})
 	})
+
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure, dispatchTracked, svc.handleDiagnoseAgentProvider)
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, dispatchPlain, handleWatchEvents(svc))
 }
 
 func buildAvailableAgentProvider(
-	registry *agent.Registry,
+	agents *agent.Manager,
 	provider leapmuxv1.AgentProvider,
-	cached []*leapmuxv1.AvailableOptionGroup,
+	cached cachedProviderCatalog,
 ) *leapmuxv1.AvailableAgentProvider {
+	registry := agents.Registry()
 	reg, _ := registry.Registration(provider)
 	launchDefaults := resolveLaunchOptions(registry, nil, provider, false).Options
-	preLaunch := registry.PreLaunchOptionGroups(provider, cached, launchDefaults[agent.OptionIDModel])
+	preLaunch := registry.PreLaunchOptionGroups(provider, cached.groups, launchDefaults[agent.OptionIDModel])
 	if resolved := registry.ResolvePreLaunchModel(preLaunch, provider, launchDefaults[agent.OptionIDModel]); resolved != "" {
 		launchDefaults[agent.OptionIDModel] = resolved
 	}
+	preLaunch = agents.CompleteCatalog(preLaunch, provider)
 	optionGroups := overlayOptionGroupCurrents(preLaunch, launchDefaults)
+	var updatedAt string
+	if len(cached.groups) > 0 && !cached.updatedAt.IsZero() {
+		updatedAt = cached.updatedAt.UTC().Format(time.RFC3339)
+	}
 	return &leapmuxv1.AvailableAgentProvider{
 		SupportsAdditionalDirs:         reg.Directories.Fresh,
 		ChecksAdditionalDirsAtStart:    reg.Directories.CheckAtStart,
@@ -1507,7 +1512,7 @@ func buildAvailableAgentProvider(
 		Provider:                       provider,
 		PermissionPresets:              registry.PermissionPresets(provider),
 		OptionGroups:                   optionGroups,
-		SupportsCatalogRefresh:         !reg.StaticCatalogOnly && reg.ProbeCatalog != nil,
+		OptionGroupsUpdatedAt:          updatedAt,
 	}
 }
 

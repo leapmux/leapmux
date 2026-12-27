@@ -20,7 +20,7 @@ A Worker is the part of LeapMux that runs on a machine and starts the agents, te
 
 Each machine gets an icon for its operating system (Linux, macOS, or Windows) and a color from the active theme palette when it registers or starts for the first time. When you have more than one machine, LeapMux shows the machine's colored icon on checkouts, folders, and tabs so you can tell which machine owns each one. Tabs inside a checkout or folder omit the repeated machine icon unless a child tab runs on a different machine.
 
-Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open its `⋯` menu, or right-click the row, for its version, its operating system, and all actions. Double-click the name to change it.
+Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open its `⋯` menu, or right-click the row, for its version, its operating system, and all actions — including **Check Agents…**, which opens **Preferences → Agents** with that machine expanded. Double-click the name to change it.
 
 ### Change a machine's icon and color
 

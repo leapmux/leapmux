@@ -21,8 +21,11 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -838,6 +841,10 @@ func InstalledVersion() (string, error) {
 		}
 		script = absolute
 	}
+	return installedVersionForScript(script)
+}
+
+func installedVersionForScript(script string) (string, error) {
 	if script == "" || !fileExists(script) {
 		return "", errors.New("the ZCode installation has no bundled script")
 	}
@@ -846,4 +853,107 @@ func InstalledVersion() (string, error) {
 		return "", errors.New("cannot identify the desktop version of the selected ZCode script")
 	}
 	return version, nil
+}
+
+type zcodeInspectDeps struct {
+	resolve          zcodeResolveDeps
+	lookupCommand    func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup
+	cliVersion       func(ctx context.Context, locator launch.Locator, label string, opts agent.Options, timeout time.Duration) (string, error)
+	installedVersion func(script string) (string, error)
+}
+
+func zcodeProductionInspectDeps() zcodeInspectDeps {
+	return zcodeInspectDeps{
+		resolve: zcodeProductionDeps(),
+		lookupCommand: func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup {
+			return launch.Binaries(name).Lookup(ctx, shellPath, loginShell)
+		},
+		cliVersion:       providerkit.CLIVersion,
+		installedVersion: installedVersionForScript,
+	}
+}
+
+// inspectInstallation describes the ZCode program that resolveZCodeLaunch selects.
+func inspectInstallation(ctx context.Context, opts agent.Options) agent.Installation {
+	return inspectInstallationWith(ctx, opts, zcodeProductionInspectDeps())
+}
+
+func inspectInstallationWith(ctx context.Context, opts agent.Options, deps zcodeInspectDeps) agent.Installation {
+	timeout := opts.EffectiveAPITimeout()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	shell := opts.Shell
+	if shell == "" {
+		shell = terminal.ResolveDefaultShell()
+	}
+
+	spec, res := resolveZCodeLaunchWith(ctx, shell, opts.LoginShell, deps.resolve)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return agent.Installation{VersionErr: ctxErr}
+	}
+	override := strings.TrimSpace(deps.resolve.getenv(zcodeScriptEnvOverride))
+	if res != launch.Found {
+		return agent.Installation{Override: override}
+	}
+	if override != "" {
+		script := override
+		if len(spec.PrefixArgs) > 0 {
+			script = spec.PrefixArgs[0]
+		}
+		version, err := deps.installedVersion(script)
+		return agent.Installation{
+			Override:   override,
+			Path:       override,
+			Version:    version,
+			VersionErr: err,
+		}
+	}
+	if candidates := spec.Candidates(); len(candidates) > 0 {
+		cmdName := candidates[0]
+		lookup := deps.lookupCommand(ctx, shell, opts.LoginShell, cmdName)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return agent.Installation{VersionErr: ctxErr}
+		}
+		inst := agent.Installation{
+			Command:       cmdName,
+			ShellCallable: lookup.ShellCallable,
+		}
+		if !lookup.ShellCallable {
+			path, pathRes := deps.resolve.resolveProgramPath(ctx, shell, opts.LoginShell, cmdName)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return agent.Installation{VersionErr: ctxErr}
+			}
+			if pathRes == launch.ProbeYes && path != "" {
+				inst.Path = path
+			}
+		}
+		remaining := timeout
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining = time.Until(deadline)
+			if remaining <= 0 {
+				return agent.Installation{VersionErr: context.DeadlineExceeded}
+			}
+		}
+		version, versionErr := deps.cliVersion(ctx, launch.Binaries(cmdName), "ZCode", opts, remaining)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if versionErr == nil {
+				versionErr = ctxErr
+			}
+			return agent.Installation{VersionErr: versionErr}
+		}
+		inst.Version = version
+		inst.VersionErr = versionErr
+		return inst
+	}
+	var script string
+	if len(spec.PrefixArgs) > 0 {
+		script = spec.PrefixArgs[0]
+	}
+	version, err := deps.installedVersion(script)
+	return agent.Installation{
+		Path:       script,
+		Version:    version,
+		VersionErr: err,
+	}
 }

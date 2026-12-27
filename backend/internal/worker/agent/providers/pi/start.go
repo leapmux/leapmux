@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -83,21 +84,36 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `pi --mode rpc --no-session`, runs `get_state` and
 // `get_available_models`, and exits without creating a session file or writing
 // a steer extension.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, err := launchPi(ctx, opts, agent.NewProbeProviderServices(), piLaunchSpec{
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, cleanup, err := launchPi(ctx, opts, services, piLaunchSpec{
 		baseArgs: []string{"--mode", "rpc", "--no-session"},
 	})
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer cleanup()
 	timeout := opts.EffectiveStartupTimeout()
 	modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
 	if err != nil {
-		return nil, a.FormatStartupError(CommandGetAvailableModels, err)
+		return agent.CatalogProbe{}, a.FormatStartupError(CommandGetAvailableModels, err)
 	}
-	a.applyAvailableModels(modelsRaw)
-	return a.OptionGroups(), nil
+	var signIn leapmuxv1.AgentSignInState
+	if len(bytes.TrimSpace(modelsRaw)) > 0 {
+		if decodeErr := a.applyAvailableModels(modelsRaw); decodeErr == nil {
+			a.Mu.Lock()
+			hasModels := len(a.availableModels) > 0
+			a.Mu.Unlock()
+			if hasModels {
+				signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN
+			} else {
+				signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+			}
+		}
+	}
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       signIn,
+	}, nil
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
@@ -179,8 +195,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
 	if err != nil {
 		slog.Warn("pi get_available_models failed", "agent_id", a.AgentID(), "error", err)
-	} else {
-		a.applyAvailableModels(modelsRaw)
+	} else if err := a.applyAvailableModels(modelsRaw); err != nil {
+		slog.Warn("pi get_available_models unmarshal failed", "agent_id", a.AgentID(), "error", err)
 	}
 
 	// 3. The stored model and effort.

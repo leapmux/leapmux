@@ -157,19 +157,42 @@ func (a *Agent) applyStartupOptions(ctx context.Context, opts agent.Options) err
 }
 
 // ProbeCatalog reads the models without a session.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
 	startup, cancel := context.WithTimeout(ctx, opts.EffectiveStartupTimeout())
 	defer cancel()
 	opts.ExtraEnv = nil
-	a, _, err := connect(startup, opts, agent.NewProbeProviderServices(), false)
+	a, _, err := connect(startup, opts, services, false)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer a.Stop()
 	var options modelOptions
 	if err := a.gateway.call(startup, methodModelOptions, map[string]any{}, &options); err != nil {
-		return nil, fmt.Errorf("read the Hermes models: %w", err)
+		return agent.CatalogProbe{}, fmt.Errorf("read the Hermes models: %w", err)
 	}
 	current := modelRef{provider: options.Provider, model: options.Model}
-	return optionGroups(sessionSettings{model: current}, convertModelOptions(options, current)), nil
+	return agent.CatalogProbe{
+		OptionGroups: optionGroups(sessionSettings{model: current}, convertModelOptions(options, current)),
+		SignIn:       hermesSignInState(options),
+	}, nil
+}
+
+func hermesSignInState(options modelOptions) leapmuxv1.AgentSignInState {
+	if len(options.Providers) == 0 {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	allFalse := true
+	for _, provider := range options.Providers {
+		if provider.Authenticated == nil {
+			allFalse = false
+			continue
+		}
+		if *provider.Authenticated {
+			return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN
+		}
+	}
+	if allFalse {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+	}
+	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
 }

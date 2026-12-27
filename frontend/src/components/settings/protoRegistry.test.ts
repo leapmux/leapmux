@@ -791,6 +791,7 @@ describe('buildProtoRows', () => {
   // has a nav group.
   it('gives every CategoryId a nav group', () => {
     const declared: Record<CategoryId, true> = {
+      'agents': true,
       'devtools': true,
       'desktop': true,
       'appearance': true,

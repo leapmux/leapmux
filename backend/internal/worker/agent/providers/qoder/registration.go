@@ -127,14 +127,16 @@ func qoderOutputStyleGroup(current string, styles []string) *leapmuxv1.Available
 func Registration() agent.Registration {
 	directory := agentDirSpec()
 	return agent.Registration{
-		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
-		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		AgentDir:     &directory,
-		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER,
-		Plugin:       qoderProvider{},
-		Start:        Start,
-		ProbeCatalog: ProbeCatalog,
-		Locator:      qoderLocator,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		AgentDir:            &directory,
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER,
+		Plugin:              qoderProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		InspectInstallation: providerkit.InspectCLI(qoderLocator, "Qoder"),
+		CredentialVariables: []string{"QODER_JOB_TOKEN", "QODER_SERVICE_ACCOUNT_KEY", "QODER_PERSONAL_ACCESS_TOKEN"},
+		Locator:             qoderLocator,
 		// The account decides which models exist, so the catalog is read from the
 		// open session rather than declared here.
 		DefaultModels: nil,

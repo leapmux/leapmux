@@ -44,6 +44,12 @@ The agent that wrote the change can start the reviewer itself. [Install the Agen
 
 The reviewer opens as a child tab. Your agent waits for it, compares each reported problem with the code, and tells you which ones are real.
 
+To run two reviewers from contrasting model vendors in parallel and merge their findings, pass `--reviewers 2` (or repeat `--provider`):
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## From a script
 
 A script needs a reply that it can read. With `--output-schema`, LeapMux checks the reply against a JSON Schema. When the reply does not match, LeapMux asks the agent again, at most two times.

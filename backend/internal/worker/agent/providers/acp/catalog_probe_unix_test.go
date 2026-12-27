@@ -43,13 +43,13 @@ done
 
 	afterHandshakeCalled := false
 	afterProbeCalled := false
-	groups, err := ProbeCatalog(t.Context(), agentapi.Options{
+	probe, err := ProbeCatalog(t.Context(), agentapi.Options{
 		AgentID:        "acp-probe-test",
 		WorkingDir:     t.TempDir(),
 		Shell:          "/bin/sh",
 		StartupTimeout: 10 * time.Second,
 		ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
-	}, StartSpec[Base]{
+	}, agentapi.NewProbeProviderServices(), StartSpec[Base]{
 		Registration: agentapi.Registration{Locator: launch.Binaries("fake-acp-probe")},
 		ProviderName: "fake-acp",
 		NewAgent:     func() *Base { return &Base{} },
@@ -73,24 +73,24 @@ done
 	assert.False(t, afterHandshakeCalled)
 	assert.True(t, afterProbeCalled)
 
-	modelGroup := optionids.GroupByID(groups, agentapi.OptionIDModel)
+	modelGroup := optionids.GroupByID(probe.OptionGroups, agentapi.OptionIDModel)
 	require.NotNil(t, modelGroup)
 	assert.Equal(t, "model-b", modelGroup.GetCurrentValue())
 	require.Len(t, modelGroup.GetOptions(), 2)
 
-	modeGroup := optionids.GroupByID(groups, agentapi.OptionIDPermissionMode)
+	modeGroup := optionids.GroupByID(probe.OptionGroups, agentapi.OptionIDPermissionMode)
 	require.NotNil(t, modeGroup)
 	assert.Equal(t, "plan", modeGroup.GetCurrentValue())
 	require.Len(t, modeGroup.GetOptions(), 2)
 
-	effortGroup := optionids.GroupByID(groups, "reasoning_effort")
+	effortGroup := optionids.GroupByID(probe.OptionGroups, "reasoning_effort")
 	require.NotNil(t, effortGroup)
 	require.Len(t, effortGroup.GetOptions(), 2)
 
 	// Confirm canceling the parent context terminates promptly.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = ProbeCatalog(ctx, agentapi.Options{WorkingDir: t.TempDir(), Shell: "/bin/sh"}, StartSpec[Base]{
+	_, err = ProbeCatalog(ctx, agentapi.Options{WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agentapi.NewProbeProviderServices(), StartSpec[Base]{
 		Registration: agentapi.Registration{Locator: launch.Binaries("fake-acp-probe")},
 		ProviderName: "fake-acp",
 		NewAgent:     func() *Base { return &Base{} },

@@ -22,7 +22,9 @@ const availableModels = `{"models":[` +
 
 // withCatalog gives the rig's agent the probe's catalog.
 func withCatalog(r *rig) *rig {
-	r.agent.applyAvailableModels(json.RawMessage(availableModels))
+	if err := r.agent.applyAvailableModels(json.RawMessage(availableModels)); err != nil {
+		panic(err)
+	}
 	return r
 }
 
@@ -305,7 +307,7 @@ const reasoningModels = `{"models":[` +
 func TestUpdateSettingsKeepsTheHeldLevelAcrossAModelSwitch(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(reasoningModels)))
 	r.agent.Mu.Lock()
 	r.agent.thinkingLevel = "low"
 	r.agent.effectiveThinking = "low"
@@ -333,7 +335,7 @@ func TestUpdateSettingsKeepsTheHeldLevelAcrossAModelSwitch(t *testing.T) {
 func TestUpdateSettingsTakesOmpsClampOfTheHeldLevelOnAModelSwitch(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(reasoningModels)))
 	r.agent.Mu.Lock()
 	r.agent.thinkingLevel = "xhigh"
 	r.agent.effectiveThinking = "xhigh"
@@ -430,7 +432,7 @@ func TestUpdateSettingsAppliesAutoThatOmpAnnouncesNoLevelFor(t *testing.T) {
 func TestUpdateSettingsKeepsAutoAcrossAModelSwitch(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(reasoningModels)))
 	r.agent.Mu.Lock()
 	r.agent.thinkingLevel = agent.EffortAuto
 	r.agent.effectiveThinking = "xhigh"
@@ -476,7 +478,7 @@ func TestUpdateSettingsRestartsForARefusedAuto(t *testing.T) {
 func TestUpdateSettingsLetsOmpKeepItsLevelOnASwitchWithoutEffort(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(reasoningModels)))
 	r.agent.Mu.Lock()
 	r.agent.thinkingLevel = "xhigh"
 	r.agent.effectiveThinking = "xhigh"
@@ -504,7 +506,7 @@ func TestUpdateSettingsLetsOmpKeepItsLevelOnASwitchWithoutEffort(t *testing.T) {
 func TestUpdateSettingsKeepsAnOfferedLevelOnASwitchWithoutEffort(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(reasoningModels)))
 	r.agent.Mu.Lock()
 	r.agent.thinkingLevel = "low"
 	r.agent.effectiveThinking = "low"

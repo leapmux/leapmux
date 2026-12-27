@@ -187,7 +187,8 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 	output, err := probe.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	results, _ := parseCommandProbe(string(output), nonce, names, false)
-	require.Equal(t, map[string]ProbeResult{missing: ProbeNo, candidate: ProbeYes}, results)
+	require.Equal(t, ProbeNo, results[missing].result)
+	require.Equal(t, ProbeYes, results[candidate].result)
 }
 
 func assertWindowsPowerShellFunction(t *testing.T, shell, directory string, configure func(*exec.Cmd)) {

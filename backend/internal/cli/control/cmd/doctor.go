@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -49,6 +50,16 @@ func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
 		Examples: []cli.Example{
 			{Command: "leapmux doctor"},
 			{Comment: "Inspect diagnostics as JSON.", Command: "leapmux doctor --json"},
+			{Comment: "Check one coding agent across your Workers.", Command: "leapmux doctor --provider codex"},
+			{Comment: "Check every coding agent on one Worker.", Command: "leapmux doctor --provider all --worker self"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.String("provider", "", `check one agent provider (such as codex) or "all"`)
+			addWorkerFilterFlag(fs)
+			fs.Bool("refresh", false, "ignore cached provider probes of the last minute (requires --provider)")
+		},
+		FlagComplete: map[string]cobra.CompletionFunc{
+			"provider": completeDoctorProviderFlag,
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
 			return runDoctor(inv, workerTimeout)
@@ -195,6 +206,19 @@ func (r doctorReport) RenderText(w io.Writer) error {
 }
 
 func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
+	providerRaw := strings.TrimSpace(stringFlag(inv, "provider"))
+	hasWorker := inv.Changed(workerFlag)
+	refresh := boolFlag(inv, "refresh")
+	if providerRaw != "" || inv.Changed("provider") {
+		if providerRaw == "" {
+			return nil, cli.Usagef("--provider requires a provider name or \"all\"")
+		}
+		return runDoctorProvider(inv, providerRaw, refresh)
+	}
+	if hasWorker || refresh {
+		return nil, cli.Usagef("--worker and --refresh require --provider")
+	}
+
 	report := doctorReport{
 		CLIVersion: version.Format(),
 		Healthy:    true,

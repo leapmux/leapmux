@@ -55,9 +55,16 @@ func TestDialectRenderProbeMatchesRenderCommandProbe(t *testing.T) {
 				want := resolveDialect(shell).renderProbe(nonce, candidates, nativeOnly, loginShell)
 				assert.Equal(t, want, got, "shell=%s nativeOnly=%t loginShell=%t", shell, nativeOnly, loginShell)
 				assert.Contains(t, got, nonce+":start")
-				assert.Contains(t, got, nonce+":0:yes")
+				if nativeOnly {
+					assert.Contains(t, got, nonce+":0:yes")
+					assert.Contains(t, got, nonce+":1:yes")
+				} else {
+					assert.Contains(t, got, nonce+":0:yes:external")
+					assert.Contains(t, got, nonce+":0:yes:shell")
+					assert.Contains(t, got, nonce+":1:yes:external")
+					assert.Contains(t, got, nonce+":1:yes:shell")
+				}
 				assert.Contains(t, got, nonce+":0:no")
-				assert.Contains(t, got, nonce+":1:yes")
 				assert.Contains(t, got, nonce+":1:no")
 				assert.Contains(t, got, nonce+":complete")
 			}

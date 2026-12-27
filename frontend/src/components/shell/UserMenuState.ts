@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
@@ -78,6 +78,29 @@ const [address, setAddress] = createSignal<PreferencesAddressHandle | null>(null
  */
 let openedByPush = false
 
+export type PreferencesTargetCategory = 'devtools' | 'agents'
+
+interface PreferencesTarget {
+  category: PreferencesTargetCategory
+  route: string
+}
+
+const [targetSignal, setTargetSignal] = createSignal<PreferencesTarget | null>(null)
+let targetScopeCleanup: (() => void) | null = null
+
+export function preferencesTarget(category: PreferencesTargetCategory): string | null {
+  const current = targetSignal()
+  return current?.category === category
+    ? current.route
+    : null
+}
+
+export function clearPreferencesTarget(): void {
+  targetScopeCleanup?.()
+  targetScopeCleanup = null
+  setTargetSignal(null)
+}
+
 /**
  * Registers the router with the Preferences state. Mounts once, at the app
  * root, inside the Router.
@@ -99,12 +122,14 @@ export const PreferencesAddress: Component = () => {
     back: () => navigate(-1),
   })
   createEffect(() => {
-    if (params[PREFERENCES_PARAM] !== 'devtools')
-      clearDevtoolsTarget()
+    const param = params[PREFERENCES_PARAM]
+    const current = untrack(targetSignal)
+    if (current && param !== current.category)
+      clearPreferencesTarget()
   })
   onCleanup(() => {
     setAddress(null)
-    clearDevtoolsTarget()
+    clearPreferencesTarget()
     // The claim goes with the tree that made it. This unmounts under a running
     // app -- the app-root ErrorBoundary tears its subtree down when it catches,
     // and the desktop launcher does the same when the connection drops -- and
@@ -118,34 +143,32 @@ export const PreferencesAddress: Component = () => {
 
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
 const [showTroubleshootingDialog, setShowTroubleshootingDialog] = createSignal(false)
-const [devtoolsTarget, setDevtoolsTargetSignal] = createSignal<string | null>(null)
-let targetScopeCleanup: (() => void) | null = null
 
-export { devtoolsTarget }
-
-export function clearDevtoolsTarget(): void {
-  targetScopeCleanup?.()
-  targetScopeCleanup = null
-  setDevtoolsTargetSignal(null)
-}
-
-export function openDevtools(targetRoute?: string): void {
-  clearDevtoolsTarget()
-  if (targetRoute) {
+export function openPreferencesTarget(category: PreferencesTargetCategory, route?: string): void {
+  clearPreferencesTarget()
+  if (route) {
     const signal = currentWorkerTrustScope()?.signal
     if (signal?.aborted) {
-      setDevtoolsTargetSignal(null)
+      setTargetSignal(null)
     }
     else {
-      setDevtoolsTargetSignal(targetRoute)
+      setTargetSignal({ category, route })
       if (signal) {
-        const onAbort = () => clearDevtoolsTarget()
+        const onAbort = () => clearPreferencesTarget()
         signal.addEventListener('abort', onAbort, { once: true })
         targetScopeCleanup = () => signal.removeEventListener('abort', onAbort)
       }
     }
   }
-  openPreferences('devtools')
+  openPreferences(category)
+}
+
+export function openDevtools(targetRoute?: string): void {
+  openPreferencesTarget('devtools', targetRoute)
+}
+
+export function openAgentDiagnostics(workerId?: string): void {
+  openPreferencesTarget('agents', workerId)
 }
 
 /**
@@ -171,8 +194,9 @@ export function showPreferencesDialog(): string | null {
  * Router.
  */
 export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
-  if (category !== 'devtools')
-    clearDevtoolsTarget()
+  const current = targetSignal()
+  if (current && category !== current.category)
+    clearPreferencesTarget()
   const here = address()
   if (!here)
     return
@@ -191,7 +215,7 @@ export function openDevtoolsFromNativeMenu(): void {
 
 /** Close the Preferences dialog. */
 export function closePreferences(): void {
-  clearDevtoolsTarget()
+  clearPreferencesTarget()
   const here = address()
   if (!here)
     return

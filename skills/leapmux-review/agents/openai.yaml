@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Review"
-  short_description: "Get a second opinion from an agent of another provider"
-  default_prompt: "Use the leapmux-review skill to get an independent read-only review from another provider, and check its findings."
+  short_description: "Get a review from one or more agents of contrasting vendors"
+  default_prompt: "Use the leapmux-review skill to get an independent read-only review from one or more contrasting agents, verify each finding in the code, and report the result."

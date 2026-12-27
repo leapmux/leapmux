@@ -74,8 +74,12 @@ type Catalog struct {
 	// vendorModels and providerNames serve a person who reads the prices. See Search.
 	vendorModels  []vendorModel
 	providerNames map[string]string
-	// windows holds each answer of ContextWindow. The option groups of an agent ask for the same models again and again.
-	windows sync.Map
+	// vendors is the normalized set of first-party model vendors from the catalog.
+	vendors map[string]struct{}
+	// windows and vendorCache hold each answer of ContextWindow and Vendor.
+	// The option groups of an agent ask for the same models again and again.
+	windows     sync.Map
+	vendorCache sync.Map
 }
 
 // Parse reads a compressed catalog. The Catalog keeps data, so the caller must not change it.
@@ -133,6 +137,12 @@ func parseWithin(data []byte, limit int64) (*Catalog, error) {
 	catalog.vendorSpellings = vendorSpellings(catalog.names)
 	catalog.commonWindows = commonWindows(catalog.models)
 	catalog.vendorModels = vendorModels(doc.Vendors, doc.Models, doc.Names)
+	catalog.vendors = make(map[string]struct{}, len(doc.Vendors))
+	for _, v := range doc.Vendors {
+		if norm := NormalizeKey(v); norm != "" {
+			catalog.vendors[norm] = struct{}{}
+		}
+	}
 	catalog.providerNames = make(map[string]string, len(doc.Providers))
 	for id, provider := range doc.Providers {
 		catalog.providerNames[NormalizeKey(id)] = provider.Name

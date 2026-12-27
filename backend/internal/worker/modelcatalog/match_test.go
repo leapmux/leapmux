@@ -153,3 +153,43 @@ func TestContextWindow(t *testing.T) {
 		assert.Equal(t, tc.want, catalog.ContextWindow(tc.provider, tc.reported), name)
 	}
 }
+
+func TestVendor(t *testing.T) {
+	t.Parallel()
+
+	doc := `{
+		"schemaVersion": 1,
+		"version": "v-test",
+		"updatedAt": "` + testUpdatedAt + `",
+		"vendors": ["anthropic", "openai"],
+		"providers": {},
+		"models": {
+			"anthropic/claude-opus-4-6": {},
+			"anthropic/claude-sonnet-4-6": {},
+			"openrouter/anthropic/claude-sonnet-4-6": {},
+			"openai/gpt-5.6-terra": {},
+			"host-only/custom-model": {}
+		},
+		"names": {
+			"opus": "anthropic/claude-opus-4-6",
+			"claude-sonnet-4-6": "anthropic/claude-sonnet-4-6",
+			"gpt-5.6-terra": "openai/gpt-5.6-terra"
+		}
+	}`
+	catalog, err := Parse(compress(t, doc))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	for name, want := range map[string]string{
+		"opus":                                   "anthropic",
+		"openrouter/anthropic/claude-sonnet-4-6": "anthropic",
+		"gpt-5-6-terra-medium":                   "openai",
+		"host-only/custom-model":                 "",
+		"my-custom-model":                        "",
+	} {
+		assert.Equal(t, want, catalog.Vendor(name), name)
+		// Second call exercises the sync.Map cache.
+		assert.Equal(t, want, catalog.Vendor(name), name+" (cached)")
+	}
+}

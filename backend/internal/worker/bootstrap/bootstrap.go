@@ -389,8 +389,12 @@ func Wire(p Params) *Wiring {
 	egress := browser.NewEgressDialer(httpproxy.FromEnvironment().ProxyFunc())
 	svc.BrowserEgress = egress
 	svc.SetBrowserManager(newBrowserManager(p, svc, egress, siblings.client))
-	agents.SetContextWindowLookup(func(provider leapmuxv1.AgentProvider, model string) int64 {
-		return svc.ModelCatalog.Catalog().ContextWindow(agents.Registry().ModelCatalogProvider(provider), model)
+	agents.SetModelFactsLookup(func(provider leapmuxv1.AgentProvider, model string) agent.ModelFacts {
+		catalog := svc.ModelCatalog.Catalog()
+		return agent.ModelFacts{
+			ContextWindow: catalog.ContextWindow(agents.Registry().ModelCatalogProvider(provider), model),
+			Vendor:        catalog.Vendor(model),
+		}
 	})
 	usageEngine, err := usage.NewEngine(usage.EngineConfig{
 		SQLDB:             p.DB,

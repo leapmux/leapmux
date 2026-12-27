@@ -2,7 +2,6 @@ package ohmypi
 
 import (
 	"encoding/json"
-	"log/slog"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -114,19 +113,20 @@ func modelEfforts(m ompModel) []*agent.EffortInfo {
 
 // applyAvailableModels stores the catalog a get_available_models response states.
 // A response that yields no model leaves the catalog as it was, rather than
-// blanking the model picker.
-func (a *Agent) applyAvailableModels(raw json.RawMessage) {
+// blanking the model picker. Decode errors are returned so catalog probes can
+// distinguish a malformed reply from an empty model list.
+func (a *Agent) applyAvailableModels(raw json.RawMessage) error {
 	models, err := modelInfos(raw)
 	if err != nil {
-		slog.Warn("omp get_available_models decode failed", "agent_id", a.AgentID(), "error", err)
-		return
+		return err
 	}
 	if len(models) == 0 {
-		return
+		return nil
 	}
 	a.Mu.Lock()
 	a.availableModels = models
 	a.Mu.Unlock()
+	return nil
 }
 
 // providerForModel returns the provider of a model the caller identified by its id

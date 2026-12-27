@@ -327,11 +327,23 @@ _Does not support `-q` / `--quiet`._
 leapmux doctor [flags]
 ```
 
+| Flag | Description |
+|---|---|
+| `--provider string` | check one agent provider (such as codex) or "all" |
+| `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
+| `--refresh` | ignore cached provider probes of the last minute (requires `--provider`) |
+
 ```sh
 leapmux doctor
 
 # Inspect diagnostics as JSON.
 leapmux doctor --json
+
+# Check one coding agent across your Workers.
+leapmux doctor --provider codex
+
+# Check every coding agent on one Worker.
+leapmux doctor --provider all --worker self
 ```
 
 ## `leapmux guide`

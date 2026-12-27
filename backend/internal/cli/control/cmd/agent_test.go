@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +22,8 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -1132,7 +1135,7 @@ func TestSpawnedAgentLineage_ParentChildrenAndList(t *testing.T) {
 			}
 			return nil, connect.NewError(connect.CodeUnimplemented, method)
 		}}
-		hub := &recordingHub{workers: workerRows("worker-A")}
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}
 		startSpawnIPC(t, hub, dispA)
 		t.Setenv(controlenv.TabIDVariable, childID)
 		t.Setenv(controlenv.TabTypeVariable, "agent")
@@ -1316,7 +1319,7 @@ func TestNoticeIgnoredHubEnv(t *testing.T) {
 		}
 
 		t.Run("explicit --hub connects via HubClient and emits no ignored-hub notice", func(t *testing.T) {
-			hub := &recordingHub{workers: workerRows("worker-A")}
+			hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}
 			disp := &codedWorkerDispatcher{fn: func(method string, _ []byte) (proto.Message, error) {
 				return nil, connect.NewError(connect.CodeUnimplemented, method)
 			}}
@@ -1333,4 +1336,302 @@ func TestNoticeIgnoredHubEnv(t *testing.T) {
 			assert.NotContains(t, viaHub.Stderr, "ignoring LEAPMUX_HUB")
 		})
 	})
+}
+
+func TestOptionGroups_IncludesVendorInJSONAndText(t *testing.T) {
+	t.Parallel()
+	catalog := optionGroupsOf([]*leapmuxv1.AvailableOptionGroup{{
+		Id:           optionids.Model,
+		Label:        "Model",
+		CurrentValue: "gpt-6.2-sol",
+		DefaultValue: "gpt-6.2-sol",
+		Mutable:      true,
+		Options: []*leapmuxv1.AvailableOption{{
+			Id:            "gpt-6.2-sol",
+			Name:          "GPT-6.2 Sol",
+			ModelVendor:   "openai",
+			ContextWindow: 400_000,
+			SubGroups: []*leapmuxv1.AvailableOptionGroup{{
+				Id:           optionids.Effort,
+				Label:        "Effort",
+				CurrentValue: "high",
+				DefaultValue: "high",
+				Mutable:      true,
+				Options: []*leapmuxv1.AvailableOption{
+					{Id: "low", Name: "Low"},
+					{Id: "high", Name: "High"},
+				},
+			}},
+		}},
+	}})
+	require.Len(t, catalog, 1)
+	require.Len(t, catalog[0].Choices, 1)
+	assert.Equal(t, "openai", catalog[0].Choices[0].Vendor)
+	text := catalog.TextValue()
+	assert.Contains(t, text, "GPT-6.2 Sol [openai] (400k ctx)")
+	assert.Contains(t, text, "* high")
+}
+
+type fakeProvidersWorker struct {
+	mu           sync.Mutex
+	providers    []*leapmuxv1.AvailableAgentProvider
+	refreshFn    func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error)
+	listCalls    atomic.Int32
+	refreshCalls atomic.Int32
+}
+
+func (f *fakeProvidersWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+		f.listCalls.Add(1)
+		f.mu.Lock()
+		list := append([]*leapmuxv1.AvailableAgentProvider(nil), f.providers...)
+		f.mu.Unlock()
+		writeProtoResponse(rw, &leapmuxv1.ListAvailableProvidersResponse{Providers: list})
+	case leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure:
+		f.refreshCalls.Add(1)
+		var in leapmuxv1.RefreshProviderOptionCatalogRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		if f.refreshFn == nil {
+			_ = rw.SendError(int32(codes.Unimplemented), "no refreshFn")
+			return
+		}
+		resp, err := f.refreshFn(ctx, &in)
+		if err != nil {
+			_ = rw.SendError(int32(codes.FailedPrecondition), err.Error())
+			return
+		}
+		writeProtoResponse(rw, resp)
+	default:
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func sampleCodexAvailable(modelID, updatedAt string) *leapmuxv1.AvailableAgentProvider {
+	return &leapmuxv1.AvailableAgentProvider{
+		Provider:              leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		OptionGroupsUpdatedAt: updatedAt,
+		OptionGroups: []*leapmuxv1.AvailableOptionGroup{{
+			Id:           optionids.Model,
+			Label:        "Model",
+			CurrentValue: modelID,
+			DefaultValue: modelID,
+			Mutable:      true,
+			Options: []*leapmuxv1.AvailableOption{{
+				Id:            modelID,
+				Name:          "GPT-6.2 Sol",
+				ModelVendor:   "openai",
+				ContextWindow: 400_000,
+				SubGroups: []*leapmuxv1.AvailableOptionGroup{{
+					Id:           optionids.Effort,
+					Label:        "Effort",
+					CurrentValue: "high",
+					DefaultValue: "high",
+					Mutable:      true,
+					Options: []*leapmuxv1.AvailableOption{
+						{Id: "low", Name: "Low"},
+						{Id: "high", Name: "High"},
+					},
+				}},
+			}},
+		}},
+	}
+}
+
+func TestAgentProviders_OptionsSingleMissingRefreshAndWorkers(t *testing.T) {
+	t.Run("--refresh without --options is a usage error", func(t *testing.T) {
+		isolateCLIEnv(t)
+		runControl(t, "agent", "providers", "--refresh").requireFailure(t, cli.CodeUsage)
+	})
+
+	t.Run("plain list, --options in text/JSON/TSV, single provider, missing provider, and --refresh with partial failure", func(t *testing.T) {
+		wk := &fakeProvidersWorker{
+			providers: []*leapmuxv1.AvailableAgentProvider{
+				sampleCodexAvailable("gpt-6.2-sol", "2026-12-27T14:00:00Z"),
+				{
+					Provider:              leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+					OptionGroupsUpdatedAt: "2026-12-27T13:00:00Z",
+					OptionGroups: []*leapmuxv1.AvailableOptionGroup{{
+						Id:           optionids.Model,
+						Label:        "Model",
+						CurrentValue: "opus",
+						DefaultValue: "opus",
+						Mutable:      true,
+						Options: []*leapmuxv1.AvailableOption{{
+							Id:          "opus",
+							Name:        "Opus",
+							ModelVendor: "anthropic",
+						}},
+					}},
+				},
+			},
+			refreshFn: func(_ context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error) {
+				if req.GetProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE {
+					return nil, errors.New("the agent is not signed in on this Worker")
+				}
+				return &leapmuxv1.RefreshProviderOptionCatalogResponse{
+					Provider: sampleCodexAvailable("gpt-6.3-pro", "2026-12-27T15:00:00Z"),
+				}, nil
+			},
+		}
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}
+		h := startHubChannelHarness(t, hub, wk)
+
+		// 1. Plain list makes one RPC and omits option_groups.
+		plainData := runControl(t, "agent", "providers", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-A", plainData["worker_id"])
+		assert.Equal(t, int32(1), wk.listCalls.Load())
+		assert.Equal(t, int32(0), wk.refreshCalls.Load())
+		plainRows := plainData["providers"].([]any)
+		require.Len(t, plainRows, 2)
+		assert.NotContains(t, plainRows[0].(map[string]any), "option_groups")
+
+		// 2. --options in JSON includes worker_id, option_groups, option_groups_updated_at, and vendor.
+		optData := runControl(t, "agent", "providers", "codex", "--options", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-A", optData["worker_id"])
+		optRows := optData["providers"].([]any)
+		require.Len(t, optRows, 1)
+		codex := optRows[0].(map[string]any)
+		assert.Equal(t, "2026-12-27T14:00:00Z", codex["option_groups_updated_at"])
+		groups := codex["option_groups"].([]any)
+		require.Len(t, groups, 1)
+		choices := groups[0].(map[string]any)["choices"].([]any)
+		require.Len(t, choices, 1)
+		assert.Equal(t, "openai", choices[0].(map[string]any)["vendor"])
+
+		// 3. --options in Text prints heading and vendor beside model name.
+		optText := runControlText(t, "agent", "providers", "codex", "--options", "--hub", h.url)
+		require.Equal(t, cli.ExitOK, optText.Code, optText.Stderr)
+		assert.Contains(t, optText.Stdout, "Codex")
+		assert.Contains(t, optText.Stdout, "GPT-6.2 Sol [openai] (400k ctx)")
+
+		// 4. --options in TSV prints one row per choice including MODEL column for effort.
+		optTSV := runControlText(t, "agent", "providers", "codex", "--options", "--hub", h.url, "--format", "tsv")
+		require.Equal(t, cli.ExitOK, optTSV.Code, optTSV.Stderr)
+		assert.Contains(t, optTSV.Stdout, "WORKER\tPROVIDER\tGROUP\tMODEL\tVALUE\tNAME\tVENDOR\tCONTEXT\tDEFAULT")
+		assert.Contains(t, optTSV.Stdout, "worker-A\tcodex\tmodel\t-\tgpt-6.2-sol\tGPT-6.2 Sol\topenai\t400000\ttrue")
+		assert.Contains(t, optTSV.Stdout, "worker-A\tcodex\teffort\tgpt-6.2-sol\thigh\tHigh\t-\t-\ttrue")
+
+		// 5. Missing provider exits 4 (not_found) with doctor hint.
+		missing := runControl(t, "agent", "providers", "pi", "--hub", h.url)
+		assert.Equal(t, cli.ExitNotFound, missing.Code)
+		f := missing.requireFailure(t, cli.CodeNotFound)
+		assert.Contains(t, strings.Join(f.Hints, "\n"), "leapmux doctor --provider pi")
+
+		// 6. --options --refresh updates codex, keeps stored claude catalog on failure, prints notice, sets refresh_error.
+		refOut := runControl(t, "agent", "providers", "--options", "--refresh", "--hub", h.url)
+		require.Equal(t, cli.ExitOK, refOut.Code, refOut.Stderr)
+		assert.Contains(t, refOut.Stderr, "could not refresh Claude Code")
+		refData := refOut.Data(t)
+		refRows := refData["providers"].([]any)
+		require.Len(t, refRows, 2)
+		codexRef := refRows[0].(map[string]any)
+		assert.Equal(t, "2026-12-27T15:00:00Z", codexRef["option_groups_updated_at"])
+		assert.NotContains(t, codexRef, "refresh_error")
+		claudeRef := refRows[1].(map[string]any)
+		assert.Contains(t, claudeRef["refresh_error"], "not signed in")
+		assert.Equal(t, "2026-12-27T13:00:00Z", claudeRef["option_groups_updated_at"], "stored catalog must stay on failed refresh")
+	})
+
+	t.Run("--worker selects a second online Worker and fails with worker_offline (7) for an offline Worker", func(t *testing.T) {
+		wk := &fakeProvidersWorker{
+			providers: []*leapmuxv1.AvailableAgentProvider{
+				sampleCodexAvailable("gpt-6.2-sol", "2026-12-27T14:00:00Z"),
+			},
+		}
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{
+				{Id: "worker-A", Online: true},
+				{Id: "worker-B", Online: true},
+				{Id: "worker-off", Online: false},
+			},
+		}
+		h := startHubChannelHarness(t, hub, wk)
+
+		data := runControl(t, "agent", "providers", "--options", "--worker", "worker-B", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-B", data["worker_id"])
+
+		hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
+		off := runControl(t, "agent", "providers", "--options", "--worker", "worker-off", "--hub", h.url)
+		assert.Equal(t, cli.ExitUnavailable, off.Code)
+		off.requireFailure(t, cli.CodeWorkerOffline)
+	})
+}
+
+func TestAgentProviders_RefreshUsesUntimedLaneOneHourDeadlineAndCapsConcurrencyAt4(t *testing.T) {
+	allProviders := agentlabels.AllProviders()
+	avail := make([]*leapmuxv1.AvailableAgentProvider, 0, len(allProviders))
+	for _, p := range allProviders {
+		avail = append(avail, &leapmuxv1.AvailableAgentProvider{Provider: p})
+	}
+	var (
+		inFlight      atomic.Int32
+		peakInFlight  atomic.Int32
+		firstEntered  = make(chan struct{})
+		release       = make(chan struct{})
+		deadlinesMu   sync.Mutex
+		seenDeadlines []time.Duration
+		firstOnce     sync.Once
+	)
+	wk := &fakeProvidersWorker{
+		providers: avail,
+		refreshFn: func(ctx context.Context, req *leapmuxv1.RefreshProviderOptionCatalogRequest) (*leapmuxv1.RefreshProviderOptionCatalogResponse, error) {
+			cur := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for old := peakInFlight.Load(); cur > old && !peakInFlight.CompareAndSwap(old, cur); old = peakInFlight.Load() {
+			}
+			if deadline, ok := ctx.Deadline(); ok {
+				deadlinesMu.Lock()
+				seenDeadlines = append(seenDeadlines, time.Until(deadline))
+				deadlinesMu.Unlock()
+			}
+			firstOnce.Do(func() { close(firstEntered) })
+			<-release
+			return &leapmuxv1.RefreshProviderOptionCatalogResponse{
+				Provider: &leapmuxv1.AvailableAgentProvider{Provider: req.GetProvider()},
+			}, nil
+		},
+	}
+
+	hub := &recordingHub{workers: workerRows("worker-A")}
+	startSpawnIPC(t, hub, wk)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.TabIDVariable, "agent-1")
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc, ok := peer.(*control.WorkerIPCClient)
+	require.True(t, ok)
+	capped := *ipc.HTTPClient
+	capped.Timeout = 100 * time.Millisecond
+	ipc.HTTPClient = &capped
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &session{inv: &cli.Invocation{Context: ctx}, c: ipc, ctx: ctx, cancel: cancel}
+
+	done := make(chan struct{})
+	var errs []string
+	go func() {
+		defer close(done)
+		_, errs = refreshProviderCatalogs(s, "worker-A", avail)
+	}()
+
+	<-firstEntered
+	time.Sleep(180 * time.Millisecond)
+	close(release)
+	<-done
+
+	for i, e := range errs {
+		assert.Empty(t, e, "provider %v refresh failed", allProviders[i])
+	}
+	assert.Equal(t, int32(len(allProviders)), wk.refreshCalls.Load())
+	assert.LessOrEqual(t, peakInFlight.Load(), int32(providerCheckConcurrency))
+	assert.GreaterOrEqual(t, peakInFlight.Load(), int32(2))
+	require.NotEmpty(t, seenDeadlines)
+	for _, d := range seenDeadlines {
+		assert.True(t, d >= 59*time.Minute && d <= 60*time.Minute, "expected deadline between 59m and 60m, got %s", d)
+	}
 }

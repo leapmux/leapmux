@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -263,8 +264,13 @@ func persistSanitizedProviderOptionCatalog(ctx context.Context, queries *db.Quer
 	}
 }
 
-func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup {
-	cached := map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup{}
+type cachedProviderCatalog struct {
+	groups    []*leapmuxv1.AvailableOptionGroup
+	updatedAt time.Time
+}
+
+func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider]cachedProviderCatalog {
+	cached := map[leapmuxv1.AgentProvider]cachedProviderCatalog{}
 	if queries == nil {
 		return cached
 	}
@@ -275,7 +281,10 @@ func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) 
 	}
 	for _, row := range rows {
 		if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
-			cached[row.AgentProvider] = groups
+			cached[row.AgentProvider] = cachedProviderCatalog{
+				groups:    groups,
+				updatedAt: row.UpdatedAt.Time,
+			}
 		}
 	}
 	return cached

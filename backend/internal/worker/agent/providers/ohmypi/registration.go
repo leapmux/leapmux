@@ -6,6 +6,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // ompLocator finds the omp CLI on the user's PATH.
@@ -69,14 +70,16 @@ var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{approvalModeGroup, ou
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
-		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
-		Plugin:       ompProvider{},
-		Start:        Start,
-		ProbeCatalog: ProbeCatalog,
-		Locator:      ompLocator,
-		AgentDir:     &agentdir.Spec{Prefix: "ohmypi"},
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
+		Plugin:              ompProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		InspectInstallation: providerkit.InspectCLI(ompLocator, "Oh My Pi"),
+		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
+		Locator:             ompLocator,
+		AgentDir:            &agentdir.Spec{Prefix: "ohmypi"},
 		// No static catalog. omp's models come from its own configuration and its
 		// provider discovery, so a hard-coded entry could identify a model that this
 		// installation does not have. The catalog appears once the agent reports it.

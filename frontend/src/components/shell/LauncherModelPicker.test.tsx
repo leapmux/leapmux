@@ -25,7 +25,6 @@ function makeCatalogs() {
   return [
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.CLAUDE_CODE,
-      supportsCatalogRefresh: true,
       optionGroups: [
         create(AvailableOptionGroupSchema, {
           id: 'model',
@@ -42,7 +41,6 @@ function makeCatalogs() {
     }),
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.CODEX,
-      supportsCatalogRefresh: true,
       optionGroups: [
         create(AvailableOptionGroupSchema, {
           id: 'model',
@@ -60,7 +58,6 @@ function makeCatalogs() {
     // Dynamic provider with no cached models yet.
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.OPENCODE,
-      supportsCatalogRefresh: true,
       optionGroups: [],
     }),
   ]
@@ -362,12 +359,11 @@ describe('LauncherModelPicker', () => {
     expect(onRefreshCatalog).toHaveBeenCalledExactlyOnceWith(AgentProvider.OPENCODE)
   })
 
-  it('omits the per-provider refresh button for static-only providers', () => {
+  it('shows the per-provider refresh button for every provider including Pi', () => {
     const catalogs = [
       ...makeCatalogs(),
       create(AvailableAgentProviderSchema, {
         provider: AgentProvider.PI,
-        supportsCatalogRefresh: false,
         optionGroups: [],
       }),
     ]
@@ -384,7 +380,7 @@ describe('LauncherModelPicker', () => {
     ))
 
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
-    expect(screen.queryByTestId(`launcher-provider-refresh-${AgentProvider.PI}`)).toBeNull()
+    expect(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.PI}`)).toBeInTheDocument()
     expect(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CLAUDE_CODE}`)).toBeInTheDocument()
   })
 

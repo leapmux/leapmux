@@ -108,8 +108,8 @@ func xonshProbeResult(name, present, absent string, nativeOnly bool) string {
 		return fmt.Sprintf("__lm_result = __leapmux_lookup(%s, True)\n__leapmux_write(__lm_sys.stdout, %s + __lm_result[1] if __lm_result else %s)\n",
 			shellquote.PythonString(name), shellquote.PythonString(present+":"), shellquote.PythonString(absent))
 	}
-	return fmt.Sprintf("__leapmux_write(__lm_sys.stdout, %s if __leapmux_lookup(%s) else %s)\n",
-		shellquote.PythonString(present), shellquote.PythonString(name), shellquote.PythonString(absent))
+	return fmt.Sprintf("__lm_result = __leapmux_lookup(%s)\n__leapmux_write(__lm_sys.stdout, (%s if __lm_result[0] == 'external' else %s) if __lm_result else %s)\n",
+		shellquote.PythonString(name), shellquote.PythonString(present+":external"), shellquote.PythonString(present+":shell"), shellquote.PythonString(absent))
 }
 
 // pythonArguments renders args as a Python list of string literals.

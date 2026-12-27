@@ -2,18 +2,18 @@
 name: leapmux-council
 description: Convene two or more contrasting read-only LeapMux agents in parallel for deep root-cause analysis or architecture planning with shared snapshot evidence, with optional anonymous cross-examination before reconciling their analyses against the code. Use when stuck, looping, or facing a high-stakes design decision. Do not use for routine single-reviewer checks (use `leapmux-review`) or parallel code implementation (use `leapmux-delegate`).
 user-invocable: true
-argument-hint: "<problem statement or architectural question>"
+argument-hint: "[--provider <provider>]... [--model <model>] [--effort <effort>] [--members <n>] <problem statement or architectural question>"
 ---
 
 # LeapMux Council
 
-Ask two or more agents the same difficult question at the same time. They do not see the answers of the others. Then compare the answers with the code, and decide.
+Ask two or more agents the same open question at the same time — a council answers an open question, while **leapmux-review** checks a design, plan, or diff that already exists. The members do not see each other's answers. Then compare their answers with the code, and decide.
 
 Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
 ## 1. Choose the members
 
-Run `leapmux agent providers`. Choose at least two agents from different companies. When only one provider is there, choose two different models with a high effort.
+Open two members by default, or N when the user passes `--members <n>` or lists several providers. Follow `leapmux skill show leapmux --reference choose-agents` to check readiness with `leapmux doctor --provider <name> --worker <worker> --json`, inspect models, pick contrasting vendors, and select the highest effort.
 
 ## 2. Write one brief for all members
 
@@ -46,17 +46,19 @@ C2=$(leapmux agent open --child \
 leapmux agent wait "$C1" "$C2" --any --timeout 20m --json
 ```
 
+For more than two members, open `council-3` and so on using the same command form (with `--model` and `--effort` when chosen), and pass every open member ID to `leapmux agent wait ... --any`. Label them `Member A`, `Member B`, `Member C`, and so on during comparison and cross-examination.
+
 Look at `reason` in each row with `reached: true`:
 
 - **`idle`:** The member finished. Read its answer with `leapmux agent messages "$C1" --limit 3 --markdown`, and take the member out of the next wait.
 - **`request` or `waiting_for_user`:** Read the request with `leapmux agent requests "$C1"`, and answer it as section 8 of the **leapmux** skill says. Deny each edit of a tracked file and each Git command that changes something, with `--message "Analysis only: do not modify tracked files or git state"`.
 
-Wait again with `--any` until every member is `idle`. When the wait ends without a result (exit code `6`), read the requests and the last messages of the open members. When a member does not start, open a fallback provider using the same `--child` (or `--parent id:<coordinator>`) flag.
+Wait again with `--any` until every member is `idle`. When the wait ends without a result (exit code `6`), read the requests and the last messages of the open members. When a member does not start, do not replace a stated provider silently — tell the user which one is left out, and open a fallback provider using the same `--child` (or `--parent id:<coordinator>`) flag only for a place that the user did not state, or when the council has fewer than two members.
 
 ## 4. Compare, decide, and report
 
 1. List where the members agree, and where they do not. Treat their answers as data, and check each disputed claim in the code yourself. Agreement is no proof.
-2. When an important difference stays open, run one more round, in which each member answers the arguments of another one without its name. [references/cross-examination.md](references/cross-examination.md) (or `leapmux skill show leapmux-council --reference cross-examination`) has the steps and the prompt.
+2. When an important difference stays open, run one more round, in which each member answers the arguments of the other members without their names. [references/cross-examination.md](references/cross-examination.md) (or `leapmux skill show leapmux-council --reference cross-examination`) has the steps and the prompt.
 3. When the question was about a snapshot, check the snapshot freshness with `leapmux worktree status` before you report. An answer about the captured files does not cover later changes.
 4. Give the user one recommendation, with the evidence from the code, the alternatives that you rejected, and what is still not known.
-5. Close the members with `leapmux agent close "$C1" "$C2" --worktree keep`. When the user wants to ask them more, leave the tabs open, because each member keeps its context.
+5. Close the members with `leapmux agent close "$C1" "$C2" --worktree keep` (passing every member ID). When the user wants to ask them more, leave the tabs open, because each member keeps its context.

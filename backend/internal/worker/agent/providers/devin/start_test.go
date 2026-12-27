@@ -242,11 +242,11 @@ func TestProbeDevinCatalogListsTheModels(t *testing.T) {
 		Binary: "devin", HelperRun: "TestHelperProcessDevinCLI", WantEnv: devinFakeCLIEnv,
 		Env: []string{devinFakeRequestLog + "=" + filepath.Join(dir, "requests.jsonl"), devinFakeEnvLog + "=" + filepath.Join(dir, "env.txt")},
 	})
-	groups, err := ProbeCatalog(context.Background(), agent.Options{
+	probe, err := ProbeCatalog(context.Background(), agent.Options{
 		AgentID: "probe", WorkingDir: t.TempDir(), HomeDir: t.TempDir(), Shell: testutil.TestShell(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-	})
+	}, agent.NewProbeProviderServices())
 	require.NoError(t, err)
-	ids := agenttest.OptionIDs(groups)
+	ids := agenttest.OptionIDs(probe.OptionGroups)
 	assert.Contains(t, ids, agent.OptionIDModel)
 	assert.Contains(t, ids, OptionScriptedTools)
 }

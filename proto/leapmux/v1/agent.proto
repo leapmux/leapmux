@@ -89,6 +89,9 @@ service WorkerAgentService {
   rpc RefreshProviderOptionCatalog(RefreshProviderOptionCatalogRequest) returns (RefreshProviderOptionCatalogResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
+  rpc DiagnoseAgentProvider(DiagnoseAgentProviderRequest) returns (DiagnoseAgentProviderResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
   rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
@@ -607,6 +610,10 @@ message AvailableOption {
   // the agent states no window for the model. A percentage that the agent reports
   // can then contradict it.
   bool context_window_estimated = 7;
+  // The vendor that makes the model, as the model catalog of the Worker spells
+  // it, such as "anthropic" or "openai". Empty when the catalog does not know the
+  // model. Set only on "model" group options.
+  string model_vendor = 8;
 }
 
 // OptionSideEffect identifies one option value that another option's selection settles.
@@ -1782,9 +1789,84 @@ message AvailableAgentProvider {
   // to static registry defaults. Each group's current_value reflects the
   // resolved fresh-session launch default (empty for unset effort).
   repeated AvailableOptionGroup option_groups = 7;
-  // True when the Worker can probe this provider on demand for a live model,
-  // effort, or mode catalog. False for providers with a static catalog.
-  bool supports_catalog_refresh = 8;
+  // When the Worker last read option_groups from the agent, RFC3339. Empty when
+  // option_groups holds the static defaults.
+  string option_groups_updated_at = 8;
+}
+
+// AgentSignInState states whether an agent has an account or a key. It never
+// carries the account, the key, or its value.
+enum AgentSignInState {
+  // The agent did not state it.
+  AGENT_SIGN_IN_STATE_UNSPECIFIED = 0;
+  AGENT_SIGN_IN_STATE_SIGNED_IN = 1;
+  AGENT_SIGN_IN_STATE_SIGNED_OUT = 2;
+}
+
+// AgentProviderReadiness is the result of one diagnostic.
+enum AgentProviderReadiness {
+  AGENT_PROVIDER_READINESS_UNSPECIFIED = 0;
+  AGENT_PROVIDER_READINESS_READY = 1;
+  AGENT_PROVIDER_READINESS_NOT_FOUND = 2;
+  AGENT_PROVIDER_READINESS_SIGNED_OUT = 3;
+  // The agent asks a question before it starts, such as folder trust.
+  AGENT_PROVIDER_READINESS_NEEDS_APPROVAL = 4;
+  AGENT_PROVIDER_READINESS_TIMED_OUT = 5;
+  AGENT_PROVIDER_READINESS_START_FAILED = 6;
+  // The shell of the Worker did not answer, so nothing is established.
+  AGENT_PROVIDER_READINESS_UNDETERMINED = 7;
+}
+
+// DiagnoseAgentProvider checks one agent on the Worker: its executables, its
+// version, its sign-in, and a start that opens no tab. Every text in the
+// response is redacted.
+message DiagnoseAgentProviderRequest {
+  AgentProvider provider = 1;
+  // Ignore a probe of the last minute.
+  bool refresh = 2;
+}
+
+message DiagnoseAgentProviderResponse {
+  AgentProviderDiagnostic diagnostic = 1;
+  AgentLaunchEnvironment environment = 2;
+}
+
+// AgentLaunchEnvironment is the environment in which the Worker starts agents.
+message AgentLaunchEnvironment {
+  string shell = 1;
+  bool login_shell = 2;
+  repeated string path = 3;  // The directories of PATH, in order.
+  string error = 4;          // Why the Worker could not read the environment.
+}
+
+message AgentExecutable {
+  string path = 1;
+  bool selected = 2;  // The Worker starts this one.
+}
+
+message AgentEnvironmentVariable {
+  string name = 1;
+  bool set = 2;  // Presence only.
+}
+
+message AgentProviderDiagnostic {
+  AgentProvider provider = 1;
+  AgentProviderReadiness readiness = 2;
+  repeated string commands = 3;        // The names that the Worker looks for, in order.
+  string command_override = 4;         // The path that a setting of the Worker selects.
+  repeated AgentExecutable executables = 5;
+  // An alias or a function of the shell runs in place of an executable. No entry
+  // of executables is selected then.
+  bool shell_function = 6;
+  string version = 7;
+  string version_error = 8;
+  AgentSignInState sign_in = 9;
+  repeated AgentEnvironmentVariable variables = 10;
+  // The models and the capabilities. Absent when the agent did not start.
+  AvailableAgentProvider available = 11;
+  string error = 12;
+  string hint = 13;
+  string checked_at = 14;              // RFC3339.
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

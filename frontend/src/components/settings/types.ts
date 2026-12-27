@@ -34,6 +34,7 @@ export const CUSTOM_EDITOR_IDS = [
   'theme',
   'terminalTheme',
   'syntaxTheme',
+  'agents',
   'devtools',
   'desktopLocalWorker',
   'desktopLocalWorkerCalls',
@@ -210,7 +211,7 @@ export interface SettingRowModel {
   binding: SettingBinding
 }
 
-export type CategoryId = 'devtools' | 'appearance' | 'notifications' | 'chat' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
+export type CategoryId = 'agents' | 'devtools' | 'appearance' | 'notifications' | 'chat' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
 
 /**
  * A component rendering the whole-setting editor for a CustomEditorId.

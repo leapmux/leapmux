@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -57,9 +58,38 @@ type CLIRun struct {
 // maxCLIStderr caps the bytes of stderr that a run keeps for its error message.
 const maxCLIStderr = 64 << 10
 
+// CLIResult holds the native stdout, stderr, and exit code of a CLI run that
+// started and ran to completion.
+type CLIResult struct {
+	Stdout   []byte
+	Stderr   []byte
+	ExitCode int
+
+	exitErr error
+}
+
 // RunCLI runs one command and returns what it printed to stdout after the
-// shell wrapper's preamble.
-func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
+// shell wrapper's preamble. A non-zero exit code returns an error.
+func RunCLI(ctx context.Context, run CLIRun) ([]byte, error) {
+	res, err := RunCLIResult(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		exitErr := res.exitErr
+		if exitErr == nil {
+			exitErr = fmt.Errorf("exit status %d", res.ExitCode)
+		}
+		return nil, fmt.Errorf("%w: %s", exitErr, strings.TrimSpace(string(res.Stderr)))
+	}
+	return res.Stdout, nil
+}
+
+// RunCLIResult runs one command and returns its native stdout, stderr, and exit
+// code. A non-zero exit code from the started program is returned in CLIResult
+// with a nil error; startup, timeout, shell-preamble, and truncation failures
+// return an error.
+func RunCLIResult(ctx context.Context, run CLIRun) (res CLIResult, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, run.Timeout)
 	defer cancel()
 
@@ -69,7 +99,7 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 	}
 	spec, err := run.Locator.Resolve(ctx, shell, run.LoginShell, run.Label)
 	if err != nil {
-		return nil, err
+		return CLIResult{}, err
 	}
 	workingDir := run.WorkingDir
 	if info, err := os.Stat(workingDir); err != nil || !info.IsDir() {
@@ -93,17 +123,17 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 		Environment:  env,
 	})
 	if err != nil {
-		return nil, err
+		return CLIResult{}, err
 	}
 	cmd, delimiter := prepared.Cmd, prepared.Delimiter
 	// A CLI query keeps the command's default null stdin.
 	pipes, err := setupProcessPipes(cmd, nil, nil, prepared, false)
 	if err != nil {
-		return nil, err
+		return CLIResult{}, err
 	}
 	defer func() {
 		if err := prepared.Close(); err != nil {
-			output, resultErr = nil, errors.Join(resultErr, err)
+			res, resultErr = CLIResult{}, errors.Join(resultErr, err)
 		}
 	}()
 	stdout := shellwrap.LimitedBuffer{Limit: run.MaxOutput}
@@ -127,20 +157,37 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 	cleanupErr := pipes.closeProcess()
 	stderr.Finish()
 	body, ready := AfterPreamble(stdout.Bytes(), delimiter)
+	stderrStr := stderr.String()
 	runErr = stderr.ExitError(runErr, ready)
 	if err := errors.Join(runErr, cleanupErr); err != nil {
 		if ctx.Err() != nil && (startErr != nil || pipes.owner.CanceledWhileRunning()) && !errors.Is(runErr, shellwrap.ErrNoCandidate) {
-			return nil, fmt.Errorf("`%s` did not answer within %s", strings.Join(append([]string{run.Label}, run.Args...), " "), run.Timeout)
+			return CLIResult{}, fmt.Errorf("`%s` did not answer within %s: %w", strings.Join(append([]string{run.Label}, run.Args...), " "), run.Timeout, ctx.Err())
 		}
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		var exitErr *exec.ExitError
+		if ready && cleanupErr == nil && errors.As(runErr, &exitErr) && !errors.Is(runErr, shellwrap.ErrNoCandidate) {
+			if stdout.Truncated {
+				return CLIResult{}, fmt.Errorf("the output exceeds %d bytes", run.MaxOutput)
+			}
+			return CLIResult{
+				Stdout:   body,
+				Stderr:   []byte(stderrStr),
+				ExitCode: exitErr.ExitCode(),
+				exitErr:  runErr,
+			}, nil
+		}
+		return CLIResult{}, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderrStr))
 	}
 	if stdout.Truncated {
-		return nil, fmt.Errorf("the output exceeds %d bytes", run.MaxOutput)
+		return CLIResult{}, fmt.Errorf("the output exceeds %d bytes", run.MaxOutput)
 	}
 	if !ready {
-		return nil, fmt.Errorf("the shell exited before provider readiness: %s", strings.TrimSpace(stderr.String()))
+		return CLIResult{}, fmt.Errorf("the shell exited before provider readiness: %s", strings.TrimSpace(stderrStr))
 	}
-	return body, nil
+	return CLIResult{
+		Stdout:   body,
+		Stderr:   []byte(stderrStr),
+		ExitCode: 0,
+	}, nil
 }
 
 // AfterPreamble finds a complete delimiter line and returns the native output.

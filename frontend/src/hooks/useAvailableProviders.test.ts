@@ -46,11 +46,10 @@ beforeEach(() => {
   showWarnToastWithLoggedCause.mockReset()
 })
 
-/** A provider record with one model. `live` says whether the Worker can probe its catalog. */
-function providerRecord(provider: AgentProvider, model: string, live = true) {
+/** A provider record with one model. */
+function providerRecord(provider: AgentProvider, model: string) {
   return create(AvailableAgentProviderSchema, {
     provider,
-    supportsCatalogRefresh: live,
     optionGroups: [
       create(AvailableOptionGroupSchema, {
         id: 'model',
@@ -532,28 +531,33 @@ describe('useAvailableProviders', () => {
         const scan = deferred<ListAvailableProvidersResponse>()
         const claude = deferred<RefreshProviderOptionCatalogResponse>()
         const codex = deferred<RefreshProviderOptionCatalogResponse>()
+        const pi = deferred<RefreshProviderOptionCatalogResponse>()
         listAvailableProviders.mockReturnValueOnce(scan.promise)
-        refreshProviderOptionCatalog.mockImplementation((_workerId, req) => req.provider === AgentProvider.CODEX
-          ? codex.promise
-          : claude.promise)
+        refreshProviderOptionCatalog.mockImplementation((_workerId, req) => {
+          if (req.provider === AgentProvider.CODEX)
+            return codex.promise
+          if (req.provider === AgentProvider.PI)
+            return pi.promise
+          return claude.promise
+        })
 
         const refresh = hook.refreshWithCatalogs()
         await flush()
         expect(hook.loading()).toBe(true)
         expect(requested()).toEqual([])
 
-        // Grok Build is gone, Codex is new, and the catalog of Pi is static.
+        // Grok Build is gone, Codex and Pi are new.
         scan.resolve(listResponse(
           providerRecord(AgentProvider.CLAUDE_CODE, 'claude-old'),
           providerRecord(AgentProvider.CODEX, 'codex-old'),
-          providerRecord(AgentProvider.PI, 'pi-static', false),
+          providerRecord(AgentProvider.PI, 'pi-old'),
         ))
         await flush()
-        expect(requested()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
+        expect(requested()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX, AgentProvider.PI])
         expect(hook.loading()).toBe(false)
         expect(hook.refreshingProvider(AgentProvider.CLAUDE_CODE)).toBe(true)
         expect(hook.refreshingProvider(AgentProvider.CODEX)).toBe(true)
-        expect(hook.refreshingProvider(AgentProvider.PI)).toBe(false)
+        expect(hook.refreshingProvider(AgentProvider.PI)).toBe(true)
 
         // Each catalog appears when its own answer arrives.
         codex.resolve(catalogResponse(AgentProvider.CODEX, 'codex-new'))
@@ -563,10 +567,11 @@ describe('useAvailableProviders', () => {
         expect(hook.refreshingProvider(AgentProvider.CODEX)).toBe(false)
         expect(hook.refreshingProvider(AgentProvider.CLAUDE_CODE)).toBe(true)
 
+        pi.resolve(catalogResponse(AgentProvider.PI, 'pi-new'))
         claude.resolve(catalogResponse(AgentProvider.CLAUDE_CODE, 'claude-new'))
         await refresh
         expect(modelOf(hook, AgentProvider.CLAUDE_CODE)).toBe('claude-new')
-        expect(modelOf(hook, AgentProvider.PI)).toBe('pi-static')
+        expect(modelOf(hook, AgentProvider.PI)).toBe('pi-new')
         expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX, AgentProvider.PI])
         expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
       })

@@ -39,6 +39,7 @@ export interface WorkerContextMenuWorker {
   workerLifecycle?: WorkerLifecycleRow | undefined
   onRestartHermesGateway?: (() => void) | undefined
   onEditAppearance?: (() => void) | undefined
+  onCheckAgents?: () => void
   onDevtools?: () => void
   onDeregister: () => void
 }
@@ -226,6 +227,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     showsMention()
     || props.onRename
     || props.worker?.onEditAppearance
+    || props.worker?.onCheckAgents
     || props.worker?.onDevtools
     || props.worker?.onRestartHermesGateway
     || clientAction(),
@@ -300,6 +302,18 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           >
             Change Icon & Color…
           </DisabledReasonMenuItem>
+        )}
+      </Show>
+      <Show when={props.worker?.onCheckAgents && props.worker}>
+        {worker => (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="worker-menu-check-agents"
+            onClick={() => worker().onCheckAgents?.()}
+          >
+            Check Agents…
+          </button>
         )}
       </Show>
       <Show when={props.worker?.onDevtools && props.worker}>

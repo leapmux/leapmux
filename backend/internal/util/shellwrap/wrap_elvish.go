@@ -44,15 +44,14 @@ func (d elvishDialect) renderProbe(nonce string, names []string, nativeOnly, log
 
 func elvishProbeResult(name, present, absent string, nativeOnly bool) string {
 	quote := shellquote.Elvish.Quote
-	condition := "(__lm_builtin:has-external " + quote(name) + ")"
-	presentValue := quote(present)
 	if nativeOnly {
-		presentValue = quote(present+":") + "(__lm_path:abs (__lm_builtin:search-external " + quote(name) + "))"
-	} else {
-		condition = "(or " + elvishProfileCallable(quote(name+"~")) + " " + condition + ")"
+		presentValue := quote(present+":") + "(__lm_path:abs (__lm_builtin:search-external " + quote(name) + "))"
+		return "if (__lm_builtin:has-external " + quote(name) + ") { __lm_builtin:echo " +
+			presentValue + " } else { __lm_builtin:echo " + quote(absent) + " }\n"
 	}
-	return "if " + condition + " { __lm_builtin:echo " +
-		presentValue + " } else { __lm_builtin:echo " + quote(absent) + " }\n"
+	return "if " + elvishProfileCallable(quote(name+"~")) + " { __lm_builtin:echo " + quote(present+":shell") +
+		" } elif (__lm_builtin:has-external " + quote(name) + ") { __lm_builtin:echo " + quote(present+":external") +
+		" } else { __lm_builtin:echo " + quote(absent) + " }\n"
 }
 
 func elvishProfileCallable(variable string) string {

@@ -3,8 +3,10 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func addAgentDirectoryFlags(fs *pflag.FlagSet) {
@@ -615,9 +618,15 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentLaunchStatusLeaf(), "Transcript & Inspection"),
 		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
-			Use:   "providers",
-			Short: "List providers, permission presets, and directory capabilities on a Worker",
-			Long: `List providers, permission presets, and directory capabilities on a Worker.
+			Use:   "providers [provider]",
+			Short: "List providers, permission presets, options, and directory capabilities on a Worker",
+			Args: map[string]string{
+				"provider": "Optional provider name or alias to inspect (such as codex).",
+			},
+			Long: `List providers, permission presets, options, and directory capabilities on a Worker.
+
+Pass --options to include each provider's models, efforts, and permission modes.
+Pass --refresh with --options to probe each listed provider live before printing.
 
 The table columns and corresponding structured output fields describe
 additional directory support:
@@ -637,9 +646,21 @@ Replaying an already published attempt keeps its original agent ID.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent providers"},
 				{Command: "leapmux agent providers --worker name:build-box"},
+				{Comment: "Show the models and options of one provider.", Command: "leapmux agent providers codex --options"},
+				{Comment: "Probe live options from every installed provider.", Command: "leapmux agent providers --options --refresh"},
 			},
-			Flags: addWorkerFlag,
-			Run:   runAgentProviders,
+			Flags: func(fs *pflag.FlagSet) {
+				addWorkerFlag(fs)
+				fs.Bool("options", false, "include each provider's option groups and choices")
+				fs.Bool("refresh", false, "probe live option groups for each listed provider (requires --options)")
+			},
+			Complete: func(cmd *cobra.Command, spec cli.ArgSpec, word string) ([]string, cobra.ShellCompDirective) {
+				if spec.Name == "provider" {
+					return completeProviderFlag(cmd, nil, word)
+				}
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			},
+			Run: runAgentProviders,
 		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}), "Discovery"),
 		cli.SetCommandGroup(newAgentSessionsCommand(), "Discovery"),
 		cli.SetCommandGroup(newTabCloseLeafFor(resolve.KindAgent), "Core"),
@@ -1078,11 +1099,17 @@ type providerRow struct {
 	// provider, the canonical one first.
 	Aliases []string `json:"aliases" table:"ALIASES"`
 	// PermissionPresets lists the registered names before native discovery.
-	PermissionPresets []string `json:"permission_presets" table:"PERMISSION PRESETS"`
+	PermissionPresets     []string      `json:"permission_presets" table:"PERMISSION PRESETS"`
+	OptionGroupsUpdatedAt string        `json:"option_groups_updated_at,omitempty" table:"-"`
+	OptionGroups          optionCatalog `json:"option_groups,omitempty" table:"-"`
+	RefreshError          string        `json:"refresh_error,omitempty" table:"-"`
+
+	providerEnum leapmuxv1.AgentProvider
 }
 
 // providerList is the result of `agent providers`.
 type providerList struct {
+	WorkerID  string        `json:"worker_id"`
 	Providers []providerRow `json:"providers"`
 }
 
@@ -1094,37 +1121,285 @@ func (l providerList) QuietLines() []string {
 	return out
 }
 
+// providerOptionsTextList renders `agent providers --options` in text mode with
+// a heading per provider followed by its optionCatalog text layout.
+type providerOptionsTextList struct {
+	WorkerID  string        `json:"worker_id"`
+	Providers []providerRow `json:"providers"`
+}
+
+func (l providerOptionsTextList) RenderText(w io.Writer) error {
+	for i, row := range l.Providers {
+		if i > 0 {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+		header := termsanitize.SingleLine(row.Name)
+		if row.OptionGroupsUpdatedAt != "" {
+			header += " (updated " + termsanitize.SingleLine(row.OptionGroupsUpdatedAt) + ")"
+		}
+		if _, err := fmt.Fprintln(w, header); err != nil {
+			return err
+		}
+		if row.RefreshError != "" {
+			if _, err := fmt.Fprintf(w, "  refresh error: %s\n", termsanitize.SingleLine(row.RefreshError)); err != nil {
+				return err
+			}
+		}
+		if len(row.OptionGroups) > 0 {
+			if _, err := fmt.Fprintln(w, strings.TrimPrefix(row.OptionGroups.TextValue(), "\n")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type providerOptionTSVRow struct {
+	Worker   string `json:"worker" table:"WORKER"`
+	Provider string `json:"provider" table:"PROVIDER"`
+	Group    string `json:"group" table:"GROUP"`
+	Model    string `json:"model" table:"MODEL"`
+	Value    string `json:"value" table:"VALUE"`
+	Name     string `json:"name" table:"NAME"`
+	Vendor   string `json:"vendor" table:"VENDOR"`
+	Context  string `json:"context" table:"CONTEXT"`
+	Default  string `json:"default" table:"DEFAULT"`
+}
+
+type providerOptionTSVList struct {
+	Options []providerOptionTSVRow `json:"options"`
+}
+
+func buildProviderOptionTSV(workerID string, rows []providerRow) providerOptionTSVList {
+	out := make([]providerOptionTSVRow, 0)
+	for _, row := range rows {
+		prov := agentlabels.CLIAlias(row.providerEnum)
+		if prov == "" {
+			prov = row.Name
+		}
+		for _, group := range row.OptionGroups {
+			for _, choice := range group.Choices {
+				isDefault := choice.ID != "" && (choice.ID == group.Default || (group.Default == "" && choice.ID == group.Current))
+				ctxStr := ""
+				if choice.ContextWindow > 0 {
+					ctxStr = strconv.FormatInt(choice.ContextWindow, 10)
+				}
+				out = append(out, providerOptionTSVRow{
+					Worker:   workerID,
+					Provider: prov,
+					Group:    group.ID,
+					Model:    "",
+					Value:    choice.ID,
+					Name:     choice.Name,
+					Vendor:   choice.Vendor,
+					Context:  ctxStr,
+					Default:  strconv.FormatBool(isDefault),
+				})
+				if group.ID == optionids.Model {
+					for _, sub := range choice.SubGroups {
+						for _, subChoice := range sub.Choices {
+							subDefault := subChoice.ID != "" && (subChoice.ID == sub.Default || (sub.Default == "" && subChoice.ID == sub.Current))
+							subCtx := ""
+							if subChoice.ContextWindow > 0 {
+								subCtx = strconv.FormatInt(subChoice.ContextWindow, 10)
+							}
+							out = append(out, providerOptionTSVRow{
+								Worker:   workerID,
+								Provider: prov,
+								Group:    sub.ID,
+								Model:    choice.ID,
+								Value:    subChoice.ID,
+								Name:     subChoice.Name,
+								Vendor:   subChoice.Vendor,
+								Context:  subCtx,
+								Default:  strconv.FormatBool(subDefault),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	return providerOptionTSVList{Options: out}
+}
+
+func refreshProviderCatalogs(
+	s *session,
+	workerID string,
+	available []*leapmuxv1.AvailableAgentProvider,
+) ([]*leapmuxv1.AvailableAgentProvider, []string) {
+	updated := slices.Clone(available)
+	refreshErrors := make([]string, len(available))
+	openSetup := s.timed()
+	openErr := withWorkerChannel(openSetup.ctx, s.c, workerID, func(w workerCall) error {
+		openSetup.Close()
+		untimedIPCLane(&w)
+
+		var g errgroup.Group
+		g.SetLimit(providerCheckConcurrency)
+		for i, avail := range available {
+			idx := i
+			provider := avail.GetProvider()
+			g.Go(func() error {
+				callCtx, cancel := context.WithTimeout(s.ctx, providerCheckDeadline)
+				defer cancel()
+				var resp leapmuxv1.RefreshProviderOptionCatalogResponse
+				err := w.Call(
+					callCtx,
+					leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+					&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider},
+					&resp,
+				)
+				if err != nil {
+					refreshErrors[idx] = err.Error()
+					return nil
+				}
+				if resp.GetProvider() != nil {
+					updated[idx] = resp.GetProvider()
+				}
+				return nil
+			})
+		}
+		return g.Wait()
+	})
+	openSetup.Close()
+	if openErr != nil {
+		for i := range refreshErrors {
+			refreshErrors[i] = openErr.Error()
+		}
+	}
+	return updated, refreshErrors
+}
+
 // runAgentProviders lists the agent providers a worker supports.
 func runAgentProviders(inv *cli.Invocation) (any, error) {
-	s, err := openSession(inv)
-	if err != nil {
-		return nil, err
+	showOptions := boolFlag(inv, "options")
+	refresh := boolFlag(inv, "refresh")
+	if refresh && !showOptions {
+		return nil, cli.Usagef("--refresh requires --options")
 	}
-	defer s.Close()
-	workerID, err := s.workerScope()
-	if err != nil {
-		return nil, err
+
+	var filterProvider leapmuxv1.AgentProvider
+	if raw := strings.TrimSpace(inv.Arg("provider")); raw != "" {
+		p, err := parseProviderFlag(raw)
+		if err != nil {
+			return nil, err
+		}
+		filterProvider = p
 	}
-	if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
-		return nil, err
+
+	var (
+		s        *session
+		setup    *session
+		workerID string
+		resp     leapmuxv1.ListAvailableProvidersResponse
+		err      error
+	)
+	if refresh {
+		s, err = openStreamSession(inv)
+		if err != nil {
+			return nil, err
+		}
+		defer s.Close()
+		setup = s.timed()
+		workerID, err = setup.workerScope()
+		if err != nil {
+			setup.Close()
+			return nil, err
+		}
+		if err := maybePreflightWorker(setup.ctx, setup.c, workerID); err != nil {
+			setup.Close()
+			return nil, err
+		}
+		if err := callInnerRPC(setup.ctx, setup.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+			setup.Close()
+			return nil, err
+		}
+		setup.Close()
+	} else {
+		s, err = openSession(inv)
+		if err != nil {
+			return nil, err
+		}
+		defer s.Close()
+		workerID, err = s.workerScope()
+		if err != nil {
+			return nil, err
+		}
+		if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
+			return nil, err
+		}
+		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+			return nil, err
+		}
 	}
-	var resp leapmuxv1.ListAvailableProvidersResponse
-	if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
-		return nil, err
+
+	availableList := resp.GetProviders()
+	if filterProvider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		var matched []*leapmuxv1.AvailableAgentProvider
+		for _, available := range availableList {
+			if available.GetProvider() == filterProvider {
+				matched = append(matched, available)
+				break
+			}
+		}
+		if len(matched) == 0 {
+			return nil, cli.Newf(cli.CodeNotFound, "%s is not available on Worker %s", agentProviderName(filterProvider), cli.ShortID(workerID)).
+				WithHint("run `leapmux doctor --provider %s` to see why", agentlabels.CLIAlias(filterProvider))
+		}
+		availableList = matched
 	}
-	rows := make([]providerRow, 0, len(resp.GetProviders()))
-	for _, available := range resp.GetProviders() {
+
+	var refreshErrors []string
+	if refresh && len(availableList) > 0 {
+		availableList, refreshErrors = refreshProviderCatalogs(s, workerID, availableList)
+		for i, errMsg := range refreshErrors {
+			if errMsg != "" && inv.Printer != nil {
+				_ = inv.Printer.Notice("could not refresh %s: %s (keeping stored catalog)", agentProviderName(availableList[i].GetProvider()), errMsg)
+			}
+		}
+	}
+
+	rows := make([]providerRow, 0, len(availableList))
+	for i, available := range availableList {
 		provider := available.GetProvider()
 		presets := make([]string, 0, len(available.GetPermissionPresets()))
 		for _, preset := range available.GetPermissionPresets() {
 			presets = append(presets, optionids.PermissionPresetName(preset.GetKind()))
 		}
-		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets,
-			SupportsAdditionalDirs: available.GetSupportsAdditionalDirs(), ChecksAdditionalDirsAtStart: available.GetChecksAdditionalDirsAtStart(),
-			SupportsAdditionalDirsOnResume: available.GetSupportsAdditionalDirsOnResume(), SupportsAdditionalDirsOnFork: available.GetSupportsAdditionalDirsOnFork(),
-		})
+		row := providerRow{
+			Name:                           agentProviderName(provider),
+			Aliases:                        agentlabels.AliasesFor(provider),
+			PermissionPresets:              presets,
+			SupportsAdditionalDirs:         available.GetSupportsAdditionalDirs(),
+			ChecksAdditionalDirsAtStart:    available.GetChecksAdditionalDirsAtStart(),
+			SupportsAdditionalDirsOnResume: available.GetSupportsAdditionalDirsOnResume(),
+			SupportsAdditionalDirsOnFork:   available.GetSupportsAdditionalDirsOnFork(),
+			providerEnum:                   provider,
+		}
+		if showOptions {
+			row.OptionGroupsUpdatedAt = available.GetOptionGroupsUpdatedAt()
+			row.OptionGroups = optionGroupsOf(available.GetOptionGroups())
+			if i < len(refreshErrors) && refreshErrors[i] != "" {
+				row.RefreshError = refreshErrors[i]
+			}
+		}
+		rows = append(rows, row)
 	}
-	return providerList{Providers: rows}, nil
+
+	if showOptions && inv.Printer != nil {
+		switch inv.Printer.Format {
+		case cli.FormatTSV:
+			return buildProviderOptionTSV(workerID, rows), nil
+		case cli.FormatText:
+			return providerOptionsTextList{WorkerID: workerID, Providers: rows}, nil
+		case cli.FormatJSON, cli.FormatNDJSON, cli.FormatQuiet:
+			return providerList{WorkerID: workerID, Providers: rows}, nil
+		}
+	}
+	return providerList{WorkerID: workerID, Providers: rows}, nil
 }
 
 // providerListerFn is the inner-RPC seam resolveProvider issues its one call

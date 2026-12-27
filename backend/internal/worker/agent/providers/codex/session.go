@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"golang.org/x/sync/singleflight"
@@ -295,6 +296,62 @@ func (a *Agent) beginInputAuthenticationCheck() <-chan singleflight.Result {
 // account/read request and reads its answer. LeapMux reads no token, no
 // auth.json, and no operating-system credential store, and forces no
 // rotation.
+type codexAccountReadResult struct {
+	account            json.RawMessage
+	hasAccount         bool
+	requiresOpenaiAuth bool
+}
+
+// decodeCodexAccountRead validates the account/read response payload without
+// mutating agent state or recording account metadata.
+func decodeCodexAccountRead(resp json.RawMessage) (codexAccountReadResult, error) {
+	var result struct {
+		Account            json.RawMessage `json:"account"`
+		RequiresOpenaiAuth *bool           `json:"requiresOpenaiAuth"`
+	}
+	if err := json.Unmarshal(resp, &result); err != nil {
+		return codexAccountReadResult{}, fmt.Errorf("codex account/read: malformed response: %w", err)
+	}
+	if result.RequiresOpenaiAuth == nil {
+		return codexAccountReadResult{}, errors.New("codex account/read: response did not specify requiresOpenaiAuth")
+	}
+	hasAccount := providerkit.RawKindOf(result.Account) == providerkit.RawValue
+	if hasAccount {
+		if err := validateCodexAccountPayload(result.Account); err != nil {
+			return codexAccountReadResult{}, fmt.Errorf("codex account/read: invalid account: %w", err)
+		}
+	}
+	return codexAccountReadResult{
+		account:            result.Account,
+		hasAccount:         hasAccount,
+		requiresOpenaiAuth: *result.RequiresOpenaiAuth,
+	}, nil
+}
+
+// probeAccountSignIn sends account/read for a catalog probe and classifies the
+// sign-in state without mutating recovery state or storing account metadata.
+func (a *Agent) probeAccountSignIn() leapmuxv1.AgentSignInState {
+	params, err := json.Marshal(map[string]any{"refreshToken": false})
+	if err != nil {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	resp, err := a.SendRequest(codexMethodAccountRead, params, a.APITimeout())
+	if err != nil {
+		if codexAuthenticationRejection(err) {
+			return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+		}
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	decoded, err := decodeCodexAccountRead(resp)
+	if err != nil {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	if decoded.hasAccount || !decoded.requiresOpenaiAuth {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN
+	}
+	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+}
+
 func (a *Agent) checkInputAuthentication() error {
 	params, err := json.Marshal(map[string]any{"refreshToken": false})
 	if err != nil {
@@ -312,21 +369,15 @@ func (a *Agent) checkInputAuthentication() error {
 		}
 		return fmt.Errorf("codex account/read: %w", err)
 	}
-	var result struct {
-		Account            json.RawMessage `json:"account"`
-		RequiresOpenaiAuth *bool           `json:"requiresOpenaiAuth"`
+	decoded, err := decodeCodexAccountRead(resp)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return fmt.Errorf("codex account/read: malformed response: %w", err)
-	}
-	if result.RequiresOpenaiAuth == nil {
-		return errors.New("codex account/read: response did not specify requiresOpenaiAuth")
-	}
-	if providerkit.RawKindOf(result.Account) == providerkit.RawValue {
-		if err := a.validateCodexAccount(result.Account); err != nil {
-			return fmt.Errorf("codex account/read: invalid account: %w", err)
+	if decoded.hasAccount {
+		if info, ok := parseCodexAccountInfo(decoded.account); ok {
+			a.recordAccountInfo(info)
 		}
-	} else if *result.RequiresOpenaiAuth {
+	} else if decoded.requiresOpenaiAuth {
 		// Codex requires a sign-in and reports no account: the user is signed
 		// out on this machine. Mark the process for approved recovery after a
 		// fresh login, and keep the unsubmitted input in the queue.
@@ -339,11 +390,11 @@ func (a *Agent) checkInputAuthentication() error {
 	return nil
 }
 
-// validateCodexAccount validates the native tagged account structure without
-// interpreting subscription entitlements, and records the canonical non-secret
-// account metadata for usage attribution. The account itself is optional;
-// callers handle an omitted or null account before this function.
-func (a *Agent) validateCodexAccount(raw json.RawMessage) error {
+// validateCodexAccountPayload validates the native tagged account structure
+// without interpreting subscription entitlements or mutating agent state. The
+// account itself is optional; callers handle an omitted or null account before
+// this function.
+func validateCodexAccountPayload(raw json.RawMessage) error {
 	var account map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &account); err != nil {
 		return fmt.Errorf("expected an account object: %w", err)
@@ -354,7 +405,7 @@ func (a *Agent) validateCodexAccount(raw json.RawMessage) error {
 	}
 	switch kind {
 	case "apiKey", "gcp":
-		// Valid; record account metadata below.
+		// Valid.
 	case "chatgpt":
 		if _, exists := account["email"]; !exists {
 			return errors.New("the ChatGPT account did not specify email")
@@ -388,9 +439,6 @@ func (a *Agent) validateCodexAccount(raw json.RawMessage) error {
 		}
 	default:
 		return errors.New("unsupported account type")
-	}
-	if info, ok := parseCodexAccountInfo(raw); ok {
-		a.recordAccountInfo(info)
 	}
 	return nil
 }

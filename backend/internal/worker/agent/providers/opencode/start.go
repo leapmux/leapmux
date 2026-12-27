@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -36,10 +35,10 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `opencode serve --stdio`, loads the model and agent
 // catalog, and stops without opening the SSE event stream or creating a session
 // row in OpenCode's database.
-func ProbeCatalog(ctx context.Context, opts agent.Options) (_ []*leapmuxv1.AvailableOptionGroup, retErr error) {
-	a, stop, err := launchOpenCodeServer(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (_ agent.CatalogProbe, retErr error) {
+	a, stop, err := launchOpenCodeServer(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer func() {
 		waitErr := stop()
@@ -49,9 +48,11 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) (_ []*leapmuxv1.Avail
 	}()
 	catalog, err := awaitOpenCodeCatalog(ctx, a.rpc, a.Clock(), opts.EffectiveStartupTimeout())
 	if err != nil {
-		return nil, a.FormatStartupError("model catalog", err)
+		return agent.CatalogProbe{}, a.FormatStartupError("model catalog", err)
 	}
-	return buildOpenCodeOptionGroups(catalog, catalog.defaultAgent, nil, "", permissionsGroup.GetDefaultValue()), nil
+	return agent.CatalogProbe{
+		OptionGroups: buildOpenCodeOptionGroups(catalog, catalog.defaultAgent, nil, "", permissionsGroup.GetDefaultValue()),
+	}, nil
 }
 
 // Start opens the native stream before creating or restoring its root session.

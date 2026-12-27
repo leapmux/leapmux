@@ -1,11 +1,15 @@
 package deepseekharness
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
+
+var errDeepSeekNoConfiguredProviders = errors.New("DeepSeek Harness has no available default model")
 
 // modelSelection preserves the native provider route and exact model identity.
 type modelSelection struct {
@@ -48,6 +52,7 @@ type nativeModelCatalog struct {
 			} `json:"reasoning"`
 		} `json:"models"`
 	} `json:"groups"`
+	RoutableProviders []json.RawMessage `json:"routableProviders"`
 }
 
 type modelCatalog struct {
@@ -91,6 +96,9 @@ func convertModelCatalog(native nativeModelCatalog) (modelCatalog, error) {
 		}
 	}
 	if len(result.models) == 0 || !seen[native.Default.id()] {
+		if native.Groups != nil && len(native.Groups) == 0 && len(native.RoutableProviders) == 0 {
+			return modelCatalog{}, errDeepSeekNoConfiguredProviders
+		}
 		return modelCatalog{}, fmt.Errorf("DeepSeek Harness has no available default model")
 	}
 	return result, nil

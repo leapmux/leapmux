@@ -1495,7 +1495,9 @@ leapmux agent launch-status id:019c1234-abcd-7000-8000-0123456789ab --worker id:
 
 ### `leapmux agent providers`
 
-List providers, permission presets, and directory capabilities on a Worker.
+List providers, permission presets, options, and directory capabilities on a Worker.
+
+Pass `--options` to include each provider's models, efforts, and permission modes. Pass `--refresh` with `--options` to probe each listed provider live before printing.
 
 The table columns and corresponding structured output fields describe additional directory support:
 
@@ -1507,14 +1509,29 @@ The table columns and corresponding structured output fields describe additional
 The Worker refuses unsupported directory operations before publishing a tab. A provider that refuses the grant during startup can leave a published agent ID even though the command exits with an error. Inspect that ID with "agent get" on the same Worker and use the status command from the receipt when it is present. When the receipt includes a replay command, run it as printed to repeat the exact request, including its directory order, on the same Hub and Worker. Replaying an already published attempt keeps its original agent ID.
 
 ```text
-leapmux agent providers [flags]
+leapmux agent providers [provider] [flags]
 ```
+
+| Argument | Description |
+|---|---|
+| `[provider]` | Optional provider name or alias to inspect (such as codex). |
+
+| Flag | Description |
+|---|---|
+| `--options` | include each provider's option groups and choices |
+| `--refresh` | probe live option groups for each listed provider (requires `--options`) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent providers
 leapmux agent providers --worker name:build-box
+
+# Show the models and options of one provider.
+leapmux agent providers codex --options
+
+# Probe live options from every installed provider.
+leapmux agent providers --options --refresh
 ```
 
 ### `leapmux agent sessions`

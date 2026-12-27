@@ -60,8 +60,8 @@ type Manager struct {
 	// read from the configuration. SetStartupConcurrency replaces it.
 	startupSlots chan struct{}
 
-	// contextWindow is the source of SetContextWindowLookup, or nil.
-	contextWindow func(provider leapmuxv1.AgentProvider, model string) int64
+	// modelFacts is the source of SetModelFactsLookup, or nil.
+	modelFacts func(provider leapmuxv1.AgentProvider, model string) ModelFacts
 
 	// turnRetries counts the goroutines that run accepted turn retries. StopAll
 	// joins it, and WaitTurnRetriesForTest waits on it in a test. RetryTurn
@@ -75,8 +75,9 @@ type Manager struct {
 	// catalogProbeWG counts every active probe goroutine (including dying ones
 	// detached from catalogProbes when their last waiter canceled) so StopAll
 	// joins all of them. Both are guarded by m.mu for registration/closure.
-	catalogProbes  map[leapmuxv1.AgentProvider]*catalogProbeCall
-	catalogProbeWG sync.WaitGroup
+	catalogProbes     map[leapmuxv1.AgentProvider]*catalogProbeCall
+	catalogProbeCache map[leapmuxv1.AgentProvider]cachedCatalogProbe
+	catalogProbeWG    sync.WaitGroup
 
 	// catalogProbeSlots caps how many catalog probes run at once. The model
 	// menu can ask for the catalogs of all installed providers together, and
@@ -122,6 +123,7 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		cachedOptionGroups: make(map[string]cachedCatalog),
 		lifecycleLocks:     make(map[string]*lifecycleEntry),
 		catalogProbes:      make(map[leapmuxv1.AgentProvider]*catalogProbeCall),
+		catalogProbeCache:  make(map[leapmuxv1.AgentProvider]cachedCatalogProbe),
 		onExit:             onExit,
 		startupSlots:       newStartupSlots(config.ResolveStartupConcurrency(0)),
 		catalogProbeSlots:  newStartupSlots(config.ResolveStartupConcurrency(0)),

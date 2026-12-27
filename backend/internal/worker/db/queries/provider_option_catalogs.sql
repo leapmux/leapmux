@@ -6,5 +6,5 @@ ON CONFLICT(agent_provider) DO UPDATE SET
   updated_at = excluded.updated_at;
 
 -- name: ListProviderOptionCatalogs :many
-SELECT agent_provider, option_groups
+SELECT agent_provider, option_groups, updated_at
 FROM provider_option_catalogs;

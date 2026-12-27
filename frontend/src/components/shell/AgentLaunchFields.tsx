@@ -376,7 +376,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     if (disposed)
       return
     const provider = untrack(agentProvider)
-    if (provider !== undefined && untrack(() => providerSelection.providerRecord(provider)?.supportsCatalogRefresh))
+    if (provider !== undefined && untrack(() => providerSelection.providerRecord(provider)))
       await picker.onRefreshProviderCatalog(provider)
   }
 

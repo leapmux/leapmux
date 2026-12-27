@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -123,19 +122,19 @@ var (
 // request to read the live model catalog, output styles, and fast-mode state,
 // and exits without sending permission-mode, flag-settings, or settings-refresh
 // mutations.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, removeStagedTranscript, err := spawnClaude(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, cleanup, removeStagedTranscript, err := spawnClaude(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer func() {
 		cleanup()
 		removeStagedTranscript()
 	}()
 	if err := a.initializeControl(ctx, opts); err != nil {
-		return nil, a.FormatStartupError("", err)
+		return agent.CatalogProbe{}, a.FormatStartupError("", err)
 	}
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{OptionGroups: a.OptionGroups()}, nil
 }
 
 // Start spawns Claude Code and completes its control-protocol startup handshake.

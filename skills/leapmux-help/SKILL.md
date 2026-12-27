@@ -58,7 +58,8 @@ leapmux agent providers
 |---|---|---|
 | The CLI does not connect or sign in | `leapmux whoami --json`, `leapmux context show` | Is `$LEAPMUX_CONTROL_SOCK` set (inside a tab)? If not, which Hub does the CLI use? |
 | Another machine is offline or missing | `leapmux worker list` | Its status, its name, and its version |
-| An agent is not in the list | `leapmux agent providers --worker <worker>` | The Worker finds an agent on the `PATH` of its service, which can differ from the `PATH` of a shell. |
+| An agent is not in the list | `leapmux doctor --provider <provider>` | The shell, `PATH`, executables, and the hint from the Worker |
+| An agent is in the list, but it does not start or is signed out | `leapmux doctor --provider <provider> --worker <worker>` | The readiness, the sign-in, and the hint |
 | An agent does not continue | `leapmux agent get <agent>`, `leapmux agent requests <agent>`, `leapmux agent queue list <agent>` | A request without an answer, or a paused queue |
 | A skill is missing or old | `leapmux skill status`, `leapmux skill diff` | The directory, and the state `modified` or `outdated` |
 | A flag or a call is unknown | `leapmux version` | The versions of the CLI, the Hub, and the Worker differ. |
@@ -70,6 +71,8 @@ leapmux agent providers
 | An upload failed | `leapmux file stat <remote-destination> --worker <worker>` | The permission `file:write`, and a destination that exists already |
 | A download failed | `leapmux file stat <remote-source> --worker <worker>`, and the local destination | The permission `file:read`, and a local file that exists already |
 
+`leapmux doctor --provider <provider>` starts the program of the agent and stops it again; the gateway of Hermes can stay running, so ask the user before you check Hermes.
+
 ## 4. Protect the user
 
 - **Change nothing without the consent of the user.** This includes config files, sign-ins, settings, tunnels, and a restart of a Hub, a Worker, or an agent.
@@ -78,7 +81,7 @@ leapmux agent providers
 
 ## 5. Prepare a report
 
-When you find a defect, offer the user a text for `https://github.com/leapmux/leapmux/issues`. Do not send it yourself.
+When you find a defect, offer the user a text for `https://github.com/leapmux/leapmux/issues`. Do not send it yourself. The output of `leapmux doctor --provider <provider>` is redacted except for Worker names, so ask the user to inspect it and replace those names before sharing it.
 
 ```markdown
 - LeapMux versions (CLI, Hub, Worker): `<output of leapmux version>`
@@ -86,5 +89,6 @@ When you find a defect, offer the user a text for `https://github.com/leapmux/le
 - Operating system of each machine: `<name, version, CPU>`
 - Command or steps in the app: `<without secrets>`
 - Observed behavior: `<the exact message and the exit code>`
+- For a problem with an agent: `<output of leapmux doctor --provider <provider> --worker <worker>>`
 - Expected behavior: `<what should happen>`
 ```

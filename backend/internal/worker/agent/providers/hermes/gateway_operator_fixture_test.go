@@ -97,7 +97,7 @@ func TestGatewayFixtureIsolation(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, sessions)
 			opts := agent.Options{AgentID: "fixture", WorkingDir: "ops"}
-			groups, probeErr := r.ProbeCatalog(ctx, opts)
+			probe, probeErr := r.ProbeCatalog(ctx, opts, agent.NewProbeProviderServices())
 			sink := agent.NewProviderServices(&agenttest.Sink{})
 			review, reviewErr := r.SharedGateway.Review(ctx, opts)
 			viewer, startErr := r.Start(ctx, opts, sink)
@@ -117,7 +117,7 @@ func TestGatewayFixtureIsolation(t *testing.T) {
 			}
 			require.Equal(t, []leapmuxv1.AgentProvider{r.Provider}, providers)
 			require.NoError(t, probeErr)
-			require.NotEmpty(t, groups)
+			require.NotEmpty(t, probe.OptionGroups)
 			require.NoError(t, startErr)
 			defer viewer.Stop()
 			binding, ok := viewer.(agent.GatewayViewer).GatewayBinding()

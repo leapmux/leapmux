@@ -234,6 +234,7 @@ def leapmux-lookup [name: string, native_only: bool] {
 const pwshLookupSetup = `
 function __leapmux_lookup($target) {
 	$seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+	$viaAlias = $false
 	while ($seen.Add($target)) {
 		$loaded = @($ExecutionContext.InvokeCommand.GetCommands($target, ([System.Management.Automation.CommandTypes]::Alias -bor [System.Management.Automation.CommandTypes]::Function -bor [System.Management.Automation.CommandTypes]::Filter -bor [System.Management.Automation.CommandTypes]::Cmdlet), $false))
 		if ($loaded.Count -gt 0) {
@@ -247,20 +248,23 @@ function __leapmux_lookup($target) {
 			}
 			if ($null -ne $literal) {
 				if ([System.IO.File]::Exists($literal)) {
-					return @{ Token = $literal; Native = [System.IO.Path]::GetExtension($literal) -ine '.ps1' }
+					$native = [System.IO.Path]::GetExtension($literal) -ine '.ps1'
+					return @{ Token = $literal; Native = $native; Shell = $viaAlias -or (-not $native) }
 				}
 				if ([System.IO.File]::Exists($literal + '.ps1')) {
-					return @{ Token = $literal + '.ps1'; Native = $false }
+					return @{ Token = $literal + '.ps1'; Native = $false; Shell = $true }
 				}
 			}
 			$resolved = $ExecutionContext.InvokeCommand.GetCommand($target, [System.Management.Automation.CommandTypes]::All)
 		}
 		if ($null -eq $resolved) { return }
 		if ($resolved -is [System.Management.Automation.AliasInfo]) {
+			$viaAlias = $true
 			$target = $resolved.Definition
 			continue
 		}
-		return @{ Token = $resolved; Native = $resolved.CommandType -eq [System.Management.Automation.CommandTypes]::Application }
+		$native = $resolved.CommandType -eq [System.Management.Automation.CommandTypes]::Application
+		return @{ Token = $resolved; Native = $native; Shell = $viaAlias -or (-not $native) }
 	}
 }
 `
@@ -312,7 +316,7 @@ func (d posixDialect) renderProbe(nonce string, names []string, nativeOnly, _ bo
 		fmt.Fprintf(&script, "__lm_probe_records=('' '%s:start')\n", nonce)
 		for index, name := range names {
 			fmt.Fprintf(&script, "__leapmux_lookup %s command\n", shellquote.POSIX.Quote(name))
-			fmt.Fprintf(&script, "if [ \"$__lm_kind\" = missing ]; then __lm_probe_records+=('%s:%d:no'); else __lm_probe_records+=('%s:%d:yes'); fi\n", nonce, index, nonce, index)
+			fmt.Fprintf(&script, "if [ \"$__lm_kind\" = external ]; then __lm_probe_records+=('%s:%d:yes:external'); elif [ \"$__lm_kind\" != missing ]; then __lm_probe_records+=('%s:%d:yes:shell'); else __lm_probe_records+=('%s:%d:no'); fi\n", nonce, index, nonce, index, nonce, index)
 		}
 		fmt.Fprintf(&script, "__leapmux_print '%%s\\n' \"${__lm_probe_records[@]}\" '%s:complete'\n", nonce)
 		return script.String()
@@ -327,7 +331,7 @@ func (d posixDialect) probeResult(name, present, absent string, nativeOnly bool)
 	}
 	setup := "__leapmux_lookup " + shellquote.POSIX.Quote(name) + " " + mode + "\n"
 	if !nativeOnly {
-		return setup + fmt.Sprintf("if [ \"$__lm_kind\" != missing ]; then __leapmux_print '%%s\\n' '%s'; else __leapmux_print '%%s\\n' '%s'; fi\n", present, absent)
+		return setup + fmt.Sprintf("if [ \"$__lm_kind\" = external ]; then __leapmux_print '%%s\\n' '%s:external'; elif [ \"$__lm_kind\" != missing ]; then __leapmux_print '%%s\\n' '%s:shell'; else __leapmux_print '%%s\\n' '%s'; fi\n", present, present, absent)
 	}
 	directory := "$(__leapmux_builtin pwd -P)"
 	if d.shell == "zsh" {
@@ -363,8 +367,8 @@ func (pwshDialect) probeResult(name, present, absent string, nativeOnly bool) st
 		return fmt.Sprintf("$path = __leapmux_native %s; if ($null -ne $path) { [Console]::Out.WriteLine('%s:' + $path) } else { [Console]::Out.WriteLine('%s') }\n",
 			shellquote.PowerShell.Quote(name), present, absent)
 	}
-	return fmt.Sprintf("if ($null -ne (__leapmux_lookup %s)) { [Console]::Out.WriteLine('%s') } else { [Console]::Out.WriteLine('%s') }\n",
-		shellquote.PowerShell.Quote(name), present, absent)
+	return fmt.Sprintf("$__lm_res = __leapmux_lookup %s; if ($null -ne $__lm_res) { if ($__lm_res.Shell) { [Console]::Out.WriteLine('%s:shell') } else { [Console]::Out.WriteLine('%s:external') } } else { [Console]::Out.WriteLine('%s') }\n",
+		shellquote.PowerShell.Quote(name), present, present, absent)
 }
 
 func (nuDialect) protocolLine(line string, first bool) string {
@@ -381,12 +385,13 @@ func (d nuDialect) renderProbe(nonce string, names []string, nativeOnly, _ bool)
 
 func (nuDialect) probeResult(name, present, absent string, nativeOnly bool) string {
 	quote := shellquote.Nushell.Quote
-	value := quote(present)
 	if nativeOnly {
-		value = "(" + quote(present+":") + " + ($__lm_result.path | %path expand))"
+		value := "(" + quote(present+":") + " + ($__lm_result.path | %path expand))"
+		return fmt.Sprintf("let __lm_result = (leapmux-lookup %s true); if $__lm_result != null { %%print %s } else { %%print '%s' }\n",
+			quote(name), value, absent)
 	}
-	return fmt.Sprintf("let __lm_result = (leapmux-lookup %s %t); if $__lm_result != null { %%print %s } else { %%print '%s' }\n",
-		quote(name), nativeOnly, value, absent)
+	return fmt.Sprintf("let __lm_result = (leapmux-lookup %s false); if $__lm_result != null { if $__lm_result.type == 'external' { %%print %s } else { %%print %s } } else { %%print '%s' }\n",
+		quote(name), quote(present+":external"), quote(present+":shell"), absent)
 }
 
 func (cshDialect) protocolLine(line string, first bool) string {
@@ -405,5 +410,5 @@ func (cshDialect) probeResult(name, present, absent string, nativeOnly bool) str
 	if nativeOnly {
 		return cshNativeProbe(name, present, absent)
 	}
-	return cshLookup(name, true) + fmt.Sprintf("if ( \"$__lm_kind\" != missing ) then\n'/bin/echo' '%s'\nelse\n'/bin/echo' '%s'\nendif\n", present, absent)
+	return cshLookup(name, true) + fmt.Sprintf("if ( \"$__lm_kind\" == external ) then\n'/bin/echo' '%s:external'\nelse if ( \"$__lm_kind\" != missing ) then\n'/bin/echo' '%s:shell'\nelse\n'/bin/echo' '%s'\nendif\n", present, present, absent)
 }

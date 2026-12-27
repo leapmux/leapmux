@@ -2,6 +2,7 @@ package qoder
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -53,6 +54,8 @@ func (a *Agent) startDaemon(workerArgs []string) error {
 // openDaemonSession initializes and authenticates the private Qoder SDK daemon,
 // reads custom models, opens a session, and runs the stream initialize exchange
 // that supplies the live model and output-style catalog.
+var errQoderNoAuthenticatedIdentity = errors.New("the Qoder daemon has no authenticated identity")
+
 func (a *Agent) openDaemonSession(workerArgs []string) error {
 	auth := map[string]any{"type": "qodercli"}
 	if a.credentials.jobToken != "" {
@@ -91,7 +94,7 @@ func (a *Agent) openDaemonSession(workerArgs []string) error {
 		Authenticated bool `json:"authenticated"`
 	}
 	if json.Unmarshal(authenticated.RawResponse, &identity) != nil || !identity.Authenticated {
-		return fmt.Errorf("the Qoder daemon has no authenticated identity")
+		return errQoderNoAuthenticatedIdentity
 	}
 	if err := a.readCustomModelCatalog(); err != nil {
 		return err

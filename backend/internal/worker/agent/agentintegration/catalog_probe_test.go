@@ -52,52 +52,30 @@ func TestProbeProviderOptionCatalog_UsesCustomProbeCatalog(t *testing.T) {
 			startCalled = true
 			return nil, errors.New("Start must not run when ProbeCatalog is set")
 		},
-		ProbeCatalog: func(_ context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		ProbeCatalog: func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
 			observedDir = opts.WorkingDir
 			observedDirs = opts.AgentDirs
 			observedPrompt = opts.ConfirmStartupPrompt
 			info, err := os.Stat(opts.WorkingDir)
 			require.NoError(t, err)
 			assert.True(t, info.IsDir())
-			return probeTestGroups("gpt-5.4"), nil
+			return agent.CatalogProbe{OptionGroups: probeTestGroups("gpt-5.4")}, nil
 		},
 	}
 	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
 	require.NoError(t, m.PrepareAgentDirs(t.Context(), t.TempDir()))
 
-	groups, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{
+	probe, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{
 		ConfirmStartupPrompt: func(context.Context, agent.StartupPrompt) (bool, error) { return true, nil },
-	})
+	}, false)
 	require.NoError(t, err)
 	assert.False(t, startCalled)
 	assert.NotNil(t, observedDirs)
 	assert.Nil(t, observedPrompt, "catalog probe must clear ConfirmStartupPrompt")
 	_, statErr := os.Stat(observedDir)
 	assert.True(t, os.IsNotExist(statErr), "temp probe directory must be removed after probe")
-	require.NotNil(t, optionids.GroupByID(groups, agent.OptionIDModel))
-	assert.Equal(t, "gpt-5.4", optionids.GroupByID(groups, agent.OptionIDModel).GetDefaultValue())
-}
-
-func TestProbeProviderOptionCatalog_StaticCatalogProbeSkipsStart(t *testing.T) {
-	t.Parallel()
-	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
-	startCalled := false
-	reg := agent.Registration{
-		Provider: provider,
-		Plugin:   agent.ProviderDefaults{},
-		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
-		Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
-			startCalled = true
-			return nil, errors.New("Start must not run for static provider")
-		},
-		StaticCatalogOnly: true,
-	}
-	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
-
-	groups, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{})
-	require.NoError(t, err)
-	assert.Nil(t, groups)
-	assert.False(t, startCalled)
+	require.NotNil(t, optionids.GroupByID(probe.OptionGroups, agent.OptionIDModel))
+	assert.Equal(t, "gpt-5.4", optionids.GroupByID(probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
 }
 
 func TestProbeProviderOptionCatalog_RejectsMissingProbeStrategyAndClonesResults(t *testing.T) {
@@ -121,21 +99,21 @@ func TestProbeProviderOptionCatalog_RejectsMissingProbeStrategyAndClonesResults(
 		Plugin:   agent.ProviderDefaults{},
 		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
 		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-		ProbeCatalog: func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-			return source, nil
+		ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			return agent.CatalogProbe{OptionGroups: source}, nil
 		},
 	}
 	m := agent.NewManager(agenttest.MustNewRegistry(regMissing, regCloned), nil)
 
-	_, err := m.ProbeProviderOptionCatalog(t.Context(), missingProvider, agent.Options{})
+	_, err := m.ProbeProviderOptionCatalog(t.Context(), missingProvider, agent.Options{}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not declare a catalog probe")
 	assert.False(t, startCalled)
 
-	groups, err := m.ProbeProviderOptionCatalog(t.Context(), clonedProvider, agent.Options{})
+	probe, err := m.ProbeProviderOptionCatalog(t.Context(), clonedProvider, agent.Options{}, false)
 	require.NoError(t, err)
-	require.Len(t, groups, 1)
-	groups[0].DefaultValue = "mutated"
+	require.Len(t, probe.OptionGroups, 1)
+	probe.OptionGroups[0].DefaultValue = "mutated"
 	assert.Equal(t, "opus-next", source[0].GetDefaultValue(), "returned groups must be cloned")
 }
 
@@ -151,15 +129,15 @@ func TestProbeProviderOptionCatalog_DeduplicatesAndTracksWaiters(t *testing.T) {
 		Plugin:   agent.ProviderDefaults{},
 		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
 		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-		ProbeCatalog: func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		ProbeCatalog: func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
 			if calls.Add(1) == 1 {
 				close(started)
 			}
 			select {
 			case <-release:
-				return probeTestGroups("shared-model"), nil
+				return agent.CatalogProbe{OptionGroups: probeTestGroups("shared-model")}, nil
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return agent.CatalogProbe{}, ctx.Err()
 			}
 		},
 	}
@@ -168,20 +146,20 @@ func TestProbeProviderOptionCatalog_DeduplicatesAndTracksWaiters(t *testing.T) {
 	ctx1, cancel1 := context.WithCancel(t.Context())
 	defer cancel1()
 	type probeResult struct {
-		groups []*leapmuxv1.AvailableOptionGroup
-		err    error
+		probe agent.CatalogProbe
+		err   error
 	}
 	res1 := make(chan probeResult, 1)
 	res2 := make(chan probeResult, 1)
 
 	go func() {
-		g, err := m.ProbeProviderOptionCatalog(ctx1, provider, agent.Options{StartupTimeout: 5 * time.Second})
-		res1 <- probeResult{g, err}
+		p, err := m.ProbeProviderOptionCatalog(ctx1, provider, agent.Options{StartupTimeout: 5 * time.Second}, false)
+		res1 <- probeResult{p, err}
 	}()
 	<-started
 	go func() {
-		g, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 5 * time.Second})
-		res2 <- probeResult{g, err}
+		p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 5 * time.Second}, false)
+		res2 <- probeResult{p, err}
 	}()
 	require.Eventually(t, func() bool {
 		return m.CatalogProbeWaitersForTest(provider) == 2
@@ -194,8 +172,8 @@ func TestProbeProviderOptionCatalog_DeduplicatesAndTracksWaiters(t *testing.T) {
 	r2 := <-res2
 	require.NoError(t, r2.err)
 	assert.Equal(t, int32(1), calls.Load())
-	require.NotNil(t, optionids.GroupByID(r2.groups, agent.OptionIDModel))
-	assert.Equal(t, "shared-model", optionids.GroupByID(r2.groups, agent.OptionIDModel).GetDefaultValue())
+	require.NotNil(t, optionids.GroupByID(r2.probe.OptionGroups, agent.OptionIDModel))
+	assert.Equal(t, "shared-model", optionids.GroupByID(r2.probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
 }
 
 func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *testing.T) {
@@ -209,11 +187,11 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 		Plugin:   agent.ProviderDefaults{},
 		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
 		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-		ProbeCatalog: func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		ProbeCatalog: func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
 			started <- struct{}{}
 			<-ctx.Done()
 			probeCanceled <- struct{}{}
-			return nil, ctx.Err()
+			return agent.CatalogProbe{}, ctx.Err()
 		},
 	}
 	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
@@ -222,7 +200,7 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{StartupTimeout: 5 * time.Second})
+		_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{StartupTimeout: 5 * time.Second}, false)
 		done <- err
 	}()
 	<-started
@@ -237,7 +215,7 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 	// 2. StopAll cancels an active probe and rejects subsequent probes.
 	done2 := make(chan error, 1)
 	go func() {
-		_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 5 * time.Second})
+		_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 5 * time.Second}, false)
 		done2 <- err
 	}()
 	<-started
@@ -249,7 +227,7 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 		t.Fatal("probe context was not canceled on StopAll")
 	}
 
-	_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{})
+	_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
 	assert.ErrorIs(t, err, agent.ErrManagerClosed)
 }
 
@@ -281,8 +259,9 @@ func probeTestManager(
 			Plugin:   agent.ProviderDefaults{},
 			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
 			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-			ProbeCatalog: func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-				return probe(ctx, provider)
+			ProbeCatalog: func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+				groups, err := probe(ctx, provider)
+				return agent.CatalogProbe{OptionGroups: groups}, err
 			},
 		})
 	}
@@ -306,9 +285,9 @@ func TestProbeProviderOptionCatalog_LimitsConcurrentProbesOfDifferentProviders(t
 		var wg sync.WaitGroup
 		for _, provider := range probeTestProviders {
 			wg.Go(func() {
-				groups, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Minute})
+				probe, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Minute}, false)
 				if assert.NoError(t, err) {
-					assert.Equal(t, provider.String(), optionids.GroupByID(groups, agent.OptionIDModel).GetDefaultValue())
+					assert.Equal(t, provider.String(), optionids.GroupByID(probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
 				}
 			})
 		}
@@ -337,7 +316,7 @@ func TestProbeProviderOptionCatalog_StartupTimeoutExcludesTheWaitForAPermit(t *t
 		var wg sync.WaitGroup
 		for _, provider := range probeTestProviders {
 			wg.Go(func() {
-				_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: timeout})
+				_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: timeout}, false)
 				assert.NoError(t, err, "%v", provider)
 			})
 		}
@@ -362,7 +341,7 @@ func TestProbeProviderOptionCatalog_TimeoutStaysVisibleAndReleasesThePermit(t *t
 			var wg sync.WaitGroup
 			for _, provider := range probeTestProviders {
 				wg.Go(func() {
-					_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Second})
+					_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Second}, false)
 					check(err)
 				})
 			}
@@ -390,7 +369,7 @@ func TestProbeProviderOptionCatalog_CancelAndStopAllEndAProbeThatWaitsForAPermit
 		probe := func(ctx context.Context, provider leapmuxv1.AgentProvider) <-chan error {
 			done := make(chan error, 1)
 			go func() {
-				_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{StartupTimeout: time.Hour})
+				_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{StartupTimeout: time.Hour}, false)
 				done <- err
 			}()
 			return done
@@ -460,26 +439,292 @@ func TestNewProbeProviderServices_SupportsOrderedTranscriptAndChildLeases(t *tes
 	assert.ErrorIs(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "trust-1"}), agent.ErrCatalogProbeControlRefused)
 }
 
-func TestNewRegistry_RejectsStaticCatalogOnlyWithProbeCatalog(t *testing.T) {
-	t.Parallel()
-
-	_, err := agent.NewRegistry(agent.Registration{
-		Provider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
-		Plugin:            agent.ProviderDefaults{},
-		Locator:           agenttest.RetryableLocator("pi", func(context.Context) bool { return true }),
-		Start:             func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-		StaticCatalogOnly: true,
-		ProbeCatalog: func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-			return nil, nil
-		},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "StaticCatalogOnly")
-}
-
 func TestProbeProviderOptionCatalog_UnknownProviderReturnsError(t *testing.T) {
 	t.Parallel()
 	m := agent.NewManager(agenttest.MustNewRegistry(), nil)
-	_, err := m.ProbeProviderOptionCatalog(t.Context(), leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, agent.Options{})
+	_, err := m.ProbeProviderOptionCatalog(t.Context(), leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, agent.Options{}, false)
 	require.Error(t, err)
+}
+
+func TestProbeProviderOptionCatalog_CachesWithinTTLAndRespectsRefresh(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var calls atomic.Int32
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+				n := calls.Add(1)
+				return agent.CatalogProbe{
+					OptionGroups: probeTestGroups("model-v" + string(rune('0'+n))),
+					SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+				}, nil
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		p1, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, p1.Cached)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, "model-v1", optionids.GroupByID(p1.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		// Second call within 60 s reuses the cached probe.
+		time.Sleep(30 * time.Second)
+		p2, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.True(t, p2.Cached)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, p2.SignIn)
+		assert.Equal(t, "model-v1", optionids.GroupByID(p2.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		// Mutating the cached answer must not alter subsequent cached answers.
+		p2.OptionGroups[0].DefaultValue = "mutated"
+		p2b, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.True(t, p2b.Cached)
+		assert.Equal(t, "model-v1", optionids.GroupByID(p2b.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		// After 60 s, the cache expires and runs a second probe.
+		time.Sleep(31 * time.Second)
+		p3, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, p3.Cached)
+		assert.Equal(t, int32(2), calls.Load())
+		assert.Equal(t, "model-v2", optionids.GroupByID(p3.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+
+		// refresh=true bypasses the fresh cache immediately.
+		p4, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, true)
+		require.NoError(t, err)
+		assert.False(t, p4.Cached)
+		assert.Equal(t, int32(3), calls.Load())
+		assert.Equal(t, "model-v3", optionids.GroupByID(p4.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+	})
+}
+
+func TestProbeProviderOptionCatalog_NeverCachesFaultsAndClearsCacheOnFailedRefresh(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var calls atomic.Int32
+		var mode atomic.Int32 // 0: error, 1: signed_out, 2: ok
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+				calls.Add(1)
+				switch mode.Load() {
+				case 0:
+					return agent.CatalogProbe{}, errors.New("probe boom")
+				case 1:
+					return agent.CatalogProbe{
+						OptionGroups: probeTestGroups("m"),
+						SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+					}, nil
+				default:
+					return agent.CatalogProbe{
+						OptionGroups: probeTestGroups("m"),
+						SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+					}, nil
+				}
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		// 1. Failed probe is not cached.
+		mode.Store(0)
+		_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.Error(t, err)
+		mode.Store(2)
+		p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, p.Cached)
+		assert.Equal(t, int32(2), calls.Load())
+
+		// 2. SIGNED_OUT with no error is not cached.
+		mode.Store(1)
+		p, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, true)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, p.SignIn)
+		p, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, p.Cached)
+		assert.Equal(t, int32(4), calls.Load())
+
+		// 3. A success, then a failed refresh, clears the cache so the next call runs a probe.
+		mode.Store(2)
+		_, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, true)
+		require.NoError(t, err)
+		mode.Store(0)
+		_, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, true)
+		require.Error(t, err)
+		mode.Store(2)
+		p, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, p.Cached)
+		assert.Equal(t, int32(7), calls.Load())
+	})
+}
+
+func TestProbeProviderOptionCatalog_JoinerRetriesOnceAfterSharedFault(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		hangFirst bool
+	}{
+		{name: "error fault", hangFirst: false},
+		{name: "timeout fault", hangFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+				var calls atomic.Int32
+				releaseFirst := make(chan struct{})
+				reg := agent.Registration{
+					Provider: provider,
+					Plugin:   agent.ProviderDefaults{},
+					Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+					Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+					ProbeCatalog: func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+						n := calls.Add(1)
+						if n == 1 {
+							if tc.hangFirst {
+								<-ctx.Done()
+								return agent.CatalogProbe{}, ctx.Err()
+							}
+							<-releaseFirst
+							return agent.CatalogProbe{}, errors.New("stale failure")
+						}
+						return agent.CatalogProbe{
+							OptionGroups: probeTestGroups("repaired"),
+							SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+						}, nil
+					},
+				}
+				m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+				type result struct {
+					probe agent.CatalogProbe
+					err   error
+				}
+				res1 := make(chan result, 1)
+				res2 := make(chan result, 1)
+				opts := agent.Options{StartupTimeout: 10 * time.Second}
+				go func() {
+					p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, opts, false)
+					res1 <- result{p, err}
+				}()
+				synctest.Wait()
+				require.Equal(t, int32(1), calls.Load())
+
+				go func() {
+					p, err := m.ProbeProviderOptionCatalog(t.Context(), provider, opts, false)
+					res2 <- result{p, err}
+				}()
+				synctest.Wait()
+				require.Equal(t, 2, m.CatalogProbeWaitersForTest(provider))
+
+				if !tc.hangFirst {
+					close(releaseFirst)
+				}
+				r1 := <-res1
+				r2 := <-res2
+				require.Error(t, r1.err, "the caller that started the failing probe receives the failure")
+				if tc.hangFirst {
+					assert.ErrorIs(t, r1.err, context.DeadlineExceeded)
+				}
+				require.NoError(t, r2.err, "the caller that joined retries once and receives the repaired result")
+				assert.Equal(t, "repaired", optionids.GroupByID(r2.probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+				assert.Equal(t, int32(2), calls.Load())
+			})
+		})
+	}
+}
+
+func TestProbeProviderOptionCatalog_CapsTimeoutAt60SecondsAndHonorsShorterTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var seenTimeout atomic.Int64
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+				seenTimeout.Store(int64(opts.StartupTimeout))
+				<-ctx.Done()
+				return agent.CatalogProbe{}, ctx.Err()
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		start := time.Now()
+		_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 5 * time.Minute}, false)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 60*time.Second, time.Since(start))
+		assert.Equal(t, 60*time.Second, time.Duration(seenTimeout.Load()))
+
+		start = time.Now()
+		_, err = m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: 10 * time.Second}, false)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.Equal(t, 10*time.Second, time.Duration(seenTimeout.Load()))
+	})
+}
+
+func TestProbeProviderOptionCatalog_DetachedProbeDoesNotPopulateCache(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		var calls atomic.Int32
+		releaseFirst := make(chan struct{})
+		firstFinished := make(chan struct{})
+		reg := agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(_ context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+				n := calls.Add(1)
+				if n == 1 {
+					// Ignore context cancellation and return groups anyway.
+					<-releaseFirst
+					defer close(firstFinished)
+					return agent.CatalogProbe{OptionGroups: probeTestGroups("stale")}, nil
+				}
+				return agent.CatalogProbe{OptionGroups: probeTestGroups("fresh")}, nil
+			},
+		}
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{}, false)
+			done <- err
+		}()
+		synctest.Wait()
+		require.Equal(t, int32(1), calls.Load())
+
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+
+		close(releaseFirst)
+		<-firstFinished
+		synctest.Wait()
+
+		probe, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{}, false)
+		require.NoError(t, err)
+		assert.False(t, probe.Cached)
+		assert.Equal(t, int32(2), calls.Load())
+		assert.Equal(t, "fresh", optionids.GroupByID(probe.OptionGroups, agent.OptionIDModel).GetDefaultValue())
+	})
 }

@@ -237,3 +237,27 @@ func (c *Catalog) contextWindow(provider, name string) int64 {
 	}
 	return 0
 }
+
+// Vendor returns the vendor of the first key of Match("", name) whose prefix is
+// in the catalog's vendors set, or "" when no vendor matches.
+func (c *Catalog) Vendor(name string) string {
+	if vendor, ok := c.vendorCache.Load(name); ok {
+		return vendor.(string)
+	}
+	vendor := c.vendor(name)
+	c.vendorCache.Store(name, vendor)
+	return vendor
+}
+
+func (c *Catalog) vendor(name string) string {
+	for _, key := range c.Match("", name) {
+		prefix, _, ok := strings.Cut(key, "/")
+		if !ok {
+			continue
+		}
+		if _, isVendor := c.vendors[prefix]; isVendor {
+			return prefix
+		}
+	}
+	return ""
+}

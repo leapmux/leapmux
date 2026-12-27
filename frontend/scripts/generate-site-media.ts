@@ -78,6 +78,32 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
 
+async function captureAgentsViews(recorded: Record<string, ClipRect>) {
+  const { startAgentsMedia } = await import('./siteAgentsServer')
+  const fixture = await startAgentsMedia()
+  try {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 820, height: 1120 },
+        deviceScaleFactor: 2,
+      })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
+        await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
+        await page.getByTestId('agent-diagnostic-panel').getByText('Not installed', { exact: true }).waitFor({ timeout: 90_000 })
+        await snap(page, 'preferences-agents', theme, await requireBox(page.locator('main'), 'agents diagnostics status'), recorded)
+      }
+    }
+    finally {
+      await browser.close()
+    }
+  }
+  finally {
+    await fixture.close()
+  }
+}
+
 async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
   const { startDevtoolsMedia } = await import('./siteDevtoolsServer')
   const fixture = await startDevtoolsMedia()
@@ -1681,7 +1707,7 @@ async function captureBrowserTabViews(
 }
 
 /** The groups that need neither the second Worker nor a seeded workspace. They run first, on a Hub without a workspace. */
-const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['devtools', 'preferences', 'quick-start'])
+const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['agents', 'devtools', 'preferences', 'quick-start'])
 
 interface StandaloneCaptureContext {
   plan: Extract<ReturnType<typeof parseMediaSelection>, { mode: 'run' }>
@@ -1818,11 +1844,12 @@ async function main(runDir: string): Promise<void> {
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
-    if (plan.groups.has('devtools')) {
+    if (plan.groups.has('agents'))
+      await captureAgentsViews(recordedClips)
+    if (plan.groups.has('devtools'))
       await captureDevtoolsViews(recordedClips)
-      if (plan.groups.size === 1 && !plan.clips.length)
-        return
-    }
+    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools'))
+      return
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -21,8 +20,8 @@ var (
 // ProbeCatalog runs a Grok Build ACP initialize + session/new handshake to read
 // its live model and option groups without requesting interactive folder trust
 // or applying startup mode mutations.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	return acp.ProbeCatalog(ctx, opts, grokStartSpec(Registration(), func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	return acp.ProbeCatalog(ctx, opts, services, grokStartSpec(Registration(), func(a *Agent, _ agent.ProviderServices) acp.Hooks {
 		return a.baseHooks("")
 	}), contracts.GrokModeDefault)
 }

@@ -118,6 +118,18 @@ You can also change these settings where you use them:
 - **Expand Agent Thoughts** and **Show Hidden Messages** are in the tab bar. Click the arrow beside the new-tab buttons (**More Options**) and look under **Advanced**.
 - The other three are in the **+** menu of the composer. There, **Enter key behavior** is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux, and **Composer status bar** is **Show Status Bar**.
 
+## Agents
+
+This category checks whether each coding agent can start on each of your machines (**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="The Agents panel in Preferences showing an online machine with Claude Code ready, Codex signed out with its hint and details expanded, a Not installed list, and an offline machine" caption="Expand an online machine to check its installed agents and see what stops one." >}}
+
+- Expand an online machine to check its installed agents, or click **Check All** to check every online machine.
+- Each agent row shows its readiness, version, shell alias or executable paths, sign-in state, relevant environment variables, available models, and a hint when something blocks it.
+- Click **Check Again** on a machine or on one agent to re-run the check, or **Copy Report** to copy a redacted report without the machine name.
+
+A check starts the program of each agent and stops it again without sending a message to a model. A check of Hermes can start its gateway, which then stays running.
+
 ## Developer Tools
 
 This category installs two things on each of your machines:

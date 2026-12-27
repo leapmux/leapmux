@@ -714,7 +714,7 @@ func TestPi_ApplyAvailableModels_BuildsCatalog(t *testing.T) {
 			{"id":"non-thinking","name":"Plain","provider":"openai","reasoning":false,"contextWindow":128000}
 		]
 	}`)
-	a.applyAvailableModels(raw)
+	require.NoError(t, a.applyAvailableModels(raw))
 
 	require.Len(t, a.availableModels, 2)
 	assert.Equal(t, "gpt-5.5", a.availableModels[0].Id)
@@ -746,12 +746,24 @@ func TestPi_ApplyAvailableModels_EmptyResponseKeepsCatalog(t *testing.T) {
 	t.Parallel()
 
 	a := &Agent{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent"})}
-	a.applyAvailableModels(json.RawMessage(`{"models":[{"id":"gpt-5.5","name":"GPT 5.5","provider":"openai-codex","reasoning":true}]}`))
+	require.NoError(t, a.applyAvailableModels(json.RawMessage(`{"models":[{"id":"gpt-5.5","name":"GPT 5.5","provider":"openai-codex","reasoning":true}]}`)))
 	require.Len(t, a.availableModels, 1, "the first non-empty response builds the catalog")
 
-	for _, raw := range []string{`{"models":[]}`, `{"models":[{"id":"","name":"No ID"}]}`, `{}`} {
-		a.applyAvailableModels(json.RawMessage(raw))
-		require.Len(t, a.availableModels, 1, "an empty/all-empty-id response %q leaves the catalog intact", raw)
+	for _, tc := range []struct {
+		raw     string
+		wantErr bool
+	}{
+		{raw: `{"models":[]}`},
+		{raw: `{"models":[{"id":"","name":"No ID"}]}`},
+		{raw: `{}`, wantErr: true},
+	} {
+		err := a.applyAvailableModels(json.RawMessage(tc.raw))
+		if tc.wantErr {
+			require.Error(t, err, "missing models field %q must report a decode error", tc.raw)
+		} else {
+			require.NoError(t, err, "valid empty list %q must not report a decode error", tc.raw)
+		}
+		require.Len(t, a.availableModels, 1, "an empty/all-empty-id response %q leaves the catalog intact", tc.raw)
 		assert.Equal(t, "gpt-5.5", a.availableModels[0].Id)
 	}
 }
@@ -1826,7 +1838,7 @@ func newPiThinkingRigWithPeer(t *testing.T, heldLevel, settingsDefault string, c
 	t.Helper()
 	sink := &agenttest.Sink{}
 	rig := newPiTestRig(t, agent.NewProviderServices(sink))
-	rig.agent.applyAvailableModels(json.RawMessage(piThinkingCatalog))
+	require.NoError(t, rig.agent.applyAvailableModels(json.RawMessage(piThinkingCatalog)))
 	rig.agent.model = "gpt-5.4"
 	rig.agent.provider = "openai"
 	rig.agent.thinkingLevel = heldLevel

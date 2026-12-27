@@ -31,6 +31,8 @@ leapmux agent providers
 leapmux worker list
 ```
 
+When the user states a provider, model, or effort, or before opening another provider on a Worker, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`.
+
 ## 2. Write the brief
 
 Write it to `$LEAPMUX_DIR/tmp/handoff-brief.md`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.

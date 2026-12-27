@@ -3,12 +3,14 @@ package commandcode
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
@@ -62,4 +64,30 @@ func TestProbeCatalogLocal_ReadsProvidersJSONAndHonorsLocalOnly(t *testing.T) {
 	stagingModels := optionids.GroupByID(stagingGroups, agent.OptionIDModel)
 	require.NotNil(t, stagingModels)
 	assert.Greater(t, len(stagingModels.GetOptions()), 1)
+}
+
+func TestProbeCatalog_VerifiesCLICanStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses /bin/sh")
+	}
+
+	t.Run("fails when command-code exits non-zero", func(t *testing.T) {
+		binDir := t.TempDir()
+		testutil.WriteExecutable(t, filepath.Join(binDir, "command-code"), "#!/bin/sh\necho 'broken binary' >&2\nexit 1\n")
+		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+		_, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{Shell: "/bin/sh", HomeDir: t.TempDir()}, agent.NewProbeProviderServices())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "broken binary")
+	})
+
+	t.Run("returns catalog when command-code exits 0 without a version number", func(t *testing.T) {
+		binDir := t.TempDir()
+		testutil.WriteExecutable(t, filepath.Join(binDir, "command-code"), "#!/bin/sh\necho 'command-code dev build'\n")
+		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+		probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{Shell: "/bin/sh", HomeDir: t.TempDir()}, agent.NewProbeProviderServices())
+		require.NoError(t, err)
+		assert.NotNil(t, optionids.GroupByID(probe.OptionGroups, agent.OptionIDPermissionMode))
+	})
 }

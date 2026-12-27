@@ -65,8 +65,8 @@ func Registry() *agent.Registry {
 	}
 	for _, p := range r.Providers() {
 		reg, _ := r.Registration(p)
-		if !reg.StaticCatalogOnly && reg.ProbeCatalog == nil {
-			panic(fmt.Sprintf("providers: %v must set StaticCatalogOnly or ProbeCatalog", p))
+		if reg.ProbeCatalog == nil {
+			panic(fmt.Sprintf("providers: %v must set ProbeCatalog", p))
 		}
 	}
 	return r

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/quartz"
@@ -91,28 +92,41 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `omp --mode rpc-ui --no-session`, runs the startup
 // handshake to query `get_available_models`, and exits without creating a
 // session file or writing runtime extensions.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, err := launchOhMyPi(ctx, opts, agent.NewProbeProviderServices(), nil, ohMyPiLaunchSpec{
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, cleanup, err := launchOhMyPi(ctx, opts, services, nil, ohMyPiLaunchSpec{
 		baseArgs:    []string{"--mode", "rpc-ui", "--no-session"},
 		outputStyle: outputStyleGroup.DefaultValue,
 	})
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{SignIn: ohmypiSignInFromError(err)}, err
 	}
 	defer cleanup()
 	a.sessionMu.Lock()
 	err = a.handshakeWithMode(opts.EffectiveStartupTimeout(), true)
 	a.sessionMu.Unlock()
 	if err != nil {
-		return nil, a.FormatStartupError("", err)
+		formatted := a.FormatStartupError("", err)
+		return agent.CatalogProbe{SignIn: ohmypiSignInFromError(formatted)}, formatted
 	}
 	a.Mu.Lock()
 	hasModels := len(a.availableModels) > 0
 	a.Mu.Unlock()
 	if !hasModels {
-		return nil, errors.New("omp model discovery returned no models")
+		return agent.CatalogProbe{
+			SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+		}, errors.New("omp model discovery returned no models")
 	}
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+	}, nil
+}
+
+func ohmypiSignInFromError(err error) leapmuxv1.AgentSignInState {
+	if err != nil && strings.Contains(err.Error(), "No default model selected") {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+	}
+	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
 }
 
 // Start starts an `omp --mode rpc-ui` process and runs the startup handshake.
@@ -382,8 +396,11 @@ func (a *Agent) handshakeWithMode(timeout time.Duration, requireModels bool) err
 			return fmt.Errorf("%s: %w", CommandGetAvailableModels, err)
 		}
 		slog.Warn("omp get_available_models failed", "agent_id", a.AgentID(), "error", err)
-	} else {
-		a.applyAvailableModels(models)
+	} else if err := a.applyAvailableModels(models); err != nil {
+		if requireModels {
+			return fmt.Errorf("%s: %w", CommandGetAvailableModels, err)
+		}
+		slog.Warn("omp get_available_models decode failed", "agent_id", a.AgentID(), "error", err)
 	}
 	return nil
 }

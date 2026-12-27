@@ -101,8 +101,8 @@ func TestModelInfosRefusesMalformedJSON(t *testing.T) {
 func TestApplyAvailableModelsKeepsTheCatalogOnAnEmptyAnswer(t *testing.T) {
 	t.Parallel()
 	r := withCatalog(newRig(t))
-	r.agent.applyAvailableModels(json.RawMessage(`{"models":[]}`))
-	r.agent.applyAvailableModels(json.RawMessage(`not json`))
+	require.NoError(t, r.agent.applyAvailableModels(json.RawMessage(`{"models":[]}`)))
+	require.Error(t, r.agent.applyAvailableModels(json.RawMessage(`not json`)))
 	r.agent.Mu.Lock()
 	defer r.agent.Mu.Unlock()
 	assert.Len(t, r.agent.availableModels, 2, "the picker is never blanked")

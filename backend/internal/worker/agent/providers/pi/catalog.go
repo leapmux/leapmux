@@ -2,7 +2,7 @@ package pi
 
 import (
 	"encoding/json"
-	"log/slog"
+	"errors"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -62,10 +62,12 @@ var piDefaultModels = []*agent.ModelInfo{
 }
 
 // applyAvailableModels parses a get_available_models response into the
-// AvailableModel proto shape and stores it for the manager.
-func (a *Agent) applyAvailableModels(raw json.RawMessage) {
+// AvailableModel proto shape and stores it for the manager. It returns a decode
+// error when raw is not a valid models object so catalog probes can distinguish
+// a malformed reply from an empty model list.
+func (a *Agent) applyAvailableModels(raw json.RawMessage) error {
 	if len(raw) == 0 {
-		return
+		return nil
 	}
 	var resp struct {
 		Models []struct {
@@ -77,8 +79,10 @@ func (a *Agent) applyAvailableModels(raw json.RawMessage) {
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		slog.Warn("pi get_available_models unmarshal failed", "agent_id", a.AgentID(), "error", err)
-		return
+		return err
+	}
+	if resp.Models == nil {
+		return errors.New("pi get_available_models response missing models list")
 	}
 
 	models := make([]*agent.ModelInfo, 0, len(resp.Models))
@@ -114,13 +118,14 @@ func (a *Agent) applyAvailableModels(raw json.RawMessage) {
 	// until the next non-empty response. (Today the manager's static-fallback chain backstops an
 	// empty a.availableModels, but keeping the guard local makes the intent self-evident.)
 	if len(models) == 0 {
-		return
+		return nil
 	}
 
 	a.Mu.Lock()
 	a.availableModels = models
 	a.modelProviders = providers
 	a.Mu.Unlock()
+	return nil
 }
 
 // providerForModel returns the underlying provider for a model id, looking it

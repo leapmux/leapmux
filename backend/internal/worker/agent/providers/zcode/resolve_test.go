@@ -1466,3 +1466,127 @@ func TestInstalledVersionUsesTheSelectedZCodeBundle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "3.16.4", version)
 }
+
+func TestInspectInstallation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override sets Override and Path with installed version", func(t *testing.T) {
+		t.Parallel()
+		stub := newZCodeStubDeps()
+		script := testutil.NativeAbsPath("/custom/resources/glm/zcode.cjs")
+		interp := testutil.NativeAbsPath("/custom/node")
+		stub.env[zcodeScriptEnvOverride] = script
+		stub.env[zcodeNodeEnvOverride] = interp
+		stub.files[script] = true
+		stub.interpreters[interp] = launch.ProbeYes
+
+		inst := inspectInstallationWith(t.Context(), agent.Options{APITimeout: time.Second}, zcodeInspectDeps{
+			resolve: stub.deps(),
+			installedVersion: func(gotScript string) (string, error) {
+				assert.Equal(t, script, gotScript)
+				return "3.19.0", nil
+			},
+		})
+		assert.Equal(t, script, inst.Override)
+		assert.Equal(t, script, inst.Path)
+		assert.Empty(t, inst.Command)
+		assert.False(t, inst.ShellCallable)
+		assert.Equal(t, "3.19.0", inst.Version)
+		assert.NoError(t, inst.VersionErr)
+	})
+
+	t.Run("launcher on PATH together with bundled script selects zcode command and path", func(t *testing.T) {
+		t.Parallel()
+		stub := newZCodeStubDeps()
+		script, bundled := zcodeStubScript()
+		stub.files[script] = true
+		stub.files[bundled[0]] = true
+		stub.interpreters[bundled[0]] = launch.ProbeYes
+		stub.nameProbe = launch.ProbeYes
+		zcodePath := testutil.NativeAbsPath("/usr/local/bin/zcode")
+		stub.paths["zcode"] = zcodePath
+
+		inst := inspectInstallationWith(t.Context(), agent.Options{APITimeout: time.Second}, zcodeInspectDeps{
+			resolve: stub.deps(),
+			lookupCommand: func(_ context.Context, _ string, _ bool, name string) launch.Lookup {
+				assert.Equal(t, "zcode", name)
+				return launch.Lookup{Resolution: launch.Found, Command: "zcode", ShellCallable: false}
+			},
+			cliVersion: func(_ context.Context, _ launch.Locator, _ string, _ agent.Options, _ time.Duration) (string, error) {
+				return "3.20.1", nil
+			},
+		})
+		assert.Empty(t, inst.Override)
+		assert.Equal(t, "zcode", inst.Command)
+		assert.Equal(t, zcodePath, inst.Path)
+		assert.False(t, inst.ShellCallable)
+		assert.Equal(t, "3.20.1", inst.Version)
+		assert.NoError(t, inst.VersionErr)
+	})
+
+	t.Run("shell alias zcode sets ShellCallable and leaves Path empty", func(t *testing.T) {
+		t.Parallel()
+		stub := newZCodeStubDeps()
+		stub.nameProbe = launch.ProbeYes
+		stub.paths["zcode"] = testutil.NativeAbsPath("/usr/local/bin/zcode")
+
+		inst := inspectInstallationWith(t.Context(), agent.Options{APITimeout: time.Second}, zcodeInspectDeps{
+			resolve: stub.deps(),
+			lookupCommand: func(_ context.Context, _ string, _ bool, name string) launch.Lookup {
+				assert.Equal(t, "zcode", name)
+				return launch.Lookup{Resolution: launch.Found, Command: "zcode", ShellCallable: true}
+			},
+			cliVersion: func(_ context.Context, _ launch.Locator, _ string, _ agent.Options, _ time.Duration) (string, error) {
+				return "3.21.0", nil
+			},
+		})
+		assert.Equal(t, "zcode", inst.Command)
+		assert.True(t, inst.ShellCallable)
+		assert.Empty(t, inst.Path)
+		assert.Equal(t, "3.21.0", inst.Version)
+		assert.NoError(t, inst.VersionErr)
+	})
+
+	t.Run("bundled script alone sets Path and leaves Command empty", func(t *testing.T) {
+		t.Parallel()
+		stub := newZCodeStubDeps()
+		script, bundled := zcodeStubScript()
+		stub.files[script] = true
+		stub.files[bundled[0]] = true
+		stub.interpreters[bundled[0]] = launch.ProbeYes
+
+		inst := inspectInstallationWith(t.Context(), agent.Options{APITimeout: time.Second}, zcodeInspectDeps{
+			resolve: stub.deps(),
+			installedVersion: func(gotScript string) (string, error) {
+				assert.Equal(t, script, gotScript)
+				return "3.18.2", nil
+			},
+		})
+		assert.Empty(t, inst.Override)
+		assert.Empty(t, inst.Command)
+		assert.False(t, inst.ShellCallable)
+		assert.Equal(t, script, inst.Path)
+		assert.Equal(t, "3.18.2", inst.Version)
+		assert.NoError(t, inst.VersionErr)
+	})
+
+	t.Run("hanging shell ends within APITimeout with VersionErr and empty Path", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("shell script fixture uses /bin/sh")
+		}
+		hangShell := filepath.Join(t.TempDir(), "hang-shell")
+		testutil.WriteExecutable(t, hangShell, "#!/bin/sh\nsleep 30\n")
+
+		start := time.Now()
+		inst := inspectInstallation(t.Context(), agent.Options{
+			Shell:      hangShell,
+			LoginShell: true,
+			APITimeout: 250 * time.Millisecond,
+		})
+		assert.Less(t, time.Since(start), 5*time.Second)
+		assert.Empty(t, inst.Path)
+		require.Error(t, inst.VersionErr)
+		assert.ErrorIs(t, inst.VersionErr, context.DeadlineExceeded)
+	})
+}

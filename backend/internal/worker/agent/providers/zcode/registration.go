@@ -20,16 +20,18 @@ var zcodeLocator = launch.Custom(resolveZCodeLaunch)
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
-		AgentDir:      &agentdir.Spec{Prefix: "zcode"},
-		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
-		Plugin:        zcodeProvider{storageQuery: newZCodeStorageQuery(nil)},
-		Start:         Start,
-		ProbeCatalog:  ProbeCatalog,
-		Locator:       zcodeLocator,
-		DefaultModels: zcodeFallbackModels,
-		OptionGroups:  zcodeStaticOptionGroups,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
+		AgentDir:            &agentdir.Spec{Prefix: "zcode"},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Plugin:              zcodeProvider{storageQuery: newZCodeStorageQuery(nil)},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		InspectInstallation: inspectInstallation,
+		CheckSignIn:         CheckSignIn,
+		Locator:             zcodeLocator,
+		DefaultModels:       zcodeFallbackModels,
+		OptionGroups:        zcodeStaticOptionGroups,
 		// The model-dependent axis is ZCode's thought level, which is not the generic
 		// "Effort" label, so the static fallback and the model-switch sub_groups match
 		// what the live OptionGroups reports.

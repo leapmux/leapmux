@@ -326,24 +326,32 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 			var value any = map[string]any{}
 			switch request.Method {
 			case "session.model.list":
-				models := []map[string]any{{
-					"id": "probe-model", "name": "Probe model",
-					"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": []string{"low", "medium", "high"}}},
-				}}
-				// A test that switches the model gives a second model. It offers the same tiers,
-				// or the ones that LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS lists, separated by
-				// commas. An empty list offers no tier.
-				if second := os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL"); second != "" {
-					secondEfforts := []string{"low", "medium", "high"}
-					if listed, set := os.LookupEnv("LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS"); set {
-						secondEfforts = slices.DeleteFunc(strings.Split(listed, ","), func(effort string) bool { return effort == "" })
+				switch os.Getenv("LEAPMUX_TEST_COPILOT_MODEL_LIST_MODE") {
+				case "signed-out":
+					send([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Not authenticated","data":{"errorType":"authentication"}}}`, request.ID)))
+					continue
+				case "malformed":
+					value = map[string]any{"list": "not-an-array"}
+				default:
+					models := []map[string]any{{
+						"id": "probe-model", "name": "Probe model",
+						"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": []string{"low", "medium", "high"}}},
+					}}
+					// A test that switches the model gives a second model. It offers the same tiers,
+					// or the ones that LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS lists, separated by
+					// commas. An empty list offers no tier.
+					if second := os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL"); second != "" {
+						secondEfforts := []string{"low", "medium", "high"}
+						if listed, set := os.LookupEnv("LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS"); set {
+							secondEfforts = slices.DeleteFunc(strings.Split(listed, ","), func(effort string) bool { return effort == "" })
+						}
+						models = append(models, map[string]any{
+							"id": second, "name": "Second model",
+							"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": secondEfforts}},
+						})
 					}
-					models = append(models, map[string]any{
-						"id": second, "name": "Second model",
-						"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": secondEfforts}},
-					})
+					value = map[string]any{"list": models}
 				}
-				value = map[string]any{"list": models}
 			case "session.model.getCurrent":
 				current := map[string]any{"modelId": model}
 				unpinned := defaultEffort

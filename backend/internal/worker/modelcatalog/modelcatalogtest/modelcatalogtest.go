@@ -4,7 +4,10 @@ package modelcatalogtest
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +36,30 @@ func New(t testing.TB, models, names string) Source {
 // File returns the compressed file of such a catalog, as leapmux.dev publishes it.
 func File(t testing.TB, updatedAt, models, names string) []byte {
 	t.Helper()
-	return Compress(t, fmt.Sprintf(`{"schemaVersion":1,"version":%q,"updatedAt":%q,"models":%s,"names":%s}`, Version, updatedAt, models, names))
+	var parsed map[string]struct {
+		Provider string `json:"provider"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(models), &parsed))
+	vendorSet := make(map[string]struct{}, len(parsed))
+	for key, entry := range parsed {
+		v := entry.Provider
+		if v == "" {
+			if prefix, _, ok := strings.Cut(key, "/"); ok {
+				v = prefix
+			}
+		}
+		if v != "" {
+			vendorSet[v] = struct{}{}
+		}
+	}
+	vendors := make([]string, 0, len(vendorSet))
+	for v := range vendorSet {
+		vendors = append(vendors, v)
+	}
+	slices.Sort(vendors)
+	vendorsJSON, err := json.Marshal(vendors)
+	require.NoError(t, err)
+	return Compress(t, fmt.Sprintf(`{"schemaVersion":1,"version":%q,"updatedAt":%q,"vendors":%s,"models":%s,"names":%s}`, Version, updatedAt, vendorsJSON, models, names))
 }
 
 // Compress returns the compressed file of a whole catalog document.

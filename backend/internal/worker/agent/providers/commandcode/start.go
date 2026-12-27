@@ -27,11 +27,11 @@ import (
 var _ agent.StartFunc = Start
 var _ agent.CatalogProbeFunc = ProbeCatalog
 
-// ProbeCatalog reads Command Code's declarative local provider catalog without
-// spawning the RPC host or creating a session.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	if _, err := providerkit.ResolveLaunch(ctx, opts, Registration()); err != nil {
-		return nil, err
+// ProbeCatalog verifies that the Command Code CLI can start and reads
+// Command Code's declarative local provider catalog without creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
+	if _, err := providerkit.CLIVersion(ctx, commandcodeLocator, "Command Code", opts, opts.EffectiveStartupTimeout()); err != nil && !errors.Is(err, providerkit.ErrNoVersion) {
+		return agent.CatalogProbe{}, err
 	}
 	getenv := os.Getenv
 	if snapshot, result := launch.ShellEnv(ctx, shellenv.Options{
@@ -42,7 +42,7 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 		values := snapshot.Values
 		getenv = func(key string) string { return values[key] }
 	}
-	return probeCatalogLocal(opts, getenv), nil
+	return agent.CatalogProbe{OptionGroups: probeCatalogLocal(opts, getenv)}, nil
 }
 
 func probeCatalogLocal(opts agent.Options, getenv func(string) string) []*leapmuxv1.AvailableOptionGroup {

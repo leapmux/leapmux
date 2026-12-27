@@ -55,8 +55,7 @@ func TestUnregisteredReportsAMissingProvider(t *testing.T) {
 }
 
 // TestProvidersRegisterSafeCatalogProbes ensures every registered provider
-// declares an explicit catalog-probe strategy: either StaticCatalogOnly or a
-// dedicated ProbeCatalog function, with no silent fallback to Start.
+// declares a dedicated ProbeCatalog function, with no silent fallback to Start.
 func TestProvidersRegisterSafeCatalogProbes(t *testing.T) {
 	t.Parallel()
 
@@ -64,7 +63,6 @@ func TestProvidersRegisterSafeCatalogProbes(t *testing.T) {
 	for _, provider := range r.Providers() {
 		reg, ok := r.Registration(provider)
 		require.True(t, ok, "missing registration for %v", provider)
-		assert.NotEqual(t, reg.StaticCatalogOnly, reg.ProbeCatalog != nil,
-			"provider %v must declare exactly one of StaticCatalogOnly or ProbeCatalog", provider)
+		assert.NotNil(t, reg.ProbeCatalog, "provider %v must declare ProbeCatalog", provider)
 	}
 }

@@ -18,8 +18,8 @@ Hand your task to an agent of another company with `/leapmux-handoff`. The new a
 | I want to | Say this | What happens |
 | --- | --- | --- |
 | Finish a large task faster | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Each agent gets its own worktree and opens as a child tab. Your agent reviews and tests the combined result. |
-| Get a second opinion | `/leapmux-review Review the change on this branch against main` | An agent of another company reads the change. Your agent checks each reported problem. |
-| Decide a difficult question | `/leapmux-council Why does this test fail only on Linux?` | Several agents look at the question at the same time. Your agent compares their answers with the code. |
+| Get a second opinion | `/leapmux-review Review the change on this branch against main` | One or more agents from contrasting model vendors read the change (pass `--reviewers 2` or `--provider` to open several). Your agent merges and checks each reported problem. |
+| Decide a difficult question | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | Two or more agents (the providers you state, or contrasting candidates) look at the question at the same time. Your agent compares their answers with the code. |
 | Continue with another agent | `/leapmux-handoff --provider codex Finish the tests` | A new agent opens with a summary of the work, and your agent stops. |
 | Keep a plan, a report, or a mockup | `/leapmux-artifacts Write a migration plan` | The result opens as an [artifact](/docs/workspace/artifacts/) with versions. |
 | Learn or repair something in LeapMux | `/leapmux-help Why is my machine offline?` | Your agent reads these docs and makes checks that change nothing. |
@@ -86,7 +86,7 @@ You can edit the installed files. LeapMux does not replace a file that you chang
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas for a review](/skills/leapmux-review/references/review-schemas.md) |

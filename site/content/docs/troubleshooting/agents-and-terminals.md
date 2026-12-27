@@ -17,10 +17,11 @@ The menu for the agent and the model shows **No agents available**, or it does n
 
 LeapMux lists an agent only when the login shell of the machine finds the command of that agent. On Windows, this shell is PowerShell by default, so LeapMux does not find an agent that you installed only in WSL. Install such an agent in Windows too. The [agent feature matrix](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) lists the command of each agent.
 
-1. In the launcher, look at the first button above the message box. It must show the machine where you installed the agent.
-2. Open a terminal tab on that machine, and run the command of the agent, for example `claude --version`.
-3. If the shell does not find the command, install the agent there. If the agent is installed, add its directory to `PATH` in your shell profile, such as `~/.zshrc` or `~/.bashrc`.
-4. In the launcher, open the menu for the agent and the model, and click **Refresh Agents and Models**.
+1. Open **Preferences → Agents** (or choose **Check Agents…** in the menu of the machine in **Workers**) and expand the machine to see its login shell, `PATH`, found executables, and hint. From the command line, run `leapmux doctor --provider <provider>` (or `leapmux doctor --provider all`).
+2. In the launcher, look at the first button above the message box. It must show the machine where you installed the agent.
+3. Open a terminal tab on that machine, and run the command of the agent, for example `claude --version`.
+4. If the shell does not find the command, install the agent there. If the agent is installed, add its directory to `PATH` in your shell profile, such as `~/.zshrc` or `~/.bashrc`.
+5. In the launcher, open the menu for the agent and the model, and click **Refresh Agents and Models**.
 
 The menu now lists the agent. `leapmux agent providers` prints the same list.
 
@@ -36,10 +37,11 @@ If it does not, check these causes:
 
 The tab shows a message such as **Claude Code failed to start**, with an error below it.
 
-1. Read the error. In most cases, it comes from the agent itself.
-2. Open a terminal tab on the same machine and in the same folder, and start the agent there, for example with `claude`.
-3. Correct what the agent reports. The usual causes are an expired sign-in and a folder that no longer exists.
-4. Go back to the tab of the agent, and choose **Restart Agent…** below the error.
+1. Open **Preferences → Agents** (or choose **Check Agents…** in the menu of the machine in **Workers**), or run `leapmux doctor --provider <provider>` from the command line, to see the readiness state, sign-in state, error, and hint.
+2. Read the error. In most cases, it comes from the agent itself.
+3. Open a terminal tab on the same machine and in the same folder, and start the agent there, for example with `claude`.
+4. Correct what the agent reports. The usual causes are an expired sign-in and a folder that no longer exists.
+5. Go back to the tab of the agent, and choose **Restart Agent…** below the error.
 
 The tab keeps its chat and its settings. [Restart, Resume, and Fork](/docs/agents/restart-and-fork/) describes what to do when the agent cannot continue the conversation.
 
