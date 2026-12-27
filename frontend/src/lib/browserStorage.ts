@@ -163,6 +163,8 @@ export const KEY_DRAFT_TABS = 'draft-tabs'
 export const KEY_CLOSED_TABS = 'closed-tabs'
 /** Sidebar panel widths, collapse flags, and open/closed sections per account. */
 export const KEY_SIDEBAR = 'sidebar'
+/** Floating Markdown table of contents expanded preference on wide viewer panes per account. */
+export const KEY_MARKDOWN_TOC_EXPANDED = 'markdown-toc-expanded'
 /** Expanded workspace IDs in the sidebar workspace sections per account. */
 export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 /** Collapsed worker IDs in the Workers sidebar section per account. */
@@ -651,6 +653,15 @@ export const LOCAL_KEY_SPECS = {
   // per-workspace tab-tree collapse survive tab close/reopen, new tabs, and
   // Desktop restarts while remaining synchronously readable at mount.
   [KEY_SIDEBAR]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Floating Markdown table of contents expanded/minimized preference on wide
+  // full-pane viewers. `sync` so `MarkdownToc` reads it synchronously on first
+  // paint without flashing expanded then collapsed.
+  [KEY_MARKDOWN_TOC_EXPANDED]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

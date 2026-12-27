@@ -6,7 +6,7 @@ import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
-import { Match, onCleanup, Show, Switch } from 'solid-js'
+import { createMemo, Match, onCleanup, Show, Switch } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -27,6 +27,7 @@ import { ExitPlanModeActions } from './controls/ExitPlanModeControl'
 import { PermissionDecisionActions } from './controls/PermissionDecisionActions'
 import { PermissionRequestContent } from './controls/PermissionRequestContent'
 import { PlanApprovalContent } from './controls/PlanApprovalContent'
+import { TocLayoutShiftProvider } from './markdownToc/tocLayoutShiftContext'
 import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
 
 // The banner classifies nothing. It draws the prompt that the Worker read from the
@@ -95,152 +96,168 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
 
   return (
     <Show when={props.request}>
-      {request => (
-        <div class={styles.controlBanner} data-testid="control-banner">
-          <div class={styles.controlBannerActions} data-testid="control-banner-actions">
-            <Show when={props.onAnswerLater}>
-              {answerLater => (
-                <IconButton
-                  icon={ChevronDown}
-                  size="sm"
-                  onClick={() => answerLater()()}
-                  title="Answer Later"
-                  data-testid="control-answer-later"
-                />
-              )}
-            </Show>
-            {/*
-              A turn blocked on a question is one the reader may want to abandon rather
-              than answer. Denying is an answer: it reaches the agent, which carries on
-              with something else. This stops the turn: the worker withdraws a blocking
-              request with it, and keeps a non-blocking question, whose answer the user
-              can still send later.
-            */}
-            <Show when={props.onInterrupt}>
-              {interrupt => (
-                <IconButton
-                  icon={Square}
-                  size="sm"
-                  onClick={() => interrupt()()}
-                  title="Interrupt"
-                  data-testid="control-interrupt"
-                />
-              )}
-            </Show>
-            <IconButton
-              icon={copied()
-                ? Check
-                : Braces}
-              size="sm"
-              class={styles.controlBannerHoverAction}
-              onClick={copy}
-              title={copied()
-                ? 'Copied'
-                : 'Copy Raw JSON'}
-              data-testid="control-copy-json"
-            />
-          </div>
-          <Show when={controlResponseNotice(request().responseState, {
+      {(request) => {
+        const responseNotice = createMemo(() =>
+          controlResponseNotice(request().responseState, {
             originClientId: request().originClientId,
             ownClientId: props.ownClientId ?? getTabInstanceId(),
             submitting: props.answerState.responsePending(),
-          })}
-          >
-            {notice => (
-              <p role="status" data-testid={notice().testId}>
-                {notice().text}
-              </p>
-            )}
-          </Show>
-          <Show when={props.answerState.responseError()}>
-            <p role="alert">{props.answerState.responseError()}</p>
-          </Show>
-          {/*
-            A payload LeapMux could not read reaches the reader as the fault itself: the
-            Worker read no prompt from it, so nobody knows what the agent asked.
-          */}
-          <Show
-            when={!controlPayloadFaultNotice(request().payloadFault)}
-            fallback={<p role="alert">{controlPayloadFaultNotice(request().payloadFault)}</p>}
-          >
+          }),
+        )
+        const payloadFaultNotice = createMemo(() =>
+          controlPayloadFaultNotice(request().payloadFault),
+        )
+        const bannerLayoutVersion = createMemo<number>((version) => {
+          void responseNotice()?.text
+          void props.answerState.responseError()
+          void payloadFaultNotice()
+          return version + 1
+        }, 0)
+
+        return (
+          <div class={styles.controlBanner} data-testid="control-banner">
+            <div class={styles.controlBannerActions} data-testid="control-banner-actions">
+              <Show when={props.onAnswerLater}>
+                {answerLater => (
+                  <IconButton
+                    icon={ChevronDown}
+                    size="sm"
+                    onClick={() => answerLater()()}
+                    title="Answer Later"
+                    data-testid="control-answer-later"
+                  />
+                )}
+              </Show>
+              {/*
+                A turn blocked on a question is one the reader may want to abandon rather
+                than answer. Denying is an answer: it reaches the agent, which carries on
+                with something else. This stops the turn: the worker withdraws a blocking
+                request with it, and keeps a non-blocking question, whose answer the user
+                can still send later.
+              */}
+              <Show when={props.onInterrupt}>
+                {interrupt => (
+                  <IconButton
+                    icon={Square}
+                    size="sm"
+                    onClick={() => interrupt()()}
+                    title="Interrupt"
+                    data-testid="control-interrupt"
+                  />
+                )}
+              </Show>
+              <IconButton
+                icon={copied()
+                  ? Check
+                  : Braces}
+                size="sm"
+                class={styles.controlBannerHoverAction}
+                onClick={copy}
+                title={copied()
+                  ? 'Copied'
+                  : 'Copy Raw JSON'}
+                data-testid="control-copy-json"
+              />
+            </div>
+            <Show when={responseNotice()}>
+              {notice => (
+                <p role="status" data-testid={notice().testId}>
+                  {notice().text}
+                </p>
+              )}
+            </Show>
+            <Show when={props.answerState.responseError()}>
+              <p role="alert">{props.answerState.responseError()}</p>
+            </Show>
             {/*
-              ONE switch over the shared control model. Every provider used to ship a
-              `ControlContent` component that dispatched to the same five bodies,
-              and the five drifted apart in which fields each provider bothered to
-              pass -- so a permission on one agent showed its reason and the same
-              permission on the next did not.
+              A payload LeapMux could not read reaches the reader as the fault itself: the
+              Worker read no prompt from it, so nobody knows what the agent asked.
             */}
-            <Switch>
-              <Match when={surfaceOf(props.controlSurface, 'question')}>
-                {question => (
-                  <AskUserQuestionContent
-                    answerState={props.answerState}
-                    optionsDisabled={optionsDisabledFor(request())}
-                    request={request()}
-                    questions={question().questions}
-                    message={question().message}
-                  />
-                )}
-              </Match>
-              <Match when={surfaceOf(props.controlSurface, 'elicitation')}>
-                {elicitation => (
-                  <ElicitationContent
-                    {...props}
-                    optionsDisabled={optionsDisabledFor(request())}
-                    request={request()}
-                    elicitation={elicitation().elicitation}
-                  />
-                )}
-              </Match>
-              <Match when={surfaceOf(props.controlSurface, 'plan')}>
-                {plan => (
-                  <Show
-                    when={plan().text}
-                    fallback={(
-                      <PlanApprovalContent
+            <Show
+              when={!payloadFaultNotice()}
+              fallback={<p role="alert">{payloadFaultNotice()}</p>}
+            >
+              <TocLayoutShiftProvider version={bannerLayoutVersion}>
+                {/*
+                  ONE switch over the shared control model. Every provider used to ship a
+                  `ControlContent` component that dispatched to the same five bodies,
+                  and the five drifted apart in which fields each provider bothered to
+                  pass -- so a permission on one agent showed its reason and the same
+                  permission on the next did not.
+                */}
+                <Switch>
+                  <Match when={surfaceOf(props.controlSurface, 'question')}>
+                    {question => (
+                      <AskUserQuestionContent
+                        answerState={props.answerState}
+                        optionsDisabled={optionsDisabledFor(request())}
                         request={request()}
-                        {...(plan().permissions !== undefined
-                          ? { permissions: plan().permissions }
-                          : {})}
-                        {...(plan().details !== undefined
-                          ? { details: plan().details }
-                          : {})}
+                        questions={question().questions}
+                        message={question().message}
                       />
                     )}
-                  >
-                    {/*
-                      A request that CARRIES its plan draws it. The approval body
-                      below states what the plan asks for and points at a transcript
-                      row for the plan itself, which is right for every provider that
-                      sends one -- and wrong for the one that does not.
-                    */}
-                    {text => (
-                      <MarkdownPlanLayout
-                        toolName="Plan"
-                        title="Proposed plan"
-                        planText={text()}
+                  </Match>
+                  <Match when={surfaceOf(props.controlSurface, 'elicitation')}>
+                    {elicitation => (
+                      <ElicitationContent
+                        {...props}
+                        optionsDisabled={optionsDisabledFor(request())}
+                        request={request()}
+                        elicitation={elicitation().elicitation}
                       />
                     )}
-                  </Show>
-                )}
-              </Match>
-              <Match when={surfaceOf(props.controlSurface, 'dialog')}>
-                {dialog => (
-                  <DialogRequestContent
-                    {...props}
-                    optionsDisabled={optionsDisabledFor(request())}
-                    request={request()}
-                    dialog={dialog().dialog}
-                  />
-                )}
-              </Match>
-              <Match when={surfaceOf(props.controlSurface, 'permission')}>
-                {permission => <PermissionRequestContent request={request()} source={permission().permission} />}
-              </Match>
-            </Switch>
-          </Show>
-        </div>
-      )}
+                  </Match>
+                  <Match when={surfaceOf(props.controlSurface, 'plan')}>
+                    {plan => (
+                      <Show
+                        when={plan().text}
+                        fallback={(
+                          <PlanApprovalContent
+                            request={request()}
+                            {...(plan().permissions !== undefined
+                              ? { permissions: plan().permissions }
+                              : {})}
+                            {...(plan().details !== undefined
+                              ? { details: plan().details }
+                              : {})}
+                          />
+                        )}
+                      >
+                        {/*
+                          A request that CARRIES its plan draws it. The approval body
+                          below states what the plan asks for and points at a transcript
+                          row for the plan itself, which is right for every provider that
+                          sends one -- and wrong for the one that does not.
+                        */}
+                        {text => (
+                          <MarkdownPlanLayout
+                            toolName="Plan"
+                            title="Proposed plan"
+                            planText={text()}
+                          />
+                        )}
+                      </Show>
+                    )}
+                  </Match>
+                  <Match when={surfaceOf(props.controlSurface, 'dialog')}>
+                    {dialog => (
+                      <DialogRequestContent
+                        {...props}
+                        optionsDisabled={optionsDisabledFor(request())}
+                        request={request()}
+                        dialog={dialog().dialog}
+                      />
+                    )}
+                  </Match>
+                  <Match when={surfaceOf(props.controlSurface, 'permission')}>
+                    {permission => <PermissionRequestContent request={request()} source={permission().permission} />}
+                  </Match>
+                </Switch>
+              </TocLayoutShiftProvider>
+            </Show>
+          </div>
+        )
+      }}
     </Show>
   )
 }

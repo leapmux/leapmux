@@ -386,8 +386,13 @@ export function findSourceLineBlocks(root: Element, range: LineRange): HTMLEleme
   return deepest
 }
 
-function walkAncestors(el: Element): { scrollable: HTMLElement | null, hasFittedVerticalBox: boolean } {
+function walkAncestors(el: Element): {
+  scrollable: HTMLElement | null
+  firstPotential: HTMLElement | null
+  hasFittedVerticalBox: boolean
+} {
   let current: Element | null = el
+  let firstPotential: HTMLElement | null = null
   let hasFittedVerticalBox = false
   while (current !== null) {
     const parent: HTMLElement | null = current.parentElement
@@ -405,12 +410,14 @@ function walkAncestors(el: Element): { scrollable: HTMLElement | null, hasFitted
     const overflowY = getComputedStyle(current).overflowY
     if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
       if (current.scrollHeight > current.clientHeight + 1)
-        return { scrollable: current, hasFittedVerticalBox }
+        return { scrollable: current, firstPotential: firstPotential ?? current, hasFittedVerticalBox }
+      if (firstPotential === null)
+        firstPotential = current
       if (current.clientHeight > 0)
         hasFittedVerticalBox = true
     }
   }
-  return { scrollable: null, hasFittedVerticalBox }
+  return { scrollable: null, firstPotential, hasFittedVerticalBox }
 }
 
 /**
@@ -423,13 +430,20 @@ export function findScrollableAncestor(el: Element): HTMLElement | null {
 }
 
 /**
- * Expand every closed ancestor `<details>` that hides `el` (skipping a
- * `<details>` when `el` sits inside its direct `<summary>` child, which is
- * already visible while closed). Returns `true` when at least one `<details>`
- * was opened.
+ * Walk upward from `el` (crossing ShadowRoot boundaries via `root.host`) to find the
+ * nearest vertically scrollable ancestor, falling back to the nearest potential
+ * vertical scroll container (`overflowY` in `auto|scroll|overlay`) even before it
+ * overflows vertically.
  */
-export function openAncestorDetails(el: Element): boolean {
-  let opened = false
+export function findScrollContainerAncestor(el: Element): HTMLElement | null {
+  const { scrollable, firstPotential } = walkAncestors(el)
+  return scrollable ?? firstPotential
+}
+
+function forEachClosedHidingDetails(
+  el: Element,
+  visit: (details: HTMLDetailsElement) => boolean | void,
+): void {
   let prev: Element = el
   let current: Element | null = el.parentElement
   while (current !== null) {
@@ -438,15 +452,63 @@ export function openAncestorDetails(el: Element): boolean {
       && !(prev.tagName === 'SUMMARY' && prev.parentElement === current)
     ) {
       const details = current as HTMLDetailsElement
-      if (!details.open) {
-        details.open = true
-        opened = true
-      }
+      if (!details.open && visit(details) === true)
+        return
     }
     prev = current
     current = current.parentElement
   }
+}
+
+/**
+ * Return `true` when `el` sits inside a closed ancestor `<details>` (outside
+ * that `<details>` element's direct `<summary>` child, which stays visible).
+ */
+export function isHiddenByClosedDetails(el: Element): boolean {
+  let hidden = false
+  forEachClosedHidingDetails(el, () => {
+    hidden = true
+    return true
+  })
+  return hidden
+}
+
+/**
+ * Expand every closed ancestor `<details>` that hides `el` (skipping a
+ * `<details>` when `el` sits inside its direct `<summary>` child, which is
+ * already visible while closed). Returns `true` when at least one `<details>`
+ * was opened.
+ */
+export function openAncestorDetails(el: Element): boolean {
+  let opened = false
+  forEachClosedHidingDetails(el, (details) => {
+    details.open = true
+    opened = true
+  })
   return opened
+}
+
+/**
+ * Highlight `targetEl` as the active Markdown anchor across `docRoots`, run
+ * `beforeScroll` before any scroll mutation (so split-pane scroll sync or
+ * pending scroll restores can pause cleanly), and scroll `targetEl` into view
+ * with `clearancePx`.
+ */
+export function activateMarkdownAnchorTarget(
+  targetEl: Element,
+  options: {
+    docRoots: readonly (Element | null)[]
+    clearancePx?: number | undefined
+    beforeScroll?: (() => void) | undefined
+  },
+): void {
+  for (const root of options.docRoots) {
+    clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+    clearMarkdownDocumentAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+  }
+  targetEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
+  options.beforeScroll?.()
+  scrollElementIntoViewWithClearance(targetEl, options.clearancePx ?? 0)
 }
 
 /**

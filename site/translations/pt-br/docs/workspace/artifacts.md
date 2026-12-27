@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -54,6 +54,7 @@ Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma respos
 - **Comparar duas imagens:** Clique em **Compare**, escolha a outra versão e selecione **Swipe**, **Overlay** ou **Split**. Esse botão aparece quando uma imagem ou um SVG tem duas versões.
 - **Ampliar uma imagem:** Mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem.
 - **Voltar ao chat:** Clique em **Message** para ver a mensagem que publicou o artefato.
+- **Navegar entre títulos Markdown:** Em **Preview**, um artefato Markdown longo com dois ou mais títulos exibe um painel flutuante **Contents** no canto superior direito. Clique em um título para ir até ele, ou use **Minimize Table of Contents** e **Show Table of Contents** para recolher ou expandir o painel.
 
 Uma imagem animada começa como uma imagem estática. Para iniciar a animação, clique em **Play**. Quando o seu sistema pede movimento reduzido, o botão fica desativado.
 

@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerAgent } from '~/api/workerRpc'
+import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
@@ -15,7 +16,9 @@ import { AgentControlRequestSchema, AgentProvider, ControlResponseState, ListCon
 import * as clipboard from '~/lib/clipboard'
 import { ControlRequestActions, ControlRequestContent } from '~/test-support/controlRequestBanner'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import * as banner from './ControlRequestBanner'
 import { useControlResponseHandling } from './controlResponseHandling'
 import { questionDecision } from './controls/controlDecision'
@@ -1186,6 +1189,60 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     finally {
       listSpy.mockRestore()
       copySpy.mockRestore()
+    }
+  })
+
+  it('notifies embedded plan ToC via TocLayoutShiftProvider when a banner error alert shifts the plan downward', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const [responseError, setResponseError] = createSignal('')
+    const answerState = createControlAnswerState()
+    answerState.responseError = responseError
+    const request = testControlRequest({
+      agentId: 'a-plan',
+      requestId: 'plan-shift-1',
+      prompt: {
+        kind: 'plan',
+        text: '# Overview\n\nIntro\n\n## Details\n\nBody\n\n## Checks\n\nDone',
+      },
+    })
+    try {
+      const view = render(() => (
+        <ControlRequestContent
+          request={request}
+          workerId="worker-1"
+          answerState={answerState}
+        />
+      ))
+      await vi.waitFor(() => {
+        expect(view.container.querySelector('[data-markdown-document]')).not.toBeNull()
+      })
+      await settleWorkerReplies()
+
+      const bannerEl = view.getByTestId('control-banner')
+      bannerEl.style.overflowY = 'auto'
+      stubElementBox(bannerEl, { width: 700, height: 320, top: 0, scrollHeight: 1200 })
+
+      const hostEl = view.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === bannerEl ? 'auto' : 'visible',
+        fontSize: '16px',
+      }) as CSSStyleDeclaration)
+      await stubElementBoxAndResize(hostEl, { width: 660, height: 900, top: -200 })
+
+      const toc = view.getByTestId('markdown-toc')
+      expect(toc.style.transform).toBe('translate3d(0, 208px, 0)')
+
+      // Mounting the alert paragraph shifts hostEl downward by 32px without firing a scroll event.
+      stubElementBox(hostEl, { width: 660, height: 900, top: -168 })
+      setResponseError('Submission failed')
+
+      expect(view.getByRole('alert')).toHaveTextContent('Submission failed')
+      expect(toc.style.transform).toBe('translate3d(0, 176px, 0)')
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
     }
   })
 })

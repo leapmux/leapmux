@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
 import { clippedText } from '~/styles/shared.css'
 import { floatingActionSurface } from '~/styles/tokens'
-import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
+import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR, TOC_RIGHT_OFFSET_VAR } from './chatChromeVars'
 import { BAND_BORDER_PX } from './chatRowGeometry'
 import { codeSurface } from './syntaxTokenColors.css'
 import { toolHeaderActions, toolHeaderTimestamp } from './toolStyles.css'
@@ -15,10 +15,22 @@ import { ROW_BLEED_LEFT_VAR } from './widgets/SpanLines.geometry'
  * toolbar onto the band's first text line.
  */
 const BAND_PAD_Y = 'var(--space-3)'
+const BUBBLE_PAD_X = 'var(--space-4)'
 
 /** Distance from the chat list's own edges to the panel's, on each side. */
 const gutterLeft = `var(${CHAT_PAD_LEFT_VAR}, 0px)`
 const gutterRight = `var(${CHAT_PAD_RIGHT_VAR}, 0px)`
+
+/**
+ * How far the scroll rail's column overhangs the right gutter it fills.
+ *
+ * The rail is normally the gutter and nothing more, so this is 0 and floating
+ * chrome sits flush at the edge. Where the rail takes a floor -- a 4px phone
+ * gutter, or a coarse pointer that needs a whole finger -- the column reaches
+ * into the content box, and the rail wins every pointer event in its own box.
+ */
+const railOverhang = `calc(var(${CHAT_RAIL_WIDTH_VAR}, ${gutterRight}) - ${gutterRight})`
+const clampedRailOverhang = `max(0px, ${railOverhang})`
 
 /**
  * Distance from a CONTENT COLUMN's left edge to the PANEL's left edge: the gutter
@@ -76,7 +88,7 @@ const rowBleed = {
 
 export const messageBubble = style({
   position: 'relative',
-  padding: 'var(--space-3) var(--space-4)',
+  padding: `var(--space-3) ${BUBBLE_PAD_X}`,
   borderRadius: 'var(--radius-medium)',
   lineHeight: 1.6,
   maxWidth: '85%',
@@ -178,6 +190,9 @@ globalStyle(`${bleedRow} .${bubbleFlushRight}`, {
   borderRightWidth: 0,
   borderTopRightRadius: 0,
   borderBottomRightRadius: 0,
+  vars: {
+    [TOC_RIGHT_OFFSET_VAR]: `max(0px, calc(var(${CHAT_RAIL_WIDTH_VAR}, ${BUBBLE_PAD_X}) - ${BUBBLE_PAD_X}))`,
+  },
 })
 
 /**
@@ -214,6 +229,9 @@ export const bandMessage = style({
   lineHeight: 1.6,
   wordBreak: 'break-word',
   color: 'var(--foreground)',
+  vars: {
+    [TOC_RIGHT_OFFSET_VAR]: clampedRailOverhang,
+  },
 })
 
 /**
@@ -265,6 +283,9 @@ export const systemMessage = style([
     border: '1px dashed var(--border)',
     color: 'var(--muted-foreground)',
     fontSize: 'var(--text-7)',
+    vars: {
+      [TOC_RIGHT_OFFSET_VAR]: '0px',
+    },
   },
 ])
 
@@ -276,6 +297,9 @@ globalStyle(`${systemMessage} pre`, {
 export const metaMessage = style({
   alignSelf: 'stretch',
   minWidth: 0,
+  vars: {
+    [TOC_RIGHT_OFFSET_VAR]: clampedRailOverhang,
+  },
 })
 
 export const resultDivider = style({
@@ -502,21 +526,6 @@ globalStyle(`${messageRow} > .${metaMessage}`, {
 globalStyle(`${messageRow}:has(> .${metaMessage}), ${messageRow}:has(> .${bandMessage})`, {
   position: 'relative',
 })
-
-/**
- * How far the floating actions sit inside the content column's right edge: exactly
- * the amount by which the scroll rail's column overhangs the gutter it fills.
- *
- * The rail is normally the gutter and nothing more, so this is 0 and the actions
- * sit flush at the edge. Where the rail takes a floor -- a 4px phone gutter, or a
- * coarse pointer that needs a whole finger -- the column reaches into the message
- * text, and the rail wins every pointer event in its own box because it overlays
- * the row from OUTSIDE that row's stacking context. Anything under the overhang is
- * unreachable. Moving the actions clear of it by the same two properties the rail
- * is sized from keeps them reachable at every width, with no breakpoint of its own
- * to keep in step.
- */
-const railOverhang = `calc(var(${CHAT_RAIL_WIDTH_VAR}, ${gutterRight}) - ${gutterRight})`
 
 // A meta row (tool, divider), a band row and a notification row all give their
 // whole width to the content, so the actions float over it at the same right edge

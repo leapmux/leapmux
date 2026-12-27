@@ -18,6 +18,7 @@ import { prettifyJson } from '~/lib/jsonFormat'
 import { inlineFlex } from '~/styles/shared.css'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
+import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { parseUserBrowserPickSegments } from './model/browserPickBlock'
@@ -94,18 +95,6 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
   // (THINKING follows expandAgentThoughts; PLAN_EXECUTION collapses) via
   // useSharedExpandedState, so renderer defaults stay centralized.
   const [expanded, setExpanded] = useSharedExpandedState(() => props.context, stateKey)
-  const body = (): JSX.Element => {
-    if (props.renderBody)
-      return props.renderBody()
-    // The props union pairs `text` with an absent `renderBody`, so the body has
-    // its text whenever this line runs.
-    const text = props.text
-    return text !== undefined
-      ? (
-          <MarkdownText text={text} context={props.context} />
-        )
-      : null
-  }
 
   return (
     <>
@@ -130,7 +119,18 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
           : null}
       >
         <div class={thinkingContent}>
-          {body()}
+          <Show
+            when={props.renderBody}
+            fallback={(
+              <Show when={props.text !== undefined}>
+                <MarkdownTocHost context={props.context}>
+                  <MarkdownText text={props.text!} context={props.context} />
+                </MarkdownTocHost>
+              </Show>
+            )}
+          >
+            {renderBody => renderBody()()}
+          </Show>
         </div>
       </Show>
     </>
@@ -236,32 +236,34 @@ export function UserContentMessage(props: {
         </div>
       </Show>
       <Show when={hasText()}>
-        <Show
-          when={pickSegments()}
-          fallback={<MarkdownText text={props.text} context={props.context} />}
-        >
-          {segments => (
-            <For each={segments()}>
-              {(seg, index) => (
-                seg.kind === 'pick'
-                  ? (
-                      <BrowserPickCard
-                        pick={seg.pick}
-                        premeasureMode={props.context?.premeasureMode === true}
-                        onFocusBrowserTab={props.context?.onFocusBrowserTab}
-                        onSavePickCrop={props.context?.onSavePickCrop}
-                      />
-                    )
-                  : (
-                      <MarkdownText
-                        text={seg.text}
-                        context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
-                      />
-                    )
-              )}
-            </For>
-          )}
-        </Show>
+        <MarkdownTocHost context={props.context}>
+          <Show
+            when={pickSegments()}
+            fallback={<MarkdownText text={props.text} context={props.context} />}
+          >
+            {segments => (
+              <For each={segments()}>
+                {(seg, index) => (
+                  seg.kind === 'pick'
+                    ? (
+                        <BrowserPickCard
+                          pick={seg.pick}
+                          premeasureMode={props.context?.premeasureMode === true}
+                          onFocusBrowserTab={props.context?.onFocusBrowserTab}
+                          onSavePickCrop={props.context?.onSavePickCrop}
+                        />
+                      )
+                    : (
+                        <MarkdownText
+                          text={seg.text}
+                          context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
+                        />
+                      )
+                )}
+              </For>
+            )}
+          </Show>
+        </MarkdownTocHost>
       </Show>
     </Show>
   )

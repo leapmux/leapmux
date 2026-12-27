@@ -1,6 +1,6 @@
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
-import { createKeyedElementRefs } from './keyedElementRefs'
+import { bindElementSignal, createKeyedElementRefs } from './keyedElementRefs'
 
 describe('createKeyedElementRefs', () => {
   it('removes an element when its owner is disposed', () => {
@@ -37,5 +37,34 @@ describe('createKeyedElementRefs', () => {
 
     disposeNew()
     expect(refs.get('one')).toBeUndefined()
+  })
+})
+
+describe('bindElementSignal', () => {
+  it('stores an element and clears it when its owner is disposed without clobbering a replacement', () => {
+    const [el, setEl] = createSignal<HTMLDivElement | undefined>(undefined)
+    const bind = bindElementSignal(setEl)
+    const first = document.createElement('div')
+    const second = document.createElement('div')
+    let disposeFirst!: () => void
+    let disposeSecond!: () => void
+
+    createRoot((dispose) => {
+      disposeFirst = dispose
+      bind(first)
+    })
+    expect(el()).toBe(first)
+
+    createRoot((dispose) => {
+      disposeSecond = dispose
+      bind(second)
+    })
+    expect(el()).toBe(second)
+
+    disposeFirst()
+    expect(el()).toBe(second)
+
+    disposeSecond()
+    expect(el()).toBeUndefined()
   })
 })

@@ -2,7 +2,9 @@ import type { MessageCategory } from './messageClassifier'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MessageContentRenderContext } from '~/test-support/messageContentRenderer'
 import { fireEvent, render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { AgentProvider, ContentCompression, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { parseMessageContent } from '~/lib/messageParser'
@@ -11,9 +13,10 @@ import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
-import { ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
+import { PlanExecutionMessage, ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { resolveMessageForRendering } from './providers/registry'
 import './providers'
@@ -388,6 +391,61 @@ describe('ThinkingMessage', () => {
 
     expect(getCachedMarkdownDocument('collapsed thought')).toBeUndefined()
   })
+
+  it('mounts minimized ToC for expanded ThinkingMessage and PlanExecutionMessage and suppresses when collapsed or premeasuring', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const longMd = '# Phase One\n\nDetail\n\n## Phase Two\n\nMore detail'
+    try {
+      // Collapsed ThinkingMessage has no ToC.
+      const collapsed = render(() => <ThinkingMessage text={longMd} context={{ expandAgentThoughts: false }} />)
+      await settleWorkerReplies()
+      expect(collapsed.queryByTestId('markdown-toc')).toBeNull()
+      collapsed.unmount()
+
+      // Expanded ThinkingMessage shows minimized ToC when tall and preserves expanded state across streaming chunks.
+      const [streamedText, setStreamedText] = createSignal(longMd)
+      const expanded = render(() => <ThinkingMessage text={streamedText()} context={{ expandAgentThoughts: true }} />)
+      await settleWorkerReplies()
+      const host = expanded.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(host)
+      expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      fireEvent.click(expanded.getByTestId('markdown-toc-restore'))
+      expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+      setStreamedText(`${longMd}\n\nMore streamed thought text.`)
+      await settleWorkerReplies()
+      expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+      expanded.unmount()
+
+      // Expanded PlanExecutionMessage shows minimized ToC when live and suppresses in premeasureMode.
+      const planLive = render(() => (
+        <PlanExecutionMessage
+          text={longMd}
+          context={{ getMessageUiState: () => true }}
+        />
+      ))
+      await settleWorkerReplies()
+      const planHost = planLive.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(planHost)
+      expect(planLive.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      planLive.unmount()
+
+      const planPremeasure = render(() => (
+        <PlanExecutionMessage
+          text={longMd}
+          context={{ getMessageUiState: () => true, premeasureMode: true }}
+        />
+      ))
+      await settleWorkerReplies()
+      const planPremeasureHost = planPremeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(planPremeasureHost)
+      expect(planPremeasure.queryByTestId('markdown-toc')).toBeNull()
+      planPremeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
 })
 
 describe('thinking renderer honors context.expandUiKey', () => {
@@ -607,5 +665,53 @@ describe('UserContentMessage browser pick cards', () => {
     fireEvent.click(saveBtn)
     expect(onFocusBrowserTab).not.toHaveBeenCalled()
     expect(onSavePickCrop).not.toHaveBeenCalled()
+  })
+
+  it('wraps single and multi-segment browser-pick UserContentMessage in one MarkdownTocHost and suppresses in premeasureMode', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const singleSegmentText = '# Single Heading\n\nIntro\n\n## Second Heading\n\nBody'
+    const multiSegmentText = `# Before Pick\n\nIntro\n\n${pickMessage}\n\n## After Pick\n\nDetails`
+    try {
+      const single = render(() => (
+        <UserContentMessage text={singleSegmentText} attachments={[]} />
+      ))
+      await settleWorkerReplies()
+      const singleHost = single.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(singleHost)
+
+      expect(single.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      fireEvent.click(single.getByTestId('markdown-toc-restore'))
+      expect(single.getAllByTestId('markdown-toc-item').map(el => el.textContent)).toEqual([
+        'Single Heading',
+        'Second Heading',
+      ])
+      single.unmount()
+
+      const live = render(() => (
+        <UserContentMessage text={multiSegmentText} attachments={[]} />
+      ))
+      await settleWorkerReplies()
+      const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(host)
+
+      expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      fireEvent.click(live.getByTestId('markdown-toc-restore'))
+      const labels = live.getAllByTestId('markdown-toc-item').map(el => el.textContent)
+      expect(labels).toEqual(['Before Pick', 'After Pick'])
+      live.unmount()
+
+      const premeasure = render(() => (
+        <UserContentMessage text={multiSegmentText} attachments={[]} context={{ premeasureMode: true }} />
+      ))
+      await settleWorkerReplies()
+      const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(premeasureHost)
+      expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
+      premeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
   })
 })

@@ -132,4 +132,22 @@ describe('artifacts.css', () => {
     expect(sidebarActive).toContain('var(--sidebar-selected-hover)')
     expect(librarySource).toContain('export const libraryRowActive = catalogRowActive')
   })
+
+  it('uses overflow clip on artifactCard and provides a pinned stage and natural-height Markdown wrapper', () => {
+    const card = extractStyleCallBlock(source, 'artifactCard')
+    expect(card).toContain(`overflow: 'clip'`)
+    expect(card).not.toContain(`overflow: 'hidden'`)
+
+    const stage = extractStyleCallBlock(source, 'artifactReaderStage')
+    expect(stage).toContain(`position: 'relative'`)
+    expect(stage).toContain(`overflow: 'hidden'`)
+    expect(stage).toContain(`display: 'flex'`)
+    expect(stage).toContain(`flexDirection: 'column'`)
+    expect(stage).toContain('minHeight: 0')
+
+    const docContent = extractStyleCallBlock(source, 'artifactDocumentContent')
+    expect(docContent).toContain('minWidth: 0')
+    expect(docContent).not.toContain('flex:')
+    expect(docContent).not.toContain(`height: '100%'`)
+  })
 })

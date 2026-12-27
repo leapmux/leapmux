@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -54,6 +54,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 - **比較兩張圖片：**\ 按一下 **Compare**，選擇另一個版本，然後選擇 **Swipe**、**Overlay** 或 **Split**。圖片或 SVG 有兩個版本時，此按鈕就會出現。
 - **縮放圖片：**\ 按住 `⌘` 或 `Ctrl` 並轉動滑鼠滾輪，或以兩指縮放。拖曳即可移動圖片。
 - **返回聊天：**\ 按一下 **Message**，即可查看發布該 artifact 的訊息。
+- **跳至 Markdown 標題：**\ 在 **Preview** 中，包含兩個以上標題的長篇 Markdown artifact 會在右上方顯示一個浮動的 **Contents** 面板。按一下標題即可跳至該處，或使用 **Minimize Table of Contents** 與 **Show Table of Contents** 收合或展開面板。
 
 動畫圖片一開始會顯示為靜態圖片。按一下 **Play** 即可播放。當您的系統要求減少動態效果時，此按鈕會停用。
 

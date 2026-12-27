@@ -1,7 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { MarkdownPlanLayout } from '~/components/chat/widgets/MarkdownPlanLayout'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 
 describe('MarkdownPlanLayout', () => {
   it('renders the markdown body when planText is provided', async () => {
@@ -68,5 +70,41 @@ describe('MarkdownPlanLayout', () => {
 
     expect(onReply).not.toHaveBeenCalled()
     expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('renders a minimized floating ToC for tall multi-heading plans and suppresses it in premeasure mode', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const planText = '# Plan Overview\n\nIntro\n\n## Step One\n\nDetails\n\n## Step Two\n\nChecks'
+    try {
+      const live = render(() => (
+        <MarkdownPlanLayout toolName="Plan" title="Proposed plan" planText={planText} />
+      ))
+      await settleWorkerReplies()
+      const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(host)
+
+      const toc = live.getByTestId('markdown-toc')
+      expect(toc.getAttribute('data-toc-state')).toBe('minimized')
+      expect(live.getByTestId('markdown-toc-restore')).toBeInTheDocument()
+      live.unmount()
+
+      const premeasure = render(() => (
+        <MarkdownPlanLayout
+          toolName="Plan"
+          title="Proposed plan"
+          planText={planText}
+          context={{ premeasureMode: true }}
+        />
+      ))
+      await settleWorkerReplies()
+      const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(premeasureHost)
+      expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
+      premeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })

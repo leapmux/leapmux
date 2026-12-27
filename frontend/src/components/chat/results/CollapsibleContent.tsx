@@ -7,6 +7,7 @@ import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
 import { renderAnsi } from '~/lib/renderAnsi'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { MarkdownText } from '../MarkdownText'
+import { MarkdownTocHost } from '../markdownToc/MarkdownTocHost'
 import { getCachedRenderValueForString, setCachedRenderValueForString } from '../messageRenderCache'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextForDisplay } from '../safeTextDisplay'
@@ -74,12 +75,17 @@ export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element 
     <Switch>
       <Match when={props.kind === 'markdown-tool-result'}>
         {/* The full body renders as Markdown in the worker, whatever its size. */}
-        <MarkdownText
-          text={props.text}
-          class={`${toolResultContent}${collapsedClassFor(props.isCollapsed)}`}
-          outputPreview={props.outputPreview === true}
+        <MarkdownTocHost
           context={props.context}
-        />
+          disabled={props.isCollapsed}
+        >
+          <MarkdownText
+            text={props.text}
+            class={`${toolResultContent}${collapsedClassFor(props.isCollapsed)}`}
+            outputPreview={props.outputPreview === true}
+            context={props.context}
+          />
+        </MarkdownTocHost>
       </Match>
       <Match when={props.kind !== 'markdown-tool-result'
         ? props.kind

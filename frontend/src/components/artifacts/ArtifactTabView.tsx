@@ -14,6 +14,8 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
+import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -29,6 +31,7 @@ import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
@@ -41,6 +44,7 @@ import { artifactCompareCandidates, ArtifactRasterCompare } from './ArtifactRast
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionOutline,
+  artifactDocumentContent,
   artifactHeaderControls,
   artifactHeaderDivider,
   artifactHeaderLeading,
@@ -50,6 +54,7 @@ import {
   artifactReaderBody,
   artifactReaderHeader,
   artifactReaderPane,
+  artifactReaderStage,
   artifactScroll,
   artifactSource,
 } from './artifacts.css'
@@ -376,7 +381,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const measurable = () => contentReadiness.measurable()
     && (document()?.kind !== 'html' || !!staticRegion())
 
-  let bodyRef: HTMLDivElement | undefined
+  const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [documentContentEl, setDocumentContentEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const scrollTarget = createMemo(() => {
     const familyId = displayedBody()?.revision.ref?.artifactId
     if (!familyId || !props.workerId || familyId !== props.address.ref?.artifactId)
@@ -390,7 +396,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   })
 
   const position = createViewerPosition({
-    root: () => bodyRef,
+    root: bodyEl,
     key: scrollTarget,
     identity: displayedBody,
     visible: scrollVisible,
@@ -708,54 +714,54 @@ function ArtifactReader(props: ArtifactTabViewProps) {
             </Show>
           </div>
         </header>
-        <div
-          ref={bodyRef}
-          class={artifactReaderBody}
-          data-testid="artifact-tab-content"
-          aria-busy={loading()
-            ? 'true'
-            : undefined}
-        >
-          <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
-          <Show when={notice()}><p role="status">{notice()}</p></Show>
-          <Show when={promoted()}>
-            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Version</button>}
-          </Show>
-          <Show when={props.visible && canSaveRevision() && choosingRevision()
-            ? loadedRevision()
-            : undefined}
+        <div class={artifactReaderStage}>
+          <div
+            ref={setBodyEl}
+            class={artifactReaderBody}
+            data-testid="artifact-tab-content"
+            aria-busy={loading()
+              ? 'true'
+              : undefined}
           >
-            {base => (
-              <ArtifactRevisionPicker
-                target={{
-                  kind: 'base',
-                  revision: base(),
-                  address: props.address,
-                }}
-                workerId={props.workerId}
-                workspaceId={props.workspaceId}
-                close={closePicker}
-                saved={(result) => {
-                  setPromoted(artifactViewAddress(result))
-                  closePicker()
-                  if (result.revision)
-                    setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
-                }}
-              />
-            )}
-          </Show>
-          <Switch>
-            <Match when={error() !== undefined}>
-              <p role="status">The saved version is unavailable.</p>
-              <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
-            </Match>
-            <Match when={!displayedBody() && props.visible}>
-              <p role="status">Loading version…</p>
-            </Match>
-            <Match when={displayedBody()}>
-              {loaded => (
-                <Switch
-                  fallback={(
+            <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
+            <Show when={notice()}><p role="status">{notice()}</p></Show>
+            <Show when={promoted()}>
+              {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Version</button>}
+            </Show>
+            <Show when={props.visible && canSaveRevision() && choosingRevision()
+              ? loadedRevision()
+              : undefined}
+            >
+              {base => (
+                <ArtifactRevisionPicker
+                  target={{
+                    kind: 'base',
+                    revision: base(),
+                    address: props.address,
+                  }}
+                  workerId={props.workerId}
+                  workspaceId={props.workspaceId}
+                  close={closePicker}
+                  saved={(result) => {
+                    setPromoted(artifactViewAddress(result))
+                    closePicker()
+                    if (result.revision)
+                      setNotice(`Saved ${result.revision.title} v${result.revision.ordinal}.`)
+                  }}
+                />
+              )}
+            </Show>
+            <Switch>
+              <Match when={error() !== undefined}>
+                <p role="status">The saved version is unavailable.</p>
+                <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
+              </Match>
+              <Match when={!displayedBody() && props.visible}>
+                <p role="status">Loading version…</p>
+              </Match>
+              <Match when={displayedBody()}>
+                {(loaded) => {
+                  const renderDocument = () => (
                     <ArtifactDocument
                       body={loaded()}
                       document={document()}
@@ -769,24 +775,51 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                         ? openInOfflineBrowserTab
                         : undefined}
                     />
-                  )}
-                >
-                  <Match when={view() === 'source'}>
-                    <pre class={artifactSource}>{artifactSourceText(loaded().bytes)}</pre>
-                  </Match>
-                  <Match when={view() === 'compare' && supportsCompare()}>
-                    <ArtifactRasterCompare
-                      workerId={props.workerId}
-                      body={loaded()}
-                      versions={revisions.versions()}
-                      readiness={contentReadiness}
-                      visible={scrollVisible()}
-                    />
-                  </Match>
-                </Switch>
-              )}
-            </Match>
-          </Switch>
+                  )
+                  return (
+                    <Switch
+                      fallback={(
+                        <Show
+                          when={loaded().revision.kind === ArtifactKind.MARKDOWN}
+                          fallback={renderDocument()}
+                        >
+                          <div
+                            class={artifactDocumentContent}
+                            ref={bindElementSignal(setDocumentContentEl)}
+                          >
+                            {renderDocument()}
+                          </div>
+                        </Show>
+                      )}
+                    >
+                      <Match when={view() === 'source'}>
+                        <pre class={artifactSource}>{artifactSourceText(loaded().bytes)}</pre>
+                      </Match>
+                      <Match when={view() === 'compare' && supportsCompare()}>
+                        <ArtifactRasterCompare
+                          workerId={props.workerId}
+                          body={loaded()}
+                          versions={revisions.versions()}
+                          readiness={contentReadiness}
+                          visible={scrollVisible()}
+                        />
+                      </Match>
+                    </Switch>
+                  )
+                }}
+              </Match>
+            </Switch>
+          </div>
+          <MarkdownToc
+            mode="viewer"
+            disabled={displayedBody()?.revision.kind !== ArtifactKind.MARKDOWN || view() !== 'preview' || loading()}
+            contentEl={documentContentEl}
+            scrollEl={bodyEl}
+            stickyTopPx={8}
+            bottomClearancePx={12}
+            rightOffset={VIEWER_TOC_RIGHT_OFFSET}
+            onAnchorJump={() => position.cancelRestore()}
+          />
         </div>
       </section>
     </SelectionQuotePopover>

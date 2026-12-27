@@ -3,6 +3,7 @@ import type { FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/
 import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubElementBox } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '~/components/chat/safeTextDisplay'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -20,9 +21,11 @@ import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { pngBytes } from '~/test-support/imageBytes'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { previewResp, statResp } from '~/test-support/workerRpcMocks'
+import { markdownContainer } from './FileViewer.css'
 
 const statFileImpl = vi.fn()
 const readFileImpl = vi.fn()
@@ -313,6 +316,105 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
     })
     expect(untrack(mermaidMode)).toBe('render')
     mermaidView.unmount()
+  })
+
+  it('propagates wrapped floatingTopBar height to MarkdownFileView ToC stickyTopPx and fragment jump clearance', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const doc = [
+      '# Top',
+      '',
+      'Jump to [Details](#details).',
+      '',
+      '## Details',
+      '',
+      'Body text.',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(doc))
+    try {
+      const view = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/wrapped.md"
+        />
+      ))
+      await settleWorkerReplies()
+
+      const topBar = view.getByTestId('file-viewer-top-bar')
+      const scrollPane = view.container.querySelector<HTMLElement>(`.${markdownContainer}`)!
+      const contentWrapper = scrollPane.firstElementChild as HTMLElement
+
+      stubElementBox(topBar, { width: 400, height: 88, top: 8 })
+      scrollPane.style.overflowY = 'auto'
+      stubElementBox(scrollPane, { width: 900, height: 600, scrollHeight: 1400 })
+      stubElementBox(contentWrapper, { width: 900, height: 1400 })
+
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === scrollPane ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+
+      await triggerResizeObserverFor(topBar)
+      await triggerResizeObserverFor(contentWrapper)
+      await triggerResizeObserverFor(scrollPane)
+
+      // 88 + 16 = 104px clearance updates both pinned ToC top offset and fragment jump clearance.
+      const toc = view.getByTestId('markdown-toc')
+      expect(toc.style.top).toBe('104px')
+
+      const detailsHeading = scrollPane.querySelector<HTMLElement>('h2[data-md-anchor="details"]')!
+      detailsHeading.getBoundingClientRect = () => new DOMRect(0, 504, 400, 28)
+      const fragmentLink = scrollPane.querySelector<HTMLElement>('[data-fragment-link="#details"]')!
+      fireEvent.click(fragmentLink)
+      expect(scrollPane.scrollTop).toBe(400)
+
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('publishes wrapped floatingTopBar clearance as --file-viewer-top-clearance and forwards it to non-Markdown viewers', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const lines = Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(lines))
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+    try {
+      const view = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/plain.ts"
+          navigationTarget={target()}
+        />
+      ))
+      await settleWorkerReplies()
+      const root = view.container.firstElementChild as HTMLElement
+      const topBar = view.getByTestId('file-viewer-top-bar')
+      stubElementBox(topBar, { width: 400, height: 88, top: 8 })
+      await triggerResizeObserverFor(topBar)
+
+      expect(root.style.getPropertyValue('--file-viewer-top-clearance')).toBe('104px')
+
+      const scrollPane = view.container.querySelector<HTMLElement>('[class*="textViewContainer"]')!
+      scrollPane.style.overflowY = 'auto'
+      stubElementBox(scrollPane, { width: 600, height: 400, scrollHeight: 1600 })
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === scrollPane ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+      const line20 = queryComposed(view.container, '[data-line-num="20"]') as HTMLElement | null
+      expect(line20).not.toBeNull()
+      line20!.getBoundingClientRect = () => new DOMRect(0, 504, 400, 20)
+
+      setTarget({ lineRange: { startLine: 20, endLine: 20 }, nonce: 1 })
+      await waitFor(() => {
+        expect(scrollPane.scrollTop).toBe(400)
+      })
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })
 

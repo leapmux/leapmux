@@ -7,6 +7,7 @@ import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
+import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import {
   PlanExecutionMessage,
   renderControlResponseRow,
@@ -76,10 +77,15 @@ export function renderRowContent(
           })
         : undefined
       return (
-        <MarkdownText
-          text={row.text}
-          context={markdownContext}
-        />
+        <MarkdownTocHost
+          context={context}
+          initialTopPx={28}
+        >
+          <MarkdownText
+            text={row.text}
+            context={markdownContext}
+          />
+        </MarkdownTocHost>
       )
     }
     case 'assistant-thinking':

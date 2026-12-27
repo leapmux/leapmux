@@ -3,7 +3,7 @@ title: "Se repérer dans une longue discussion"
 description: "Retrouvez vos prompts, les erreurs et le premier nouveau message d’une longue discussion : en-tête, plan, rail de défilement et raccourcis clavier."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 Cette page explique comment trouver un endroit précis dans une longue discussion : l’un de vos prompts, une erreur ou le premier message que vous n’avez pas encore lu. Toutes ces méthodes fonctionnent pour l’ensemble de la discussion, y compris pour les anciens messages que le navigateur n’a pas encore chargés.
@@ -37,6 +37,10 @@ Cliquez sur l’en-tête, ou appuyez sur `⌥⌘O` / `Ctrl+Alt+O`, pour ouvrir l
 Un compactage du contexte apparaît sous **All**, en dessous du prompt qui le précède.
 
 Sur un téléphone et dans une tuile étroite, le plan s’ouvre sur toute la largeur de la discussion. Appuyez en dehors du plan pour le fermer.
+
+## Naviguer entre les titres d’un message {#jump-between-headings-in-a-message}
+
+Un long message Markdown, un plan, un rapport ou un artefact Markdown intégré comportant au moins deux titres affiche un bouton flottant **Show Table of Contents** en haut à droite. Cliquez dessus pour ouvrir le panneau **Contents**, suivre le titre actif pendant le défilement de ce message et accéder directement à n’importe quelle section. Cliquez sur **Minimize Table of Contents** ou appuyez sur `Escape` pour le replier.
 
 ## Se déplacer avec le rail de défilement {#jump-with-the-scroll-rail}
 

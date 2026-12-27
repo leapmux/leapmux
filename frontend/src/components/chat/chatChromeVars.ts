@@ -44,3 +44,10 @@ export const CHAT_NAV_INSET = `calc(var(${CHAT_RAIL_WIDTH_VAR}, var(--space-4)) 
  * on the left as a transparent hit apron.
  */
 export const COARSE_HIT_PX = 24
+
+/**
+ * Inherited right inset for embedded floating Markdown ToCs inside chat rows,
+ * flush-right bubbles, and inline artifact cards so each surface owns its own
+ * padding/border subtraction against the scroll rail.
+ */
+export const TOC_RIGHT_OFFSET_VAR = '--toc-right-offset'

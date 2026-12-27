@@ -3,8 +3,10 @@ import type { ChatRow } from './model/row'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ERROR_MARKER, INTERRUPTION_MARKER } from './assembledMessage'
 import { createMessageUiState } from './chatMessageUiState'
@@ -290,5 +292,42 @@ describe('renderExtractedRow a message from another agent', () => {
     const { queryByTestId, container } = await drawn({ kind: 'user', text: 'Run the tests', attachments: [] }, () => 'Fix flaky spec')
     expect(queryByTestId('agent-message-sender')).toBeNull()
     expect(container.textContent).toContain('Run the tests')
+  })
+})
+
+describe('renderExtractedRow assistant-text floating table of contents', () => {
+  it('mounts a minimized clamped ToC with initialTopPx clearance for tall assistant-text rows and suppresses it in premeasureMode', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const longMd = '# Release Notes\n\nIntro\n\n## Breaking Changes\n\nDetails'
+    try {
+      const live = render(() => renderExtractedRow({
+        kind: 'row',
+        row: { kind: 'assistant-text', text: longMd },
+        completion: null,
+      }, undefined))
+      await settleWorkerReplies()
+      const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(host, { top: 100 })
+
+      const toc = live.getByTestId('markdown-toc')
+      expect(toc.getAttribute('data-toc-state')).toBe('minimized')
+      expect(toc.style.transform).toBe('translate3d(0, 28px, 0)')
+      live.unmount()
+
+      const premeasure = render(() => renderExtractedRow({
+        kind: 'row',
+        row: { kind: 'assistant-text', text: longMd },
+        completion: null,
+      }, { premeasureMode: true }))
+      await settleWorkerReplies()
+      const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      await stubElementBoxAndResize(premeasureHost, { top: 100 })
+      expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
+      premeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
   })
 })

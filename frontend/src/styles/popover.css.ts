@@ -263,16 +263,27 @@ export const popoverCardPadding = style({
  * Composes Oat's `card` as a plain class name (vanilla-extract accepts one in a style list), so
  * the fill, the border and the radius follow Oat rather than being restated here.
  */
+/**
+ * Shared Warm Precision frosted translucent surface properties for floating
+ * overlays (cards, tooltips, rail lens, minimized floating controls).
+ *
+ * `-webkit-backdrop-filter` must precede `backdrop-filter`: LightningCSS drops
+ * the unprefixed declaration when the prefixed one comes last.
+ */
+export const frostedOverlayProperties = {
+  backgroundColor: 'var(--overlay-surface)',
+  WebkitBackdropFilter: 'var(--overlay-backdrop)',
+  backdropFilter: 'var(--overlay-backdrop)',
+  border: '1px solid var(--overlay-border)',
+  borderRadius: 'var(--radius-overlay)',
+  boxShadow: 'var(--overlay-shadow)',
+} as const
+
 export const floatingCardSurface = style([
   'card',
   popoverCardPadding,
   {
-    backgroundColor: 'var(--overlay-surface)',
-    WebkitBackdropFilter: 'var(--overlay-backdrop)',
-    backdropFilter: 'var(--overlay-backdrop)',
-    border: '1px solid var(--overlay-border)',
-    borderRadius: 'var(--radius-overlay)',
-    boxShadow: 'var(--overlay-shadow)',
+    ...frostedOverlayProperties,
     lineHeight: 1.35,
   },
 ])

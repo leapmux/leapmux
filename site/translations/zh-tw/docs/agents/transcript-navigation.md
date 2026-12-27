@@ -3,7 +3,7 @@ title: "在較長的聊天中尋找特定位置"
 description: "使用標題列、大綱、捲動軌道與鍵盤快速鍵，在較長的代理程式聊天中尋找您的提示詞、錯誤與第一則新訊息。"
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 本頁說明如何在較長的聊天中尋找特定位置：您的某則提示詞、某個錯誤，或您尚未看過的第一則訊息。這些功能都適用於整個聊天，包括瀏覽器尚未載入的舊訊息。
@@ -37,6 +37,10 @@ LeapMux 會標示聊天中的重要位置。標示的位置稱為「標記點」
 脈絡壓縮會顯示在 **All** 之下，位於其前一則提示詞的下方。
 
 在手機與較窄的 tile 中，大綱會以聊天的完整寬度開啟。點按大綱以外的區域即可關閉。
+
+## 跳至訊息中的標題 {#jump-between-headings-in-a-message}
+
+包含兩個以上標題的長篇 Markdown 訊息、計畫、報告或內嵌 Markdown artifact 會在右上方顯示一個浮動的 **Show Table of Contents** 按鈕。按一下該按鈕即可開啟 **Contents** 面板，捲動該訊息時會追蹤目前的標題，並可直接跳至任意區段。按一下 **Minimize Table of Contents** 或按 `Escape` 即可再次收合面板。
 
 ## 使用捲動軌道跳到指定位置 {#jump-with-the-scroll-rail}
 

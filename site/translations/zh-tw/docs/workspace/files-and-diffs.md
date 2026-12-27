@@ -3,7 +3,7 @@ title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
 weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -96,6 +96,8 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 如果一行超過 1,000 個字元，LeapMux 會截斷其後的內容。按一下截斷處的按鈕，即可顯示該行的其餘內容。
 
 {{< screenshot src="file-viewer-markdown" alt="並排檢視中的 README 檔案，左側是轉譯後的文字，右側是 Markdown 原始碼。右上方的 3 個圖示可切換檢視。" caption="使用 3 個圖示，可以將 Markdown 或 SVG 檔案切換為轉譯檢視、並排檢視或原始碼檢視。" >}}
+
+在 **Rendered View** 與 **Side-by-Side View** 中，包含兩個以上標題的長篇 Markdown 檔案會在右上方顯示一個浮動的 **Contents** 面板。捲動時面板會醒目顯示目前的區段，按一下即可直接跳至該標題。在較寬的窗格中，面板開啟時預設為展開狀態，按一下 **Minimize Table of Contents** 會將面板收合為 **Show Table of Contents** 圖示按鈕，並為其他檔案記住您的選擇。在較窄的窗格中，面板預設為收合狀態。
 
 若要縮放圖片，請按住 `⌘` 或 `Ctrl` 並轉動滑鼠滾輪，或以兩指縮放。拖曳即可移動圖片。
 
