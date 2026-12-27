@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -2185,96 +2186,85 @@ func TestSendEncrypted_MaxSizedPayloadIsNotRejected(t *testing.T) {
 // frame permit is released between chunks.
 func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		workerSession, initiatorSession := setupTestSessions(t)
 
-	workerSession, initiatorSession := setupTestSessions(t)
-
-	holdFirst := make(chan struct{})
-	started := make(chan struct{})
-	var (
-		mu     sync.Mutex
-		frames []*leapmuxv1.ChannelMessage
-	)
-	sendFn := func(msg *leapmuxv1.ConnectRequest) error {
-		chMsg := msg.GetChannelMessageResp()
-		require.NotNil(t, chMsg)
-		mu.Lock()
-		first := len(frames) == 0
-		frames = append(frames, chMsg)
-		mu.Unlock()
-		if first {
-			close(started)
-			<-holdFirst
+		holdFirst := make(chan struct{})
+		var release sync.Once
+		t.Cleanup(func() { release.Do(func() { close(holdFirst) }) })
+		started := make(chan struct{})
+		var (
+			mu     sync.Mutex
+			frames []*leapmuxv1.ChannelMessage
+		)
+		sendFn := func(msg *leapmuxv1.ConnectRequest) error {
+			chMsg := msg.GetChannelMessageResp()
+			require.NotNil(t, chMsg)
+			mu.Lock()
+			first := len(frames) == 0
+			frames = append(frames, chMsg)
+			mu.Unlock()
+			if first {
+				close(started)
+				<-holdFirst
+			}
+			return nil
 		}
-		return nil
-	}
 
-	life, endLife := context.WithCancel(context.Background())
-	t.Cleanup(endLife)
-	cs := &channelSender{
-		channelID:      "ch-overtake",
-		session:        workerSession,
-		sendFn:         sendFn,
-		maxReassembled: contracts.DefaultMaxReassembledMessageSize,
-		lifetime:       life,
-		errorSends:     make(chan errorSend, errorSendQueueSize),
-	}
+		life, endLife := context.WithCancel(context.Background())
+		t.Cleanup(endLife)
+		cs := &channelSender{
+			channelID:      "ch-overtake",
+			session:        workerSession,
+			sendFn:         sendFn,
+			maxReassembled: contracts.DefaultMaxReassembledMessageSize,
+			lifetime:       life,
+			errorSends:     make(chan errorSend, errorSendQueueSize),
+		}
 
-	big := make([]byte, contracts.MaxPlaintextPerChunk+100)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		assert.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
+		big := make([]byte, contracts.MaxPlaintextPerChunk+100)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			assert.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
+		})
+
+		<-started
+
+		// Park the small send on the frame permit while big holds it; releasing
+		// holdFirst then lets small win the between-chunk acquire. A synchronous
+		// sendResponse here would deadlock on the same permit.
+		smallDone := make(chan error, 1)
+		go func() {
+			smallDone <- cs.sendResponse(2, channelwire.NewPayloadResponse([]byte("hi")))
+		}()
+
+		// synctest.Wait guarantees the small send is durably parked on the permit
+		// before holdFirst closes. Polling FrameWaiters alone races: acquire
+		// increments frameWaiters before it enters the blocking select, so
+		// releasing holdFirst in that window lets big re-acquire for chunk two.
+		synctest.Wait()
+		require.Equal(t, 1, cs.gate.FrameWaiters(), "the small response must wait on the frame permit before the first chunk returns")
+		release.Do(func() { close(holdFirst) })
+
+		require.NoError(t, <-smallDone)
+		wg.Wait()
+
+		mu.Lock()
+		got := append([]*leapmuxv1.ChannelMessage(nil), frames...)
+		mu.Unlock()
+		require.GreaterOrEqual(t, len(got), 3)
+		assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, got[0].GetFlags())
+		assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, got[1].GetFlags())
+
+		// Peer decryptability in arrival order.
+		var order []uint64
+		for _, fr := range got {
+			correlationID, _, err := channelwire.OpenChannelMessage(initiatorSession, fr)
+			require.NoError(t, err, "peer must decrypt every frame in arrival order")
+			order = append(order, correlationID)
+		}
+		assert.Equal(t, []uint64{1, 2, 1}, order[:3], "the small response must land between the big message's chunks")
 	})
-
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("multi-chunk send never started")
-	}
-
-	// Park the small send on the frame permit while big holds it; releasing
-	// holdFirst then lets small win the between-chunk acquire. A synchronous
-	// sendResponse here would deadlock on the same permit.
-	smallDone := make(chan error, 1)
-	go func() {
-		smallDone <- cs.sendResponse(2, channelwire.NewPayloadResponse([]byte("hi")))
-	}()
-
-	// Wait for the small send to be QUEUED on the permit, do not guess at it.
-	// Go hands a buffered-channel slot to waiting senders in FIFO order, so
-	// once the small send is queued it necessarily wins the acquire that
-	// follows the first chunk's release -- which is the property under test.
-	// Sizing that window with a sleep instead made the test fail on a loaded
-	// machine: the sleep expired before the goroutine parked, and the big
-	// send re-acquired for its second chunk, and the ordering assertion below
-	// failed for a scheduling reason rather than a code one.
-	require.Eventually(t, func() bool { return cs.gate.FrameWaiters() == 1 },
-		2*time.Second, 100*time.Microsecond,
-		"the small response never parked on the frame permit")
-	close(holdFirst)
-
-	select {
-	case err := <-smallDone:
-		require.NoError(t, err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("small response did not complete after the first chunk released the frame")
-	}
-	wg.Wait()
-
-	mu.Lock()
-	got := append([]*leapmuxv1.ChannelMessage(nil), frames...)
-	mu.Unlock()
-	require.GreaterOrEqual(t, len(got), 3)
-	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, got[0].GetFlags())
-	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, got[1].GetFlags())
-
-	// Peer decryptability in arrival order.
-	var order []uint64
-	for _, fr := range got {
-		correlationID, _, err := channelwire.OpenChannelMessage(initiatorSession, fr)
-		require.NoError(t, err, "peer must decrypt every frame in arrival order")
-		order = append(order, correlationID)
-	}
-	assert.Equal(t, []uint64{1, 2, 1}, order[:3], "the small response must land between the big message's chunks")
 }
 
 // Two concurrent multi-chunk sends must never overlap their MORE runs: the Hub
