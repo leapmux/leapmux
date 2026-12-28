@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
-source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
+source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。
@@ -20,7 +20,7 @@ source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 3. 阅读内容，并要求智能体修改。
 4. 智能体会发布新版本。标签页的顶栏中会出现 **View Version 2** 之类的按钮。点击该按钮即可查看新版本。
 
-{{< screenshot src="interactive-artifacts" alt="包含 Mermaid 示意图的 artifact 标签页。顶栏中有标题、版本菜单、Preview 和 Source、返回消息的链接，以及用于保存、链接、导出和下载的图标。" caption="artifact 标签页。标题旁的版本菜单列出了每个版本。" >}}
+{{< screenshot src="interactive-artifacts" alt="artifact 标签页中的 Mermaid 示意图。顶栏中有版本菜单、Preview 和 Source，以及用于复制、下载和展开示意图的按钮。缩放控件位于示意图上方。" caption="artifact 标签页。标题旁的版本菜单列出了每个版本。" >}}
 
 智能体通过 [LeapMux 的技能](/docs/cli/agent-skills/)了解如何发布 artifact。
 
@@ -43,7 +43,8 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 
 | 类型 | 在标签页中可以执行的操作 |
 | --- | --- |
-| Markdown、示意图、表格、轮播、图表 | 阅读内容，或查看其 **Source** |
+| Markdown、表格、轮播、图表 | 阅读内容，或查看其 **Source** |
+| Mermaid 示意图 | 缩放、移动和展开示意图，或查看其 **Source** |
 | CSV 和 TSV | 以表格形式查看。`0042` 之类的值会保留开头的零 |
 | 图片和 SVG | 缩放、移动，以及使用 **Compare** 比较两个版本 |
 | PDF | 翻页和缩放 |
@@ -52,7 +53,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 
 - **切换版本：**\ 打开标题旁的菜单，例如 **Version 1**。在您选择其他版本之前，标签页会一直停留在您所选的版本。
 - **比较两张图片：**\ 点击 **Compare**，选择另一个版本，然后选择 **Swipe**、**Overlay** 或 **Split**。当图片或 SVG 有两个版本时，会出现此按钮。
-- **缩放图片：**\ 按住 `⌘` 或 `Ctrl` 并滚动滚轮，或者双指捏合。拖动即可移动图片。
+- **缩放图片或示意图：**\ 按住 `⌘` 或 `Ctrl` 并滚动滚轮，或者双指捏合。拖动即可移动图片或示意图。
 - **返回聊天：**\ 点击 **Message**，查看发布该 artifact 的消息。
 - **在 Markdown 标题间跳转：**\ 在 **Preview** 中，包含两个或更多标题的长 Markdown artifact 会在右上角显示一个浮动的 **Contents** 面板。点击标题即可跳转，或使用 **Minimize Table of Contents** 和 **Show Table of Contents** 折叠或展开面板。
 
@@ -77,15 +78,19 @@ At CI queue v2, row 12:
 ## 导出与链接 {#export-and-link}
 
 - **发送给他人：**\ 点击 **Export as HTML**。您会得到一个文件，无需网络连接即可在任何网页浏览器中打开。PDF 文件、HTML 文件和其他文件只有下载按钮。
+- **复制图片：**\ 点击顶栏中的 **Copy Image**，以 PNG 格式复制图片。如果是动画图片，PNG 文件只包含其中一帧。
+- **获取 Mermaid 示意图：**\ 在 **Preview** 中，点击顶栏中的 **Copy Source** 可复制示意图的源文本，点击 **Download SVG** 可下载图形。如需保存原始文件，请打开 **More Artifact Actions**（`⋯`）菜单，然后点击 **Download Original**。
 - **获取原始文件：**\ 点击 **Download Original**；对于 HTML 页面，则点击 **Download HTML Source**。
 - **获取用于文档的表格：**\ 在 CSV 或 TSV 表格上点击 **Copy as Markdown**。
 - **链接到某个版本：**\ 点击 **Copy Version Link**。该链接只能通过您自己的账户打开，因此不能用于共享。在 Solo 模式的 LeapMux Desktop 中，只有在 **Preferences → Administration → Network Access** 中添加地址后，才会出现此按钮。
 
-在手机上，这些操作位于 **More**（`⋯`）菜单中。
+当标签页较窄时，部分操作会移到 **More Artifact Actions**（`⋯`）菜单中。
 
 ## 再次查找 artifact {#find-an-artifact-again}
 
 右侧边栏的 **Artifacts** 分区列出您在此工作空间中保留的内容。选择 **All** 可以查看所有工作空间的 artifact。可以搜索，也可以按类型和机器筛选。
+
+如果工作空间使用多个 [Worker](/docs/machines/workers/)，每个 artifact 标题前的图标会标明它所属的 Worker。将指针悬停在图标上即可查看 Worker 名称。
 
 点击 **Expand to Tab** 可以打开 **Artifacts Library**，其中的表格支持排序。在表格中选择多行，可以一次隐藏多个 artifact。
 

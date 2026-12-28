@@ -72,9 +72,9 @@ To jump to a prompt or an error, see [Find a Place in a Long Chat](/docs/agents/
 
 Click an image in the chat to expand it. Use the zoom controls or pinch to zoom. Drag to move the image. Press `Esc` to return to the chat. If the image is a link, clicking it follows the link.
 
-**Copy Image** copies a still image as a PNG. **Download Image** saves the image, including all frames of an animated tool result. Both buttons appear in the header of the expanded viewer and in file and image tabs.
+**Copy Image** copies the image as a PNG. For an animation, it copies one frame. **Download Image** saves the image, including all frames of an animated tool result. Both buttons appear in the header of the expanded viewer and in file and image tabs.
 
-To keep a tool result or a local image beside the chat, click **Open in Tab** in the expanded viewer. If the tool gives the full path to a file, the tab shows the file on disk.
+Click **Open in Tab** in the expanded viewer to keep an image beside the chat. This works for images in tool results and for image files on the agent’s machine. If the tool gives the full path to a file, the tab shows the file on disk.
 
 If an image in a tool result exceeds 5.25 MiB, LeapMux shows a placeholder. LeapMux does not load an image from a web address. It shows a link.
 

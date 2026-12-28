@@ -3,7 +3,7 @@ title: "解決代理程式與終端機問題"
 description: "解決代理程式未列出、無法啟動或沒有回應，終端機已結束，缺少 shell，以及分頁中出現「no Hub selected」錯誤等問題。"
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 如果代理程式或終端機無法啟動、沒有回應，或行為與在您自己的 shell 中不同，請參閱本頁。請在執行該代理程式的機器上進行所有檢查。最快的方式是使用該機器上的 LeapMux 終端機分頁，但步驟要求使用您自己的終端機時除外。
@@ -85,6 +85,10 @@ LeapMux 會透過您的登入 shell 啟動每個代理程式，因此代理程�
 ## 變更設定後，代理程式重新啟動 {#the-agent-restarts-after-i-change-a-setting}
 
 這是正常現象。大多數設定會套用至執行中的代理程式，但每個代理程式都有少數設定需要新的處理程序。此時 LeapMux 會在同一個分頁中重新啟動代理程式，對話也會繼續。如果新的處理程序未啟動，請參閱[代理程式無法啟動](#the-agent-fails-to-start)。
+
+## 無法從聊天中複製圖片 {#i-cannot-copy-an-image-from-the-chat}
+
+透過 HTTPS 或在 localhost 上存取 LeapMux。允許瀏覽器將資料寫入剪貼簿。如果瀏覽器無法複製圖片，請按一下 **Download Image**。如果下載失敗，請確認瀏覽器允許下載，且儲存位置有足夠的可用空間。
 
 ## 終端機不接受輸入，並顯示「Press Enter to restart」 {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

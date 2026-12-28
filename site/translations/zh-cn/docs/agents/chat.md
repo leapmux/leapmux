@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
+source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -67,9 +67,15 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中�
 
 ### 图片与示意图 {#images-and-diagrams}
 
-工具结果中的图片（例如屏幕截图）会显示在聊天中。点击图片可在单独的标签页中打开，并进行缩放。大于 5.25 MiB 的图片只显示占位符。LeapMux 不会从网址加载图片，而是显示一个链接。
+点击聊天中的图片即可展开查看。可以使用缩放控件或双指捏合来缩放图片。拖动图片可调整其位置。按 `Esc` 返回聊天。如果图片带有链接，点击图片会打开该链接。
 
-可以让智能体在聊天中绘制示意图或表格。如需打开、引用或保留这些内容，请参阅 [Artifact](/docs/workspace/artifacts/)。
+点击 **Copy Image** 可将图片复制为 PNG 格式。如果是动画图片，则只复制其中一帧。点击 **Download Image** 可保存图片。如果工具返回的是动画图片，下载的文件会保留所有帧。展开后的查看器顶栏、文件标签页和图片标签页中都有这两个按钮。
+
+在展开后的查看器中点击 **Open in Tab**，即可让图片一直显示在聊天旁边。此操作适用于工具结果中的图片和智能体所在机器上的图片文件。如果工具提供了文件的完整路径，标签页会显示磁盘上的文件。
+
+如果工具结果中的图片大于 5.25 MiB，LeapMux 会显示占位符。LeapMux 不会从网址加载图片，而是显示一个链接。
+
+点击 Mermaid 示意图上的 **Expand Diagram**。在顶栏中，点击 **Copy Source** 可复制示意图的源文本，点击 **Download SVG** 可下载图形。**Open in Tab** 会在标签页中打开对话中的示意图。如需保存一个版本，请在聊天中点击 **Turn into Artifact**。如需管理已保存的版本，请参阅 [Artifact](/docs/workspace/artifacts/)。
 
 ## 跟踪目标、待办事项和子智能体 {#follow-goals-to-dos-and-subagents}
 

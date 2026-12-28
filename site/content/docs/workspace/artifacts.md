@@ -89,7 +89,7 @@ A quote from a web page also tells the agent that the text is data from a page, 
 ## Export and link
 
 - **Send it to somebody:** Click **Export as HTML**. You get one file that opens in any web browser without a network connection. PDF files, HTML files, and other files have only a download button.
-- **Copy an image:** Click **Copy Image** in the header to copy a still image as a PNG.
+- **Copy an image:** Click **Copy Image** in the header to copy the image as a PNG. For an animation, the PNG contains one frame.
 - **Get a Mermaid diagram:** In **Preview**, click **Copy Source** in the header for the text or **Download SVG** for the drawing. To save the original file, open **More Artifact Actions** (`⋯`) and click **Download Original**.
 - **Get the original file:** Click **Download Original**, or **Download HTML Source** for an HTML page.
 - **Get a table for a document:** Click **Copy as Markdown** on a CSV or TSV table.

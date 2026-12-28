@@ -3,7 +3,7 @@ title: "Probleme mit Agents und Terminals beheben"
 description: "Hilfe bei einem Agent, der fehlt, nicht startet oder nicht antwortet, einem beendeten Terminal, einer fehlenden Shell und dem Fehler „no Hub selected“ im Tab."
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 Diese Seite hilft, wenn ein Agent oder ein Terminal nicht startet, nicht antwortet oder sich anders verhält als in Ihrer eigenen Shell. Führen Sie jede Prüfung auf dem Rechner aus, auf dem der Agent läuft. Am schnellsten geht das in einem Terminal-Tab von LeapMux auf diesem Rechner, außer wenn ein Schritt Ihr eigenes Terminal verlangt.
@@ -85,6 +85,10 @@ Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agent
 ## Der Agent startet neu, nachdem ich eine Einstellung geändert habe {#the-agent-restarts-after-i-change-a-setting}
 
 Das ist normal. Die meisten Einstellungen gelten sofort für den laufenden Agent, aber jeder Agent hat einige, die einen neuen Prozess erfordern. LeapMux startet den Agent dann im selben Tab neu, und die Unterhaltung geht weiter. Wenn der neue Prozess nicht startet, lesen Sie den Abschnitt [Der Agent startet nicht](#the-agent-fails-to-start).
+
+## Ich kann ein Bild aus dem Chat nicht kopieren {#i-cannot-copy-an-image-from-the-chat}
+
+Öffnen Sie LeapMux über HTTPS oder auf localhost. Erlauben Sie dem Browser, in die Zwischenablage zu schreiben. Wenn der Browser das Bild nicht kopieren kann, klicken Sie auf **Download Image**. Falls der Download fehlschlägt, prüfen Sie, ob der Browser Downloads erlaubt und am Zielort genügend Speicherplatz frei ist.
 
 ## Ein Terminal nimmt keine Eingaben an und zeigt „Press Enter to restart“ {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

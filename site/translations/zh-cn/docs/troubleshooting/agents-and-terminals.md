@@ -3,7 +3,7 @@ title: "解决智能体与终端问题"
 description: "解决以下问题：智能体缺失、无法启动或没有响应，终端已结束，缺少 shell，以及标签页中出现“no Hub selected”错误。"
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 如果智能体或终端无法启动、没有响应，或者其行为与在您自己的 shell 中不同，请参阅本页。请在运行该智能体的机器上执行每项检查。最快的方法是使用该机器上的 LeapMux 终端标签页，但要求使用您自己的终端的步骤除外。
@@ -85,6 +85,10 @@ LeapMux 通过您的登录 shell 启动每个智能体。因此，智能体会�
 ## 更改设置后，智能体重启 {#the-agent-restarts-after-i-change-a-setting}
 
 这属于正常情况。大多数设置会直接应用于正在运行的智能体，但每种智能体都有少数几项设置需要启动新进程才能生效。此时，LeapMux 会在同一标签页中重启该智能体，对话会继续进行。如果新进程没有启动，请参阅[智能体启动失败](#the-agent-fails-to-start)。
+
+## 无法从聊天中复制图片 {#i-cannot-copy-an-image-from-the-chat}
+
+通过 HTTPS 打开 LeapMux，或在本机使用 localhost 打开。允许浏览器写入剪贴板。如果浏览器无法复制图片，请点击 **Download Image**。如果下载失败，请检查浏览器是否允许下载，以及下载位置是否有足够的可用空间。
 
 ## 终端不接受输入，并显示“Press Enter to restart” {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

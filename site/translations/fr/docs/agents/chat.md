@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
+source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -67,9 +67,15 @@ Pour accéder directement à un prompt ou à une erreur, consultez la page [Se r
 
 ### Images et diagrammes {#images-and-diagrams}
 
-Une image présente dans le résultat d’un outil, comme une capture d’écran, s’affiche dans la discussion. Cliquez dessus pour l’ouvrir dans son propre onglet, où vous pouvez zoomer. Une image de plus de 5,25 Mio est remplacée par un espace réservé. LeapMux ne charge pas d’image depuis une adresse web. Il affiche un lien.
+Cliquez sur une image dans la discussion pour l’agrandir. Utilisez les commandes de zoom ou pincez l’image. Faites-la glisser pour la déplacer. Appuyez sur `Esc` pour revenir à la discussion. Si l’image est un lien, un clic dessus ouvre le lien.
 
-Vous pouvez demander à un agent un diagramme ou un tableau dans la discussion. Pour l’ouvrir, le citer ou le conserver, consultez la page [Artefacts](/docs/workspace/artifacts/).
+**Copy Image** copie l’image au format PNG. Dans le cas d’une animation, ce bouton ne copie qu’une seule image. **Download Image** enregistre l’image. Si un outil renvoie une animation, le fichier téléchargé en conserve toutes les images. Les deux boutons figurent dans l’en-tête de la visionneuse agrandie et dans les onglets de fichier et d’image.
+
+Pour garder une image à côté de la discussion, cliquez sur **Open in Tab** dans la visionneuse agrandie. Cette option est disponible pour les images renvoyées par les outils et les fichiers image sur la machine de l’agent. Si l’outil fournit le chemin complet d’un fichier, l’onglet affiche le fichier sur le disque.
+
+Si une image renvoyée par un outil dépasse 5,25 Mio, LeapMux affiche un espace réservé. LeapMux ne charge pas d’image depuis une adresse web. Il affiche un lien.
+
+Sur un diagramme Mermaid, cliquez sur **Expand Diagram**. Dans l’en-tête, cliquez sur **Copy Source** pour copier le texte du diagramme ou sur **Download SVG** pour télécharger le dessin. **Open in Tab** ouvre le diagramme de la conversation. Pour enregistrer une version, cliquez sur **Turn into Artifact** dans la discussion. Pour gérer les versions enregistrées, consultez la page [Artefacts](/docs/workspace/artifacts/).
 
 ## Suivre les objectifs, les tâches et les sous-agents {#follow-goals-to-dos-and-subagents}
 
