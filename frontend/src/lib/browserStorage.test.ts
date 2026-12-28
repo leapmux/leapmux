@@ -2,7 +2,7 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, installStorageFlushListeners, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_EMAIL_CHANGE_DRAFT, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onBeforeStorageFlush, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, deleteAccountData, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, installStorageFlushListeners, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_EMAIL_CHANGE_DRAFT, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDrop, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, localStorageStoreMany, mirrorEntryForTests, onAsyncKeyInvalidated, onBeforeStorageFlush, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import * as browserStorageDb from '~/lib/browserStorageDb'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -945,6 +945,97 @@ describe('onBeforeStorageFlush and installStorageFlushListeners', () => {
     }
     finally {
       stop()
+    }
+  })
+})
+
+describe('async key invalidation broadcasts', () => {
+  useTestStorage()
+
+  it('publishes key-only invalidations post-commit for editor and schedule drafts and suppresses refused writes', async () => {
+    const publishSpy = vi.spyOn(browserStorageDb, 'publishKvInvalidations')
+    const draftKey = `${PREFIX_EDITOR_DRAFT}agent-broadcast` as const
+    const scheduleKey = `${PREFIX_COMPOSER_SCHEDULE_DRAFT}agent-broadcast` as const
+
+    const write = localStorageStoreMany([
+      { name: draftKey, value: { content: 'secret prose', cursor: 3 } },
+      { name: scheduleKey, value: '2030-01-01T12:00' },
+    ])
+    // Must not publish before durable commit.
+    expect(publishSpy).not.toHaveBeenCalled()
+    expect(await write.durable).toBe(true)
+    expect(publishSpy).toHaveBeenCalledWith([
+      accountStorageKey(ACCOUNT, draftKey),
+      accountStorageKey(ACCOUNT, scheduleKey),
+    ])
+    expect(mirrorEntryForTests(accountStorageKey(ACCOUNT, draftKey))).toBeUndefined()
+    expect(mirrorEntryForTests(accountStorageKey(ACCOUNT, scheduleKey))).toBeUndefined()
+
+    publishSpy.mockClear()
+    const dropWrite = localStorageDrop(draftKey)
+    expect(await dropWrite.durable).toBe(true)
+    expect(publishSpy).toHaveBeenCalledWith([accountStorageKey(ACCOUNT, draftKey)])
+
+    // Refused writes after deleteAccountData return refused=true and do not broadcast.
+    await deleteAccountData(ACCOUNT)
+    publishSpy.mockClear()
+    const refusedStore = localStorageStore(scheduleKey, '2030-02-02T12:00')
+    const refusedMany = localStorageStoreMany([{ name: draftKey, value: { content: 'blocked', cursor: 0 } }])
+    const refusedDrop = localStorageDrop(draftKey)
+    expect(refusedStore.refused).toBe(true)
+    expect(refusedMany.refused).toBe(true)
+    expect(refusedDrop.refused).toBe(true)
+    expect(await refusedStore.durable).toBe(false)
+    expect(await refusedMany.durable).toBe(false)
+    expect(await refusedDrop.durable).toBe(false)
+    expect(publishSpy).not.toHaveBeenCalled()
+  })
+
+  it('publishes post-commit invalidations when localStorageDropPrefix drops invalidating async keys', async () => {
+    const publishSpy = vi.spyOn(browserStorageDb, 'publishKvInvalidations')
+    try {
+      const k1 = `${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:q1` as const
+      const k2 = `${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:q2` as const
+      localStorageStore(k1, '2030-03-03T10:00')
+      localStorageStore(k2, '2030-03-04T10:00')
+      await flushStorageWrites()
+      publishSpy.mockClear()
+
+      await localStorageDropPrefix(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:`)
+      expect(publishSpy).toHaveBeenCalledWith(expect.arrayContaining([
+        accountStorageKey(ACCOUNT, k1),
+        accountStorageKey(ACCOUNT, k2),
+      ]))
+    }
+    finally {
+      publishSpy.mockRestore()
+    }
+  })
+
+  it('delivers onAsyncKeyInvalidated only for the active account with stripped account prefix', async () => {
+    const editorHits: string[] = []
+    const scheduleHits: string[] = []
+    const stopEditor = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, key => editorHits.push(key))
+    const stopSchedule = onAsyncKeyInvalidated(PREFIX_COMPOSER_SCHEDULE_DRAFT, key => scheduleHits.push(key))
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-async-invalidation',
+        changes: [
+          { k: accountStorageKey(ACCOUNT, `${PREFIX_EDITOR_DRAFT}a1`), invalidate: true },
+          { k: accountStorageKey(OTHER, `${PREFIX_EDITOR_DRAFT}a2`), invalidate: true },
+          { k: accountStorageKey(ACCOUNT, `${PREFIX_COMPOSER_SCHEDULE_DRAFT}a1`), invalidate: true },
+        ],
+      })
+      await vi.waitFor(() => {
+        expect(editorHits).toEqual([`${PREFIX_EDITOR_DRAFT}a1`])
+        expect(scheduleHits).toEqual([`${PREFIX_COMPOSER_SCHEDULE_DRAFT}a1`])
+      })
+    }
+    finally {
+      stopEditor()
+      stopSchedule()
+      sender.close()
     }
   })
 })

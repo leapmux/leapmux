@@ -42,6 +42,8 @@ import {
   pickPosixShell,
   sendMessage,
   setWorkingDir,
+  sidebarLeaves,
+  sidebarSectionHeader,
   terminalTabs,
   waitForAgentIdle,
   waitForAgentStarted,
@@ -1528,5 +1530,86 @@ test.describe('Branch context menu', () => {
     // Cancel closes the dialog without changes.
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByRole('heading', { name: 'Change Branch' })).not.toBeVisible()
+  })
+
+  test('reveals the new worktree tab row in the sidebar when created above or below the viewport', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepo(dataDir, 'worktree-reveal-repo')
+    const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Worktree Reveal WS', { workingDir: repoDir })
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    for (let i = 0; i < 16; i++) {
+      await runCLI(cli, [
+        'terminal',
+        'open',
+        '--workspace',
+        workspaceId,
+        '--worker',
+        workerId,
+        '--dir',
+        repoDir,
+        '--title',
+        `Filler shell ${i}`,
+      ])
+    }
+
+    await page.setViewportSize({ width: 1280, height: 480 })
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+
+    const subtree = workspaceChildren(page, workspaceId)
+    await expect(sidebarLeaves(page, workspaceId)).toHaveCount(17)
+
+    const scroller = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('sidebar-section-scroll')
+    await scroller.evaluate(el => el.scrollTop = 0)
+
+    const branchRow = (branch: string) =>
+      subtree.locator('[data-testid="tab-tree-branch-group"]:visible').filter({ hasText: branch })
+
+    // 1. Create an agent worktree whose alphabetical branch sorts below the tall `main` group.
+    const mainRow = branchRow('main')
+    await expect(mainRow).toBeInViewport({ ratio: 0.99 })
+    await clickBranchMenuItem(page, mainRow, 'Create New Worktree…')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByPlaceholder('feature-branch').fill('zzz-reveal-bottom')
+    await dialog.getByLabel('Title').fill('Bottom Worktree Agent')
+    const apply = dialog.getByRole('button', { name: 'Apply', exact: true })
+    await expect(apply).toBeEnabled()
+    await apply.click()
+    await expect(dialog).toBeHidden()
+
+    const bottomGroup = branchRow('zzz-reveal-bottom')
+    await expect(bottomGroup).toBeVisible()
+    const bottomLeaf = sidebarLeaves(page, workspaceId).filter({ hasText: 'Bottom Worktree Agent' })
+    await expect(bottomLeaf).toHaveAttribute('aria-current', 'true')
+    await expect(bottomLeaf).toBeInViewport({ ratio: 0.99 })
+    await expect(bottomLeaf).not.toBeFocused()
+    await expect(page.locator('[data-located]')).toHaveCount(0)
+    await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+
+    // 2. From that bottom checkout, create a terminal worktree whose branch sorts at the very top.
+    // The terminal initially lands in Pending at the bottom and then moves to `aaa-reveal-top` above the viewport.
+    await expect(mainRow).not.toBeInViewport()
+    await clickBranchMenuItem(page, bottomGroup, 'Create New Worktree…')
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('radio', { name: 'Terminal', exact: true }).click()
+    await dialog.getByPlaceholder('feature-branch').fill('aaa-reveal-top')
+    await dialog.getByLabel('Title').fill('Top Worktree Terminal')
+    await expect(apply).toBeEnabled()
+    await apply.click()
+    await expect(dialog).toBeHidden()
+
+    const topGroup = branchRow('aaa-reveal-top')
+    await expect(topGroup).toBeVisible()
+    const topLeaf = sidebarLeaves(page, workspaceId).filter({ hasText: 'Top Worktree Terminal' })
+    await expect(topLeaf).toHaveAttribute('aria-current', 'true')
+    await expect(topLeaf).toBeInViewport({ ratio: 0.99 })
+    await expect(topLeaf).not.toBeFocused()
+    await expect(page.locator('[data-located]')).toHaveCount(0)
   })
 })

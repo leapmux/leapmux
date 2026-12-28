@@ -37,13 +37,16 @@ const MAX_INT64_SEQ = 9223372036854775807n
 
 /**
  * Abort `controller` when `watchSignal` fires. Aborts immediately if the signal is
- * already aborted. The signal has two sources:
+ * already aborted. The signal has three sources:
  *
  * - The WatchEvents subscription, so a reconcile-driven fetch dies with the subscription
  *   that spawned it (a workspace switch / worker change tears the stream down -- the fetch
  *   must stop running against a worker the reader navigated away from, instead of leaking
  *   until its pages reject). The two background forward-fill loops (catchUpToTail,
  *   resumeDeferredTailFill) and the empty-window re-anchor (jumpToLatestMessages) pass it.
+ * - Per-agent cold-load cancellation from `useWorkspaceConnection`, which links the
+ *   WatchEvents signal and aborts when a cold agent tab leaves visibility or the storage
+ *   account changes.
  * - A history jump of the reader, through beginHistoryFetch in createHistoryFetchRunner. The
  *   scroll hook aborts the jump when the reader gives another command or takes control of
  *   the view.
@@ -157,12 +160,14 @@ export function createHistoryFetchRunner(deps: Pick<HistoryPaginatorDeps, 'setSt
    * Return the new signal. The caller must discard a result after that signal aborts.
    * runHistoryFetch clears the flag only while its controller still owns the fetch.
    *
-   * An optional abortSignal ends this fetch from outside. It has two sources:
+   * An optional abortSignal ends this fetch from outside. It has three sources:
    * - The current WatchEvents subscription, for the reconciliation request for the latest page.
    *   A workspace switch or worker change then aborts that request.
+   * - Per-agent cold-load cancellation in `useWorkspaceConnection`, which passes a linked
+   *   signal into `loadInitialMessages` so switching away from a cold tab aborts only that tab.
    * - A history jump of the reader (End, Home, a seek, a send). The scroll hook aborts it
    *   when the reader gives another command or takes control of the view.
-   * A fetch that pagination starts passes none, because its active tab already supplies its scope.
+   * Scroll-driven older/newer pagination omits it, because its active tab already supplies its scope.
    */
   function beginHistoryFetch(agentId: string, abortSignal?: AbortSignal): AbortSignal {
     fetchAbort.get(agentId)?.abort()
@@ -198,9 +203,26 @@ export function createHistoryFetchRunner(deps: Pick<HistoryPaginatorDeps, 'setSt
   ): Promise<T> {
     const signal = batch(() => {
       const signal = beginHistoryFetch(agentId, abortSignal)
-      setState(flag, agentId, true)
+      if (!signal.aborted)
+        setState(flag, agentId, true)
       return signal
     })
+    const releaseIfOwner = () => {
+      // Clear the flag only while this controller still owns the fetch.
+      // A newer fetch installs another controller and resets both flags, so this request must leave those newer flags unchanged.
+      // Running this synchronously on abort (as well as in `finally`) ensures a rapid bounce back to the same agent
+      // never observes a stale `fetchingOlder`/`fetchingNewer` flag while the aborted RPC is still settling.
+      if (fetchAbort.get(agentId)?.signal === signal) {
+        fetchWatchCleanup.get(agentId)?.()
+        fetchWatchCleanup.delete(agentId)
+        fetchAbort.delete(agentId)
+        setState(flag, agentId, false)
+      }
+    }
+    if (signal.aborted)
+      releaseIfOwner()
+    else
+      signal.addEventListener('abort', releaseIfOwner, { once: true })
     try {
       return await duringHistoryRead(agentId, survives => body(signal, survives))
     }
@@ -212,17 +234,8 @@ export function createHistoryFetchRunner(deps: Pick<HistoryPaginatorDeps, 'setSt
       throw error
     }
     finally {
-      // Clear the flag only while this controller still owns the fetch.
-      // A newer fetch installs another controller and resets both flags, so this request must leave those newer flags unchanged.
-      // An aborted abortSignal can end a fetch without starting another fetch.
-      // This controller still owns the flag in that case, so clear it.
-      // Otherwise, fetchingNewer could remain true and prevent all newer pagination until another user fetch resets it.
-      if (fetchAbort.get(agentId)?.signal === signal) {
-        fetchWatchCleanup.get(agentId)?.()
-        fetchWatchCleanup.delete(agentId)
-        fetchAbort.delete(agentId)
-        setState(flag, agentId, false)
-      }
+      signal.removeEventListener('abort', releaseIfOwner)
+      releaseIfOwner()
     }
   }
 
@@ -281,8 +294,8 @@ export interface HistoryPaginatorDeps {
    * Run a body under the supersession machinery, toggling the fetching flag.
    * `abortSignal` ends the fetch from outside (see beginHistoryFetch in
    * createHistoryFetchRunner): the WatchEvents subscription for a reconcile-driven fetch,
-   * or the history jump of the reader. A fetch that pagination starts omits it. Resolves
-   * what the body resolved.
+   * per-agent cold-load cancellation in `useWorkspaceConnection`, or the history jump of
+   * the reader. Scroll-driven older/newer pagination omits it. Resolves what the body resolved.
    */
   runHistoryFetch: <T>(
     agentId: string,
@@ -416,9 +429,12 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
   }
 
   /** Fetch the latest messages for an agent (initial page load). */
-  async function loadInitialMessages(workerId: string, agentId: string): Promise<void> {
-    if (untrack(() => state.initialLoadComplete[agentId] || state.fetchingOlder[agentId] || state.fetchingNewer[agentId]))
+  async function loadInitialMessages(workerId: string, agentId: string, abortSignal?: AbortSignal): Promise<void> {
+    if (untrack(() => state.initialLoadComplete[agentId]
+      || state.fetchingOlder[agentId]
+      || state.fetchingNewer[agentId])) {
       return
+    }
     // Route through the supersession machinery (not a bare fetchingOlder flag)
     // so a jump-to-latest fired mid-load aborts this one. Otherwise this fetch
     // could resolve last and clobber the jump's fresher window with the stale
@@ -446,7 +462,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
         // still fires. This records a fact; it does not handle the error.
         throw err
       }
-    })
+    }, abortSignal)
   }
 
   /**

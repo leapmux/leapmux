@@ -215,9 +215,29 @@ function steps(app: FakeApp): string[] {
 }
 
 describe('browserTabs', () => {
-  it('selects the Browser tabs of the tab strips by the wire token of the tab type', () => {
+  it('selects the visible Browser tabs of the active workspace tab strips by the wire token of the tab type', () => {
     const tabs = browserTabs(fakePage(fakeApp())) as unknown as { path: string }
-    expect(tabs.path).toBe('page >> [data-testid="tab"][data-tab-type="browser"]')
+    expect(tabs.path).toBe('page >> [data-testid="tab"][data-tab-type="browser"]:visible')
+  })
+})
+
+describe('browserPaneIds', () => {
+  it('excludes panes inside hidden warm workspace layers', async () => {
+    const page = {
+      locator: () => ({
+        evaluateAll: async <R>(read: (elements: Element[]) => R) => read([
+          {
+            getAttribute: (name: string) => (name === 'data-tab-id' ? 'active-pane' : null),
+            closest: () => null,
+          },
+          {
+            getAttribute: (name: string) => (name === 'data-tab-id' ? 'hidden-warm-pane' : null),
+            closest: (selector: string) => (selector === '[data-workspace-active="false"]' ? {} : null),
+          },
+        ] as unknown as Element[]),
+      }),
+    } as unknown as Page
+    await expect(browserPaneIds(page)).resolves.toEqual(['active-pane'])
   })
 })
 

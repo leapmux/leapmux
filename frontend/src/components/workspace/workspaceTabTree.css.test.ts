@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { closingTabSelectors } from '~/styles/tokens'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { base as iconButtonBase } from '../common/IconButton.css'
 import { primaryAction } from '../tree/sidebarActions.css'
 import { leafNode } from './workspaceTabTree.css'
@@ -51,5 +53,11 @@ describe('workspaceTabTree.css.ts', () => {
     finally {
       row.remove()
     }
+  })
+
+  it('dims leafNode when data-closing is true', () => {
+    expect(closingTabSelectors['&[data-closing="true"]']).toEqual({ opacity: 0.6 })
+    const block = extractStyleCallBlock(moduleSource, 'leafNode')
+    expect(block).toContain('...closingTabSelectors')
   })
 })

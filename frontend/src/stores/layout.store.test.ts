@@ -11,7 +11,7 @@ import {
   MAX_DEPTH,
   sameLayoutNode,
 } from '~/stores/layout.store'
-import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { projectionMemo } from '~/test-support/tabStores'
 import { createDraftTabStore } from './draftTabs.store'
 
@@ -440,5 +440,23 @@ describe('local draft layout', () => {
     expect(draft.tileId).toBe(grid.cellTileIds[0])
     expect(submittedCommands).toHaveLength(2)
     expect(submittedCommands.map(c => c.kind.case)).toEqual(['splitTile', 'makeGrid'])
+  }))
+
+  it('returns each workspace projected root and undefined for unknown or empty ids', () => withTestLayoutBridge((harness) => {
+    const { workspaceId, rootTileId } = harness
+    const secondWs = 'ws-second'
+    const secondRoot = 'tile-second-root'
+    seedWorkspace(harness, secondWs, secondRoot)
+
+    const layout = createLayoutStore({
+      getWorkspaceId: () => workspaceId,
+      projection: projectionMemo().projection,
+      drafts: createDraftTabStore(),
+    })
+
+    expect(layout.rootForWorkspace(workspaceId)).toEqual({ type: 'leaf', id: rootTileId })
+    expect(layout.rootForWorkspace(secondWs)).toEqual({ type: 'leaf', id: secondRoot })
+    expect(layout.rootForWorkspace('ws-missing')).toBeUndefined()
+    expect(layout.rootForWorkspace('')).toBeUndefined()
   }))
 })

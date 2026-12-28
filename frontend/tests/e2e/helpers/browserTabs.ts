@@ -36,9 +36,9 @@ export interface BrowserDownloadList {
   downloads: Array<{ download_id: string, file_name: string, bytes: number, complete: boolean }>
 }
 
-/** The Browser tabs of every tile's tab strip. The phone layout lists its tabs in a sheet instead, which this omits. */
+/** The visible Browser tabs of the active workspace's tile tab strips. The phone layout lists its tabs in a sheet instead, which this omits. */
 export function browserTabs(page: Page): Locator {
-  return page.locator(`[data-testid="tab"][data-tab-type="${TAB_TYPE_WIRE_TOKEN[TabType.BROWSER]}"]`)
+  return page.locator(`[data-testid="tab"][data-tab-type="${TAB_TYPE_WIRE_TOKEN[TabType.BROWSER]}"]:visible`)
 }
 
 /** The pane of the Browser tab `tabId`, whether its tab is the visible one of its tile or not. */
@@ -46,9 +46,13 @@ export function browserPane(page: Page, tabId: string): Locator {
   return page.locator(`${BROWSER_PANE_SELECTOR}${tabIdSelector(tabId)}`)
 }
 
-/** The tab IDs of every mounted Browser pane. */
+/** The tab IDs of every mounted Browser pane in the active workspace (excluding hidden warm workspace layers). */
 export function browserPaneIds(page: Page): Promise<string[]> {
-  return page.locator(BROWSER_PANE_SELECTOR).evaluateAll(panes => panes.map(pane => pane.getAttribute('data-tab-id') ?? ''))
+  return page.locator(BROWSER_PANE_SELECTOR).evaluateAll(panes =>
+    panes
+      .filter(pane => !pane.closest?.('[data-workspace-active="false"]'))
+      .map(pane => pane.getAttribute('data-tab-id') ?? ''),
+  )
 }
 
 /** Open the tab bar's new-tab menu and click the New Browser item after the active tab context is ready. */

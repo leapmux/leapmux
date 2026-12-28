@@ -41,6 +41,9 @@ export type ChatWindowChange
 /** Max number of loaded messages to keep for hidden/background agent tabs. */
 export const MAX_BACKGROUND_CHAT_MESSAGES = 50
 
+/** Max total loaded messages retained across all background agent tabs combined. */
+export const MAX_TOTAL_BACKGROUND_CHAT_MESSAGES = 2400
+
 /**
  * Compare every serialized message field, including its content bytes.
  * An identical delivery requires no merge.
@@ -588,6 +591,39 @@ export function createChatStore(opts?: ChatStoreOptions) {
    * Install the retained rows after a trim.
    * Set the flag for the unloaded history on that side and rebuild the span index.
    */
+  /**
+   * Reset a background agent's message window back to cold state after full
+   * budget eviction. Aborts in-flight history fetches and catch-up loops and
+   * clears all window-derived per-agent state while preserving live non-window
+   * metadata (todos, background tasks, goal, landmarks).
+   */
+  function resetAgentWindowToCold(agentId: string) {
+    const dropped = loadedRows(agentId)
+    orderedPages.delete(agentId)
+    historyFetches.forget(agentId)
+    pendingLatestAnchors.remove(agentId)
+    catchUpAbort.get(agentId)?.abort()
+    catchUpAbort.delete(agentId)
+    batch(() => {
+      if (dropped.length > 0) {
+        notifyWindowObservers(agentId, { kind: 'eviction', dropped, kept: [] })
+        forgetContentVersions(dropped.map(message => message.id))
+      }
+      setState('messagesByAgent', agentId, [])
+      setState('initialLoadComplete', agentId, false)
+      setState('hasMoreOlder', agentId, false)
+      setState('hasMoreNewer', agentId, false)
+      setState('tailFillDeferred', agentId, false)
+      setState('catchingUp', agentId, false)
+      setState('fetchingOlder', agentId, false)
+      setState('fetchingNewer', agentId, false)
+      reindexSpans(agentId)
+      liveTail.forget(agentId)
+      viewportScroll.clear(agentId)
+      landingRefillPages.clear(agentId)
+    })
+  }
+
   function commitTrim(
     agentId: string,
     survivors: AgentChatMessage[],
@@ -1080,6 +1116,68 @@ export function createChatStore(opts?: ChatStoreOptions) {
       const survivors = prev.slice(prev.length - maxCount)
       const droppedOldest = prev.slice(0, prev.length - maxCount)
       commitTrim(agentId, survivors, droppedOldest, 'hasMoreOlder')
+    },
+
+    /**
+     * Enforce a global message ceiling across all background (non-visible)
+     * agents in LRU (oldest-first) order. Visible agents are never trimmed.
+     * Pass 1 trims over-cap background agents down to `MAX_BACKGROUND_CHAT_MESSAGES`;
+     * Pass 2 trims the oldest background agents further only when the combined
+     * count still exceeds `maxTotalMessages`.
+     */
+    trimBackgroundAgentsToBudget(
+      visibleAgentIds: ReadonlySet<string>,
+      maxTotalMessages: number,
+      lruAgentIds: readonly string[],
+    ) {
+      const budget = Math.max(0, maxTotalMessages)
+      const backgroundIds: string[] = []
+      const seen = new Set<string>()
+      let totalBackground = 0
+
+      const collectCandidates = (ids: readonly string[]) => {
+        for (const agentId of ids) {
+          if (visibleAgentIds.has(agentId) || seen.has(agentId))
+            continue
+          const count = loadedRows(agentId).length
+          if (count > 0) {
+            seen.add(agentId)
+            backgroundIds.push(agentId)
+            totalBackground += count
+          }
+        }
+      }
+      collectCandidates(lruAgentIds)
+      collectCandidates(Object.keys(state.messagesByAgent))
+
+      if (totalBackground <= budget)
+        return
+
+      for (const agentId of backgroundIds) {
+        if (totalBackground <= budget)
+          return
+        const count = loadedRows(agentId).length
+        if (count <= MAX_BACKGROUND_CHAT_MESSAGES)
+          continue
+        this.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
+        totalBackground -= count - loadedRows(agentId).length
+      }
+
+      for (const agentId of backgroundIds) {
+        if (totalBackground <= budget)
+          return
+        const count = loadedRows(agentId).length
+        if (count === 0)
+          continue
+        const target = Math.max(0, count - (totalBackground - budget))
+        if (target === 0) {
+          resetAgentWindowToCold(agentId)
+        }
+        else {
+          this.trimOldestEnd(agentId, target)
+        }
+        totalBackground -= count - loadedRows(agentId).length
+      }
     },
 
     /**

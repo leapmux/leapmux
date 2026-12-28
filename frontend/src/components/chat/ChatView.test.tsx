@@ -7169,6 +7169,37 @@ describe('chat view virtualized with stubbed deps', () => {
       await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
     })
 
+    it('runs no read-position visit while tabActive is false and starts once revealed', async () => {
+      const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
+      const advance = vi.fn(async () => {})
+      const [tabActive, setTabActive] = createSignal(false)
+      let api!: ChatScrollApi
+      render(() => (
+        <ChatView
+          tabActive={tabActive()}
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            loaded: true,
+            maxSeq: 2n,
+            readPosition: { get, advance, enabled: true },
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      api.noteReaderInput()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(get).not.toHaveBeenCalled()
+      expect(advance).not.toHaveBeenCalled()
+
+      setTabActive(true)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    })
+
     it('reports once on noteReaderInput and ignores arriving USER_MESSAGE landmarks without it', async () => {
       const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
       const advance = vi.fn(async () => {})
@@ -7586,6 +7617,109 @@ describe('chat view virtualized with stubbed deps', () => {
       await Promise.resolve()
       expect(queryByTestId('chat-outline')).toBeNull()
       expect(focusSpy).not.toHaveBeenCalled()
+    })
+
+    it('detaches selectionchange and clears selectionEndRows while tabActive is false, then reattaches and refreshes on reveal', async () => {
+      const [tabActive, setTabActive] = createSignal(true)
+      const addSpy = vi.spyOn(document, 'addEventListener')
+      const removeSpy = vi.spyOn(document, 'removeEventListener')
+      const originalShowPopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')
+      if (!originalShowPopover) {
+        Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+          configurable: true,
+          value: () => {},
+        })
+      }
+      try {
+        const { container, getByTestId } = render(() => (
+          <div>
+            <ChatView
+              tabActive={tabActive()}
+              messages={[
+                message('m1', 1),
+                message('m2', 2),
+                message('m3', 3),
+                message('m4', 4),
+                message('m5', 5),
+              ]}
+            />
+            <div data-testid="outside-selection">outside text</div>
+          </div>
+        ))
+        admitRows()
+        virtualizerState.setRange?.({ start: 0, end: 2 })
+        await Promise.resolve()
+
+        const selectionAdds = () => addSpy.mock.calls.filter(c => c[0] === 'selectionchange').length
+        const selectionRemoves = () => removeSpy.mock.calls.filter(c => c[0] === 'selectionchange').length
+        const initialAdds = selectionAdds()
+        const initialRemoves = selectionRemoves()
+        expect(initialAdds).toBeGreaterThanOrEqual(1)
+
+        const selectElementText = (el: Element, text: string) => {
+          const node = el.firstChild?.nodeType === Node.TEXT_NODE
+            ? el.firstChild
+            : el.appendChild(document.createTextNode(text))
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          range.getClientRects = () => [new DOMRect(10, 10, 80, 20)] as unknown as DOMRectList
+          const selection = window.getSelection()
+          selection?.removeAllRanges()
+          selection?.addRange(range)
+        }
+
+        // Select text in m1, then move the virtual window past m1: m1 stays pinned while tabActive is true.
+        const m1Bubble = container.querySelector('[data-chat-row-id="m1"] [data-message-id="m1"]')
+        expect(m1Bubble).not.toBeNull()
+        selectElementText(m1Bubble!, 'selected row m1')
+        document.dispatchEvent(new Event('selectionchange'))
+        virtualizerState.setRange?.({ start: 3, end: 5 })
+        await Promise.resolve()
+        expect(container.querySelector('[data-chat-row-id="m1"]')).not.toBeNull()
+
+        // Hide the chat and move the selection outside: selectionchange detaches and m1 unmounts.
+        setTabActive(false)
+        await Promise.resolve()
+        expect(selectionRemoves()).toBeGreaterThan(initialRemoves)
+        const removesWhileHidden = selectionRemoves()
+        selectElementText(getByTestId('outside-selection'), 'outside text')
+        document.dispatchEvent(new Event('selectionchange'))
+        await Promise.resolve()
+        expect(container.querySelector('[data-chat-row-id="m1"]')).toBeNull()
+
+        // While hidden, establish a selection inside mounted row m4 (ChatView's selectionchange is detached).
+        const m4Bubble = container.querySelector('[data-chat-row-id="m4"] [data-message-id="m4"]')
+        expect(m4Bubble).not.toBeNull()
+        selectElementText(m4Bubble!, 'selected row m4')
+        document.dispatchEvent(new Event('selectionchange'))
+        await Promise.resolve()
+
+        // Reveal the chat: ChatView reattaches selectionchange and calls readSelectionEndRows() for m4.
+        setTabActive(true)
+        await Promise.resolve()
+        expect(selectionAdds()).toBeGreaterThan(initialAdds)
+        expect(selectionRemoves()).toBe(removesWhileHidden)
+
+        // Activate SelectionQuotePopover via mouseup (without firing selectionchange) so pinning relies on readSelectionEndRows() from reveal.
+        fireEvent.mouseUp(m4Bubble!)
+        await flushAnimationFrame()
+        expect(container.querySelector('[data-chat-row-id="m1"]')).toBeNull()
+        const addsAfterReveal = selectionAdds()
+        const removesAfterReveal = selectionRemoves()
+        virtualizerState.setRange?.({ start: 0, end: 2 })
+        await Promise.resolve()
+        expect(container.querySelector('[data-chat-row-id="m4"]')).not.toBeNull()
+        // Virtualizer range/geometry changes while tabActive stays true must not churn selectionchange listeners.
+        expect(selectionAdds()).toBe(addsAfterReveal)
+        expect(selectionRemoves()).toBe(removesAfterReveal)
+      }
+      finally {
+        window.getSelection()?.removeAllRanges()
+        if (!originalShowPopover)
+          Reflect.deleteProperty(HTMLElement.prototype, 'showPopover')
+        addSpy.mockRestore()
+        removeSpy.mockRestore()
+      }
     })
 
     it('lands on the previous prompt via api.step("prompt", -1)', async () => {

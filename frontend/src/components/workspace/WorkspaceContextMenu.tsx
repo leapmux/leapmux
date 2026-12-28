@@ -31,6 +31,8 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   isArchived: boolean
   /** This workspace's tabs. */
   getTabs: () => Tab[]
+  /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
+  getTabMru: (tabId: string) => number | undefined
   repoGitStore: RepoGitStore
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerOnline?: (workerId: string) => boolean
@@ -80,6 +82,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
     if (!menuOpen())
       return []
     return listRepoStartPoints(props.getTabs(), props.repoGitStore, {
+      getMru: props.getTabMru,
       ...(props.workerInfoFn !== undefined
         ? { workerInfoFn: props.workerInfoFn }
         : {}),

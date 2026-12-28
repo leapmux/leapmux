@@ -15,6 +15,7 @@ import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/p
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { setStorageAccount, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
@@ -341,22 +342,65 @@ describe('BrowserPane', () => {
     expect(channel.streams).toHaveLength(0)
   })
 
-  // A hidden pane costs no screencast and no decoded bitmap.
-  it('cancels its stream and drops its frame when hidden, and watches again when shown', async () => {
-    const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
-    channel.last().message(frameEvent(1n))
-    await waitFor(() => expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1'))
-    const first = channel.last()
+  // Hiding pauses screencast frames via 0x0 view while retaining the preview and
+  // keeping the stream warm for a 30 s grace window before closing.
+  it('pauses its stream with a 30 s grace window, retains its preview frame, and reopens after grace expiry', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'Date'],
+    })
+    FakeResizeObserver.instances = []
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    try {
+      const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
+      resizeViewport(800, 600)
+      await flush()
+      channel.last().message(frameEvent(1n))
+      await waitFor(() => expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1'))
+      const first = channel.last()
 
-    setOnScreen(false)
-    expect(first.cancel).toHaveBeenCalledOnce()
-    expect(screen.getByTestId('browser-viewport')).not.toHaveAttribute('data-frame-seq')
-    for (const bitmap of bitmaps)
-      expect(bitmap.close).toHaveBeenCalledOnce()
+      // Hiding pauses via 0x0 without closing immediately and retains the preview frame.
+      setOnScreen(false)
+      await flush()
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 0, height: 0 }),
+      }))
+      expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1')
+      for (const bitmap of bitmaps)
+        expect(bitmap.close).toHaveBeenCalledOnce()
 
-    setOnScreen(true)
-    await waitFor(() => expect(channel.streams).toHaveLength(2))
-    expect(channel.at(1)).not.toBe(first)
+      // Resizing while off-screen during the grace window must NOT unpause the stream.
+      const sendCountWhileHidden = first.send.mock.calls.length
+      resizeViewport(900, 700)
+      await flush()
+      expect(first.send).toHaveBeenCalledTimes(sendCountWhileHidden)
+
+      // Returning within 30 s cancels the grace timer and resumes the same stream.
+      vi.advanceTimersByTime(15_000)
+      setOnScreen(true)
+      await flush()
+      expect(channel.streams).toHaveLength(1)
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 900, height: 700 }),
+      }))
+
+      // Hiding for the full 30 s grace window closes the stream; showing reopens a fresh one.
+      setOnScreen(false)
+      await flush()
+      vi.advanceTimersByTime(29_999)
+      expect(first.cancel).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(first.cancel).toHaveBeenCalledOnce()
+
+      setOnScreen(true)
+      await waitFor(() => expect(channel.streams).toHaveLength(2))
+      expect(channel.at(1)).not.toBe(first)
+    }
+    finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 
   it('pauses screencast frames with a 0x0 view when the document hides and restores on visible without closing the stream', async () => {
@@ -408,6 +452,113 @@ describe('BrowserPane', () => {
         delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
       document.dispatchEvent(new Event('visibilitychange'))
     }
+  })
+
+  it('keeps the paused 0x0 view when document visibility toggles while off-screen during the grace window', async () => {
+    FakeResizeObserver.instances = []
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      const { setOnScreen } = await openedPane({ controller: BrowserController.USER })
+      const first = channel.last()
+      resizeViewport(800, 600)
+      await flush()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 800, height: 600 }),
+      }))
+
+      // Hide the pane so the stream pauses at 0x0 within the 30 s grace window.
+      setOnScreen(false)
+      await flush()
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 0, height: 0 }),
+      }))
+      const sendCountWhileHidden = first.send.mock.calls.length
+
+      // Toggling outer document visibility while off-screen must never unpause the stream.
+      setVisibility('hidden')
+      await flush()
+      setVisibility('visible')
+      await flush()
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenCalledTimes(sendCountWhileHidden)
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 0, height: 0 }),
+      }))
+
+      // Returning the pane to the screen restores the real view size on the same stream.
+      setOnScreen(true)
+      await flush()
+      expect(channel.streams).toHaveLength(1)
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 800, height: 600 }),
+      }))
+    }
+    finally {
+      vi.unstubAllGlobals()
+      if (descriptor)
+        Object.defineProperty(document, 'visibilityState', descriptor)
+      else
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+
+  it('clears the retained preview and closes the stream on same-account newSession and account switch', async () => {
+    const initialAccount = storageAccountId()!
+    const { setOnScreen } = await openedPane({ controller: BrowserController.USER })
+    const first = channel.last()
+    first.message(frameEvent(1n))
+    const viewport = screen.getByTestId('browser-viewport')
+    const canvas = viewport.querySelector('canvas')!
+    await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+    expect(canvas.width).toBeGreaterThan(0)
+
+    // Hide the pane so the preview is retained and the stream stays open in the grace window.
+    setOnScreen(false)
+    await flush()
+    expect(first.cancel).not.toHaveBeenCalled()
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+    // Same-account newSession must clear the retained preview and close the paused stream.
+    setStorageAccount(initialAccount, { newSession: true })
+    await flush()
+    expect(first.cancel).toHaveBeenCalledOnce()
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
+    expect(channel.streams).toHaveLength(1)
+
+    // Re-show to open a fresh stream, paint a new frame, then hide again.
+    setOnScreen(true)
+    await waitFor(() => expect(channel.streams).toHaveLength(2))
+    const second = channel.last()
+    second.message(stateEvent({ controller: BrowserController.USER }))
+    second.message(frameEvent(2n))
+    await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+    expect(canvas.width).toBeGreaterThan(0)
+
+    setOnScreen(false)
+    await flush()
+    expect(second.cancel).not.toHaveBeenCalled()
+    expect(viewport).toHaveAttribute('data-frame-seq', '2')
+
+    // Switching to another storage account must clear the retained preview and close the stream.
+    setStorageAccountForTests('other-browser-pane-user')
+    await flush()
+    expect(second.cancel).toHaveBeenCalledOnce()
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
+    expect(channel.streams).toHaveLength(2)
   })
 
   // The shell passes props that read the tab's metadata, which a new page URL
@@ -1394,6 +1545,57 @@ describe('BrowserPane', () => {
       expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
       await vi.advanceTimersByTimeAsync(1)
       expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves the painted canvas when dismissing a restart notice by click or timeout, and clears it on a new restartId', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance'],
+    })
+    try {
+      await openedPane({
+        controller: BrowserController.USER,
+        restartId: 'first-restart',
+      })
+      const viewport = screen.getByTestId('browser-viewport')
+      const canvas = viewport.querySelector('canvas')!
+
+      channel.last().message(frameEvent(1n))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(canvas.width).toBeGreaterThan(0)
+
+      // Dismissing the transient restart notice by click preserves the painted canvas.
+      fireEvent.click(screen.getByTestId('browser-restart-notice-dismiss'))
+      expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(canvas.width).toBeGreaterThan(0)
+
+      // A new persistent state.restartId changes previewKey and clears the canvas immediately.
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        restartId: 'second-restart',
+      }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      expect(canvas.width).toBe(0)
+      expect(canvas.height).toBe(0)
+
+      // Paint a frame for the new session, then let the 8 s auto-dismiss fire: canvas stays intact.
+      channel.last().message(frameEvent(2n))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(viewport).toHaveAttribute('data-frame-seq', '2')
+      expect(canvas.width).toBeGreaterThan(0)
+
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+      expect(viewport).toHaveAttribute('data-frame-seq', '2')
+      expect(canvas.width).toBeGreaterThan(0)
     }
     finally {
       vi.useRealTimers()
@@ -2515,16 +2717,13 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
       await openPlayer()
       const decoded = bitmaps.length
-      const canvas = viewport.querySelector('canvas')!
-      expect(canvas.width).toBe(0)
-      expect(canvas.height).toBe(0)
       resizeViewport(500, 700)
 
       channel.last().message(frameEvent(2n))
       channel.last().message(frameEvent(3n))
       await flush()
       await flush()
-      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
       expect(bitmaps).toHaveLength(decoded)
       expect(acks()).not.toContain(2n)
       expect(acks()).not.toContain(3n)
@@ -3182,8 +3381,10 @@ describe('BrowserPane', () => {
       expect(toasts.showWarnToast).not.toHaveBeenCalled()
 
       // Part 2: stop RPC resolves before stream clears pickerActivationId while a restart was queued.
+      // Returning within the 30 s grace window reuses the existing stream.
       setOnScreen(true)
-      await waitFor(() => expect(channel.streams).toHaveLength(2))
+      await flush()
+      expect(channel.streams).toHaveLength(1)
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pickerActivationId: 'act-1',
@@ -3307,6 +3508,55 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(toasts.showWarnToast).toHaveBeenCalledOnce())
       const err = toasts.showWarnToast.mock.calls[0]![1] as Error
       expect(err.message).not.toContain('archived')
+    })
+
+    it('disposes BrowserInputQueue immediately when hiding during the stream grace window', async () => {
+      const firstSend = deferred<Record<string, never>>()
+      rpc.sendBrowserInput.mockReturnValueOnce(firstSend.promise)
+      const { setOnScreen } = await openedPane({ controller: BrowserController.USER })
+      channel.last().message(frameEvent(1n))
+      const viewport = screen.getByTestId('browser-viewport')
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      // First batch enters flight; second event queues behind it in BrowserInputQueue.
+      fireEvent.pointerDown(viewport, {
+        pointerType: 'mouse',
+        pointerId: 1,
+        button: 0,
+        buttons: 1,
+        clientX: 320,
+        clientY: 400,
+      })
+      fireEvent.pointerUp(viewport, {
+        pointerType: 'mouse',
+        pointerId: 1,
+        button: 0,
+        buttons: 0,
+        clientX: 320,
+        clientY: 400,
+      })
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(1))
+
+      // Hiding the pane must dispose the input queue immediately (not wait for the 30s stream grace timer).
+      setOnScreen(false)
+      firstSend.resolve({})
+      await flush()
+      await flush()
+      expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(1)
+
+      // Returning during the grace window recreates the input queue and accepts input after a live frame.
+      setOnScreen(true)
+      channel.last().message(frameEvent(2n))
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+      fireEvent.pointerDown(viewport, {
+        pointerType: 'mouse',
+        pointerId: 2,
+        button: 0,
+        buttons: 1,
+        clientX: 320,
+        clientY: 400,
+      })
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
     })
   })
 })

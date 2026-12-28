@@ -111,6 +111,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
+    getTabMru: (tabId: string) => props.view?.getMru(tabId),
+    getMruVersion: () => props.view?.mruVersion() ?? 0,
     ...(props.onPostArchiveWorkspace !== undefined
       ? { onPostArchiveWorkspace: props.onPostArchiveWorkspace }
       : {}),
@@ -154,6 +156,21 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     for (const group of groups)
       bySection.set(group.section.id, wsOps.getWorkspacesForGroup(group.section.id, groups))
     return bySection
+  }, undefined, {
+    equals: (prev, next) => {
+      if (prev.size !== next.size)
+        return false
+      for (const [id, nextList] of next) {
+        const prevList = prev.get(id)
+        if (!prevList || prevList.length !== nextList.length)
+          return false
+        for (let i = 0; i < nextList.length; i++) {
+          if (prevList[i] !== nextList[i])
+            return false
+        }
+      }
+      return true
+    },
   })
 
   /**

@@ -17,6 +17,7 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT_MAX_SIZE_PX, BROWSER_VIEWPORT_MIN_SIZE_PX } from '~/generated/contracts/browser-viewport'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { BrowserController, BrowserImageFormat, BrowserReadField, BrowserRecordOperation, BrowserSessionStatus, BrowserWindowOperation } from '~/generated/proto/leapmux/v1/browser_pb'
+import { onStorageAccountChange } from '~/lib/browserStorage'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
@@ -62,6 +63,9 @@ const BLANK_PAGE_URL = 'about:blank'
 /** Zero view sent while the browser tab/window is backgrounded so the Worker pauses screencast frames without closing the stream. */
 const HIDDEN_STREAM_VIEW: BrowserViewSize = { width: 0, height: 0, devicePixelRatio: 1 }
 
+/** How long a hidden Browser pane keeps its paused stream open before tearing it down. */
+const STREAM_HIDDEN_GRACE_MS = 30_000
+
 export interface BrowserPaneProps {
   tabId: string
   /** The workspace that owns this Browser tab. */
@@ -78,7 +82,8 @@ export interface BrowserPaneProps {
   boundAgentId: string
   /**
    * The tab is on screen: the active tab of its tile, in the active workspace
-   * (`isTabOnScreen`). The pane holds a stream only then.
+   * (`isTabOnScreen`). Off-screen panes pause screencast delivery immediately
+   * and close the `WatchBrowser` stream after the hidden grace window elapses.
    */
   onScreen: boolean
   /** The workspace is archived: nothing in the tab acts. */
@@ -114,10 +119,12 @@ function sameDialog(a: BrowserDialogState | undefined, b: BrowserDialogState | u
  * with the views that replace the page while it starts, stops, or cannot run,
  * and the start page of `about:blank`.
  *
- * It holds the tab's `WatchBrowser` stream only while the tab is on screen,
- * and closes it when the tab is hidden or unmounted, so a hidden pane costs no
- * screencast, no bandwidth and no decoded bitmap. Its input queue lives as
- * long as the stream, so a batch never outlives the viewer that sent it.
+ * It streams live screencast frames only while the tab is on screen; hiding the
+ * tab pauses screencast delivery immediately (0x0 view) and closes the
+ * `WatchBrowser` stream after `STREAM_HIDDEN_GRACE_MS` so quick tab switches
+ * avoid renegotiating the stream while hidden panes cost no screencast frames
+ * or decoded bitmaps. Its input queue is disposed immediately on hide and
+ * recreated on return, so a pending batch never fires while the pane is hidden.
  *
  * The element picker (`SetBrowserPicker`) takes control for the user when an
  * agent controls, and the Worker gives it back after the pick. Each pick that
@@ -178,6 +185,17 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const stableTabId = createMemo(() => props.tabId)
   const onScreen = createMemo(() => props.onScreen)
   const documentVisible = useDocumentVisibility()
+  const [accountEpoch, setAccountEpoch] = createSignal(0)
+  onCleanup(onStorageAccountChange(() => {
+    setAccountEpoch(n => n + 1)
+  }))
+  const previewKey = createMemo(() => JSON.stringify([
+    accountEpoch(),
+    stableWorkerId(),
+    stableTabId(),
+    streamGeneration(),
+    state()?.restartId ?? '',
+  ]))
 
   const picker = useBrowserPicker({
     workerId: stableWorkerId,
@@ -204,42 +222,98 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     onOpenArtifact: () => props.onOpenArtifact,
   })
 
+  let closeGraceTimer: ReturnType<typeof setTimeout> | undefined
+  let activeStreamKey: string | undefined
+
+  const clearCloseGraceTimer = () => {
+    if (closeGraceTimer !== undefined) {
+      clearTimeout(closeGraceTimer)
+      closeGraceTimer = undefined
+    }
+  }
+
+  const closeStream = () => {
+    clearCloseGraceTimer()
+    heldFrame = undefined
+    const currentStream = stream
+    const currentInput = input
+    stream = undefined
+    input = undefined
+    activeStreamKey = undefined
+    currentStream?.close()
+    currentInput?.dispose()
+  }
+
   createEffect(() => {
-    streamGeneration()
+    const gen = streamGeneration()
+    const epoch = accountEpoch()
     const workerId = stableWorkerId()
     const tabId = stableTabId()
-    if (!onScreen() || !workerId)
+    const visibleOnScreen = onScreen()
+    const nextKey = workerId
+      ? `${epoch}\0${gen}\0${workerId}\0${tabId}`
+      : undefined
+
+    if (activeStreamKey !== nextKey)
+      closeStream()
+
+    if (!nextKey)
       return
-    const queue = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
-    const handle = openBrowserStream(workerId, tabId, untrack(() => (documentVisible()
-      ? view()
-      : HIDDEN_STREAM_VIEW)), {
-      onFrame: (delivery) => {
-        if (untrack(playing))
-          heldFrame = delivery
-        else
-          showLiveFrame(delivery)
-      },
-      onPick: picker.showPick,
-      onReconnected: () => queue.streamReconnected(),
-    })
-    stream = handle
-    input = queue
-    onCleanup(() => {
-      heldFrame = undefined
-      handle.close()
-      queue.dispose()
-      if (stream === handle)
-        stream = undefined
-      if (input === queue)
-        input = undefined
-    })
+
+    const ensureInputQueue = () => {
+      if (!input)
+        input = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
+    }
+
+    if (visibleOnScreen) {
+      clearCloseGraceTimer()
+      ensureInputQueue()
+      if (stream) {
+        stream.resize(untrack(documentVisible)
+          ? untrack(view)
+          : HIDDEN_STREAM_VIEW)
+        return
+      }
+      const handle = openBrowserStream(workerId, tabId, untrack(() => (documentVisible()
+        ? view()
+        : HIDDEN_STREAM_VIEW)), {
+        onFrame: (delivery) => {
+          if (untrack(playing))
+            heldFrame = delivery
+          else
+            showLiveFrame(delivery)
+        },
+        onPick: picker.showPick,
+        onReconnected: () => input?.streamReconnected(),
+      })
+      stream = handle
+      activeStreamKey = nextKey
+      return
+    }
+
+    // Off-screen: dispose the input queue immediately so no pending batch fires
+    // while hidden, pause screencast delivery via 0x0 view, and close the stream
+    // only after the 30 s grace window elapses.
+    const currentInput = input
+    input = undefined
+    currentInput?.dispose()
+    if (stream) {
+      stream.resize(HIDDEN_STREAM_VIEW)
+      if (closeGraceTimer === undefined) {
+        closeGraceTimer = setTimeout(() => {
+          closeGraceTimer = undefined
+          closeStream()
+        }, STREAM_HIDDEN_GRACE_MS)
+      }
+    }
   })
+  onCleanup(closeStream)
 
   // Pause screencast delivery while the outer browser tab or desktop window is
-  // hidden without tearing down the WatchBrowser state stream.
+  // hidden without tearing down the WatchBrowser state stream. Never unpause a
+  // stream whose pane is off-screen during the grace window.
   createEffect(on(documentVisible, (visible) => {
-    stream?.resize(visible
+    stream?.resize(untrack(onScreen) && visible
       ? untrack(view)
       : HIDDEN_STREAM_VIEW)
   }, { defer: true }))
@@ -263,7 +337,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       showLiveFrame(frame)
   }, { defer: true }))
 
-  // A hidden pane holds no stream, so it plays nothing either.
+  // Stop recording playback when the pane leaves the screen.
   createEffect(() => {
     if (!onScreen())
       setPlaying(undefined)
@@ -303,9 +377,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   }, { defer: true }))
 
   // The state's downloads_seq grows with each change of the tab's downloads,
-  // so the pane lists them when it changes; 0 means that the tab had none. A
-  // hidden pane receives no state, so it reads none, and lists them again
-  // when it shows.
+  // so the pane lists them when it changes; 0 means that the tab had none.
+  // Skip listing while the pane is hidden, and list again when it returns.
   const downloadsSeq = createMemo(() => onScreen()
     ? state()?.downloadsSeq
     : undefined)
@@ -486,7 +559,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
 
   const onViewSize = (next: BrowserViewSize) => {
     setView(next)
-    stream?.resize(documentVisible()
+    stream?.resize(untrack(onScreen) && untrack(documentVisible)
       ? next
       : HIDDEN_STREAM_VIEW)
   }
@@ -796,6 +869,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       <div class={styles.content}>
         <BrowserViewport
           active={onScreen() && playing() === undefined}
+          previewKey={previewKey()}
+          streamPaused={!onScreen() || !documentVisible()}
           fitToPane={fitToPane()}
           inputEnabled={onScreen() && userControls() && playing() === undefined}
           picking={picker.pickerActive()}

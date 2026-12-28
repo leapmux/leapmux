@@ -141,16 +141,6 @@ export interface BaseTab {
   nativeRootAgentId?: string | undefined
   /** Per-tab notification policy (`NORMAL`, `DELEGATED`, `MUTED`). */
   attentionMode?: TabAttentionMode | undefined
-  /**
-   * Local-only monotonic activation counter. Higher = more recently
-   * activated. Stamped by `tabSelection.setActive`, which is the only
-   * writer. Used to derive global + per-tile MRU order without parallel
-   * registers.
-   *
-   * Never sent to the Hub. This browser persists it (`KEY_TAB_MRU`), so a reload
-   * restores the order.
-   */
-  mru?: number | undefined
   workingDir?: string | undefined
   createdAt?: string | undefined
   /**
@@ -441,6 +431,12 @@ export interface AgentRestartAction {
   run: () => void
 }
 
+export interface SidebarTabRevealRequest {
+  workspaceId: string
+  tabKey: string
+  revision: number
+}
+
 export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   onClose?: (tab: Tab) => void
@@ -470,5 +466,7 @@ export interface TabItemOps {
   onLocateTab?: (tab?: Tab) => void
   sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean } | undefined
   onSidebarRevealHandled?: () => void
+  sidebarTabReveal?: SidebarTabRevealRequest | undefined
+  onSidebarTabRevealHandled?: (revision: number) => void
   closingKeys?: Set<string>
 }

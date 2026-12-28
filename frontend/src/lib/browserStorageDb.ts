@@ -376,11 +376,14 @@ function fenceMarkersFor(batch: Map<string, PendingOp>): Set<string> {
  */
 export interface StorageWrite {
   readonly durable: Promise<boolean>
+  /** True when the gateway refused the write synchronously before queuing it. */
+  readonly refused?: boolean
 }
 
 /** A write that is already settled, for the paths that never reach the queue. */
 export const REFUSED_WRITE: StorageWrite = {
   durable: Promise.resolve(false),
+  refused: true,
 }
 
 export interface KvWriteOptions {

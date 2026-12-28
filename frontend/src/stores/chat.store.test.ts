@@ -1460,6 +1460,82 @@ describe('createChatStore', () => {
       })
     })
 
+    describe('trimBackgroundAgentsToBudget', () => {
+      it('trims background agents in LRU order while never trimming visible agents', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const [id, count] of [['vis', 1000], ['old', 700], ['mid', 700], ['recent', 700]] as const) {
+            store.setMessages(id, Array.from({ length: count }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+
+          // Total background = 2100, budget = 1500: trims 'old' (700 -> 50) -> total 1450 <= 1500.
+          store.trimBackgroundAgentsToBudget(new Set(['vis']), 1500, ['old', 'mid', 'recent'])
+
+          expect(store.getMessages('vis')).toHaveLength(1000)
+          expect(store.getMessages('old')).toHaveLength(50)
+          expect(store.getMessages('mid')).toHaveLength(700)
+          expect(store.getMessages('recent')).toHaveLength(700)
+          dispose()
+        })
+      })
+
+      it('enforces the global ceiling even when every background agent is already under the per-tab cap', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const id of ['bg-1', 'bg-2', 'bg-3']) {
+            store.setMessages(id, Array.from({ length: 40 }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+
+          // Total = 120, budget = 70: trims bg-1 (40 -> 0) and bg-2 (40 -> 30) -> total 70.
+          store.trimBackgroundAgentsToBudget(new Set(), 70, ['bg-1', 'bg-2', 'bg-3'])
+
+          expect(store.getMessages('bg-1')).toHaveLength(0)
+          expect(store.getMessages('bg-2')).toHaveLength(30)
+          expect(store.getMessages('bg-3')).toHaveLength(40)
+          dispose()
+        })
+      })
+
+      it('resets a background agent trimmed to zero messages back to cold state so return reloads history', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const id of ['bg-1', 'bg-2']) {
+            store.setMessages(id, Array.from({ length: 40 }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+          store.trimNewestEnd('bg-1', 35)
+          store.saveViewportScrollForRemount('bg-1', {
+            anchor: { id: 'bg-1-5', offsetWithinRow: 12, seq: 6n },
+            atBottom: false,
+            hasMoreNewer: true,
+          })
+          expect(store.isInitialLoadComplete('bg-1')).toBe(true)
+          expect(store.hasNewerMessages('bg-1')).toBe(true)
+          expect(store.getResumeAfterSeq('bg-1')).toBe(40n)
+          expect(store.viewportScroll.get('bg-1')).toBeDefined()
+
+          // Total = 75, budget = 40: trims bg-1 (35 -> 0) and leaves bg-2 at 40.
+          store.trimBackgroundAgentsToBudget(new Set(), 40, ['bg-1', 'bg-2'])
+
+          expect(store.getMessages('bg-1')).toHaveLength(0)
+          expect(store.isInitialLoadComplete('bg-1')).toBe(false)
+          expect(store.hasOlderMessages('bg-1')).toBe(false)
+          expect(store.hasNewerMessages('bg-1')).toBe(false)
+          expect(store.isTailFillDeferred('bg-1')).toBe(false)
+          expect(store.getResumeAfterSeq('bg-1')).toBe(0n)
+          expect(store.viewportScroll.get('bg-1')).toBeUndefined()
+
+          // Non-evicted background agent retains its loaded state.
+          expect(store.getMessages('bg-2')).toHaveLength(40)
+          expect(store.isInitialLoadComplete('bg-2')).toBe(true)
+          expect(store.getResumeAfterSeq('bg-2')).toBe(40n)
+          dispose()
+        })
+      })
+    })
+
     describe('trimOldestToViewport', () => {
       // A window well over the ceiling so each clamp boundary actually trims.
       const fill = (store: ReturnType<typeof createChatStore>, n: number) =>
@@ -4700,6 +4776,39 @@ describe('createChatStore', () => {
         store.forgetAgent('a1')
         expect(forget).toHaveBeenCalledWith('a1')
         dispose()
+      })
+    })
+
+    it('clears landingRefillPages and aborts in-flight fetches when trimBackgroundAgentsToBudget evicts an agent to zero', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const store = createChatStore()
+          store.setMessages('bg', [makeMessage('m1', 1n), makeMessage('m2', 2n)], true)
+          store.landingRefillPages.set('bg', 1)
+          let olderSignal: AbortSignal | undefined
+          const olderGate = deferred<{ messages: AgentChatMessage[], hasMore: boolean }>()
+          mockListAgentMessages.mockReset().mockImplementation((_w, _req, opts) => {
+            olderSignal = opts?.signal
+            return olderGate.promise
+          })
+          const olderPromise = store.loadOlderMessages('w1', 'bg')
+          expect(olderSignal?.aborted).toBe(false)
+          expect(store.isFetchingOlder('bg')).toBe(true)
+
+          store.trimBackgroundAgentsToBudget(new Set(), 0, ['bg'])
+
+          expect(store.getMessages('bg')).toEqual([])
+          expect(store.isInitialLoadComplete('bg')).toBe(false)
+          expect(store.landingRefillPages.get('bg')).toBeUndefined()
+          expect(olderSignal?.aborted).toBe(true)
+          expect(store.isFetchingOlder('bg')).toBe(false)
+
+          olderGate.reject(new DOMException('aborted', 'AbortError'))
+          await olderPromise.catch(() => {})
+        }
+        finally {
+          dispose()
+        }
       })
     })
   })

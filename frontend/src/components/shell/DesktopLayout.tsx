@@ -7,8 +7,9 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
+import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { useShortcutContext } from '~/hooks/useShortcutContext'
 import {
   hasStorageAccount,
@@ -137,6 +138,8 @@ interface SidebarState {
 interface DesktopLayoutProps {
   layoutStore: ReturnType<typeof createLayoutStore>
   activeWorkspaceId: string | null | undefined
+  /** Desktop warm workspace LRU IDs kept mounted in stable insertion order. */
+  warmWorkspaceIds: readonly string[]
   /**
    * The center's render gate, derived once in AppShell and shared with the
    * mobile center: true only when the active workspace exists AND its tree
@@ -158,7 +161,7 @@ interface DesktopLayoutProps {
   getInProgressSectionId: () => string | null
   setCenterPanelHeight: (v: number) => void
   // Tiling
-  renderTile: (tileId: string) => JSX.Element
+  renderTile: (tileId: string, workspaceId: string) => JSX.Element
   onRatioChange: (splitId: string, ratios: number[]) => void
   onGridRatiosChange?: (gridId: string, axis: GridAxis, ratios: number[]) => void
   // Sidebar factories
@@ -550,27 +553,49 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
               mode={props.fileDropMode}
             >
               {/*
-                  Key TilingLayout on the active workspace id so the
-                  entire tile tree (and all its TabBar instances)
-                  re-mounts on every workspace switch. Without this,
-                  Solid's <Match>/<For> reuses the prior workspace's
-                  tile component and its prop bindings — and although
-                  state.root and the tab join both re-derive from the
-                  projection, the cached prop accessors (especially the
-                  per-tile tab list handed to TabBar's
-                  `<For each={props.tabs}>`) sometimes don't re-evaluate
-                  in time. A fresh subtree avoids the race entirely.
+                  Keep up to 3 warm workspaces mounted in a stacked layer host.
+                  Each layer renders its own TilingLayout bound immutably to
+                  `wsId` and `renderTile(tileId, wsId)`, avoiding cross-workspace
+                  tile reuse while letting workspace switches flip visibility in
+                  a single frame.
                 */}
-              <Show when={props.activeWorkspaceId} keyed>
-                <TilingLayout
-                  root={props.layoutStore.state.root}
-                  renderTile={props.renderTile}
-                  onRatioChange={props.onRatioChange}
-                  {...(props.onGridRatiosChange !== undefined
-                    ? { onGridRatiosChange: props.onGridRatiosChange }
-                    : {})}
-                />
-              </Show>
+              <div class={styles.warmWorkspaceStack}>
+                <For each={props.warmWorkspaceIds}>
+                  {(wsId) => {
+                    const isActive = () => wsId === props.activeWorkspaceId
+                    let layerEl: HTMLDivElement | undefined
+                    createEffect(on(isActive, (active) => {
+                      if (!active)
+                        dismissPopoversInSubtree(layerEl)
+                    }, { defer: true }))
+                    return (
+                      <div
+                        ref={layerEl}
+                        class={styles.warmWorkspaceLayer}
+                        classList={{ [styles.warmWorkspaceLayerHidden]: !isActive() }}
+                        data-workspace-id={wsId}
+                        data-workspace-active={isActive()
+                          ? 'true'
+                          : 'false'}
+                        inert={!isActive()}
+                      >
+                        <Show when={props.layoutStore.rootForWorkspace(wsId)}>
+                          {root => (
+                            <TilingLayout
+                              root={root()}
+                              renderTile={tileId => props.renderTile(tileId, wsId)}
+                              onRatioChange={props.onRatioChange}
+                              {...(props.onGridRatiosChange !== undefined
+                                ? { onGridRatiosChange: props.onGridRatiosChange }
+                                : {})}
+                            />
+                          )}
+                        </Show>
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
               {props.editorPanel}
             </ChatDropZone>
           </Show>

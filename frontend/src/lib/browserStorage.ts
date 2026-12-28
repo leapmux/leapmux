@@ -332,7 +332,15 @@ export type LocalKeySpec = LocalKeyRetention & (
    * `monotonic` would read as fenced and be written unfenced -- which is the
    * relay wedge the flag exists to prevent, arriving through the registry.
    */
-    | (KeySpec & { readonly access: 'async', readonly monotonic?: never })
+    | (KeySpec & {
+      readonly access: 'async'
+      readonly monotonic?: never
+      /**
+       * Publish post-commit key-only invalidations over BroadcastChannel so
+       * peer tabs evict in-memory caches and re-read from IndexedDB on demand.
+       */
+      readonly publishInvalidation?: true
+    })
 )
 
 /** What happens to a key when the user deletes the data of the account at Log Out. */
@@ -570,12 +578,14 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: EDITOR_DRAFT_TTL_MS,
     access: 'async',
+    publishInvalidation: true,
   },
   [PREFIX_COMPOSER_SCHEDULE_DRAFT]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: EDITOR_DRAFT_TTL_MS,
     access: 'async',
+    publishInvalidation: true,
   },
   [PREFIX_EDITOR_MIN_HEIGHT]: {
     match: 'prefix',
@@ -2249,6 +2259,15 @@ export async function localStorageLoad<T>(name: AsyncLocalKey): Promise<T | unde
   return structuredClone(row.v) as T
 }
 
+function publishAsyncInvalidationsAfterCommit(write: StorageWrite, storedKeys: readonly string[]): void {
+  if (storedKeys.length === 0 || write.refused)
+    return
+  void write.durable.then((ok) => {
+    if (ok)
+      publishKvInvalidations(storedKeys)
+  })
+}
+
 /** Write an unmirrored value. See {@link localStorageSet} for the shared contract. */
 export function localStorageStore(name: AsyncLocalKey, value: unknown): StorageWrite {
   const { key, ttl, spec } = resolveLocalKey(name, 'async')
@@ -2257,7 +2276,10 @@ export function localStorageStore(name: AsyncLocalKey, value: unknown): StorageW
   const snapshot = snapshotValue(name, value)
   if (!snapshot.ok)
     return REFUSED_WRITE
-  return enqueueKvPut({ k: key, v: snapshot.value, e: Date.now() + ttl }, { publish: false })
+  const write = enqueueKvPut({ k: key, v: snapshot.value, e: Date.now() + ttl }, { publish: false })
+  if (spec.access === 'async' && spec.publishInvalidation === true)
+    publishAsyncInvalidationsAfterCommit(write, [key])
+  return write
 }
 
 /** One value in a coordinated write to the asynchronous storage tier. */
@@ -2274,6 +2296,7 @@ export interface StorageEntryWrite {
 export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): StorageWrite {
   const account = storageAccount
   const rows = []
+  const invalidationKeys: string[] = []
   for (const { name, value } of entries) {
     const { key, ttl, spec } = resolveLocalKey(name, 'async')
     if (isDeleted(key, spec))
@@ -2282,20 +2305,32 @@ export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): St
     if (!snapshot.ok)
       return REFUSED_WRITE
     rows.push({ key, ttl, value: snapshot.value })
+    if (spec.access === 'async' && spec.publishInvalidation === true)
+      invalidationKeys.push(key)
   }
   if (storageAccount !== account)
     throw new Error('Cannot store related values after the storage account changes.')
   const now = Date.now()
   const writes = rows.map(({ key, ttl, value }) => enqueueKvPut({ k: key, v: value, e: now + ttl }, { publish: false }))
-  return {
+  if (writes.some(write => write.refused === true))
+    return REFUSED_WRITE
+  const combined: StorageWrite = {
     durable: Promise.all(writes.map(write => write.durable)).then(results => results.every(Boolean)),
   }
+  if (invalidationKeys.length > 0)
+    publishAsyncInvalidationsAfterCommit(combined, invalidationKeys)
+  return combined
 }
 
 /** Remove an unmirrored value. See {@link localStorageRemove}. */
 export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
-  const { key } = resolveLocalKey(name, 'async')
-  return enqueueKvDelete(key, { publish: false })
+  const { key, spec } = resolveLocalKey(name, 'async')
+  if (isDeleted(key, spec))
+    return REFUSED_WRITE
+  const write = enqueueKvDelete(key, { publish: false })
+  if (spec.access === 'async' && spec.publishInvalidation === true)
+    publishAsyncInvalidationsAfterCommit(write, [key])
+  return write
 }
 
 /**
@@ -2305,12 +2340,23 @@ export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
  * before calling this function.
  */
 export async function localStorageDropPrefix(prefix: AsyncLocalKey): Promise<void> {
-  const { key } = resolveLocalKey(prefix, 'async')
+  const { key, spec } = resolveLocalKey(prefix, 'async')
   await flushKvWrites()
   const rows = await readKvPrefix(key)
-  for (const row of rows)
-    enqueueKvDelete(row.k, { publish: false })
+  const dropped = rows.map(row => ({
+    key: row.k,
+    write: enqueueKvDelete(row.k, { publish: false }),
+  }))
   await flushKvWrites()
+  if (spec.access === 'async' && spec.publishInvalidation === true && dropped.length > 0) {
+    const committed: string[] = []
+    for (const item of dropped) {
+      if (!item.write.refused && await item.write.durable)
+        committed.push(item.key)
+    }
+    if (committed.length > 0)
+      publishKvInvalidations(committed)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3392,6 +3438,43 @@ export function onStorageChanged(listener: (storedKeys: ReadonlySet<string> | nu
   return () => changeListeners.delete(listener)
 }
 
+interface AsyncKeyInvalidationSubscription {
+  readonly prefix: string
+  readonly listener: (key: string) => void
+}
+
+const asyncKeyInvalidationListeners = new Set<AsyncKeyInvalidationSubscription>()
+
+/**
+ * Notify a listener when another tab commits a write or delete to an async key
+ * under the active storage account matching `prefix`. Receives the logical key
+ * (stripped of the active account prefix, keeping `prefix` intact).
+ */
+export function onAsyncKeyInvalidated(prefix: string, listener: (key: string) => void): () => void {
+  const subscription: AsyncKeyInvalidationSubscription = { prefix, listener }
+  asyncKeyInvalidationListeners.add(subscription)
+  return () => asyncKeyInvalidationListeners.delete(subscription)
+}
+
+function deliverAsyncKeyInvalidations(storedKey: string): void {
+  if (storageAccount === null || asyncKeyInvalidationListeners.size === 0)
+    return
+  const accountPrefix = accountStorageKeyPrefix(storageAccount)
+  if (!storedKey.startsWith(accountPrefix))
+    return
+  const logicalKey = storedKey.slice(accountPrefix.length)
+  for (const subscription of asyncKeyInvalidationListeners) {
+    if (!logicalKey.startsWith(subscription.prefix))
+      continue
+    try {
+      subscription.listener(logicalKey)
+    }
+    catch (err) {
+      log.warn('async key invalidation listener failed', err)
+    }
+  }
+}
+
 onKvBroadcast((changes) => {
   if (changes === null) {
     if (preferenceHydration !== undefined)
@@ -3431,10 +3514,12 @@ onKvBroadcast((changes) => {
       void reloadBrowserPreferenceMirror(change.k)
       continue
     }
-    // A key-only variant for any other row carries no value for the mirror. The
-    // one that this build knows says that another tab deleted the account's data.
+    // A key-only variant for any other row carries no value for the mirror.
+    // Another tab sends it either when deleting the account's data or after
+    // committing a write/delete to an async draft family.
     if ('invalidate' in change) {
       noticeDeletedGeneration(change.k)
+      deliverAsyncKeyInvalidations(change.k)
       continue
     }
     const forCurrentMirror = mirror.has(change.k) || isMirroredKey(change.k)

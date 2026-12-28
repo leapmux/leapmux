@@ -6,7 +6,7 @@ import type { createTestLayoutStore } from '~/test-support/tabStores'
 
 /// <reference types="vitest/globals" />
 import { create } from '@bufbuild/protobuf'
-import { createEffect, createRoot, createSignal } from 'solid-js'
+import { createComputed, createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -336,10 +336,12 @@ describe('tabView', () => {
           position: 'M',
           workerId: 'wkr-1',
         })
-        metadata.patch('a-live', { workingDir: '/repo', mru: 1 })
+        metadata.patch('a-live', { workingDir: '/repo' })
+        metadata.touchMru('a-live')
         // The MORE recent of the two, which is what makes this a preference
         // rather than a tie-break.
-        metadata.patch('a-archived', { workingDir: '/repo', mru: 99 })
+        metadata.patch('a-archived', { workingDir: '/repo' })
+        metadata.touchMru('a-archived')
 
         expect(view.findTabInWorkingDir('wkr-1', '/repo')?.id).toBe('a-live')
         dispose()
@@ -370,7 +372,8 @@ describe('tabView', () => {
           position: 'M',
           workerId: 'wkr-1',
         })
-        metadata.patch('a-archived', { workingDir: '/repo', mru: 1 })
+        metadata.patch('a-archived', { workingDir: '/repo' })
+        metadata.touchMru('a-archived')
 
         expect(view.findTabInWorkingDir('wkr-1', '/repo')?.id).toBe('a-archived')
         dispose()
@@ -428,7 +431,6 @@ describe('tabView', () => {
         metadata.patch('a1', {
           title: 'Agent One',
           attentionEvent: { kind: 'input', at: 1 },
-          mru: 42,
           workingDir: '/repo/sub',
           createdAt: '2026-01-02T03:04:05Z',
           gitToplevel: '/repo',
@@ -455,7 +457,6 @@ describe('tabView', () => {
         expect(tab.workerId).toBe('wkr-1')
         expect(tab.title).toBe('Agent One')
         expect(tab.hasNotification).toBe(true)
-        expect(tab.mru).toBe(42)
         expect(tab.workingDir).toBe('/repo/sub')
         expect(tab.createdAt).toBe('2026-01-02T03:04:05Z')
         expect(tab.gitToplevel).toBe('/repo')
@@ -2328,6 +2329,76 @@ describe('tabView', () => {
         expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(false)
         patchTab(harness, 'unpinned-early', { pinned: true })
         expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(true)
+
+        dispose()
+      })
+    })
+  })
+
+  it('does not recompute forWorkspace, byKey, or forTile when touchMru updates while mruOrder stays reactive', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const { view, metadata } = mountView()
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'wkr-1',
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a2',
+          tileId: harness.rootTileId,
+          position: 'b',
+          workerId: 'wkr-1',
+        })
+
+        let workspaceRuns = 0
+        let tileRuns = 0
+        let keyRuns = 0
+        let mruRuns = 0
+        let latestMruIds: string[] = []
+
+        const initialA1 = view.getAgentTab('a1')
+        createComputed(() => {
+          void view.forWorkspace(harness.workspaceId)
+          workspaceRuns++
+        })
+        createComputed(() => {
+          void view.forTile(harness.rootTileId)
+          tileRuns++
+        })
+        createComputed(() => {
+          void view.getAgentTab('a1')
+          keyRuns++
+        })
+        createComputed(() => {
+          latestMruIds = view.mruOrder(harness.workspaceId).map(t => t.id)
+          mruRuns++
+        })
+
+        expect(workspaceRuns).toBe(1)
+        expect(tileRuns).toBe(1)
+        expect(keyRuns).toBe(1)
+        expect(mruRuns).toBe(1)
+
+        const initialMruVersion = view.mruVersion()
+        metadata.touchMru('a2')
+        metadata.touchMru('a1')
+
+        // Tab activation changes neither assembled tab identity nor workspace/tile maps.
+        expect(view.getAgentTab('a1')).toBe(initialA1)
+        expect(workspaceRuns).toBe(1)
+        expect(tileRuns).toBe(1)
+        expect(keyRuns).toBe(1)
+        // Explicit mruOrder and MRU version subscribers still track the new ordering.
+        expect(mruRuns).toBe(3)
+        expect(latestMruIds).toEqual(['a1', 'a2'])
+        expect(view.getMru('a1')).toBe(metadata.getMru('a1'))
+        expect(view.getMru('a2')).toBe(metadata.getMru('a2'))
+        expect(view.getMru('a1')).toBeGreaterThan(view.getMru('a2')!)
+        expect(view.mruVersion()).toBe(initialMruVersion + 2)
 
         dispose()
       })

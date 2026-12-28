@@ -31,6 +31,8 @@ export interface RepoStartPoint {
 }
 
 export interface ListRepoStartPointsOptions {
+  /** Monotonic activation counter lookup for each tab, or undefined when untouched. */
+  getMru: (tabId: string) => number | undefined
   /** Worker display info, for the worker segment of a label and its home directory. */
   workerInfoFn?: (id: string) => WorkerInfo | null
   /**
@@ -79,7 +81,7 @@ interface Checkout {
 export function listRepoStartPoints(
   tabs: readonly Tab[],
   store: RepoGitStore,
-  opts: ListRepoStartPointsOptions = {},
+  opts: ListRepoStartPointsOptions,
 ): RepoStartPoint[] {
   const checkouts = new Map<RepoKey, Checkout>()
 
@@ -109,14 +111,14 @@ export function listRepoStartPoints(
         repoLabel: rk.label,
         isWorktree: git.isWorktree === true,
         currentBranch: git.branchLabel ?? '',
-        mru: tab.mru ?? -1,
+        mru: opts.getMru(tab.id) ?? -1,
         createdAt: tab.createdAt ?? '',
       })
       continue
     }
     // Merge: the checkout is as recent as its most recent tab, and any tab that
     // knows the branch or the worktree disposition supplies it.
-    existing.mru = Math.max(existing.mru, tab.mru ?? -1)
+    existing.mru = Math.max(existing.mru, opts.getMru(tab.id) ?? -1)
     if ((tab.createdAt ?? '') > existing.createdAt)
       existing.createdAt = tab.createdAt ?? ''
     if (!existing.currentBranch && git.branchLabel)
@@ -165,7 +167,7 @@ function dropRedundantWorktrees(entries: Checkout[]): Checkout[] {
 /**
  * Most recently used first.
  *
- * `mru` is a monotonic COUNTER, not a timestamp (see `BaseTab.mru`): it orders
+ * `mru` is a monotonic COUNTER, not a timestamp (see `tabMetadata.getMru`): it orders
  * and nothing more, and a workspace whose tabs were never activated this
  * session carries none at all. Those fall to `createdAt`, then to the labels,
  * so the order is total and stable across renders.

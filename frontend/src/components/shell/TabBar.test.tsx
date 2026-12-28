@@ -23,7 +23,6 @@ import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
-import { DOUBLE_TAP_DELAY_MS } from '~/lib/tabDoubleTap'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -49,8 +48,10 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
   const { vi } = await import('vitest')
   const { createSignal } = await import('solid-js')
   const createdSortables: Array<{ data: Record<string, unknown> | undefined, ref: ReturnType<typeof vi.fn>, onPointerdown: ReturnType<typeof vi.fn>, setIsActiveDraggable: (v: boolean) => void }> = []
+  const createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> = []
   return {
     createdSortables,
+    createdDroppables,
     createSortable: (_id: string, data?: Record<string, unknown>) => {
       const onPointerdown = vi.fn()
       const [isActiveDraggable, setIsActiveDraggable] = createSignal(false)
@@ -70,7 +71,10 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
       createdSortables.push(sortable)
       return sortable
     },
-    createDroppable: () => () => {},
+    createDroppable: (id: string, data?: Record<string, unknown>) => {
+      createdDroppables.push({ id, data })
+      return () => {}
+    },
     createDraggable: () => () => {},
     SortableProvider: (props: any) => <>{props.children}</>,
     // The real helper answers `{}` for a no-op transform and never undefined;
@@ -313,6 +317,7 @@ function nthOf<T>(list: T[], index: number): T {
 }
 
 const defaultProps = {
+  workspaceId: 'ws-1',
   childCount: () => 0,
   tileId: 'tile-1',
   tabs: [] as any[],
@@ -356,6 +361,10 @@ interface MockSortable {
 /** The sortable mocks the solid-dnd mock collected from the current render. */
 function createdSortables(): MockSortable[] {
   return (solidDnd as unknown as { createdSortables: MockSortable[] }).createdSortables
+}
+
+function createdDroppables(): Array<{ id: string, data: Record<string, unknown> | undefined }> {
+  return (solidDnd as unknown as { createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> }).createdDroppables
 }
 
 beforeEach(() => {
@@ -661,21 +670,43 @@ describe('tabBar archived prop', () => {
     expect(closeButtons).toHaveLength(3)
   })
 
-  it('disables the close button while a persisted tab close is in flight', () => {
-    const tabs = [
-      makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
+  it('shows a leading closing spinner, marks the tab row closing, and disables close without a second spinner', () => {
+    const tabs: Tab[] = [
+      {
+        ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
+        agentStatus: AgentStatus.ACTIVE,
+      } as Tab,
     ]
+    const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
+    const onClose = vi.fn()
     render(() => (
       <PreferencesProvider>
         <TabBar
           {...defaultProps}
           tabs={tabs}
-          closingTabKeys={new Set([`${TabType.AGENT}:a1`])}
+          onClose={onClose}
+          closingTabKeys={closingKeys()}
           archived={false}
         />
       </PreferencesProvider>
     ))
-    expect(screen.getByTestId('tab-close')).toBeDisabled()
+    const row = screen.getByTestId('tab')
+    const closeBtn = screen.getByTestId('tab-close')
+    expect(row).toHaveAttribute('data-closing', 'true')
+    expect(within(row).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(row.querySelector('[data-working]')).toBeNull()
+    expect(closeBtn).toBeDisabled()
+    expect(closeBtn).not.toHaveAttribute('data-closing')
+    expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
+
+    fireEvent.click(closeBtn)
+    fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    setClosingKeys(new Set<string>())
+    expect(row).not.toHaveAttribute('data-closing')
+    expect(within(row).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closeBtn).not.toBeDisabled()
   })
 
   it('hides close buttons for all tab types when archived is true', () => {
@@ -1407,6 +1438,7 @@ describe('tabBar mobile variant', () => {
     showAddButton?: boolean
     archived?: boolean
     initialOverlay?: MobileOverlay
+    closingTabKeys?: () => Set<string>
   }
 
   /**
@@ -1430,6 +1462,9 @@ describe('tabBar mobile variant', () => {
           activeTabKey={activeTabKey}
           {...(opts.archived !== undefined
             ? { archived: opts.archived }
+            : {})}
+          {...(opts.closingTabKeys !== undefined
+            ? { closingTabKeys: opts.closingTabKeys() }
             : {})}
           onSelect={opts.onSelect ?? noop}
           onClose={opts.onClose ?? noop}
@@ -1484,6 +1519,40 @@ describe('tabBar mobile variant', () => {
     expect(chip).toHaveTextContent('Agent Olivia')
     expect(chip).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByTestId('tab-chip-count')).toHaveTextContent('2')
+  })
+
+  it('shows closing feedback on the mobile chip and sheet row without a second spinner on close', () => {
+    const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
+    const tabs: Tab[] = [
+      { ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'), agentStatus: AgentStatus.ACTIVE } as Tab,
+      makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
+    ]
+    renderMobileTabBar(tabs, `${TabType.AGENT}:a1`, {
+      initialOverlay: 'sheet',
+      closingTabKeys: closingKeys,
+    })
+
+    const chip = screen.getByTestId('tab-chip')
+    expect(chip).toHaveAttribute('data-closing', 'true')
+    expect(within(chip).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(chip.querySelector('[data-working]')).toBeNull()
+
+    const [closingRow, idleRow] = screen.getAllByTestId('tab-sheet-row')
+    expect(closingRow).toHaveAttribute('data-closing', 'true')
+    expect(within(closingRow!).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(closingRow!.querySelector('[data-working]')).toBeNull()
+    const closeBtn = within(closingRow!).getByTestId('tab-close')
+    expect(closeBtn).toBeDisabled()
+    expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
+    expect(idleRow).not.toHaveAttribute('data-closing')
+    expect(within(idleRow!).queryByTestId('tab-closing-spinner')).toBeNull()
+
+    setClosingKeys(new Set<string>())
+    expect(chip).not.toHaveAttribute('data-closing')
+    expect(within(chip).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closingRow).not.toHaveAttribute('data-closing')
+    expect(within(closingRow!).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closeBtn).not.toBeDisabled()
   })
 
   it('keeps no sheet rows mounted while the sheet is closed, and none reachable by Tab', () => {
@@ -1993,7 +2062,7 @@ describe('tabBar mobile variant', () => {
     expect(within(row).getByTestId('tab-rename-input')).toBeInTheDocument()
   })
 
-  it('defers touch single-tap on renamable sheet rows and opens inline rename on double-tap without closing the sheet', () => {
+  it('activates mobile sheet rows immediately on single tap without a deferral timer', () => {
     vi.useFakeTimers()
     try {
       const onSelect = vi.fn()
@@ -2011,26 +2080,8 @@ describe('tabBar mobile variant', () => {
       const rows = screen.getAllByTestId('tab-sheet-row')
       const terminalRow = nthOf(rows, 1)
 
-      // Double-tap on a renamable row opens rename inside the open sheet without selecting.
+      // Single touch tap on a renamable row selects and closes immediately with zero timer.
       dispatchTouchTap(terminalRow, 1)
-      expect(onSelect).not.toHaveBeenCalled()
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-
-      vi.advanceTimersByTime(150)
-      dispatchTouchTap(terminalRow, 2)
-      expect(onSelect).not.toHaveBeenCalled()
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-
-      const input = within(terminalRow).getByTestId('tab-rename-input') as HTMLInputElement
-      fireEvent.input(input, { target: { value: 'Sheet Double-Tap' } })
-      fireEvent.keyDown(input, { key: 'Enter' })
-      expect(onRename).toHaveBeenCalledOnce()
-      expect(onRename.mock.calls[0]?.[1]).toBe('Sheet Double-Tap')
-
-      // Single touch tap on a renamable row selects and closes after DOUBLE_TAP_DELAY_MS.
-      dispatchTouchTap(terminalRow, 3)
-      expect(onSelect).not.toHaveBeenCalled()
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS)
       expect(onSelect).toHaveBeenCalledOnce()
       expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
@@ -2038,24 +2089,14 @@ describe('tabBar mobile variant', () => {
       // Reopen sheet: tapping a non-renamable file row selects and closes immediately.
       fireEvent.click(screen.getByTestId('tab-chip'))
       const fileRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 2)
-      dispatchTouchTap(fileRow, 4)
+      dispatchTouchTap(fileRow, 2)
       expect(onSelect).toHaveBeenCalledTimes(2)
       expect(onSelect.mock.calls[1]?.[0].id).toBe('f1')
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
 
-      // Reopen sheet: mouse double-click on a narrow viewport also renames inside the open sheet.
+      // Reopen sheet: keyboard activation (click with detail === 0) selects and closes immediately.
       fireEvent.click(screen.getByTestId('tab-chip'))
       const agentRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 0)
-      fireEvent.click(agentRow, { detail: 1 })
-      expect(onSelect).toHaveBeenCalledTimes(2)
-      fireEvent.click(agentRow, { detail: 2 })
-      fireEvent.dblClick(agentRow)
-      expect(onSelect).toHaveBeenCalledTimes(2)
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-      expect(within(agentRow).getByTestId('tab-rename-input')).toBeInTheDocument()
-      fireEvent.keyDown(within(agentRow).getByTestId('tab-rename-input'), { key: 'Escape' })
-
-      // Keyboard activation (click with detail === 0) selects and closes immediately.
       fireEvent.click(agentRow, { detail: 0 })
       expect(onSelect).toHaveBeenCalledTimes(3)
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
@@ -2065,24 +2106,121 @@ describe('tabBar mobile variant', () => {
     }
   })
 
-  it('cancels a pending sheet tap when the sheet closes before DOUBLE_TAP_DELAY_MS', () => {
-    vi.useFakeTimers()
+  it('activates desktop strip tabs on fine-pointer pointerdown without stealing focus on mousedown', () => {
+    const terminalTextarea = document.createElement('textarea')
+    document.body.appendChild(terminalTextarea)
+    const onSelect = vi.fn((tab: Tab) => {
+      if (tab.type === TabType.TERMINAL)
+        terminalTextarea.focus()
+    })
+    const onRename = vi.fn()
     try {
-      const onSelect = vi.fn()
-      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+      render(() => (
+        <PreferencesProvider>
+          <TabBar
+            {...defaultProps}
+            tabs={twoTabs()}
+            activeTabKey={`${TabType.AGENT}:a1`}
+            onSelect={onSelect}
+            onRename={onRename}
+          />
+        </PreferencesProvider>
+      ))
 
-      fireEvent.click(screen.getByTestId('tab-chip'))
-      const terminalRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 1)
-      dispatchTouchTap(terminalRow, 1)
+      const tabs = screen.getAllByTestId('tab')
+      const terminalRow = nthOf(tabs, 1)
+      const terminalBtn = within(terminalRow).getByRole('tab')
 
-      // Close the sheet via Escape before the timer expires.
-      fireEvent.keyDown(screen.getByTestId('tab-sheet'), { key: 'Escape' })
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 100)
+      // Touch pointerdown in desktop strip must NOT activate before click.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: 'touch',
+      }))
       expect(onSelect).not.toHaveBeenCalled()
+
+      // Fine-pointer pointerdown activates immediately and focuses terminal textarea.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      expect(onSelect).toHaveBeenCalledOnce()
+      expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
+      expect(document.activeElement).toBe(terminalTextarea)
+
+      // Primary-button mousedown calls preventDefault() so <button role="tab"> does not steal focus.
+      const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+      terminalBtn.dispatchEvent(mouseDown)
+      expect(mouseDown.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(terminalTextarea)
+
+      // Trailing pointerup + click does not double-fire onSelect.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+      expect(onSelect).toHaveBeenCalledOnce()
+
+      // Second mouse press + dblclick still opens inline rename.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }))
+      fireEvent.dblClick(terminalRow)
+      expect(within(terminalRow).getByTestId('tab-rename-input')).toBeInTheDocument()
     }
     finally {
-      vi.useRealTimers()
+      terminalTextarea.remove()
     }
+  })
+
+  it('does not preventDefault mousedown on non-editor/non-terminal tabs so keyboard focus moves to the tab strip', () => {
+    const agentTab = makeTab(TabType.AGENT, 'a1', 'Agent 1')
+    const fileTab = makeTab(TabType.FILE, 'f1', 'README.md')
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[agentTab, fileTab]}
+          activeTabKey={tabKey(agentTab)}
+        />
+      </PreferencesProvider>
+    ))
+    const renderedTabs = screen.getAllByTestId('tab')
+    const agentBtn = within(nthOf(renderedTabs, 0)).getByRole('tab')
+    const fileBtn = within(nthOf(renderedTabs, 1)).getByRole('tab')
+    const fileDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    fileBtn.dispatchEvent(fileDown)
+    expect(fileDown.defaultPrevented).toBe(false)
+
+    const agentDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    agentBtn.dispatchEvent(agentDown)
+    expect(agentDown.defaultPrevented).toBe(true)
   })
 
   it('cancels an active sheet rename and clears isEditingRef when the sheet closes programmatically', () => {
@@ -2122,26 +2260,19 @@ describe('tabBar mobile variant', () => {
   })
 
   it('ignores click and double-click on the mobile sheet DragHandle', () => {
-    vi.useFakeTimers()
-    try {
-      const onSelect = vi.fn()
-      const onRename = vi.fn()
-      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
+    const onSelect = vi.fn()
+    const onRename = vi.fn()
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
 
-      fireEvent.click(screen.getByTestId('tab-chip'))
-      const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
+    fireEvent.click(screen.getByTestId('tab-chip'))
+    const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
 
-      fireEvent.click(grip, { detail: 1 })
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 50)
-      expect(onSelect).not.toHaveBeenCalled()
+    fireEvent.click(grip, { detail: 1 })
+    expect(onSelect).not.toHaveBeenCalled()
 
-      fireEvent.dblClick(grip)
-      expect(screen.queryByTestId('tab-rename-input')).toBeNull()
-      expect(onRename).not.toHaveBeenCalled()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    fireEvent.dblClick(grip)
+    expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+    expect(onRename).not.toHaveBeenCalled()
   })
 })
 
@@ -2154,6 +2285,7 @@ describe('tabBar mobile variant', () => {
 describe('tabBar strip drag handles', () => {
   beforeEach(() => {
     createdSortables().length = 0
+    createdDroppables().length = 0
   })
 
   it('gives the drag the tile and the live pinned state of each row', () => {
@@ -2166,14 +2298,18 @@ describe('tabBar strip drag handles', () => {
         <TabBar {...defaultProps} tabs={tabs()} activeTabKey={`${TabType.AGENT}:a1`} />
       </PreferencesProvider>
     ))
+    expect(createdDroppables()).toContainEqual({
+      id: `tabbar-zone:${defaultProps.tileId}`,
+      data: { workspaceId: defaultProps.workspaceId },
+    })
     const [agent, terminal] = createdSortables()
-    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: false })
+    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: false })
 
     setTabs(prev => prev.map(tab => ({ ...tab, pinned: true })))
 
     expect(createdSortables(), 'the pin remounts no row').toHaveLength(2)
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
   })
 
   it('renders a grip on every desktop tab row', () => {
@@ -2814,14 +2950,21 @@ it('shares the trailing slot between NotificationDot and tab close button on des
   expect(slot).not.toBeNull()
   expect(closeBtn.closest(`.${tabBarStyles.tabTrailingSlot}`)).toBe(slot)
   expect(dot.className).toContain(tabBarStyles.tabTrailingResting)
+  expect(markedRow).not.toHaveAttribute('data-closing')
   expect(closeBtn).not.toHaveAttribute('data-closing')
 
-  // Closing marks the close button so CSS keeps the spinner visible over the dot.
+  // Closing marks the tab row and swaps the leading icon to a spinner without duplicating a spinner in close.
   setClosingKeys(new Set([
     tabKey(markedAgent),
   ]))
-  expect(closeBtn).toHaveAttribute('data-closing', 'true')
+  expect(markedRow).toHaveAttribute('data-closing', 'true')
+  expect(within(markedRow!).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+  expect(closeBtn).toBeDisabled()
+  expect(closeBtn).not.toHaveAttribute('data-closing')
+  expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
   setClosingKeys(new Set<string>())
+  expect(markedRow).not.toHaveAttribute('data-closing')
+  expect(within(markedRow!).queryByTestId('tab-closing-spinner')).toBeNull()
 
   // Quiet tabs still place the close button in the same trailing slot.
   expect(within(quietRow!).queryByTestId('tab-notification')).toBeNull()

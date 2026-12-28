@@ -1,7 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { TreeNodeData } from './directoryTreeState'
 import type { PathFlavor } from '~/lib/paths'
-import { batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { relativeUnder } from '~/lib/paths'
 import { isDescendantPath, samePath } from './directoryTreeState'
 
@@ -384,11 +384,10 @@ export function createDirectoryReveal(deps: DirectoryRevealDeps): DirectoryRevea
     },
   )
 
-  // Registered BEFORE the reveal trigger effect so a simultaneous
-  // `[workerId, rootPath()]` + `directoryReveal` update clears only the prior
-  // reveal without cancelling the new one, while an intra-workspace switch that
-  // interrupts an in-flight walk or `!enabled` hold clears the stale request.
-  createEffect(on(
+  // Cancel any in-flight reveal whenever `[workerId, rootPath]` changes.
+  // `createComputed` runs before `createEffect`, so the old scope cancels
+  // ahead of `revealTrigger`'s effect starting a reveal for the new scope.
+  createComputed(on(
     revealScopeKey,
     () => {
       cancel()

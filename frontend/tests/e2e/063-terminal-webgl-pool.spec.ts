@@ -30,53 +30,58 @@ function terminalIds(page: Page): Promise<{ active: string[], hidden: string[] }
 }
 
 test.describe('Terminal WebGL context pool', () => {
-  // Only the visible terminal in a tile should hold a WebGL context. Hidden
-  // terminal tabs -- which stay mounted -- must NOT each keep their own
-  // context, or a workspace with many terminals would blow past the browser's
-  // simultaneous-WebGL-context cap and corrupt the evicted terminals' glyphs.
-  test('keeps only the visible terminal on WebGL as tabs are opened and switched', async ({ page, authenticatedWorkspace }) => {
-    // A dropped GPU context logs this marker; assert it never fires.
+  // Recent hidden terminals retain a warm WebGL context up to the background
+  // cap (4) so quick tab bounces avoid rebuilding GPU contexts and glyph
+  // atlases, while opening more terminals evicts the coldest background slot
+  // cleanly to DOM without losing any GPU context.
+  test('retains recent warm terminals on WebGL up to the background cap and evicts older tabs cleanly', async ({ page, authenticatedWorkspace }) => {
     const contextLostLogs: string[] = []
     page.on('console', (msg) => {
       if (msg.text().includes('terminal_renderer_webgl_context_lost'))
         contextLostLogs.push(msg.text())
     })
 
-    // Open three terminals in the same tile. Each new terminal becomes the
-    // active tab, hiding the previous one.
+    // Open three terminals in the same tile: 1 active + 2 warm background (under the cap of 4).
     await openTerminalViaUI(page)
     await openTerminalViaUI(page)
     await openTerminalViaUI(page)
 
     const terminals = terminalTabs(page)
     await expect(terminals).toHaveCount(3)
+    await expect.poll(() => webglTerminalCount(page)).toBe(3)
 
-    // Exactly one context: only the active terminal. The two hidden tabs are
-    // mounted but render via the DOM renderer.
-    await expect.poll(() => webglTerminalCount(page)).toBe(1)
-
-    // Concretely: the visible terminal is on WebGL, each hidden one on DOM.
     const { active, hidden } = await terminalIds(page)
     expect(active).toHaveLength(1)
     expect(hidden).toHaveLength(2)
-    const activeId = active[0]
-    if (activeId === undefined)
-      throw new Error('expected exactly one active terminal')
-    await expect.poll(() => rendererFor(page, activeId)).toBe('webgl')
-    for (const id of hidden)
-      expect(await rendererFor(page, id)).toBe('dom')
+    for (const id of [...active, ...hidden])
+      await expect.poll(() => rendererFor(page, id)).toBe('webgl')
 
-    // Switching tabs must move the single context to whichever terminal is
-    // now visible -- never accumulate one per tab.
+    // Switching back and forth keeps all 3 warm with zero eviction.
     await terminals.nth(0).click()
     await expect(activeXterm(page)).toBeVisible()
-    await expect.poll(() => webglTerminalCount(page)).toBe(1)
+    await expect.poll(() => webglTerminalCount(page)).toBe(3)
 
     await terminals.nth(1).click()
     await expect(activeXterm(page)).toBeVisible()
-    await expect.poll(() => webglTerminalCount(page)).toBe(1)
+    await expect.poll(() => webglTerminalCount(page)).toBe(3)
 
-    // No terminal ever lost its GPU context (which would corrupt its glyphs).
+    // Open three more terminals (6 total = 1 active + 5 hidden > background cap of 4).
+    await openTerminalViaUI(page)
+    await openTerminalViaUI(page)
+    await openTerminalViaUI(page)
+    await expect(terminals).toHaveCount(6)
+
+    // Hard cap: 1 active + at most 4 background = 5 live WebGL contexts; coldest hidden tab falls back to DOM.
+    await expect.poll(() => webglTerminalCount(page)).toBe(5)
+    const afterSix = await terminalIds(page)
+    expect(afterSix.active).toHaveLength(1)
+    expect(afterSix.hidden).toHaveLength(5)
+    await expect.poll(() => rendererFor(page, afterSix.active[0]!)).toBe('webgl')
+    const hiddenRenderers = await Promise.all(afterSix.hidden.map(id => rendererFor(page, id)))
+    expect(hiddenRenderers.filter(r => r === 'webgl')).toHaveLength(4)
+    expect(hiddenRenderers.filter(r => r === 'dom')).toHaveLength(1)
+
+    // No terminal ever lost its GPU context.
     expect(contextLostLogs).toEqual([])
   })
 })

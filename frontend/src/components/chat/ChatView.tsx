@@ -641,7 +641,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     seenSeq: () => computeSeenSeq?.(),
     maxSeq: () => props.timeline?.maxSeq ?? 0n,
     enabled: () => Boolean(props.timeline?.readPosition.enabled),
-    shown: () => Boolean(props.timeline?.loaded) && !(scrollHook?.paneHidden() ?? false),
+    shown: () => Boolean(props.timeline?.loaded) && props.tabActive !== false && !(scrollHook?.paneHidden() ?? false),
     synced: () => props.timeline?.readPosition.synced,
     now: () => (readPositionHost?.now ?? Date.now)(),
   })
@@ -851,6 +851,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     },
     wantedRows: admission.wantedRows,
     stagingEnabled,
+    tabActive: () => props.tabActive !== false,
     warmupEnabled: () => (props.tabActive ?? true)
       && !syntaxHighlightingPaused()
       && !admission.awaitingFirstView(),
@@ -1045,8 +1046,15 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       ? { first: anchor, last: focus }
       : { first: focus, last: anchor })
   }
-  document.addEventListener('selectionchange', readSelectionEndRows)
-  onCleanup(() => document.removeEventListener('selectionchange', readSelectionEndRows))
+  createEffect(() => {
+    if (props.tabActive === false) {
+      setSelectionEndRows(null)
+      return
+    }
+    untrack(readSelectionEndRows)
+    document.addEventListener('selectionchange', readSelectionEndRows)
+    onCleanup(() => document.removeEventListener('selectionchange', readSelectionEndRows))
+  })
 
   // The mounted rows: the window, and every row that the live text selection spans. A selected row
   // stays mounted while the reader scrolls it out of the window, because unmounting it removes the
@@ -1283,6 +1291,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     // A fling sends only scroll events after the finger lifts. The hook reports this motion
     // so the rail stays visible until scrolling stops.
     onMomentumScroll: () => noteRailCoast(),
+    tabActive: () => props.tabActive !== false,
   })
   // Now that the scroll hook (which owns follow mode) exists, point the virtualizer's
   // bottom pin and the getter of the admission at it (see `scrollHook` above).

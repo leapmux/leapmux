@@ -14,11 +14,14 @@ import {
   sessionStorageClearForTests,
   sessionStorageGet,
   sessionStorageSet,
+  setStorageAccount,
   setStorageAccountForTests,
+  storageAccountId,
   storedKeyFor,
 } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
 import { DirectoryTree } from './DirectoryTree'
 import { nodeRevealCue, REVEAL_CUE_DURATION_MS } from './DirectoryTree.css'
@@ -3354,10 +3357,9 @@ describe('DirectoryTree directory reveal', () => {
       setTreeRoot('/repoB')
       setReveal({ path: '/repoB', nonce: 1 })
     })
-    await settle()
+    await waitFor(() => expect(oldRoot.isConnected).toBe(false))
 
     // While /repoB is loading, oldRoot is detached and the reveal must NOT have been consumed yet.
-    expect(oldRoot.isConnected).toBe(false)
     expect(handled).toEqual([])
 
     repoBGate.resolve(oneListing([
@@ -4235,5 +4237,233 @@ describe('DirectoryTree directory reveal', () => {
 
     expect(handled).toEqual([1])
     expect(untrack(reveal)).toBeUndefined()
+  })
+
+  it('flushes a pending outgoing cache and restores a cached rootPath on the deferred frame without listing or loading flash', async () => {
+    const frames = createManualFrames()
+    const idleCallbacks = new Map<number, IdleRequestCallback>()
+    let nextIdleHandle = 1
+    const requestIdleCallbackStub = vi.fn((cb: IdleRequestCallback) => {
+      const handle = nextIdleHandle++
+      idleCallbacks.set(handle, cb)
+      return handle
+    })
+    const cancelIdleCallbackStub = vi.fn((handle: number) => {
+      idleCallbacks.delete(handle)
+    })
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    vi.stubGlobal('requestIdleCallback', requestIdleCallbackStub)
+    vi.stubGlobal('cancelIdleCallback', cancelIdleCallbackStub)
+    try {
+      const repoAKey = `${PREFIX_DIRECTORY_TREE}w1:/repoA:dirs`
+      const repoBKey = `${PREFIX_DIRECTORY_TREE}w1:/repoB:dirs`
+      const cachedDir = (path: string, displayName: string) => ({
+        path,
+        displayName,
+        isDir: true,
+        hidden: false,
+        size: 0,
+        modTime: '',
+      })
+      sessionStorageSet(repoAKey, {
+        v: DIRECTORY_TREE_STATE_VERSION,
+        childrenCache: {
+          '/repoA': [cachedDir('/repoA/a', 'a')],
+        },
+        truncatedDirs: {},
+      })
+      sessionStorageSet(repoBKey, {
+        v: DIRECTORY_TREE_STATE_VERSION,
+        childrenCache: {
+          '/repoB': [cachedDir('/repoB/b', 'b')],
+        },
+        truncatedDirs: {},
+      })
+      listDirectory.mockImplementation(async (_workerId: string, req: { path: string }) => {
+        if (req.path === '/repoA/a')
+          return oneListing([makeDirFixture('/repoA/a/leaf', 'leaf')])
+        throw new Error(`unexpected ListDirectory for ${req.path}`)
+      })
+
+      const [treeRoot, setTreeRoot] = createSignal('/repoA')
+      let handle!: DirectoryTreeHandle
+      const { container } = render(() => (
+        <DirectoryTree
+          workerId="w1"
+          gitStatusStore={gitStatusStore}
+          rootPath={treeRoot()}
+          selectedPath=""
+          onSelect={() => {}}
+          ref={(h) => { handle = h }}
+        />
+      ))
+      expect(rowFor('a')).toBeTruthy()
+      expect(listDirectory).not.toHaveBeenCalled()
+
+      // Mutate outgoing /repoA so its updated listing sits in a pending idle write.
+      handle.expandPath('/repoA/a')
+      await settleUntil(() => rowFor('leaf') !== undefined)
+      expect(storedListingPaths(repoAKey)).toEqual(['/repoA'])
+      listDirectory.mockClear()
+
+      let sawLoading = false
+      const observer = new MutationObserver(() => {
+        if (container.textContent?.includes('Loading…'))
+          sawLoading = true
+      })
+      observer.observe(container, { childList: true, subtree: true, characterData: true })
+      try {
+        // Defer switch to cached /repoB until the post-paint frame runs.
+        setTreeRoot('/repoB')
+        expect(frames.pendingFrames()).toBe(1)
+        expect(rowFor('a')).toBeTruthy()
+        expect(rowFor('b')).toBeUndefined()
+        expect(storedListingPaths(repoAKey)).toEqual(['/repoA'])
+        expect(listDirectory).not.toHaveBeenCalled()
+
+        // Deferred frame flushes outgoing /repoA before restoring cached /repoB with zero RPCs and no Loading… flash.
+        frames.runFrames()
+        expect(rowFor('b')).toBeTruthy()
+        expect(rowFor('a')).toBeUndefined()
+        expect(listDirectory).not.toHaveBeenCalled()
+        expect(container.textContent).not.toContain('Loading…')
+        expect(storedListingPaths(repoAKey)).toEqual(['/repoA', '/repoA/a'])
+        expect(storedListingPaths(repoBKey)).toEqual(['/repoB'])
+        await settle()
+        expect(sawLoading).toBe(false)
+        expect(listDirectory).not.toHaveBeenCalled()
+
+        // Switching back to /repoA restores the flushed /repoA/a listing without issuing any RPC or showing Loading….
+        setTreeRoot('/repoA')
+        frames.runFrames()
+        expect(storedExpandedPaths(repoAKey)).toEqual(['/repoA/a'])
+        expect(renderedNames()).toEqual(['a', 'leaf'])
+        expect(container.textContent).not.toContain('Loading…')
+        await settle()
+        expect(sawLoading).toBe(false)
+        expect(listDirectory).not.toHaveBeenCalled()
+      }
+      finally {
+        observer.disconnect()
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('defers rootPath switches past first paint, cancels intermediate rapid switches, and snaps on account change', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    try {
+      listDirectory.mockImplementation(async (_workerId: string, req: { path: string }) => {
+        if (req.path === '/repoA')
+          return oneListing([makeDirFixture('/repoA/a', 'a')])
+        if (req.path === '/repoB')
+          return oneListing([makeDirFixture('/repoB/b', 'b')])
+        if (req.path === '/repoC')
+          return oneListing([makeDirFixture('/repoC/c', 'c')])
+        return oneListing([])
+      })
+      const [treeRoot, setTreeRoot] = createSignal('/repoA')
+      render(() => (
+        <DirectoryTree
+          workerId="w1"
+          gitStatusStore={gitStatusStore}
+          rootPath={treeRoot()}
+          selectedPath=""
+          onSelect={() => {}}
+        />
+      ))
+      await waitFor(() => expect(rowFor('a')).toBeTruthy())
+      listDirectory.mockClear()
+
+      // Switch A -> B -> C before the post-paint frame fires: B is skipped completely.
+      setTreeRoot('/repoB')
+      expect(listDirectory).not.toHaveBeenCalled()
+      setTreeRoot('/repoC')
+      expect(listDirectory).not.toHaveBeenCalled()
+
+      frames.runFrames()
+      await waitFor(() => expect(rowFor('c')).toBeTruthy())
+      expect(listDirectory.mock.calls.map(c => c[1].path)).toEqual(['/repoC'])
+
+      // Account switch snaps immediately and cancels any pending deferred target switch.
+      const priorAccount = storageAccountId()
+      const accountSwitchCalls: Array<{ account: string | null, path: string }> = []
+      listDirectory.mockClear()
+      listDirectory.mockImplementation(async (_workerId: string, req: { path: string }) => {
+        accountSwitchCalls.push({ account: storageAccountId(), path: req.path })
+        if (req.path === '/repoB')
+          return oneListing([makeDirFixture('/repoB/b', 'b')])
+        return oneListing([])
+      })
+      setTreeRoot('/repoB')
+      expect(frames.pendingFrames()).toBe(1)
+      expect(listDirectory).not.toHaveBeenCalled()
+      setStorageAccountForTests('other-tree-user')
+      const nextAccount = storageAccountId()
+      expect(nextAccount).not.toBe(priorAccount)
+      expect(frames.pendingFrames()).toBe(0)
+      await waitFor(() => expect(rowFor('b')).toBeTruthy())
+      expect(accountSwitchCalls).toEqual([{ account: nextAccount, path: '/repoB' }])
+
+      // Running frames after the account switch confirms the cancelled pre-switch frame stays inert.
+      frames.runFrames()
+      await settle()
+      expect(accountSwitchCalls).toEqual([{ account: nextAccount, path: '/repoB' }])
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('refreshes tree state on same-account newSession and fences in-flight refetchChildren across cacheKey switches', async () => {
+    const staleChild = deferred<ReturnType<typeof oneListing>>()
+    let callCount = 0
+    listDirectory.mockImplementation(async (_workerId: string, req: { path: string, dirsOnly?: boolean }) => {
+      callCount++
+      if (req.path === '/repoA')
+        return oneListing([makeDirFixture('/repoA/src', 'src')])
+      if (req.path === '/repoA/src' && req.dirsOnly)
+        return staleChild.promise
+      if (req.path === '/repoA/src' && !req.dirsOnly)
+        return oneListing([makeDirFixture('/repoA/src/new-file', 'new-file')])
+      return oneListing([])
+    })
+    const [showFiles, setShowFiles] = createSignal(false)
+    render(() => (
+      <DirectoryTree
+        workerId="w1"
+        gitStatusStore={gitStatusStore}
+        rootPath="/repoA"
+        showFiles={showFiles()}
+        selectedPath=""
+        onSelect={() => {}}
+      />
+    ))
+    await waitFor(() => expect(rowFor('src')).toBeTruthy())
+
+    // Trigger refetchChildren for /repoA/src under showFiles=false (dirsOnly=true), then switch to showFiles=true before it resolves.
+    fireEvent.click(rowFor('src')!)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA/src', dirsOnly: true })))
+    setShowFiles(true)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA', dirsOnly: false })))
+    // Resolving the stale showFiles=false response must NOT write into the showFiles=true cache.
+    staleChild.resolve(oneListing([makeDirFixture('/repoA/src/stale-dir', 'stale-dir')]))
+    await settle()
+    expect(rowFor('stale-dir')).toBeUndefined()
+    fireEvent.click(rowFor('src')!)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA/src', dirsOnly: false })))
+    expect(rowFor('stale-dir')).toBeUndefined()
+
+    // Same-account newSession must refresh tree state (drop prior session's cache and re-fetch).
+    const beforeCalls = callCount
+    const currentAccount = storageAccountId()!
+    sessionStorageClearForTests()
+    setStorageAccount(currentAccount, { newSession: true })
+    await waitFor(() => expect(callCount).toBeGreaterThan(beforeCalls))
   })
 })

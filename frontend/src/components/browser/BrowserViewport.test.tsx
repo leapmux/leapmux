@@ -71,6 +71,8 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
   const inputs: BrowserInputEvent[] = []
   const defaults: BrowserViewportProps = {
     active: true,
+    previewKey: 'test-preview',
+    streamPaused: false,
     fitToPane: false,
     inputEnabled: true,
     picking: false,
@@ -350,14 +352,120 @@ describe('BrowserViewport', () => {
     expect(props.onFrameDone).toHaveBeenCalledWith(expect.objectContaining({ seq: 1n }), false)
   })
 
-  it('keeps no frame and no pixels once it stops being active', async () => {
+  it('retains a read-only preview while paused, blocks all input until a live frame paints, and clears on previewKey change', async () => {
     FakeResizeObserver.instances = []
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     const [active, setActive] = createSignal(true)
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    const [previewKey, setPreviewKey] = createSignal('session-1')
+    const [inputEnabled, setInputEnabled] = createSignal(true)
     let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    const onPressWhileLocked = vi.fn()
+    const onCopy = vi.fn()
+    const textInputAt = vi.fn().mockResolvedValue(true)
     render(() => (
       <BrowserViewport
         active={active()}
+        previewKey={previewKey()}
+        streamPaused={streamPaused()}
+        fitToPane={false}
+        inputEnabled={inputEnabled()}
+        picking={false}
+        frameRef={(fn) => {
+          draw = fn
+        }}
+        onFrameDone={() => {}}
+        onViewSize={() => {}}
+        onInput={event => inputs.push(event)}
+        page={testPage}
+        textInputAt={textInputAt}
+        onPressWhileLocked={onPressWhileLocked}
+        onCopy={onCopy}
+      />
+    ))
+    draw!(deliver(frame(1n)))
+    await flush()
+    await flush()
+    const viewport = screen.getByTestId('browser-viewport')
+    const keyboard = screen.getByTestId('browser-keyboard')
+    const canvas = viewport.querySelector('canvas')!
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+    expect(canvas.width).toBeGreaterThan(0)
+
+    // Pausing keeps the canvas pixels as a read-only preview and suppresses
+    // onPressWhileLocked while streamPaused is true.
+    setActive(false)
+    setStreamPaused(true)
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+    expect(canvas.width).toBeGreaterThan(0)
+    setInputEnabled(false)
+    fireEvent.pointerDown(viewport, { pointerId: 9, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(onPressWhileLocked).not.toHaveBeenCalled()
+    setInputEnabled(true)
+
+    // Reactivating before a live frame arrives keeps remote page input locked,
+    // while still allowing local onPressWhileLocked focus hints when inputEnabled is false.
+    setActive(true)
+    setStreamPaused(false)
+    // Redrawing on resize must NOT clear previewStale.
+    FakeResizeObserver.instances[0]!.fire()
+    await flush()
+    await flush()
+
+    fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    fireEvent.pointerMove(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 120, clientY: 260 })
+    fireEvent.pointerUp(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, clientX: 120, clientY: 260 })
+    fireEvent.wheel(viewport, { clientX: 100, clientY: 250, deltaY: 120 })
+    fireEvent.keyDown(keyboard, { key: 'a', code: 'KeyA' })
+    keyboard.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }))
+    keyboard.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'ㅎ' }))
+    keyboard.dispatchEvent(new CompositionEvent('compositionend', { data: '한' }))
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+    Object.defineProperty(paste, 'clipboardData', {
+      value: {
+        getData: (type: string) => (type === 'text/plain'
+          ? 'pasted'
+          : ''),
+      },
+    })
+    keyboard.dispatchEvent(paste)
+    fireEvent.keyDown(keyboard, { key: 'c', code: 'KeyC', ctrlKey: true, metaKey: true })
+    fireEvent.pointerDown(viewport, { pointerId: 7, pointerType: 'touch', clientX: 100, clientY: 250 })
+    fireEvent.pointerUp(viewport, { pointerId: 7, pointerType: 'touch', clientX: 100, clientY: 250 })
+    expect(inputs).toHaveLength(0)
+    expect(onCopy).not.toHaveBeenCalled()
+    expect(textInputAt).not.toHaveBeenCalled()
+
+    setInputEnabled(false)
+    fireEvent.pointerDown(viewport, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(onPressWhileLocked).toHaveBeenCalledTimes(1)
+    setInputEnabled(true)
+
+    // First live authoritative frame clears previewStale and restores input.
+    draw!(deliver(frame(2n)))
+    await flush()
+    await flush()
+    expect(viewport).toHaveAttribute('data-frame-seq', '2')
+    fireEvent.pointerDown(viewport, { pointerId: 3, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs.length).toBeGreaterThan(0)
+
+    // Changing previewKey clears the retained preview immediately.
+    setPreviewKey('session-2')
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
+  })
+
+  it('does not mark the preview stale when active toggles while streamPaused stays false (recording overlay)', async () => {
+    const [active, setActive] = createSignal(true)
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    render(() => (
+      <BrowserViewport
+        active={active()}
+        previewKey="session-1"
+        streamPaused={false}
         fitToPane={false}
         inputEnabled
         picking={false}
@@ -366,7 +474,7 @@ describe('BrowserViewport', () => {
         }}
         onFrameDone={() => {}}
         onViewSize={() => {}}
-        onInput={() => {}}
+        onInput={event => inputs.push(event)}
         page={testPage}
         textInputAt={vi.fn().mockResolvedValue(false)}
         onPressWhileLocked={() => {}}
@@ -376,22 +484,148 @@ describe('BrowserViewport', () => {
     draw!(deliver(frame(1n)))
     await flush()
     await flush()
-    const viewport = screen.getByTestId('browser-viewport')
-    expect(viewport).toHaveAttribute('data-frame-seq', '1')
 
     setActive(false)
-    expect(viewport).not.toHaveAttribute('data-frame-seq')
-    const canvas = viewport.querySelector('canvas')!
-    expect(canvas.width).toBe(0)
-    expect(canvas.height).toBe(0)
-
-    // No bytes stayed to draw again: a resize after it shows again decodes nothing.
     setActive(true)
-    FakeResizeObserver.instances[0]!.fire()
+    const viewport = screen.getByTestId('browser-viewport')
+    fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs.length).toBeGreaterThan(0)
+  })
+
+  it('drops frames arriving or finishing decode during streamPaused while active stays true and keeps input locked until a post-resume live frame', async () => {
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    const onFrameDone = vi.fn<(frame: BrowserFrameInfo, painted: boolean) => void>()
+    render(() => (
+      <BrowserViewport
+        active
+        previewKey="session-1"
+        streamPaused={streamPaused()}
+        fitToPane={false}
+        inputEnabled
+        picking={false}
+        frameRef={(fn) => {
+          draw = fn
+        }}
+        onFrameDone={onFrameDone}
+        onViewSize={() => {}}
+        onInput={event => inputs.push(event)}
+        page={testPage}
+        textInputAt={vi.fn().mockResolvedValue(false)}
+        onPressWhileLocked={() => {}}
+        onCopy={() => {}}
+      />
+    ))
+    const viewport = screen.getByTestId('browser-viewport')
+    draw!(deliver(frame(1n)))
     await flush()
     await flush()
-    expect(createImageBitmap).toHaveBeenCalledOnce()
-    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+    // Start decoding frame 2 before pausing, then pause while active stays true.
+    const inFlightDecode = deferred<{ width: number, height: number, close: ReturnType<typeof vi.fn> }>()
+    vi.mocked(createImageBitmap).mockReturnValueOnce(inFlightDecode.promise as unknown as Promise<ImageBitmap>)
+    const inFlightDelivery = deliver(frame(2n))
+    draw!(inFlightDelivery)
+    await flush()
+
+    setStreamPaused(true)
+
+    // A frame arriving while streamPaused is true must not paint or clear previewStale.
+    const pausedDelivery = deliver(frame(3n))
+    draw!(pausedDelivery)
+
+    // Resume before the pre-pause decode settles; neither frame 2 nor frame 3 may unlock input.
+    setStreamPaused(false)
+    const staleBitmap = { width: 1280, height: 800, close: vi.fn() }
+    inFlightDecode.resolve(staleBitmap)
+    await flush()
+    await flush()
+
+    expect(staleBitmap.close).toHaveBeenCalledOnce()
+    expect(inFlightDelivery.acknowledge).toHaveBeenCalledOnce()
+    expect(pausedDelivery.acknowledge).toHaveBeenCalledOnce()
+    expect(onFrameDone).toHaveBeenCalledWith(expect.objectContaining({ seq: 2n }), false)
+    expect(onFrameDone).toHaveBeenCalledWith(expect.objectContaining({ seq: 3n }), false)
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+    fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs).toHaveLength(0)
+
+    // Also verify a frame arriving while streamPaused with an idle decode queue is dropped and acked.
+    setStreamPaused(true)
+    const idlePausedDelivery = deliver(frame(4n))
+    draw!(idlePausedDelivery)
+    await flush()
+    await flush()
+    expect(idlePausedDelivery.acknowledge).toHaveBeenCalledOnce()
+    expect(onFrameDone).toHaveBeenCalledWith(expect.objectContaining({ seq: 4n }), false)
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+
+    setStreamPaused(false)
+    fireEvent.pointerDown(viewport, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs).toHaveLength(0)
+
+    // A post-resume live frame paints and unlocks input.
+    draw!(deliver(frame(5n)))
+    await flush()
+    await flush()
+    expect(viewport).toHaveAttribute('data-frame-seq', '5')
+    fireEvent.pointerDown(viewport, { pointerId: 3, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs.length).toBeGreaterThan(0)
+  })
+
+  it('blocks Use This Element tap action while the retained preview is stale until a live frame paints', async () => {
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    render(() => (
+      <BrowserViewport
+        active
+        previewKey="session-1"
+        streamPaused={streamPaused()}
+        fitToPane={false}
+        inputEnabled
+        picking
+        pickerActivationId="activation-1"
+        frameRef={(fn) => {
+          draw = fn
+        }}
+        onFrameDone={() => {}}
+        onViewSize={() => {}}
+        onInput={event => inputs.push(event)}
+        page={testPage}
+        textInputAt={vi.fn().mockResolvedValue(false)}
+        onPressWhileLocked={() => {}}
+        onCopy={() => {}}
+      />
+    ))
+    const viewport = screen.getByTestId('browser-viewport')
+    draw!(deliver(frame(1n)))
+    await flush()
+    await flush()
+
+    // Tap to stage the touch picker action button.
+    fireEvent.pointerDown(viewport, { pointerId: 7, pointerType: 'touch', clientX: 320, clientY: 400 })
+    fireEvent.pointerUp(viewport, { pointerId: 7, pointerType: 'touch', clientX: 320, clientY: 400 })
+    expect(screen.getByTestId('browser-use-element')).toBeVisible()
+    inputs.length = 0
+
+    // Pause and resume stream while active stays true: previewStale locks runTapAction.
+    setStreamPaused(true)
+    setStreamPaused(false)
+    fireEvent.click(screen.getByTestId('browser-use-element'))
+    expect(inputs).toHaveLength(0)
+    expect(screen.getByTestId('browser-use-element')).toBeVisible()
+
+    // A post-resume live frame clears previewStale and lets runTapAction fire.
+    draw!(deliver(frame(2n)))
+    await flush()
+    await flush()
+    fireEvent.click(screen.getByTestId('browser-use-element'))
+    expect(inputs).toHaveLength(3)
+    expect(screen.queryByTestId('browser-use-element')).toBeNull()
   })
 
   describe('the device pixel ratio', () => {
@@ -554,6 +788,8 @@ describe('BrowserViewport', () => {
     render(() => (
       <BrowserViewport
         active={active()}
+        previewKey="test-preview"
+        streamPaused={false}
         fitToPane={false}
         inputEnabled
         picking={false}
@@ -1340,6 +1576,8 @@ describe('BrowserViewport', () => {
       render(() => (
         <BrowserViewport
           active={active()}
+          previewKey="test-preview"
+          streamPaused={false}
           fitToPane={false}
           inputEnabled={inputEnabled()}
           picking={picking()}
@@ -1672,5 +1910,40 @@ describe('BrowserViewport', () => {
       })
     }
     expect(getRect).toHaveBeenCalledTimes(0)
+  })
+
+  it('clears picker hover state when streamPaused activates during picking', async () => {
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    const { draw, inputs, viewport } = renderViewport({
+      picking: true,
+      pickerActivationId: 'act-1',
+      get streamPaused() {
+        return streamPaused()
+      },
+    })
+    draw(frame(1n))
+    await flush()
+    await flush()
+    fireEvent.pointerMove(viewport, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      clientX: 320,
+      clientY: 400,
+    })
+    inputs.length = 0
+
+    // Pausing the stream must clear activePicker (and pickerHover), so a subsequent
+    // live frame + pointerLeave does not emit a stale hover-leave for the pre-pause hover.
+    setStreamPaused(true)
+    await flush()
+    setStreamPaused(false)
+    draw(frame(2n))
+    await flush()
+    await flush()
+    fireEvent.pointerLeave(viewport, {
+      pointerType: 'mouse',
+      pointerId: 1,
+    })
+    expect(inputs).toHaveLength(0)
   })
 })

@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
+import { closingTabSelectors, closingTabTransition } from '~/styles/tokens'
 import { primaryAction, sidebarActionsSlot } from '../tree/sidebarActions.css'
 
 export const treeWrapper = style({
@@ -8,9 +9,13 @@ export const treeWrapper = style({
 
 export const leafNode = style({
   'containerType': 'inline-size',
+  'transition': closingTabTransition,
   ':focus-visible': {
     outline: '2px solid var(--sidebar-focus)',
     outlineOffset: '-2px',
+  },
+  'selectors': {
+    ...closingTabSelectors,
   },
 })
 

@@ -5,15 +5,8 @@ import { MULTI_TAP_RADIUS_PX } from '~/lib/tapSelect'
 import { motion } from '~/styles/tokens'
 
 /**
- * How long a dismissing mobile overlay waits after Tap 1 before activating a
- * renamable tab row. Measuring from Tap 1 release to Tap 2 `pointerdown`
- * keeps single-tap latency short while catching normal finger double-taps.
- */
-export const DOUBLE_TAP_DELAY_MS = 250
-
-/**
- * Maximum inter-tap gap on non-deferred surfaces (where Tap 1 activates
- * immediately and costs zero latency) for a touch double-tap to trigger rename.
+ * Maximum inter-tap gap for a touch double-tap to trigger inline rename on
+ * non-dismissing surfaces.
  */
 export const TOUCH_DOUBLE_TAP_MS = 320
 
@@ -29,7 +22,7 @@ export const TAP_SLOP_PX = PRESS_SLOP_PX
 /** Maximum distance between two touch taps of a double-tap, matching `tapSelect.ts`. */
 export const DOUBLE_TAP_RADIUS_PX = MULTI_TAP_RADIUS_PX
 
-function isEmbeddedRowControl(target: EventTarget | null): boolean {
+export function isEmbeddedRowControl(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(EMBEDDED_UI_SELECTOR))
 }
 
@@ -42,6 +35,7 @@ interface ActivePress {
   downAt: number
   moved: boolean
   paired: boolean
+  activatedOnDown: boolean
 }
 
 interface CompletedPress {
@@ -51,16 +45,7 @@ interface CompletedPress {
   y: number
   at: number
   paired: boolean
-}
-
-interface PendingActivation {
-  key: string
-  x: number
-  y: number
-  rowEl: HTMLElement | undefined
-  timer: ReturnType<typeof setTimeout>
-  activate: () => void
-  disarmDocumentCancel: () => void
+  activatedOnDown: boolean
 }
 
 interface LastTouchTap {
@@ -70,15 +55,19 @@ interface LastTouchTap {
   at: number
 }
 
+export interface TabRowPointerDownOptions {
+  /**
+   * Activate immediately on primary-button fine-pointer `pointerdown`
+   * (desktop strip tabs). The subsequent `click` for that press updates
+   * double-click tracking without calling `activate()` a second time.
+   */
+  activateOnPointerDown?: boolean
+  activate?: () => void
+}
+
 export interface TabRowClickOptions {
   key: string
   canRename: boolean
-  /**
-   * Defer single-tap/click activation so a second tap can land before a
-   * dismissing overlay (mobile sidebar drawer or mobile tab sheet) closes.
-   */
-  deferSingleTap: boolean
-  rowEl?: HTMLElement | undefined
   activate: () => void
   onDoubleTap: () => void
 }
@@ -92,8 +81,7 @@ export interface TabRowDblClickOptions {
 export interface TabRowTapHandlersOptions {
   key: () => string
   canRename: () => boolean
-  deferSingleTap: () => boolean
-  rowEl?: () => HTMLElement | undefined
+  activateOnPointerDown?: () => boolean
   shouldSuppressClick?: () => boolean
   activate: () => void
   onDoubleTap: () => void
@@ -110,7 +98,8 @@ export interface TabRowTapHandlers {
 
 /**
  * Bind a `TabTapController` to a tab row's six pointer/click/dblclick handlers
- * so `TabBar` and `WorkspaceTabTree` share one wiring path.
+ * so `TabBar`, `WorkspaceTabTree`, `WorkspaceSectionContent`, and
+ * `WorkerSectionContent` share one wiring path.
  */
 export function bindTabRowTapHandlers(
   controller: TabTapController | (() => TabTapController),
@@ -118,21 +107,25 @@ export function bindTabRowTapHandlers(
 ): TabRowTapHandlers {
   const resolveController = () => (typeof controller === 'function' ? controller() : controller)
   return {
-    onPointerDown: e => resolveController().onRowPointerDown(e, opts.key()),
+    onPointerDown: (e) => {
+      const activateOnDown = opts.activateOnPointerDown?.() ?? false
+      resolveController().onRowPointerDown(
+        e,
+        opts.key(),
+        activateOnDown
+          ? { activateOnPointerDown: true, activate: opts.activate }
+          : undefined,
+      )
+    },
     onPointerMove: e => resolveController().onRowPointerMove(e),
     onPointerUp: e => resolveController().onRowPointerUp(e, opts.key()),
     onPointerCancel: e => resolveController().onRowPointerCancel(e),
     onClick: (e) => {
-      const current = resolveController()
-      if (opts.shouldSuppressClick?.()) {
-        current.cancelPending()
+      if (opts.shouldSuppressClick?.())
         return
-      }
-      current.onRowClick(e, {
+      resolveController().onRowClick(e, {
         key: opts.key(),
         canRename: opts.canRename(),
-        deferSingleTap: opts.deferSingleTap(),
-        rowEl: opts.rowEl?.(),
         activate: opts.activate,
         onDoubleTap: opts.onDoubleTap,
       })
@@ -148,7 +141,7 @@ export function bindTabRowTapHandlers(
 }
 
 export interface TabTapController {
-  onRowPointerDown: (e: PointerEvent, key: string) => void
+  onRowPointerDown: (e: PointerEvent, key: string, opts?: TabRowPointerDownOptions) => void
   onRowPointerMove: (e: PointerEvent) => void
   onRowPointerUp: (e: PointerEvent, key: string) => void
   onRowPointerCancel: (e: PointerEvent) => void
@@ -156,25 +149,23 @@ export interface TabTapController {
   onRowDblClick: (e: MouseEvent, opts: TabRowDblClickOptions) => void
   /**
    * Record a click on a non-row control (such as a close button or disclosure
-   * button) so cross-target rapid clicks never synthesize a rename and any
-   * pending deferred tap is cancelled.
+   * button) so cross-target rapid clicks never synthesize a rename.
    */
   recordExternalClick: (tag: string) => void
-  cancelPending: () => void
   dispose: () => void
 }
 
 /**
  * Coordinates single-tap/click activation and double-tap/click rename for a
- * list of tab rows (the desktop strip, mobile tab sheet, or sidebar tab tree).
+ * list of tab rows (the desktop strip, mobile tab sheet, or sidebar trees).
  *
  * Handles:
+ * - Immediate fine-pointer `pointerdown` activation on the desktop tab strip
+ *   with duplicate-`click` suppression while keeping `dblclick` tracking live.
  * - Touch double-tap recognition via pointer events on browsers (such as iOS
  *   WebKit) that do not synthesize `dblclick` from touch taps.
- * - Deferred single-tap activation in dismissing mobile overlays so a second
- *   tap can cancel the switch/close and open inline rename in place.
- * - Immediate activation for keyboard (`Enter`/`Space`), programmatic clicks,
- *   non-renamable rows, and non-dismissing desktop surfaces.
+ * - Immediate activation on all taps, keyboard (`Enter`/`Space`), and
+ *   programmatic clicks.
  * - Cross-tab rapid-click filtering so a neighbor sliding under the pointer
  *   after a close or scroll never triggers an unintended rename.
  */
@@ -183,87 +174,25 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
 
   let activePress: ActivePress | null = null
   let lastCompletedPress: CompletedPress | null = null
-  let pending: PendingActivation | null = null
+  let activatedOnPointerDown: { key: string } | null = null
   let lastTouchTap: LastTouchTap | null = null
   let prevClickKey: string | null = null
   let lastClickKey: string | null = null
   let suppressNativeDblClickKey: string | null = null
 
-  const cancelPending = () => {
-    if (!pending)
-      return
-    const current = pending
-    pending = null
-    clearTimeout(current.timer)
-    current.disarmDocumentCancel()
-  }
-
-  const armPending = (
-    key: string,
-    x: number,
-    y: number,
-    rowEl: HTMLElement | undefined,
-    activate: () => void,
-  ) => {
-    cancelPending()
-    const onOutsidePointerDown = (event: PointerEvent) => {
-      if (!event.isPrimary || event.button !== 0)
-        return
-      const target = event.target
-      if (!rowEl || !(target instanceof Node) || !rowEl.contains(target) || isEmbeddedRowControl(target))
-        cancelPending()
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape')
-        cancelPending()
-    }
-    document.addEventListener('pointerdown', onOutsidePointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    const disarmDocumentCancel = () => {
-      document.removeEventListener('pointerdown', onOutsidePointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-    const timer = setTimeout(() => {
-      if (!pending || pending.timer !== timer)
-        return
-      const run = pending.activate
-      cancelPending()
-      run()
-    }, DOUBLE_TAP_DELAY_MS)
-    pending = {
-      key,
-      x,
-      y,
-      rowEl,
-      timer,
-      activate,
-      disarmDocumentCancel,
-    }
-  }
-
-  const onRowPointerDown = (e: PointerEvent, key: string) => {
+  const onRowPointerDown = (e: PointerEvent, key: string, pointerDownOpts?: TabRowPointerDownOptions) => {
     if (!e.isPrimary || e.button !== 0)
       return
     if (isEmbeddedRowControl(e.target)) {
-      cancelPending()
+      activatedOnPointerDown = null
       lastTouchTap = null
       return
     }
     suppressNativeDblClickKey = null
+    activatedOnPointerDown = null
 
     let paired = false
-    if (pending !== null) {
-      const sameKey = pending.key === key
-      const withinRadius = e.pointerType !== 'touch'
-        || Math.hypot(e.clientX - pending.x, e.clientY - pending.y) <= DOUBLE_TAP_RADIUS_PX
-      // Cancel the pending single-tap timer immediately so the overlay cannot
-      // close while the second press is in flight (or if it turns into a scroll
-      // or long press).
-      cancelPending()
-      paired = sameKey && withinRadius
-    }
-
-    if (!paired && e.pointerType === 'touch' && lastTouchTap !== null) {
+    if (e.pointerType === 'touch' && lastTouchTap !== null) {
       const elapsed = now() - lastTouchTap.at
       const distance = Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y)
       if (lastTouchTap.key === key && elapsed <= TOUCH_DOUBLE_TAP_MS && distance <= DOUBLE_TAP_RADIUS_PX)
@@ -272,6 +201,13 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     }
     else if (e.pointerType !== 'touch') {
       lastTouchTap = null
+    }
+
+    let activatedOnDown = false
+    if (pointerDownOpts?.activateOnPointerDown && (e.pointerType === 'mouse' || e.pointerType === 'pen')) {
+      activatedOnDown = true
+      activatedOnPointerDown = { key }
+      pointerDownOpts.activate?.()
     }
 
     activePress = {
@@ -283,6 +219,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       downAt: now(),
       moved: false,
       paired,
+      activatedOnDown,
     }
   }
 
@@ -310,6 +247,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
         y: e.clientY,
         at: releasedAt,
         paired: press.paired,
+        activatedOnDown: press.activatedOnDown,
       }
     }
     else {
@@ -322,10 +260,11 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       return
     activePress = null
     lastCompletedPress = null
+    activatedOnPointerDown = null
   }
 
   const recordExternalClick = (tag: string) => {
-    cancelPending()
+    activatedOnPointerDown = null
     lastTouchTap = null
     suppressNativeDblClickKey = null
     prevClickKey = lastClickKey
@@ -337,7 +276,7 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       recordExternalClick('__embedded__')
       return
     }
-    const { key, canRename, deferSingleTap, rowEl, activate, onDoubleTap } = clickOpts
+    const { key, canRename, activate, onDoubleTap } = clickOpts
     const currentNow = now()
     const completed = lastCompletedPress
       && lastCompletedPress.key === key
@@ -345,14 +284,14 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       ? lastCompletedPress
       : null
     lastCompletedPress = null
+    const pointerActivated = activatedOnPointerDown
+    activatedOnPointerDown = null
 
     prevClickKey = lastClickKey
     lastClickKey = key
 
-    // Double-tap / double-click recognized from pointer tracking, or a synthetic
-    // second click while a deferred click on the same row is pending.
-    if (completed?.paired || (pending !== null && pending.key === key)) {
-      cancelPending()
+    // Double-tap recognized from touch pointer tracking.
+    if (completed?.paired) {
       lastTouchTap = null
       if (canRename) {
         suppressNativeDblClickKey = key
@@ -361,16 +300,6 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       else {
         activate()
       }
-      return
-    }
-
-    cancelPending()
-
-    const isKeyboardOrProgrammatic = e.detail === 0 && !completed
-    if (deferSingleTap && canRename && !isKeyboardOrProgrammatic) {
-      const x = completed?.x ?? e.clientX
-      const y = completed?.y ?? e.clientY
-      armPending(key, x, y, rowEl, activate)
       return
     }
 
@@ -385,7 +314,13 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     else {
       lastTouchTap = null
     }
-    activate()
+
+    const alreadyActivatedOnDown = Boolean(
+      completed?.activatedOnDown
+      || (e.detail > 0 && pointerActivated?.key === key),
+    )
+    if (!alreadyActivatedOnDown)
+      activate()
   }
 
   const onRowDblClick = (e: MouseEvent, dblOpts: TabRowDblClickOptions) => {
@@ -399,7 +334,6 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
       suppressNativeDblClickKey = null
       return
     }
-    cancelPending()
     lastTouchTap = null
     if ((prevClickKey !== null && prevClickKey !== dblOpts.key)
       || (lastClickKey !== null && lastClickKey !== dblOpts.key)) {
@@ -410,9 +344,9 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
   }
 
   const dispose = () => {
-    cancelPending()
     activePress = null
     lastCompletedPress = null
+    activatedOnPointerDown = null
     lastTouchTap = null
     suppressNativeDblClickKey = null
   }
@@ -425,7 +359,6 @@ export function createTabTapController(opts?: { now?: () => number }): TabTapCon
     onRowClick,
     onRowDblClick,
     recordExternalClick,
-    cancelPending,
     dispose,
   }
 }

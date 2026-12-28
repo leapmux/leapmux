@@ -14,20 +14,27 @@ const log = createLogger('webgl-pool')
  * for the transient double-context that exists during an eviction hand-off and
  * for any other WebGL in the app.
  *
- * Only on-screen (`active && visible`) terminals ever compete for a slot, so
- * the realistic contender set is the number of visible tiles showing a
- * terminal -- almost always <= K. When it does exceed K (a pathological large
- * grid), the overflow terminals fall back to xterm's DOM renderer, which is
- * fully correct just not GPU-accelerated: eviction is a performance event,
- * never a corruption event.
+ * On-screen (`active && visible`) terminals always win slots ahead of warm
+ * background terminals. When on-screen terminals exceed K (a pathological large
+ * grid), overflow terminals fall back to xterm's DOM renderer, which is fully
+ * correct just not GPU-accelerated: eviction is a performance event, never a
+ * corruption event.
  */
 export const MAX_WEBGL_TERMINAL_CONTEXTS = 8
 
 /**
+ * Maximum number of off-screen (warm background) terminals that may retain an
+ * already-attached WebGL context across tab switches. On-screen and focused
+ * terminals strictly outrank retained background terminals, and total live
+ * contexts never exceed `MAX_WEBGL_TERMINAL_CONTEXTS`.
+ */
+export const MAX_BACKGROUND_WEBGL_CONTEXTS = 4
+
+/**
  * How many times a terminal may have its WebGL context force-dropped by the
  * browser before the pool stops re-attaching and leaves it on the DOM
- * renderer. Without this bound, a machine under system-wide GPU pressure
- * (other tabs/apps holding contexts) would thrash: lose -> re-attach -> lose,
+ * renderer. Without this cap, a machine under system-wide GPU pressure (other
+ * tabs/apps holding contexts) would thrash: lose -> re-attach -> lose,
  * spamming warnings and burning CPU instead of settling on the correct DOM
  * fallback. The counter resets when the terminal is released and re-acquired
  * (e.g. a tab switch) OR when a context survives CONTEXT_LOSS_BUDGET_RESET_MS
@@ -43,7 +50,7 @@ const MAX_CONTEXT_LOSS_RETRIES = 2
  * persistently-visible terminal (a split-tile pane never released to reset the
  * count) that loses its context more than MAX_CONTEXT_LOSS_RETRIES times over
  * its whole life -- even with hours of healthy uptime between losses -- would be
- * pinned to the DOM renderer forever. The window keeps the anti-thrash bound for
+ * pinned to the DOM renderer forever. The window keeps the anti-thrash cap for
  * genuinely rapid lose -> re-attach -> lose loops (each loss lands well inside
  * it) while letting a terminal recover after transient pressure eases.
  */
@@ -57,18 +64,27 @@ export interface WebglTerminalPool {
    * where mount order would otherwise decide.
    */
   acquire: (id: string, instance: TerminalInstance, opts?: { focused?: boolean }) => void
-  /** Relinquish a terminal's claim on a WebGL context (off-screen or disposed). */
-  release: (id: string) => void
+  /**
+   * Relinquish a terminal's on-screen claim on a WebGL context.
+   *
+   * Without `{ dispose: true }`, an already-attached WebGL context moves into
+   * the capped warm background LRU so quick tab switches avoid re-creating the
+   * WebGL context and glyph atlas. With `{ dispose: true }`, the context
+   * detaches synchronously and drops its slot immediately.
+   */
+  release: (id: string, opts?: { dispose?: boolean }) => void
   /** True when the terminal currently holds a live WebGL context. */
   has: (id: string) => boolean
   /** Number of terminals currently holding a live WebGL context. */
   size: () => number
-  /** Detach every context and reset all state. For HMR teardown and tests. */
+  /** Detach every context, remove listeners, and reset all state. For HMR teardown and tests. */
   disposeAll: () => void
 }
 
 export interface WebglTerminalPoolDeps {
   capacity: number
+  /** Cap on warm background WebGL contexts. Defaults to `MAX_BACKGROUND_WEBGL_CONTEXTS`. */
+  maxBackground?: number
   /**
    * Attach a WebGL renderer to the instance, wiring `onContextLoss` to the
    * supplied callback. Returns whether the attach succeeded (false when WebGL
@@ -83,6 +99,8 @@ export interface WebglTerminalPoolDeps {
    * tests can drive it deterministically; defaults to monotonicNow.
    */
   now?: () => number
+  /** Document observed for `visibilitychange` background eviction. Defaults to global `document`. */
+  document?: Document | undefined
 }
 
 type SlotState = 'dom' | 'pending' | 'webgl'
@@ -92,8 +110,9 @@ type SlotState = 'dom' | 'pending' | 'webgl'
  * facts that must describe the same terminal -- its instance, renderer state,
  * in-flight-attach token, and eligibility -- can't fall out of sync across the
  * detach/attach/loss paths that mutate them. The genuinely cross-cutting
- * structures (recency `order`, the `desired` on-screen set, `focusedId`) stay
- * separate because they relate ids to each other, not to one id's own state.
+ * structures (ordered `desired` on-screen set, ordered `retained` background
+ * set, and `focusedId`) stay separate because they relate ids to each other,
+ * not to one id's own state.
  */
 interface Slot {
   instance: TerminalInstance
@@ -110,7 +129,7 @@ interface Slot {
    * released, so we don't retry a doomed attach every tick.
    */
   ineligible: boolean
-  /** Count of browser-forced context losses, for the retry bound. */
+  /** Count of browser-forced context losses, for the retry cap. */
   contextLossCount: number
   /**
    * Monotonic time (ms) this slot last reached the 'webgl' state, or undefined
@@ -122,10 +141,12 @@ interface Slot {
 }
 
 /**
- * Bounds the number of live WebGL contexts across an unbounded number of
+ * Caps the number of live WebGL contexts across an arbitrary number of
  * terminals. Terminals render with xterm's DOM renderer by default; the pool
- * hands out at most `capacity` WebGL contexts to the most-recently-used
- * on-screen terminals and detaches the rest.
+ * hands out at most `capacity` WebGL contexts, prioritizing on-screen
+ * terminals (`desired`, with `focusedId` pinned first) ahead of warm
+ * background terminals (`retained`, capped at `maxBackground`), and detaches
+ * the rest.
  *
  * `attach`/`detach` are injected so the reconciliation logic is unit-testable
  * without a real GPU; the production singleton (`webglPool`) wires them to
@@ -140,17 +161,22 @@ interface Slot {
  */
 export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTerminalPool {
   const { capacity, attach, detach } = deps
+  const maxBackground = Math.max(0, Math.min(capacity, deps.maxBackground ?? MAX_BACKGROUND_WEBGL_CONTEXTS))
   const now = deps.now ?? monotonicNow
+  const doc = 'document' in deps
+    ? deps.document
+    : (typeof document !== 'undefined' ? document : undefined)
 
   // The per-id record for every terminal the pool knows about. A slot is
   // created on the first `acquire` for an id and dropped by `reconcile` once
-  // the id is released and has settled back on the DOM renderer.
+  // the id is neither desired nor retained and has settled back on the DOM renderer.
   const slots = new Map<string, Slot>()
-  // On-screen ids, ordered cold -> hot (hot end == most recently touched).
-  const order: string[] = []
+  // Insertion-ordered Sets (cold -> hot; delete + add moves an id to the hot end in O(1)).
   const desired = new Set<string>()
+  const retained = new Set<string>()
   let focusedId: string | null = null
   let reconcileScheduled = false
+  let visibilityListenerAttached = false
 
   // A slot "holds or is claiming a context" when it is attached ('webgl') or
   // mid-attach ('pending') -- both own a teardown obligation. The three paths
@@ -176,17 +202,6 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
     }
   }
 
-  function removeFromOrder(id: string) {
-    const i = order.indexOf(id)
-    if (i !== -1)
-      order.splice(i, 1)
-  }
-
-  function touch(id: string) {
-    removeFromOrder(id)
-    order.push(id)
-  }
-
   // An id turns ineligible once its attach threw (WebGL unavailable) or its
   // context-loss retries were exhausted; the mark stays until the id is
   // released. Eligible ids are the only ones `computeTarget` hands a context.
@@ -194,16 +209,60 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
     return !slots.get(id)?.ineligible
   }
 
-  // The set of ids that should hold a WebGL context right now: the focused
-  // terminal (pinned) plus the hottest desired ids until `capacity` is full.
+  function isDocumentHidden(): boolean {
+    return doc?.visibilityState === 'hidden'
+  }
+
+  function handleVisibilityChange() {
+    if (!isDocumentHidden() || retained.size === 0)
+      return
+    retained.clear()
+    reconcile()
+  }
+
+  function ensureVisibilityListener() {
+    if (!doc || visibilityListenerAttached)
+      return
+    doc.addEventListener('visibilitychange', handleVisibilityChange)
+    visibilityListenerAttached = true
+  }
+
+  function removeVisibilityListener() {
+    if (!doc || !visibilityListenerAttached)
+      return
+    doc.removeEventListener('visibilitychange', handleVisibilityChange)
+    visibilityListenerAttached = false
+  }
+
+  ensureVisibilityListener()
+
+  // The set of ids that should hold a WebGL context right now:
+  // 1) focused on-screen terminal,
+  // 2) hottest on-screen desired terminals up to `capacity`,
+  // 3) hottest warm background retained terminals up to `min(maxBackground, capacity - target.size)`.
   function computeTarget(): Set<string> {
     const target = new Set<string>()
     if (focusedId && desired.has(focusedId) && isEligible(focusedId))
       target.add(focusedId)
-    for (let i = order.length - 1; i >= 0 && target.size < capacity; i--) {
-      const id = order[i]
+    const desiredList = [...desired]
+    for (let i = desiredList.length - 1; i >= 0 && target.size < capacity; i--) {
+      const id = desiredList[i]
       if (id !== undefined && isEligible(id))
         target.add(id)
+    }
+    if (!isDocumentHidden() && maxBackground > 0 && target.size < capacity) {
+      let bgSlots = Math.min(maxBackground, capacity - target.size)
+      const retainedList = [...retained]
+      for (let i = retainedList.length - 1; i >= 0 && bgSlots > 0 && target.size < capacity; i--) {
+        const id = retainedList[i]
+        if (id === undefined || target.has(id))
+          continue
+        const slot = slots.get(id)
+        if (slot && !slot.ineligible && slot.state === 'webgl' && slot.instance.terminal.element?.isConnected) {
+          target.add(id)
+          bgSlots--
+        }
+      }
     }
     return target
   }
@@ -223,8 +282,10 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
 
     // Detach anything attached or mid-attach that no longer belongs.
     for (const [id, slot] of slots) {
-      if (holdsContext(slot) && !target.has(id))
+      if (holdsContext(slot) && !target.has(id)) {
+        retained.delete(id)
         doDetach(id)
+      }
     }
 
     // Attach any target id not already attached or mid-attach.
@@ -233,9 +294,9 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
         doAttach(id)
     }
 
-    // Drop the slot for ids that are fully released and settled on DOM.
+    // Drop the slot for ids that are neither desired nor retained and have settled on DOM.
     for (const [id, slot] of [...slots]) {
-      if (!desired.has(id) && slot.state === 'dom')
+      if (!desired.has(id) && !retained.has(id) && slot.state === 'dom')
         slots.delete(id)
     }
   }
@@ -314,7 +375,7 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
   // The browser force-dropped this terminal's GPU context. Treat it as an
   // involuntary detach and let reconcile re-attach if the terminal is still
   // desired and within capacity -- NOT a user-level release, which would
-  // permanently demote a still-visible terminal to the DOM renderer. Bound the
+  // permanently demote a still-visible terminal to the DOM renderer. Cap the
   // re-attach so a machine under system-wide GPU pressure settles on DOM
   // instead of thrashing lose -> re-attach -> lose forever.
   function onContextLoss(id: string) {
@@ -328,12 +389,17 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
     if (slot?.attachedAt !== undefined && now() - slot.attachedAt > CONTEXT_LOSS_BUDGET_RESET_MS)
       slot.contextLossCount = 0
 
+    // Under GPU pressure, drop all warm background slots so hidden terminals
+    // release their contexts immediately and never re-attach.
+    retained.clear()
     // Same teardown as a voluntary eviction (dispose the addon, invalidate any
     // in-flight attach, reset the slot to 'dom'); the loss-count bookkeeping and
     // reschedule below are what make it involuntary.
     doDetach(id)
-    if (!slot)
+    if (!slot) {
+      scheduleReconcile()
       return
+    }
     slot.contextLossCount++
     if (slot.contextLossCount > MAX_CONTEXT_LOSS_RETRIES) {
       slot.ineligible = true
@@ -344,6 +410,8 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
 
   return {
     acquire(id, instance, opts) {
+      ensureVisibilityListener()
+      retained.delete(id)
       const existing = slots.get(id)
       if (!existing) {
         // First time this id is on-screen: give it a slot on the DOM renderer.
@@ -373,8 +441,8 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
         existing.ineligible = false
         existing.contextLossCount = 0
       }
+      desired.delete(id)
       desired.add(id)
-      touch(id)
       if (opts?.focused)
         focusedId = id
       else if (focusedId === id)
@@ -382,19 +450,47 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
       scheduleReconcile()
     },
 
-    release(id) {
+    release(id, opts) {
       desired.delete(id)
-      removeFromOrder(id)
-      // Reset the retry budget so a later re-acquire (e.g. a tab switch back)
-      // gets a fresh attempt. The slot itself is dropped by the next reconcile
-      // once it has settled back on DOM.
+      if (focusedId === id)
+        focusedId = null
+
       const slot = slots.get(id)
+      if (opts?.dispose) {
+        retained.delete(id)
+        if (slot) {
+          if (holdsContext(slot))
+            doDetach(id)
+          else
+            slot.epoch++
+          slots.delete(id)
+        }
+        scheduleReconcile()
+        return
+      }
+
+      // Reset the retry budget so a later re-acquire (e.g. a tab switch back)
+      // gets a fresh attempt. An attached context moves into the warm
+      // background set when budget allows; otherwise the next reconcile drops it.
       if (slot) {
         slot.ineligible = false
         slot.contextLossCount = 0
+        if (
+          slot.state === 'webgl'
+          && maxBackground > 0
+          && !isDocumentHidden()
+          && slot.instance.terminal.element?.isConnected
+        ) {
+          retained.delete(id)
+          retained.add(id)
+        }
+        else {
+          retained.delete(id)
+        }
       }
-      if (focusedId === id)
-        focusedId = null
+      else {
+        retained.delete(id)
+      }
       scheduleReconcile()
     },
 
@@ -412,13 +508,14 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
     },
 
     disposeAll() {
+      removeVisibilityListener()
       for (const [id, slot] of slots) {
         if (holdsContext(slot))
           safeDetach(id)
       }
       slots.clear()
-      order.length = 0
       desired.clear()
+      retained.clear()
       focusedId = null
       reconcileScheduled = false
     },

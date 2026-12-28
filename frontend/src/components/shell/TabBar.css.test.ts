@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { closingTabSelectors } from '~/styles/tokens'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
 
 const source = readFileSync(
@@ -10,7 +11,7 @@ const source = readFileSync(
 )
 
 describe('TabBar.css', () => {
-  it('overlays tabClose over tabTrailingResting inside tabTrailingSlot on desktop strip tabs and swaps on hover, focus, or closing', () => {
+  it('overlays tabClose over tabTrailingResting inside tabTrailingSlot on desktop strip tabs and swaps on hover or focus', () => {
     const slot = extractStyleCallBlock(source, 'tabTrailingSlot')
     expect(slot).toContain(`position: 'relative'`)
     expect(slot).toContain(`width: '16px'`)
@@ -29,8 +30,16 @@ describe('TabBar.css', () => {
       /globalStyle\(`\$\{tab\}:hover \$\{tabTrailingSlot\}:has\(\$\{tabTrailingResting\}\) \$\{tabClose\}`[\s\S]{0,120}?opacity:\s*1[\s\S]{0,80}?pointerEvents:\s*'auto'/,
     )
     expect(source).toMatch(
-      /\$\{tab\} \$\{tabTrailingSlot\}:has\(\$\{tabClose\}:is\(:focus-visible, \[data-closing="true"\]\)\) \$\{tabTrailingResting\}`[\s\S]{0,80}?opacity:\s*0/,
+      /\$\{tab\} \$\{tabTrailingSlot\}:has\(\$\{tabClose\}:focus-visible\) \$\{tabTrailingResting\}`[\s\S]{0,80}?opacity:\s*0/,
     )
+  })
+
+  it('dims desktop tabs, mobile chips, and sheet rows when data-closing is true', () => {
+    expect(closingTabSelectors['&[data-closing="true"]']).toEqual({ opacity: 0.6 })
+    for (const name of ['tab', 'tabChip', 'sheetRow']) {
+      const block = extractStyleCallBlock(source, name)
+      expect(block).toContain('...closingTabSelectors')
+    }
   })
 
   it('keeps coarse-pointer active tabs, micro tabs, and mobile sheet rows free of overlap or hidden dots', () => {

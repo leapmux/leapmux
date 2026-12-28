@@ -24,12 +24,15 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
+import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { isWorkspaceExpanded, setWorkspacesExpanded, toggleWorkspaceExpanded } from './expandedWorkspaces'
 import { revealCurrentTabOnLoad } from './revealCurrentTabOnLoad'
+import { isTabPlacementSettling, revealSidebarTab } from './revealSidebarTab'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
 import * as styles from './workspaceList.css'
@@ -41,7 +44,7 @@ import {
   toggleSectionFilter,
 } from './workspaceListState'
 import { isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
-import { isPendingCandidateTab, sumDiffStatsFromTabs } from './workspaceTabTree.model'
+import { isPendingCandidateTab, sumDiffStatsFromTabs, tabBuildKey } from './workspaceTabTree.model'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
 function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
@@ -62,6 +65,8 @@ export interface WorkspaceSectionContentProps {
   isArchived: (workspaceId: string) => boolean
   isWorkspaceLoading: (id: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => Tab[]
+  /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
+  getTabMru: (tabId: string) => number | undefined
   displayedTabKey: string | null
   /**
    * Tile ids in their top-left-first traversal order for the given
@@ -157,6 +162,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
   const [listEl, setListEl] = createSignal<HTMLElement>()
   const workspaceRows = new Map<string, Accessor<HTMLElement | undefined>>()
+  const currentRow = () => {
+    const id = props.activeWorkspaceId
+    const row = id
+      ? workspaceRows.get(id)?.()
+      : undefined
+    if (!id || !row || !isWorkspaceExpanded(id))
+      return row
+    // A collapsed group hides its tabs, and its own row then contains the current one.
+    return row.nextElementSibling?.querySelector<HTMLElement>('[data-tab-key][aria-current="true"], [data-contains-current]')
+      ?? row
+  }
   // A Worker that still connects has not reported the folders of its tabs, so
   // these rows can still move to another group. An offline Worker reports none.
   const rowsLoading = (id: string) =>
@@ -167,17 +183,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   revealCurrentTabOnLoad({
     scroller: () => props.scroller?.(),
     list: listEl,
-    currentRow: () => {
-      const id = props.activeWorkspaceId
-      const row = id
-        ? workspaceRows.get(id)?.()
-        : undefined
-      if (!id || !row || !isWorkspaceExpanded(id))
-        return row
-      // A collapsed group hides its tabs, and its own row then contains the current one.
-      return row.nextElementSibling?.querySelector<HTMLElement>('[data-tab-key][aria-current="true"], [data-contains-current]')
-        ?? row
-    },
+    currentRow,
     currentTabKey: () => props.displayedTabKey,
     loaded: () => (props.isSynced ?? true)
       && props.activeWorkspaceId !== null
@@ -190,6 +196,25 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     const map = new Map<string, Workspace>()
     for (const w of props.workspaces) map.set(w.id, w)
     return map
+  })
+
+  revealSidebarTab({
+    scroller: () => props.scroller?.(),
+    list: listEl,
+    request: () => props.tabItemOps?.sidebarTabReveal,
+    onHandled: revision => props.tabItemOps?.onSidebarTabRevealHandled?.(revision),
+    hasWorkspace: id => workspaceById().has(id),
+    currentRow,
+    isCurrent: req => props.activeWorkspaceId === req.workspaceId && props.displayedTabKey === req.tabKey,
+    placement: (req) => {
+      const tab = props.getTabsForWorkspace(req.workspaceId).find(t => tabKey(t) === req.tabKey)
+      if (!tab)
+        return { key: '', settling: false }
+      return {
+        key: tabBuildKey(tab, props.repoGitStore),
+        settling: isTabPlacementSettling(tab, props.repoGitStore, props.resolvePendingReason),
+      }
+    },
   })
 
   const renameSession = createInlineRenameSession<Workspace>({
@@ -206,10 +231,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
   createEffect(on(() => Boolean(props.tabItemOps?.mobileDrawerOpen), (open, prevOpen) => {
-    if (prevOpen && !open) {
-      tapController.cancelPending()
+    if (prevOpen && !open)
       renameSession.cancelEdit()
-    }
   }))
 
   /**
@@ -368,8 +391,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               const tapHandlers = bindTabRowTapHandlers(tapController, {
                 key: () => id,
                 canRename: () => renameSession.canRename(workspace()),
-                deferSingleTap: () => Boolean(props.tabItemOps?.mobileDrawerOpen),
-                rowEl: () => rowEl(),
                 shouldSuppressClick: () => {
                   if (!wasDragging)
                     return false
@@ -525,6 +546,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           sectionName={props.sectionName}
                           isArchived={props.isArchived(id)}
                           getTabs={tabs}
+                          getTabMru={props.getTabMru}
                           repoGitStore={props.repoGitStore}
                           {...(props.workerInfoFn !== undefined
                             ? { workerInfoFn: props.workerInfoFn }
@@ -567,16 +589,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           ? props.displayedTabKey
                           : null}
                         onTabClick={(type, tabId) => {
-                          // Select first, then switch. Both orders work now —
-                          // every workspace's tabs are in the projection, so the
-                          // clicked tab is selectable before its workspace is on
-                          // screen. This used to hand the choice off through
-                          // sessionStorage for the restore path to pick up,
-                          // because the tab did not exist in any live store
-                          // until the switch had finished loading it.
-                          props.onTabClick(type, tabId)
-                          if (id !== props.activeWorkspaceId)
-                            props.onSelect(id)
+                          // Batch selection and cross-workspace switch under one outer
+                          // trace so reactive subscribers reconcile once and inner traces
+                          // do not report `batchEnd` before the outer batch flushes.
+                          const onTabClick = props.onTabClick
+                          const onSelect = props.onSelect
+                          const switchWorkspace = id !== props.activeWorkspaceId
+                          runTabSwitchTrace('reveal', tabId, () => {
+                            onTabClick(type, tabId)
+                            if (switchWorkspace)
+                              onSelect(id)
+                          })
                         }}
                         {...(props.tabItemOps !== undefined
                           ? { tabItemOps: props.tabItemOps }

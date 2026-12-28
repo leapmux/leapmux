@@ -1,13 +1,17 @@
-import type { SyncLocalKey } from '~/lib/browserStorage'
+import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
-import { createEffect } from 'solid-js'
+import { createEffect, onCleanup, untrack } from 'solid-js'
+import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import {
   localStorageHas,
   localStorageRemove,
   localStorageSetIfChanged,
+  onBeforeStorageFlush,
+  onStorageAccountChange,
   STORAGE_DEDUP_REFRESH_INTERVAL_MS,
+  storageAccountId,
 } from '~/lib/browserStorage'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
 
@@ -39,6 +43,15 @@ import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenc
  *   - `isSettled(wsId)` makes it structurally impossible for persistence to
  *     overwrite IndexedDB before `restoreTabSelection` completes restoration,
  *     regardless of SolidJS observer order.
+ *
+ * Writes coalesce onto one post-paint animation frame via
+ * `scheduleDeferredFrame` so tab switches paint first:
+ *   - Switching to another workspace flushes any pending write for an outgoing
+ *     workspace that still exists within the same account.
+ *   - `onBeforeStorageFlush` flushes pending writes synchronously on
+ *     `pagehide` and `visibilitychange`.
+ *   - `onStorageAccountChange` cancels pending writes without leaking them into
+ *     the incoming account.
  */
 export interface UseTabPersistenceOpts {
   selection: TabSelectionStore
@@ -95,6 +108,12 @@ export function createDedupedStorageWriter() {
   }
 }
 
+interface PendingSlotWrite {
+  accountId: StorageAccount | null
+  wsId: string
+  run: () => void
+}
+
 export function useTabPersistence(opts: UseTabPersistenceOpts) {
   const {
     selection,
@@ -108,16 +127,104 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
   } = opts
   const storage = createDedupedStorageWriter()
 
+  // One shared deferred-frame queue and one pair of storage lifecycle listeners
+  // serve all three persistence effects so every switch schedules at most one
+  // post-paint frame.
+  const pendingSlots: Array<PendingSlotWrite | undefined> = []
+  let cancelFrame: (() => void) | undefined
+
+  const canFlushEntry = (entry: PendingSlotWrite): boolean =>
+    entry.accountId !== null
+    && storageAccountId() === entry.accountId
+    && untrack(() => hasWorkspace(entry.wsId))
+
+  const cancelFrameIfIdle = () => {
+    if (cancelFrame && pendingSlots.every(entry => entry === undefined)) {
+      cancelFrame()
+      cancelFrame = undefined
+    }
+  }
+
+  const cancelAllPending = () => {
+    cancelFrame?.()
+    cancelFrame = undefined
+    pendingSlots.fill(undefined)
+  }
+
+  const flushSlot = (slotIndex: number) => {
+    const entry = pendingSlots[slotIndex]
+    if (!entry)
+      return
+    pendingSlots[slotIndex] = undefined
+    cancelFrameIfIdle()
+    if (canFlushEntry(entry))
+      entry.run()
+  }
+
+  const flushAllPending = () => {
+    cancelFrame?.()
+    cancelFrame = undefined
+    for (let i = 0; i < pendingSlots.length; i++) {
+      const entry = pendingSlots[i]
+      if (!entry)
+        continue
+      pendingSlots[i] = undefined
+      if (canFlushEntry(entry))
+        entry.run()
+    }
+  }
+
+  const scheduleSharedFrame = () => {
+    if (cancelFrame)
+      return
+    let fired = false
+    const cancel = scheduleDeferredFrame(() => {
+      fired = true
+      cancelFrame = undefined
+      flushAllPending()
+    })
+    if (!fired)
+      cancelFrame = cancel
+  }
+
+  onCleanup(onStorageAccountChange(cancelAllPending))
+  onCleanup(onBeforeStorageFlush(flushAllPending))
+  onCleanup(cancelAllPending)
+
   /**
-   * Run `write` for the active workspace once bootstrap, projection, tree
-   * readiness, and restore settlement all hold.
+   * Schedule a post-paint write for the active workspace once bootstrap,
+   * projection, tree readiness, and restore settlement all hold.
    */
-  function gatedEffect(write: (wsId: string) => void): void {
+  function gatedEffect(prepareWrite: (wsId: string) => (() => void) | null): void {
+    const slotIndex = pendingSlots.length
+    pendingSlots.push(undefined)
+
     createEffect(() => {
       const wsId = getActiveWorkspaceId()
-      if (!wsId || !isBootstrapped() || !hasWorkspace(wsId) || !hasProjectedTree(wsId) || !isSettled(wsId))
+      // Before readiness checks: if a pending deferred write belongs to a
+      // different workspace that still exists within the same account, flush
+      // it synchronously so rapid switches (including to an unsettled
+      // workspace) never drop the outgoing workspace's selection.
+      const prev = pendingSlots[slotIndex]
+      if (prev && prev.wsId !== wsId)
+        flushSlot(slotIndex)
+      if (!wsId || !isBootstrapped() || !hasWorkspace(wsId) || !hasProjectedTree(wsId) || !isSettled(wsId)) {
+        pendingSlots[slotIndex] = undefined
+        cancelFrameIfIdle()
         return
-      write(wsId)
+      }
+      const run = prepareWrite(wsId)
+      if (!run) {
+        pendingSlots[slotIndex] = undefined
+        cancelFrameIfIdle()
+        return
+      }
+      pendingSlots[slotIndex] = {
+        accountId: storageAccountId(),
+        wsId,
+        run,
+      }
+      scheduleSharedFrame()
     })
   }
 
@@ -127,10 +234,12 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
     // means the workspace has no tabs at all: clear so a future restore does
     // not spend its restore attempt on a pointer to nothing.
     const key = selection.activeKeyForWorkspace(wsId)
-    if (key)
-      storage.write(activeTabKey(wsId), key)
-    else
-      storage.clear(activeTabKey(wsId))
+    return () => {
+      if (key)
+        storage.write(activeTabKey(wsId), key)
+      else
+        storage.clear(activeTabKey(wsId))
+    }
   })
 
   gatedEffect((wsId) => {
@@ -161,12 +270,14 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
       if (healed)
         live.push([tileId, healed])
     }
-    if (live.length > 0)
-      storage.write(key, JSON.stringify(Object.fromEntries(live)))
-    // Every tile this workspace owns has lost its tab, so the stored snapshot
-    // names nothing that exists — clear rather than leave a stale map.
-    else
-      storage.clear(key)
+    return () => {
+      if (live.length > 0)
+        storage.write(key, JSON.stringify(Object.fromEntries(live)))
+      // Every tile this workspace owns has lost its tab, so the stored snapshot
+      // specifies nothing that exists — clear rather than leave a stale map.
+      else
+        storage.clear(key)
+    }
   })
 
   gatedEffect((wsId) => {
@@ -175,8 +286,8 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
     // and persisting a synthesised answer records a choice the user never made
     // — its own doc says "a synthesised answer would be a wrong yes". On the
     // next load that id is restored as if chosen, and if the real first leaf
-    // has since changed (another client split or closed the root tile) it names
-    // a tile that no longer exists.
+    // has since changed (another client split or closed the root tile) it
+    // identifies a tile that no longer exists.
     const focusedTileId = layoutStore.focusedTileIdFor(wsId)
     // Deliberately has no clear branch at all, unlike the two effects above.
     // All three persist a user CHOICE, but only theirs can be told apart from
@@ -186,7 +297,9 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
     // tile is dead" — and clearing on it would destroy a persisted choice.
     // `useFocusInvariant` is what repairs a focused tile that really did disappear.
     if (!focusedTileId)
-      return
-    storage.write(focusedTileKey(wsId), focusedTileId)
+      return null
+    return () => {
+      storage.write(focusedTileKey(wsId), focusedTileId)
+    }
   })
 }

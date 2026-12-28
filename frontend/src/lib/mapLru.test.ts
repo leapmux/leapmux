@@ -247,4 +247,30 @@ describe('createBudgetedLru', () => {
     expect(single.has('inf')).toBe(true)
     expect(single.totalCost).toBe(0)
   })
+
+  it('deletes individual keys, decrements totalCost accurately, and returns false for missing keys', () => {
+    const cache = createBudgetedLru<string, string>({
+      maxEntries: 3,
+      maxCost: 10,
+      cost: (k, v) => k.length + v.length,
+    })
+
+    cache.set('a', '1234') // cost 5
+    cache.set('b', '5678') // cost 5 -> total 10
+    expect(cache.delete('missing')).toBe(false)
+    expect(cache.size).toBe(2)
+    expect(cache.totalCost).toBe(10)
+
+    expect(cache.delete('a')).toBe(true)
+    expect(cache.size).toBe(1)
+    expect(cache.totalCost).toBe(5)
+    expect(cache.has('a')).toBe(false)
+
+    // Freed budget allows inserting 'c' (cost 5) without evicting 'b'.
+    cache.set('c', '9012')
+    expect(cache.size).toBe(2)
+    expect(cache.totalCost).toBe(10)
+    expect(cache.has('b')).toBe(true)
+    expect(cache.has('c')).toBe(true)
+  })
 })

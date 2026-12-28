@@ -2,7 +2,7 @@ import type { Accessor } from 'solid-js'
 import type { TreeNodeData } from './directoryTreeState'
 import type { DirectoryListing } from '~/generated/proto/leapmux/v1/file_pb'
 import type { PathFlavor } from '~/lib/paths'
-import { createEffect, createSignal, on } from 'solid-js'
+import { createComputed, createEffect, createSignal, on, untrack } from 'solid-js'
 import { workerFile } from '~/api/workerRpc'
 import { formatErrorMessage } from '~/lib/errors'
 import { join, relativeUnder, split } from '~/lib/paths'
@@ -247,19 +247,19 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
   /**
    * List one directory and cache it, whatever is already in flight for it.
    *
-   * The worker is CAPTURED, not read again in the callback: the props can move
-   * to another worker while the request is open, and two workers routinely
-   * share a path -- every POSIX worker roots the picker at `/`. Without the
-   * guard the answer lands in the next worker's tree, which then shows one
-   * machine's directories labelled as another's.
+   * The cache key is CAPTURED, not read again in the callback: the tree can
+   * move to another worker, root, showFiles mode, or account session while the
+   * request is open, and two targets routinely share a path. Without the guard
+   * the answer lands in the next target's store.
    */
   const refetchChildren = (path: string): Promise<void> => {
-    const workerId = opts.workerId()
-    const showFiles = opts.showFiles()
+    const cacheKey = untrack(opts.cacheKey)
+    const workerId = untrack(opts.workerId)
+    const showFiles = untrack(opts.showFiles)
     const work = loadChildren(workerId, path, showFiles)
 
       .then((result) => {
-        if (workerId !== opts.workerId())
+        if (cacheKey !== untrack(opts.cacheKey))
           return
         opts.setChildren(path, result.entries, result.truncated, result.totalEntries)
       })
@@ -268,7 +268,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
         // A failed listing leaves the node collapsed, and now says why. This
         // is the only surface for it: the tree's one error slot belongs to the
         // FIRST load, so a per-node failure used to disappear entirely.
-        if (workerId === opts.workerId())
+        if (cacheKey === untrack(opts.cacheKey))
           opts.setUnreadable(path, formatErrorMessage(err, 'cannot be read'))
       })
     return claimInFlight([path], work)
@@ -294,13 +294,17 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
     return refetchChildren(path)
   }
 
-  // BEFORE the chain effect below, so on a cacheKey change this runs first and
-  // that effect reads a loader with nothing stale in it. Solid runs effects in
-  // creation order, so the position of this call is the guarantee.
-  createEffect(on(opts.cacheKey, () => {
+  // Reset cache-scoped loader state in `createComputed`, which SolidJS always
+  // schedules ahead of `createEffect`. This invalidates in-flight chain loads,
+  // clears stale claims and `loading`/`error` state, and drops `lastChainKey`
+  // before the chain-load effect below reads the new cache.
+  createComputed(on(opts.cacheKey, () => {
+    ++loadVersion
     clearInFlight()
     lastChainKey = ''
-  }))
+    setLoading(false)
+    setError(null)
+  }, { defer: true }))
 
   /**
    * The chain, minus a target the tree already knows is a FILE.
@@ -333,6 +337,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
   // through the per-node cascade alone costs four SEQUENTIAL requests, because
   // each level can only ask once the previous level's listing mounted it.
   createEffect(() => {
+    opts.cacheKey()
     const workerId = opts.workerId()
     const root = opts.rootPath()
     const target = opts.revealTarget()

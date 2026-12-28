@@ -3,6 +3,7 @@ import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createStore } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATCH_UP_GAP_LIMIT } from '~/generated/contracts/chat-history'
+import { deferred } from '~/test-support/async'
 
 // listAgentMessages is the only external dependency; hoist the mock so the factory
 // can reference it (vi.mock is hoisted above imports).
@@ -1309,5 +1310,44 @@ describe('chatHistoryPaginator background-task snapshot', () => {
     await h.paginator.loadInitialMessages('w', 'a')
 
     expect(h.replaceGoal).not.toHaveBeenCalled()
+  })
+
+  it('supersedes an aborted loadInitialMessages awaiting finally on rapid bounce instead of short-circuiting', async () => {
+    const h = harness({ messages: [] })
+    const firstDeferred = deferred<ReturnType<typeof latestPage>>()
+    const secondDeferred = deferred<ReturnType<typeof latestPage>>()
+    let firstSignal: AbortSignal | undefined
+    let secondSignal: AbortSignal | undefined
+    listAgentMessages
+      .mockImplementationOnce((_w, _req, opts) => {
+        firstSignal = opts?.signal
+        return firstDeferred.promise
+      })
+      .mockImplementationOnce((_w, _req, opts) => {
+        secondSignal = opts?.signal
+        return secondDeferred.promise
+      })
+
+    const firstController = new AbortController()
+    const firstPromise = h.paginator.loadInitialMessages('w', 'a', firstController.signal)
+    expect(listAgentMessages).toHaveBeenCalledTimes(1)
+    expect(firstSignal?.aborted).toBe(false)
+
+    // Abort the first fetch (e.g. A -> B), then bounce back (B -> A) before the
+    // first RPC rejects/settles its `finally` block.
+    firstController.abort()
+    expect(firstSignal?.aborted).toBe(true)
+    expect(h.state.fetchingOlder.a).toBe(false)
+
+    const secondController = new AbortController()
+    const secondPromise = h.paginator.loadInitialMessages('w', 'a', secondController.signal)
+    expect(listAgentMessages).toHaveBeenCalledTimes(2)
+    expect(secondSignal?.aborted).toBe(false)
+
+    firstDeferred.reject(new DOMException('aborted', 'AbortError'))
+    secondDeferred.resolve(latestPage(false))
+    await Promise.all([firstPromise, secondPromise])
+
+    expect(h.applyMessages).toHaveBeenCalledTimes(1)
   })
 })

@@ -21,6 +21,7 @@ import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, openTerminalViaUI, queuePauseButton, sendMessage, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -250,6 +251,17 @@ test.describe('mobile tab sheet (phone)', () => {
 
     // The hold did not also reorder anything.
     expect(await sheetOrder(rows)).toEqual(before)
+
+    // Inline rename stays reachable from the row context menu after removing the 250 ms tap delay.
+    // Re-key by data-tab-id because the text span is replaced by <input> during inline rename.
+    const alphaId = (await alphaRow.getAttribute('data-tab-id'))!
+    const alphaById = rows.and(page.locator(tabIdSelector(alphaId)))
+    await menu.getByRole('menuitem', { name: 'Rename' }).tap()
+    const renameInput = alphaById.getByTestId('tab-rename-input')
+    await expect(renameInput).toBeVisible()
+    await renameInput.fill('Alpha Renamed')
+    await renameInput.press('Enter')
+    await expect(alphaById).toContainText('Alpha Renamed')
   })
 
   async function heldMenu(page: Page, agentId: string) {
@@ -555,6 +567,39 @@ test.describe('mobile drawers (phone)', () => {
     await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
   })
 
+  test('switches workspaces and closes the mobile drawer on a single workspace-row tap', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const second = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Second Mobile Workspace', {
+      agentTitles: ['Second Tab'],
+    })
+
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
+    await workspacesToggle.tap()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const drawer = page.getByTestId('mobile-drawer-left')
+    await expect(drawer).toBeInViewport()
+    await stableBox(drawer)
+
+    const firstRow = drawer.getByTestId(`workspace-item-${authenticatedWorkspace.workspaceId}`)
+    const secondRow = drawer.getByTestId(`workspace-item-${second.workspaceId}`)
+    await expect(firstRow).toHaveAttribute('data-active', 'true')
+    await expect(secondRow).toHaveAttribute('data-active', 'false')
+
+    await secondRow.scrollIntoViewIfNeeded()
+    const secondTitle = secondRow.getByTestId('workspace-title')
+    await expect(secondTitle).toBeInViewport()
+    const secondTitleBox = await stableBox(secondTitle)
+    await touchTap(page, {
+      x: secondTitleBox.x + secondTitleBox.width / 2,
+      y: secondTitleBox.y + secondTitleBox.height / 2,
+    })
+
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(secondRow).toHaveAttribute('data-active', 'true')
+    await expect(firstRow).toHaveAttribute('data-active', 'false')
+    await expect(page.getByTestId('tab-chip')).toContainText('Second Tab')
+  })
+
   test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
     await sendScriptedMarkdownTurn(page, modelScript, {
       prompt: 'Show a table.',
@@ -596,7 +641,8 @@ test.describe('mobile drawers (phone)', () => {
     const drawer = page.getByTestId('mobile-drawer-left')
     const firstAgent = drawer.locator('[data-testid="tab-tree-leaf"]').filter({ hasNotText: 'Alert shell' }).first()
     await expect(firstAgent).toBeInViewport()
-    const firstAgentBox = await stableBox(firstAgent)
+    const firstAgentLabel = firstAgent.getByTestId('sidebar-tab-label')
+    const firstAgentBox = await stableBox(firstAgentLabel)
     await touchTap(page, { x: firstAgentBox.x + firstAgentBox.width / 2, y: firstAgentBox.y + firstAgentBox.height / 2 })
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
 
@@ -1236,7 +1282,9 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toBeVisible()
 
     // Select Alpha explicitly so we know which tab is active and which is inactive.
-    await alphaTab.tap()
+    // Target the <button role="tab"> body rather than the outer group's center,
+    // which lands on the 24 px coarse-pointer DragHandle when inactive tabs shrink.
+    await alphaTab.getByRole('tab').tap()
     await expect(alphaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaTab).toHaveAttribute('aria-selected', 'false')
 
@@ -1250,7 +1298,7 @@ test.describe('tablet touch (desktop layout)', () => {
     expect(alphaCloseBox.height).toBeGreaterThanOrEqual(28)
 
     // Switching to Beta reveals Beta's close button and hides Alpha's.
-    await betaTab.tap()
+    await betaTab.getByRole('tab').tap()
     await expect(betaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaClose).toBeVisible()
     await expect(alphaClose).toBeHidden()

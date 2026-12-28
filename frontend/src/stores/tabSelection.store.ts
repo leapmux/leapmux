@@ -51,11 +51,13 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
   function mruHead(tabs: readonly Tab[]): string | null {
     if (tabs.length === 0)
       return null
+    if (tabs.length > 1)
+      metadata.mruVersion()
     let best = tabs[0]
     if (best === undefined)
       return null
     for (const t of tabs) {
-      if ((t.mru ?? 0) > (best.mru ?? 0))
+      if ((metadata.getMru(t.id) ?? 0) > (metadata.getMru(best.id) ?? 0))
         best = t
     }
     return tabKey(best)

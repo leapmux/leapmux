@@ -183,4 +183,64 @@ describe('TabTypeIcon', () => {
 
     Object.defineProperty(frame, 'getAnimations', { value: originalGetAnimations, configurable: true })
   })
+
+  it('replaces the tab icon with a spinner and suppresses working animation while closing', () => {
+    const [closing, setClosing] = createSignal(false)
+    const { container } = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.AGENT,
+          id: 'a-close',
+          workspaceId: 'ws-1',
+          agentProvider: AgentProvider.CLAUDE_CODE,
+        }}
+        working={true}
+        closing={closing()}
+        class="custom-tab-icon"
+      />
+    ))
+
+    expect(container.querySelector('[data-testid="tab-closing-spinner"]')).toBeNull()
+    expect(container.querySelector('[data-working="true"]')).not.toBeNull()
+    expect(container.querySelector(`.${styles.workingFrame}`)).not.toBeNull()
+
+    setClosing(true)
+    const spinner = container.querySelector('[data-testid="tab-closing-spinner"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner?.classList.contains('custom-tab-icon')).toBe(true)
+    expect(spinner?.classList.contains('lucide-loader-circle')).toBe(true)
+    expect(container.querySelector('[data-working]')).toBeNull()
+    expect(container.querySelector(`.${styles.workingFrame}`)).toBeNull()
+
+    setClosing(false)
+    expect(container.querySelector('[data-testid="tab-closing-spinner"]')).toBeNull()
+    expect(container.querySelector('[data-working="true"]')).not.toBeNull()
+
+    const terminal = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.TERMINAL,
+          id: 't-close',
+          workspaceId: 'ws-1',
+        }}
+        working={true}
+        closing={true}
+      />
+    ))
+    expect(terminal.container.querySelector('[data-testid="tab-closing-spinner"]')).not.toBeNull()
+    expect(terminal.container.querySelector('[data-working]')).toBeNull()
+
+    const file = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.FILE,
+          id: 'f-close',
+          workspaceId: 'ws-1',
+        }}
+        closing={true}
+      />
+    ))
+    expect(file.container.querySelector('[data-testid="tab-closing-spinner"]')).not.toBeNull()
+    expect(file.container.querySelector('.lucide-file-text')).toBeNull()
+  })
 })

@@ -120,4 +120,16 @@ describe('EntityRef components', () => {
     expect(svg.getAttribute('role')).toBeNull()
     expect(svg.getAttribute('aria-label')).toBeNull()
   })
+
+  it('forwards closing to TabTypeIcon while keeping WorkerIcon visible on multi-Worker tabs', () => {
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <TabRef tab={terminalTab('t-closing', 'w2')} label="zsh" closing={true} data-testid="closing-tab" />
+      </WorkerRegistryProvider>
+    ))
+    const svgs = container.querySelectorAll('[data-testid="closing-tab"] svg')
+    expect(svgs).toHaveLength(2)
+    expect(svgs[0]!.getAttribute('data-testid')).toBe('tab-closing-spinner')
+    expect(svgs[1]!.getAttribute('data-testid')).toBe('worker-icon')
+  })
 })

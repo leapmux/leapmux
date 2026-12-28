@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
+import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import {
@@ -12,8 +13,10 @@ import {
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { FileInfoSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import * as readGitBlobModule from '~/lib/readGitBlob'
 import { artifactListPage } from '~/test-support/artifactListPage'
+import { deferred } from '~/test-support/async'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
@@ -494,5 +497,116 @@ describe('FileViewer artifact promotion', () => {
     resolvePublish(makePublishResponse('fam-target', 'fam-target-r3', 3n, 'Architecture Spec'))
     await Promise.resolve()
     expect(onOpenArtifact).not.toHaveBeenCalled()
+  })
+
+  it('retains matchedFamily across clean hide/show, refreshes on invalidation/mode/online changes, and clears immediately on filePath or account switch', async () => {
+    setStorageAccountForTests('fv-user-1')
+    const [visible, setVisible] = createSignal(true)
+    const [workerOnline, setWorkerOnline] = createSignal(true)
+    const [fileViewMode, setFileViewMode] = createSignal<'working' | 'unified-diff'>('working')
+    const [filePath, setFilePath] = createSignal('/repo/docs/notes.md')
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
+      artifacts: [
+        makeSummary('art-1', 'Design Doc', 2n, '/repo/docs/notes.md'),
+      ],
+      nextCursor: '',
+    }))
+
+    render(() => (
+      <FileViewer
+        workerId="w1"
+        workspaceId="ws1"
+        filePath={filePath()}
+        rootPath="/repo"
+        visible={visible()}
+        workerOnline={workerOnline()}
+        fileViewMode={fileViewMode()}
+      />
+    ))
+
+    const openSaveArtifactMenu = async () => {
+      const trigger = await screen.findByTestId('file-save-artifact-trigger')
+      await waitFor(() => expect(trigger).toBeEnabled())
+      if (trigger.getAttribute('aria-expanded') !== 'true')
+        fireEvent.click(trigger)
+      await screen.findByRole('menuitem', { name: 'Save as New Artifact' })
+      return trigger
+    }
+
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1))
+    const initialTrigger = await openSaveArtifactMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(initialTrigger)
+
+    // Clean online hide -> show retains matchedFamily and skips redundant listArtifacts RPC.
+    setVisible(false)
+    await Promise.resolve()
+    setVisible(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1)
+    const revealTrigger = await openSaveArtifactMenu()
+    expect(screen.getByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(revealTrigger)
+
+    // Artifact history invalidation while hidden does not RPC while hidden, and refreshes on reveal.
+    setVisible(false)
+    await Promise.resolve()
+    invalidateArtifactHistory('w1')
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1)
+    setVisible(true)
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(2))
+
+    // Working -> Diff -> Working clears and re-fetches.
+    setFileViewMode('unified-diff')
+    await Promise.resolve()
+    setFileViewMode('working')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(3))
+
+    // Online -> Offline -> Online skips while offline and re-fetches on recovery.
+    setWorkerOnline(false)
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(3)
+    setWorkerOnline(true)
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(4))
+    const recoveredTrigger = await openSaveArtifactMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(recoveredTrigger)
+
+    // File path change clears the prior match immediately while the replacement lookup is pending.
+    const nextFileLookup = deferred<ReturnType<typeof artifactListPage>>()
+    vi.mocked(workerArtifact.listArtifacts).mockReturnValueOnce(nextFileLookup.promise)
+    setFilePath('/repo/docs/other.md')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(5))
+    expect(workerArtifact.listArtifacts).toHaveBeenLastCalledWith(
+      'w1',
+      { sourcePath: '/repo/docs/other.md', limit: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+    const pendingFileTrigger = await openSaveArtifactMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeNull()
+    nextFileLookup.resolve(artifactListPage({
+      artifacts: [
+        makeSummary('art-2', 'Other Doc', 1n, '/repo/docs/other.md'),
+      ],
+      nextCursor: '',
+    }))
+    expect(await screen.findByRole('menuitem', { name: 'Save as v2 of "Other Doc"' })).toBeVisible()
+    fireEvent.click(pendingFileTrigger)
+
+    // Account switch clears the prior account's match immediately while the replacement lookup is pending.
+    const nextAccountLookup = deferred<ReturnType<typeof artifactListPage>>()
+    vi.mocked(workerArtifact.listArtifacts).mockReturnValueOnce(nextAccountLookup.promise)
+    setStorageAccountForTests('fv-user-2')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(6))
+    await openSaveArtifactMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Save as v2 of "Other Doc"' })).toBeNull()
+    nextAccountLookup.resolve(artifactListPage({
+      artifacts: [],
+      nextCursor: '',
+    }))
+    await Promise.resolve()
+    expect(screen.queryByRole('menuitem', { name: /Save as v/ })).toBeNull()
   })
 })

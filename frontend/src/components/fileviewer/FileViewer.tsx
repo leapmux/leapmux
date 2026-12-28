@@ -527,7 +527,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const [revisionPickerOpen, setRevisionPickerOpen] = createSignal(false)
   const [artifactLookupTick, setArtifactLookupTick] = createSignal(0)
 
-  createComputed(on([workerIdValue, filePathValue], () => setMatchedFamily(undefined)))
+  let lastCompletedLookupKey: string | undefined
+  createComputed(on([workerIdValue, filePathValue, isWorkingMode], () => {
+    lastCompletedLookupKey = undefined
+    setMatchedFamily(undefined)
+  }))
   let publishController: AbortController | undefined
   let viewerDisposed = false
   onCleanup(() => {
@@ -535,9 +539,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     publishController?.abort()
   })
 
+  // Stay subscribed while mounted so artifact updates occurring while the tab
+  // is hidden invalidate the cached lookup key and refresh on next reveal.
   createEffect(() => {
     const wId = workerIdValue()
-    if (!wId || !active())
+    if (!wId)
       return
     onCleanup(onArtifactHistoryChange(wId, undefined, () => {
       setArtifactLookupTick(n => n + 1)
@@ -548,15 +554,21 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     const wId = workerIdValue()
     const path = filePathValue()
     const working = isWorkingMode()
+    const workerOnline = props.workerOnline !== false
     const visible = active()
-    artifactLookupTick()
-    if (!wId || !path || !working || !visible) {
+    const tick = artifactLookupTick()
+    if (!workerOnline)
+      lastCompletedLookupKey = undefined
+    if (!wId || !path || !working) {
+      lastCompletedLookupKey = undefined
       setMatchedFamily(undefined)
       return
     }
-    setMatchedFamily(prev => prev?.sourcePath === path
-      ? prev
-      : undefined)
+    if (!visible)
+      return
+    const lookupKey = JSON.stringify([wId, path, working, tick])
+    if (lastCompletedLookupKey === lookupKey)
+      return
     const controller = new AbortController()
     let current = true
     onCleanup(() => {
@@ -570,6 +582,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           limit: 1,
         }, { signal: controller.signal })
         if (current) {
+          lastCompletedLookupKey = lookupKey
           const first = resp?.entries?.[0]?.item
           setMatchedFamily(first?.case === 'artifact'
             ? first.value
@@ -577,8 +590,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         }
       }
       catch {
-        if (current)
+        if (current) {
+          lastCompletedLookupKey = undefined
           setMatchedFamily(undefined)
+        }
       }
     })()
   })

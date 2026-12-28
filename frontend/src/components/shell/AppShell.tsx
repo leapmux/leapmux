@@ -81,6 +81,7 @@ import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { isTabOnScreen } from '~/hooks/watchPlan'
+import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import { assertNever } from '~/lib/assertNever'
 import { effectiveTabAttentionMode, isTabAttentionSuppressed } from '~/lib/attentionPolicy'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
@@ -103,10 +104,12 @@ import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/h
 import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { stringParam } from '~/lib/searchParam'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
+import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { generateSlug } from '~/lib/wordSlugs'
@@ -201,6 +204,7 @@ import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
 import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
+import { createWarmWorkspacePool, DEFAULT_WARM_WORKSPACE_CAPACITY } from './warmWorkspacePool'
 import { createWorkerLifecycle } from './workerLifecycle'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
 import { createWorkspaceSwitcher, pruneWorkspaceMru, readWorkspaceMru } from './workspaceSwitcher'
@@ -696,6 +700,10 @@ export const AppShell: Component = () => {
     })
   })
 
+  let sidebarTabRevealRevision = 0
+  const [sidebarTabReveal, setSidebarTabReveal] = createSignal<TabItemOps['sidebarTabReveal']>()
+  onCleanup(auth.onAccountEnd(() => setSidebarTabReveal(undefined)))
+
   const creation = useTabCreation({
     userId: hubUserId,
     state: layoutState,
@@ -710,6 +718,13 @@ export const AppShell: Component = () => {
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
     focusEditor,
+    onTabActivated: (tab) => {
+      setSidebarTabReveal({
+        workspaceId: tab.workspaceId,
+        tabKey: tabKey(tab),
+        revision: ++sidebarTabRevealRevision,
+      })
+    },
   })
 
   const sshGatewayWorkerIds = createMemo<Set<string>>(() => {
@@ -770,6 +785,9 @@ export const AppShell: Component = () => {
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
   // agentActivityStore, controlStore, repoGitStore, tabStatuses, tabTunnels,
   // sshHosts, and cross-device notifications.
+  const isTileCoveredByDraft = (tileId: string) =>
+    drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
+
   const privateStreams = useWorkerPrivateStreams({
     workers: workerSection.workers,
     pins,
@@ -805,7 +823,7 @@ export const AppShell: Component = () => {
         metadata: tabMetadata,
         selection,
         getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-        isTileCoveredByDraft: (tileId: string) => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
+        isTileCoveredByDraft,
         view: tabView,
         isDetachedOnScreen: (terminalId: string) => {
           const entry = quakeStore.entryForTerminal(terminalId)
@@ -870,7 +888,7 @@ export const AppShell: Component = () => {
     workerOnline,
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-    isTileCoveredByDraft: tileId => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
+    isTileCoveredByDraft,
   })
 
   function wakeWorkerStreams(workerId: string): void {
@@ -1509,6 +1527,8 @@ export const AppShell: Component = () => {
     focusEditor,
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
+    isTileCoveredByDraft,
+    getMobileFocusedTileId: () => (isMobileLayout() ? layoutStore.focusedTileId() : null),
     diffView: preferences.diffView,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
@@ -2281,7 +2301,7 @@ export const AppShell: Component = () => {
       return false
     if (tab.tileId) {
       return isTabOnScreen(tab, activeWsId, tileId => (
-        drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
+        isTileCoveredByDraft(tileId)
           ? null
           : selection.activeKeyForTile(tileId)
       ))
@@ -2365,8 +2385,10 @@ export const AppShell: Component = () => {
 
   // Workspace selection switches in place — there is no per-workspace URL.
   function handleSelectWorkspace(id: string) {
-    closeMobileOverlay()
-    switchWorkspace(id)
+    runTabSwitchTrace('workspace', id, () => {
+      closeMobileOverlay()
+      switchWorkspace(id)
+    })
   }
 
   /**
@@ -2377,11 +2399,13 @@ export const AppShell: Component = () => {
    * screen yet, and the switch then brings that workspace into view.
    */
   function revealTab(tab: Tab) {
-    if (isMobileLayout())
-      closeMobileOverlay()
-    tabOps.handleTabSelect(tab)
-    if (tab.workspaceId !== workspace.activeWorkspaceId())
-      handleSelectWorkspace(tab.workspaceId)
+    runTabSwitchTrace('reveal', tab.id, () => {
+      if (isMobileLayout())
+        closeMobileOverlay()
+      tabOps.handleTabSelect(tab)
+      if (tab.workspaceId !== workspace.activeWorkspaceId())
+        handleSelectWorkspace(tab.workspaceId)
+    })
   }
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
@@ -2814,6 +2838,7 @@ export const AppShell: Component = () => {
         if (focus === 'sidebar' && tab.tileId && tabKey(tab) === activeTabIdentity())
           drafts.revealSelectedTab(tab.tileId, tabKey(tab))
       }
+      setSidebarTabReveal(undefined)
       setSidebarFocusRequest({
         workspaceId: row.id,
         tabKey: tab
@@ -3074,7 +3099,46 @@ export const AppShell: Component = () => {
       void usageStore.hydrateOfflineCache(ids)
   })
 
+  // Desktop warm workspace LRU (capacity 3): keeps active + up to 2 recent
+  // workspaces mounted in stable insertion order, evicting archived/deleted
+  // workspaces immediately and resetting on account end or mobile layout.
+  const warmWorkspacePool = createWarmWorkspacePool({ capacity: DEFAULT_WARM_WORKSPACE_CAPACITY })
+  const [warmWorkspaceResetEpoch, setWarmWorkspaceResetEpoch] = createSignal(0)
+  const resetWarmWorkspaces = () => {
+    warmWorkspacePool.reset()
+    setWarmWorkspaceResetEpoch(v => v + 1)
+  }
+  onCleanup(auth.onAccountEnd(resetWarmWorkspaces))
+  onCleanup(onStorageAccountChange(resetWarmWorkspaces))
+  const warmWorkspaceIds = createMemo<readonly string[]>(() => {
+    warmWorkspaceResetEpoch()
+    if (!auth.storageAccount()) {
+      warmWorkspacePool.reset()
+      return []
+    }
+    const activeId = workspace.activeWorkspaceId()
+    if (isMobileLayout()) {
+      warmWorkspacePool.reset()
+      return activeId
+        ? [activeId]
+        : []
+    }
+    const liveNonArchivedIds = new Set<string>()
+    for (const row of workspaceStore.state.workspaces) {
+      if (!isWorkspaceArchived(row.id))
+        liveNonArchivedIds.add(row.id)
+    }
+    // Keep the active workspace mounted even while viewing an archived workspace
+    // or before workspaceStore finishes bootstrapping; non-active archived or
+    // deleted workspaces are pruned immediately.
+    if (activeId)
+      liveNonArchivedIds.add(activeId)
+    warmWorkspacePool.prune(liveNonArchivedIds)
+    return warmWorkspacePool.visit(activeId)
+  }, [], { equals: shallowEqualArrays })
+
   const tileRenderer = createTileRenderer({
+    storageAccount: auth.storageAccount,
     agentComposerActionStates,
     mruEditorDeps,
     stores: {
@@ -3097,9 +3161,10 @@ export const AppShell: Component = () => {
     onDirectInput: takeOverIfDelegated,
     queueClientId: browserTab.tabId,
     workspace: {
-      isActiveWorkspaceMutatable,
-      isActiveWorkspaceArchived,
       activeWorkspace,
+      warmWorkspaceIds,
+      isWorkspaceArchived,
+      isWorkspaceMutatable: isWorkspaceMutatableById,
     },
     tab: {
       handleTabSelect: tabOps.handleTabSelect,
@@ -3502,6 +3567,12 @@ export const AppShell: Component = () => {
       },
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
+      get sidebarTabReveal() { return sidebarTabReveal() },
+      onSidebarTabRevealHandled: (revision) => {
+        setSidebarTabReveal(prev => (prev?.revision === revision
+          ? undefined
+          : prev))
+      },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       registerEditing: tabOps.setIsTabEditing,
       get mobileDrawerOpen() { return isMobileLayout() && (mobileOverlay() === 'left' || mobileOverlay() === 'right') },
@@ -3532,11 +3603,14 @@ export const AppShell: Component = () => {
   })
 
   // Refresh when the active Git context changes, including when the tab finishes starting.
+  // Deferred onto a post-paint frame so tab switches paint first.
   const gitStatusContextKey = createMemo(() => {
     const ctx = filesContext()
     return `${ctx.workerId}\0${ctx.gitToplevel}\0${ctx.workingDir}\0${activeTabReady()}`
   })
-  createEffect(on(gitStatusContextKey, refreshGitStatusForActiveTab))
+  createEffect(on(gitStatusContextKey, () => {
+    onCleanup(scheduleDeferredFrame(refreshGitStatusForActiveTab))
+  }))
 
   // The layer components close over the parent's scope so the outer JSX
   // stays flat — no nested `<Show>` ladders, no need to thread the dozens
@@ -3604,7 +3678,7 @@ export const AppShell: Component = () => {
         // identity, and a list refresh that swaps the active workspace's
         // row would remount every pane mid-use.
         centerReady()
-          ? tileRenderer.renderTileContent(layoutStore.focusedTileId())
+          ? tileRenderer.renderTileContent(layoutStore.focusedTileId(), workspace.activeWorkspaceId() ?? '')
           : (
               <WorkspaceCenterFallback
                 noWorkspace={centerNoWorkspace()}
@@ -3617,10 +3691,7 @@ export const AppShell: Component = () => {
               />
             )
       }
-      editorPanel={
-        tileRenderer.focusedAgentId() && !isActiveWorkspaceArchived()
-        && <tileRenderer.FocusedAgentEditorPanel containerHeight={0} />
-      }
+      editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={0} />}
       launcherFullView={<LauncherFullViewSlot />}
       quakePanel={<QuakeTerminalPanelSlot />}
     />
@@ -3646,6 +3717,7 @@ export const AppShell: Component = () => {
           setRightSidebarVisible={setRightSidebarVisible}
           layoutStore={layoutStore}
           activeWorkspaceId={workspace.activeWorkspaceId()}
+          warmWorkspaceIds={warmWorkspaceIds()}
           centerReady={centerReady()}
           centerNoWorkspace={centerNoWorkspace()}
           bootstrapTimedOut={bootstrapTimedOut()}
@@ -3656,17 +3728,14 @@ export const AppShell: Component = () => {
           activity={id => agentActivityStore.publishedStateIfKnown(id)}
           getInProgressSectionId={() => sectionStore.getInProgressSection()?.id ?? null}
           setCenterPanelHeight={setCenterPanelHeight}
-          renderTile={tileRenderer.renderTile}
+          renderTile={(tileId, workspaceId) => tileRenderer.renderTile(tileId, workspaceId)}
           onRatioChange={(splitId, ratios) => layoutStore.updateRatios(splitId, ratios)}
           onGridRatiosChange={(gridId, axis, ratios) => layoutStore.updateGridRatios(gridId, axis, ratios)}
           createLeftSidebar={displayOpts => createLeftSidebarElement(sidebarOpts(), displayOpts)}
           createRightSidebar={displayOpts => createRightSidebarElement(sidebarOpts(), displayOpts)}
           onFileDrop={tileRenderer.handleFileDrop}
           fileDropMode={tileRenderer.fileDropMode()}
-          editorPanel={(
-            tileRenderer.focusedAgentId() && !isActiveWorkspaceArchived()
-            && <tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />
-          )}
+          editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />}
           launcherFullView={<LauncherFullViewSlot />}
           quakePanel={<QuakeTerminalPanelSlot />}
           floatingWindowLayer={(
@@ -3675,7 +3744,7 @@ export const AppShell: Component = () => {
               view={tabView}
               selection={selection}
               drafts={drafts}
-              renderTile={tileRenderer.renderTile}
+              renderTile={tileId => tileRenderer.renderTile(tileId, workspace.activeWorkspaceId() ?? '')}
               onRatioChange={(windowId, splitId, ratios) => floatingWindowStore.updateRatios(windowId, splitId, ratios)}
               onGridRatiosChange={(windowId, gridId, axis, ratios) => floatingWindowStore.updateGridRatios(windowId, gridId, axis, ratios)}
               onCloseWindow={tileRenderer.requestCloseFloatingWindow}
@@ -3698,6 +3767,7 @@ export const AppShell: Component = () => {
               layout. */}
         <SectionDragProvider
           sections={() => sectionStore.state.sections}
+          activeWorkspaceId={workspace.activeWorkspaceId}
           onMoveSection={handleMoveSection}
           onMoveSectionServer={handleMoveSectionServer}
         >

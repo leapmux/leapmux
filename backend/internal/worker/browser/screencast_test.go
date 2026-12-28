@@ -387,15 +387,206 @@ func TestScreencastStopsWhenTheLastViewerLeaves(t *testing.T) {
 	a := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
 	b := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
 	eventually(t, "the screencast", func() bool { return casts.startCount() >= 1 })
+	// Settle both Watch updates before measuring leave stops; the second Watch
+	// requests a forced refresh so the joining viewer receives an authoritative frame.
+	s.updateScreencast()
+	stopsBefore := casts.stopCount()
 	a.Close()
 	// Close updates the screencast in a goroutine; an update here applies the
 	// same state, and returns only after it called the browser or chose not to.
 	s.updateScreencast()
-	assert.Zero(t, casts.stopCount(), "one viewer keeps it running")
+	assert.Equal(t, stopsBefore, casts.stopCount(), "one viewer keeps it running")
 	b.Close()
-	eventually(t, "the stop", func() bool { return casts.stopCount() == 1 })
+	eventually(t, "the stop", func() bool { return casts.stopCount() == stopsBefore+1 })
 	_, open := <-b.Frames()
 	assert.False(t, open, "a closed viewer's frames end")
+}
+
+func TestScreencastForceRefreshesOnQuickResumeFromEmptySize(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	casts := recordScreencast(f)
+	s := f.session("tab-quick-resume", "")
+	f.open(s)
+	v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer v.Close()
+	eventually(t, "the initial start", func() bool { return casts.startCount() == 1 })
+
+	debounce := clock.Trap().AfterFunc("browser", "screencast")
+	defer debounce.Close()
+
+	// Hide (0x0) and resume (800x600) within the 200ms debounce window.
+	go v.Resize(ViewSize{})
+	debounce.MustWait(ctx).MustRelease(ctx)
+	v.Resize(ViewSize{Width: 800, Height: 600, DPR: 1})
+	assert.Equal(t, 1, casts.startCount(), "restart waits for debounce")
+
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	eventually(t, "the forced restart on resume", func() bool { return casts.startCount() == 2 })
+	assert.Equal(t, 1, casts.stopCount())
+
+	emitFrame(f, pageOf(t, s, "p1"), 1, "quick-resume")
+	assert.Equal(t, "quick-resume", string(nextFrame(t, v).GetJpeg()))
+}
+
+func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resume during active recording", func(t *testing.T) {
+		t.Parallel()
+		clock := testutil.NewQuartzMock(t)
+		ctx := testutil.DeadlineContext(t)
+		f := newSessionFixture(t, clock)
+		casts := recordScreencast(f)
+		s := f.session("tab-resume-recording", "")
+		f.open(s)
+
+		// Call setViewport and record directly so Act's effects timer does not block on the mock clock.
+		require.NoError(t, s.setViewport(ctx, &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: 1}))
+		_, err := s.record(ctx, Actor{User: true}, &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START})
+		require.NoError(t, err)
+		require.Equal(t, 1, casts.startCount(), "recording starts screencast at matching viewport size")
+		// Drain the debounce timer armed by s.changed() before s.updateScreencast() inside record().
+		clock.Advance(screencastDebounce).MustWait(ctx)
+		s.updateScreencast()
+
+		v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer v.Close()
+		eventually(t, "the viewer start during recording", func() bool { return casts.startCount() == 2 })
+
+		// Collapsing to 0x0 falls back to the recording at 800x600 (want == have).
+		debounce := clock.Trap().AfterFunc("browser", "screencast")
+		defer debounce.Close()
+		go v.Resize(ViewSize{})
+		debounce.MustWait(ctx).MustRelease(ctx)
+		clock.Advance(screencastDebounce).MustWait(ctx)
+		s.updateScreencast()
+		startsBeforeResume := casts.startCount()
+		stopsBeforeResume := casts.stopCount()
+
+		// Resuming to 800x600 forces a restart despite want == have and delivers a live frame.
+		go v.Resize(ViewSize{Width: 800, Height: 600, DPR: 1})
+		debounce.MustWait(ctx).MustRelease(ctx)
+		clock.Advance(screencastDebounce).MustWait(ctx)
+		eventually(t, "the forced restart when resuming during recording", func() bool { return casts.startCount() == startsBeforeResume+1 })
+		assert.Equal(t, stopsBeforeResume+1, casts.stopCount())
+
+		emitFrame(f, pageOf(t, s, "p1"), 1, "resumed-recording")
+		assert.Equal(t, "resumed-recording", string(nextFrame(t, v).GetJpeg()))
+
+		_, err = s.record(ctx, Actor{User: true}, &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP})
+		require.NoError(t, err)
+	})
+
+	t.Run("resume alongside second viewer", func(t *testing.T) {
+		t.Parallel()
+		clock := testutil.NewQuartzMock(t)
+		ctx := testutil.DeadlineContext(t)
+		f := newSessionFixture(t, clock)
+		casts := recordScreencast(f)
+		s := f.session("tab-multi-resume", "")
+		f.open(s)
+
+		first := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer first.Close()
+		eventually(t, "the initial start", func() bool { return casts.startCount() == 1 })
+
+		// A second viewer joining at the same size forces a restart so a static page
+		// delivers an authoritative frame to the newly connected viewer.
+		second := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer second.Close()
+		eventually(t, "the restart for the second viewer", func() bool { return casts.startCount() == 2 })
+
+		// Pausing the second viewer to 0x0 keeps the cast running for the first viewer;
+		// resuming the second viewer forces another restart despite want == have.
+		debounce := clock.Trap().AfterFunc("browser", "screencast")
+		defer debounce.Close()
+		go second.Resize(ViewSize{})
+		debounce.MustWait(ctx).MustRelease(ctx)
+		clock.Advance(screencastDebounce).MustWait(ctx)
+		s.updateScreencast()
+		startsBeforeResume := casts.startCount()
+		stopsBeforeResume := casts.stopCount()
+
+		go second.Resize(ViewSize{Width: 800, Height: 600, DPR: 1})
+		debounce.MustWait(ctx).MustRelease(ctx)
+		clock.Advance(screencastDebounce).MustWait(ctx)
+		eventually(t, "the forced restart when second viewer resumes", func() bool { return casts.startCount() == startsBeforeResume+1 })
+		assert.Equal(t, stopsBeforeResume+1, casts.stopCount())
+
+		emitFrame(f, pageOf(t, s, "p1"), 1, "resumed-second")
+		assert.Equal(t, "resumed-second", string(nextFrame(t, second).GetJpeg()))
+		assert.Equal(t, "resumed-second", string(nextFrame(t, first).GetJpeg()))
+	})
+
+	t.Run("close and reopen during active recording", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		f := newSessionFixture(t, nil)
+		casts := recordScreencast(f)
+		s := f.session("tab-reopen-recording", "")
+		f.open(s)
+
+		_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 800, Height: 600, DeviceScaleFactor: 1}}}, ActionOptions{})
+		require.NoError(t, err)
+		_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START}}}, ActionOptions{})
+		require.NoError(t, err)
+		require.Equal(t, 1, casts.startCount())
+
+		first := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		eventually(t, "the initial viewer start", func() bool { return casts.startCount() == 2 })
+
+		// Closing the viewer leaves the recording running at 800x600 (want == have).
+		first.Close()
+		s.updateScreencast()
+		startsBeforeReopen := casts.startCount()
+		stopsBeforeReopen := casts.stopCount()
+
+		// Reopening via Watch forces a restart and delivers a live frame to the reopened viewer.
+		reopened := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer reopened.Close()
+		eventually(t, "the forced restart when reopening during recording", func() bool { return casts.startCount() == startsBeforeReopen+1 })
+		assert.Equal(t, stopsBeforeReopen+1, casts.stopCount())
+
+		emitFrame(f, pageOf(t, s, "p1"), 1, "reopened-recording")
+		assert.Equal(t, "reopened-recording", string(nextFrame(t, reopened).GetJpeg()))
+
+		_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_STOP}}}, ActionOptions{})
+		require.NoError(t, err)
+	})
+
+	t.Run("close and reopen alongside second viewer", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		casts := recordScreencast(f)
+		s := f.session("tab-reopen-second-viewer", "")
+		f.open(s)
+
+		other := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer other.Close()
+		eventually(t, "the initial viewer start", func() bool { return casts.startCount() == 1 })
+
+		first := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		eventually(t, "the second viewer start", func() bool { return casts.startCount() == 2 })
+
+		// Closing one viewer leaves the other running at 800x600 (want == have).
+		first.Close()
+		s.updateScreencast()
+		startsBeforeReopen := casts.startCount()
+		stopsBeforeReopen := casts.stopCount()
+
+		// Reopening via Watch forces a restart and delivers a live frame to the reopened viewer.
+		reopened := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+		defer reopened.Close()
+		eventually(t, "the forced restart when reopening alongside second viewer", func() bool { return casts.startCount() == startsBeforeReopen+1 })
+		assert.Equal(t, stopsBeforeReopen+1, casts.stopCount())
+
+		emitFrame(f, pageOf(t, s, "p1"), 1, "reopened-second")
+		assert.Equal(t, "reopened-second", string(nextFrame(t, reopened).GetJpeg()))
+		assert.Equal(t, "reopened-second", string(nextFrame(t, other).GetJpeg()))
+	})
 }
 
 func TestScreencastViewersCloseWithTheSession(t *testing.T) {

@@ -23,6 +23,15 @@ export const iconButtonHover = {
   backgroundColor: 'var(--hover-veil)',
 } as const
 
+// Shared dimming transition and selector for tab rows, chips, and sidebar leaves
+// while a tab close request is in flight.
+export const closingTabTransition = 'opacity 150ms ease'
+export const closingTabSelectors = {
+  '&[data-closing="true"]': {
+    opacity: 0.6,
+  },
+} as const
+
 // The row and its floating actions share one color. A selected or located
 // row can have a different surface even while the pointer is over it.
 export function sidebarRowSurface(color: string) {

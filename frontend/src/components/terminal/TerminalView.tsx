@@ -149,10 +149,10 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
       // and the xterm instance below leak if we let it propagate.
     }
   }
-  // Relinquish any pooled WebGL context first so the slot frees up for
-  // another terminal. This is the single teardown chokepoint reached by every
-  // path — explicit close, HMR dispose, and the unmount microtask below.
-  webglPool.release(id)
+  // Relinquish any pooled WebGL context synchronously so the slot frees up for
+  // another terminal immediately. This is the single teardown chokepoint reached
+  // by every path — explicit close, HMR dispose, and the unmount microtask below.
+  webglPool.release(id, { dispose: true })
   // Before instance.dispose(): the IME layer's listeners and its preview
   // node hang off `terminal.element`, which xterm removes from the document
   // as it tears down. The view owns both ends of the ime field's lifecycle —
@@ -366,6 +366,15 @@ interface TerminalContainerProps {
 const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
+  let fontRevision = 0
+  let lastFitCache: {
+    width: number
+    height: number
+    dpr: number
+    fontRevision: number
+    cols: number
+    rows: number
+  } | undefined
 
   /** Whether this container shows the terminal, so that its size is the size of the terminal. */
   const isOnScreen = (instance: TerminalInstance) => {
@@ -384,19 +393,50 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const sendFittedSize = (instance: TerminalInstance): SentSize | undefined => {
     // A size that waited can be sent after the terminal left the screen. The
     // next container that shows it asks for its own.
-    if (!isOnScreen(instance))
+    const host = ref
+    if (!host || !isOnScreen(instance))
       return undefined
 
-    refreshTerminalFontMetrics(instance.terminal)
-    // The renderer can have no cell size yet. Then there is nothing to fit to.
-    const size = instance.fitAddon.proposeDimensions()
-    if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
-      return undefined
-    const { cols, rows } = size
+    const rect = host.getBoundingClientRect()
+    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
+    let cols: number
+    let rows: number
+    if (
+      rect.width > 0
+      && rect.height > 0
+      && lastFitCache !== undefined
+      && lastFitCache.width === rect.width
+      && lastFitCache.height === rect.height
+      && lastFitCache.dpr === dpr
+      && lastFitCache.fontRevision === fontRevision
+    ) {
+      cols = lastFitCache.cols
+      rows = lastFitCache.rows
+    }
+    else {
+      refreshTerminalFontMetrics(instance.terminal)
+      // The renderer can have no cell size yet. Then there is nothing to fit to.
+      const size = instance.fitAddon.proposeDimensions()
+      if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
+        return undefined
+      cols = size.cols
+      rows = size.rows
+      if (rect.width > 0 && rect.height > 0) {
+        lastFitCache = {
+          width: rect.width,
+          height: rect.height,
+          dpr,
+          fontRevision,
+          cols,
+          rows,
+        }
+      }
+    }
     // When another client holds user presence, keep the local xterm fitted to
     // this viewport without overwriting the active client's PTY dimensions.
     if (!props.presenceActive) {
-      instance.terminal.resize(cols, rows)
+      if (instance.terminal.cols !== cols || instance.terminal.rows !== rows)
+        instance.terminal.resize(cols, rows)
       return undefined
     }
     const needsPresenceSync = syncedPresenceEpoch.get(props.terminalId) !== props.presenceEpoch
@@ -572,11 +612,14 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     // Hidden terminals update their font now and refit when they become visible.
     createEffect(on(() => [props.fontFamily, props.fontSize] as const, ([family, size]) => {
-      if (refreshTerminalFont(instance, family, size))
+      if (refreshTerminalFont(instance, family, size)) {
+        fontRevision++
         syncTerminalSize(instance)
+      }
     }))
 
     const resizeObserver = createRafResizeObserver(() => {
+      lastFitCache = undefined
       syncTerminalSize(instance)
     })
     resizeObserver?.observe(ref)
@@ -588,6 +631,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     let cancelGeometryFit: (() => void) | undefined
     const stopGeometryListener = onTerminalGeometryChange(instance.terminal, () => {
+      fontRevision++
       cancelGeometryFit?.()
       cancelGeometryFit = scheduleDeferredFrame(() => {
         cancelGeometryFit = undefined
@@ -693,9 +737,9 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   ))
 
   // Grant or relinquish a pooled WebGL context as this terminal moves on and
-  // off screen. Only the visible terminal in a tile (`active && visible`)
-  // competes for the bounded WebGL pool; hidden tabs and any overflow beyond
-  // the pool's capacity render via xterm's DOM renderer. `focused` is passed
+  // off screen. On-screen terminals (`active && visible`) strictly outrank
+  // warm background terminals (`MAX_BACKGROUND_WEBGL_CONTEXTS`); any overflow
+  // beyond the pool's capacity renders via xterm's DOM renderer. `focused` is passed
   // synchronously so the terminal the user is typing in always wins a slot,
   // even on an initial multi-tile render where mount order would otherwise
   // decide. Deliberately no `onCleanup(release)`: a cross-tile move unmounts

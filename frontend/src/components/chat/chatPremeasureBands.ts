@@ -107,6 +107,12 @@ export interface ChatPremeasureBandsDeps {
    */
   stagingEnabled: Accessor<boolean>
   /**
+   * Whether the owning chat tab is currently on screen. When false, the target
+   * and look-ahead bands stay empty so background streaming chats do not mount
+   * hidden premeasure rows.
+   */
+  tabActive?: Accessor<boolean>
+  /**
    * Whether the idle warm-up band may run: the pane is visible and quiet, and the first
    * view is shown (policy owned by ChatView). The bands add `stagingEnabled` to it.
    */
@@ -168,10 +174,12 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
     () => new Map(loadedRows().map(row => [row.item.id, row])),
   )
 
+  const effectiveStagingEnabled = () => deps.stagingEnabled() && deps.tabActive?.() !== false
+
   // Target band: the rows that the waiting target needs, in the order of its scan (see
   // rowsWantedForTarget).
   const targetCandidates = createMemo<ChatDomPremeasureCandidate[]>(() => {
-    if (!deps.stagingEnabled())
+    if (!effectiveStagingEnabled())
       return NO_CANDIDATES
     const rows = loadedRows()
     const candidates: ChatDomPremeasureCandidate[] = []
@@ -207,7 +215,7 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
   // Look-ahead band: the unmeasured loaded rows just OUTSIDE the rendered range (within
   // LOOKAHEAD_PREMEASURE_ROWS each side).
   const lookAheadCandidates = createMemo<ChatDomPremeasureCandidate[]>(() => {
-    if (!deps.stagingEnabled())
+    if (!effectiveStagingEnabled())
       return NO_CANDIDATES
     const { start, end, bandStart, bandEnd } = lookAheadBand()
     if (end <= start)
@@ -219,7 +227,7 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
   // other unmeasured loaded rows in small batches so a later fling anywhere lands on
   // measured rows.
   const warmup = createPremeasureWarmup({
-    enabled: () => deps.stagingEnabled() && deps.warmupEnabled(),
+    enabled: () => effectiveStagingEnabled() && deps.warmupEnabled(),
     rows: loadedRows,
     skip: () => {
       const { bandStart, bandEnd } = lookAheadBand()
@@ -230,7 +238,7 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
   // The pending rows live in their own unit.
   const queue = createPremeasureQueue({
     heights: deps.heights,
-    stagingEnabled: deps.stagingEnabled,
+    stagingEnabled: effectiveStagingEnabled,
     rows: loadedRows,
     rowById,
     targetCandidates,

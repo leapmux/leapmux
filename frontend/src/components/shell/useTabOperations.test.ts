@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { layoutClient } from '~/api/clients'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { closeCheckoutKey } from '~/components/shell/CloseTabTreeDialog'
-import { useTabOperations } from '~/components/shell/useTabOperations'
+import { BACKGROUND_CHAT_TRIM_GRACE_MS, useTabOperations } from '~/components/shell/useTabOperations'
 import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
@@ -34,10 +34,11 @@ import { TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/t
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { getLayoutBridge } from '~/lib/layout'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
-import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
+import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitSetTabPinned, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
@@ -2516,24 +2517,157 @@ describe('useTabOperations', () => {
     })
   })
 
-  it('trims the previous agent when switching to another tab in the same tile', () => {
-    createRoot((dispose) => {
-      const { view, chatStore, ops, selection } = setup()
-      const initial = Array.from({ length: MAX_BACKGROUND_CHAT_MESSAGES + 10 }, (_, i) =>
-        makeUserMessage(`m${i + 1}`, BigInt(i + 1)))
-      chatStore.setMessages('agent-a', initial)
+  it('defers trimming the previous agent past the switch and trims after the 30 s grace window', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const { view, chatStore, ops } = setup()
+        const initial = Array.from({ length: 120 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1)))
+        chatStore.setMessages('agent-a', initial)
 
-      const nextTab = view.getById(TabType.AGENT, 'agent-b')!
-      ops.handleTabSelect(nextTab)
-      selection.setActiveById(nextTab.type, nextTab.id)
+        const nextTab = view.getById(TabType.AGENT, 'agent-b')!
+        ops.handleTabSelect(nextTab)
 
-      const trimmed = chatStore.getMessages('agent-a')
-      expect(trimmed).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
-      expect(trimmed[0]?.seq).toBe(11n)
-      expect(trimmed.at(-1)?.seq).toBe(60n)
-      expect(chatStore.hasOlderMessages('agent-a')).toBe(true)
-      dispose()
-    })
+        // Immediately after switching, agent-a keeps its full buffer (no synchronous trim).
+        expect(chatStore.getMessages('agent-a')).toHaveLength(120)
+
+        // Before 30 s grace expires, agent-a is still untouched.
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS - 1)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(120)
+
+        // After 30 s grace + idle fallback, agent-a trims to MAX_BACKGROUND_CHAT_MESSAGES.
+        vi.advanceTimersByTime(50)
+        const trimmed = chatStore.getMessages('agent-a')
+        expect(trimmed).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
+        expect(trimmed[0]?.seq).toBe(BigInt(120 - MAX_BACKGROUND_CHAT_MESSAGES + 1))
+        expect(trimmed.at(-1)?.seq).toBe(120n)
+        expect(chatStore.hasOlderMessages('agent-a')).toBe(true)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels a pending deferred trim when returning to the agent before the grace window elapses', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const { view, chatStore, ops } = setup()
+        chatStore.setMessages('agent-a', Array.from({ length: 120 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1))))
+
+        const tabA = view.getById(TabType.AGENT, 'agent-a')!
+        const tabB = view.getById(TabType.AGENT, 'agent-b')!
+
+        ops.handleTabSelect(tabB)
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS / 2)
+        ops.handleTabSelect(tabA)
+
+        // Returning before 30 s cancels the trim; advancing past 30 s preserves all 120 messages.
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(120)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('schedules deferred trimming across workspace switches and enforces the 2400-message global background budget', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const [activeWs, setActiveWs] = createSignal<string | undefined>('ws-test')
+        const { view, chatStore, ops, tileId, addAgent } = setup(DEFAULT_SCROLL_STATE, () => true, {
+          getActiveWorkspaceId: activeWs,
+        })
+        for (const id of ['agent-c', 'agent-d', 'agent-e', 'agent-f'])
+          addAgent(id, tileId)
+
+        // Give 5 agents 600 messages each (3000 total > 2400 budget).
+        for (const id of ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']) {
+          chatStore.setMessages(id, Array.from({ length: 600 }, (_, i) =>
+            makeUserMessage(`${id}-${i + 1}`, BigInt(i + 1))))
+        }
+
+        // Visit each agent briefly so they leave visibility in LRU order: a, b, c, d, then e via workspace switch.
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        vi.advanceTimersByTime(1000)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-c')!)
+        vi.advanceTimersByTime(1000)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-d')!)
+        vi.advanceTimersByTime(1000)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-e')!)
+        vi.advanceTimersByTime(1000)
+        // Switching workspaces hides agent-e without calling handleTabSelect.
+        setActiveWs('ws-other')
+
+        // When agent-a's 30 s timer fires first, agent-a trims to 50 and the global
+        // budget trims agent-b (oldest remaining LRU) to keep total <= 2400.
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS - 4000 + 50)
+        const totalAfterFirstExpiry = ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']
+          .reduce((sum, id) => sum + chatStore.getMessages(id).length, 0)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
+        expect(totalAfterFirstExpiry).toBeLessThanOrEqual(MAX_TOTAL_BACKGROUND_CHAT_MESSAGES)
+
+        // After agent-e's grace window elapses too, agent-e also trims.
+        vi.advanceTimersByTime(5000)
+        expect(chatStore.getMessages('agent-e')).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('skips deferred trim for a closed tab and cancels pending trims on account switch or cleanup', () => {
+    vi.useFakeTimers()
+    try {
+      // 1. Account switch cancels pending trim.
+      createRoot((dispose) => {
+        const { view, chatStore, ops } = setup()
+        chatStore.setMessages('agent-a', Array.from({ length: 100 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1))))
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        setStorageAccountForTests('https://hub.example:user-other')
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(100)
+        dispose()
+      })
+
+      // 2. Disposal cancels pending trim.
+      let storeRef: ReturnType<typeof createChatStore> | undefined
+      createRoot((dispose) => {
+        const { view, chatStore, ops } = setup()
+        storeRef = chatStore
+        chatStore.setMessages('agent-a', Array.from({ length: 100 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1))))
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        dispose()
+      })
+      vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+      expect(storeRef?.getMessages('agent-a')).toHaveLength(100)
+
+      // 3. Closed tab before 30 s skips trim cleanly.
+      createRoot((dispose) => {
+        const { view, chatStore, ops } = setup()
+        chatStore.setMessages('agent-a', Array.from({ length: 100 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1))))
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        emitRemoveTab(TabType.AGENT, 'agent-a')
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(100)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('clears a stale saved viewport when the outgoing tab has no restorable position', () => {
@@ -2578,26 +2712,33 @@ describe('useTabOperations', () => {
   })
 
   it('does not trim when switching focus to a tab in a different tile', () => {
-    createRoot((dispose) => {
-      const { view, chatStore, ops, selection, layoutStore, tileId, addAgent } = setup()
-      const initial = Array.from({ length: MAX_BACKGROUND_CHAT_MESSAGES + 10 }, (_, i) =>
-        makeUserMessage(`m${i + 1}`, BigInt(i + 1)))
-      chatStore.setMessages('agent-a', initial)
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const { view, chatStore, ops, selection, layoutStore, tileId, addAgent } = setup()
+        const initial = Array.from({ length: MAX_BACKGROUND_CHAT_MESSAGES + 10 }, (_, i) =>
+          makeUserMessage(`m${i + 1}`, BigInt(i + 1)))
+        chatStore.setMessages('agent-a', initial)
 
-      // A real second leaf: a tab parked on a tile id that isn't in the
-      // projected tree would never resolve into the view at all.
-      const otherTile = layoutStore.splitTile(tileId, 'horizontal')!
-      addAgent('agent-c', otherTile)
-      const nextTab = view.getById(TabType.AGENT, 'agent-c')!
-      ops.handleTabSelect(nextTab)
-      selection.setActiveById(nextTab.type, nextTab.id)
+        // A real second leaf: a tab parked on a tile id that isn't in the
+        // projected tree would never resolve into the view at all.
+        const otherTile = layoutStore.splitTile(tileId, 'horizontal')!
+        addAgent('agent-c', otherTile)
+        const nextTab = view.getById(TabType.AGENT, 'agent-c')!
+        ops.handleTabSelect(nextTab)
+        selection.setActiveById(nextTab.type, nextTab.id)
 
-      const messages = chatStore.getMessages('agent-a')
-      expect(messages).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES + 10)
-      expect(messages[0]?.seq).toBe(1n)
-      expect(messages.at(-1)?.seq).toBe(60n)
-      dispose()
-    })
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+        const messages = chatStore.getMessages('agent-a')
+        expect(messages).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES + 10)
+        expect(messages[0]?.seq).toBe(1n)
+        expect(messages.at(-1)?.seq).toBe(60n)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('focuses a mounted terminal tab synchronously on select so mobile gestures raise the soft keyboard', async () => {
@@ -2639,6 +2780,140 @@ describe('useTabOperations', () => {
       vi.mocked(getTerminalInstance).mockReturnValue(undefined)
       vi.unstubAllGlobals()
       element.remove()
+    }
+  })
+
+  it('re-focuses a warm terminal on the rAF fallback when focus moved off its textarea after synchronous focus', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    const otherButton = document.createElement('button')
+    element.appendChild(textarea)
+    document.body.append(element, otherButton)
+    const focus = vi.fn(() => textarea.focus())
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-refocus', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-refocus')!
+
+        ops.handleTabSelect(termTab)
+        expect(focus).toHaveBeenCalledOnce()
+        expect(document.activeElement).toBe(textarea)
+
+        // Simulate focus stolen by another control before the paint frame.
+        otherButton.focus()
+        expect(document.activeElement).toBe(otherButton)
+
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledTimes(2)
+        expect(document.activeElement).toBe(textarea)
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      vi.unstubAllGlobals()
+      element.remove()
+      otherButton.remove()
+    }
+  })
+
+  it('does not steal focus back to a terminal on rAF after switching away or focusing an input', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    const searchInput = document.createElement('input')
+    element.appendChild(textarea)
+    document.body.append(element, searchInput)
+    const focus = vi.fn(() => textarea.focus())
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-stale-raf', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-stale-raf')!
+        const agentTab = view.getById(TabType.AGENT, 'agent-b')!
+
+        // Case 1: Select terminal, then switch to agent-b before rAF fires.
+        ops.handleTabSelect(termTab)
+        expect(focus).toHaveBeenCalledTimes(1)
+        ops.handleTabSelect(agentTab)
+        searchInput.focus()
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledTimes(1)
+        expect(document.activeElement).toBe(searchInput)
+
+        // Case 2: Select terminal, then focus a text input before rAF fires.
+        ops.handleTabSelect(termTab)
+        expect(focus).toHaveBeenCalledTimes(2)
+        searchInput.focus()
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledTimes(2)
+        expect(document.activeElement).toBe(searchInput)
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      vi.unstubAllGlobals()
+      element.remove()
+      searchInput.remove()
+    }
+  })
+
+  it('enforces the global background message budget on idle without waiting 30 s when total exceeds the ceiling', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const [activeWs, setActiveWs] = createSignal<string | undefined>('ws-test')
+        const { view, chatStore, ops, tileId, addAgent } = setup(DEFAULT_SCROLL_STATE, () => true, {
+          getActiveWorkspaceId: activeWs,
+        })
+        for (const id of ['agent-c', 'agent-d', 'agent-e'])
+          addAgent(id, tileId)
+        for (const id of ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']) {
+          chatStore.setMessages(id, Array.from({ length: 600 }, (_, i) =>
+            makeUserMessage(`${id}-${i + 1}`, BigInt(i + 1))))
+        }
+
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-c')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-d')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-e')!)
+        setActiveWs('ws-other')
+
+        // Advance past idle fallback only (well under 30 s): global 2400 cap must already be enforced.
+        vi.advanceTimersByTime(2_500)
+        const total = ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']
+          .reduce((sum, id) => sum + chatStore.getMessages(id).length, 0)
+        expect(total).toBeLessThanOrEqual(MAX_TOTAL_BACKGROUND_CHAT_MESSAGES)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
     }
   })
 

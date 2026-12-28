@@ -175,6 +175,7 @@ export function buildSectionDef(
     // The repository list and bulk view actions follow the visible rows.
     const workspaceIds = () => ctx.getWorkspacesForGroup(sectionId).map(w => w.id)
     const sectionTabs = () => workspaceIds().flatMap(id => ctx.view?.forWorkspace(id) ?? [])
+    const getTabMru = (tabId: string) => ctx.view?.getMru(tabId)
     const archived = sectionType === SectionType.WORKSPACES_ARCHIVED
     // Membership must not depend on a filter that can hide the destination.
     const ownsActive = () => Boolean(ctx.activeWorkspaceId && ctx.wsOps.isWorkspaceArchived(ctx.activeWorkspaceId) === archived)
@@ -245,6 +246,7 @@ export function buildSectionDef(
             section={liveSection()}
             canCreate={ctx.wsOps.canAddToSection(section)}
             getTabs={sectionTabs}
+            getTabMru={getTabMru}
             getWorkspaceIds={workspaceIds}
             repoGitStore={ctx.gitStatusStore}
             workerInfoFn={ctx.workerInfoFn}
@@ -295,6 +297,7 @@ export function buildSectionDef(
           isArchived={ctx.wsOps.isWorkspaceArchived}
           isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
           getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
+          getTabMru={getTabMru}
           displayedTabKey={ctx.displayedTabKey ?? null}
           getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
           onTabClick={ctx.onTabClick ?? (() => {})}

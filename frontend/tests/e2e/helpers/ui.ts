@@ -2326,15 +2326,15 @@ async function waitForSettingsGroupsOffered(page: Page, expectedGroupIds: () => 
  */
 export async function waitForWorkspaceReady(page: Page) {
   await expect.poll(async () => {
-    if (await isMaybeVisible(page.locator('[data-testid="tab"]').first()))
+    if (await isMaybeVisible(page.locator(`[data-testid="tab"]${VISIBLE}`).first()))
       return true
     // Mobile has no tab strip. A workspace with tabs also hides the empty-tile placeholder.
     // Its current-tab chip proves that the workspace shell rendered the tabs.
-    if (await isMaybeVisible(page.locator('[data-testid="tab-chip"]').first()))
+    if (await isMaybeVisible(page.locator(`[data-testid="tab-chip"]${VISIBLE}`).first()))
       return true
-    if (await isMaybeVisible(page.locator('[data-testid="tab-launcher"]:visible').first()))
+    if (await isMaybeVisible(page.locator(`[data-testid="tab-launcher"]${VISIBLE}`).first()))
       return true
-    return isMaybeVisible(page.locator('[data-testid="empty-tile-hint"]').first())
+    return isMaybeVisible(page.locator(`[data-testid="empty-tile-hint"]${VISIBLE}`).first())
   }).toBe(true)
 }
 
@@ -2532,24 +2532,24 @@ export function selectedTabRow(page: Page, name?: string): Locator {
   })
 }
 
-/** Locate a tab by its hub-side `tab_id`. */
+/** Locate a visible tab in the active workspace by its hub-side `tab_id`. */
 export function tabById(page: Page, tabId: string): Locator {
-  return page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}`)
+  return page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}${VISIBLE}`)
 }
 
-/** Locate every agent tab of every tile's tab bar. */
+/** Locate every visible agent tab of the active workspace's tab bars. */
 export function agentTabs(page: Page): Locator {
-  return page.locator(AGENT_TAB_SELECTOR)
+  return page.locator(AGENT_TAB_SELECTOR + VISIBLE)
 }
 
-/** Locate every terminal tab of every tile's tab bar. */
+/** Locate every visible terminal tab of the active workspace's tab bars. */
 export function terminalTabs(page: Page): Locator {
-  return page.locator('[data-testid="tab"][data-tab-type="terminal"]')
+  return page.locator(`[data-testid="tab"][data-tab-type="terminal"]${VISIBLE}`)
 }
 
-/** Locate every tile of the workspace layout. */
+/** Locate every visible tile of the active workspace layout. */
 export function tiles(page: Page): Locator {
-  return page.locator('[data-testid="tile"]')
+  return page.locator(`[data-testid="tile"]${VISIBLE}`)
 }
 
 /**
@@ -2807,13 +2807,13 @@ export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher wo
   await fillWorkspaceTitle(page, title)
   await submitNewWorkspaceDialog(page, title)
   await expect(visibleLauncher(page)).toBeVisible()
-  await expect(page.getByTestId('tab')).toHaveCount(0)
+  await expect(page.locator(`[data-testid="tab"]${VISIBLE}`)).toHaveCount(0)
 }
 
 export async function reopenEmptyWorkspace(page: Page, workspaceId: string) {
   await reopenWorkspace(page, workspaceId)
   await expect(visibleLauncher(page)).toBeVisible()
-  await expect(page.getByTestId('tab')).toHaveCount(0)
+  await expect(page.locator(`[data-testid="tab"]${VISIBLE}`)).toHaveCount(0)
 }
 
 export async function createAndReopenEmptyWorkspace(page: Page, title: string) {

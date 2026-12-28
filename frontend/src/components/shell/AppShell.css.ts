@@ -83,6 +83,32 @@ export const tilePane = style({
 export const tilePaneHidden = style({
   visibility: 'hidden',
   pointerEvents: 'none',
+  contain: 'layout style paint',
+})
+
+export const warmWorkspaceStack = style({
+  position: 'relative',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+})
+
+export const warmWorkspaceLayer = style({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  minWidth: 0,
+  minHeight: 0,
+})
+
+export const warmWorkspaceLayerHidden = style({
+  visibility: 'hidden',
+  pointerEvents: 'none',
+  contain: 'strict',
 })
 
 export const placeholder = style({

@@ -77,7 +77,7 @@ export function parseWorkspaceSortOrder(raw: unknown): WorkspaceSortOrder {
  * How recently a workspace was used: the highest `mru` across its tabs, or
  * undefined for a workspace no tab of which was activated this session.
  *
- * `mru` is a monotonic COUNTER, not a timestamp (see `BaseTab.mru`): it orders
+ * `mru` is a monotonic COUNTER, not a timestamp (see `tabMetadata.getMru`): it orders
  * and nothing more, it is per session, and a workspace can genuinely have none.
  */
 export type WorkspaceRecencyFn = (workspaceId: string) => number | undefined

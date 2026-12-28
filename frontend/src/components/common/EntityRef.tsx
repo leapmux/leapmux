@@ -286,6 +286,7 @@ export interface TabRefIconsProps {
   tab: Tab
   workerId?: string
   working?: boolean
+  closing?: boolean
   size?: IconSizeName
   workerIconSize?: IconSizeName
   showWorker?: boolean
@@ -310,6 +311,9 @@ export const TabRefIcons: Component<TabRefIconsProps> = (props) => {
         size={size()}
         {...(props.working !== undefined
           ? { working: props.working }
+          : {})}
+        {...(props.closing !== undefined
+          ? { closing: props.closing }
           : {})}
         {...(props.typeIconClass !== undefined
           ? { class: props.typeIconClass }
@@ -347,6 +351,9 @@ export const TabRef: Component<TabRefProps> = props => (
           : {})}
         {...(props.working !== undefined
           ? { working: props.working }
+          : {})}
+        {...(props.closing !== undefined
+          ? { closing: props.closing }
           : {})}
         {...(props.size !== undefined
           ? { size: props.size }

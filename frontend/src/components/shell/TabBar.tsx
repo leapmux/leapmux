@@ -4,7 +4,6 @@ import type { TileActions } from './TileActionsMenu'
 import type { Launcher } from './useLauncher'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
 import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { StripItem } from '~/stores/draftStrip'
@@ -38,13 +37,14 @@ import { TabTooltip } from '~/components/common/TabTooltip'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
-import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
+import { bindTabRowTapHandlers, createTabTapController, isEmbeddedRowControl } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -116,6 +116,7 @@ interface TabBarMobileProps {
 
 interface TabBarProps {
   launcher?: Launcher | undefined
+  workspaceId: string
   tileId: string
   tabs: Tab[]
   childCount: (tab: Tab) => number
@@ -213,15 +214,12 @@ export const TabBar: Component<TabBarProps> = (props) => {
     registerEditing: fn => props.isEditingRef?.(fn),
   })
   const startEditing = (tab: Tab, startOpts?: StartInlineRenameOptions) => {
-    tapController.cancelPending()
     renameSession.startEditing(tab, startOpts)
   }
   createEffect(() => {
     const mobile = props.mobile
-    if (mobile && mobile.overlay() !== 'sheet') {
-      tapController.cancelPending()
+    if (mobile && mobile.overlay() !== 'sheet')
       renameSession.cancelEdit()
-    }
   })
   const items = createMemo<StripItem[]>(() => props.launcher?.drafts.stripForTile(props.tileId, props.tabs) ?? props.tabs.map(tab => ({ kind: 'crdt', tab })))
   const keyOf = (item: StripItem) => item.kind === 'draft'
@@ -338,7 +336,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
   let zoneDroppable: ReturnType<typeof createDroppable> | undefined
   try {
     // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
-    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`)
+    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`, {
+      get workspaceId() {
+        return props.workspaceId
+      },
+    })
   }
   catch { /* DragDropProvider context not available */ }
 
@@ -379,6 +381,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const row = createGuardedSortableRow(key, {
       get tileId() {
         return props.tileId
+      },
+      get workspaceId() {
+        return props.workspaceId
       },
       get pinned() {
         return Boolean(tabByKey().get(key)?.pinned)
@@ -432,8 +437,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
     menuTestId: string
     /** What a click or Enter does: select the tab, and on the sheet close it too. */
     activate: () => void
-    /** Defer pointer activation on renamable rows so a second tap lands before the sheet closes. */
-    deferSingleTap: boolean
+    /** Activate on primary-button fine-pointer `pointerdown` (desktop strip only). */
+    activateOnPointerDown: boolean
     /** Middle-click close on the desktop strip; the sheet has no middle-click. */
     onAuxClick?: (e: MouseEvent) => void
   }
@@ -442,27 +447,35 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // now that the `<For>` keys on `ids()`, so every field has to be read through
   // it to stay live. Reading it once here would freeze the row at whatever the
   // tab looked like when it mounted.
+  const renderTabIcon = (tab: () => Tab, closing: () => boolean) => (
+    <span class={styles.tabIcon}>
+      <TabRefIcons
+        tab={tab()}
+        working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)}
+        closing={closing()}
+      />
+    </span>
+  )
+
   const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
     const details = createMemo(() => tabDetails(tab(), props.childCount(tab())))
-    let rowDiv: HTMLDivElement | undefined
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
-    // Suppress the click that fires on pointerup after a drag: dropping a row
-    // back on itself must not also select it (and on the sheet, close it).
+    // Suppress the trailing click that fires on pointerup after a drag. On the
+    // mobile sheet and touch-grip drags this prevents selecting the dropped tab
+    // or closing the sheet; on desktop strips it avoids duplicate click handling
+    // after pointerdown activation.
     let wasDragging = false
     createEffect(() => {
-      if (row?.isActiveDraggable) {
+      if (row?.isActiveDraggable)
         wasDragging = true
-        tapController.cancelPending()
-      }
     })
     const tapHandlers = bindTabRowTapHandlers(tapController, {
       key: () => tabKey(tab()),
       canRename,
-      deferSingleTap: () => surface.deferSingleTap,
-      rowEl: () => rowDiv,
+      activateOnPointerDown: () => surface.activateOnPointerDown && !renameSession.editingKey(),
       shouldSuppressClick: () => {
         if (!wasDragging)
           return false
@@ -475,7 +488,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return (
       <div
         ref={(el) => {
-          rowDiv = el
           dnd?.setRowEl(el)
           // Node registration only — activation is on the guarded body and
           // the grip above, never attached wholesale: a touch press on the
@@ -496,6 +508,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-tab-id={tab().id}
         data-attention-mode={tabAttentionModeAttr(tab().attentionMode)}
         data-pinned={tab().pinned
+          ? 'true'
+          : undefined}
+        data-closing={isClosing()
           ? 'true'
           : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
@@ -522,15 +537,30 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-controls={`panel-${tab().id}`}
               aria-label={details().title}
               aria-description={details().description}
+              onMouseDown={(e) => {
+                // Prevent <button role="tab"> from stealing DOM focus away from
+                // xterm.textarea or the composer right after fine-pointer
+                // pointerdown activates an Agent or Terminal tab. Keep native
+                // focus on File/Browser/Artifact/Usage tabs so clicking them
+                // moves focus out of sidebar inputs and supports keyboard strip nav.
+                const t = tab().type
+                if (
+                  surface.activateOnPointerDown
+                  && e.button === 0
+                  && (t === TabType.AGENT || t === TabType.TERMINAL)
+                  && !renameSession.editingKey()
+                  && !isEmbeddedRowControl(e.target)
+                ) {
+                  e.preventDefault()
+                }
+              }}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
                 if (canCloseTab(props.archived, tab()) && !isClosing())
                   void closeReal(event.currentTarget, tab())
               })}
             >
-              <span class={styles.tabIcon}>
-                <TabRefIcons tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
-              </span>
+              {renderTabIcon(tab, isClosing)}
               <TabTooltip details={details()}>
                 <span
                   class={surface.layout === 'strip' ? styles.tabText : styles.sheetRowLabel}
@@ -564,10 +594,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 icon={X}
                 class={styles.tabClose}
                 state={isClosing()
-                  ? IconButtonState.Loading
+                  ? IconButtonState.Disabled
                   : IconButtonState.Enabled}
                 data-testid="tab-close"
-                data-closing={isClosing() || undefined}
                 title="Close Tab"
                 onPointerDown={e => e.stopPropagation()}
                 onClick={(e) => {
@@ -634,7 +663,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     gripVisibility: 'auto',
     menuTestId: 'tab-bar-tab-menu',
     activate: () => handleTabChange(tabKey(tab())),
-    deferSingleTap: false,
+    activateOnPointerDown: true,
     onAuxClick: (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault()
@@ -657,7 +686,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       props.mobile?.onCloseSheet()
       handleTabChange(tabKey(tab()))
     },
-    deferSingleTap: true,
+    activateOnPointerDown: false,
   })
 
   const renderItem = (item: () => StripItem, axis: DragAxis, dnd?: TabRowDnd) => {
@@ -1069,6 +1098,12 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   class={styles.tabChip}
                   data-testid="tab-chip"
                   aria-description={chip()?.details.description}
+                  data-closing={(() => {
+                    const tab = chip()?.tab
+                    return tab && props.closingTabKeys?.has(tabKey(tab))
+                      ? 'true'
+                      : undefined
+                  })()}
                   aria-haspopup="dialog"
                   aria-expanded={isSheetOpen()}
                   onClick={() => mobile().onToggleSheet()}
@@ -1088,23 +1123,24 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       </span>
                     )}
                   >
-                    {current => (
-                      <>
-                        <span class={styles.tabIcon}>
-                          <TabRefIcons tab={current().tab} working={!props.archived && isTabWorking(current().tab, props.isWorkerStreamOnline)} />
-                        </span>
-                        <TabTooltip details={current().details}>
-                          <span class={styles.mobileClippedLabel}>{current().details.title}</span>
-                        </TabTooltip>
-                        <TabStatusBadge details={current().details} layout="chip" />
-                        <Show when={current().tab.hasNotification}>
-                          <NotificationDot testId="tab-notification" />
-                        </Show>
-                        <Show when={current().tab.pinned}>
-                          <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
-                        </Show>
-                      </>
-                    )}
+                    {(current) => {
+                      const isChipClosing = () => props.closingTabKeys?.has(tabKey(current().tab)) ?? false
+                      return (
+                        <>
+                          {renderTabIcon(() => current().tab, isChipClosing)}
+                          <TabTooltip details={current().details}>
+                            <span class={styles.mobileClippedLabel}>{current().details.title}</span>
+                          </TabTooltip>
+                          <TabStatusBadge details={current().details} layout="chip" />
+                          <Show when={current().tab.hasNotification}>
+                            <NotificationDot testId="tab-notification" />
+                          </Show>
+                          <Show when={current().tab.pinned}>
+                            <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
+                          </Show>
+                        </>
+                      )
+                    }}
                   </Show>
                   <span class="badge compact" data-variant="secondary" data-testid="tab-chip-count">{items().length}</span>
                   <ChevronDown size={14} class={styles.tabChipChevron} />

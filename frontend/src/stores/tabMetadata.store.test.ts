@@ -658,24 +658,33 @@ describe('tabMetadata', () => {
       const child = (title: string) => create(AgentStateLevelSchema, { agentId: 'child', parentAgentId: 'root', title })
 
       it('keeps the Worker state and clears what belongs to the closed view', () => {
-        const m = createTabMetadataStore()
-        m.applyAgentStateLevel('w1', child('Review'))
-        m.patch('child', {
-          attentionEvent: { kind: 'completed', at: 1 },
-          inspectedRoot: '/elsewhere',
+        vi.useFakeTimers()
+        createRoot((dispose) => {
+          try {
+            const m = createTabMetadataStore()
+            m.applyAgentStateLevel('w1', child('Review'))
+            m.patch('child', {
+              attentionEvent: { kind: 'completed', at: 1 },
+              inspectedRoot: '/elsewhere',
+            })
+            m.touchMru('child')
+            vi.advanceTimersByTime(500)
+            expect(localStorageGet(KEY_TAB_MRU)).toEqual({ child: 1 })
+
+            m.dropTabs(new Set(['child']))
+
+            const row = m.get('child')
+            expect(row).toMatchObject({ title: 'Review', parentAgentId: 'root', hydrated: true })
+            expect(m.getMru('child')).toBeUndefined()
+            expect(row).not.toHaveProperty('attentionEvent')
+            expect(row).not.toHaveProperty('inspectedRoot')
+            expect(localStorageGet(KEY_TAB_MRU) ?? {}).toEqual({})
+            expect(m.getCachedTitle('child')).toBe('Review')
+          }
+          finally {
+            dispose()
+          }
         })
-        m.touchMru('child')
-        expect(localStorageGet(KEY_TAB_MRU)).toEqual({ child: 1 })
-
-        m.dropTabs(new Set(['child']))
-
-        const row = m.get('child')
-        expect(row).toMatchObject({ title: 'Review', parentAgentId: 'root', hydrated: true })
-        expect(row).not.toHaveProperty('mru')
-        expect(row).not.toHaveProperty('attentionEvent')
-        expect(row).not.toHaveProperty('inspectedRoot')
-        expect(localStorageGet(KEY_TAB_MRU) ?? {}).toEqual({})
-        expect(m.getCachedTitle('child')).toBe('Review')
       })
 
       it('still lets the Worker update and remove the row', () => {
@@ -1090,7 +1099,7 @@ describe('tabMetadata', () => {
       localStorageSet(KEY_TAB_MRU, { gone: 4, kept: 5 })
       await createRoot(async (dispose) => {
         const m = createTabMetadataStore()
-        expect(m.get('gone'), 'seeded from the persisted MRU').toBeDefined()
+        expect(m.getMru('gone'), 'seeded from the persisted MRU').toBe(4)
 
         const [state, setState] = createSignal<SweepState>({ tabs: {} })
         const [bootstrapped, setBootstrapped] = createSignal(false)
@@ -1104,7 +1113,7 @@ describe('tabMetadata', () => {
 
         // Before bootstrap, a cold start publishes an EMPTY tab set before the
         // server fills it. Retiring against that would drop arriving tabs.
-        expect(m.get('kept'), 'an unbootstrapped empty state retires nothing').toBeDefined()
+        expect(m.getMru('kept'), 'an unbootstrapped empty state retires nothing').toBe(5)
 
         batch(() => {
           setState({
@@ -1113,8 +1122,8 @@ describe('tabMetadata', () => {
           setBootstrapped(true)
         })
         await flush()
-        expect(m.get('gone'), 'a seeded row with no live tab is reclaimed').toBeUndefined()
-        expect(m.get('kept'), 'and one whose tab did arrive is kept').toBeDefined()
+        expect(m.getMru('gone'), 'a seeded stamp with no live tab is reclaimed').toBeUndefined()
+        expect(m.getMru('kept'), 'and one whose tab did arrive is kept').toBe(5)
 
         dispose()
       })
@@ -1136,7 +1145,7 @@ describe('tabMetadata', () => {
         }, m, { isBootstrapped: bootstrapped })
         await flush()
 
-        expect(m.get('unseenInCheckpoint')?.mru).toBe(2)
+        expect(m.getMru('unseenInCheckpoint')).toBe(2)
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ kept: 1, unseenInCheckpoint: 2, deletedElsewhere: 3 })
 
         batch(() => {
@@ -1147,9 +1156,9 @@ describe('tabMetadata', () => {
         })
         await flush()
 
-        expect(m.get('kept')?.mru).toBe(1)
-        expect(m.get('unseenInCheckpoint')?.mru).toBe(2)
-        expect(m.get('deletedElsewhere')).toBeUndefined()
+        expect(m.getMru('kept')).toBe(1)
+        expect(m.getMru('unseenInCheckpoint')).toBe(2)
+        expect(m.getMru('deletedElsewhere')).toBeUndefined()
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ kept: 1, unseenInCheckpoint: 2 })
       })
     })
@@ -1277,10 +1286,11 @@ describe('tabMetadata', () => {
       expect(third).toBeGreaterThan(second)
     })
 
-    it('writes the value onto the tab row', () => {
+    it('writes the value into the plain MRU map without creating a reactive byTabId row', () => {
       const m = createTabMetadataStore()
       const n = m.touchMru('a1')
-      expect(m.get('a1')?.mru).toBe(n)
+      expect(m.getMru('a1')).toBe(n)
+      expect(m.get('a1')).toBeUndefined()
     })
 
     it('leaves the row other fields intact', () => {
@@ -1300,15 +1310,14 @@ describe('tabMetadata', () => {
     })
 
     // Re-stamping the tab that ALREADY holds the newest value changes no ordering
-    // anywhere -- it would only re-key the joined `Tab`, and `<For>` keys its rows
-    // by that object's identity, so the write tears down and rebuilds the tab
-    // strip, the sidebar tree, and the tile's pane for nothing. Every click inside
-    // a tile re-activates that tile's already-active tab, so this is the hot path.
+    // anywhere and must not bump mruVersion or schedule a storage write.
     it('is a no-op when the tab already holds the newest stamp', () => {
       const m = createTabMetadataStore()
       const first = m.touchMru('a1')
+      const versionBefore = m.mruVersion()
       expect(m.touchMru('a1'), 'the value it already had').toBe(first)
-      expect(m.get('a1')?.mru).toBe(first)
+      expect(m.getMru('a1')).toBe(first)
+      expect(m.mruVersion()).toBe(versionBefore)
     })
 
     it('still advances a tab that is not the newest', () => {
@@ -1317,7 +1326,7 @@ describe('tabMetadata', () => {
       const other = m.touchMru('a2')
       const back = m.touchMru('a1')
       expect(back).toBeGreaterThan(other)
-      expect(m.get('a1')!.mru!).toBeGreaterThan(m.get('a2')!.mru!)
+      expect(m.getMru('a1')!).toBeGreaterThan(m.getMru('a2')!)
     })
   })
 
@@ -1325,60 +1334,110 @@ describe('tabMetadata', () => {
    * MRU is persisted to IndexedDB (`KEY_TAB_MRU`) so a reload restores the
    * prior ordering rather than leaving every tab at zero (which made `mruHead`
    * silently fall back to `tabs[0]`). The store seeds eagerly on construction
-   * and writes back (deduped) from `touchMru`, `remove`, and `dropTabs`.
+   * and writes back on a 500 ms trailing debounce from `touchMru` (flushed
+   * immediately on `onBeforeStorageFlush`, `remove`, and `dropTabs`).
    */
   describe('mru persistence', () => {
-    it('writes the stamp map to IndexedDB on touchMru', () => {
-      const m = createTabMetadataStore()
-      m.touchMru('a')
-      m.touchMru('b')
-      expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ a: 1, b: 2 })
+    it('debounces KEY_TAB_MRU writes by 500 ms on touchMru and flushes immediately on pagehide', () => {
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          const m = createTabMetadataStore()
+          m.touchMru('a')
+          m.touchMru('b')
+          // Not written synchronously during tab switches.
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toBeUndefined()
+          vi.advanceTimersByTime(499)
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toBeUndefined()
+          vi.advanceTimersByTime(1)
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ a: 1, b: 2 })
+
+          // Unload flushes a pending debounced write synchronously.
+          m.touchMru('c')
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ a: 1, b: 2 })
+          window.dispatchEvent(new Event('pagehide'))
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ a: 1, b: 2, c: 3 })
+        }
+        finally {
+          dispose()
+        }
+      })
     })
 
-    it('seeds byTabId and mruCounter from a stored stamp map', () => {
-      localStorageSet(KEY_TAB_MRU, { a: 5, b: 8 })
-      const m = createTabMetadataStore()
-      // Both stamps restored onto the rows...
-      expect(m.get('a')?.mru).toBe(5)
-      expect(m.get('b')?.mru).toBe(8)
-      // ...and the counter resumes above the high-water mark, so the next touch
-      // does not collide with a restored stamp.
-      expect(m.touchMru('c')).toBe(9)
+    it('seeds the MRU map and mruCounter from a stored stamp map', () => {
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          localStorageSet(KEY_TAB_MRU, { a: 5, b: 8 })
+          const m = createTabMetadataStore()
+          // Both stamps restored onto the plain MRU map...
+          expect(m.getMru('a')).toBe(5)
+          expect(m.getMru('b')).toBe(8)
+          // ...and the counter resumes above the high-water mark, so the next touch
+          // does not collide with a restored stamp.
+          expect(m.touchMru('c')).toBe(9)
+        }
+        finally {
+          dispose()
+        }
+      })
     })
 
     it('drops a closed tab\'s stamp on remove', () => {
-      const m = createTabMetadataStore()
-      m.touchMru('a')
-      m.touchMru('b')
-      m.remove('a')
-      expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ b: 2 })
+      createRoot((dispose) => {
+        try {
+          const m = createTabMetadataStore()
+          m.touchMru('a')
+          m.touchMru('b')
+          m.remove('a')
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ b: 2 })
+        }
+        finally {
+          dispose()
+        }
+      })
     })
 
     it('drops swept tabs\' stamps on dropTabs', () => {
-      const m = createTabMetadataStore()
-      m.touchMru('a')
-      m.touchMru('b')
-      m.touchMru('c')
-      m.dropTabs(new Set(['a', 'c']))
-      expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ b: 2 })
+      createRoot((dispose) => {
+        try {
+          const m = createTabMetadataStore()
+          m.touchMru('a')
+          m.touchMru('b')
+          m.touchMru('c')
+          m.dropTabs(new Set(['a', 'c']))
+          expect(localStorageGet<Record<string, number>>(KEY_TAB_MRU)).toEqual({ b: 2 })
+        }
+        finally {
+          dispose()
+        }
+      })
     })
 
     it('ignores invalid stamps (non-number, non-positive, NaN) in the seed', () => {
-      localStorageSet(KEY_TAB_MRU, {
-        good: 3,
-        bad: 'x' as unknown as number,
-        zero: 0,
-        neg: -1,
-        nan: Number.NaN,
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          localStorageSet(KEY_TAB_MRU, {
+            good: 3,
+            bad: 'x' as unknown as number,
+            zero: 0,
+            neg: -1,
+            nan: Number.NaN,
+          })
+          const m = createTabMetadataStore()
+          expect(m.getMru('good')).toBe(3)
+          expect(m.getMru('bad')).toBeUndefined()
+          expect(m.getMru('zero')).toBeUndefined()
+          expect(m.getMru('neg')).toBeUndefined()
+          expect(m.getMru('nan')).toBeUndefined()
+          // Counter is the max of valid stamps only.
+          expect(m.touchMru('next')).toBe(4)
+        }
+        finally {
+          dispose()
+        }
       })
-      const m = createTabMetadataStore()
-      expect(m.get('good')?.mru).toBe(3)
-      expect(m.get('bad')).toBeUndefined()
-      expect(m.get('zero')).toBeUndefined()
-      expect(m.get('neg')).toBeUndefined()
-      expect(m.get('nan')).toBeUndefined()
-      // Counter is the max of valid stamps only.
-      expect(m.touchMru('next')).toBe(4)
     })
 
     it('does not rewrite storage when the stamp map is unchanged', () => {
@@ -1419,6 +1478,7 @@ describe('tabMetadata', () => {
 
           vi.advanceTimersByTime(60 * 60 * 1000 + 1)
           expect(m.touchMru('a')).toBe(1)
+          vi.advanceTimersByTime(500)
           expect(kvWriteEpoch()).toBe(epoch1 + 1)
           expect(mirrorEntryForTests(key)!.e).toBeGreaterThan(e1)
         }
@@ -1428,28 +1488,113 @@ describe('tabMetadata', () => {
       })
     })
 
-    it('re-persists head-tab MRU within an hour after a peer tab overwrites KEY_TAB_MRU', () => {
+    it('merges peer KEY_TAB_MRU updates by max stamp while a local debounce is pending and advances mruCounter', () => {
       vi.useFakeTimers()
       createRoot((dispose) => {
         try {
           const m = createTabMetadataStore()
           m.touchMru('a')
-          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a: 1 })
+          const versionBefore = m.mruVersion()
 
-          // Peer tab writes a different MRU ordering to shared IndexedDB.
+          // Peer tab writes a higher stamp for `b` while `a` is still debounced locally.
           localStorageSet(KEY_TAB_MRU, { b: 9 })
           deliverStorageChangeForTests(new Set([
             storedKeyFor(KEY_TAB_MRU)!,
           ]))
-          vi.advanceTimersByTime(10_000)
 
-          expect(m.touchMru('a')).toBe(1)
-          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a: 1 })
+          // Both sides survive with max monotonic stamps, mruCounter advances past 9,
+          // mruVersion bumps, and the merged payload persists because local `a: 1` exceeded peer.
+          expect(m.getMru('a')).toBe(1)
+          expect(m.getMru('b')).toBe(9)
+          expect(m.mruVersion()).toBeGreaterThan(versionBefore)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ b: 9, a: 1 })
+          expect(m.touchMru('a')).toBe(10)
+          vi.advanceTimersByTime(500)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ b: 9, a: 10 })
         }
         finally {
           dispose()
         }
       })
+    })
+
+    it('merges only locally touched MRU keys on peer sync and cancels pending persist on null storage reset', () => {
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          localStorageSet(KEY_TAB_MRU, { stale: 4, keep: 2 })
+          const m = createTabMetadataStore()
+          expect(m.getMru('stale')).toBe(4)
+
+          // Local tab touches `live` (pending debounce); peer deletes `stale` and updates `keep`.
+          m.touchMru('live')
+          localStorageSet(KEY_TAB_MRU, { keep: 7 })
+          deliverStorageChangeForTests(new Set([
+            storedKeyFor(KEY_TAB_MRU)!,
+          ]))
+
+          // `live` (locally touched) survives, while `stale` (deleted by peer, untouched locally) is NOT resurrected.
+          expect(m.getMru('stale')).toBeUndefined()
+          expect(m.getMru('keep')).toBe(7)
+          expect(m.getMru('live')).toBe(5)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ keep: 7, live: 5 })
+
+          // On authoritative reset (`keys === null`), pending local MRU persist is cancelled instead of resurrected.
+          m.touchMru('live')
+          localStorageSet(KEY_TAB_MRU, {})
+          deliverStorageChangeForTests(null)
+          vi.advanceTimersByTime(500)
+          expect(m.getMru('live')).toBeUndefined()
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({})
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('cancels a pending MRU debounce timer on account switch so prior-account stamps never leak', () => {
+      vi.useFakeTimers()
+      const firstAccount = 'mru-account-a' as HubUserId
+      const secondAccount = 'mru-account-b' as HubUserId
+      setStorageAccountForTests(secondAccount)
+      localStorageSet(KEY_TAB_MRU, { bOnly: 7 })
+      setStorageAccountForTests(firstAccount)
+      createRoot((dispose) => {
+        try {
+          const m = createTabMetadataStore()
+          m.touchMru('aPending')
+          // Switch accounts before the 500 ms debounce fires.
+          setStorageAccountForTests(secondAccount)
+          vi.advanceTimersByTime(1000)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ bOnly: 7 })
+          expect(m.getMru('aPending')).toBeUndefined()
+          expect(m.getMru('bOnly')).toBe(7)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('cancels a pending MRU debounce timer and unsubscribes before-flush when disposed', () => {
+      vi.useFakeTimers()
+      const { m, dispose } = createRoot(dispose => ({
+        m: createTabMetadataStore(),
+        dispose,
+      }))
+      m.touchMru('disposed')
+      dispose()
+      window.dispatchEvent(new Event('pagehide'))
+      vi.advanceTimersByTime(500)
+      expect(localStorageGet(KEY_TAB_MRU)).toBeUndefined()
+
+      // Even if a retained reference schedules another debounce after disposal,
+      // pagehide must not flush because onBeforeStorageFlush was unsubscribed.
+      m.touchMru('after-dispose')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(localStorageGet(KEY_TAB_MRU)).toBeUndefined()
+      vi.clearAllTimers()
     })
 
     /**
@@ -1460,24 +1605,26 @@ describe('tabMetadata', () => {
      * wins over every restored one.
      */
     it('survives a simulated reload: store B seeds from store A\'s writes', () => {
+      vi.useFakeTimers()
       createRoot((dispose) => {
         try {
           const a = createTabMetadataStore()
           a.touchMru('first')
           a.touchMru('second') // 'second' is the MRU head at handoff
           a.patch('second', { title: 'has metadata too' })
+          vi.advanceTimersByTime(500)
 
           // New store — what a page reload constructs.
           const b = createTabMetadataStore()
-          expect(b.get('first')?.mru).toBe(1)
-          expect(b.get('second')?.mru).toBe(2)
+          expect(b.getMru('first')).toBe(1)
+          expect(b.getMru('second')).toBe(2)
           // Metadata on other fields is NOT carried by KEY_TAB_MRU (it holds stamps
           // only); a separate hydrator repopulates the rest. This pins that contract
           // so a future change that accidentally broadens the blob is caught.
           expect(b.get('second')?.title).toBeUndefined()
 
           // A fresh touch on 'first' must outrank the restored head.
-          expect(b.touchMru('first')).toBeGreaterThan(b.get('second')!.mru!)
+          expect(b.touchMru('first')).toBeGreaterThan(b.getMru('second')!)
         }
         finally {
           dispose()
@@ -1509,6 +1656,7 @@ const ACCOUNT_B = 'account-b' as HubUserId
 
 describe('createTabMetadataStore account replacement', () => {
   it('reloads the incoming stamps without carrying private fields or live epochs', () => {
+    vi.useFakeTimers()
     setStorageAccountForTests(ACCOUNT_B)
     localStorageSet(KEY_TAB_MRU, { shared: 90, b: 80 })
     setStorageAccountForTests(ACCOUNT_A)
@@ -1525,17 +1673,19 @@ describe('createTabMetadataStore account replacement', () => {
         fileViewMode: 'head',
       }, ['status', 'catalog'])
       setStorageAccountForTests(ACCOUNT_B)
-      expect(metadata.get('shared')).toEqual({ mru: 90 })
-      expect(metadata.get('a')).toBeUndefined()
+      expect(metadata.getMru('shared')).toBe(90)
+      expect(metadata.get('shared')).toBeUndefined()
+      expect(metadata.getMru('a')).toBeUndefined()
       expect(metadata.liveStatusEpoch('shared')).toBe(0)
       expect(metadata.liveCatalogEpoch('shared')).toBe(0)
       expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 90, b: 80 })
       metadata.touchMru('b')
-      expect(metadata.get('b')?.mru).toBe(91)
+      expect(metadata.getMru('b')).toBe(91)
+      vi.advanceTimersByTime(500)
       expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 90, b: 91 })
       setStorageAccountForTests(ACCOUNT_A)
       expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 4, a: 3 })
-      expect(metadata.get('shared')).toEqual({ mru: 4 })
+      expect(metadata.getMru('shared')).toBe(4)
     }
     finally { dispose() }
   })
@@ -1562,7 +1712,7 @@ describe('createTabMetadataStore account replacement', () => {
         await flush()
         setState({ userId: ACCOUNT_B, tabs: {} })
         await flush()
-        expect(metadata.get('arriving')).toEqual({ mru: 10 })
+        expect(metadata.getMru('arriving')).toBe(10)
         batch(() => {
           setState({
             userId: ACCOUNT_B,
@@ -1571,7 +1721,7 @@ describe('createTabMetadataStore account replacement', () => {
           setBootstrapped(true)
         })
         await flush()
-        expect(metadata.get('stale')).toBeUndefined()
+        expect(metadata.getMru('stale')).toBeUndefined()
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 20, arriving: 10 })
       }
       finally { dispose() }
@@ -1612,7 +1762,7 @@ describe('useMetadataSweep account reset generation', () => {
           setState({ userId: ACCOUNT_A, tabs: {} })
         })
         await flush()
-        expect(metadata.get('arriving')).toEqual({ mru: 10 })
+        expect(metadata.getMru('arriving')).toBe(10)
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 20, arriving: 10 })
         batch(() => {
           setState({
@@ -1622,7 +1772,7 @@ describe('useMetadataSweep account reset generation', () => {
           setBootstrapped(true)
         })
         await flush()
-        expect(metadata.get('arriving')).toBeUndefined()
+        expect(metadata.getMru('arriving')).toBeUndefined()
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ shared: 20 })
       }
       finally { dispose() }

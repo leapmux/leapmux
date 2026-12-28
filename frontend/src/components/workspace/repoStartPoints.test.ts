@@ -41,6 +41,11 @@ function tab(fields: Partial<Tab> = {}): Tab {
   } as Tab
 }
 
+const noMru = (): number | undefined => undefined
+function mruMap(entries: Record<string, number>): (tabId: string) => number | undefined {
+  return (tabId: string) => entries[tabId]
+}
+
 const WORKERS: Record<string, WorkerInfo> = {
   w1: {
     name: 'mini',
@@ -71,7 +76,7 @@ const workerInfoFn = (id: string): WorkerInfo | null => WORKERS[id] ?? null
 
 describe('listRepoStartPoints', () => {
   it('returns nothing for no tabs', () => {
-    expect(listRepoStartPoints([], createRepoGitStore())).toEqual([])
+    expect(listRepoStartPoints([], createRepoGitStore(), { getMru: noMru })).toEqual([])
   })
 
   it('collapses every tab of one checkout into a single entry', () => {
@@ -83,7 +88,7 @@ describe('listRepoStartPoints', () => {
       tab({ gitToplevel: '/repo' }),
       tab({ gitToplevel: '/repo' }),
     ]
-    const out = listRepoStartPoints(tabs, store)
+    const out = listRepoStartPoints(tabs, store, { getMru: noMru })
     expect(out).toHaveLength(1)
     expect(out[0]?.startPoint).toEqual({
       kind: 'repo',
@@ -98,7 +103,7 @@ describe('listRepoStartPoints', () => {
     const store = createRepoGitStore()
     expect(listRepoStartPoints([
       tab({ gitToplevel: undefined }),
-    ], store)).toEqual([])
+    ], store, { getMru: noMru })).toEqual([])
   })
 
   it('drops a tab with no worker', () => {
@@ -107,7 +112,7 @@ describe('listRepoStartPoints', () => {
     ])
     expect(listRepoStartPoints([
       tab({ workerId: undefined, gitToplevel: '/repo' }),
-    ], store)).toEqual([])
+    ], store, { getMru: noMru })).toEqual([])
   })
 
   describe('worktrees', () => {
@@ -121,7 +126,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/repo' }),
         tab({ gitToplevel: '/wt/feature' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/repo'])
     })
 
@@ -132,7 +137,7 @@ describe('listRepoStartPoints', () => {
       ])
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/wt/feature' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out).toHaveLength(1)
       expect(out[0]?.startPoint.isWorktree).toBe(true)
     })
@@ -152,7 +157,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ workerId: 'w1', gitToplevel: '/repo' }),
         tab({ workerId: 'w2', gitToplevel: '/wt/feature' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out).toHaveLength(2)
     })
   })
@@ -167,7 +172,7 @@ describe('listRepoStartPoints', () => {
     const out = listRepoStartPoints([
       tab({ gitToplevel: '/a/leapmux' }),
       tab({ gitToplevel: '/b/leapmux' }),
-    ], store)
+    ], store, { getMru: noMru })
     expect(out.map(e => e.startPoint.gitToplevel).toSorted()).toEqual(['/a/leapmux', '/b/leapmux'])
   })
 
@@ -179,10 +184,10 @@ describe('listRepoStartPoints', () => {
         { gitToplevel: '/c' },
       ])
       const out = listRepoStartPoints([
-        tab({ gitToplevel: '/a', mru: 3 }),
-        tab({ gitToplevel: '/b', mru: 9 }),
-        tab({ gitToplevel: '/c', mru: 5 }),
-      ], store)
+        tab({ id: 'ta', gitToplevel: '/a' }),
+        tab({ id: 'tb', gitToplevel: '/b' }),
+        tab({ id: 'tc', gitToplevel: '/c' }),
+      ], store, { getMru: mruMap({ ta: 3, tb: 9, tc: 5 }) })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/b', '/c', '/a'])
     })
 
@@ -192,10 +197,10 @@ describe('listRepoStartPoints', () => {
         { gitToplevel: '/b' },
       ])
       const out = listRepoStartPoints([
-        tab({ gitToplevel: '/a', mru: 1 }),
-        tab({ gitToplevel: '/a', mru: 20 }),
-        tab({ gitToplevel: '/b', mru: 10 }),
-      ], store)
+        tab({ id: 'ta1', gitToplevel: '/a' }),
+        tab({ id: 'ta2', gitToplevel: '/a' }),
+        tab({ id: 'tb1', gitToplevel: '/b' }),
+      ], store, { getMru: mruMap({ ta1: 1, ta2: 20, tb1: 10 }) })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/a', '/b'])
     })
 
@@ -209,7 +214,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/a', createdAt: '2026-01-01T00:00:00Z' }),
         tab({ gitToplevel: '/b', createdAt: '2026-02-01T00:00:00Z' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/b', '/a'])
     })
 
@@ -219,9 +224,9 @@ describe('listRepoStartPoints', () => {
         { gitToplevel: '/b' },
       ])
       const out = listRepoStartPoints([
-        tab({ gitToplevel: '/a', createdAt: '2099-01-01T00:00:00Z' }),
-        tab({ gitToplevel: '/b', mru: 1 }),
-      ], store)
+        tab({ id: 'ta', gitToplevel: '/a', createdAt: '2099-01-01T00:00:00Z' }),
+        tab({ id: 'tb', gitToplevel: '/b' }),
+      ], store, { getMru: mruMap({ tb: 1 }) })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/b', '/a'])
     })
 
@@ -233,7 +238,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/zeta' }),
         tab({ gitToplevel: '/alpha' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out.map(e => e.label)).toEqual(['alpha', 'zeta'])
     })
   })
@@ -245,10 +250,10 @@ describe('listRepoStartPoints', () => {
       { gitToplevel: '/c' },
     ])
     const out = listRepoStartPoints([
-      tab({ gitToplevel: '/a', mru: 1 }),
-      tab({ gitToplevel: '/b', mru: 2 }),
-      tab({ gitToplevel: '/c', mru: 3 }),
-    ], store, { limit: 2 })
+      tab({ id: 'ta', gitToplevel: '/a' }),
+      tab({ id: 'tb', gitToplevel: '/b' }),
+      tab({ id: 'tc', gitToplevel: '/c' }),
+    ], store, { getMru: mruMap({ ta: 1, tb: 2, tc: 3 }), limit: 2 })
     expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/c', '/b'])
   })
 
@@ -264,6 +269,7 @@ describe('listRepoStartPoints', () => {
         tab({ workerId: 'w1', gitToplevel: '/on' }),
         tab({ workerId: 'w2', gitToplevel: '/off' }),
       ], store, {
+        getMru: noMru,
         isWorkerOnline: id => id === 'w1',
       })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/on'])
@@ -275,7 +281,7 @@ describe('listRepoStartPoints', () => {
       ])
       const out = listRepoStartPoints([
         tab({ workerId: 'w2', gitToplevel: '/off' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out).toHaveLength(1)
     })
 
@@ -296,6 +302,7 @@ describe('listRepoStartPoints', () => {
         tab({ workerId: 'w2', gitToplevel: '/repo' }),
         tab({ workerId: 'w2', gitToplevel: '/wt' }),
       ], store, {
+        getMru: noMru,
         isWorkerOnline: () => true,
       })
       expect(out.map(e => e.startPoint.gitToplevel)).toEqual(['/repo'])
@@ -309,7 +316,7 @@ describe('listRepoStartPoints', () => {
       ])
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/x' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out[0]?.label).toBe('github.com/org/leapmux')
     })
 
@@ -319,7 +326,7 @@ describe('listRepoStartPoints', () => {
       ])
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/home/me/alpha' }),
-      ], store)
+      ], store, { getMru: noMru })
       expect(out[0]?.label).toBe('alpha')
     })
 
@@ -333,7 +340,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/a' }),
         tab({ gitToplevel: '/b' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
       expect(out.map(e => e.label).toSorted()).toEqual(['a', 'b'])
     })
 
@@ -345,7 +352,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ workerId: 'w1', gitToplevel: '/leapmux' }),
         tab({ workerId: 'w2', gitToplevel: '/api' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
       expect(out.map(e => e.label).toSorted()).toEqual(['devbox · api', 'mini · leapmux'])
     })
 
@@ -357,7 +364,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ workerId: 'w1', gitToplevel: '/a' }),
         tab({ workerId: 'w9', gitToplevel: '/b' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
       expect(out.map(e => e.label).toSorted()).toEqual(['mini · a', 'w9 · b'])
     })
 
@@ -369,7 +376,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/Users/me/a/leapmux' }),
         tab({ gitToplevel: '/Users/me/b/leapmux' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
       expect(out.map(e => e.label).toSorted())
         .toEqual(['leapmux (~/a/leapmux)', 'leapmux (~/b/leapmux)'])
     })
@@ -382,7 +389,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ gitToplevel: '/Users/me/alpha' }),
         tab({ gitToplevel: '/Users/me/beta' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
       expect(out.map(e => e.label).toSorted()).toEqual(['alpha', 'beta'])
     })
 
@@ -398,7 +405,7 @@ describe('listRepoStartPoints', () => {
       const out = listRepoStartPoints([
         tab({ workerId: 'w1', gitToplevel: '/repo' }),
         tab({ workerId: 'w2', gitToplevel: '/repo' }),
-      ], store, { workerInfoFn })
+      ], store, { getMru: noMru, workerInfoFn })
 
       const pairs = out.map(e => `${e.startPoint.workerId}@${e.startPoint.gitToplevel}`)
       expect(new Set(pairs).size).toBe(2)

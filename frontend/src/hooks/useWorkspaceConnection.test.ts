@@ -14,7 +14,7 @@ import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
 import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentActivityState, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, LandmarkKind, LandmarkSchema, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
@@ -27,6 +27,7 @@ import { applyNotificationMetadata, applyPendingAxisSuppression, handleAgentInac
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { applyTerminalStatusChange, markTerminalExited } from '~/hooks/terminalEvents'
 import { clearOfflineAgentState, collectOfflineAgents, enqueuePendingTerminalData, MAX_PENDING_TERMINAL_FRAMES, reconcileLaggingTails, useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
@@ -45,6 +46,7 @@ import { testControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 
 vi.mock('~/api/workerRpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/workerRpc')>()
@@ -2522,8 +2524,9 @@ describe('useWorkspaceConnection replay ownership', () => {
         })
         return handle
       })
+      const workerOnline = createWorkerOnlineStore()
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline,
         chatStore,
         agentInputQueueStore,
         view: tabs.view,
@@ -2540,6 +2543,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       return {
         ...tabs,
+        workerOnline,
         addAgent(id: string, meta: Record<string, unknown> = {}, opts: { tileId?: string, activate?: boolean } = {}) {
           tabs.addAgent(id, meta, { ...opts, tileId: opts.tileId ?? primaryTile() })
         },
@@ -4512,5 +4516,176 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.agentSessionStore.acceptsReplay('a1', current.requestId())).toBe(true)
     state.emitMessage({ type: 'result', total_cost_usd: 2 }, { replay: true })
     expect(state.agentSessionStore.getInfo('a1').totalCostUsd).toBe(2)
+  })
+
+  it('loads visible cold split-tile agents in parallel, preserves sibling loads on switch, and recovers on rapid bounce', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const gates = new Map<string, Array<{ signal: AbortSignal | undefined, gate: ReturnType<typeof deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>> }>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation((_workerId, req, opts) => {
+      const gate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
+      const agentId = req.agentId ?? ''
+      const list = gates.get(agentId) ?? []
+      list.push({ signal: opts?.signal, gate })
+      gates.set(agentId, list)
+      return gate.promise
+    })
+
+    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
+    state.addAgent('cold-1', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    state.addAgent('cold-2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
+    state.addAgent('cold-3', { workerId: 'w1' }, { tileId: secondTile, activate: false })
+    await flushStream()
+
+    // Both visible cold split-tile agents start loading in parallel; hidden cold-3 does not.
+    expect(gates.get('cold-1')).toHaveLength(1)
+    expect(gates.get('cold-2')).toHaveLength(1)
+    expect(gates.get('cold-3')).toBeUndefined()
+    const cold1First = gates.get('cold-1')![0]!
+    const cold2First = gates.get('cold-2')![0]!
+    expect(cold1First.signal?.aborted).toBe(false)
+    expect(cold2First.signal?.aborted).toBe(false)
+
+    // Switching sibling tile 2 from cold-2 to cold-3 aborts cold-2 without aborting cold-1.
+    state.selection.setActiveById(TabType.AGENT, 'cold-3')
+    await flushStream()
+    expect(cold1First.signal?.aborted).toBe(false)
+    expect(cold2First.signal?.aborted).toBe(true)
+    expect(gates.get('cold-3')).toHaveLength(1)
+
+    // Bouncing back to cold-2 BEFORE its aborted RPC settles starts a fresh load instead of stranding cold-2.
+    state.selection.setActiveById(TabType.AGENT, 'cold-2')
+    await flushStream()
+    expect(gates.get('cold-2')).toHaveLength(2)
+    const cold2Second = gates.get('cold-2')![1]!
+    expect(cold2Second.signal?.aborted).toBe(false)
+
+    cold2First.gate.reject(new DOMException('aborted', 'AbortError'))
+    cold2Second.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    cold1First.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    await flushStream()
+    expect(state.chatStore.isInitialLoadComplete('cold-1')).toBe(true)
+    expect(state.chatStore.isInitialLoadComplete('cold-2')).toBe(true)
+  })
+
+  it('keeps cold-agent landmark loading alive when listAgentMessages resolves before listLandmarks', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const messagesGate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
+    const landmarksGate = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
+    let landmarksSignal: AbortSignal | undefined
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation(() => messagesGate.promise)
+    vi.mocked(workerAgent.listLandmarks).mockReset().mockImplementation((_workerId, _req, opts) => {
+      landmarksSignal = opts?.signal
+      return landmarksGate.promise
+    })
+
+    state.addAgent('cold-landmarks', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    await flushStream()
+
+    expect(landmarksSignal?.aborted).toBe(false)
+
+    // Initial messages finish first and flip initialLoadComplete synchronously inside batch().
+    messagesGate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    await flushStream()
+    expect(state.chatStore.isInitialLoadComplete('cold-landmarks')).toBe(true)
+    expect(landmarksSignal?.aborted).toBe(false)
+
+    // Landmarks arrive later and must still populate the timeline.
+    landmarksGate.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [create(LandmarkSchema, { seq: 1n, kind: LandmarkKind.USER_MESSAGE })],
+      minSeq: 1n,
+      maxSeq: 1n,
+    }))
+    await flushStream()
+    const timeline = state.chatStore.getTimelineData('cold-landmarks')
+    expect(timeline.loaded).toBe(true)
+    expect(timeline.landmarks.map(mark => mark.seq)).toEqual([1n])
+  })
+
+  it('aborts in-flight cold-load controllers on storage account switch', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const gate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation((_workerId, _req, opts) => {
+      capturedSignal = opts?.signal
+      return gate.promise
+    })
+
+    try {
+      state.addAgent('cold-account', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+      await flushStream()
+
+      expect(capturedSignal).toBeDefined()
+      expect(capturedSignal?.aborted).toBe(false)
+
+      setStorageAccountForTests('other-account')
+      expect(capturedSignal?.aborted).toBe(true)
+
+      gate.reject(new DOMException('aborted', 'AbortError'))
+      await flushStream()
+    }
+    finally {
+      setStorageAccountForTests(TEST_USER_ID)
+    }
+  })
+
+  it('does not spam cold-load retries after failure on unrelated workspace updates and aborts listLandmarks when switching away', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const landmarksGate = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
+    const landmarksSignals = new Map<string, AbortSignal | undefined>()
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockRejectedValue(new Error('backend unavailable'))
+    vi.mocked(workerAgent.listLandmarks).mockReset().mockImplementation((_workerId, req, opts) => {
+      landmarksSignals.set(req.agentId ?? '', opts?.signal)
+      return landmarksGate.promise
+    })
+
+    state.addAgent('cold-fail', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(false)
+
+    // An unrelated workspace tab update must not re-fire the failed cold load.
+    state.addAgent('inactive-sibling', { workerId: 'w1' }, { tileId: state.rootTileId, activate: false })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+
+    // Switching away from cold-fail must abort its in-flight listLandmarks signal.
+    state.selection.setActiveById(TabType.AGENT, 'inactive-sibling')
+    await flushStream()
+    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(true)
+
+    landmarksGate.reject(new DOMException('aborted', 'AbortError'))
+    await flushStream()
+  })
+
+  it('defers cold-load RPCs while the worker is offline and starts them once the worker returns online', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockResolvedValue(
+      create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }),
+    )
+    vi.mocked(workerAgent.listLandmarks).mockReset().mockResolvedValue(
+      create(ListLandmarksResponseSchema, { landmarks: [] }),
+    )
+
+    state.workerOnline.setOnline('w1', false)
+    state.addAgent('cold-offline', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    state.workerOnline.setOnline('w1', true)
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+    expect(workerAgent.listLandmarks).toHaveBeenCalledTimes(1)
+    expect(state.chatStore.isInitialLoadComplete('cold-offline')).toBe(true)
   })
 })

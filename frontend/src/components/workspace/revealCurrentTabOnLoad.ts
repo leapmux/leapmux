@@ -1,16 +1,6 @@
 import type { Accessor } from 'solid-js'
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
-import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { expansionsAbove } from './revealWorkspaceRow'
-
-/** The input that shows that the user now decides the position of the list. */
-const takeoverEvents = [
-  'wheel',
-  'touchstart',
-  'pointerdown',
-  'keydown',
-  'focusin',
-] as const
+import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createSidebarScrollReveal } from './revealWorkspaceRow'
 
 export interface CurrentTabRevealOptions {
   /** The box that scrolls the list. */
@@ -51,49 +41,16 @@ export function revealCurrentTabOnLoad(options: CurrentTabRevealOptions): void {
     const loaded = options.loaded()
     options.currentTabKey()
 
-    let disposed = false
-    const finish = () => setFinished(true)
-    const reveal = () => {
-      if (disposed)
-        return
-      const row = untrack(options.currentRow)
-      if (row) {
-        if (!scroller.clientHeight)
-          return
-        centerUnlessVisible(scroller, row)
-        const expansions = expansionsAbove(row)
-        if (expansions.length) {
-          void Promise.allSettled(expansions).then(reveal)
-          return
-        }
-      }
-      if (loaded)
-        finish()
-    }
-
     // An observer reports each element once at the start, so the first reveal
     // needs no other trigger.
-    const observer = createRafResizeObserver(reveal)
-    observer?.observe(scroller)
-    observer?.observe(list)
-    for (const event of takeoverEvents)
-      scroller.addEventListener(event, finish, { capture: true, passive: true })
-    onCleanup(() => {
-      disposed = true
-      observer?.disconnect()
-      for (const event of takeoverEvents)
-        scroller.removeEventListener(event, finish, { capture: true })
+    const reveal = createSidebarScrollReveal({
+      scroller,
+      list,
+      currentRow: options.currentRow,
+      isSettled: () => loaded,
+      waitWhenCollapsed: true,
+      onFinish: () => setFinished(true),
     })
+    onCleanup(reveal.teardown)
   })
-}
-
-/**
- * Change only the position of `scroller`. `scrollIntoView` also scrolls the
- * boxes around it, and on a phone those hold the closed drawer.
- */
-function centerUnlessVisible(scroller: HTMLElement, row: HTMLElement): void {
-  const view = scroller.getBoundingClientRect()
-  const rect = row.getBoundingClientRect()
-  if (rect.top < view.top || rect.bottom > view.bottom)
-    scroller.scrollTop += rect.top - view.top - (view.height - rect.height) / 2
 }

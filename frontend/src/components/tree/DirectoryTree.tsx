@@ -2,7 +2,7 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { DirectoryListingData } from './directoryListings'
 import type { DirectoryRevealRequest } from './directoryReveal'
 import type { DirectoryTreeCacheJSON, PersistedTreeState, TreeNodeData } from './directoryTreeState'
-import type { SyncLocalKey } from '~/lib/browserStorage'
+import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
 import type { createRepoGitStore, DiffStats } from '~/stores/repoGit.store'
@@ -10,13 +10,14 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import File from 'lucide-solid/icons/file'
 import FolderClosed from 'lucide-solid/icons/folder-closed'
 import FolderOpen from 'lucide-solid/icons/folder-open'
-import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { workerFile } from '~/api/workerRpc'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { StartupSpinner } from '~/components/common/StartupPanel'
+import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import {
   localStorageGet,
   localStorageHas,
@@ -860,6 +861,7 @@ interface StateOrigin {
   cacheKey: string
   expandedKey: SyncLocalKey
   account: string | null
+  accountEpoch: number
 }
 
 export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
@@ -911,18 +913,152 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   const [refreshVersion, setRefreshVersion] = createSignal(0)
   const triggerRefresh = () => setRefreshVersion(v => v + 1)
 
+  interface DirectoryTreeTarget {
+    accountEpoch: number
+    account: StorageAccount | null
+    workerId: string
+    rootPath: string
+    homeDir: string | undefined
+    flavor: PathFlavor | undefined
+    showFiles: boolean
+    selectedPath: string
+    revealTarget: string
+    enabled: boolean
+  }
+
+  let accountEpoch = 0
+  const sameTarget = (a: DirectoryTreeTarget, b: DirectoryTreeTarget) =>
+    a.accountEpoch === b.accountEpoch
+    && a.account === b.account
+    && a.workerId === b.workerId
+    && a.rootPath === b.rootPath
+    && a.homeDir === b.homeDir
+    && a.flavor === b.flavor
+    && a.showFiles === b.showFiles
+    && a.selectedPath === b.selectedPath
+    && a.revealTarget === b.revealTarget
+    && a.enabled === b.enabled
+
+  const readLiveTarget = (): DirectoryTreeTarget => ({
+    accountEpoch,
+    account: storageAccountId(),
+    workerId: props.workerId,
+    rootPath: props.rootPath,
+    homeDir: props.homeDir,
+    flavor: props.flavor,
+    showFiles: props.showFiles ?? false,
+    selectedPath: props.selectedPath,
+    revealTarget: props.selectedPath || props.revealPath || '',
+    enabled: props.enabled !== false,
+  })
+
+  // Defer target switches onto a post-paint frame so switching tabs paints
+  // first while keeping account, storageKey, origin, cache restore, listings,
+  // and the rendered root completely atomic. Initialized synchronously on mount
+  // and snapped synchronously on account changes (including same-account newSession).
+  const [committedTarget, setCommittedTarget] = createSignal<DirectoryTreeTarget>(readLiveTarget(), {
+    equals: sameTarget,
+  })
+  let cancelTargetFrame: (() => void) | undefined
+  const clearTargetFrame = () => {
+    cancelTargetFrame?.()
+    cancelTargetFrame = undefined
+  }
+  const commitTargetNow = (next: DirectoryTreeTarget) => {
+    clearTargetFrame()
+    setCommittedTarget(next)
+  }
+  onCleanup(clearTargetFrame)
+  onCleanup(onStorageAccountChange(() => {
+    accountEpoch++
+    commitTargetNow(untrack(readLiveTarget))
+  }))
+  createComputed(on(
+    () => [
+      props.workerId,
+      props.rootPath,
+      props.homeDir,
+      props.flavor,
+      props.showFiles ?? false,
+      props.selectedPath,
+      props.revealPath || '',
+      props.enabled !== false,
+    ] as const,
+    ([workerId, rootPath, homeDir, flavor, showFiles, selectedPath, revealPath, enabled]) => {
+      const current = untrack(committedTarget)
+      const currentAccount = storageAccountId()
+      const next: DirectoryTreeTarget = {
+        accountEpoch,
+        account: currentAccount,
+        workerId,
+        rootPath,
+        homeDir,
+        flavor,
+        showFiles,
+        selectedPath,
+        revealTarget: selectedPath || revealPath,
+        enabled,
+      }
+      if (sameTarget(current, next)) {
+        clearTargetFrame()
+        return
+      }
+      // Same root/worker/account with no pending root switch: commit synchronously
+      // so selection, reveal, showFiles, or enabled updates inside the current tree
+      // need no extra frame.
+      if (
+        !cancelTargetFrame
+        && current.accountEpoch === next.accountEpoch
+        && current.account === currentAccount
+        && current.workerId === workerId
+        && current.rootPath === rootPath
+      ) {
+        commitTargetNow(next)
+        return
+      }
+      clearTargetFrame()
+      let fired = false
+      const cancel = scheduleDeferredFrame(() => {
+        fired = true
+        cancelTargetFrame = undefined
+        setCommittedTarget({
+          ...next,
+          accountEpoch,
+          account: storageAccountId(),
+        })
+      })
+      if (!fired)
+        cancelTargetFrame = cancel
+    },
+    { defer: true },
+  ))
+
+  const committedAccountEpoch = createMemo(() => committedTarget().accountEpoch)
+  const account = createMemo(() => committedTarget().account)
+  const committedWorkerId = createMemo(() => committedTarget().workerId)
+  const rootPath = createMemo(() => committedTarget().rootPath)
+  const committedHomeDir = createMemo(() => committedTarget().homeDir)
+  const committedFlavor = createMemo(() => committedTarget().flavor)
+  const committedShowFiles = createMemo(() => committedTarget().showFiles)
+  const committedSelectedPath = createMemo(() => committedTarget().selectedPath)
+  const revealTarget = createMemo(() => committedTarget().revealTarget)
+  const committedEnabled = createMemo(() => committedTarget().enabled)
+  // Plain accessor (not a hoisted memo) so `revealScopeKey` subscribes to
+  // `rootPath` before `revealTrigger` reads this predicate.
+  const isTargetSwitchPending = () =>
+    props.workerId !== committedWorkerId() || props.rootPath !== rootPath()
+
   // The workerId is part of both keys because two workers routinely share a
   // root path -- every POSIX worker roots the picker at `/`. Without it the
   // restore below hydrates worker A's expansion or listing for worker B, and
   // the load effect then skips its fetch because the cache is populated, so
   // the picker shows the wrong machine's directories with no way to tell.
-  const treeKeySuffix = () => `${props.workerId}:${props.rootPath}:${props.showFiles ? 'files' : 'dirs'}`
+  const treeKeySuffix = () => `${committedWorkerId()}:${rootPath()}:${committedShowFiles() ? 'files' : 'dirs'}`
   const storageKey = () => `${PREFIX_DIRECTORY_TREE}${treeKeySuffix()}`
   const expandedStorageKey = (): SyncLocalKey => `${PREFIX_DIRECTORY_TREE_EXPANDED}${treeKeySuffix()}`
 
   const workerFlavor = createMemo<PathFlavor>(() =>
-    props.flavor ?? detectFlavor(props.homeDir || props.rootPath || ''))
-  const revealTarget = () => props.selectedPath || props.revealPath || ''
+    committedFlavor() ?? detectFlavor(committedHomeDir() || rootPath() || ''))
 
   // -------------------------------------------------------------------------
   // Persistence: at idle time, from the unwrapped state
@@ -939,12 +1075,6 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   // entry of each listing.
   const [listingsRevision, setListingsRevision] = createSignal(0)
 
-  // The account whose namespace the storage calls use. The tree's state
-  // mirrors an account-scoped key, so the tree follows the account: a move
-  // restores the next account's state, as a change of the key does.
-  const [account, setAccount] = createSignal(storageAccountId())
-  onCleanup(onStorageAccountChange(() => setAccount(storageAccountId())))
-
   // Set by the restore effect, which runs before the persist effect, so it is
   // set before any write. The persist effect reads this and never
   // `storageKey()`: the key changes before the restore runs, and until then
@@ -959,7 +1089,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   } | undefined
 
   const persistExpandedPaths = (to: StateOrigin, rootPath: string) => untrack(() => {
-    if (!to.account || storageAccountId() !== to.account)
+    if (!to.account || storageAccountId() !== to.account || accountEpoch !== to.accountEpoch)
       return
     // The chevron-less root row is always open on restore, so persist only
     // non-root expanded directories and delete the key when all subdirectories
@@ -982,9 +1112,9 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   // cleanup runs inside whichever computation disposes its owner, so a read
   // here would subscribe that computation.
   const writeState = (to: StateOrigin, revealPath: string, flavor: PathFlavor) => untrack(() => {
-    // The namespace moved to another account after the restore. A write now
-    // would store this account's tree under the other account's key.
-    if (!to.account || storageAccountId() !== to.account)
+    // The namespace moved to another account or session after the restore. A
+    // write now would store the previous session's tree under the new one.
+    if (!to.account || storageAccountId() !== to.account || accountEpoch !== to.accountEpoch)
       return
     // `unwrap` for the stringify speed that the comment above this section
     // measures. Only the ephemeral sessionStorage listing cache is written
@@ -1018,20 +1148,26 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       restored = deserializeExpandedPaths(localStorageGet<unknown>(origin.expandedKey))
     }
     catch { /* ignore corrupt data */ }
-    const rootPath = untrack(() => props.rootPath)
+    const currentRoot = untrack(rootPath)
     setState('expandedPaths', reconcile(
       restored
-        ? { ...restored, [rootPath]: true }
-        : { [rootPath]: true },
+        ? { ...restored, [currentRoot]: true }
+        : { [currentRoot]: true },
     ))
   }))
 
   // Restore the state of the current key and account.
-  createEffect(() => {
+  // `createComputed` runs before render effects and `createEffect`, so the
+  // restored cache and `origin` are always in place before the JSX renders
+  // and before `createDirectoryListings` checks whether the root is cached.
+  // A sibling `createEffect` cannot guarantee that ordering because Solid's
+  // swap-with-last observer cleanup reorders sibling effects across re-runs.
+  createComputed(() => {
     const restoredOrigin: StateOrigin = {
       cacheKey: storageKey(),
       expandedKey: expandedStorageKey(),
       account: account(),
+      accountEpoch: committedAccountEpoch(),
     }
     // The state restored here leaves the store when the key or the account
     // changes, or when the tree unmounts. Write its waiting change first,
@@ -1054,17 +1190,20 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       }
     }
     catch { /* ignore corrupt data or absent account */ }
-    setState('expandedPaths', reconcile(
-      // The root row has no chevron and is always open, so keep it in
-      // `expandedPaths` even if a restored payload omitted it.
-      expandedPaths
-        ? { ...expandedPaths, [props.rootPath]: true }
-        : { [props.rootPath]: true },
-    ))
-    setState({
-      childrenCache,
-      truncatedDirs,
-      unreadableDirs: {},
+    const currentRoot = rootPath()
+    batch(() => {
+      setState('expandedPaths', reconcile(
+        // The root row has no chevron and is always open, so keep it in
+        // `expandedPaths` even if a restored payload omitted it.
+        expandedPaths
+          ? { ...expandedPaths, [currentRoot]: true }
+          : { [currentRoot]: true },
+      ))
+      setState({
+        childrenCache,
+        truncatedDirs,
+        unreadableDirs: {},
+      })
     })
   })
 
@@ -1084,8 +1223,13 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     const flavor = workerFlavor()
     // A key change can invalidate these inputs before the restore effect runs.
     // Keep the outgoing write's inputs until that effect flushes its own state.
-    if (untrack(storageKey) !== origin.cacheKey || untrack(account) !== origin.account)
+    if (
+      untrack(storageKey) !== origin.cacheKey
+      || untrack(account) !== origin.account
+      || untrack(committedAccountEpoch) !== origin.accountEpoch
+    ) {
       return
+    }
     // Cleanup must not evaluate caller getters: a selected-path getter can
     // reenter the computation that is disposing this tree. Capture inputs here.
     if (pendingWrite !== undefined) {
@@ -1113,7 +1257,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         delete s.expandedPaths[path]
       }
     }))
-    persistExpandedPaths(origin, props.rootPath)
+    persistExpandedPaths(origin, rootPath())
   }
 
   // Expose imperative handle via ref callback.
@@ -1124,7 +1268,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         cancelReveal?.()
         let changed = false
         setState(produce((s) => {
-          const rp = props.rootPath
+          const rp = rootPath()
           for (const key of Object.keys(s.expandedPaths)) {
             if (key !== rp) {
               delete s.expandedPaths[key]
@@ -1133,7 +1277,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
           }
         }))
         if (changed)
-          persistExpandedPaths(origin, props.rootPath)
+          persistExpandedPaths(origin, rootPath())
       },
       refresh: triggerRefresh,
       // An empty path names no node. Writing one would persist a key that
@@ -1219,20 +1363,20 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     })
   }
 
-  const rootPath = () => props.rootPath
   // Everything about WHEN to ask the worker, and for what, lives in the
   // loader. This component owns the store it writes into, and the rows.
   const listings = createDirectoryListings({
-    workerId: () => props.workerId,
-    rootPath: () => props.rootPath,
-    showFiles: () => props.showFiles ?? false,
+    workerId: committedWorkerId,
+    rootPath,
+    showFiles: committedShowFiles,
     flavor: () => workerFlavor(),
-    enabled: () => props.enabled !== false,
-    // The key of the cache the loader speaks for: the stored key, and the
-    // account whose namespace holds it. When it changes the store is replaced
-    // wholesale, so every claim and the chain guard go with it -- see
-    // `DirectoryListingsOptions.cacheKey`.
+    enabled: committedEnabled,
+    // The key of the cache the loader speaks for: the stored key, the account
+    // whose namespace holds it, and the account session epoch. When it changes
+    // the store is replaced wholesale, so every claim and the chain guard go
+    // with it -- see `DirectoryListingsOptions.cacheKey`.
     cacheKey: () => JSON.stringify([
+      committedAccountEpoch(),
       account(),
       storageKey(),
     ]),
@@ -1329,7 +1473,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     const matchVisible = (path: string) => (path
       ? rows.find(r => samePath(r.path, path, flavor))?.path
       : undefined)
-    return matchVisible(focusedPath()) ?? matchVisible(props.selectedPath) ?? rootPath()
+    return matchVisible(focusedPath()) ?? matchVisible(committedSelectedPath()) ?? rootPath()
   })
 
   const focusRow = (path: string) => {
@@ -1345,12 +1489,12 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   // Directory reveal: expand, scroll into view, focus, and pulse visual cue
   // -------------------------------------------------------------------------
   const reveal = createDirectoryReveal({
-    workerId: () => props.workerId,
+    workerId: committedWorkerId,
     rootPath,
     flavor: workerFlavor,
-    enabled: () => props.enabled !== false,
+    enabled: () => committedEnabled() && !isTargetSwitchPending(),
     request: () => props.directoryReveal,
-    selectedPath: () => props.selectedPath,
+    selectedPath: committedSelectedPath,
     showHidden,
     isVisible: () => props.isVisible,
     cueDurationMs: styles.REVEAL_CUE_DURATION_MS,
@@ -1473,7 +1617,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       reveal.settlePending(pending.nonce)
       return
     }
-    if (loading() || props.enabled === false)
+    if (loading() || !committedEnabled())
       return
     const el = rootNodeEl()
     if (!el || !el.isConnected)
@@ -1500,10 +1644,10 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     // starts disabled and flips true once its directory exists, and the stat
     // has to run then rather than wait for a manual refresh.
     () => [
-      props.workerId,
+      committedWorkerId(),
       rootPath(),
       refreshVersion(),
-      props.enabled !== false,
+      committedEnabled(),
     ] as const,
     ([workerId, root, , enabled], prev) => {
       // Blank the old value only when the ROW changes. A refresh re-stats the
@@ -1518,7 +1662,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         return
       workerFile.statFile(workerId, { path: root })
         .then((resp) => {
-          if (version === statVersion && workerId === props.workerId && root === rootPath())
+          if (version === statVersion && workerId === committedWorkerId() && root === rootPath())
             setRootModTime(resp.info?.modTime ?? '')
         })
         .catch(() => { /* the menu simply omits the row */ })
@@ -1554,8 +1698,8 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
           delete u[path]
       }))
 
-      const workerId = props.workerId
-      const root = props.rootPath
+      const workerId = committedWorkerId()
+      const root = rootPath()
       if (!workerId)
         return
       // Same form as the per-node refresh above, and for the same two
@@ -1565,7 +1709,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     },
   ))
 
-  const isRootSelected = () => samePath(props.selectedPath, rootPath(), workerFlavor())
+  const isRootSelected = () => samePath(committedSelectedPath(), rootPath(), workerFlavor())
   const isRootRevealCued = () => reveal.isActiveCuePath(rootPath())
 
   const rootDiffStats = createMemo<DiffStats | null>(() => {
@@ -1575,11 +1719,11 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   })
 
   const treeContextValue: TreeContextValue = {
-    get workerId() { return props.workerId },
-    get showFiles() { return props.showFiles ?? false },
+    get workerId() { return committedWorkerId() },
+    get showFiles() { return committedShowFiles() },
     get rootPath() { return rootPath() },
     revealTarget,
-    get homeDir() { return props.homeDir },
+    get homeDir() { return committedHomeDir() },
     flavor: workerFlavor,
     get scrollContainer() { return treeRef },
     get showHiddenFiles() { return showHidden() },
@@ -1684,7 +1828,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                         {node => (
                           <TreeNode
                             node={node}
-                            selectedPath={props.selectedPath}
+                            selectedPath={committedSelectedPath()}
                             depth={0}
                           />
                         )}
@@ -1704,7 +1848,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
             <Match when={error()}>
               <div class={styles.errorState}>{error()}</div>
             </Match>
-            <Match when={props.enabled === false}>
+            <Match when={!committedEnabled()}>
               <div class={styles.loadingState} data-testid="directory-tree-starting">
                 <StartupSpinner label="Starting…" />
               </div>
