@@ -3,7 +3,7 @@ title: "Comandos dentro de una pestaña"
 description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el comando `leapmux` sin ninguna configuración. Esta página explica qué ofrece una pestaña a un comando, qué le deniega y cómo un script le informa a usted de su trabajo.
@@ -91,15 +91,19 @@ Una pestaña hija puede usar otra carpeta, otro worktree u otra máquina.
 
 ## Informar al usuario de lo que ocurre {#tell-the-user-what-happens}
 
-Muestre un estado junto al título de la pestaña. Permanece hasta que usted lo borre, se cierre la pestaña o LeapMux se detenga en esa máquina:
+Asigne a cada script una clave distinta con `--key`. La pestaña muestra la entrada más reciente. Si vuelve a usar la misma clave para definir un estado, sustituye la entrada completa. Si al borrar esa clave quedan otras entradas, la pestaña muestra la más reciente de ellas.
+
+En este ejemplo, el script informa del progreso, muestra un fallo y borra su propia entrada.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-Los tonos son `neutral`, `success`, `warning` y `error`.
+Los tonos son `neutral`, `success`, `warning` y `error`. Si omite `--progress`, el comando elimina el porcentaje de la entrada. La entrada se conserva hasta que usted la sustituya o la borre, se cierre la pestaña o se detenga el Worker de esa pestaña.
+
+Para [mostrar hitos en sus propias skills](/docs/cli/agent-skills/#show-milestones-in-your-own-skills), proporcione al agente la guía integrada con `leapmux guide tab-status`.
 
 Envíe una notificación a cada ventana abierta de LeapMux. Cuando la ventana está oculta, usted también recibe una notificación de escritorio si activó **Desktop notifications**:
 

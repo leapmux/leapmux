@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Bringen Sie Coding-Agents LeapMux bei: Aufgaben aufteilen, zweite Meinung einholen, Arbeit übergeben, Artefakte veröffentlichen. Installation und Updates."
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 Mit den Agent Skills kann ein Agent in LeapMux dasselbe tun wie Sie von Hand: andere Agents starten, auf sie warten, ihre Fragen beantworten und ihre Arbeit zusammenführen. Ein Skill ist eine Textdatei mit Anweisungen, die ein Coding-Agent bei Bedarf liest. LeapMux enthält sieben davon.
@@ -21,7 +21,7 @@ Installieren Sie zuerst die Skills, wie unter [Die Skills installieren](#install
 | Einen Plan, einen Bericht oder ein Mockup aufbewahren | `/leapmux-artifacts Write a migration plan` | Das Ergebnis öffnet sich als [Artefakt](/docs/workspace/artifacts/) mit Versionen. |
 | Etwas über LeapMux erfahren oder ein Problem beheben | `/leapmux-help Why is my machine offline?` | Ihr Agent liest diese Dokumentation und führt Prüfungen durch, die nichts ändern. |
 
-Wenn mehrere Agents zusammenarbeiten, kann jeder im [Status neben dem Titel seines Tabs](/docs/cli/inside-a-tab/#tell-the-user-what-happens) anzeigen, woran er gerade arbeitet. Der Zähler im Tab des koordinierenden Agents bezieht sich nur auf die aktuelle Phase. So bedeutet `2/3 reviews`, dass zwei der drei prüfenden Agents ihren Bericht abgegeben haben. Der koordinierende Agent muss die gemeldeten Probleme noch prüfen.
+Wenn mehrere Agents zusammenarbeiten, kann jeder im [Status neben dem Titel seines Tabs](/docs/cli/inside-a-tab/#tell-the-user-what-happens) anzeigen, woran er gerade arbeitet. Die integrierten Skills löschen diese vorübergehenden Statusmeldungen am Ende jedes Durchgangs. Der Zähler im Tab des koordinierenden Agents bezieht sich nur auf die aktuelle Phase. So bedeutet `2/3 reviews`, dass zwei der drei prüfenden Agents ihren Bericht abgegeben haben. Der koordinierende Agent muss die gemeldeten Probleme noch prüfen.
 
 Der siebte Skill, `leapmux`, erklärt den Befehl `leapmux`. Die anderen Skills verwenden ihn. Ein Agent liest ihn auch, wenn Sie um etwas anderes bitten, zum Beispiel „Öffnen Sie ein Terminal und starten Sie den Entwicklungsserver“.
 
@@ -30,6 +30,20 @@ Der siebte Skill, `leapmux`, erklärt den Befehl `leapmux`. Die anderen Skills v
 - Die Skills verwenden den Befehl `leapmux`. Im `.AppImage` von LeapMux Desktop funktionieren sie nicht, weil es den Befehl nicht enthält.
 
 Vollständige Beispiele finden Sie auf den Seiten [Agents parallel ausführen](/docs/guides/parallel-agents/) und [Eine zweite Meinung einholen](/docs/guides/second-opinion-review/).
+
+## Meilensteine in eigenen Skills anzeigen {#show-milestones-in-your-own-skills}
+
+Geben Sie Ihrem Agent die Meilensteine der Aufgabe vor. Die [Anleitung zum Tab-Status](/skills/leapmux/references/tab-status.md) erklärt, wie der Agent die Meilensteine meldet, auch wenn ein Skill einen anderen Skill aufruft oder auf eine Genehmigung wartet. Die CLI enthält die Anleitung auch dann, wenn Sie die Skills noch nie installiert haben.
+
+Sie können die folgende Regel in die Anweisungen für Ihren Agent aufnehmen, zum Beispiel in `AGENTS.md`.
+
+> „Wenn ein Ablaufplan oder ein Auftrag Meilensteine für den Tab vorgibt und `LEAPMUX_CONTROL_SOCK` gesetzt und nicht leer ist, führe `leapmux guide tab-status` aus und befolge die Regeln für Meilensteine. Nur der Agent, der den Auftrag in seinem eigenen Tab ausführt, meldet den Fortschritt.“
+
+Geben Sie dem Agent dann die Meilensteine in einem Skill oder in der Aufgabenbeschreibung vor. Das folgende Beispiel zeigt die Veröffentlichung einer neuen Version.
+
+> „Melde den Fortschritt als `release`. Zeige bei 0 % `Preparing` an. Zeige von 20 % bis 80 % `Verifying` an und berechne den Prozentsatz anhand der Anzahl der abgeschlossenen Prüfungen. Zeige bei 80 % `Publishing` an. Zeige `Released` mit 100 % erst an, wenn die Veröffentlichung erfolgreich war.“
+
+Der Agent führt die Statusbefehle aus. Das Endergebnis bleibt auf dem Tab sichtbar, bis jemand den Eintrag ersetzt oder löscht, der Tab geschlossen wird oder der zugehörige Worker stoppt.
 
 ## Die Skills installieren {#install-the-skills}
 

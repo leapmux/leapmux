@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
+source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -32,7 +32,13 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 
 Wenn eine Tab-Leiste mehr Tabs enthält, als hineinpassen, scrollen Sie darin mit dem Mausrad.
 
-Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. Der Punkt verschwindet, wenn Sie den Tab öffnen. Ein Skript oder ein Agent kann auf einem Tab auch einen kurzen Status und seinen Fortschritt anzeigen (siehe [Befehle in einem Tab](/docs/cli/inside-a-tab/)).
+In der Tab-Leiste ist der ausgewählte Tab unterstrichen. In der Seitenleiste und in der Liste auf dem Smartphone kennzeichnet ein Häkchen den aktuellen Tab.
+
+Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. Der Punkt verschwindet, wenn Sie den Tab öffnen.
+
+Ein Skript oder ein Agent kann [auf seinem Tab einen Status anzeigen](/docs/cli/inside-a-tab/). Wenn das Skript oder der Agent den Fortschritt in Prozent meldet, füllt sich das Badge entsprechend. Tippen Sie auf einem Smartphone auf den Tab-Namen, um den im Ring dargestellten Fortschritt als Prozentzahl zu sehen.
+
+Bewegen Sie den Mauszeiger über den Tab-Titel oder das Badge, um den vollständigen Titel, den Status und den Fortschritt zusammen zu sehen. Der Tooltip kennzeichnet angeheftete Tabs und zeigt die Anzahl der direkt untergeordneten Tabs im gesamten Workspace an.
 
 ## Tab-Benachrichtigungen {#tab-notifications}
 

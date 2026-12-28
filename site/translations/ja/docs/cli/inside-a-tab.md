@@ -3,7 +3,7 @@ title: "タブの中で使うコマンド"
 description: "LeapMuxのタブがエージェントやスクリプトに提供するもの（leapmuxコマンド、サインイン情報、一時ファイル用のフォルダー）と、タブではできないことを説明します。"
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 LeapMuxのタブの中で動作するエージェントやスクリプトは、セットアップなしで`leapmux`コマンドを使えます。このページでは、タブがコマンドに提供するもの、タブが拒否する操作、スクリプトから作業の状況をユーザーに知らせる方法を説明します。
@@ -91,15 +91,19 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 ## 状況をユーザーに知らせる {#tell-the-user-what-happens}
 
-タブのタイトルの横に、ステータスを表示できます。ステータスは、消去するか、タブを閉じるか、そのマシンのLeapMuxが停止するまで表示されます。
+スクリプトごとに異なる`--key`を指定してください。タブには、最後に設定したステータスが表示されます。同じキーで再度設定すると、そのキーのステータス全体が置き換わります。そのキーのステータスを消去した後にほかのステータスが残っていれば、そのうち最後に設定したものが表示されます。
+
+次の例では、スクリプトが進捗を報告し、テストの失敗を表示してから、自分のステータスを消去します。
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-トーンには、`neutral`、`success`、`warning`、`error`があります。
+トーンには、`neutral`、`success`、`warning`、`error`があります。`--progress`を省略すると、そのステータスから進捗率が消えます。ステータスは、置き換えるか消去するまで残ります。タブが閉じた場合や、そのタブのWorkerが停止した場合も、ステータスは消えます。
+
+[自作のスキルでマイルストーンを表示する](/docs/cli/agent-skills/#show-milestones-in-your-own-skills)には、`leapmux guide tab-status`で組み込みのガイドをエージェントに渡してください。
 
 開いているすべてのLeapMuxウィンドウに、通知を送れます。ウィンドウが隠れているときは、**Desktop notifications**をオンにしていれば、デスクトップ通知も届きます。
 

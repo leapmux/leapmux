@@ -98,7 +98,7 @@ A child can use another folder, another worktree, or another machine.
 Show the progress of a long script on its tab with `leapmux tab status set self "Running tests" --progress 40`.
 {{< /tip-of-the-day >}}
 
-Give each script its own `--key`. The tab shows the most recent entry. Setting the same key again replaces the whole entry. Clearing that key reveals the previous entry.
+Give each script its own `--key`. The tab shows the most recent entry. Setting the same key again replaces the whole entry. When you clear that key, the tab shows the most recent remaining entry, if any.
 
 In this example, the script reports progress, shows a failure, and clears its own entry.
 

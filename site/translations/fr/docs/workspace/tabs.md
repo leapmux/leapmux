@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
+source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -32,7 +32,13 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 
 Lorsqu’une barre d’onglets contient plus d’onglets qu’elle ne peut en afficher, faites-la défiler avec la molette de la souris.
 
-Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce point disparaît lorsque vous ouvrez l’onglet. Un script ou un agent peut aussi afficher un court message d’état et sa progression sur un onglet (consultez la page [Commandes dans un onglet](/docs/cli/inside-a-tab/)).
+Dans la barre d’onglets, l’onglet sélectionné est souligné. Une coche indique l’onglet actuel dans la barre latérale et dans la liste des onglets sur un téléphone.
+
+Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce point disparaît lorsque vous ouvrez l’onglet.
+
+Un script ou un agent peut [afficher un état sur son onglet](/docs/cli/inside-a-tab/). S’il indique un pourcentage, le badge se remplit à mesure que le travail avance. Sur un téléphone, appuyez sur le nom de l’onglet pour voir le pourcentage que représente l’anneau.
+
+Survolez le titre de l’onglet ou le badge pour voir à la fois le titre complet, l’état et la progression. L’infobulle indique si l’onglet est épinglé et donne le nombre de ses onglets enfants directs dans l’ensemble de l’espace de travail.
 
 ## Notifications des onglets {#tab-notifications}
 

@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Ensine seus agentes a dividir uma tarefa, pedir uma segunda opinião, passar o trabalho adiante e publicar artefatos no LeapMux. Instale e atualize as skills."
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 Com as Agent Skills, um agente pode fazer no LeapMux o que você faz manualmente: iniciar outros agentes, aguardar por eles, responder às perguntas deles e combinar o trabalho de todos. Uma skill é um arquivo de texto com instruções que um agente de programação lê quando precisa delas. O LeapMux inclui sete skills.
@@ -21,7 +21,7 @@ Primeiro, siga as etapas de [Instalar as skills](#install-the-skills). Depois, e
 | Guardar um plano, um relatório ou um protótipo de tela | `/leapmux-artifacts Write a migration plan` | O resultado é aberto como um [artefato](/docs/workspace/artifacts/) com versões. |
 | Aprender ou corrigir algo no LeapMux | `/leapmux-help Why is my machine offline?` | Seu agente lê esta documentação e faz verificações que não alteram nada. |
 
-Quando vários agentes trabalham juntos, cada um pode mostrar um [status ao lado do título da própria aba](/docs/cli/inside-a-tab/#tell-the-user-what-happens) para indicar o que está fazendo. O contador na aba do agente que coordena o trabalho se refere apenas à etapa atual. Por exemplo, `2/3 reviews` significa que dois dos três revisores já enviaram os relatórios. O agente que coordena o trabalho ainda precisa verificar os problemas relatados.
+Quando vários agentes trabalham juntos, cada um pode mostrar um [status ao lado do título da própria aba](/docs/cli/inside-a-tab/#tell-the-user-what-happens) para indicar o que está fazendo. As skills incluídas no LeapMux removem essas atualizações temporárias no fim de cada turno. O contador na aba do agente que coordena o trabalho se refere apenas à etapa atual. Por exemplo, `2/3 reviews` significa que dois dos três revisores já enviaram os relatórios. O agente que coordena o trabalho ainda precisa verificar os problemas relatados.
 
 A sétima skill, `leapmux`, explica o comando `leapmux`. As outras a usam, e um agente também a lê quando você pede outra coisa, como “Abra um terminal e inicie o servidor de desenvolvimento”.
 
@@ -30,6 +30,20 @@ A sétima skill, `leapmux`, explica o comando `leapmux`. As outras a usam, e um 
 - As skills usam o comando `leapmux`. Elas não funcionam no `.AppImage` do LeapMux Desktop, que não contém esse comando.
 
 As páginas [Rodar agentes em paralelo](/docs/guides/parallel-agents/) e [Obter uma segunda opinião](/docs/guides/second-opinion-review/) mostram exemplos completos.
+
+## Mostrar marcos nas suas próprias skills {#show-milestones-in-your-own-skills}
+
+Informe ao agente os marcos da tarefa. O [guia de status da aba](/skills/leapmux/references/tab-status.md) explica como indicar cada marco, inclusive quando uma skill chama outra ou aguarda aprovação. A CLI inclui o guia mesmo que você nunca tenha instalado as skills.
+
+Você pode incluir esta regra nas instruções para o agente, por exemplo, no arquivo `AGENTS.md`.
+
+> Quando um roteiro ou uma tarefa especificar os marcos a mostrar na aba e a variável `LEAPMUX_CONTROL_SOCK` estiver definida e não estiver vazia, rode `leapmux guide tab-status` e siga as regras para os marcos. Apenas o agente que executa a tarefa na própria aba informa o progresso.
+
+Em seguida, indique os marcos ao agente em uma skill ou na descrição de uma tarefa. Neste exemplo, a tarefa é publicar uma versão.
+
+> Ao informar o progresso, identifique-se como `release`. Mostre `Preparing` com 0%. Mostre `Verifying` e calcule a porcentagem entre 20% e 80% com base no número de verificações concluídas. Ao iniciar a publicação, mostre `Publishing` com 80%. Mostre `Released` com 100% apenas depois que a publicação for concluída com sucesso.
+
+O agente roda os comandos de status. O resultado final fica visível na aba até que alguém substitua ou remova a entrada, a aba seja fechada ou o Worker da aba pare.
 
 ## Instalar as skills {#install-the-skills}
 

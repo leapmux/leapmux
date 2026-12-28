@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
+source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -32,7 +32,13 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 
 Cuando una barra de pestañas tiene más pestañas de las que caben, desplácese por ella con la rueda de desplazamiento.
 
-Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto desaparece cuando abre la pestaña. Un script o un agente también puede mostrar un estado breve y su progreso en una pestaña (consulte [Comandos dentro de una pestaña](/docs/cli/inside-a-tab/)).
+La barra de pestañas subraya la pestaña seleccionada. Una marca de verificación indica la pestaña actual en la barra lateral y en la lista de pestañas del teléfono.
+
+Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto desaparece cuando abre la pestaña.
+
+Un script o un agente puede [mostrar un estado en su pestaña](/docs/cli/inside-a-tab/). Cuando indica un porcentaje, el distintivo se va llenando a medida que avanza el trabajo. En un teléfono, toque el nombre de la pestaña para ver el porcentaje que representa el anillo.
+
+Sitúe el puntero sobre el título de la pestaña o sobre el distintivo para ver a la vez el título completo, el estado y el progreso. La descripción emergente identifica las pestañas ancladas e indica cuántas pestañas hijas directas tiene esa pestaña en todo el espacio de trabajo.
 
 ## Notificaciones de pestañas {#tab-notifications}
 

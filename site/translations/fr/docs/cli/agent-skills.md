@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Apprenez à vos agents à répartir une tâche, à demander un deuxième avis, à transmettre un travail et à publier des artefacts. Installation et mises à jour."
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 Avec les Agent Skills, un agent peut faire dans LeapMux ce que vous faites vous-même : démarrer d’autres agents, les attendre, répondre à leurs questions et combiner leur travail. Un skill est un fichier texte qui contient des instructions, qu’un agent de programmation lit lorsqu’il en a besoin. LeapMux en contient sept.
@@ -21,7 +21,7 @@ Commencez par [installer les skills](#install-the-skills). Envoyez ensuite un me
 | Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artefact](/docs/workspace/artifacts/) avec gestion des versions. |
 | Apprendre ou réparer quelque chose dans LeapMux | `/leapmux-help Why is my machine offline?` | Votre agent lit cette documentation et effectue des vérifications qui ne modifient rien. |
 
-Lorsque plusieurs agents travaillent ensemble, chacun peut indiquer ce qu’il fait dans l’[état affiché à côté du titre de son onglet](/docs/cli/inside-a-tab/#tell-the-user-what-happens). Dans l’onglet de l’agent qui coordonne le travail, le compteur ne concerne que la phase en cours. Par exemple, `2/3 reviews` signifie que deux des trois agents relecteurs ont remis leur rapport. L’agent qui coordonne le travail doit encore vérifier les problèmes signalés.
+Lorsque plusieurs agents travaillent ensemble, chacun peut indiquer ce qu’il fait dans l’[état affiché à côté du titre de son onglet](/docs/cli/inside-a-tab/#tell-the-user-what-happens). Les skills intégrés effacent ces indications temporaires à la fin de chaque tour. Dans l’onglet de l’agent qui coordonne le travail, le compteur ne concerne que la phase en cours. Par exemple, `2/3 reviews` signifie que deux des trois agents relecteurs ont remis leur rapport. L’agent qui coordonne le travail doit encore vérifier les problèmes signalés.
 
 Le septième skill, `leapmux`, explique la commande `leapmux`. Les autres s’appuient sur lui, et un agent le lit aussi lorsque vous demandez autre chose, par exemple « Ouvrez un terminal et démarrez le serveur de développement ».
 
@@ -30,6 +30,20 @@ Le septième skill, `leapmux`, explique la commande `leapmux`. Les autres s’ap
 - Les skills utilisent la commande `leapmux`. Ils ne fonctionnent pas dans la version `.AppImage` de LeapMux Desktop, qui ne la contient pas.
 
 Les pages [Exécuter des agents en parallèle](/docs/guides/parallel-agents/) et [Demander un deuxième avis](/docs/guides/second-opinion-review/) présentent des exemples complets.
+
+## Afficher les étapes clés dans vos propres skills {#show-milestones-in-your-own-skills}
+
+Indiquez à votre agent les étapes clés de la tâche. Le [guide sur l’état des onglets](/skills/leapmux/references/tab-status.md) explique comment les afficher, y compris lorsqu’un skill appelle un autre skill ou attend une approbation. La CLI inclut ce guide même si vous n’avez jamais installé les skills.
+
+Vous pouvez ajouter cette règle aux instructions de votre agent, par exemple dans `AGENTS.md`.
+
+> Si une procédure ou une mission précise les étapes clés à afficher sur l’onglet et que la variable `LEAPMUX_CONTROL_SOCK` est définie et non vide, exécutez `leapmux guide tab-status` et suivez les règles d’affichage des étapes clés. Seul l’agent qui exécute la mission dans son propre onglet indique sa progression.
+
+Précisez ensuite les étapes clés dans un skill ou dans la description de la tâche. Cet exemple concerne la publication d’une version.
+
+> Utilisez le rôle `release` pour indiquer votre progression. Affichez `Preparing` à 0 %, puis `Verifying` de 20 % à 80 % en fonction du nombre de vérifications terminées, et `Publishing` à 80 %. N’affichez `Released` à 100 % qu’une fois la publication réussie.
+
+L’agent exécute les commandes de mise à jour de l’état. Le résultat final reste visible sur l’onglet jusqu’à ce que quelqu’un remplace ou efface l’entrée, que l’onglet se ferme ou que son Worker s’arrête.
 
 ## Installer les skills {#install-the-skills}
 

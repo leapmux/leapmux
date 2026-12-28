@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 4f5ac9703529621639dd01e03660b572e427fb37
+source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -32,7 +32,13 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 
 Quando uma barra de abas tem mais abas do que cabem nela, role-a com a roda do mouse.
 
-Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quando você abre a aba. Um script ou um agente também pode mostrar um status curto e o progresso dele em uma aba (consulte [Comandos dentro de uma aba](/docs/cli/inside-a-tab/)).
+A aba selecionada aparece sublinhada na barra de abas. Uma marca de seleção indica a aba atual na barra lateral e na lista de abas do celular.
+
+Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quando você abre a aba.
+
+Um script ou um agente pode [mostrar um status na própria aba](/docs/cli/inside-a-tab/). Quando o script ou o agente informa uma porcentagem, o selo se preenche à medida que o trabalho avança. No celular, toque no nome da aba para ver a porcentagem indicada pelo anel.
+
+Passe o ponteiro sobre o título da aba ou sobre o selo para ver o título completo, o status e o progresso juntos. A dica de ferramenta indica se a aba está fixada e mostra quantas abas filhas diretas ela tem em todo o workspace.
 
 ## Notificações de abas {#tab-notifications}
 
