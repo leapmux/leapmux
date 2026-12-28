@@ -71,11 +71,13 @@ func (p *Page) hasIframeSession() bool {
 	return false
 }
 
-// composedFramesExpr waits for two animation frames: the second one starts
-// after the page handed the first one, with its present layout, to the
-// compositor. A page that nobody sees can paint no frame, so the wait ends
-// after 250 ms.
-const composedFramesExpr = `new Promise(r => { const t = setTimeout(() => r(false), 250); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); })`
+// composedFramesExpr waits for three animation frames: the first frame commits
+// the present layout, and the third starts only after the compositor has
+// acknowledged that frame so its hit-test regions replace any earlier scroll
+// position in the browser process. A hidden page can paint no frame, so the
+// wait ends after 250 ms when hidden and after 2000 ms when visible (a loaded
+// Windows runner can need longer than 250 ms for three frames).
+const composedFramesExpr = `new Promise(r => { const t = setTimeout(() => r(false), document.visibilityState === 'hidden' ? 250 : 2000); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); }))); })`
 
 // composeFrames waits until the page, and the frame that the layout shows at a
 // point, composed their present layout. Frames reach the browser in order, so

@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSharedTicker } from '~/lib/createSharedTicker'
 import { flush } from '~/test-support/async'
 
-beforeEach(() => vi.useFakeTimers())
-afterEach(() => vi.useRealTimers())
-
 describe('createSharedTicker', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => {
+    // Restore spies before uninstalling fake timers so `globalThis.setInterval`
+    // and `clearInterval` return to the real implementations in `dom-shared`.
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
   it('runs one interval for two subscribers, and both observe the tick', async () => {
     const setInterval = vi.spyOn(globalThis, 'setInterval')
     const ticker = createSharedTicker(1000)
@@ -196,5 +200,34 @@ describe('createSharedTicker', () => {
         dispose()
       })
     })
+  })
+})
+
+describe('restores real interval timers after fake-timer spies', () => {
+  it('fires a real setInterval callback after restoring spies before real timers', async () => {
+    vi.useFakeTimers()
+    try {
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
+      const ticker = createSharedTicker(1000)
+      const release = ticker.acquire()
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+      release()
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+
+    let fired = 0
+    await new Promise<void>((resolve) => {
+      const id = globalThis.setInterval(() => {
+        fired++
+        globalThis.clearInterval(id)
+        resolve()
+      }, 1)
+    })
+    expect(fired).toBe(1)
   })
 })

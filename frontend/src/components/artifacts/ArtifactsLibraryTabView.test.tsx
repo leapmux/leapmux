@@ -77,8 +77,8 @@ function summary(opts: {
 }
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('ArtifactsLibraryTabView', () => {

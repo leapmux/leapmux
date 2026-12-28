@@ -50,6 +50,9 @@ describe('ToolUseLayout running-tool badge', () => {
   })
 
   afterEach(() => {
+    // Restore spies before uninstalling fake timers so `globalThis.setInterval`
+    // returns to the real implementation in `dom-shared`.
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 

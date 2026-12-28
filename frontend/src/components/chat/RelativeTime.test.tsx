@@ -13,6 +13,7 @@ describe('RelativeTime', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
