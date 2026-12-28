@@ -83,23 +83,10 @@ export async function captureInteractiveArtifacts(
     await reply.getByRole('cell', { name: '78', exact: true }).waitFor({ state: 'visible', timeout: 25_000 })
     await reply.locator('[data-artifact-title="Mermaid diagram"]').getByRole('button', { name: 'Turn into Artifact' }).click()
     const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
-    await reader.locator('[data-mermaid-block] svg').waitFor({ state: 'visible', timeout: 20_000 })
-    // The reader fills the tile. Measure the card after the theme settles,
-    // so the crop ends just below the diagram.
+    await reader.locator('[data-panzoom-surface] [data-mermaid-block] svg').waitFor({ state: 'visible', timeout: 20_000 })
     const diagramClip = async (): Promise<ClipRect> => {
-      const [pane, card] = await Promise.all([
-        requireBox(reader, 'artifact reader'),
-        requireBox(reader.locator('[data-mermaid-card]'), 'diagram card'),
-      ])
-      const bottom = Math.ceil(card.y + card.height + 12)
-      if (bottom > pane.y + pane.height)
-        throw new Error('The artifact reader cannot show the full diagram and its bottom margin.')
-      return {
-        x: pane.x,
-        y: 0,
-        width: pane.width,
-        height: bottom,
-      }
+      const pane = await requireBox(reader, 'artifact reader')
+      return { x: pane.x, y: 0, width: pane.width, height: Math.ceil(pane.y + pane.height) }
     }
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)

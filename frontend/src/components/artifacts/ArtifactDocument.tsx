@@ -201,6 +201,14 @@ export function ArtifactDocument(props: {
           <Match when={markdownDocument() !== undefined}>
             <MarkdownText
               text={markdownDocument() ?? ''}
+              diagramViewport={!props.inline && props.body.revision.kind === ArtifactKind.MERMAID
+                ? {
+                    class: artifactPanZoomTab,
+                    panState: (familyView() ?? view()).previewPan,
+                    get zoom() { return (familyView() ?? view()).state.rasterZoom },
+                    onZoomChange: setRasterZoom,
+                  }
+                : undefined}
               context={{
                 blockKeyPrefix: 'document:',
                 imageScope: revisionId()

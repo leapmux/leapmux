@@ -42,15 +42,3 @@ export const headerRight = style({
   marginInlineStart: 'auto',
   maxWidth: '100%',
 })
-
-export const expandedBody = style({
-  position: 'relative',
-  width: '100%',
-  flex: 1,
-  minHeight: 0,
-  overflow: 'hidden',
-  backgroundColor: 'var(--pele-bg)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxSizing: 'border-box',
-})

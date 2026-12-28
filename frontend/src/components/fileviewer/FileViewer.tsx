@@ -27,6 +27,7 @@ import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
+import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -690,6 +691,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   let contentRef: HTMLDivElement | undefined
 
   const [staticRegion, setStaticRegion] = createSignal<HTMLElement>()
+  const imageActions = createViewerActions()
   const imageViewport = createMemo(on([workerIdValue, filePathValue], createImageViewport))
   const positions = new Map<string, ViewerPosition>()
   // Capture before the SVG or Markdown layout disposes its Source pane.
@@ -852,6 +854,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
             <Show when={showViewToggle()}>
               <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
             </Show>
+            {imageActions.actions()}
             <Show
               when={!artifactDisabledReason()}
               fallback={(
@@ -1107,21 +1110,23 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   <Match when={viewMode() === 'image' && content()}>
                     <Show when={imageViewport()} keyed>
                       {viewport => (
-                        <ImageFileView
-                          imageViewport={viewport}
-                          position={position}
-                          viewerReadiness={viewerReadiness}
-                          content={content()!}
-                          filePath={filePathValue()}
-                          totalSize={totalSize()}
-                          mode={displayMode()}
-                          visible={props.visible !== false}
-                          isTruncated={isTruncated()}
-                          navigationTarget={pendingNavigationTarget()}
-                          onRequestDisplayMode={props.onDisplayModeChange}
-                          onNavigationConsumed={handleNavigationConsumed}
-                          selectionDestination={props.selectionDestination}
-                        />
+                        <imageActions.Provider>
+                          <ImageFileView
+                            imageViewport={viewport}
+                            position={position}
+                            viewerReadiness={viewerReadiness}
+                            content={content()!}
+                            filePath={filePathValue()}
+                            totalSize={totalSize()}
+                            mode={displayMode()}
+                            visible={props.visible !== false}
+                            isTruncated={isTruncated()}
+                            navigationTarget={pendingNavigationTarget()}
+                            onRequestDisplayMode={props.onDisplayModeChange}
+                            onNavigationConsumed={handleNavigationConsumed}
+                            selectionDestination={props.selectionDestination}
+                          />
+                        </imageActions.Provider>
                       )}
                     </Show>
                   </Match>

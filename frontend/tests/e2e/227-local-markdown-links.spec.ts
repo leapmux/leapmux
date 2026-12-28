@@ -121,10 +121,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     await dialog.getByRole('button', { name: 'Actual Size (100%)' }).click()
     await dialog.getByRole('button', { name: 'Zoom In' }).click()
     await expect(dialog.getByTestId('panzoom-label')).toHaveText('125%')
-    await dialog.getByRole('button', { name: 'Copy Image' }).click()
+    await header.getByRole('button', { name: 'Copy Image' }).click()
     await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
     const download = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Download Image' }).click()
+    await header.getByRole('button', { name: 'Download Image' }).click()
     const file = await download
     expect(file.suggestedFilename()).toBe('icon.svg')
     expect(readFileSync(await file.path(), 'utf8')).toBe(TINY_SVG_SOURCE)

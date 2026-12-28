@@ -797,6 +797,16 @@ export const artifactSelectedRow = style({
 
 export const artifactPanZoomTab = style({
   flex: 1,
+  minHeight: 0,
+})
+
+// Keep the inset for text, loading indicators and errors. A media preview fills the reader.
+globalStyle(`${artifactReaderBody}:has(> .${artifactPanZoomTab})`, {
+  padding: 0,
+})
+
+export const artifactCompareViewport = style({
+  flex: 1,
   minHeight: '20rem',
   borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--faint)',

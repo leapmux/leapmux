@@ -97,14 +97,14 @@ export function ImageViewerActions(props: {
     <>
       <IconButton
         icon={copied() ? Check : Copy}
-        size="sm"
+        size="lg"
         title={copied() ? 'Copied' : 'Copy Image'}
         onClick={() => void copy()}
       />
       <Show when={!props.downloadInHeader}>
         <IconButton
           icon={Download}
-          size="sm"
+          size="lg"
           title="Download Image"
           state={saving() ? IconButtonState.Loading : IconButtonState.Enabled}
           onClick={() => void download()}

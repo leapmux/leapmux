@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from './renderContext'
+import type { PanZoomViewportProps } from '~/components/common/PanZoomViewport'
 import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
@@ -10,7 +11,9 @@ import { IconButton } from '~/components/common/IconButton'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import { PillGroup } from '~/components/common/PillGroup'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
+import { ViewerActions } from '~/components/common/viewerActions'
 import { useCopyButton } from '~/hooks/useCopyButton'
+import { joinClassNames } from '~/lib/classNames'
 import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
 import { tooltipPathForLocalLink } from '~/lib/localLinks'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
@@ -78,13 +81,13 @@ function syncDiagramLinkAttrs(
   }
 }
 
-function CopySourceButton(props: { copied: boolean, onClick: () => void }): JSX.Element {
+function CopySourceButton(props: { copied: boolean, onClick: () => void, size?: 'sm' | 'lg' }): JSX.Element {
   return (
     <IconButton
       icon={props.copied
         ? Check
         : Copy}
-      size="sm"
+      size={props.size ?? 'sm'}
       title={props.copied
         ? 'Copied'
         : 'Copy Source'}
@@ -93,11 +96,11 @@ function CopySourceButton(props: { copied: boolean, onClick: () => void }): JSX.
   )
 }
 
-function DownloadSvgButton(props: { onClick: () => void }): JSX.Element {
+function DownloadSvgButton(props: { onClick: () => void, size?: 'sm' | 'lg' }): JSX.Element {
   return (
     <IconButton
       icon={Download}
-      size="sm"
+      size={props.size ?? 'sm'}
       title="Download SVG"
       onClick={props.onClick}
     />
@@ -268,7 +271,10 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
   )
 }
 
+export type MermaidViewportOptions = Pick<PanZoomViewportProps, 'class' | 'panState' | 'zoom' | 'onZoomChange'>
+
 export interface MermaidBlockProps {
+  viewport?: MermaidViewportOptions | undefined
   source: string
   sourceHtml: string
   open: boolean
@@ -429,6 +435,82 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
     />
   )
 
+  const renderInlineCard = () => (
+    <div ref={cardEl} class={cardStyles.card} data-mermaid-card="">
+      <Show when={!isNonInteractive()}>
+        <Show
+          when={!isPremeasure()}
+          fallback={(
+            <div class={cardStyles.header} aria-hidden="true" data-selection-skip="">
+              <span class={styles.headerLabel}>Mermaid</span>
+            </div>
+          )}
+        >
+          <div class={cardStyles.header} data-selection-skip="">
+            <Show when={props.context?.sourceViewInParent !== true}>
+              <div class={cardStyles.headerLeft}>
+                <Show
+                  when={!open()}
+                  fallback={<span class={styles.headerLabel}>Mermaid</span>}
+                >
+                  <PillGroup<MermaidViewMode>
+                    small
+                    label="Mermaid display"
+                    options={pillOptions()}
+                    selectedKey={errorResult() !== undefined
+                      ? 'source'
+                      : selectedView()}
+                    onSelect={setView}
+                  />
+                </Show>
+              </div>
+            </Show>
+            <div class={cardStyles.headerRight}>
+              <CopySourceButton copied={copied()} onClick={copy} />
+              <Show when={!open() && okResult() !== undefined}>
+                <DownloadSvgButton onClick={handleDownload} />
+                <IconButton
+                  icon={Maximize2}
+                  size="sm"
+                  title="Expand Diagram"
+                  onClick={openExpanded}
+                />
+              </Show>
+              {props.extraHeaderActions}
+            </div>
+          </div>
+        </Show>
+      </Show>
+      <Switch fallback={renderSourceBlock()}>
+        <Match when={errorResult()}>
+          {err => (
+            <>
+              <div class={styles.errorBanner} role="alert" data-selection-skip="">
+                {formatErrorMessage(err())}
+              </div>
+              {renderSourceBlock()}
+            </>
+          )}
+        </Match>
+        <Match when={okResult() && selectedView() === 'diagram'
+          ? okResult()
+          : undefined}
+        >
+          {ok => (
+            <MermaidSvgStage
+              svg={ok().svg}
+              class={styles.stage}
+              interactive={!isPremeasure() && !isNonInteractive()}
+              disableLinkTooltips={props.disableLinkTooltips === true}
+              inlineFitSize={{ w: ok().width, h: ok().height }}
+              onSvgMount={(el) => { inlineSvgEl = el }}
+            />
+          )}
+        </Match>
+      </Switch>
+    </div>
+  )
+
   return (
     <Show
       when={!pendingBeforeFirstPaint()}
@@ -442,79 +524,32 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
           )
         : null}
     >
-      <div ref={cardEl} class={cardStyles.card} data-mermaid-card="">
-        <Show when={!isNonInteractive()}>
+      <Show when={props.viewport} fallback={renderInlineCard()}>
+        {viewport => (
           <Show
-            when={!isPremeasure()}
+            when={okResult()}
             fallback={(
-              <div class={cardStyles.header} aria-hidden="true" data-selection-skip="">
-                <span class={styles.headerLabel}>Mermaid</span>
-              </div>
-            )}
-          >
-            <div class={cardStyles.header} data-selection-skip="">
-              <Show when={props.context?.sourceViewInParent !== true}>
-                <div class={cardStyles.headerLeft}>
-                  <Show
-                    when={!open()}
-                    fallback={<span class={styles.headerLabel}>Mermaid</span>}
-                  >
-                    <PillGroup<MermaidViewMode>
-                      small
-                      label="Mermaid display"
-                      options={pillOptions()}
-                      selectedKey={errorResult() !== undefined
-                        ? 'source'
-                        : selectedView()}
-                      onSelect={setView}
-                    />
-                  </Show>
-                </div>
-              </Show>
-              <div class={cardStyles.headerRight}>
-                <CopySourceButton copied={copied()} onClick={copy} />
-                <Show when={!open() && okResult() !== undefined}>
-                  <DownloadSvgButton onClick={handleDownload} />
-                  <IconButton
-                    icon={Maximize2}
-                    size="sm"
-                    title="Expand Diagram"
-                    onClick={openExpanded}
-                  />
-                </Show>
-                {props.extraHeaderActions}
-              </div>
-            </div>
-          </Show>
-        </Show>
-        <Switch fallback={renderSourceBlock()}>
-          <Match when={errorResult()}>
-            {err => (
               <>
-                <div class={styles.errorBanner} role="alert" data-selection-skip="">
-                  {formatErrorMessage(err())}
-                </div>
+                <ViewerActions><CopySourceButton size="lg" copied={copied()} onClick={copy} /></ViewerActions>
+                <Show when={errorResult()}>
+                  {err => <div class={styles.errorBanner} role="alert">{formatErrorMessage(err())}</div>}
+                </Show>
                 {renderSourceBlock()}
               </>
             )}
-          </Match>
-          <Match when={okResult() && selectedView() === 'diagram'
-            ? okResult()
-            : undefined}
           >
             {ok => (
-              <MermaidSvgStage
-                svg={ok().svg}
-                class={styles.stage}
-                interactive={!isPremeasure() && !isNonInteractive()}
-                disableLinkTooltips={props.disableLinkTooltips === true}
-                inlineFitSize={{ w: ok().width, h: ok().height }}
-                onSvgMount={(el) => { inlineSvgEl = el }}
+              <MermaidViewport
+                {...viewport()}
+                result={ok()}
+                source={source()}
+                disableLinkTooltips={props.disableLinkTooltips}
+                extraActions={<IconButton icon={Maximize2} size="lg" title="Expand Diagram" onClick={openExpanded} />}
               />
             )}
-          </Match>
-        </Switch>
-      </div>
+          </Show>
+        )}
+      </Show>
       <Show when={expanded() && okResult()}>
         {ok => (
           <ExpandedViewer title="Mermaid diagram" onClose={closeExpanded} testId="mermaid-expand-dialog">
@@ -538,7 +573,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
 }
 
 /** The same zoomable, interactive diagram in the expanded viewer and in a tab. */
-export function MermaidViewport(props: {
+export function MermaidViewport(props: MermaidViewportOptions & {
   result: Extract<MermaidRenderResult, { ok: true }>
   source: string
   disableLinkTooltips?: boolean | undefined
@@ -548,25 +583,29 @@ export function MermaidViewport(props: {
   const { copied, copy } = useCopyButton(() => props.source)
   const size = createMemo(() => ({ w: props.result.width, h: props.result.height }))
   return (
-    <PanZoomViewport
-      allowTextSelection
-      contentSize={size()}
-      extraActions={(
-        <>
-          <CopySourceButton copied={copied()} onClick={copy} />
-          <DownloadSvgButton onClick={() => downloadMermaidSvg({ svgEl, svgMarkup: props.result.svg })} />
-          {props.extraActions}
-        </>
-      )}
-    >
-      <MermaidSvgStage
-        svg={props.result.svg}
-        class={styles.expandedSvgStage}
-        interactive
-        disableLinkTooltips={props.disableLinkTooltips === true}
-        naturalSize={size()}
-        onSvgMount={(el) => { svgEl = el }}
-      />
-    </PanZoomViewport>
+    <>
+      <ViewerActions>
+        <CopySourceButton size="lg" copied={copied()} onClick={copy} />
+        <DownloadSvgButton size="lg" onClick={() => downloadMermaidSvg({ svgEl, svgMarkup: props.result.svg })} />
+        {props.extraActions}
+      </ViewerActions>
+      <PanZoomViewport
+        allowTextSelection
+        contentSize={size()}
+        class={joinClassNames(styles.diagramViewport, props.class)}
+        panState={props.panState}
+        zoom={props.zoom}
+        onZoomChange={props.onZoomChange}
+      >
+        <MermaidSvgStage
+          svg={props.result.svg}
+          class={styles.expandedSvgStage}
+          interactive
+          disableLinkTooltips={props.disableLinkTooltips === true}
+          naturalSize={size()}
+          onSvgMount={(el) => { svgEl = el }}
+        />
+      </PanZoomViewport>
+    </>
   )
 }

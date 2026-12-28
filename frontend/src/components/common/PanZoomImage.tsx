@@ -5,6 +5,7 @@ import { batch, createMemo, createRenderEffect, createSignal, For, on, onCleanup
 import { ImageViewerActions } from './ImageViewerActions'
 import { PanZoomViewport } from './PanZoomViewport'
 import * as panZoomStyles from './PanZoomViewport.css'
+import { ViewerActions } from './viewerActions'
 
 export type PanZoomImageProps = ({
   /** A data or blob URL that the caller owns. */
@@ -182,29 +183,28 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
       when={!failed()}
       fallback={<p role="status">Image preview is unavailable.</p>}
     >
+      <Show when={!props.inline}>
+        <ViewerActions>
+          <Show when={shown()} keyed>
+            {image => (
+              <ImageViewerActions
+                image={() => image.element}
+                original={image.original}
+                fileName={props.fileName}
+                downloadInHeader={props.downloadInHeader}
+              />
+            )}
+          </Show>
+          {props.extraActions}
+        </ViewerActions>
+      </Show>
       <PanZoomViewport
         panState={props.panState}
         contentSize={naturalSize()}
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}
         inline={props.inline}
-        extraActions={props.inline
-          ? props.extraActions
-          : (
-              <>
-                <Show when={shown()} keyed>
-                  {image => (
-                    <ImageViewerActions
-                      image={() => image.element}
-                      original={image.original}
-                      fileName={props.fileName}
-                      downloadInHeader={props.downloadInHeader}
-                    />
-                  )}
-                </Show>
-                {props.extraActions}
-              </>
-            )}
+        extraActions={props.inline ? props.extraActions : undefined}
         checkerboard
         class={props.class}
       >

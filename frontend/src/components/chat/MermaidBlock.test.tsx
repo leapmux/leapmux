@@ -773,9 +773,8 @@ describe('MermaidBlock', () => {
     expect(stageBlock).not.toContain(`overflow: 'auto'`)
     expect(stageBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
 
-    const sharedStyles = readFileSync(join(directory, 'richMarkdownCard.css.ts'), 'utf8')
-    const expandedBodyBlock = extractStyleCallBlock(sharedStyles, 'expandedBody')
-    expect(expandedBodyBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
+    const viewportBlock = extractStyleCallBlock(cssSource, 'diagramViewport')
+    expect(viewportBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
 
     const tallSource = [
       'flowchart TD',

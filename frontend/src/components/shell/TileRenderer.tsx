@@ -79,6 +79,7 @@ import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Dialog } from '~/components/common/Dialog'
 import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
+import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
@@ -2169,6 +2170,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // remounting the viewer -- and remounting here would re-fetch the
             // message and reset the zoom.
               const it = createMemo(() => view.getImageTab(imageTabId))
+              const imageActions = createViewerActions()
               const imageWorkingDir = () => view.getAgentTab(it()?.imageAgentId ?? '')?.workingDir ?? ''
               const imageLocalLinks = buildLocalLinkContext({
                 workerId: () => it()?.workerId ?? '',
@@ -2179,7 +2181,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
               })
               return (
                 <div role="tabpanel" id={`panel-${imageTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: imageTab()?.id !== imageTabId }}>
-                  <ViewerHeader title={it()?.title || 'Image'} testId="image-tab-header" />
+                  <ViewerHeader title={it()?.title || 'Image'} testId="image-tab-header">
+                    {imageActions.actions()}
+                  </ViewerHeader>
                   {/* A fallback, because every other pane kind states something
                     while it waits. `ChatImageViewer` owns the right sentence
                     already, but the payload has to arrive before it can mount:
@@ -2190,14 +2194,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     fallback={<div class={styles.placeholder}>Loading image…</div>}
                   >
                     <MarkdownLocalLinkProvider value={imageLocalLinks}>
-                      <ChatImageViewer
-                        workerId={it()?.workerId ?? ''}
-                        agentId={it()?.imageAgentId ?? ''}
-                        seq={it()?.imageSeq ?? 0n}
-                        imageIndex={it()?.imageIndex ?? 0}
-                        {...optionalProp('title', it()?.title)}
-                        messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
-                      />
+                      <imageActions.Provider>
+                        <ChatImageViewer
+                          workerId={it()?.workerId ?? ''}
+                          agentId={it()?.imageAgentId ?? ''}
+                          seq={it()?.imageSeq ?? 0n}
+                          imageIndex={it()?.imageIndex ?? 0}
+                          {...optionalProp('title', it()?.title)}
+                          messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
+                        />
+                      </imageActions.Provider>
                     </MarkdownLocalLinkProvider>
                   </Show>
                 </div>

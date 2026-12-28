@@ -4,6 +4,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { motion } from '~/styles/tokens'
 import * as styles from './Dialog.css'
 import { IconButton, IconButtonState } from './IconButton'
+import { createViewerActions } from './viewerActions'
 import { ViewerHeader } from './ViewerHeader'
 
 /**
@@ -196,6 +197,7 @@ export const Dialog: Component<DialogProps> = (props) => {
     }
   })
 
+  const viewerActions = createViewerActions()
   const closeButton = () => (
     <IconButton
       icon={X}
@@ -261,10 +263,13 @@ export const Dialog: Component<DialogProps> = (props) => {
           </header>
         )}
       >
-        <ViewerHeader title={props.title}>{closeButton()}</ViewerHeader>
+        <ViewerHeader title={props.title}>
+          {viewerActions.actions()}
+          {closeButton()}
+        </ViewerHeader>
       </Show>
       <div ref={bodyRef} class={styles.body} classList={{ [styles.viewerBody]: props.viewer }} tabindex={-1}>
-        {props.children}
+        {props.viewer ? <viewerActions.Provider>{props.children}</viewerActions.Provider> : props.children}
       </div>
     </dialog>
   )

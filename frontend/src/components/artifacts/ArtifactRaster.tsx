@@ -8,6 +8,7 @@ import { useRenderReadiness, useReplacingReadiness } from '~/components/chat/ren
 import { ImageViewerActions } from '~/components/common/ImageViewerActions'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
+import { ViewerActions } from '~/components/common/viewerActions'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
@@ -72,24 +73,14 @@ export function ArtifactRaster(props: {
   })
 
   let imageElement: HTMLImageElement | undefined
-  const extraActions = () => props.inline && !animated()
-    ? props.extraActions
-    : (
+  const playbackActions = () => animated()
+    ? (
         <>
-          <Show when={!props.inline}>
-            <ImageViewerActions
-              image={() => imageElement}
-              original={imageRequest()?.blob}
-              fileName={props.fileName}
-              downloadInHeader={props.downloadInHeader}
-            />
-          </Show>
-          {props.extraActions}
-          <Show when={animated()}>
-            <RasterPlaybackButton playback={playback} disabled={!url() || failed()} />
-          </Show>
+          {props.inline && props.extraActions}
+          <RasterPlaybackButton playback={playback} disabled={!url() || failed()} />
         </>
       )
+    : props.inline && props.extraActions
 
   return (
     <>
@@ -105,37 +96,50 @@ export function ArtifactRaster(props: {
         )}
       >
         {imageUrl => (
-          <PanZoomViewport
-            contentSize={contentSize()}
-            panState={view().previewPan}
-            zoom={zoom()}
-            onZoomChange={setZoom}
-            inline={props.inline}
-            checkerboard
-            extraActions={extraActions()}
-            class={props.inline
-              ? artifactPanZoomInline
-              : artifactPanZoomTab}
-          >
-            <img
-              ref={imageElement}
-              src={imageUrl()}
-              alt={props.title}
-              class={panZoomStyles.imageFrame}
-              draggable={false}
-              style={contentSize()
-                ? {
-                    width: `${contentSize()!.w}px`,
-                    height: `${contentSize()!.h}px`,
-                  }
-                : {
-                    'max-width': '100%',
-                    'max-height': '100%',
-                    'object-fit': 'contain',
-                  }}
-              onError={() => setFailed(true)}
-            />
-          </PanZoomViewport>
+          <>
+            <Show when={!props.inline}>
+              <ViewerActions>
+                <ImageViewerActions
+                  image={() => imageElement}
+                  original={imageRequest()?.blob}
+                  fileName={props.fileName}
+                  downloadInHeader={props.downloadInHeader}
+                />
+                {props.extraActions}
+              </ViewerActions>
+            </Show>
+            <PanZoomViewport
+              contentSize={contentSize()}
+              panState={view().previewPan}
+              zoom={zoom()}
+              onZoomChange={setZoom}
+              inline={props.inline}
+              checkerboard
+              extraActions={playbackActions()}
+              class={props.inline
+                ? artifactPanZoomInline
+                : artifactPanZoomTab}
+            >
+              <img
+                ref={imageElement}
+                src={imageUrl()}
+                alt={props.title}
+                class={panZoomStyles.imageFrame}
+                draggable={false}
+                style={contentSize()
+                  ? {
+                      width: `${contentSize()!.w}px`,
+                      height: `${contentSize()!.h}px`,
+                    }
+                  : {
+                      'max-width': '100%',
+                      'max-height': '100%',
+                      'object-fit': 'contain',
+                    }}
+                onError={() => setFailed(true)}
+              />
+            </PanZoomViewport>
+          </>
         )}
       </Show>
       <Show when={animated() && !preview()?.canPlay}>

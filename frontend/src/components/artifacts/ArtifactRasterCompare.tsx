@@ -31,7 +31,7 @@ import {
   artifactCompareSplit,
   artifactCompareSplitCaption,
   artifactCompareSplitPane,
-  artifactPanZoomTab,
+  artifactCompareViewport,
 } from './artifacts.css'
 import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createRasterPlayback, RasterPlaybackButton } from './RasterPlayback'
@@ -400,7 +400,7 @@ export function ArtifactRasterCompare(props: {
                 ? 1
                 : 2}
               extraActions={<Show when={animated()}><RasterPlaybackButton playback={playback} /></Show>}
-              class={artifactPanZoomTab}
+              class={artifactCompareViewport}
             >
               <Switch>
                 <Match when={mode() === 'swipe'}>

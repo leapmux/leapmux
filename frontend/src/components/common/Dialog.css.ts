@@ -328,7 +328,7 @@ export const body = style({
 
 export const viewerBody = style({
   selectors: {
-    '&&': { padding: 'var(--space-3)' },
+    '&&': { padding: 0 },
   },
 })
 

@@ -62,6 +62,10 @@ globalStyle(`${sourceWrap} pre`, {
   borderRadius: 0,
 })
 
+export const diagramViewport = style({
+  backgroundColor: 'var(--pele-bg)',
+})
+
 export const expandedSvgStage = style({
   display: 'inline-flex',
   alignItems: 'center',
