@@ -120,6 +120,7 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, artifacts.UserInvocable)
 	assert.Contains(t, artifacts.Description, "LEAPMUX_CONTROL_SOCK")
+	assert.Contains(t, artifacts.Description, "download")
 	assert.Contains(t, artifacts.Description, "screenshots")
 	assert.Contains(t, artifacts.Description, "UI mockups")
 	assert.Contains(t, artifacts.Content(), "leapmux artifact revise")
@@ -328,6 +329,7 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 	inline := map[string][]string{
 		"leapmux": {
 			"worktree overlap", "worktree verify", "worker exec", "file put", "file get",
+			"leapmux-artifacts",
 			"never unpin a tab",
 			"[src/auth.ts:42](src/auth.ts#L42)",
 			"[src/auth.ts:42-50](src/auth.ts#L42-L50)",
@@ -336,10 +338,19 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 			"```csv",
 			"[src/auth.ts:42](../src/auth.ts#L42)",
 		},
-		"leapmux-handoff":  {"## 7. Verification Commands", "worktree status", "Integration evidence"},
-		"leapmux-council":  {"worktree status", "snapshot freshness"},
-		"leapmux-delegate": {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
-		"leapmux-help":     {"worktree status", "file stat", "worker exec", "| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:", "leapmux doctor --provider <provider> --worker <worker>", "- For a problem with an agent:"},
+		"leapmux-artifacts": {"artifact get", "--revision", "workerId", "nextCursor", "groupId"},
+		"leapmux-handoff":   {"## 7. Verification Commands", "worktree status", "Integration evidence"},
+		"leapmux-council":   {"worktree status", "snapshot freshness"},
+		"leapmux-delegate":  {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
+		"leapmux-help": {
+			"worktree status", "file stat", "worker exec", "artifact list", "ambiguous_target",
+			"| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:",
+			"leapmux doctor --provider <provider> --worker <worker>", "- For a problem with an agent:",
+		},
+	}
+	// A brief needs both IDs so every agent can read the same version.
+	for _, name := range []string{"leapmux", "leapmux-artifacts", "leapmux-handoff", "leapmux-delegate", "leapmux-review", "leapmux-council"} {
+		inline[name] = append(inline[name], "artifactId", "revisionId")
 	}
 	for name, phrases := range inline {
 		s, ok := Lookup(name)

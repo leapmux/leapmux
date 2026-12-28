@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, browsers, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) when the task needs one of these, or when the user explicitly asks to inspect or control LeapMux. To publish a document, an image, an interactive HTML preview, or a file, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
@@ -46,11 +46,11 @@ leapmux agent providers --json            # the agents that this Worker can star
 
 - An ID, or a unique prefix of at least 4 characters. `id:<id>` is the same, and never matches a title.
 - `title:<title>` for a tab or a workspace, `name:<name>` for a Worker, or the bare title or name when it is unique. `--workspace <workspace>` narrows the search.
-- `self`: the tab, workspace, or Worker that runs the command. A command that reads one target uses it by default. Artifact and group searches cover all online Workers unless you pass `--worker` or `--ssh`. A command that changes an agent, a terminal, a tab, or a workspace needs an explicit target.
+- `self`: the tab, workspace, or Worker that runs the command. A command that reads one target uses it by default. A command that changes an agent, a terminal, a tab, or a workspace needs an explicit target.
 - `parent`: on `agent` and `tab` commands, the agent that opened your tab.
 - `children`: on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`, your subagents and the agents that your tab opened or forked.
 
-Keep the IDs that a command returns, because a title can change.
+Keep IDs because titles can change. Artifact and group searches cover all online Workers unless you specify `--worker` or `--ssh`. To share an exact version, give the other agent both `artifactId` and `revisionId`. Use **leapmux-artifacts** to read or publish artifacts and groups. If the skill is missing, run `leapmux skill show leapmux-artifacts`.
 
 `git`, `worktree`, and `terminal quake` commands use the directory of your tab. For another Worker, pass both `--worker` and `--dir`. Write an absolute path of that Worker, or quote a path that starts with `~`, such as `--dir '~/src/app'`. Without the quotes, your shell expands it to your own home directory.
 
@@ -202,8 +202,6 @@ LeapMux renders GitHub-flavored Markdown and the forms below wherever it shows t
 
 Write an absolute path in text that moves between the chat, a file, and an artifact. Keep a relative path in a file that people also read on GitHub: from `docs/design.md`, write `[src/auth.ts:42](../src/auth.ts#L42)`.
 
-To publish an artifact or an artifact group, use **leapmux-artifacts**.
-
 ### Link files, lines, and images
 
 LeapMux opens a link to a local path in its file viewer. A path in plain text or in a code span stays plain text, so link each path that the user may want to open:
@@ -219,7 +217,7 @@ LeapMux opens a link to a local path in its file viewer. A path in plain text or
 | `<img src="out/login.png" alt="Login screen" width="480">` | Shows the image at that width, in whole pixels from 1 to 4096. |
 
 - **Paths:** An absolute path, `~/`, and `file:///` also work. Never write a variable, such as `$LEAPMUX_DIR`. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
-- **Other Workers:** A path opens only on your own Worker. Do not link a path on another one.
+- **Other Workers:** Do not link a path on another Worker. Share published artifacts by ID.
 - **Images:** LeapMux blocks every remote image (`![...](https://...)`), because it would send a request that the user did not ask for. Save the image to disk, and link the local path.
 - **External links:** A plain `https://` URL opens in one click. LeapMux asks the user to confirm a link whose text differs from its address, and an `http://` link to another machine. It shows every other scheme, such as `mailto:`, as plain text.
 

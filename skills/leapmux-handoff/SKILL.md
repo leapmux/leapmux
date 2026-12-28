@@ -40,8 +40,8 @@ Write it to `$LEAPMUX_DIR/tmp/handoff-brief.md`, after `mkdir -p "${LEAPMUX_DIR:
 - **Keep the scope of the user.** An investigation stays an investigation, and a plan stays a plan. Do not turn it into an implementation.
 - **Report only checks that you ran** in this worktree, with their results. List every other check under Remaining Work.
 - **Commit, or list the uncommitted changes.** A new worktree starts from a commit, so it does not contain uncommitted changes or untracked files.
-- **Give the plan and its files.** Git does not track the files under `$LEAPMUX_DIR`, such as a plan, a mockup, or a screenshot. List each one with its absolute path, and write absolute paths in the links of the plan also. An agent on your Worker can then open them from a new worktree, until somebody deletes yours.
-- **For another Worker, copy these files.** It cannot open a local path of this one. [Section 3](#3-open-the-new-agent) has the steps.
+- **Published plans and files.** Give the full `artifactId` and `revisionId` of each version the new agent needs, including each approved mockup or screenshot. Include the source Worker if known. Tell the agent to download those versions with **leapmux-artifacts**. This works across Workers without a separate file copy.
+- **Unpublished files.** Git does not track scratch files under `$LEAPMUX_DIR`. On the same Worker, give absolute paths in the brief and in the plan's links. These paths work only while your checkout exists. For another Worker, transfer the required files as in [section 3](#3-open-the-new-agent).
 - **Give the first command.** It must be safe to run, and show the state.
 - Write no secrets.
 
@@ -71,7 +71,9 @@ Use this template, and leave out a section that has no content:
 ## 3. Key Files & Symbols
 - `<path/to/file>` — <why it matters>
 - `<path/to/test>` — <what it covers>
-- Plan: `<absolute path>`, with its mockups, screenshots, and other files: `<absolute paths>`
+- Published input: <purpose>, artifactId `<full ID>`, revisionId `<full ID>`, source Worker `<Worker ID>`
+- Read that exact version with leapmux-artifacts. Report any missing input before relying on it.
+- Unpublished inputs: <absolute paths accessible to the new agent>
 
 ## 4. Decisions & Constraints
 - <decision or preference of the user>
@@ -134,10 +136,10 @@ leapmux agent fork self --fresh --top-level \
 - **Your provider is not in the list, or the user wants another one:** replace `agent fork self --fresh` with `agent open`, and add `--provider codex --prefer-permissions smart`.
 - **You run with the Bypass preset:** the fork copies it. Add `--permissions smart`, unless the user authorized Bypass on that Worker.
 
-When the brief refers to a plan or to other files that Git does not track, copy them before you open the agent. A transfer needs the authorization of the user, as the remote execution reference of the **leapmux** skill says.
+For unpublished files, including attachments that a published plan links by local path, get the user's authorization for the transfer. Follow the remote execution reference of the **leapmux** skill. Copy these files before opening the new agent.
 
-1. Put the plan and the files that it attaches into one directory, such as `$LEAPMUX_DIR/tmp/handoff-files`.
-2. In this copy of the plan, change each link to the path that the file gets on the other Worker, such as `/srv/app/.leapmux/plans/parser/login.png`.
+1. Put the unpublished files into one directory, such as `$LEAPMUX_DIR/tmp/handoff-files`.
+2. For a local copy of an unpublished plan, update the links to the destination paths, such as `/srv/app/.leapmux/plans/parser/login.png`. For an approved artifact, keep the version intact and map the links to the destination paths in the brief.
 3. Copy the directory. The destination must not exist yet:
 
    ```sh

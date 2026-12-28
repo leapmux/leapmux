@@ -1,6 +1,6 @@
 ---
 name: leapmux-help
-description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, integration verification, remote execution, file transfer, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs, publish artifacts, or spawn agents (use `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
+description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, integration verification, remote execution, file transfer, artifacts, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs, retrieve or publish artifacts, or spawn agents (use `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
 user-invocable: true
 argument-hint: "<question, setup goal, or troubleshooting issue>"
 ---
@@ -63,7 +63,9 @@ leapmux agent providers
 | An agent does not continue | `leapmux agent get <agent>`, `leapmux agent requests <agent>`, `leapmux agent queue list <agent>` | A request without an answer, or a paused queue |
 | A skill is missing or old | `leapmux skill status`, `leapmux skill diff` | The directory, and the state `modified` or `outdated` |
 | A flag or a call is unknown | `leapmux version` | The versions of the CLI, the Hub, and the Worker differ. |
-| An artifact does not publish | `leapmux artifact --help` | The command runs in a tab, during the turn of the agent. |
+| An artifact or group is missing | `leapmux worker list`, `leapmux artifact list --all --json` | Check for offline Workers, warnings on standard error, hidden items, and another page in `data.nextCursor`. |
+| An artifact search returns `ambiguous_target` | The Worker IDs in the error and `workerId` in the list | Confirm which Worker holds the intended copy. |
+| An artifact does not publish | `leapmux artifact --help` | Publication requires an agent tab during a turn or a workspace terminal tab. New file versions must be published on the Worker that holds the artifact. |
 | An artifact shows an error | The message in the viewer | Its input, its version, or the supported HTML |
 | An overlap check is not complete | `leapmux worktree list` | A checkout is missing, or the base branch moved. |
 | A verification run is stale or unknown | `leapmux worktree status --worker id:<worker> <run> --json` | The snapshot, the result of each Worker, and the cleanup. Do not start the run again. |
@@ -72,6 +74,12 @@ leapmux agent providers
 | A download failed | `leapmux file stat <remote-source> --worker <worker>`, and the local destination | The permission `file:read`, and a local file that exists already |
 
 `leapmux doctor --provider <provider>` starts the program of the agent and stops it again; the gateway of Hermes can stay running, so ask the user before you check Hermes.
+
+### Check a missing artifact
+
+1. Check `leapmux artifact list --help` and `leapmux version`. The default search covers all online Workers. If the help shows the tab's Worker as the default, the CLI lacks that search.
+2. When you know the source Worker, run `leapmux artifact list --worker <worker> --flat --all --json` to include files inside groups. For a known group, inspect `leapmux artifact group get <group> --worker <worker> --json`. See **leapmux-artifacts** for pagination and exact versions.
+3. A tab cannot read a version from an archived workspace. A Worker can also refuse calls from other Workers when `accept_worker_calls` is off. Check which condition applies before suggesting a fix. Do not change the setting or unarchive a workspace during diagnosis.
 
 ## 4. Protect the user
 

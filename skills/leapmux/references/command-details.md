@@ -35,15 +35,15 @@ A close that keeps the worktree deletes no commit, so this rule does not stop it
 
 ## Target forms
 
-- **IDs:** a table prints the first 8 characters of each ID, which is enough for a command.
+- **IDs:** many commands accept the first 8 characters that a table prints. For artifacts, groups, and versions, use the full IDs from the JSON reply.
 - **Titles and names:** a bare title or a bare Worker name matches in any letter case.
 - **SSH hosts:** `ssh:<target>` selects the Worker of an SSH host.
 - **Your own tile:** `self` also works for a `<tile>`.
-- **Several matches:** the command fails with `ambiguous_target` and lists them. Use the ID, or add `--workspace <workspace>`.
+- **Several matches:** the command fails with `ambiguous_target` and lists them. Use the ID, or add `--workspace <workspace>` for a tab. For an artifact or group on several Workers, pass `--worker <worker>`.
 - **Browser tabs:** without `--tab`, a `browser` command uses your newest browser tab.
 - **Parent tabs:** only an agent tab or a terminal tab can be a parent.
 
-Outside a tab, `leapmux context use` saves the default Hub, Worker, workspace, and provider. Without a saved one, the CLI uses the only Worker that is online, and the only active workspace. A local Hub counts only when no sign-in is saved. With several saved sign-ins and no default, the command fails: pass `--hub`.
+Outside a tab, `leapmux context use` saves the default Hub, Worker, workspace, and provider. A command that needs a single Worker or workspace can use the only online Worker or the only active workspace. Artifact and group searches ignore saved Worker defaults. A local Hub counts only when no sign-in is saved. With several saved sign-ins and no default, the command fails: pass `--hub`.
 
 **Command names.** Write full names. A prefix such as `ag s` can become ambiguous in a later release. Stable aliases (`lmx`, `ag`, `term`, `br`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `fwd`, `nc`, `grep`, `find`, `overview`, `ps`, `ls`, `rm`, `mv`, `cat`) do not change.
 
