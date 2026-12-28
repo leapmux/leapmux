@@ -20,15 +20,18 @@ const (
 )
 
 var (
-	quotedPlaceholder      = regexp.QuoteMeta(placeholder)
-	urlPattern             = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://(?:` + quotedPlaceholder + `|[^\s"'<>)\]}])+`)
-	bearerPattern          = regexp.MustCompile(`(?i)\b(Bearer[ \t]+)(?:` + quotedPlaceholder + `|[^\s"',;)}\]])+`)
-	knownTokenPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{8,}|xox[A-Za-z]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{12,}|eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,})`)
-	equalsAssignPattern    = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*[ \t]*=[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;&)}\]])+)`)
-	jsonAssignPattern      = regexp.MustCompile(`(?i)("[A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*"[ \t]*:[ \t]*)"[^"\n]+"`)
-	lineColonAssignPattern = regexp.MustCompile(`(?m)(?i)^([ \t]*[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
-	compoundColonPattern   = regexp.MustCompile(`(?i)(^|[ \t])((?:[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*|[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*)[ \t]*:[ \t]*)(?:"[^"\n]+"|'[^'\n]+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
-	emailPattern           = regexp.MustCompile(`(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
+	quotedPlaceholder        = regexp.QuoteMeta(placeholder)
+	urlPattern               = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://(?:` + quotedPlaceholder + `|[^\s"'<>)\]}])+`)
+	authHeaderPattern        = regexp.MustCompile(`(?i)((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|Digest|ApiKey|Api-Key|OAuth)[ \t]+)(?:` + quotedPlaceholder + `|[^\s"',;)}\]])+`)
+	cookieHeaderPattern      = regexp.MustCompile(`(?m)(?i)^([ \t]*(?:Set-)?Cookie[ \t]*:[ \t]*).+$`)
+	bearerPattern            = regexp.MustCompile(`(?i)\b(Bearer[ \t]+)(?:` + quotedPlaceholder + `|[^\s"',;)}\]])+`)
+	knownTokenPattern        = regexp.MustCompile(`(^|[^A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{8,}|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}|xox[A-Za-z]-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{12,}|eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,})`)
+	equalsAssignPattern      = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:key|token|secret|password)[A-Za-z0-9_.-]*[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|` + `(?:` + quotedPlaceholder + `|[^\s,;&)}\]])+)`)
+	jsonAssignPattern        = regexp.MustCompile(`(?i)("[A-Za-z0-9_.-]*(?:key|token|secret|password|authorization|cookie)[A-Za-z0-9_.-]*"[ \t]*:[ \t]*)"(?:\\.|[^"\\\n])+"`)
+	escapedJSONAssignPattern = regexp.MustCompile(`(?i)(\\"[A-Za-z0-9_.-]*(?:key|token|secret|password|authorization|cookie)[A-Za-z0-9_.-]*\\"[ \t]*:[ \t]*)\\"(?:\\\\\\"|\\\\|\\[^"\\\n]|[^"\\\n])+\\"`)
+	lineColonAssignPattern   = regexp.MustCompile(`(?m)(?i)^([ \t]*[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
+	compoundColonPattern     = regexp.MustCompile(`(?i)(^|[ \t])((?:[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*|[A-Za-z0-9._-]*(?:key|token|secret|password)[A-Za-z0-9._-]*[_-][A-Za-z0-9._-]*)[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|` + `(?:` + quotedPlaceholder + `|[^\s,;)}\]])+)`)
+	emailPattern             = regexp.MustCompile(`(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
 )
 
 // Redactor scrubs secrets, tokens, URLs, emails, and a local home directory
@@ -113,10 +116,13 @@ func (r *Redactor) Text(s string) string {
 		}
 	}
 	s = redactURLs(s)
+	s = authHeaderPattern.ReplaceAllString(s, "${1}"+placeholder)
+	s = cookieHeaderPattern.ReplaceAllString(s, "${1}"+placeholder)
 	s = bearerPattern.ReplaceAllString(s, "${1}"+placeholder)
 	s = knownTokenPattern.ReplaceAllString(s, "${1}"+placeholder)
 	s = equalsAssignPattern.ReplaceAllString(s, "${1}${2}"+placeholder)
 	s = jsonAssignPattern.ReplaceAllString(s, `${1}"`+placeholder+`"`)
+	s = escapedJSONAssignPattern.ReplaceAllString(s, `${1}\"`+placeholder+`\"`)
 	s = lineColonAssignPattern.ReplaceAllString(s, "${1}"+placeholder)
 	s = compoundColonPattern.ReplaceAllString(s, "${1}${2}"+placeholder)
 	s = emailPattern.ReplaceAllString(s, "${1}"+placeholder)

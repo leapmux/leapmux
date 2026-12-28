@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,6 +17,25 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+// sharedRedactVariables are common cloud secret environment variables harvested
+// for exact-value redaction across every provider without appearing in the UI.
+var sharedRedactVariables = []string{
+	"AWS_SECRET_ACCESS_KEY",
+	"AWS_SESSION_TOKEN",
+	"AZURE_CLIENT_SECRET",
+}
+
+// sharedProxyVariables are inspected solely for embedded URL passwords so
+// credential-free proxy hosts remain visible in diagnostic errors.
+var sharedProxyVariables = []string{
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"ALL_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"all_proxy",
+}
 
 // ProviderDiagnosis is the complete diagnostic result for one agent provider on
 // this Worker. All text and path fields in Diagnostic and Environment are
@@ -59,8 +79,8 @@ func (m *Manager) DiagnoseProvider(
 	}
 	apiTimeout := opts.EffectiveAPITimeout()
 	candidates := reg.Locator.Candidates()
-	isCustom := len(candidates) == 0
 	agentName := agentlabels.DisplayName(provider)
+	envProbeVars := diagnosticEnvProbeVariables(reg)
 
 	// Step 1: Read the launch environment and look up the locator concurrently.
 	step1Ctx, step1Cancel := context.WithTimeout(ctx, apiTimeout)
@@ -70,7 +90,7 @@ func (m *Manager) DiagnoseProvider(
 		step1  sync.WaitGroup
 	)
 	step1.Go(func() {
-		env = launch.ReadEnvironment(step1Ctx, shell, opts.LoginShell, reg.CredentialVariables)
+		env = launch.ReadEnvironment(step1Ctx, shell, opts.LoginShell, envProbeVars)
 	})
 	step1.Go(func() {
 		lookup = reg.Locator.Lookup(step1Ctx, shell, opts.LoginShell)
@@ -83,9 +103,10 @@ func (m *Manager) DiagnoseProvider(
 	}
 
 	envProto := &leapmuxv1.AgentLaunchEnvironment{
-		Shell:      env.Shell,
-		LoginShell: env.LoginShell,
-		Path:       append([]string(nil), env.Path...),
+		Shell:         env.Shell,
+		LoginShell:    env.LoginShell,
+		Path:          append([]string(nil), env.Path...),
+		PathSeparator: string(os.PathListSeparator),
 	}
 	if !env.Result.Settled() {
 		envProto.Error = "The shell of this Worker did not answer."
@@ -100,7 +121,7 @@ func (m *Manager) DiagnoseProvider(
 	}
 
 	var executables []*leapmuxv1.AgentExecutable
-	if !isCustom && env.Result.Settled() {
+	if len(candidates) > 0 && env.Result.Settled() {
 		for _, path := range launch.FindExecutables(env.Path, env.PathExt, candidates) {
 			executables = append(executables, &leapmuxv1.AgentExecutable{Path: path})
 		}
@@ -115,7 +136,7 @@ func (m *Manager) DiagnoseProvider(
 	}
 
 	homeDir := opts.EffectiveHomeDir()
-	redactor := buildDiagnosticRedactor(homeDir, reg.CredentialVariables, env.Values)
+	redactor := buildDiagnosticRedactor(homeDir, reg.CredentialVariables, reg.RedactVariables, env.Values)
 
 	// Step 2: Unsettled environment or non-Found lookup returns without probing.
 	if !env.Result.Settled() || lookup.Resolution == launch.Unknown {
@@ -130,13 +151,7 @@ func (m *Manager) DiagnoseProvider(
 		if len(candidates) > 0 {
 			cmdName = candidates[0]
 		}
-		if isCustom && reg.InspectInstallation != nil {
-			inst := reg.InspectInstallation(ctx, opts)
-			if err := ctx.Err(); err != nil {
-				return ProviderDiagnosis{}, err
-			}
-			diag.CommandOverride = inst.Override
-		}
+		diag.CommandOverride = lookup.Override
 		diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables, diag.CommandOverride)
 		redactDiagnosis(redactor, diag, envProto)
 		return ProviderDiagnosis{Diagnostic: diag, Environment: envProto}, nil
@@ -153,7 +168,7 @@ func (m *Manager) DiagnoseProvider(
 	)
 	if reg.InspectInstallation != nil {
 		step3.Go(func() {
-			inst = reg.InspectInstallation(ctx, opts)
+			inst = reg.InspectInstallation(ctx, opts, lookup)
 		})
 	}
 	if reg.CheckSignIn != nil {
@@ -174,25 +189,21 @@ func (m *Manager) DiagnoseProvider(
 	}
 
 	// Step 4: Executable selection and shell callable reporting.
-	diag.CommandOverride = inst.Override
+	diag.CommandOverride = lookup.Override
+	diag.ShellFunction = lookup.ShellCallable
 	diag.Version = inst.Version
 	if inst.VersionErr != nil {
 		diag.VersionError = inst.VersionErr.Error()
 	}
-	if isCustom {
-		diag.ShellFunction = inst.ShellCallable
-		diag.Executables = nil
-		if inst.Path != "" {
-			diag.Executables = []*leapmuxv1.AgentExecutable{{
-				Path:     inst.Path,
-				Selected: !inst.ShellCallable,
-			}}
-		}
-	} else {
-		diag.ShellFunction = lookup.ShellCallable
+	if len(candidates) > 0 {
 		if !lookup.ShellCallable && lookup.Path != "" {
 			selectExecutable(diag.Executables, lookup.Path)
 		}
+	} else if lookup.Path != "" {
+		diag.Executables = []*leapmuxv1.AgentExecutable{{
+			Path:     lookup.Path,
+			Selected: !lookup.ShellCallable,
+		}}
 	}
 
 	// Step 5: Sign-in state and readiness classification.
@@ -219,9 +230,7 @@ func (m *Manager) DiagnoseProvider(
 
 	// Step 6: Actionable hint for every non-READY state.
 	cmdName := lookup.Command
-	if isCustom {
-		cmdName = inst.Command
-	} else if cmdName == "" && len(candidates) > 0 {
+	if cmdName == "" && len(candidates) > 0 {
 		cmdName = candidates[0]
 	}
 	diag.Hint = diagnosticHint(diag.Readiness, agentName, cmdName, diag.Executables, diag.CommandOverride)
@@ -250,13 +259,10 @@ func (m *Manager) RedactProbeError(
 	if err == nil {
 		return ""
 	}
-	var credVars []string
-	if reg, ok := m.registry.Registration(provider); ok {
-		credVars = reg.CredentialVariables
-	}
+	reg, ok := m.registry.Registration(provider)
 	homeDir := opts.EffectiveHomeDir()
-	if len(credVars) == 0 {
-		return buildDiagnosticRedactor(homeDir, nil, nil).Text(err.Error())
+	if !ok || (len(reg.CredentialVariables) == 0 && len(reg.RedactVariables) == 0) {
+		return buildDiagnosticRedactor(homeDir, nil, nil, nil).Text(err.Error())
 	}
 	shell := opts.Shell
 	if shell == "" {
@@ -264,24 +270,66 @@ func (m *Manager) RedactProbeError(
 	}
 	envCtx, cancel := context.WithTimeout(ctx, opts.EffectiveAPITimeout())
 	defer cancel()
-	env := launch.ReadEnvironment(envCtx, shell, opts.LoginShell, credVars)
+	env := launch.ReadEnvironment(envCtx, shell, opts.LoginShell, diagnosticEnvProbeVariables(reg))
 	if !env.Result.Settled() {
 		return "the agent did not start"
 	}
-	return buildDiagnosticRedactor(homeDir, credVars, env.Values).Text(err.Error())
+	return buildDiagnosticRedactor(homeDir, reg.CredentialVariables, reg.RedactVariables, env.Values).Text(err.Error())
 }
 
-func buildDiagnosticRedactor(homeDir string, credVars []string, shellValues map[string]string) *redact.Redactor {
-	secrets := make([]string, 0, len(shellValues)+len(credVars))
-	for _, val := range shellValues {
-		if val != "" {
-			secrets = append(secrets, val)
+func diagnosticEnvProbeVariables(reg Registration) []string {
+	seen := make(map[string]struct{}, len(reg.CredentialVariables)+len(reg.RedactVariables)+len(sharedRedactVariables)+len(sharedProxyVariables))
+	out := make([]string, 0, len(reg.CredentialVariables)+len(reg.RedactVariables)+len(sharedRedactVariables)+len(sharedProxyVariables))
+	appendUnique := func(names []string) {
+		for _, name := range names {
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
 		}
 	}
-	for _, name := range credVars {
-		if val := os.Getenv(name); val != "" {
-			secrets = append(secrets, val)
+	appendUnique(reg.CredentialVariables)
+	appendUnique(reg.RedactVariables)
+	appendUnique(sharedRedactVariables)
+	appendUnique(sharedProxyVariables)
+	return out
+}
+
+func buildDiagnosticRedactor(homeDir string, credVars, redactVars []string, shellValues map[string]string) *redact.Redactor {
+	secrets := make([]string, 0, len(credVars)+len(redactVars)+len(sharedRedactVariables)+len(sharedProxyVariables))
+	harvestLiteral := func(names []string) {
+		for _, name := range names {
+			if val := shellValues[name]; val != "" {
+				secrets = append(secrets, val)
+			}
+			if val := os.Getenv(name); val != "" {
+				secrets = append(secrets, val)
+			}
 		}
+	}
+	harvestLiteral(credVars)
+	harvestLiteral(redactVars)
+	harvestLiteral(sharedRedactVariables)
+
+	harvestProxyPassword := func(raw string) {
+		if raw == "" {
+			return
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.User == nil {
+			return
+		}
+		if pw, ok := parsed.User.Password(); ok && pw != "" {
+			secrets = append(secrets, pw)
+		}
+	}
+	for _, name := range sharedProxyVariables {
+		harvestProxyPassword(shellValues[name])
+		harvestProxyPassword(os.Getenv(name))
 	}
 	return redact.New(homeDir, secrets)
 }

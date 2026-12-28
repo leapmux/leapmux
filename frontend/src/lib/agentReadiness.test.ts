@@ -161,6 +161,8 @@ describe('agentReadiness', () => {
     expect(formatLaunchPath(['C:\\Users\\dev\\bin', 'C:\\Windows\\System32'], 'Windows')).toBe('C:\\Users\\dev\\bin;C:\\Windows\\System32')
     expect(formatLaunchPath(['C:\\Users\\dev\\bin', 'D:\\Tools'])).toBe('C:\\Users\\dev\\bin;D:\\Tools')
     expect(formatLaunchPath(['\\\\server\\share\\bin', 'C:\\Tools'])).toBe('\\\\server\\share\\bin;C:\\Tools')
+    expect(formatLaunchPath(['~\\AppData\\Roaming\\npm', '~\\.local\\bin'])).toBe('~\\AppData\\Roaming\\npm;~\\.local\\bin')
+    expect(formatLaunchPath(['~/AppData/Roaming/npm', '~/.local/bin'], undefined, ';')).toBe('~/AppData/Roaming/npm;~/.local/bin')
     expect(formatLaunchPath(['/opt/bin', '/usr/bin'])).toBe('/opt/bin:/usr/bin')
     expect(formatLaunchPath([], 'windows')).toBe('')
 

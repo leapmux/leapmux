@@ -251,7 +251,13 @@ type Locator struct {
 	// resolver replaces the binaries probe for a provider whose program is not a
 	// bare name the login shell can resolve (see ResolverFunc).
 	resolver ResolverFunc
+	// lookup optionally supplies diagnostic lookup details in one pass when
+	// resolver is set.
+	lookup LookupFunc
 }
+
+// LookupFunc resolves a custom provider's full diagnostic Lookup in one pass.
+type LookupFunc func(ctx context.Context, shellPath string, loginShell bool) Lookup
 
 // Binaries finds a program by probing bare names in the user's shell,
 // the preferred name first.
@@ -262,6 +268,12 @@ func Binaries(names ...string) Locator {
 // Custom finds a program through a resolver of the provider's own.
 func Custom(fn ResolverFunc) Locator {
 	return Locator{resolver: fn}
+}
+
+// CustomWithLookup finds a program through a resolver of the provider's own
+// and uses lookup for diagnostic inspection so discovery runs once.
+func CustomWithLookup(resolve ResolverFunc, lookup LookupFunc) Locator {
+	return Locator{resolver: resolve, lookup: lookup}
 }
 
 // Candidates returns a copy of the bare names that the locator probes, the
@@ -301,19 +313,24 @@ func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool,
 // Lookup is the resolved command details for one Locator probe.
 type Lookup struct {
 	Resolution    Resolution
+	Spec          shellwrap.Spec
 	Command       string
 	Path          string
+	Override      string
 	ShellCallable bool
 }
 
-// Lookup resolves the locator in the given shell and reports the first matching
-// candidate command, its resolved external path (when not shadowed by a shell
-// callable), and whether a shell alias, function, or cmdlet resolves it. A
-// custom locator returns only Resolution.
+// Lookup resolves the locator in the given shell and reports the resolved
+// launch spec, first matching candidate command, resolved external path (when
+// not shadowed by a shell callable), any command override, and whether a shell
+// alias, function, or cmdlet resolves it.
 func (l Locator) Lookup(ctx context.Context, shellPath string, loginShell bool) Lookup {
+	if l.lookup != nil {
+		return l.lookup(ctx, shellPath, loginShell)
+	}
 	if l.resolver != nil {
-		_, res := l.resolver(ctx, shellPath, loginShell)
-		return Lookup{Resolution: res}
+		spec, res := l.resolver(ctx, shellPath, loginShell)
+		return Lookup{Resolution: res, Spec: spec}
 	}
 	if !shellwrap.ValidCandidates(l.binaries) {
 		return Lookup{Resolution: Missing}
@@ -330,6 +347,7 @@ func (l Locator) binaryLookup(entries map[string]commandProbeEntry) Lookup {
 		case ProbeYes:
 			return Lookup{
 				Resolution:    Found,
+				Spec:          shellwrap.ShellCommands(l.binaries...),
 				Command:       name,
 				Path:          entry.path,
 				ShellCallable: entry.shellCallable,

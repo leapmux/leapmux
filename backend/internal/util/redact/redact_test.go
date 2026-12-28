@@ -89,6 +89,24 @@ func TestRedactorTextScrubsTokensURLsEmailsAssignmentsAndSecrets(t *testing.T) {
 			input: "\x1b[31mAPI_KEY=rawsecret\x1b[0m",
 			want:  "API_KEY=[redacted]",
 		},
+		{
+			name:      "github app/refresh tokens and AWS STS keys",
+			input:     "ghs_1234567890abcdef ghu_1234567890abcdef ghr_1234567890abcdef ASIAIOSFODNN7EXAMPLE",
+			want:      "[redacted] [redacted] [redacted] [redacted]",
+			forbidden: []string{"ghs_", "ghu_", "ghr_", "ASIA"},
+		},
+		{
+			name:      "auth headers and cookie headers without false positives on prose",
+			input:     "Authorization: Basic dXNlcjpwYXNz\nAuthorization: Token tok123456789\nProxy-Authorization: Basic cHJveHk6cGFzcw==\nCookie: sid=abc123; theme=dark\nSet-Cookie: JSESSIONID=9876543210; HttpOnly\nbasic auth failed; token expired; bad cookie: missing",
+			want:      "Authorization: Basic [redacted]\nAuthorization: Token [redacted]\nProxy-Authorization: Basic [redacted]\nCookie: [redacted]\nSet-Cookie: [redacted]\nbasic auth failed; token expired; bad cookie: missing",
+			forbidden: []string{"dXNlcjpwYXNz", "tok123456789", "cHJveHk6cGFzcw==", "sid=abc123", "JSESSIONID=9876543210"},
+		},
+		{
+			name:      "escaped quotes in JSON and double-encoded JSON payloads",
+			input:     `{"password":"foo\"bar","Authorization":"Basic dXNlcjpwYXNz"} body="{\"api_key\":\"secret-val-123\",\"password\":\"a\\\"b\"}"`,
+			want:      `{"password":"[redacted]","Authorization":"[redacted]"} body="{\"api_key\":\"[redacted]\",\"password\":\"[redacted]\"}"`,
+			forbidden: []string{"foo", "bar", "dXNlcjpwYXNz", "secret-val-123"},
+		},
 	}
 
 	for _, tc := range cases {

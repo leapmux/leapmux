@@ -96,10 +96,12 @@ export function selectedExecutablePath(diagnostic: AgentProviderDiagnostic): str
   return diagnostic.executables.find(e => e.selected)?.path ?? ''
 }
 
-export function formatLaunchPath(entries: readonly string[], workerOs?: string): string {
+export function formatLaunchPath(entries: readonly string[], workerOs?: string, pathSeparator?: string): string {
+  if (pathSeparator)
+    return entries.join(pathSeparator)
   const isWindows = workerOs
     ? flavorFromOs(workerOs) === 'win32'
-    : entries.some(entry => detectFlavor(entry) === 'win32')
+    : entries.some(entry => detectFlavor(entry) === 'win32' || entry.startsWith('~\\'))
   return entries.join(isWindows
     ? ';'
     : ':')

@@ -437,7 +437,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
                 <Show when={!env().error && env().path.length > 0}>
                   <dt class={styles.kvTerm}>PATH</dt>
                   <dd class={styles.kvValue}>
-                    <span class={styles.mono}>{formatLaunchPath(env().path, props.workerOs)}</span>
+                    <span class={styles.mono}>{formatLaunchPath(env().path, props.workerOs, env().pathSeparator)}</span>
                   </dd>
                 </Show>
               </dl>

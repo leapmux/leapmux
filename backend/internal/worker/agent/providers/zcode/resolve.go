@@ -25,7 +25,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
-	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -99,8 +98,9 @@ type zcodeResolveDeps struct {
 	getenv func(string) string
 	// fileExists reports whether a regular file is present at the path.
 	fileExists func(string) bool
-	// probeName answers whether a bare name resolves in the user's shell.
-	probeName func(ctx context.Context, shellPath string, loginShell bool, name string) launch.ProbeResult
+	// lookupName resolves a bare name in the user's shell, returning its
+	// resolution, path, and whether a shell alias/function shadows it.
+	lookupName func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup
 	// resolveProgramPath returns the absolute path of a bare name in the user's shell.
 	// The path is empty unless the result is ProbeYes.
 	resolveProgramPath func(ctx context.Context, shellPath string, loginShell bool, name string) (string, launch.ProbeResult)
@@ -111,9 +111,11 @@ type zcodeResolveDeps struct {
 
 func zcodeProductionDeps() zcodeResolveDeps {
 	return zcodeResolveDeps{
-		getenv:             os.Getenv,
-		fileExists:         fileExists,
-		probeName:          launch.CheckBinary,
+		getenv:     os.Getenv,
+		fileExists: fileExists,
+		lookupName: func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup {
+			return launch.Binaries(name).Lookup(ctx, shellPath, loginShell)
+		},
 		resolveProgramPath: launch.ProgramPath,
 		probeInterpreter:   probeNodeSQLite,
 	}
@@ -131,40 +133,70 @@ func resolveZCodeLaunch(ctx context.Context, shellPath string, loginShell bool) 
 	return resolveZCodeLaunchWith(ctx, shellPath, loginShell, zcodeProductionDeps())
 }
 
+func lookupZCodeLaunch(ctx context.Context, shellPath string, loginShell bool) launch.Lookup {
+	return lookupZCodeLaunchWith(ctx, shellPath, loginShell, zcodeProductionDeps())
+}
+
 // resolveZCodeLaunchWith resolves how to launch ZCode using the supplied lookups.
-//
-// The three-state answer is the whole point of the function, so read the returns carefully:
-// Missing means every probe RAN and ZCode is not usable here; Unknown means at
-// least one probe established nothing, and the caller must retry. Every return below picks
-// between them deliberately.
 func resolveZCodeLaunchWith(
 	ctx context.Context,
 	shellPath string,
 	loginShell bool,
 	deps zcodeResolveDeps,
 ) (shellwrap.Spec, launch.Resolution) {
+	lk := lookupZCodeLaunchWith(ctx, shellPath, loginShell, deps)
+	return lk.Spec, lk.Resolution
+}
+
+// lookupZCodeLaunchWith resolves how to launch ZCode and captures diagnostic
+// lookup metadata (Override, Command, Path, ShellCallable) in one pass.
+//
+// The three-state answer is the whole point of the function, so read the returns carefully:
+// Missing means every probe RAN and ZCode is not usable here; Unknown means at
+// least one probe established nothing, and the caller must retry. Every return below picks
+// between them deliberately.
+func lookupZCodeLaunchWith(
+	ctx context.Context,
+	shellPath string,
+	loginShell bool,
+	deps zcodeResolveDeps,
+) launch.Lookup {
 	// 1. Explicit override. It replaces discovery, so a wrong value is an error the user
 	// can see rather than a silent fall-through to a different installation.
 	if script := strings.TrimSpace(deps.getenv(zcodeScriptEnvOverride)); script != "" {
 		absoluteScript, err := absoluteOverridePath(script)
 		if err != nil {
-			return shellwrap.Spec{}, launch.Unknown
+			return launch.Lookup{Resolution: launch.Unknown, Override: script}
 		}
 		if !deps.fileExists(absoluteScript) {
-			return shellwrap.Spec{}, launch.Missing
+			return launch.Lookup{Resolution: launch.Missing, Override: script}
 		}
 		// No PATH probe ran, so nothing about it is inconclusive.
-		return resolveZCodeInterpreter(ctx, shellPath, loginShell, absoluteScript, deps, false)
+		spec, res := resolveZCodeInterpreter(ctx, shellPath, loginShell, absoluteScript, deps, false)
+		lk := launch.Lookup{Resolution: res, Spec: spec, Override: script}
+		if res == launch.Found {
+			lk.Path = script
+		}
+		return lk
 	}
 
 	// 2. A `zcode` launcher on PATH.
-	onPath := deps.probeName(ctx, shellPath, loginShell, zcodeBinaryCandidates[0])
-	if onPath == launch.ProbeYes {
+	onPath := deps.lookupName(ctx, shellPath, loginShell, zcodeBinaryCandidates[0])
+	if onPath.Resolution == launch.Found {
 		spec := shellwrap.ShellCommands(zcodeBinaryCandidates...)
 		if script, found := findZCodeScript(deps.fileExists); found {
 			spec.Env = zcodeProviderConfigEnv(script, deps)
 		}
-		return spec, launch.Found
+		lk := launch.Lookup{
+			Resolution:    launch.Found,
+			Spec:          spec,
+			Command:       zcodeBinaryCandidates[0],
+			ShellCallable: onPath.ShellCallable,
+		}
+		if !onPath.ShellCallable {
+			lk.Path = onPath.Path
+		}
+		return lk
 	}
 
 	// 3. The bundled script plus an interpreter that has node:sqlite.
@@ -173,14 +205,19 @@ func resolveZCodeLaunchWith(
 		// No script AND no PATH launcher. That is an authoritative absence only when the
 		// PATH probe actually ran: a shell that could not start says nothing about
 		// whether ZCode is installed.
-		if !onPath.Settled() {
-			return shellwrap.Spec{}, launch.Unknown
+		if onPath.Resolution == launch.Unknown {
+			return launch.Lookup{Resolution: launch.Unknown}
 		}
-		return shellwrap.Spec{}, launch.Missing
+		return launch.Lookup{Resolution: launch.Missing}
 	}
 	// Keep the result inconclusive if neither the launcher probe nor the
 	// interpreter search can establish whether ZCode is usable.
-	return resolveZCodeInterpreter(ctx, shellPath, loginShell, script, deps, !onPath.Settled())
+	spec, res := resolveZCodeInterpreter(ctx, shellPath, loginShell, script, deps, onPath.Resolution == launch.Unknown)
+	lk := launch.Lookup{Resolution: res, Spec: spec}
+	if res == launch.Found {
+		lk.Path = script
+	}
+	return lk
 }
 
 // Resolve path overrides against the Worker before the probe and the
@@ -856,83 +893,43 @@ func installedVersionForScript(script string) (string, error) {
 }
 
 type zcodeInspectDeps struct {
-	resolve          zcodeResolveDeps
-	lookupCommand    func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup
 	cliVersion       func(ctx context.Context, locator launch.Locator, label string, opts agent.Options, timeout time.Duration) (string, error)
 	installedVersion func(script string) (string, error)
 }
 
-// inspectInstallation describes the ZCode program that resolveZCodeLaunch selects.
-func inspectInstallation(ctx context.Context, opts agent.Options) agent.Installation {
-	return inspectInstallationWith(ctx, opts, zcodeInspectDeps{
-		resolve: zcodeProductionDeps(),
-		lookupCommand: func(ctx context.Context, shellPath string, loginShell bool, name string) launch.Lookup {
-			return launch.Binaries(name).Lookup(ctx, shellPath, loginShell)
-		},
+// inspectInstallation reads the version of the ZCode installation selected by
+// lookupZCodeLaunch without re-running discovery.
+func inspectInstallation(ctx context.Context, opts agent.Options, lookup launch.Lookup) agent.Installation {
+	return inspectInstallationWith(ctx, opts, lookup, zcodeInspectDeps{
 		cliVersion:       providerkit.CLIVersion,
 		installedVersion: installedVersionForScript,
 	})
 }
 
-func inspectInstallationWith(ctx context.Context, opts agent.Options, deps zcodeInspectDeps) agent.Installation {
+func inspectInstallationWith(ctx context.Context, opts agent.Options, lookup launch.Lookup, deps zcodeInspectDeps) agent.Installation {
 	timeout := opts.EffectiveAPITimeout()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	shell := opts.Shell
-	if shell == "" {
-		shell = terminal.ResolveDefaultShell()
+	if lookup.Resolution != launch.Found {
+		return agent.Installation{}
 	}
-
-	spec, res := resolveZCodeLaunchWith(ctx, shell, opts.LoginShell, deps.resolve)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return agent.Installation{VersionErr: ctxErr}
-	}
-	override := strings.TrimSpace(deps.resolve.getenv(zcodeScriptEnvOverride))
-	if res != launch.Found {
-		return agent.Installation{Override: override}
-	}
-	if override != "" {
-		script := override
-		if len(spec.PrefixArgs) > 0 {
-			script = spec.PrefixArgs[0]
-		}
-		version, err := deps.installedVersion(script)
-		return agent.Installation{
-			Override:   override,
-			Path:       override,
-			Version:    version,
-			VersionErr: err,
-		}
-	}
-	if candidates := spec.Candidates(); len(candidates) > 0 {
-		cmdName := candidates[0]
-		lookup := deps.lookupCommand(ctx, shell, opts.LoginShell, cmdName)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return agent.Installation{VersionErr: ctxErr}
-		}
-		inst := agent.Installation{
-			Command:       cmdName,
-			ShellCallable: lookup.ShellCallable,
-		}
-		if !lookup.ShellCallable {
-			inst.Path = lookup.Path
-		}
-		version, versionErr := deps.cliVersion(ctx, launch.Binaries(cmdName), "ZCode", opts, timeout)
+	if lookup.Command != "" {
+		version, versionErr := deps.cliVersion(ctx, launch.Binaries(lookup.Command), "ZCode", opts, timeout)
 		if ctxErr := ctx.Err(); ctxErr != nil && versionErr == nil {
 			versionErr = ctxErr
 		}
-		inst.Version = version
-		inst.VersionErr = versionErr
-		return inst
+		return agent.Installation{
+			Version:    version,
+			VersionErr: versionErr,
+		}
 	}
-	var script string
-	if len(spec.PrefixArgs) > 0 {
-		script = spec.PrefixArgs[0]
+	script := lookup.Path
+	if len(lookup.Spec.PrefixArgs) > 0 {
+		script = lookup.Spec.PrefixArgs[0]
 	}
 	version, err := deps.installedVersion(script)
 	return agent.Installation{
-		Path:       script,
 		Version:    version,
 		VersionErr: err,
 	}

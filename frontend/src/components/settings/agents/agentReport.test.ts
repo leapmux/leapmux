@@ -134,7 +134,7 @@ describe('formatAgentReport', () => {
     expect(report).toContain('Error: exit status 1')
   })
 
-  it('joins PATH entries with semicolons on Windows Workers', () => {
+  it('joins PATH entries with semicolons on Windows Workers and honors explicit pathSeparator', () => {
     const env = create(AgentLaunchEnvironmentSchema, {
       shell: 'pwsh.exe',
       loginShell: false,
@@ -142,5 +142,14 @@ describe('formatAgentReport', () => {
     })
     const report = formatAgentReport({ version: '0.9.0', os: 'Windows' }, env, new Map())
     expect(report).toContain('PATH: C:\\Users\\dev\\bin;C:\\Program Files\\Git\\cmd')
+
+    const sepEnv = create(AgentLaunchEnvironmentSchema, {
+      shell: 'pwsh.exe',
+      loginShell: false,
+      path: ['~/AppData/Roaming/npm', '~/.local/bin'],
+      pathSeparator: ';',
+    })
+    const sepReport = formatAgentReport({}, sepEnv, new Map())
+    expect(sepReport).toContain('PATH: ~/AppData/Roaming/npm;~/.local/bin')
   })
 })

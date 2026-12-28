@@ -25,13 +25,13 @@ var grokLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
-		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
-		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
-		Plugin:              grokProvider{},
-		Start:               Start,
-		ProbeCatalog:        ProbeCatalog,
-		Locator:             grokLocator,
+		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
+		Plugin:       grokProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      grokLocator,
 		// Grok lists its models in config.toml and in its remote catalog, so the
 		// session is the only source of the catalog.
 		DefaultModels: nil,

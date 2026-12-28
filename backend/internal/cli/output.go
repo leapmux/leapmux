@@ -308,6 +308,23 @@ type DefaultColumnHider interface {
 	DefaultHiddenColumns() []string
 }
 
+// PrimaryListKeyer is an optional interface for multi-list wrapper results
+// that specifies the JSON key of the primary list field for --format tsv,
+// --format ndjson, --quiet, and --fields projection.
+type PrimaryListKeyer interface {
+	PrimaryListKey() string
+}
+
+func primaryListKeyOf(v any) string {
+	if isNil(v) {
+		return ""
+	}
+	if k, ok := v.(PrimaryListKeyer); ok {
+		return strings.TrimSpace(k.PrimaryListKey())
+	}
+	return ""
+}
+
 // indentWriter prefixes each line that w receives with prefix.
 func indentWriter(w io.Writer, prefix string) io.Writer {
 	return &prefixWriter{w: w, prefix: prefix, atLineStart: true}

@@ -141,7 +141,8 @@ type doctorProviderWorker struct {
 	Path       []string `json:"path"`
 	Error      string   `json:"error"`
 
-	os string
+	os            string
+	pathSeparator string
 }
 
 type doctorWorkerResult struct {
@@ -150,7 +151,6 @@ type doctorWorkerResult struct {
 }
 
 // doctorProviderReport is the output of `leapmux doctor --provider`.
-// Providers comes first so generic table and TSV output prints the provider rows.
 type doctorProviderReport struct {
 	CLIVersion string                 `json:"cli_version"`
 	Healthy    bool                   `json:"healthy"`
@@ -160,11 +160,7 @@ type doctorProviderReport struct {
 	allMode bool
 }
 
-// doctorProviderList wraps Providers alone for row-oriented formats (TSV and
-// NDJSON) so primaryListField projects Providers without Workers competing.
-type doctorProviderList struct {
-	Providers []doctorProviderRow `json:"providers"`
-}
+func (doctorProviderReport) PrimaryListKey() string { return "providers" }
 
 // runWorkerProviderCalls opens one timed Worker channel, switches it to the
 // untimed IPC lane, optionally runs init on that channel, and fans out items
@@ -295,18 +291,13 @@ func runDoctorProvider(inv *cli.Invocation, providerRaw string, refresh bool) (a
 		}
 	}
 
-	var output any = report
-	if inv.Printer != nil && (inv.Printer.Format == cli.FormatTSV || inv.Printer.Format == cli.FormatNDJSON) {
-		output = doctorProviderList{Providers: report.Providers}
-	}
-
 	if !report.Healthy {
-		if err := inv.Printer.Result(output); err != nil {
+		if err := inv.Printer.Result(report); err != nil {
 			return nil, err
 		}
 		return nil, &cli.ExitStatus{Code: cli.ExitFailure}
 	}
-	return output, nil
+	return report, nil
 }
 
 func syntheticDoctorRow(
@@ -436,6 +427,7 @@ func diagnoseWorkerProviders(
 			wkReport.Path = append([]string(nil), workerEnv.GetPath()...)
 		}
 		wkReport.Error = workerEnv.GetError()
+		wkReport.pathSeparator = workerEnv.GetPathSeparator()
 	}
 	return doctorWorkerResult{worker: wkReport, rows: rows}
 }
@@ -656,7 +648,7 @@ func renderSingleProviderWorker(tw *doctorTextWriter, wk doctorProviderWorker, r
 		if wk.Error != "" {
 			tw.printf("         env err:  %s\n", termsanitize.SingleLine(wk.Error))
 		} else if len(wk.Path) > 0 {
-			sep := workerPathListSeparator(wk.os, wk.Path)
+			sep := workerPathListSeparator(wk.pathSeparator, wk.os, wk.Path)
 			tw.printf("         PATH:     %s\n", termsanitize.SingleLine(strings.Join(wk.Path, sep)))
 		}
 		for _, v := range row.Variables {
@@ -670,11 +662,20 @@ func renderSingleProviderWorker(tw *doctorTextWriter, wk doctorProviderWorker, r
 	}
 }
 
-func workerPathListSeparator(workerOS string, entries []string) string {
-	if strings.EqualFold(workerOS, "windows") {
-		return ";"
+func workerPathListSeparator(pathSeparator, workerOS string, entries []string) string {
+	if pathSeparator != "" {
+		return pathSeparator
+	}
+	if workerOS != "" {
+		if strings.EqualFold(workerOS, "windows") {
+			return ";"
+		}
+		return ":"
 	}
 	for _, entry := range entries {
+		if strings.HasPrefix(entry, `\\`) || strings.HasPrefix(entry, `~\`) {
+			return ";"
+		}
 		if len(entry) >= 3 && entry[1] == ':' && (entry[2] == '\\' || entry[2] == '/') {
 			return ";"
 		}

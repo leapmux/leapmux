@@ -528,8 +528,16 @@ func columnsOf(elem reflect.Type) []column {
 // search results, so --format tsv, --format ndjson, and --fields operate on the
 // rows even when sibling metadata fields are present. Scalar slices alongside
 // sibling fields are never unwrapped; single-field wrappers still unwrap.
-func primaryListField(n node) (nodeField, bool) {
+func primaryListField(n node, explicitKey string) (nodeField, bool) {
 	if n.kind != nodeObject {
+		return nodeField{}, false
+	}
+	if explicitKey != "" {
+		for _, f := range n.fields {
+			if strings.EqualFold(f.key, explicitKey) && f.value.kind == nodeList {
+				return f, true
+			}
+		}
 		return nodeField{}, false
 	}
 	if len(n.fields) == 1 && n.fields[0].value.kind == nodeList {

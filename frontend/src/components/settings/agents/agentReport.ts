@@ -43,7 +43,7 @@ export function formatAgentReport(
       lines.push(`  Error: ${environment.error}`)
     }
     else if (environment.path.length > 0) {
-      lines.push(`  PATH: ${formatLaunchPath(environment.path, worker.os)}`)
+      lines.push(`  PATH: ${formatLaunchPath(environment.path, worker.os, environment.pathSeparator)}`)
     }
   }
   else {

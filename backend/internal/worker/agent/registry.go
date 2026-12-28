@@ -32,20 +32,18 @@ type CatalogProbe struct {
 // leaving a persistent session behind.
 type CatalogProbeFunc func(ctx context.Context, opts Options, services ProviderServices) (CatalogProbe, error)
 
-// Installation describes the installed program and version of one provider.
-// Only a custom locator sets Command and ShellCallable; other providers get
-// both from Locator.Lookup.
+// Lookup is the resolved command details from a provider's Locator.
+type Lookup = launch.Lookup
+
+// Installation describes the installed version of one provider.
 type Installation struct {
-	Override      string
-	Path          string
-	Command       string
-	Version       string
-	ShellCallable bool
-	VersionErr    error
+	Version    string
+	VersionErr error
 }
 
-// InstallationFunc inspects one provider's installed program and version.
-type InstallationFunc func(ctx context.Context, opts Options) Installation
+// InstallationFunc inspects one provider's installed version using the lookup
+// resolved during discovery.
+type InstallationFunc func(ctx context.Context, opts Options, lookup Lookup) Installation
 
 // SignInFunc reports whether one provider has an active account without
 // starting a session.
@@ -132,6 +130,9 @@ type Registration struct {
 	// CredentialVariables lists the environment variables whose presence the
 	// diagnostic reports and whose values it redacts.
 	CredentialVariables []string
+	// RedactVariables lists additional environment variables whose values the
+	// diagnostic redacts without reporting their presence in the UI or CLI.
+	RedactVariables []string
 	// Locator supplies a shared candidate list or resolver for availability and launch.
 	Locator launch.Locator
 	// DefaultModels is the static model catalog served before a running agent

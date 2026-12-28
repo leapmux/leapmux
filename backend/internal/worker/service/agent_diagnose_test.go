@@ -108,7 +108,7 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		reg, ok := testRegistry.Registration(provider)
 		require.True(t, ok)
 		reg.Locator = agenttest.RetryableLocator("sh", func(context.Context) bool { return true })
-		reg.InspectInstallation = func(context.Context, agent.Options) agent.Installation {
+		reg.InspectInstallation = func(context.Context, agent.Options, agent.Lookup) agent.Installation {
 			return agent.Installation{Version: "0.180.0"}
 		}
 		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
@@ -150,7 +150,7 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		reg, ok := testRegistry.Registration(provider)
 		require.True(t, ok)
 		reg.Locator = agenttest.RetryableLocator("sh", func(context.Context) bool { return true })
-		reg.InspectInstallation = func(context.Context, agent.Options) agent.Installation { return agent.Installation{} }
+		reg.InspectInstallation = func(context.Context, agent.Options, agent.Lookup) agent.Installation { return agent.Installation{} }
 		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			return agent.CatalogProbe{}, errors.New("boom sk-secret-1234567890")
 		}
@@ -175,7 +175,7 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		reg, ok := testRegistry.Registration(provider)
 		require.True(t, ok)
 		reg.Locator = agenttest.RetryableLocator("sh", func(context.Context) bool { return true })
-		reg.InspectInstallation = func(context.Context, agent.Options) agent.Installation { return agent.Installation{} }
+		reg.InspectInstallation = func(context.Context, agent.Options, agent.Lookup) agent.Installation { return agent.Installation{} }
 		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			probes.Add(1)
 			return agent.CatalogProbe{
@@ -228,7 +228,7 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		piReg, ok := testRegistry.Registration(piProvider)
 		require.True(t, ok)
 		piReg.Locator = agenttest.RetryableLocator("sh", func(context.Context) bool { return true })
-		piReg.InspectInstallation = func(context.Context, agent.Options) agent.Installation { return agent.Installation{} }
+		piReg.InspectInstallation = func(context.Context, agent.Options, agent.Lookup) agent.Installation { return agent.Installation{} }
 		piReg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			return agent.CatalogProbe{
 				SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
@@ -246,7 +246,7 @@ func TestDiagnoseAgentProvider_ReadyFailedCachedAndSignedOutCatalogPersistence(t
 		codexReg, ok := testRegistry.Registration(codexProvider)
 		require.True(t, ok)
 		codexReg.Locator = agenttest.RetryableLocator("sh", func(context.Context) bool { return true })
-		codexReg.InspectInstallation = func(context.Context, agent.Options) agent.Installation { return agent.Installation{} }
+		codexReg.InspectInstallation = func(context.Context, agent.Options, agent.Lookup) agent.Installation { return agent.Installation{} }
 		codexReg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			return agent.CatalogProbe{
 				SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,

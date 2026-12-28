@@ -9,6 +9,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // Environment holds the shell, PATH entries, PATHEXT, and requested variable
@@ -116,7 +117,7 @@ func findExecutables(path []string, pathExt string, names []string, isWindows bo
 
 	var winCandidates []string
 	if isWindows {
-		exts := parsePathExt(pathExt)
+		exts := pathutil.WindowsPathExtensions(pathExt)
 		for _, name := range validNames {
 			for _, target := range windowsCandidateFilenames(name, exts) {
 				winCandidates = append(winCandidates, strings.ToLower(target))
@@ -202,30 +203,6 @@ func appendExecutablesInDir(
 		found = append(found, candidate)
 	}
 	return found
-}
-
-func parsePathExt(raw string) []string {
-	var exts []string
-	seen := make(map[string]struct{})
-	for part := range strings.SplitSeq(raw, ";") {
-		ext := strings.TrimSpace(part)
-		if ext == "" {
-			continue
-		}
-		if !strings.HasPrefix(ext, ".") {
-			ext = "." + ext
-		}
-		lower := strings.ToLower(ext)
-		if _, dup := seen[lower]; dup {
-			continue
-		}
-		seen[lower] = struct{}{}
-		exts = append(exts, lower)
-	}
-	if len(exts) == 0 {
-		return []string{".com", ".exe", ".bat", ".cmd"}
-	}
-	return exts
 }
 
 func windowsCandidateFilenames(name string, exts []string) []string {

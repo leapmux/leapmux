@@ -177,6 +177,33 @@ func TestDoctorProvider_SingleAllCheckFailedAndFormats(t *testing.T) {
 		assert.Contains(t, oTSV.Stdout, "w1\tbuild-box\ttrue\tcodex\tsigned_out")
 		assert.Contains(t, oTSV.Stdout, "w2\tbuild-box\ttrue\tcodex\tsigned_out")
 		assert.Contains(t, oTSV.Stdout, "w3\tw3\tfalse\tcodex\tworker_offline")
+
+		// --json --fields projects the primary providers slice rather than returning {}.
+		oJSONFields := runControl(t, "doctor", "--provider", "codex", "--hub", h.url, "--json", "--fields", "provider,readiness")
+		assert.Equal(t, cli.ExitFailure, oJSONFields.Code)
+		var fieldEnv struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(oJSONFields.Stdout), &fieldEnv), oJSONFields.Stdout)
+		rawProviders, ok := fieldEnv.Data["providers"].([]any)
+		require.True(t, ok, "expected projected providers list, got: %s", oJSONFields.Stdout)
+		require.Len(t, rawProviders, 3)
+		assert.Equal(t, map[string]any{"provider": "codex", "readiness": "signed_out"}, rawProviders[0])
+
+		// Text --fields renders the projected providers table instead of empty output.
+		oTextFields := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url, "--fields", "provider,readiness")
+		assert.Equal(t, cli.ExitFailure, oTextFields.Code)
+		assert.Contains(t, oTextFields.Stdout, "PROVIDER")
+		assert.Contains(t, oTextFields.Stdout, "READINESS")
+		assert.Contains(t, oTextFields.Stdout, "codex")
+		assert.Contains(t, oTextFields.Stdout, "signed_out")
+
+		// NDJSON --fields projects one line per provider row.
+		oNDJSON := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url, "--format", "ndjson", "--fields", "worker_id,readiness")
+		assert.Equal(t, cli.ExitFailure, oNDJSON.Code)
+		ndLines := strings.Split(strings.TrimSpace(oNDJSON.Stdout), "\n")
+		require.Len(t, ndLines, 3)
+		assert.JSONEq(t, `{"worker_id":"w1","readiness":"signed_out"}`, ndLines[0])
 	})
 
 	t.Run("all mode treats not_found without file as healthy and not_found with file or check_failed as fault", func(t *testing.T) {
@@ -544,6 +571,33 @@ func TestDoctorProvider_Regressions(t *testing.T) {
 		assert.Contains(t, outText.Stdout, "[fail] ZCode")
 		assert.Contains(t, outText.Stdout, "Fix LEAPMUX_ZCODE_SCRIPT.")
 		assert.NotContains(t, outText.Stdout, "transient login shell timeout")
+	})
+
+	t.Run("prefers explicit AgentLaunchEnvironment.path_separator even when OS is absent and paths are redacted", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{{Id: "w-sep", Online: true}},
+		}
+		wk := &fakeDiagnoseWorker{
+			name: "sep-box",
+			fn: func(_ context.Context, req *leapmuxv1.DiagnoseAgentProviderRequest) (*leapmuxv1.DiagnoseAgentProviderResponse, error) {
+				return &leapmuxv1.DiagnoseAgentProviderResponse{
+					Diagnostic: &leapmuxv1.AgentProviderDiagnostic{
+						Provider:  req.GetProvider(),
+						Readiness: leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY,
+					},
+					Environment: &leapmuxv1.AgentLaunchEnvironment{
+						Shell:         "pwsh.exe",
+						Path:          []string{"~/AppData/Roaming/npm", "~/.local/bin"},
+						PathSeparator: ";",
+					},
+				}, nil
+			},
+		}
+		h := startHubChannelHarness(t, hub, wk)
+
+		outText := runControlText(t, "doctor", "--provider", "codex", "--hub", h.url)
+		require.Equal(t, cli.ExitOK, outText.Code, outText.Stderr)
+		assert.Contains(t, outText.Stdout, "~/AppData/Roaming/npm;~/.local/bin")
 	})
 }
 

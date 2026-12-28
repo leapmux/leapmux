@@ -167,7 +167,7 @@ esac
 			Plugin:   agent.ProviderDefaults{},
 			Locator:  launch.Binaries(binName),
 			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-			InspectInstallation: func(context.Context, agent.Options) agent.Installation {
+			InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
 				return agent.Installation{Version: "1.2.3"}
 			},
 			ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
@@ -180,6 +180,7 @@ esac
 		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
 		res, err := m.DiagnoseProvider(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, agent.Options{Shell: "/bin/sh"}, false)
 		require.NoError(t, err)
+		assert.Equal(t, string(os.PathListSeparator), res.Environment.GetPathSeparator())
 		assert.Equal(t, leapmuxv1.AgentProviderReadiness_AGENT_PROVIDER_READINESS_READY, res.Diagnostic.GetReadiness())
 		assert.Equal(t, "1.2.3", res.Diagnostic.GetVersion())
 		assert.False(t, res.Diagnostic.GetShellFunction())
@@ -244,19 +245,21 @@ esac
 
 	t.Run("custom locator with path, with callable, and without command", func(t *testing.T) {
 		t.Parallel()
-		customFound := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		resolveFound := func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 			return shellwrap.Spec{Program: "/bin/true"}, launch.Found
-		})
+		}
 
 		t.Run("with path and command", func(t *testing.T) {
 			t.Parallel()
 			reg := agent.Registration{
 				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 				Plugin:   agent.ProviderDefaults{},
-				Locator:  customFound,
-				Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-				InspectInstallation: func(context.Context, agent.Options) agent.Installation {
-					return agent.Installation{Override: "/opt/zcode.cjs", Path: "/opt/zcode.cjs", Command: "zcode", Version: "3.19.0"}
+				Locator: launch.CustomWithLookup(resolveFound, func(context.Context, string, bool) launch.Lookup {
+					return launch.Lookup{Resolution: launch.Found, Override: "/opt/zcode.cjs", Path: "/opt/zcode.cjs", Command: "zcode"}
+				}),
+				Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+				InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
+					return agent.Installation{Version: "3.19.0"}
 				},
 				ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 					return agent.CatalogProbe{OptionGroups: probeTestGroups("glm-5")}, nil
@@ -278,10 +281,12 @@ esac
 			reg := agent.Registration{
 				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 				Plugin:   agent.ProviderDefaults{},
-				Locator:  customFound,
-				Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-				InspectInstallation: func(context.Context, agent.Options) agent.Installation {
-					return agent.Installation{Command: "zcode", ShellCallable: true, Version: "3.19.0"}
+				Locator: launch.CustomWithLookup(resolveFound, func(context.Context, string, bool) launch.Lookup {
+					return launch.Lookup{Resolution: launch.Found, Command: "zcode", ShellCallable: true}
+				}),
+				Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+				InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
+					return agent.Installation{Version: "3.19.0"}
 				},
 				ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 					return agent.CatalogProbe{OptionGroups: probeTestGroups("glm-5")}, nil
@@ -327,10 +332,12 @@ esac
 					reg := agent.Registration{
 						Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 						Plugin:   agent.ProviderDefaults{},
-						Locator:  customFound,
-						Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-						InspectInstallation: func(context.Context, agent.Options) agent.Installation {
-							return agent.Installation{Path: "/opt/ZCode/resources/glm/zcode.cjs"}
+						Locator: launch.CustomWithLookup(resolveFound, func(context.Context, string, bool) launch.Lookup {
+							return launch.Lookup{Resolution: launch.Found, Path: "/opt/ZCode/resources/glm/zcode.cjs"}
+						}),
+						Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+						InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
+							return agent.Installation{}
 						},
 						ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 							return tc.probe, tc.probeErr
@@ -530,7 +537,7 @@ func TestDiagnoseProvider_RedactsShellProfileAndWorkerProcessSecrets(t *testing.
 			Locator:             launch.Binaries("sh"),
 			CredentialVariables: []string{"DEEPSEEK_API_KEY"},
 			Start:               func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-			InspectInstallation: func(context.Context, agent.Options) agent.Installation {
+			InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
 				return agent.Installation{VersionErr: fmt.Errorf("bad version at %s/dsh with %s", home, secretVal)}
 			},
 			ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
@@ -569,7 +576,7 @@ func TestDiagnoseProvider_RedactsShellProfileAndWorkerProcessSecrets(t *testing.
 			Locator:             launch.Binaries("sh"),
 			CredentialVariables: []string{"DEEPSEEK_API_KEY"},
 			Start:               func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-			InspectInstallation: func(context.Context, agent.Options) agent.Installation {
+			InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
 				return agent.Installation{VersionErr: fmt.Errorf("version leak %s", secretVal)}
 			},
 			ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
@@ -651,12 +658,18 @@ func TestDiagnoseProvider_MissingCustomLocatorReportsCommandOverride(t *testing.
 	reg := agent.Registration{
 		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		Plugin:   agent.ProviderDefaults{},
-		Locator: launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
-			return shellwrap.Spec{}, launch.Missing
-		}),
+		Locator: launch.CustomWithLookup(
+			func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+				return shellwrap.Spec{}, launch.Missing
+			},
+			func(context.Context, string, bool) launch.Lookup {
+				return launch.Lookup{Resolution: launch.Missing, Override: badOverride}
+			},
+		),
 		Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
-		InspectInstallation: func(context.Context, agent.Options) agent.Installation {
-			return agent.Installation{Override: badOverride}
+		InspectInstallation: func(context.Context, agent.Options, launch.Lookup) agent.Installation {
+			t.Fatal("InspectInstallation must not run when lookup is Missing")
+			return agent.Installation{}
 		},
 		ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			t.Fatal("ProbeCatalog must not run when lookup is Missing")
@@ -692,4 +705,47 @@ func TestRedactProbeError_SkipsShellProbeWhenNoCredentialVariables(t *testing.T)
 	assert.Contains(t, got, "[redacted]")
 	assert.NotContains(t, got, "secret-token-1234567890")
 	assert.NotEqual(t, "the agent did not start", got)
+}
+
+func TestDiagnoseProvider_RedactsRedactVariablesCloudSecretsAndProxyPasswords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixtures use POSIX shells")
+	}
+	home := t.TempDir()
+	const (
+		zcodeSecret   = "0123456789abcdef0123456789abcdef"
+		awsSecret     = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+		proxyPassword = "proxy-only-password-999"
+	)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(home, ".profile"),
+		[]byte("export ZCODE_CREDENTIAL_SECRET="+zcodeSecret+"\nexport AWS_SECRET_ACCESS_KEY="+awsSecret+"\nexport HTTPS_PROXY=http://alice:"+proxyPassword+"@proxy.corp:8080\nexport HTTP_PROXY=http://plain-proxy.corp:3128\n"),
+		0o600,
+	))
+	t.Setenv("HOME", home)
+	t.Setenv("ZCODE_CREDENTIAL_SECRET", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("HTTP_PROXY", "")
+
+	reg := agent.Registration{
+		Provider:        leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Plugin:          agent.ProviderDefaults{},
+		Locator:         launch.Binaries("sh"),
+		RedactVariables: []string{"ZCODE_CREDENTIAL_SECRET"},
+		Start:           func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+		ProbeCatalog: func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			return agent.CatalogProbe{}, fmt.Errorf("zcode=%s aws=%s proxypw=%s plain=%s", zcodeSecret, awsSecret, proxyPassword, "http://plain-proxy.corp:3128")
+		},
+	}
+	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+	res, err := m.DiagnoseProvider(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, agent.Options{
+		Shell:      "/bin/sh",
+		LoginShell: true,
+		HomeDir:    home,
+	}, false)
+	require.NoError(t, err)
+	assert.Empty(t, res.Diagnostic.GetVariables(), "RedactVariables and shared cloud vars must not be exposed in UI Variables")
+	assert.Contains(t, res.Diagnostic.GetError(), "http://plain-proxy.corp:3128", "credential-free proxy host must stay visible")
+	assertNoLeakInDiagnosis(t, res, zcodeSecret, awsSecret, proxyPassword)
 }

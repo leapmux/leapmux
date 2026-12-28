@@ -54,4 +54,11 @@ func TestFindExecutablesWindowsPathExtPriorityAndEmptyInputs(t *testing.T) {
 
 	got := findExecutables([]string{dir}, ".EXE;.CMD;.BAT", []string{"codex"}, true)
 	assert.Equal(t, []string{exeFile, cmdFile}, got)
+
+	// Bare "." and illegal Windows filename characters in PATHEXT must be ignored,
+	// falling back to default extensions when no valid entry remains.
+	dotFile := filepath.Join(dir, "codex.")
+	require.NoError(t, os.WriteFile(dotFile, []byte("dot"), 0o600))
+	gotInvalid := findExecutables([]string{dir}, `.;.exe/bad;.cmd\x`, []string{"codex"}, true)
+	assert.Equal(t, []string{exeFile, cmdFile}, gotInvalid)
 }

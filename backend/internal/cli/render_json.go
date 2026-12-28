@@ -38,6 +38,7 @@ func extractPrimaryList(v any) (reflect.Value, bool) {
 	if lv, ok := isListValue(rv); ok {
 		return lv, true
 	}
+	explicitKey := primaryListKeyOf(v)
 	var (
 		visibleCount int
 		soleList     reflect.Value
@@ -78,6 +79,12 @@ func extractPrimaryList(v any) (reflect.Value, bool) {
 			if _, valid := derefValue(fv); !valid {
 				continue
 			}
+			if explicitKey != "" {
+				if strings.EqualFold(spec.name, explicitKey) {
+					return isListValue(fv)
+				}
+				continue
+			}
 			recordField(fv)
 		}
 	case reflect.Map:
@@ -87,9 +94,19 @@ func extractPrimaryList(v any) (reflect.Value, bool) {
 			if _, valid := derefValue(fv); !valid {
 				continue
 			}
+			if explicitKey != "" {
+				if k := iter.Key(); k.Kind() == reflect.String && strings.EqualFold(k.String(), explicitKey) {
+					return isListValue(fv)
+				}
+				continue
+			}
 			recordField(fv)
 		}
 	default:
+		return reflect.Value{}, false
+	}
+
+	if explicitKey != "" {
 		return reflect.Value{}, false
 	}
 
@@ -195,7 +212,7 @@ func projectValueFieldsWithSet(v any, want map[string]bool) any {
 	case []any:
 		return projectJSONList(val, want)
 	case map[string]any:
-		return projectJSONObject(val, want)
+		return projectJSONObject(val, want, primaryListKeyOf(v))
 	default:
 		return v
 	}
@@ -238,7 +255,26 @@ func projectJSONList(list []any, want map[string]bool) []any {
 	return out
 }
 
-func primaryJSONListKey(obj map[string]any) (key string, isNonEmptyObjList bool, ok bool) {
+func primaryJSONListKey(obj map[string]any, explicitKey string) (key string, isNonEmptyObjList bool, ok bool) {
+	if explicitKey != "" {
+		for k, val := range obj {
+			if !strings.EqualFold(k, explicitKey) {
+				continue
+			}
+			list, isSlice := val.([]any)
+			if !isSlice {
+				return "", false, false
+			}
+			if len(list) == 0 {
+				return k, false, true
+			}
+			if _, isMap := list[0].(map[string]any); isMap {
+				return k, true, true
+			}
+			return "", false, false
+		}
+		return "", false, false
+	}
 	objKey := ""
 	objCount := 0
 	emptyKey := ""
@@ -285,7 +321,7 @@ func jsonListHasAnyField(list []any, want map[string]bool) bool {
 	return false
 }
 
-func projectJSONObject(obj map[string]any, want map[string]bool) map[string]any {
+func projectJSONObject(obj map[string]any, want map[string]bool, explicitKey string) map[string]any {
 	topKeys := make(map[string]bool, len(obj))
 	for k := range obj {
 		topKeys[strings.ToLower(k)] = true
@@ -300,7 +336,7 @@ func projectJSONObject(obj map[string]any, want map[string]bool) map[string]any 
 		}
 	}
 
-	if listKey, isNonEmptyObjList, ok := primaryJSONListKey(obj); ok {
+	if listKey, isNonEmptyObjList, ok := primaryJSONListKey(obj, explicitKey); ok {
 		list := obj[listKey].([]any)
 		shouldProjectList := (isNonEmptyObjList && (!allWantMatchTop || jsonListHasAnyField(list, want))) ||
 			(!isNonEmptyObjList && !anyTopMatch)

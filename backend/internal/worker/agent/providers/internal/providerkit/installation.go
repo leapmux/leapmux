@@ -29,7 +29,7 @@ var versionPattern = regexp.MustCompile(`(?:^|[\s(:=])v?(\d+(?:\.\d+)+(?:[-+][0-
 // InspectCLI builds an InstallationFunc that runs `<program> --version` with a
 // 10-second timeout.
 func InspectCLI(locator launch.Locator, label string) agent.InstallationFunc {
-	return func(ctx context.Context, opts agent.Options) agent.Installation {
+	return func(ctx context.Context, opts agent.Options, _ launch.Lookup) agent.Installation {
 		version, err := CLIVersion(ctx, locator, label, opts, versionProbeTimeout)
 		return agent.Installation{
 			Version:    version,

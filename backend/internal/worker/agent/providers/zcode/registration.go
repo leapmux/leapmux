@@ -14,7 +14,7 @@ import (
 // zcodeLocator finds ZCode through its own resolver. ZCode ships no executable
 // of its own, so the "probe a bare name in the login shell" model cannot find
 // it -- see resolve.go.
-var zcodeLocator = launch.Custom(resolveZCodeLaunch)
+var zcodeLocator = launch.CustomWithLookup(resolveZCodeLaunch, lookupZCodeLaunch)
 
 // Registration states everything the worker knows about ZCode before any of
 // its agents runs.
@@ -29,6 +29,7 @@ func Registration() agent.Registration {
 		ProbeCatalog:        ProbeCatalog,
 		InspectInstallation: inspectInstallation,
 		CheckSignIn:         CheckSignIn,
+		RedactVariables:     []string{zcodeCredentialSecretEnv},
 		Locator:             zcodeLocator,
 		DefaultModels:       zcodeFallbackModels,
 		OptionGroups:        zcodeStaticOptionGroups,

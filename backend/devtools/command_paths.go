@@ -68,17 +68,7 @@ func commandPathExtensions(value string) []string {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
-	if value == "" {
-		value = ".COM;.EXE;.BAT;.CMD"
-	}
-	extensions := []string{}
-	for ext := range strings.SplitSeq(strings.ToLower(value), ";") {
-		ext = strings.TrimSpace(ext)
-		if len(ext) > 1 && ext[0] == '.' && !strings.ContainsAny(ext, `/\:*?"<>|`) && !slices.Contains(extensions, ext) {
-			extensions = append(extensions, ext)
-		}
-	}
-	return extensions
+	return pathutil.WindowsPathExtensions(value)
 }
 
 func (s accountSearchPath) commandCandidates(spelling string, directories []string) iter.Seq[string] {

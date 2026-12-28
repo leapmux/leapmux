@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/coder/quartz"
@@ -98,7 +97,7 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 		outputStyle: outputStyleGroup.DefaultValue,
 	})
 	if err != nil {
-		return agent.CatalogProbe{SignIn: ohmypiSignInFromError(err)}, err
+		return agent.CatalogProbe{SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED}, err
 	}
 	defer cleanup()
 	a.sessionMu.Lock()
@@ -106,7 +105,7 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 	a.sessionMu.Unlock()
 	if err != nil {
 		formatted := a.FormatStartupError("", err)
-		return agent.CatalogProbe{SignIn: ohmypiSignInFromError(formatted)}, formatted
+		return agent.CatalogProbe{SignIn: probeOhMyPiSignInOnError(ctx, opts)}, formatted
 	}
 	a.Mu.Lock()
 	hasModels := len(a.availableModels) > 0
@@ -122,8 +121,20 @@ func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.Provid
 	}, nil
 }
 
-func ohmypiSignInFromError(err error) leapmuxv1.AgentSignInState {
-	if err != nil && strings.Contains(err.Error(), "No default model selected") {
+// probeOhMyPiSignInOnError runs `omp models --json` after RPC startup fails so
+// sign-in classification does not depend on omp's human-readable stderr wording.
+func probeOhMyPiSignInOnError(ctx context.Context, opts agent.Options) leapmuxv1.AgentSignInState {
+	res, err := providerkit.RunSignInCLI(ctx, ompLocator, "Oh My Pi", opts, []string{"models", "--json"}, 1<<20, "omp models failed")
+	if err != nil || res.ExitCode != 0 {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	var payload struct {
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(res.Stdout, &payload); err != nil {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	if payload.Models != nil && len(payload.Models) == 0 {
 		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
 	}
 	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED

@@ -132,6 +132,19 @@ func TestHelperProcessOmp(*testing.T) {
 }
 
 func runFakeOmp(scenario, recordDir string, args []string) int {
+	if len(args) >= 2 && args[0] == "models" && args[1] == "--json" {
+		switch scenario {
+		case ompScenarioNoDefaultModel, ompScenarioEmptyModels:
+			_, _ = fmt.Fprintln(os.Stdout, `{"models":[]}`)
+			return 0
+		case ompScenarioExitBeforeReady, ompScenarioServe:
+			_, _ = fmt.Fprintln(os.Stdout, `{"models":[{"provider":"openai","id":"gpt-5.5"}]}`)
+			return 0
+		default:
+			_, _ = fmt.Fprintln(os.Stderr, "models unavailable")
+			return 1
+		}
+	}
 	dir, _ := os.Getwd()
 	_, hasPane := os.LookupEnv(ompTerminalPaneEnv)
 	raw, _ := json.Marshal(ompHelperRecord{Args: args, Dir: dir, HasTerminalPane: hasPane})
@@ -713,9 +726,15 @@ func TestProbeCatalogSignInAndMalformedModels(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name:       "signed out on no default model selected",
+			name:       "signed out when startup fails and omp models --json is empty",
 			scenario:   ompScenarioNoDefaultModel,
 			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+			wantErr:    true,
+		},
+		{
+			name:       "unspecified sign-in when startup fails but omp models --json has models",
+			scenario:   ompScenarioExitBeforeReady,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
 			wantErr:    true,
 		},
 		{

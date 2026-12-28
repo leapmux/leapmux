@@ -1837,6 +1837,7 @@ message AgentLaunchEnvironment {
   bool login_shell = 2;
   repeated string path = 3;  // The directories of PATH, in order.
   string error = 4;          // Why the Worker could not read the environment.
+  string path_separator = 5; // The OS PATH list separator (":" or ";").
 }
 
 message AgentExecutable {
