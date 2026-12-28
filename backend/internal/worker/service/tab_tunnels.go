@@ -92,10 +92,11 @@ type ownerTabTunnels struct {
 type TabTunnelEntry struct {
 	// info is what the frontends read. The store and its events share it, so
 	// it must stay immutable.
-	info     *leapmuxv1.TabTunnelInfo
-	socketID string
-	session  TabTunnelSession
-	stopped  atomic.Bool
+	info        *leapmuxv1.TabTunnelInfo
+	socketID    string
+	session     TabTunnelSession
+	stopped     atomic.Bool
+	streamEnded atomic.Bool
 }
 
 // SessionID returns the id that the store assigned to the session.
@@ -122,6 +123,14 @@ func (e *TabTunnelEntry) Target() TabTunnelTarget {
 // closes the session, so a reader that wakes on Done reads the right value. It
 // stays valid after End removed the entry.
 func (e *TabTunnelEntry) Stopped() bool { return e.stopped.Load() }
+
+// MarkStreamEnded records that the session's own control-socket stream ended
+// before the target or Worker stopped. Call it before closing the session so
+// connection streams that wake on Done cancel instead of reporting target_lost.
+func (e *TabTunnelEntry) MarkStreamEnded() { e.streamEnded.Store(true) }
+
+// StreamEnded reports whether MarkStreamEnded ran before the session closed.
+func (e *TabTunnelEntry) StreamEnded() bool { return e.streamEnded.Load() }
 
 // NewTabTunnelStore returns an empty store that publishes its changes on
 // events.

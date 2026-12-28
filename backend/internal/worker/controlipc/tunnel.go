@@ -110,20 +110,26 @@ func (h *handler) OpenTunnelSession(ctx context.Context, req *leapmuxv1.OpenTunn
 			Opened: &leapmuxv1.TunnelSessionOpened{SessionId: sessionID},
 		},
 	})
+	streamEnded := sendErr != nil
 	if sendErr == nil {
 		// The lifetime ends when the Worker starts to stop, before the socket
 		// closes. Nothing else ends a session to this Worker before that close,
 		// which ends the stream with no reason.
 		select {
 		case <-ctx.Done():
+			streamEnded = !entry.Stopped() && h.lifetime.Err() == nil && !isDone(session.Done())
 		case <-session.Done():
 		case <-h.lifetime.Done():
 		}
 	}
-	// End comes before Close. A dial that arrives after End finds no session
-	// and answers NotFound, and the client then reads the reason of the end on
-	// this stream. A dial that arrives before End finds the session, and reads
-	// the reason on its own stream.
+	// MarkStreamEnded and End come before Close. A dial that arrives after End
+	// finds no session and answers NotFound, and the client then reads the
+	// reason of the end on this stream. A dial that arrives before End finds
+	// the session and reads the reason on its own stream — or cancels when
+	// streamEnded is set, so a closing socket cannot misreport target_lost.
+	if streamEnded {
+		entry.MarkStreamEnded()
+	}
 	h.tabTunnels.End(sessionID)
 	session.Close()
 
@@ -362,8 +368,13 @@ func copyTargetToClient(stream leapmuxv1connect.ControlIPCServiceDialTunnelConnS
 }
 
 // sendSessionEnded sends `session_ended` with the reason of the end of the
-// session of entry, as the last message of a connection's stream.
+// session of entry, as the last message of a connection's stream. When the
+// session's own stream ended first (such as a closing tab control socket),
+// it cancels the connection stream instead of reporting target_lost.
 func (h *handler) sendSessionEnded(stream leapmuxv1connect.ControlIPCServiceDialTunnelConnServerStream, entry *service.TabTunnelEntry) error {
+	if entry.StreamEnded() {
+		return context.Canceled
+	}
 	return stream.Send(&leapmuxv1.DialTunnelConnResponse{
 		Event: &leapmuxv1.DialTunnelConnResponse_SessionEnded{SessionEnded: h.sessionEnded(entry)},
 	})

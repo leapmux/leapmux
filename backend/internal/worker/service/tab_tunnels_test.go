@@ -443,3 +443,21 @@ func TestCloseTabTunnelSession(t *testing.T) {
 	dispatch(d, method, &leapmuxv1.CloseTabTunnelSessionRequest{}, w)
 	assert.Equal(t, "session_id is required", requireRefused(t, w, codes.InvalidArgument))
 }
+
+func TestTabTunnelEntry_MarkStreamEndedSurvivesEnd(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	t.Cleanup(bus.Stop)
+	store := NewTabTunnelStore(bus)
+	session := newFakeTabTunnelSession()
+	entry, ok := store.Open(tabTunnelOwner, TabTunnelSource{SocketID: "a", TabID: "agent-1"}, TabTunnelTarget{WorkerID: "worker-b", Addr: "10.0.0.5", Port: 5432}, session)
+	require.True(t, ok)
+
+	assert.False(t, entry.StreamEnded())
+	entry.MarkStreamEnded()
+	assert.True(t, entry.StreamEnded())
+
+	store.End(entry.SessionID())
+	session.Close()
+	assert.True(t, entry.StreamEnded(), "StreamEnded stays true after End removed the entry")
+}

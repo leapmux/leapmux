@@ -549,6 +549,50 @@ func TestOpenTunnelSession_ClosesTheSessionWhenTheStreamEnds(t *testing.T) {
 	assert.Empty(t, testutil.Receive(t, f.lists, "the list after the stream ended"))
 }
 
+// When a closing socket cancels the session stream before a connection stream,
+// the connection stream must end with CodeCanceled and never report
+// target_lost for a healthy sibling Worker.
+func TestDialTunnelConn_CancelsWhenSessionStreamEnds(t *testing.T) {
+	t.Parallel()
+	f := newTunnelFixture(t)
+	_, id, cancelSession := f.openSession(t, tunnelSiblingID, "10.0.0.5", 5432)
+	session := f.sibling.NextSession(t)
+	connStream, _ := f.dial(t, id)
+	session.NextTarget(t)
+
+	cancelSession()
+
+	msg, err := connStream.Receive()
+	require.Nil(t, msg, "a session closed by its own stream must not send SessionEnded")
+	requireConnectError(t, err, connect.CodeCanceled, "")
+}
+
+// A dial that is in flight when the session stream closes must also cancel
+// instead of reporting target_lost for a healthy sibling Worker.
+func TestDialTunnelConn_CancelsWhenSessionStreamEndsDuringDial(t *testing.T) {
+	t.Parallel()
+	f := newTunnelFixture(t)
+	dialStarted := make(chan struct{})
+	f.sibling.Dial = func(ctx context.Context, s *controlipctest.SiblingSession) (service.TabTunnelConn, error) {
+		close(dialStarted)
+		select {
+		case <-s.Done():
+			return nil, errors.New("session closed")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	_, id, cancelSession := f.openSession(t, tunnelSiblingID, "10.0.0.5", 5432)
+
+	connStream, _ := startConn(t, f.client, openFrame(id))
+	testutil.Receive(t, dialStarted, "the dial to start")
+	cancelSession()
+
+	msg, err := connStream.Receive()
+	require.Nil(t, msg, "a dial interrupted by its own session stream must not send SessionEnded")
+	requireConnectError(t, err, connect.CodeCanceled, "")
+}
+
 func TestDialTunnelConn_RoundTrip(t *testing.T) {
 	f := newTunnelFixture(t)
 	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
