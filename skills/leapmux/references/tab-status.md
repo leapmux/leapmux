@@ -1,8 +1,7 @@
-# Tab status for skills and assignments
+# Show tab status and progress
 
-When a runbook or assignment gives tab milestones, report them on your own LeapMux tab.
-
-- **[Milestones](#milestones)** track one assignment through completion. Keep the outcome visible on its tab.
+- **[Direct requests](#direct-requests)** use `--key task` when the user asks for a label or progress without specifying milestones.
+- **[Milestones](#milestones)** track a runbook or assignment through completion. Keep the outcome visible on its tab.
 - **[Temporary updates](#temporary-updates)** track a phase of a built-in review, council, delegation, or handoff. Use these rules for the coordinators and their participants, even inside another skill. Clear those entries at the end of the turn.
 
 ## Rules for every update
@@ -14,6 +13,22 @@ When a runbook or assignment gives tab milestones, report them on your own LeapM
 - Run status commands separately from the work and any structured reply. A failure to report must never stop a script or replace its exit code. Quote the label and put it after `--` if it starts with a dash. A lone `-` reads standard input.
 - Use the work, messages, and checks to decide what happened. A badge never proves an outcome. Never estimate time remaining. Never poll, start a watcher, create a ledger, send a notification, or change attention settings just for status.
 - If an update fails, continue the assignment without further updates. Do not retry the command, repeat work, delay a question, or change the result. If a temporary or nested entry might remain, still try its normal cleanup once.
+
+## Direct requests
+
+If the user asks for a specific label, set it once. Leave it until asked to change or clear it.
+
+For "Show your progress on this tab", update the activity as work advances. Omit `--progress` while the total is unknown. For a known total, count completed items and round the percentage down. Follow [What to show](#what-to-show) for questions and outcomes. Reserve 100% for success.
+
+For example, run each command at the corresponding stage of a test run.
+
+```sh
+leapmux tab status set self --key task -- "Finding tests"
+leapmux tab status set self --key task --progress 40 -- "Testing 2/5"
+leapmux tab status set self --key task --tone success --progress 100 -- "Tests passed"
+```
+
+If the user asks you to clear this status, run `leapmux tab status clear self --key task`. Leave other keys alone.
 
 ## Milestones
 

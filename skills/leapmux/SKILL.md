@@ -1,17 +1,17 @@
 ---
 name: leapmux
-description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Inside LeapMux, follow `leapmux guide tab-status` when a runbook or assignment gives tab milestones. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Inside LeapMux, follow `leapmux guide tab-status` when asked to show tab status or progress, or when given tab milestones. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
 
-Use the `leapmux` CLI (alias `lmx`) to control workspaces, agents, terminals, browser tabs, Git worktrees, and files on any connected Worker. A Worker runs agents and terminals on one machine.
+Use `leapmux` (alias `lmx`) on any connected Worker. Each Worker runs agents and terminals on one machine.
 
 | You need | Run |
 |---|---|
-| The flags of a command | `leapmux <command> --help` |
-| This text, or one section or reference of it | `leapmux guide`, `leapmux guide --topics`, `leapmux guide <topic>` |
-| The commands as data | `leapmux commands <command> --compact --json` |
+| Command flags | `leapmux <command> --help` |
+| The guide, a section, or a reference | `leapmux guide`, `leapmux guide --topics`, `leapmux guide <topic>` |
+| Commands as data | `leapmux commands <command> --compact --json` |
 
 ## 1. Check the connection
 
@@ -28,10 +28,11 @@ leapmux agent providers --json            # the agents that this Worker can star
 
 ## 2. Common operations
 
-Inside LeapMux, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`) when a runbook or assignment gives tab milestones. Only the agent running the assignment in its own tab reports progress.
+For a tab status request or assigned milestones, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Only the agent running the assignment in its own LeapMux tab reports progress.
 
 | Goal | Command |
 |---|---|
+| Show progress on this tab | `leapmux tab status set self --key task --progress 40 -- "Testing 2/5"` |
 | Open an agent and keep its ID | `A=$(leapmux agent open --child --provider codex --title parser-fix --file brief.md -q)` |
 | Send work, and wait for the reply | `leapmux agent send "$A" "Run the tests" --wait --timeout 15m` |
 | Send a correction into the running turn | `leapmux agent send "$A" "Use /v2/users" --steer` |

@@ -29,18 +29,23 @@ func requireOneSetTabStatus(t *testing.T, w *privateCommandWorker) *leapmuxv1.Se
 
 func uint32Ptr(n uint32) *uint32 { return new(n) }
 
-// Exercise the milestone example through the CLI with an isolated tab.
+// Exercise direct requests and milestones through the CLI with an isolated tab.
 // A bare clear would remove the default entry. A zero and an omitted
 // percentage also have different meanings for the Worker.
-func TestGuideTabStatusMilestones(t *testing.T) {
+func TestGuideTabStatusExamples(t *testing.T) {
 	help := runControlText(t, "tab", "status", "set", "--help")
 	require.Equal(t, cli.ExitOK, help.Code, help.Stderr)
 	assert.Contains(t, help.Stdout, "leapmux guide tab-status")
 
-	milestones, _, found := strings.Cut(guideTopicText(t, "tab-status"), "## Temporary updates")
+	examples, _, found := strings.Cut(guideTopicText(t, "tab-status"), "## Temporary updates")
 	require.True(t, found)
-	commands := regexp.MustCompile("(?m)^leapmux tab status .+$").FindAllString(milestones, -1)
-	require.NotEmpty(t, commands)
+	command := regexp.MustCompile("leapmux tab status [^`\r\n]+")
+	commands := command.FindAllString(examples, -1)
+	common := guideTopicText(t, "common-operations")
+	assert.Contains(t, common, "leapmux guide tab-status")
+	inline := command.FindString(common)
+	require.NotEmpty(t, inline)
+	assert.Contains(t, commands, inline, "the shortcut must match an example exercised below")
 
 	w := &privateCommandWorker{}
 	self := agentTab()
@@ -73,6 +78,10 @@ func TestGuideTabStatusMilestones(t *testing.T) {
 		updates = append(updates, entry)
 	}
 	assert.Equal(t, []update{
+		{"task", "neutral", nil},
+		{"task", "neutral", uint32Ptr(40)},
+		{"task", "success", uint32Ptr(100)},
+		{"task", "", nil},
 		{"skill.release", "neutral", uint32Ptr(0)},
 		{"skill.release", "neutral", uint32Ptr(20)},
 		{"skill.release", "neutral", uint32Ptr(60)},
