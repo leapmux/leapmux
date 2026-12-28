@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "讓您的程式開發代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
 type: docs
 weight: 7
-source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
+source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 ---
 
 有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 7 個技能。
@@ -20,6 +20,8 @@ source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
 | 改由另一個代理程式繼續 | `/leapmux-handoff --provider codex Finish the tests` | 新的代理程式開啟時會附上工作摘要，而您的代理程式會停止。 |
 | 保存計畫、報告或設計稿 | `/leapmux-artifacts Write a migration plan` | 結果會以 [artifact](/docs/workspace/artifacts/) 的形式開啟，並保留各個版本。 |
 | 了解 LeapMux 或排除其中的問題 | `/leapmux-help Why is my machine offline?` | 您的代理程式會閱讀這份文件，並進行不會變更任何內容的檢查。 |
+
+多個代理程式協同工作時，每個代理程式都可以在[自己的分頁標題旁顯示狀態](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，說明目前正在執行的工作。負責協調的代理程式在分頁上顯示的數字只反映目前階段的進度。例如，`2/3 reviews` 表示 3 個負責審查的代理程式中，已有 2 個提交報告。負責協調的代理程式還需要檢查報告中指出的問題。
 
 第七個技能 `leapmux` 說明 `leapmux` 命令。其他技能都會使用此技能。當您提出其他要求時，例如「Open a terminal and start the dev server」（開啟終端機並啟動開發伺服器），代理程式也會讀取此技能。
 
@@ -83,7 +85,7 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 技能的其他頁面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[分頁狀態](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式與限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [審查用的結構描述（schema）](/skills/leapmux-review/references/review-schemas.md) |
