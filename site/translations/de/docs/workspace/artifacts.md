@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -148,14 +148,16 @@ Um von der Standardeingabe zu lesen, verwenden Sie `--input -` und geben Sie die
 
 ### Artefakte von einem anderen Worker lesen {#read-from-another-worker}
 
-Verwenden Sie für ein Artefakt oder eine Gruppe auf einem anderen Rechner die Option `--worker` mit `list`, `get` oder `hide`. Mit `leapmux worker list` ermitteln Sie die Worker-ID. Ersetzen Sie `<worker>` durch diese ID und `<artifact>` durch eine ID aus der Liste der Artefakte.
+Die Befehle `list`, `get` und `hide` suchen auf allen Workern, die online sind, nach Artefakten und Gruppen, auch wenn Sie die Befehle in einem Agent- oder Terminal-Tab ausführen. In der Liste stehen die neuesten Änderungen zuerst. Jede Zeile enthält die Worker-ID. Ersetzen Sie `<artifact>` durch eine Artefakt-ID aus der Liste.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-Der Befehl schreibt `plan.md` auf den Rechner, auf dem Sie ihn ausführen. Ein Tab kann keine Version aus einem archivierten Workspace lesen. Der andere Worker kann [Aufrufe von Ihrem Rechner ablehnen](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+Der Befehl schreibt `plan.md` auf den Rechner, auf dem Sie ihn ausführen. Ein Tab kann keine Version aus einem archivierten Workspace lesen. Ein Worker kann [Aufrufe von einem anderen Rechner ablehnen](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Mit `--worker <worker>` oder `--ssh <host>` beschränken Sie die Suche auf einen Worker. Wenn dieselbe Artefakt- oder Gruppen-ID auf mehreren Workern vorkommt, wählen Sie einen davon aus. Antwortet ein Worker nicht, kann ein Lesebefehl trotzdem Ergebnisse mit einer Warnung ausgeben. Um in diesem Fall einen Eintrag aus- oder wieder einzublenden, wählen Sie zuerst den Worker aus, auf dem der Eintrag gespeichert ist. Das gilt auch, wenn Sie den Titel oder die Zusammenfassung einer Gruppe ändern.
 
 ## Grenzwerte {#limits}
 

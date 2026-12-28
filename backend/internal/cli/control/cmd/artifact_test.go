@@ -103,7 +103,7 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 	var mu sync.Mutex
 	var callers []channel.Caller
 	var calls []*leapmuxv1.GetArtifactRequest
-	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, caller channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+	startSingleArtifactWorker(t, funcDispatcher(func(_ context.Context, caller channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
 		request := new(leapmuxv1.GetArtifactRequest)
 		if err := proto.Unmarshal(incoming.GetPayload(), request); err != nil {
 			_ = writer.SendError(int32(codes.InvalidArgument), err.Error())
@@ -271,7 +271,7 @@ func TestArtifactCLIGetExcludesTheLeapMuxDirectory(t *testing.T) {
 		View:      artifactReadView(address, len(good)),
 		TotalSize: uint64(len(good)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: good,
 	}}
-	startRPCIPC(t, &rpcHub{}, worker)
+	startSingleArtifactWorker(t, worker)
 	repo := testutil.NewGitRepo(t)
 	excludePath := filepath.Join(repo, ".git", "info", "exclude")
 	require.NoError(t, os.WriteFile(excludePath, nil, 0o644))
@@ -317,7 +317,7 @@ func TestArtifactCLIGetReplacesAFileOnlyAfterReadingTheSource(t *testing.T) {
 		TotalSize: uint64(len(good)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW, Chunk: good,
 	}
 	worker := &rpcDispatcher{answer: answer}
-	startRPCIPC(t, &rpcHub{}, worker)
+	startSingleArtifactWorker(t, worker)
 	output := filepath.Join(t.TempDir(), "result.bin")
 	old := []byte("keep this on error")
 	require.NoError(t, os.WriteFile(output, old, 0o600))
@@ -363,7 +363,7 @@ func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
 	var listRevReqs []*leapmuxv1.ListArtifactRevisionsRequest
 	var getReqs []*leapmuxv1.GetArtifactRequest
 
-	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+	startSingleArtifactWorker(t, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
 		switch incoming.GetMethod() {
 		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:
 			req := new(leapmuxv1.PublishArtifactRequest)
@@ -520,7 +520,7 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 	var listReqs []*leapmuxv1.ListArtifactsRequest
 	var hiddenID, unhiddenID string
 
-	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+	startSingleArtifactWorker(t, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
 		switch incoming.GetMethod() {
 		case leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure:
 			req := new(leapmuxv1.ListArtifactsRequest)
@@ -563,7 +563,7 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 		}
 	}))
 
-	listJSON := runControlIn(t, "", "artifact", "list", "--kind", "markdown,svg", "--query", "arch", "--all", "--format", "json")
+	listJSON := runControlIn(t, "", "artifact", "list", "--worker", "self", "--kind", "markdown,svg", "--query", "arch", "--all", "--format", "json")
 	require.Zero(t, listJSON.Code, listJSON.Stderr)
 	data := listJSON.Data(t)
 	assert.Equal(t, "cur-2", data["nextCursor"])
@@ -673,13 +673,13 @@ func TestArtifactCLIListShowsGroupsUnlessFlat(t *testing.T) {
 			}}, nil
 		}),
 	}}
-	startRPCIPC(t, &rpcHub{}, w)
+	startSingleArtifactWorker(t, w)
 
 	grouped := runControlText(t, "artifact", "list")
 	require.Zero(t, grouped.Code, grouped.Stderr)
-	assert.Equal(t, "ID  KIND       VER  SIZE   TITLE\n"+
-		"g1  group (6)  —    900 B  Checkout [hidden]\n"+
-		"a1  markdown   v3   128 B  Plan\n", grouped.Stdout)
+	assert.Equal(t, "ID  WORKER    KIND       VER  SIZE   TITLE\n"+
+		"g1  worker-A  group (6)  —    900 B  Checkout [hidden]\n"+
+		"a1  worker-A  markdown   v3   128 B  Plan\n", grouped.Stdout)
 	assert.Equal(t, "g1\na1\n", runControlText(t, "artifact", "list", "--quiet").Stdout)
 	rows := runControl(t, "artifact", "list").Data(t)["artifacts"].([]any)
 	require.Len(t, rows, 2)
@@ -692,7 +692,7 @@ func TestArtifactCLIListShowsGroupsUnlessFlat(t *testing.T) {
 
 	flat := runControlText(t, "artifact", "list", "--flat")
 	require.Zero(t, flat.Code, flat.Stderr)
-	assert.Equal(t, "ID  KIND      VER  SIZE   TITLE\na1  markdown  v3   128 B  Plan\n", flat.Stdout)
+	assert.Equal(t, "ID  WORKER    KIND      VER  SIZE   TITLE\na1  worker-A  markdown  v3   128 B  Plan\n", flat.Stdout)
 	require.Len(t, requests, 4)
 	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL, requests[0].GetMode())
 	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY, requests[3].GetMode())

@@ -613,23 +613,13 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 // the budget of the channel.
 const listCursorReserve = 256
 
-type artifactListCursor struct {
-	CreatedAt string `json:"t"`
-	KindRank  int    `json:"k,omitempty"`
-	ID        string `json:"id"`
-}
-
 func encodeArtifactListCursor(position artifactListPosition) string {
-	raw, err := json.Marshal(artifactListCursor{
+	return artifact.CatalogCursor{
 		CreatedAt: timefmt.Format(position.at.Time), KindRank: position.rank, ID: position.id,
-	})
-	if err != nil {
-		return ""
-	}
-	return base64.RawURLEncoding.EncodeToString(raw)
+	}.Encode()
 }
 
-func decodeArtifactListCursor(cursor string) (artifactListPosition, error) {
+func decodeArtifactListCursor(cursor, workerID string) (artifactListPosition, error) {
 	invalid := artifactInvalid("invalid artifact list cursor")
 	if cursor == "" {
 		return artifactListPosition{}, nil
@@ -638,16 +628,28 @@ func decodeArtifactListCursor(cursor string) (artifactListPosition, error) {
 	if err != nil {
 		return artifactListPosition{}, invalid
 	}
-	var parsed artifactListCursor
+	var parsed artifact.CatalogCursor
 	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.CreatedAt == "" || parsed.ID == "" ||
-		parsed.KindRank < catalogRankArtifact || parsed.KindRank > catalogRankGroup {
+		parsed.KindRank < artifact.CatalogRankArtifact || parsed.KindRank > artifact.CatalogRankGroup {
 		return artifactListPosition{}, invalid
 	}
 	at, err := time.Parse(time.RFC3339Nano, parsed.CreatedAt)
 	if err != nil {
 		return artifactListPosition{}, invalid
 	}
-	return artifactListPosition{set: true, at: sqltime.NewSQLiteTime(at), rank: parsed.KindRank, id: parsed.ID}, nil
+	// At the cursor timestamp, skip every row on Workers that sort before
+	// the cursor Worker and include every row on Workers that sort after it.
+	// idFor applies the rank to each kind of row.
+	rank := parsed.KindRank
+	if parsed.WorkerID != "" {
+		switch strings.Compare(workerID, parsed.WorkerID) {
+		case -1:
+			rank = artifact.CatalogRankGroup + 1
+		case 1:
+			rank = artifact.CatalogRankArtifact - 1
+		}
+	}
+	return artifactListPosition{set: true, at: sqltime.NewSQLiteTime(at), rank: rank, id: parsed.ID}, nil
 }
 
 func (svc *Service) canonicalizeArtifactPath(raw, errMsg string) (string, error) {
@@ -812,7 +814,7 @@ func (f parsedArtifactFilter) listParams(owner string, position artifactListPosi
 		GroupIdsJson:      f.groupIDsJSON,
 		HasCursor:         position.hasCursor(),
 		CursorCreatedAt:   position.at,
-		CursorArtifactID:  position.idFor(catalogRankArtifact),
+		CursorArtifactID:  position.idFor(artifact.CatalogRankArtifact),
 		PageSize:          pageSize,
 	}
 }
@@ -835,7 +837,7 @@ func (f parsedArtifactFilter) listTopLevelParams(owner string, position artifact
 		ArtifactIdsJson:   f.artifactIDsJSON,
 		HasCursor:         position.hasCursor(),
 		CursorCreatedAt:   position.at,
-		CursorArtifactID:  position.idFor(catalogRankArtifact),
+		CursorArtifactID:  position.idFor(artifact.CatalogRankArtifact),
 		PageSize:          pageSize,
 	}
 }
@@ -864,7 +866,7 @@ func (f parsedArtifactFilter) listActiveParams(owner string, topLevelOnly bool, 
 		GroupIdsJson:      f.groupIDsJSON,
 		HasCursor:         position.hasCursor(),
 		CursorCreatedAt:   position.at,
-		CursorArtifactID:  position.idFor(catalogRankArtifact),
+		CursorArtifactID:  position.idFor(artifact.CatalogRankArtifact),
 		PageSize:          pageSize,
 	}
 }
@@ -948,7 +950,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	if limit == 0 {
 		limit = 50
 	}
-	position, err := decodeArtifactListCursor(req.GetCursor())
+	position, err := decodeArtifactListCursor(req.GetCursor(), svc.WorkerID)
 	if err != nil {
 		return nil, err
 	}

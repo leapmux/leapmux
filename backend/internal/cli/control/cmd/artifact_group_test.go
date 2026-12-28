@@ -17,15 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
-	"github.com/leapmux/leapmux/internal/worker/channel"
-	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
 const (
@@ -73,7 +70,7 @@ func startGroupIPC(t *testing.T) *fakeGroupWorker {
 		groupPublishRPC: answerRPC(w.publish),
 		groupStageRPC:   answerRPC(w.stage),
 	}}
-	startRPCIPC(t, &rpcHub{}, w)
+	startSingleArtifactWorker(t, w)
 	return w
 }
 
@@ -429,10 +426,7 @@ func TestStageArtifactGroupBatchChecksTheAnswersOfTheWorker(t *testing.T) {
 
 func TestArtifactCLIGroupReviseTargetsAnotherWorkerOnlyForMetadata(t *testing.T) {
 	local, remote := &fakeBrowserWorker{}, &fakeBrowserWorker{}
-	startBrowserIPC(t, &recordingHub{workers: workerRows("worker-A", "worker-B")}, local, func(r *controlipc.Router) {
-		r.CrossWorker = &browserSiblings{workers: map[string]*fakeBrowserWorker{"worker-B": remote}}
-		r.ArtifactRelayRefusal = func(context.Context, channel.Caller) *channelwire.RPCError { return nil }
-	})
+	startArtifactWorkers(t, onlineWorkers("worker-A", "worker-B"), local, remote)
 	remote.setAnswer(groupUpdateRPC, answerRPC(func(req *leapmuxv1.UpdateArtifactGroupRequest) (proto.Message, error) {
 		return &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetGroupId(), Title: req.GetTitle()}, nil
 	}))
@@ -703,7 +697,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 		return pages[req.GetCursor()], nil
 	}))
 
-	full := runControl(t, "artifact", "group", "list", "--limit", "2", "--query", "title", "--all").Data(t)
+	full := runControl(t, "artifact", "group", "list", "--worker", "self", "--limit", "2", "--query", "title", "--all").Data(t)
 	rows := full["artifacts"].([]any)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "g1", rows[0].(map[string]any)["groupId"])
@@ -714,7 +708,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	assert.Equal(t, "title", requests[0].GetQuery())
 	assert.Equal(t, uint32(2), requests[0].GetLimit())
 
-	last := runControlText(t, "artifact", "group", "list", "--cursor", "p2")
+	last := runControlText(t, "artifact", "group", "list", "--worker", "self", "--cursor", "p2")
 	assert.Equal(t, "No artifact groups found.\n", last.Stdout)
 	for _, limit := range []string{"0", "101"} {
 		assert.Equal(t, int(cli.ExitUsage), runControlText(t, "artifact", "group", "list", "--limit", limit).Code, limit)

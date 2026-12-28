@@ -3,7 +3,7 @@ title: "아티팩트"
 description: "에이전트가 만든 계획, 다이어그램, 보고서, 표, 이미지를 저장합니다. 버전을 비교하고, 일부를 인용해 에이전트에 보내고, 내보내거나 직접 만든 파일을 게시할 수도 있습니다."
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 **아티팩트**는 계획, 다이어그램, 표, 보고서, 스크린샷처럼 저장해 두는 결과물입니다. 별도의 탭에서 열리며 모든 버전이 보관됩니다. 채팅이 길어지거나 디스크의 파일이 바뀐 뒤에도 다시 찾을 수 있습니다.
@@ -148,14 +148,16 @@ HTML 아티팩트는 스크립트 없이 페이지로 열립니다. 스크립트
 
 ### 다른 Worker에서 읽어 오기 {#read-from-another-worker}
 
-다른 컴퓨터에 있는 아티팩트나 그룹을 대상으로 명령을 실행하려면 `list`, `get`, `hide`에 `--worker`를 지정하세요. `leapmux worker list`를 실행해 Worker ID를 확인하세요. `<worker>`는 그 ID로, `<artifact>`는 아래 명령으로 조회한 목록에 있는 아티팩트 ID로 바꾸세요.
+`list`, `get`, `hide` 명령은 에이전트 탭이나 터미널 탭에서 실행해도 온라인 상태인 모든 Worker에서 아티팩트와 그룹을 검색합니다. 목록에는 최근에 변경된 항목부터 표시됩니다. 각 행에는 Worker ID도 표시됩니다. `<artifact>`를 목록에 있는 아티팩트 ID로 바꾸세요.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-`plan.md`는 명령을 실행한 컴퓨터에 저장됩니다. 탭에서는 보관된 워크스페이스에서 게시한 버전을 읽을 수 없습니다. 아티팩트가 있는 Worker는 [명령을 실행한 컴퓨터에서 오는 요청을 거부](/docs/self-hosting/managing-workers/#refuse-your-other-workers)할 수 있습니다.
+`plan.md`는 명령을 실행한 컴퓨터에 저장됩니다. 탭에서는 보관된 워크스페이스에서 게시한 버전을 읽을 수 없습니다. Worker는 [다른 컴퓨터에서 오는 요청을 거부](/docs/self-hosting/managing-workers/#refuse-your-other-workers)할 수 있습니다.
+
+Worker 하나에서만 검색하려면 `--worker <worker>` 또는 `--ssh <host>`를 지정하세요. 같은 ID의 아티팩트나 그룹이 여러 Worker에 있으면 Worker 하나를 선택하세요. 응답하지 않는 Worker가 있어도 조회 명령은 경고와 함께 결과를 반환할 수 있습니다. 이 경우 항목을 숨기거나 복원하려면 해당 항목이 저장된 Worker를 먼저 선택하세요. 그룹의 제목이나 요약을 바꿀 때도 마찬가지입니다.
 
 ## 제한 {#limits}
 

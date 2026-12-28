@@ -3,7 +3,7 @@ title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
@@ -148,14 +148,16 @@ Para leer de la entrada estándar, use `--input -` e indique el tipo con `--kind
 
 ### Leer artefactos de otro Worker {#read-from-another-worker}
 
-Use `--worker` con `list`, `get` o `hide` para un artefacto o un grupo de otra máquina. Ejecute `leapmux worker list` para obtener el ID del Worker. Reemplace `<worker>` por ese ID y `<artifact>` por el ID de un artefacto de la lista que devuelve el primer comando del ejemplo.
+Los comandos `list`, `get` y `hide` buscan artefactos y grupos en todos los Workers en línea, incluso si los ejecuta desde una pestaña de agente o de terminal. La lista muestra primero los cambios más recientes. Cada fila indica el ID del Worker. Reemplace `<artifact>` por el ID de un artefacto de la lista.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-El comando guarda `plan.md` en la máquina donde lo ejecuta. Una pestaña no puede leer una versión de un espacio de trabajo archivado. El otro Worker puede [rechazar las llamadas procedentes de su máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+El comando guarda `plan.md` en la máquina donde lo ejecuta. Una pestaña no puede leer una versión de un espacio de trabajo archivado. Un Worker puede [rechazar las llamadas procedentes de otra máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Use `--worker <worker>` o `--ssh <host>` para buscar en un solo Worker. Si el mismo ID de artefacto o de grupo aparece en varios Workers, seleccione uno de ellos. Si un Worker no responde, un comando de lectura aún puede devolver resultados con una advertencia. En ese caso, seleccione el Worker que guarda el elemento antes de ocultarlo o restaurarlo, o de cambiar el título o el resumen de un grupo.
 
 ## Límites {#limits}
 

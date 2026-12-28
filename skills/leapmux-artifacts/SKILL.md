@@ -97,7 +97,7 @@ A file that is no longer in the directory stays in the group. Pass `--prune` onl
 
 ## 6. Find, read, and hide
 
-For an artifact or a group on another Worker of the user, add `--worker <worker>` to any command below. Use `leapmux worker list` to find the Worker ID. The command writes the file you specify with `--output` on your machine.
+The commands below search every online Worker by default. Each list row includes `workerId` in JSON. Use `--worker <worker>` or `--ssh <host>` to search one Worker. If two Workers hold the same ID, select one. The command writes the file you specify with `--output` on your machine.
 
 ```sh
 leapmux artifact list --kind markdown,svg --query design --json
@@ -109,6 +109,6 @@ leapmux artifact group get "$GROUP_ID" --output checkout.zip
 leapmux artifact group hide "$GROUP_ID"
 ```
 
-You can also change the title or summary of a group on another Worker, for example with `leapmux artifact group revise "$GROUP_ID" --worker name:build-box --title "Final results"`. To publish files, run the command in a tab on the Worker that holds the group.
+The command `leapmux artifact group revise "$GROUP_ID" --title "Final results"` also searches all online Workers when you change only the title or summary. To publish files, run the command in a tab on the Worker that holds the group.
 
 `get` always writes the raw bytes of the artifact, also with `--json`, so give `--output`. To see the newest version number, use `list`. `hide` takes an old artifact out of the library, and the cards in chats still open it. `leapmux artifact hide "$ARTIFACT_ID" --undo` brings it back. The commands for a group work the same way, but `group get` lists the content of the group without `--output`, and writes a ZIP file with it.

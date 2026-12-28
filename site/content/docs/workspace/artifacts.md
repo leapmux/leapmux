@@ -171,14 +171,16 @@ To read from standard input, use `--input -` and give the kind with `--kind`. To
 
 ### Read from another Worker
 
-Use `--worker` with `list`, `get`, or `hide` for an artifact or a group on another machine. Run `leapmux worker list` to find the Worker ID. Replace `<worker>` with that ID and `<artifact>` with an ID from the artifact list.
+The commands `list`, `get`, and `hide` search all online Workers for artifacts and groups, even from an agent or terminal tab. The list shows the newest changes first. Each row gives the Worker ID. Replace `<artifact>` with an artifact ID from the list.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-The command writes `plan.md` on the machine where you run it. A tab cannot read a version from an archived workspace. The other Worker can [refuse calls from your machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+The command writes `plan.md` on the machine where you run it. A tab cannot read a version from an archived workspace. A Worker can [refuse calls from another machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Use `--worker <worker>` or `--ssh <host>` to search one Worker. If several Workers have the same ID for an artifact or group, select one Worker. If a Worker fails to answer, a read can still return results with a warning. In that case, select the Worker that holds the item before you hide or restore it, or change the title or summary of a group.
 
 ## Limits
 

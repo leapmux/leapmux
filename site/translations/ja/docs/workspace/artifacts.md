@@ -3,7 +3,7 @@ title: "アーティファクト"
 description: "エージェントが作成した計画、図、レポート、表、画像を保管します。バージョンを比較したり、一部を引用してエージェントに送ったり、エクスポートしたりできます。自分のファイルも公開できます。"
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 **アーティファクト**は、計画、図、表、レポート、スクリーンショットなどの成果を保管したものです。専用のタブで開き、すべてのバージョンを保持します。チャットが長くなったり、ディスク上のファイルが変更されたりしても、後から見つけられます。
@@ -148,14 +148,16 @@ HTMLのアーティファクトを開いても、スクリプトは実行され�
 
 ### 別のWorkerから読み取る {#read-from-another-worker}
 
-別のマシンにあるアーティファクトやグループを操作するには、`list`、`get`、`hide`に`--worker`を指定してください。`leapmux worker list`を実行してWorkerのIDを確認してください。`<worker>`はそのIDに、`<artifact>`は次のコマンドで表示される一覧にあるアーティファクトのIDに置き換えてください。
+`list`、`get`、`hide`は、エージェントタブやターミナルタブから実行した場合でも、オンラインのすべてのWorkerでアーティファクトやグループを検索します。一覧には、更新日時が新しいものから順に表示されます。各行にはWorkerのIDも表示されます。`<artifact>`は、一覧にあるアーティファクトのIDに置き換えてください。
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-`plan.md`は、コマンドを実行したマシンに保存されます。タブからは、アーカイブされたワークスペースで公開されたバージョンは読み取れません。接続先のWorkerは、[コマンドを実行したマシンからの呼び出しを拒否](/docs/self-hosting/managing-workers/#refuse-your-other-workers)できます。
+`plan.md`は、コマンドを実行したマシンに保存されます。タブからは、アーカイブされたワークスペースで公開されたバージョンは読み取れません。Workerは[別のマシンからの呼び出しを拒否](/docs/self-hosting/managing-workers/#refuse-your-other-workers)できます。
+
+検索対象を1つのWorkerに絞るには、`--worker <worker>`または`--ssh <host>`を指定してください。複数のWorkerに同じIDのアーティファクトやグループがある場合は、Workerを1つ選択してください。応答しないWorkerがあっても、読み取り操作では警告とともに結果が返される場合があります。その場合、項目を非表示にしたり復元したりするには、先にその項目を保存しているWorkerを選択してください。グループのタイトルや概要を変更するときも同じです。
 
 ## 上限 {#limits}
 

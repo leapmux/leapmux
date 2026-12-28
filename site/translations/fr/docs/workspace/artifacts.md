@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -148,14 +148,16 @@ Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `-
 
 ### Lire des artefacts sur un autre Worker {#read-from-another-worker}
 
-Pour un artefact ou un groupe sur une autre machine, utilisez `--worker` avec `list`, `get` ou `hide`. Exécutez `leapmux worker list` pour trouver l’identifiant du Worker. Remplacez `<worker>` par cet identifiant et `<artifact>` par un identifiant de la liste des artefacts.
+Les commandes `list`, `get` et `hide` recherchent les artefacts et les groupes sur tous les Workers en ligne, même depuis un onglet d’agent ou de terminal. La liste affiche les modifications les plus récentes en premier. Chaque ligne indique l’identifiant du Worker. Remplacez `<artifact>` par l’identifiant d’un artefact de la liste.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-La commande écrit `plan.md` sur la machine où vous l’exécutez. Un onglet ne peut pas lire une version provenant d’un espace de travail archivé. L’autre Worker peut [refuser les appels provenant de votre machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+La commande écrit `plan.md` sur la machine où vous l’exécutez. Un onglet ne peut pas lire une version provenant d’un espace de travail archivé. Un Worker peut [refuser les appels provenant d’une autre machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Utilisez `--worker <worker>` ou `--ssh <host>` pour limiter la recherche à un Worker. Si plusieurs Workers utilisent le même identifiant pour un artefact ou un groupe, sélectionnez l’un de ces Workers. Si un Worker ne répond pas, une commande de lecture peut tout de même renvoyer des résultats avec un avertissement. Dans ce cas, sélectionnez le Worker qui héberge l’élément avant de masquer ou de réafficher cet élément ou de modifier le titre ou le résumé d’un groupe.
 
 ## Limites {#limits}
 

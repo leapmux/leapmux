@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -148,14 +148,16 @@ Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para
 
 ### Ler artefatos de outro Worker {#read-from-another-worker}
 
-Para acessar um artefato ou um grupo em outra máquina, use `--worker` com `list`, `get` ou `hide`. Rode `leapmux worker list` para obter o ID do Worker. Substitua `<worker>` por esse ID e `<artifact>` pelo ID de um artefato da lista que o primeiro comando do exemplo retorna.
+Os comandos `list`, `get` e `hide` procuram artefatos e grupos em todos os Workers online, mesmo quando você os roda em uma aba de agente ou de terminal. A lista mostra primeiro as alterações mais recentes. Cada linha indica o ID do Worker. Substitua `<artifact>` pelo ID de um artefato da lista.
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-O comando salva `plan.md` na máquina em que você o roda. Uma aba não pode ler uma versão de um workspace arquivado. O outro Worker pode [recusar chamadas da sua máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+O comando salva `plan.md` na máquina em que você o roda. Uma aba não pode ler uma versão de um workspace arquivado. Um Worker pode [recusar chamadas de outra máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Para pesquisar em um único Worker, use `--worker <worker>` ou `--ssh <host>`. Se o mesmo ID de artefato ou de grupo aparecer em vários Workers, selecione um deles. Se um Worker não responder, um comando de leitura ainda pode retornar resultados com um aviso. Nesse caso, selecione o Worker que armazena o item antes de ocultá-lo ou restaurá-lo. Faça o mesmo antes de alterar o título ou o resumo de um grupo.
 
 ## Limites {#limits}
 

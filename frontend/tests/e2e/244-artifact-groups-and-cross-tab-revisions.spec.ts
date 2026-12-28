@@ -61,9 +61,9 @@ async function runInAgentTab(page: Page, modelScript: ModelScript, prompt: strin
   await waitForAgentIdle(page)
 }
 
-async function publishGroup(page: Page, modelScript: ModelScript): Promise<{ card: Locator, groupId: string }> {
+async function publishGroup(page: Page, modelScript: ModelScript, title = TITLE): Promise<{ card: Locator, groupId: string }> {
   await runInAgentTab(page, modelScript, 'Publish the results as one group.', [
-    bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-group', `leapmux artifact group publish results --title "${TITLE}" --summary "Six viewport captures" --json`),
+    bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-group', `leapmux artifact group publish results --title "${title}" --summary "Six viewport captures" --json`),
   ])
   const card = visibleOnly(page.locator('section[data-artifact-group]'))
   await expect(card).toHaveCount(1)
@@ -260,25 +260,39 @@ test('downloads a group as a ZIP file with its folders', async ({ page, authenti
 
 test('an agent reads a group and downloads its latest artifact from another Worker', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {
   const { workspaceId } = authenticatedWorkspace
-  const { groupId } = await publishGroup(page, modelScript)
+  const query = `shared-${crypto.randomUUID()}`
+  const { groupId } = await publishGroup(page, modelScript, query)
   const readerDir = createTestDirectory('artifact-reader-')
   initGitRepo(readerDir)
   await withNativeWorker(leapmuxServer, { dataDirPrefix: 'reader-worker', workerName: 'Artifact reader' }, async ({ server }) => {
     const reader = await openAgentViaAPI(server, workspaceId, readerDir)
     await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
     await tabById(page, reader).click()
-    const target = `--worker ${leapmuxServer.workerId}`
+    await writeFile(join(readerDir, 'local.md'), '# Local')
     await runInAgentTab(page, modelScript, 'Read the group on the first Worker.', [
-      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-group', `leapmux artifact group get ${groupId} ${target} --json > group.json`),
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-local', `leapmux artifact publish local.md --title ${query}`),
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-group', `leapmux artifact group get ${groupId} --json > group.json`),
     ])
     const reply = JSON.parse(await readFile(join(readerDir, 'group.json'), 'utf8')) as { data: { entries: GroupEntry[] } }
     expect(reply).toHaveProperty('data.entries')
     const summaryId = reply.data.entries.find(entry => entry.path === 'summary.md')?.artifactId
     expect(summaryId).toBeTruthy()
     await runInAgentTab(page, modelScript, 'Download the summary from that group.', [
-      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-summary', `leapmux artifact get ${summaryId} ${target} --output copy.md`),
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-summary', `leapmux artifact get ${summaryId} --output copy.md`),
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-explicit', `leapmux artifact get ${summaryId} --worker ${leapmuxServer.workerId} --output explicit.md`),
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'list-both', `leapmux artifact list --query ${query} --limit 1 --json > first.json`),
     ])
-    expect(await readFile(join(readerDir, 'copy.md'))).toEqual(await readFile(join(agentWorkingDir, 'results', 'summary.md')))
+    const expected = await readFile(join(agentWorkingDir, 'results', 'summary.md'))
+    for (const file of ['copy.md', 'explicit.md'])
+      expect(await readFile(join(readerDir, file))).toEqual(expected)
+
+    // Continue the agent's merged page from the CLI outside a tab.
+    const { data: first } = JSON.parse(await readFile(join(readerDir, 'first.json'), 'utf8')) as { data: { artifacts: unknown[], nextCursor: string } }
+    expect(first.artifacts).toEqual([expect.objectContaining({ workerId: server.workerId, title: query })])
+    expect(first.nextCursor).toBeTruthy()
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const second = await runCLI(cli, ['artifact', 'list', '--query', query, '--limit', '1', '--cursor', first.nextCursor])
+    expect(second).toEqual({ artifacts: [expect.objectContaining({ workerId: leapmuxServer.workerId, groupId })] })
   })
 })
 

@@ -118,7 +118,7 @@ Download the original bytes of an artifact, by default of its newest revision.
 
 `--output` saves them to a file, and replaces a file that exists there. Without it, the command writes the raw bytes to standard output, also with `--json`. To see the details of an artifact, run `leapmux artifact list --json`.
 
-The command finds the artifact in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
+The command searches all online Workers by default. It looks in the Artifacts Library unless `--source-message` or `--source-tab` gives another place.
 
 ```text
 leapmux artifact get <artifact> [flags]
@@ -141,7 +141,7 @@ leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.htm
 
 ### `leapmux artifact list`
 
-List the artifacts in the Artifacts Library of a Worker. An artifact group takes one row, whose KIND states the number of artifacts in it. `leapmux artifact group get` shows its content. `--flat` lists every artifact instead, and no group.
+List artifacts from all online Workers, newest first. An artifact group takes one row, whose KIND states the number of artifacts in it. `leapmux artifact group get` shows its content. `--flat` lists every artifact instead, and no group.
 
 ```text
 leapmux artifact list [flags]
@@ -255,7 +255,7 @@ The command matches each file with the artifact at the same path in the group. A
 
 An artifact that the input does not list stays in the group. With `--prune`, the command removes it from the group. An open tab and a chat card can still show a removed artifact.
 
-Without paths and without `--manifest`, the command changes only the title or the summary of the group. Use `--worker` to change these fields on another Worker. Publish files from a tab on the Worker that holds the group.
+Without paths and without `--manifest`, the command changes only the title or the summary of the group. It searches all online Workers for the group ID unless you specify `--worker` or `--ssh`. Publish files from a tab on the Worker that holds the group.
 
 _Mutates state._
 
@@ -317,7 +317,7 @@ Show the artifacts and the subgroups of an artifact group.
 
 With `--output`, the command downloads the group as a ZIP file instead. The file holds the newest version of each artifact in the folders of the group. "-" writes the ZIP file to standard output, also with `--json`. The command writes nothing until the download is complete.
 
-The command finds the group in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
+The command searches all online Workers by default. It looks in the Artifacts Library unless `--source-message` or `--source-tab` gives another place.
 
 ```text
 leapmux artifact group get <group> [flags]
@@ -338,7 +338,7 @@ leapmux artifact group get g1 --output results.zip
 
 #### `leapmux artifact group list`
 
-List the artifact groups in the Artifacts Library of a Worker. To see standalone artifacts too, run `leapmux artifact list`.
+List artifact groups across all online Workers. To see standalone artifacts too, run `leapmux artifact list`.
 
 With `--parent`, the command lists what is directly inside one group: its artifacts and its subgroups.
 
@@ -389,5 +389,5 @@ Several commands on this page take these arguments and flags. The section of eac
 | Argument or flag | Description |
 |---|---|
 | `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
-| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
 | `<group>` | The full ID of an artifact group, as `leapmux artifact group list` prints it. |

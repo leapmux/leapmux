@@ -46,7 +46,7 @@ leapmux agent providers --json            # the agents that this Worker can star
 
 - An ID, or a unique prefix of at least 4 characters. `id:<id>` is the same, and never matches a title.
 - `title:<title>` for a tab or a workspace, `name:<name>` for a Worker, or the bare title or name when it is unique. `--workspace <workspace>` narrows the search.
-- `self`: the tab, workspace, or Worker that runs the command. A command that only reads uses it by default. A command that changes an agent, a terminal, a tab, or a workspace needs an explicit target.
+- `self`: the tab, workspace, or Worker that runs the command. A command that reads one target uses it by default. Artifact and group searches cover all online Workers unless you pass `--worker` or `--ssh`. A command that changes an agent, a terminal, a tab, or a workspace needs an explicit target.
 - `parent`: on `agent` and `tab` commands, the agent that opened your tab.
 - `children`: on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`, your subagents and the agents that your tab opened or forked.
 

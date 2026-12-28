@@ -3,7 +3,7 @@ title: "CLI-Referenz"
 description: "Was für jeden leapmux-Befehl gilt: Kurznamen, globale Optionen, Exit-Codes, die Auswahl des Hubs, Umgebungsvariablen und die Dateien, die er verwendet."
 type: docs
 weight: 1
-source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
+source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 ---
 
 Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die Argumente und Optionen eines einzelnen Befehls finden Sie in der [Befehlsreferenz](/docs/reference/commands/). Um den Befehl kennenzulernen, beginnen Sie mit der Seite [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
@@ -103,7 +103,7 @@ Ein Befehl verwendet die erste dieser Quellen, die existiert:
 
 | Reihenfolge | Quelle | Hinweise |
 |---|---|---|
-| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` und `artifact group create` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
+| 1 | `--hub <url>` | Auch in einem Tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` mit Dateien oder einem Manifest und `artifact group create` lehnen die Option dort ab, und `admin` läuft in einem Tab nicht. |
 | 2 | Der Tab | `LEAPMUX_CONTROL_SOCK` verbindet einen Befehl in einem Tab mit dessen Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | Der gespeicherte Hub | Sie speichern ihn mit `leapmux context use --hub <url>` oder `leapmux auth use <url>`. |
@@ -124,7 +124,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 4. Den Rechner, den Sie mit `leapmux context use --ssh <host>` oder `leapmux context use --worker <worker>` gespeichert haben
 5. Den einzigen Ihrer Worker, der online ist
 
-`file put` und `file get` benötigen immer `--worker` oder `--ssh`. `agent search` und `usage` fragen alle Ihre Worker ab, die online sind, wenn Sie keinen angeben.
+`file put` und `file get` benötigen immer `--worker` oder `--ssh`. Ohne diese Optionen fragen `agent search`, `usage` und [Befehle für die Suche nach Artefakten oder Gruppen](/docs/workspace/artifacts/#read-from-another-worker) alle Ihre Worker ab, die online sind.
 
 ## Lokale Dienste {#local-services}
 

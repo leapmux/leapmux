@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
-source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。
@@ -148,14 +148,16 @@ HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** �
 
 ### 从另一个 Worker 读取 {#read-from-another-worker}
 
-要对另一台机器上的 artifact 或分组执行 `list`、`get` 或 `hide` 命令，请加上 `--worker`。运行 `leapmux worker list` 查找 Worker ID。将 `<worker>` 替换为该 ID，将 `<artifact>` 替换为下面第一条命令返回的一个 artifact ID。
+`list`、`get` 和 `hide` 命令默认会在所有在线的 Worker 上查找 artifact 和分组，即使在智能体或终端标签页中运行也是如此。列表按更改时间从新到旧排列，每行都显示 Worker ID。将 `<artifact>` 替换为列表中的一个 artifact ID。
 
 ```sh
-leapmux artifact list --worker <worker> --json
-leapmux artifact get <artifact> --worker <worker> --output plan.md
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
 ```
 
-第二条命令将 `plan.md` 写入运行该命令的机器。标签页无法读取来自已归档工作空间的版本。另一个 Worker 可以[拒绝来自您这台机器的调用](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
+第二条命令将 `plan.md` 写入运行该命令的机器。标签页无法读取来自已归档工作空间的版本。Worker 可以[拒绝来自另一台机器的调用](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
+
+使用 `--worker <worker>` 或 `--ssh <host>` 可以只在一个 Worker 上查找。如果多个 Worker 上的 artifact 或分组具有相同的 ID，请选择其中一个 Worker。如果某个 Worker 未响应，读取命令仍可能返回结果，并显示警告。在这种情况下，要隐藏或恢复某个 artifact 或分组，或更改分组的标题或摘要，请先选择存放该 artifact 或分组的 Worker。
 
 ## 限制 {#limits}
 
