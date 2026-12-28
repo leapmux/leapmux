@@ -15,6 +15,7 @@ import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Sw
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -38,9 +39,6 @@ import { artifactGroupAddressLink, copyArtifactGroupLink } from './artifactLinks
 import {
   artifactActionOutline,
   artifactGroupFolderIcon,
-  artifactHeaderControls,
-  artifactHeaderLeading,
-  artifactReaderHeader,
 } from './artifacts.css'
 import { ArtifactHeaderLinkButton, ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
@@ -523,47 +521,46 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   )
 
   const OverviewHeader = (header: { group: ArtifactGroupSummary }) => (
-    <header class={artifactReaderHeader}>
-      <div class={artifactHeaderLeading}>
+    <ViewerHeader
+      leading={(
         <Show when={!isNested()} fallback={breadcrumb()}>
           {showTreeButton()}
           <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />
           <h2 class={styles.breadcrumbCurrent}><ClippedText text={header.group.title} focusWhenClipped /></h2>
         </Show>
-      </div>
-      <div class={artifactHeaderControls}>
-        <For each={headerActions}>
-          {action => (
-            <Show when={action.visible()}>
-              <Show
-                when={action.textLabel}
-                fallback={(
-                  <IconButton
-                    icon={action.icon}
-                    size="lg"
-                    title={action.label}
-                    state={action.busy?.()
-                      ? IconButtonState.Loading
-                      : IconButtonState.Enabled}
-                    onClick={action.onClick}
-                  />
-                )}
-              >
-                {textLabel => (
-                  <ArtifactHeaderLinkButton
-                    compact={false}
-                    icon={action.icon}
-                    label={textLabel()}
-                    tooltip={action.label}
-                    onClick={action.onClick}
-                  />
-                )}
-              </Show>
+      )}
+    >
+      <For each={headerActions}>
+        {action => (
+          <Show when={action.visible()}>
+            <Show
+              when={action.textLabel}
+              fallback={(
+                <IconButton
+                  icon={action.icon}
+                  size="lg"
+                  title={action.label}
+                  state={action.busy?.()
+                    ? IconButtonState.Loading
+                    : IconButtonState.Enabled}
+                  onClick={action.onClick}
+                />
+              )}
+            >
+              {textLabel => (
+                <ArtifactHeaderLinkButton
+                  compact={false}
+                  icon={action.icon}
+                  label={textLabel()}
+                  tooltip={action.label}
+                  onClick={action.onClick}
+                />
+              )}
             </Show>
-          )}
-        </For>
-      </div>
-    </header>
+          </Show>
+        )}
+      </For>
+    </ViewerHeader>
   )
 
   const failedInView = () => {

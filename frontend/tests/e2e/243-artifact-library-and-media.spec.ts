@@ -172,6 +172,75 @@ test('plays long GIFs on request in chat, in a tab and when comparing two revisi
   await checkPlayback(visibleOnly(page.getByTestId('artifact-raster-compare')), 2)
 })
 
+test('opens the published Mermaid version from its expanded preview', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
+  void authenticatedWorkspace
+  await writeFile(join(agentWorkingDir, 'flow.mmd'), 'graph LR\n  Build --> Deploy')
+  const step = await modelScript.queue({
+    toolCalls: [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-flow', `${executable} artifact publish flow.mmd --kind mermaid --title "Build flow"`),
+    ],
+  }, { text: 'Published the diagram.' })
+  await sendMessage(page, modelScript.prompt('Publish the build diagram.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+  const viewer = artifactViewer(page, 'Build flow')
+  const diagramBackground = await viewer.locator('[data-mermaid-block]').evaluate(el => getComputedStyle(el).backgroundColor)
+  await viewer.getByRole('button', { name: 'Expand Diagram' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Mermaid diagram' })
+  await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(viewer.getByRole('heading', { name: 'Build flow', exact: true })).toBeVisible()
+  const header = viewer.getByTestId('artifact-tab-header')
+  const stage = viewer.locator('[data-panzoom-surface]')
+  await expect(stage.locator('[data-mermaid-block] svg')).toBeVisible()
+  const expectFullCanvas = async () => {
+    const canvas = viewer.locator('[data-panzoom-stage]')
+    await expect(canvas).toBeVisible()
+    expect(await canvas.boundingBox()).toEqual(await viewer.getByTestId('artifact-tab-content').boundingBox())
+    expect(await canvas.evaluate(el => getComputedStyle(el.parentElement!).backgroundColor)).toBe(diagramBackground)
+  }
+  await expectFullCanvas()
+  await expect(viewer.locator('[data-mermaid-card]')).toHaveCount(0)
+  await expect(header.getByRole('button', { name: 'Copy Source' })).toBeVisible()
+  await expect(header.getByRole('button', { name: 'Expand Diagram' })).toBeVisible()
+  const download = page.waitForEvent('download')
+  await header.getByRole('button', { name: 'Download SVG' }).click()
+  expect(await readFile(await (await download).path(), 'utf8')).toContain('Deploy')
+  await viewer.getByRole('button', { name: 'Actual Size (100%)' }).click()
+  await viewer.getByRole('button', { name: 'Zoom In' }).click()
+  await expect(viewer.getByTestId('panzoom-label')).toHaveText('125%')
+  await header.getByRole('button', { name: 'Expand Diagram' }).click()
+  const expandedHeader = dialog.locator('[data-viewer-header]')
+  await expect(expandedHeader.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+  const expandedStage = dialog.locator('[data-panzoom-stage]')
+  await expect.poll(async () => {
+    const title = await expandedHeader.boundingBox()
+    const canvas = await expandedStage.boundingBox()
+    return !!title && !!canvas && title.x === canvas.x && title.width === canvas.width && title.y + title.height === canvas.y
+  }).toBe(true)
+  await expandedHeader.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+  await header.getByRole('radio', { name: 'Source' }).click()
+  await expect(header.getByRole('button', { name: 'Download SVG' })).toHaveCount(0)
+  await header.getByRole('radio', { name: 'Preview' }).click()
+  await expect(viewer.getByTestId('panzoom-label')).toHaveText('125%')
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await settleFrames(page)
+    await expect(header.getByRole('button', { name: 'More Artifact Actions' })).toBeVisible()
+    await expect(header.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+    await expect(header).toHaveCSS('height', '40px')
+    await expectFullCanvas()
+    await expect.poll(async () => {
+      const version = await header.getByTestId('artifact-version-trigger').boundingBox()
+      const modes = await header.getByRole('radiogroup', { name: 'Artifact view' }).boundingBox()
+      return !!version && !!modes && version.x + version.width <= modes.x
+    }).toBe(true)
+    expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+})
+
 test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders PanZoomViewport + multi-page PDF', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const step = await modelScript.queue(
@@ -222,10 +291,13 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   const rasterTab = artifactViewer(page, 'Raster Plot')
   await expect(rasterTab.getByRole('heading', { name: 'Raster Plot', exact: true })).toBeVisible()
   await expect(rasterTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(rasterTab.getByTestId('artifact-tab-header').getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  await expect(rasterTab.getByTestId('artifact-tab-header').getByRole('button', { name: 'Download Original' })).toBeVisible()
+  await expect(rasterTab.getByRole('button', { name: 'Download Image' })).toHaveCount(0)
   await expect(rasterTab.locator('[data-panzoom-surface]')).toHaveCSS('touch-action', 'none')
   const tabRasterBox = await rasterTab.locator('[data-panzoom-stage]').boundingBox()
   expect(tabRasterBox).not.toBeNull()
-  expect(tabRasterBox!.height).toBeGreaterThan(20)
+  expect(tabRasterBox).toEqual(await rasterTab.getByTestId('artifact-tab-content').boundingBox())
 
   // Return to agent tab and inspect SVG inline + tab Preview/Source + PanZoomViewport.
   await agentTabs(page).first().click()
@@ -251,9 +323,12 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(svgTab.getByRole('heading', { name: 'System Diagram', exact: true })).toBeVisible()
   await expect(svgTab.locator('img[src^="blob:"]')).toBeVisible()
   await expect(svgTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(svgTab.getByTestId('artifact-tab-header').getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  await expect(svgTab.getByTestId('artifact-tab-header').getByRole('button', { name: 'Download Original' })).toBeVisible()
+  await expect(svgTab.getByRole('button', { name: 'Download Image' })).toHaveCount(0)
   const tabSvgBox = await svgTab.locator('[data-panzoom-stage]').boundingBox()
   expect(tabSvgBox).not.toBeNull()
-  expect(tabSvgBox!.height).toBeGreaterThan(20)
+  expect(tabSvgBox).toEqual(await svgTab.getByTestId('artifact-tab-content').boundingBox())
   await svgTab.getByRole('radio', { name: 'Source' }).click()
   await expect(svgTab.locator('pre')).toContainText('System Diagram')
 
@@ -443,7 +518,7 @@ test.describe('Library metadata', () => {
     }
   }
 
-  test('contains Worker labels and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  test('shows Worker icons in the sidebar and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
     await withNativeWorker(leapmuxServer, { dataDirPrefix: 'library-worker', workerName }, async ({ workerId, server }) => {
       await withTestWorkspace(server, 'Library metadata', async ({ workspaceId }) => {
         await writeFile(join(agentWorkingDir, title), '# Plan\n'.padEnd(1536, 'x'))
@@ -476,8 +551,15 @@ test.describe('Library metadata', () => {
         }
         const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
         const row = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${workerId}"]`)
-        const chip = row.getByText(workerName, { exact: true })
-        await expect(chip).toBeVisible()
+        const icon = row.getByRole('img', { name: workerName })
+        await expect(icon.getByTestId('worker-icon')).toBeVisible()
+        await expect(row.getByText(workerName, { exact: true })).toHaveCount(0)
+        const localRow = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${leapmuxServer.workerId}"]`)
+        await expect(localRow.getByRole('img', { name: 'Local' })).toBeVisible()
+        const iconBox = await icon.boundingBox()
+        const titleBox = await row.getByText(title, { exact: true }).boundingBox()
+        expect(iconBox!.x + iconBox!.width).toBeLessThanOrEqual(titleBox!.x)
+        expect(Math.abs(iconBox!.y + iconBox!.height / 2 - titleBox!.y - titleBox!.height / 2)).toBeLessThanOrEqual(1)
         await expect(row.getByRole('button', {
           name: new RegExp(workerName.replace('.', '\\.')),
         })).toContainText(title)
@@ -486,18 +568,13 @@ test.describe('Library metadata', () => {
         await expect(status).toHaveCSS('text-wrap-mode', 'nowrap')
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
         await capture(page, 'sidebar')
-        await chip.hover()
+        await icon.hover()
         await page.clock.fastForward(1000)
         const tooltip = visibleOnly(page.getByRole('tooltip'))
         await expect(tooltip).toHaveText(workerName)
         await page.mouse.move(0, 0)
         await expect(tooltip).toBeHidden()
-        await expect(chip).toHaveCSS('white-space', 'nowrap')
-        expect(await chip.evaluate((el) => {
-          const box = el.getBoundingClientRect()
-          const parent = el.closest('button')!.getBoundingClientRect()
-          return box.left >= parent.left && box.right <= parent.right + 1 && el.scrollHeight <= el.clientHeight + 1
-        })).toBe(true)
+        expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
         const desktop = await expectLibraryMetadata(page, workerId, false)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
@@ -547,6 +624,7 @@ test('manages artifacts via Right Sidebar, Expand to Tab, soft-hide, Undo restor
   await expect(sidebarSection).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
+  await expect(sidebarSection.getByTestId('worker-icon')).toHaveCount(0)
 
   // Search and kind filter narrow the sidebar section.
   await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('Diagram')

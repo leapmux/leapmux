@@ -210,7 +210,7 @@ globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:hover, 
 })
 
 globalStyle(
-  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:focus-visible`,
+  `[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] [${LOCAL_LINK_ATTRIBUTE}]:focus-visible, [${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]:focus-visible, [${FRAGMENT_LINK_ATTRIBUTE}][role="button"]:focus-visible, [${MARKDOWN_DOCUMENT_ATTRIBUTE}] img[role="button"]:focus-visible`,
   {
     outline: '2px solid var(--ring)',
     outlineOffset: '2px',
@@ -332,7 +332,7 @@ globalStyle(`.${LOCAL_IMAGE_CLASS} > img`, {
   borderRadius: 'var(--radius-small)',
 })
 
-globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]`, {
+globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}], [${MARKDOWN_DOCUMENT_ATTRIBUTE}] img[role="button"]`, {
   cursor: 'pointer',
   borderRadius: 'var(--radius-small)',
 })

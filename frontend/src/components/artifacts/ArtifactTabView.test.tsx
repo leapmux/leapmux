@@ -865,6 +865,56 @@ describe('ArtifactTabView', () => {
     expect(content).toContainElement(screen.getByText(/# Section one/))
   })
 
+  it.each([
+    { source: 'graph LR\n  Build --> Deploy', valid: true },
+    { source: 'flowchart\n  -->', valid: false },
+  ])('keeps the actions for a standalone Mermaid diagram in the header (valid=$valid)', async ({ source, valid }) => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'diagram', revisionId: 'flow' },
+      source: { reference: { case: 'tabId', value: 'diagram-viewer' } },
+    })
+    const bytes = new TextEncoder().encode(source)
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Build flow',
+          kind: ArtifactKind.MERMAID,
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: request.representation ?? ArtifactRepresentation.PREVIEW,
+      chunk: bytes,
+    }))
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={address} visible onRevision={vi.fn()} />)
+    await screen.findByRole('heading', { name: 'Build flow' })
+    const header = screen.getByTestId('artifact-tab-header')
+    const content = screen.getByTestId('artifact-tab-content')
+    await settleWorkerReplies()
+    expect(content.querySelector('[data-mermaid-card]')).toBeNull()
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Copy Source' }))
+    if (valid) {
+      expect(content.querySelector('[data-panzoom-surface] svg')).toHaveTextContent('Deploy')
+      expect(content).toContainElement(screen.getByRole('button', { name: 'Zoom In' }))
+      for (const name of ['Download SVG', 'Expand Diagram'])
+        expect(header).toContainElement(screen.getByRole('button', { name }))
+    }
+    else {
+      expect(screen.getByRole('alert')).toHaveTextContent('Mermaid diagram failed to render')
+      expect(content.querySelector('pre')).toHaveTextContent('flowchart')
+      expect(screen.queryByRole('button', { name: 'Download SVG' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Expand Diagram' })).toBeNull()
+    }
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    await waitFor(() => expect(content.querySelector('pre')?.textContent).toBe(source))
+    expect(screen.queryByRole('button', { name: 'Zoom In' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Download SVG' })).toBeNull()
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Copy Source' }))
+  })
+
   it('renders a markdown document artifact in Preview and raw markdown in Source', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'plans', revisionId: 'plan-v1' },
@@ -2989,14 +3039,16 @@ describe('ArtifactTabView', () => {
     ))
 
     await screen.findByRole('heading', { name: 'Doc rev-1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Download Original' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More Artifact Actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Download Original' }))
     await waitFor(() => expect(downloadSignal).toBeDefined())
     expect(downloadSignal?.aborted).toBe(false)
 
     setAddress(revAddress('rev-2'))
     await screen.findByRole('heading', { name: 'Doc rev-2' })
     expect(downloadSignal?.aborted).toBe(true)
-    expect(screen.getByRole('button', { name: 'Download Original' })).not.toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'More Artifact Actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Download Original' })).not.toBeDisabled()
   })
 })
 

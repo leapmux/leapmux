@@ -32,7 +32,6 @@ import {
 } from '~/lib/linkFragments'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
 
@@ -53,7 +52,6 @@ export function MarkdownFileView(props: {
   mode: FileDisplayMode
   visible?: boolean | undefined
   isTruncated?: boolean | undefined
-  topClearancePx?: number | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
@@ -75,7 +73,6 @@ export function MarkdownFileView(props: {
   const text = createMemo(() => new TextDecoder().decode(props.content))
   const lines = createMemo((): NumberedFileLine[] => splitNumberedLines(text()))
   const modeValue = createMemo(() => props.mode)
-  const topClearancePx = () => props.topClearancePx ?? floatingToolbarClearancePx
 
   const activeTarget = (): ActiveNavigationTarget | undefined => {
     // Always read both reactive sources before returning so downstream effects
@@ -210,7 +207,6 @@ export function MarkdownFileView(props: {
     get imageScope() { return imageScope() },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
-    get anchorScrollClearancePx() { return topClearancePx() },
     getBlockUiState: key => blockUiState().get(key),
     setBlockUiState: (key, value) => {
       setBlockUiState((prev) => {
@@ -345,7 +341,6 @@ export function MarkdownFileView(props: {
           appliedLineHighlight = null
           activateMarkdownAnchorTarget(anchorEl, {
             docRoots: [root],
-            clearancePx: topClearancePx(),
             beforeScroll: mode === 'split'
               ? pauseScrollSync
               : undefined,
@@ -421,7 +416,7 @@ export function MarkdownFileView(props: {
           applyLineSelectionBlocks(root, blocks, clampedRange, currentRevision)
           setSelectionOrigin('navigation')
           setSelectedLines(clampedRange)
-          scrollElementIntoViewWithClearance(blocks[0]!, topClearancePx())
+          scrollElementIntoViewWithClearance(blocks[0]!)
           finish()
           return
         }
@@ -446,7 +441,7 @@ export function MarkdownFileView(props: {
         setSelectedLines(clampedRange)
         setScrollToLine({ line: clampedRange.startLine, nonce: nextScrollNonce++ })
         if (blocks.length > 0)
-          scrollElementIntoViewWithClearance(blocks[0]!, topClearancePx())
+          scrollElementIntoViewWithClearance(blocks[0]!)
         finish()
         return
       }
@@ -490,7 +485,6 @@ export function MarkdownFileView(props: {
       selectionOrigin={textSelectionOrigin()}
       onSelectedLinesChange={handleTextSelectedLinesChange}
       scrollToLine={scrollToLine()}
-      scrollClearancePx={topClearancePx()}
       onProgrammaticScroll={split
         ? pauseScrollSync
         : undefined}
@@ -542,12 +536,10 @@ export function MarkdownFileView(props: {
         mode="viewer"
         contentEl={renderedContentEl}
         scrollEl={renderedScrollEl}
-        stickyTopPx={topClearancePx()}
         bottomClearancePx={split
           ? 12
           : 40}
         rightOffset={VIEWER_TOC_RIGHT_OFFSET}
-        anchorScrollClearancePx={topClearancePx()}
         onAnchorJump={renderedContext.onAnchorJump}
       />
     </>

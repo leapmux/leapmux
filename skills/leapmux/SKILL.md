@@ -217,7 +217,7 @@ LeapMux opens a link to a local path in its file viewer. A path in plain text or
 | `[src/auth.ts:42-50](src/auth.ts#L42-L50)` | Opens the file at that range of lines. |
 | `[README.md#install](README.md#install)` | Opens the Markdown file at that heading. |
 | `[docs/](docs/)` | Shows the directory in the Files tree. |
-| `![Login screen](out/login.png)` | Shows the image. A click opens the file. |
+| `![Login screen](out/login.png)` | Shows the image. In a chat message, a click expands it. |
 | `<img src="out/login.png" alt="Login screen" width="480">` | Shows the image at that width, in whole pixels from 1 to 4096. |
 
 - **Paths:** An absolute path, `~/`, and `file:///` also work. Never write a variable, such as `$LEAPMUX_DIR`. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.

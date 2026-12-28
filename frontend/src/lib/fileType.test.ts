@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { detectFileViewMode, isBinaryContent, isImageExtension, isLikelyBinaryExtension, isMarkdownExtension, isSvgExtension, sniffImageMime } from '~/lib/fileType'
+import { detectFileViewMode, imageDownloadName, isBinaryContent, isImageExtension, isLikelyBinaryExtension, isMarkdownExtension, isSvgExtension, sniffImageMime } from '~/lib/fileType'
+
+describe('imageDownloadName', () => {
+  it('keeps only a file name that matches the image type', () => {
+    expect(imageDownloadName('image/png', '/repo/img/Logo.PNG')).toBe('Logo.PNG')
+    expect(imageDownloadName('image/jpeg', 'C:\\img\\photo.jpeg')).toBe('photo.jpeg')
+    expect(imageDownloadName('image/png', 'payload.html')).toBe('image.png')
+    expect(imageDownloadName('image/svg+xml', '')).toBe('image.svg')
+    expect(imageDownloadName('image/jpeg')).toBe('image.jpg')
+    expect(imageDownloadName('image/gif', 'bad\u202E.gif')).toBe('image.gif')
+  })
+})
 
 describe('isImageExtension', () => {
   const imageExts = [

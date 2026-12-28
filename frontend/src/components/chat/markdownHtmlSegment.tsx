@@ -33,11 +33,13 @@ import {
 } from '~/lib/localLinks'
 import {
   acquireLocalMarkdownImage,
+  localMarkdownImageBlob,
   peekLocalMarkdownImage,
   probeLocalMarkdownImageDimensions,
 } from '~/lib/localMarkdownImages'
 import { MARKDOWN_DETAILS_ATTRIBUTE, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { useChatImageExpansion } from './ChatImageExpansion'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
@@ -47,6 +49,7 @@ const INTERACTIVE_LOCAL_SELECTOR = `[${LOCAL_LINK_ATTRIBUTE}], [${LOCAL_IMAGE_CL
 const INTERACTIVE_FRAGMENT_SELECTOR = `[${FRAGMENT_LINK_ATTRIBUTE}]`
 const INTERACTIVE_SPAN_SELECTOR = `${INTERACTIVE_LOCAL_SELECTOR}, ${INTERACTIVE_FRAGMENT_SELECTOR}`
 const REMOTE_LINK_SELECTOR = 'a[href]'
+const IMAGE_LINK_SELECTOR = `${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}]`
 const NESTED_RICH_BOUNDARY_SELECTOR = `[${RICH_SLOT_ATTRIBUTE}], [data-mermaid-block]`
 
 export type MarkdownImageHydrationMode = 'full' | 'premeasure' | 'defer'
@@ -54,6 +57,7 @@ export type MarkdownImageHydrationMode = 'full' | 'premeasure' | 'defer'
 interface MarkupFeatures {
   hasLinks: boolean
   hasImages: boolean
+  hasInlineImages: boolean
   hasRemote: boolean
   hasFragments: boolean
 }
@@ -61,6 +65,7 @@ interface MarkupFeatures {
 const EMPTY_MARKUP_FEATURES: MarkupFeatures = {
   hasLinks: false,
   hasImages: false,
+  hasInlineImages: false,
   hasRemote: false,
   hasFragments: false,
 }
@@ -226,7 +231,7 @@ function findTooltipTarget(
   return closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_LOCAL_SELECTOR)
 }
 
-function setInteractiveSpanRole(el: HTMLElement, interactive: boolean, premeasure: boolean): void {
+function setInteractiveRole(el: HTMLElement, interactive: boolean, premeasure: boolean): void {
   if (!interactive) {
     el.removeAttribute('role')
     el.removeAttribute('tabindex')
@@ -682,12 +687,13 @@ export interface MarkdownHtmlBehaviors {
  */
 export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): MarkdownHtmlBehaviors {
   const localLinks = useMarkdownLocalLinks()
+  const expand = useChatImageExpansion()
   const isNonInteractive = () => opts.nonInteractive?.() === true
   const isPremeasure = () => opts.context?.()?.premeasureMode === true
   const localLinksActive = () => Boolean(localLinks?.workerId) && !isNonInteractive()
   const isInteractive = () => localLinksActive() && !isPremeasure()
   const fragmentLinksActive = () => !isNonInteractive()
-  const fragmentLinksInteractive = () => fragmentLinksActive() && !isPremeasure()
+  const documentInteractive = () => fragmentLinksActive() && !isPremeasure()
   const html = createMemo(() => opts.html())
   const hydrationMode = (): MarkdownImageHydrationMode =>
     opts.imageHydrationMode?.() ?? (isPremeasure()
@@ -702,6 +708,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       return {
         hasLinks: h.includes(LOCAL_LINK_ATTRIBUTE),
         hasImages: h.includes(LOCAL_IMAGE_ATTRIBUTE),
+        hasInlineImages: expand !== undefined && h.includes('<img '),
         hasRemote: h.includes('<a '),
         hasFragments: h.includes(FRAGMENT_LINK_ATTRIBUTE),
       }
@@ -711,6 +718,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       equals: (a, b) =>
         a.hasLinks === b.hasLinks
         && a.hasImages === b.hasImages
+        && a.hasInlineImages === b.hasInlineImages
         && a.hasRemote === b.hasRemote
         && a.hasFragments === b.hasFragments,
     },
@@ -794,7 +802,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       for (const link of el.querySelectorAll<HTMLElement>(`[${LOCAL_LINK_ATTRIBUTE}]`)) {
         if (isInsideNestedRichBlock(link, el))
           continue
-        setInteractiveSpanRole(link, active, premeasure)
+        setInteractiveRole(link, active, premeasure)
         syncMarkdownLinkIcon(
           link,
           active
@@ -808,8 +816,8 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       for (const span of el.querySelectorAll<HTMLElement>(`[${LOCAL_IMAGE_ATTRIBUTE}]`)) {
         if (isInsideNestedRichBlock(span, el))
           continue
-        const clickable = active && !span.closest(`${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}]`)
-        setInteractiveSpanRole(span, clickable, premeasure)
+        const clickable = active && !span.closest(IMAGE_LINK_SELECTOR)
+        setInteractiveRole(span, clickable, premeasure)
         if (clickable)
           span.setAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE, '')
         else
@@ -830,7 +838,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     for (const link of el.querySelectorAll<HTMLElement>(INTERACTIVE_FRAGMENT_SELECTOR)) {
       if (isInsideNestedRichBlock(link, el))
         continue
-      setInteractiveSpanRole(link, active, premeasure)
+      setInteractiveRole(link, active, premeasure)
       const suppressIcon = !active || link.closest('sup') !== null || link.hasAttribute('data-footnote-backref')
       syncMarkdownLinkIcon(
         link,
@@ -852,16 +860,42 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     context: () => opts.context?.(),
   })
 
+  // Embedded images already have a data or blob URL. A surrounding link owns
+  // activation, just as it does for images that the Worker supplies.
+  createEffect(() => {
+    const el = opts.bodyEl()
+    if (!el || !html() || !markupFeatures().hasInlineImages)
+      return
+    const enabled = documentInteractive()
+    for (const img of el.querySelectorAll('img')) {
+      if (isInsideNestedRichBlock(img, el) || img.closest(`[${LOCAL_IMAGE_ATTRIBUTE}], ${IMAGE_LINK_SELECTOR}`))
+        continue
+      setInteractiveRole(img, enabled, false)
+      if (enabled && !img.alt.trim())
+        img.setAttribute('aria-label', 'Open Image')
+      else
+        img.removeAttribute('aria-label')
+    }
+  })
+
   const { handleClick, handleKeyDown } = createDelegatedLinkHandlers<HTMLElement>({
     rootEl: opts.bodyEl,
     enabled: () =>
       (isInteractive() && hasLocalMarkup())
-      || (fragmentLinksInteractive() && markupFeatures().hasFragments),
-    findTarget: (start, root) => findInteractiveSpanTarget(start, root, {
-      localInteractive: isInteractive(),
-      fragmentInteractive: fragmentLinksInteractive(),
-    }),
+      || (documentInteractive() && (markupFeatures().hasFragments || markupFeatures().hasInlineImages)),
+    findTarget: (start, root) => {
+      if (expand && start instanceof HTMLImageElement && start.getAttribute('role') === 'button' && startElementInRoot(start, root))
+        return start
+      return findInteractiveSpanTarget(start, root, {
+        localInteractive: isInteractive(),
+        fragmentInteractive: documentInteractive(),
+      })
+    },
     onActivate: (target) => {
+      if (expand && target instanceof HTMLImageElement) {
+        expand({ source: target.src, alt: target.alt || 'Image' })
+        return
+      }
       const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
       if (rawFragment !== null) {
         const el = opts.bodyEl()
@@ -890,6 +924,17 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       if (!rawHref || !localLinks)
         return
       linkTooltip.dismiss()
+      const img = target.firstElementChild
+      if (expand && target.hasAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE) && img instanceof HTMLImageElement) {
+        expand({
+          source: img.src,
+          original: localMarkdownImageBlob(img.src),
+          fileName: rawHref,
+          alt: img.alt || rawHref,
+          openInTab: () => localLinks.onActivate(rawHref),
+        })
+        return
+      }
       localLinks.onActivate(rawHref)
     },
   })

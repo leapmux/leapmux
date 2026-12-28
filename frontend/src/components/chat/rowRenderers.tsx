@@ -130,6 +130,7 @@ export function renderRowContent(
           <MarkdownText
             text={row.text}
             context={markdownContext}
+            onOpenDiagram={context?.images?.openImage}
           />
         </MarkdownTocHost>
       )

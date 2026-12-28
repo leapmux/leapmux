@@ -2,11 +2,16 @@ import type { JSX } from 'solid-js'
 import type { PanState } from './panZoomController'
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { batch, createMemo, createRenderEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { ImageViewerActions } from './ImageViewerActions'
 import { PanZoomViewport } from './PanZoomViewport'
 import * as panZoomStyles from './PanZoomViewport.css'
+import { ViewerActions } from './viewerActions'
 
-export interface PanZoomImageProps {
-  panState?: PanState | undefined
+export type PanZoomImageProps = ({
+  /** A data or blob URL that the caller owns. */
+  src: string
+  original?: Blob | undefined
+} | {
   content: Uint8Array
   /**
    * MIME type of `content`, for the blob this pane renders.
@@ -15,6 +20,11 @@ export interface PanZoomImageProps {
    * untrusted `.svg` files stay isolated from page scripts and styles.
    */
   mimeType: string
+}) & {
+  panState?: PanState | undefined
+  extraActions?: JSX.Element
+  fileName?: string | undefined
+  downloadInHeader?: boolean | undefined
   /** Display name, used as the `alt` text. */
   name: string
   zoom?: ZoomMode | undefined
@@ -22,6 +32,13 @@ export interface PanZoomImageProps {
   inline?: boolean | undefined
   class?: string | undefined
   onError?: (() => void) | undefined
+}
+
+interface ImageUrl {
+  url: string
+  owned: boolean
+  original?: Blob | undefined
+  element?: HTMLImageElement
 }
 
 const CSS_LENGTH_TO_PX: Readonly<Record<string, number>> = {
@@ -102,23 +119,28 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
   const [naturalSize, setNaturalSize] = createSignal<Size2D | null>(null)
   const [failed, setFailed] = createSignal(false)
 
-  const [shown, setShown] = createSignal<string>()
-  const [pending, setPending] = createSignal<string>()
-  const blobUrl = createMemo(() => URL.createObjectURL(new Blob([props.content as BlobPart], { type: props.mimeType })))
+  const [shown, setShown] = createSignal<ImageUrl>()
+  const [pending, setPending] = createSignal<ImageUrl>()
+  const source = createMemo<ImageUrl>(() => {
+    if ('src' in props)
+      return { url: props.src, owned: false, original: props.original }
+    const original = new Blob([props.content as BlobPart], { type: props.mimeType })
+    return { url: URL.createObjectURL(original), owned: true, original }
+  })
 
-  function release(url: string | undefined) {
-    if (url)
-      URL.revokeObjectURL(url)
+  function release(image: ImageUrl | undefined) {
+    if (image?.owned)
+      URL.revokeObjectURL(image.url)
   }
 
-  createRenderEffect(on(blobUrl, (url) => {
+  createRenderEffect(on(source, (image) => {
     release(pending())
     if (!props.panState) {
       release(shown())
       setShown(undefined)
       setNaturalSize(null)
     }
-    setPending(url)
+    setPending(image)
     setFailed(false)
   }))
   onCleanup(() => {
@@ -126,27 +148,28 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
     release(pending())
   })
 
-  const handleLoad = (url: string, img: HTMLImageElement) => {
-    if (pending() !== url)
+  const handleLoad = (image: ImageUrl, img: HTMLImageElement) => {
+    if (pending() !== image)
       return
     const size = img.naturalWidth > 0 && img.naturalHeight > 0
       ? { w: img.naturalWidth, h: img.naturalHeight }
-      : props.mimeType === 'image/svg+xml'
+      : 'mimeType' in props && props.mimeType === 'image/svg+xml'
         ? parseSvgIntrinsicSize(props.content)
         : null
     release(shown())
+    image.element = img
     batch(() => {
       setNaturalSize(size)
-      setShown(url)
+      setShown(image)
       setPending(undefined)
     })
   }
 
-  const handleError = (url: string) => {
-    if (pending() !== url)
+  const handleError = (image: ImageUrl) => {
+    if (pending() !== image)
       return
     release(shown())
-    release(url)
+    release(image)
     batch(() => {
       setPending(undefined)
       setShown(undefined)
@@ -160,24 +183,40 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
       when={!failed()}
       fallback={<p role="status">Image preview is unavailable.</p>}
     >
+      <Show when={!props.inline}>
+        <ViewerActions>
+          <Show when={shown()} keyed>
+            {image => (
+              <ImageViewerActions
+                image={() => image.element}
+                original={image.original}
+                fileName={props.fileName}
+                downloadInHeader={props.downloadInHeader}
+              />
+            )}
+          </Show>
+          {props.extraActions}
+        </ViewerActions>
+      </Show>
       <PanZoomViewport
         panState={props.panState}
         contentSize={naturalSize()}
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}
         inline={props.inline}
+        extraActions={props.inline ? props.extraActions : undefined}
         checkerboard
         class={props.class}
       >
         <For each={[
           shown(),
           pending(),
-        ].filter(url => url !== undefined)}
+        ].filter(image => image !== undefined)}
         >
-          {url => (
+          {image => (
             <img
-              src={url}
-              hidden={!!shown() && url !== shown()}
+              src={image.url}
+              hidden={!!shown() && image !== shown()}
               alt={props.name || 'Image'}
               class={panZoomStyles.imageFrame}
               draggable={false}
@@ -191,8 +230,8 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
                     'max-height': '100%',
                     'object-fit': 'contain',
                   }}
-              onLoad={event => handleLoad(url, event.currentTarget)}
-              onError={() => handleError(url)}
+              onLoad={event => handleLoad(image, event.currentTarget)}
+              onError={() => handleError(image)}
             />
           )}
         </For>

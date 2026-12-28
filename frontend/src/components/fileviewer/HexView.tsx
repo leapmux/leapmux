@@ -43,7 +43,6 @@ export function HexView(props: {
   position?: ViewerPositionController | undefined
   content: Uint8Array
   totalSize: number
-  topOffset?: number
 }): JSX.Element {
   let scrollRef!: HTMLDivElement
   const [scrollTop, setScrollTop] = createSignal(0)
@@ -51,14 +50,13 @@ export function HexView(props: {
   const [rowHeight, setRowHeight] = createSignal(FALLBACK_ROW_HEIGHT)
 
   const totalRows = createMemo(() => Math.max(1, Math.ceil(props.content.length / 16)))
-  const topOffset = () => props.topOffset ?? 0
 
   const startIdx = createMemo(() =>
-    Math.min(totalRows() - 1, Math.max(0, Math.floor(Math.max(0, scrollTop() - topOffset()) / rowHeight()) - OVERSCAN)),
+    Math.min(totalRows() - 1, Math.max(0, Math.floor(scrollTop() / rowHeight()) - OVERSCAN)),
   )
 
   const endIdx = createMemo(() =>
-    Math.min(totalRows(), Math.ceil(Math.max(0, scrollTop() - topOffset() + viewHeight()) / rowHeight()) + OVERSCAN),
+    Math.min(totalRows(), Math.ceil((scrollTop() + viewHeight()) / rowHeight()) + OVERSCAN),
   )
 
   const visibleRows = createMemo(() => {
@@ -75,7 +73,7 @@ export function HexView(props: {
     return result
   })
 
-  const syncWindow = () => setScrollTop(scrollRef.scrollTop)
+  const syncWindow = () => setScrollTop(Math.max(0, scrollRef.scrollTop))
   createEffect(on(totalRows, syncWindow))
 
   onMount(() => {
@@ -96,14 +94,14 @@ export function HexView(props: {
     onCleanup(() => cancelAnimationFrame(frame))
   })
 
-  const topPad = () => `${topOffset() + BASE_VPAD + startIdx() * rowHeight()}px`
+  const topPad = () => `${BASE_VPAD + startIdx() * rowHeight()}px`
   const bottomPad = () => `${BASE_VPAD + Math.max(0, totalRows() - endIdx()) * rowHeight()}px`
 
   return (
     <div
       ref={scrollRef}
       class={styles.hexScroll}
-      onScroll={() => setScrollTop(scrollRef.scrollTop)}
+      onScroll={syncWindow}
     >
       <div
         class={styles.hexContainer}

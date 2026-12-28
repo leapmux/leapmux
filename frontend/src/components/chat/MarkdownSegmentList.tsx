@@ -51,7 +51,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       candidate={seg().artifact}
       measure={props.context?.premeasureMode}
       displayHeld={isDisplayHeld(props.context)}
-      renderHost={artifactActions => (
+      renderHost={(artifactActions, openInTab) => (
         <MermaidBlock
           source={seg().source}
           sourceHtml={seg().sourceHtml}
@@ -62,6 +62,9 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
           nonInteractive={props.nonInteractive}
           defer={props.mermaidDefer}
           extraHeaderActions={artifactActions}
+          openInTab={openInTab() ?? (props.context?.openMermaidInTab
+            ? () => props.context?.openMermaidInTab?.(seg())
+            : undefined)}
         />
       )}
     />

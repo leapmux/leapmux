@@ -89,6 +89,10 @@ Look above the composer. It shows one of these reasons:
 
 This is normal. Most settings apply to the running agent, but each agent has a few that need a new process. LeapMux then restarts the agent in the same tab, and the conversation continues. If the new process does not start, see [The agent fails to start](#the-agent-fails-to-start).
 
+## I cannot copy an image from the chat
+
+Open LeapMux over HTTPS or on localhost. Allow the browser to write to the clipboard. If the browser cannot copy the image, click **Download Image**. If the download fails, check that the browser allows downloads and that the destination has enough free space.
+
 ## A terminal takes no input and shows "Press Enter to restart"
 
 The last line of the terminal is one of these:

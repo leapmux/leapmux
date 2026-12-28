@@ -23,7 +23,7 @@ Ask an agent to publish its plan as an artifact. Each change then adds a version
 3. Read it, and ask the agent for a change.
 4. The agent publishes a new version. A button such as **View Version 2** appears in the header of the tab. Click it to see the new version.
 
-{{< screenshot src="interactive-artifacts" alt="An artifact tab with a Mermaid diagram. The header has the title, the version menu, Preview and Source, a link back to the message, and icons to save, link, export, and download." caption="An artifact tab. The version menu beside the title lists each version." >}}
+{{< screenshot src="interactive-artifacts" alt="A Mermaid diagram in an artifact tab. The header has the version menu, Preview and Source, and buttons to copy, download, and expand the diagram. The zoom controls sit above the drawing." caption="An artifact tab. The version menu beside the title lists each version." >}}
 
 Agents learn to publish from the [skills of LeapMux](/docs/cli/agent-skills/).
 
@@ -50,7 +50,8 @@ Click **Turn into Artifact** on the drawing to keep it. When a later reply holds
 
 | Kind | What you can do in the tab |
 | --- | --- |
-| Markdown, diagram, table, carousel, chart | Read it, or see its **Source** |
+| Markdown, table, carousel, chart | Read it, or see its **Source** |
+| Mermaid diagram | Zoom, move, and expand the diagram, or see its **Source** |
 | CSV and TSV | Read it as a table. Values such as `0042` keep their zeros |
 | Image and SVG | Zoom, move, and **Compare** two versions |
 | PDF | Turn the pages and zoom |
@@ -59,7 +60,7 @@ Click **Turn into Artifact** on the drawing to keep it. When a later reply holds
 
 - **Change the version:** Open the menu beside the title, such as **Version 1**. The tab stays on your version until you choose another.
 - **Compare two images:** Click **Compare**, choose the other version, and choose **Swipe**, **Overlay**, or **Split**. This button appears when an image or an SVG has two versions.
-- **Zoom an image:** Hold `⌘` or `Ctrl` and turn the scroll wheel, or pinch. Drag to move it.
+- **Zoom an image or a diagram:** Hold `⌘` or `Ctrl` and turn the scroll wheel, or pinch. Drag to move it.
 - **Go back to the chat:** Click **Message** to see the message that published the artifact.
 - **Jump between Markdown headings:** In **Preview**, a long Markdown artifact with two or more headings shows a floating **Contents** panel at the top right. Click a heading to jump to it, or use **Minimize Table of Contents** and **Show Table of Contents** to collapse or expand the panel.
 
@@ -88,11 +89,13 @@ A quote from a web page also tells the agent that the text is data from a page, 
 ## Export and link
 
 - **Send it to somebody:** Click **Export as HTML**. You get one file that opens in any web browser without a network connection. PDF files, HTML files, and other files have only a download button.
+- **Copy an image:** Click **Copy Image** in the header to copy the image as a PNG. For an animation, the PNG contains one frame.
+- **Get a Mermaid diagram:** In **Preview**, click **Copy Source** in the header for the text or **Download SVG** for the drawing. To save the original file, open **More Artifact Actions** (`⋯`) and click **Download Original**.
 - **Get the original file:** Click **Download Original**, or **Download HTML Source** for an HTML page.
 - **Get a table for a document:** Click **Copy as Markdown** on a CSV or TSV table.
 - **Link to one version:** Click **Copy Version Link**. The link opens only for your own account, so it is not a way to share. In LeapMux Desktop in solo mode, this button appears only after you add an address in **Preferences → Administration → Network Access**.
 
-On a phone, these actions are in the **More** (`⋯`) menu.
+In a narrow tab, some actions move to **More Artifact Actions** (`⋯`).
 
 ## Find an artifact again
 
@@ -101,6 +104,8 @@ Click Expand to Tab in the Artifacts section to sort all artifacts, select sever
 {{< /tip-of-the-day >}}
 
 The **Artifacts** section of the right sidebar lists what you kept in this workspace. Choose **All** to see the artifacts of every workspace. You can search and filter by kind and by machine.
+
+When the workspace uses more than one [Worker](/docs/machines/workers/), the icon before each artifact title identifies its Worker. Point at the icon to see the Worker name.
 
 Click **Expand to Tab** to open the **Artifacts Library** with a table that you can sort. Select rows there to hide several artifacts at once.
 

@@ -12,6 +12,7 @@ import {
   clearLocalMarkdownImageCache,
   LOCAL_MARKDOWN_IMAGE_MAX_BYTES,
   LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES,
+  localMarkdownImageBlob,
   peekLocalMarkdownImage,
   probeLocalMarkdownImageDimensions,
 } from './localMarkdownImages'
@@ -125,7 +126,9 @@ describe('peekLocalMarkdownImage', () => {
     expect(held).toBeDefined()
     clearLocalMarkdownImageCache()
     expect(revokeObjectUrlSpy).not.toHaveBeenCalledWith(firstUrl)
+    expect(localMarkdownImageBlob(firstUrl)).toBeInstanceOf(Blob)
     held!.release()
+    expect(localMarkdownImageBlob(firstUrl)).toBeUndefined()
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith(firstUrl)
   })
 })

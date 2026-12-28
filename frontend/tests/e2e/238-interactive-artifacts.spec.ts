@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLIText } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { agentTabs, assistantBubbles, composerEditor, csvBaseRevisionOption, PLATFORM_MOD, readAttached, selectedTabRow, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
@@ -271,6 +271,50 @@ test('keeps a table reference link in its saved viewer', async ({ page, authenti
   await expect(reply).toBeHidden()
 })
 
+test('opens distinct Mermaid diagrams in image tabs and restores them without saving artifacts', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  void authenticatedWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const savedDiagrams = async () => {
+    const result = await runCLI(cli, ['artifact', 'list', '--worker', leapmuxServer.workerId, '--kind', 'mermaid']) as {
+      artifacts: Array<{ artifactId: string }>
+    }
+    return result.artifacts.map(item => item.artifactId).sort()
+  }
+  const before = await savedDiagrams()
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the build and review workflows.',
+    answer: 'Two diagrams\n\n```mermaid\ngraph LR\n  Build --> Deploy\n```\n\n> ```mermaid\n> graph LR\n>   Plan --> Review\n> ```',
+  })
+  const bubble = assistantBubbles(page).filter({ hasText: 'Two diagrams' })
+  const dialog = page.getByRole('dialog', { name: 'Mermaid diagram' })
+  const surface = visibleOnly(page.locator('[data-panzoom-surface]'))
+  const openDiagram = async (index: number, label: string) => {
+    await bubble.getByRole('button', { name: 'Expand Diagram' }).nth(index).click()
+    await expect(dialog.locator('[data-viewer-header] h2')).toHaveText('Mermaid diagram')
+    await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'image')
+    await expect(surface).toContainText(label)
+    return selectedTabRow(page).getAttribute('data-tab-id')
+  }
+  const second = await openDiagram(1, 'Review')
+  await agentTabs(page).first().click()
+  const first = await openDiagram(0, 'Deploy')
+  expect(first).not.toBe(second)
+  await agentTabs(page).first().click()
+  expect(await openDiagram(1, 'Review')).toBe(second)
+  await page.reload()
+  await expect(surface).toContainText('Review')
+  const header = visibleOnly(page.getByTestId('image-tab-header'))
+  await expect(header.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+  const source = await captureClipboardText(page, () => header.getByRole('button', { name: 'Copy Source' }).click())
+  expect(source).toContain('Plan --> Review')
+  expect(source).not.toContain('Deploy')
+  expect(await savedDiagrams()).toEqual(before)
+  await agentTabs(page).first().click()
+  await expect(bubble.getByRole('button', { name: 'Turn into Artifact' })).toHaveCount(2)
+})
+
 test('opens a nested diagram and copies the exact Markdown source', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const source = [
@@ -285,9 +329,26 @@ test('opens a nested diagram and copies the exact Markdown source', async ({ pag
   ].join('\n')
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show a diagram nested in a quote and list', answer: source })
   const bubble = assistantBubbles(page).filter({ hasText: 'A nested CI diagram' }).first()
-  await bubble.getByRole('button', { name: 'Turn into Artifact' }).click()
+  const expand = bubble.getByRole('button', { name: 'Expand Diagram' })
+  const dialog = page.getByRole('dialog', { name: 'Mermaid diagram' })
   const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
+  const openDiagram = async () => {
+    await expand.click()
+    await expect(dialog.getByRole('button', { name: 'Copy Source' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(reader.locator('[data-mermaid-block] svg')).toBeVisible()
+    await expect(reader.getByRole('button', { name: 'Copy Source' })).toBeVisible()
+    await expect(reader.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+  }
+  await bubble.getByRole('button', { name: 'Turn into Artifact' }).click()
   await expect(reader.locator('[data-mermaid-block] svg')).toBeVisible()
+  const revision = await reader.getAttribute('data-artifact-revision')
+  expect(revision).toBeTruthy()
+  await agentTabs(page).first().click()
+  await openDiagram()
+  await expect(reader).toHaveAttribute('data-artifact-revision', revision!)
   await reader.getByRole('radio', { name: 'Source' }).click()
   const copy = reader.getByRole('button', { name: 'Copy Source' })
   await expect(copy).toBeVisible()

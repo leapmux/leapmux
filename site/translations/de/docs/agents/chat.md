@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
+source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -67,9 +67,15 @@ Wie Sie zu einem Prompt oder einem Fehler springen, beschreibt die Seite [Eine S
 
 ### Bilder und Diagramme {#images-and-diagrams}
 
-Ein Bild im Ergebnis eines Tools, zum Beispiel ein Screenshot, erscheint im Chat. Klicken Sie darauf, um es in einem eigenen Tab zu öffnen, in dem Sie zoomen können. Für ein Bild, das größer als 5,25 MiB ist, erscheint stattdessen ein Platzhalter. LeapMux lädt kein Bild von einer Webadresse, sondern zeigt einen Link an.
+Klicken Sie im Chat auf ein Bild, um es in der Großansicht zu öffnen. Nutzen Sie die Zoomsteuerung oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben. Drücken Sie `Esc`, um zum Chat zurückzukehren. Ist das Bild verlinkt, öffnet ein Klick darauf den Link.
 
-Sie können einen Agent bitten, im Chat ein Diagramm oder eine Tabelle zu erstellen. Wie Sie das Ergebnis öffnen, zitieren oder aufbewahren, beschreibt die Seite [Artefakte](/docs/workspace/artifacts/).
+**Copy Image** kopiert das Bild als PNG. Bei einer Animation wird ein einzelnes Bild kopiert. **Download Image** speichert das Bild. Liefert ein Tool eine Animation, enthält der Download alle Einzelbilder. Beide Schaltflächen finden Sie in der Kopfzeile der Großansicht und in Datei- und Bild-Tabs.
+
+Klicken Sie in der Großansicht auf **Open in Tab**, um ein Bild neben dem Chat anzuzeigen. Das gilt für Bilder in Tool-Ergebnissen und für Bilddateien auf dem Rechner des Agents. Gibt das Tool den vollständigen Pfad zu einer Datei an, zeigt der Tab die Datei auf dem Datenträger.
+
+Ist ein Bild im Ergebnis eines Tools größer als 5,25 MiB, zeigt LeapMux einen Platzhalter an. LeapMux lädt kein Bild von einer Webadresse, sondern zeigt einen Link an.
+
+Klicken Sie bei einem Mermaid-Diagramm auf **Expand Diagram**. In der Kopfzeile kopieren Sie mit **Copy Source** den Quelltext des Diagramms oder laden mit **Download SVG** die Zeichnung herunter. **Open in Tab** öffnet das Diagramm aus der Unterhaltung. Um eine Version zu speichern, klicken Sie im Chat auf **Turn into Artifact**. Wie Sie gespeicherte Versionen verwalten, beschreibt die Seite [Artefakte](/docs/workspace/artifacts/).
 
 ## Ziele, To-dos und Subagents verfolgen {#follow-goals-to-dos-and-subagents}
 

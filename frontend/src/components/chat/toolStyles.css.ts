@@ -390,7 +390,7 @@ export const toolImageBoxFailed = style({
   overflow: 'visible',
 })
 
-// The click target that opens a tool-result image in its own tab.
+// The button that expands a tool image in the chat.
 //
 // `controlReset` because Oat's base layer paints every `button` as a solid
 // primary pill; without the reset the image would sit inside a filled button

@@ -3,7 +3,7 @@ title: "Résoudre les problèmes d’agents et de terminaux"
 description: "Agent absent, qui ne démarre pas ou ne répond pas, terminal arrêté, shell manquant ou erreur « no Hub selected » dans un onglet : trouvez la solution."
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 Cette page vous aide lorsqu’un agent ou un terminal ne démarre pas, ne répond pas ou se comporte autrement que dans votre propre shell. Effectuez chaque vérification sur la machine qui exécute l’agent. Le moyen le plus rapide est d’utiliser un onglet de terminal de LeapMux sur cette machine, sauf lorsqu’une étape vous demande d’utiliser votre propre terminal.
@@ -85,6 +85,10 @@ La page [File d’attente, envois planifiés et réorientation](/docs/agents/inp
 ## L’agent redémarre après la modification d’un paramètre {#the-agent-restarts-after-i-change-a-setting}
 
 Ce comportement est normal. La plupart des paramètres s’appliquent à l’agent en cours d’exécution, mais chaque agent en possède quelques-uns qui nécessitent un nouveau processus. LeapMux redémarre alors l’agent dans le même onglet, et la conversation se poursuit. Si le nouveau processus ne démarre pas, consultez la section [L’agent ne démarre pas](#the-agent-fails-to-start).
+
+## Je ne peux pas copier une image depuis la discussion {#i-cannot-copy-an-image-from-the-chat}
+
+Ouvrez LeapMux en HTTPS ou sur localhost. Autorisez le navigateur à écrire dans le presse-papiers. Si le navigateur ne peut pas copier l’image, cliquez sur **Download Image**. Si le téléchargement échoue, vérifiez que le navigateur autorise les téléchargements et qu’il reste assez d’espace libre à l’emplacement choisi.
 
 ## Un terminal n’accepte aucune saisie et affiche « Press Enter to restart » {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

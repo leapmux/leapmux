@@ -15,6 +15,20 @@ afterEach(() => {
 })
 
 describe('PanZoomImage', () => {
+  it('leaves the caller’s blob URLs intact on replacement, load failure and unmount', () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const [src, setSrc] = createSignal('blob:preview')
+    const view = render(() => <PanZoomImage src={src()} name="Preview" />)
+    fireEvent.load(screen.getByRole('img'))
+    setSrc('blob:broken')
+    fireEvent.error(screen.getByRole('img'))
+    expect(screen.getByRole('status')).toHaveTextContent('Image preview is unavailable.')
+    setSrc('blob:replacement')
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:replacement')
+    view.unmount()
+    expect(revoke).not.toHaveBeenCalled()
+  })
+
   it('keeps decoded pixels until a current load and revokes each URL once', async () => {
     installControllableResizeObserver()
     let next = 0

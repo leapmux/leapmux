@@ -283,8 +283,7 @@ export interface FileTab extends BaseTab {
 }
 
 /**
- * IMAGE tab. One image an agent returned inside one chat message, opened on its
- * own so it can be zoomed.
+ * An IMAGE tab displays one tool image or Mermaid diagram from a chat message.
  *
  * A REFERENCE, not the bytes: `(agentId, seq, imageIndex)` addresses the image
  * and the client resolves it from the chat store, or with one

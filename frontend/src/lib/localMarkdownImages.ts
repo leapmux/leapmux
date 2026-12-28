@@ -84,6 +84,14 @@ interface InFlightEntry {
 
 function noopRelease(): void {}
 
+// The CSP permits blob URLs in images but forbids fetching them. Keep the
+// original Blob available for download for exactly the lifetime of its URL.
+const liveBlobs = new Map<string, Blob>()
+
+export function localMarkdownImageBlob(url: string): Blob | undefined {
+  return liveBlobs.get(url)
+}
+
 const blobCache = new Map<string, CacheEntry>()
 const scopeImageCache = new Map<string, CacheEntry>()
 const scopeImageByPath = new Map<string, CacheEntry>()
@@ -120,6 +128,7 @@ function revokeEntry(entry: CacheEntry): void {
   if (entry.revoked)
     return
   entry.revoked = true
+  liveBlobs.delete(entry.result.url)
   URL.revokeObjectURL(entry.result.url)
 }
 
@@ -554,6 +563,7 @@ function settleFlight(
       else {
         const blob = new Blob([outcome.bytes as BlobPart], { type: outcome.mime })
         const url = URL.createObjectURL(blob)
+        liveBlobs.set(url, blob)
         const result: Extract<LocalMarkdownImageResult, { kind: 'ok' }> = {
           kind: 'ok',
           url,

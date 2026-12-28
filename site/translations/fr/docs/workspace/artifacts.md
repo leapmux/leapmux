@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
-source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
+source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -20,7 +20,7 @@ Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme
 3. Lisez l’artefact et demandez une modification à l’agent.
 4. L’agent publie une nouvelle version. Un bouton comme **View Version 2** apparaît dans l’en-tête de l’onglet. Cliquez dessus pour voir la nouvelle version.
 
-{{< screenshot src="interactive-artifacts" alt="Un onglet d’artefact avec un diagramme Mermaid. L’en-tête contient le titre, le menu des versions, Preview et Source, un lien vers le message, et des icônes pour enregistrer, copier le lien, exporter et télécharger." caption="Un onglet d’artefact. Le menu des versions, à côté du titre, répertorie chaque version." >}}
+{{< screenshot src="interactive-artifacts" alt="Un diagramme Mermaid dans un onglet d’artefact. L’en-tête contient le menu des versions, Preview et Source, ainsi que des boutons pour copier, télécharger et agrandir le diagramme. Les commandes de zoom se trouvent au-dessus du dessin." caption="Un onglet d’artefact. Le menu des versions, à côté du titre, répertorie chaque version." >}}
 
 Les agents apprennent à publier grâce aux [skills de LeapMux](/docs/cli/agent-skills/).
 
@@ -43,7 +43,8 @@ Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une
 
 | Type | Actions possibles dans l’onglet |
 | --- | --- |
-| Markdown, diagramme, tableau, carrousel, graphique | Lisez-le ou affichez sa vue **Source** |
+| Markdown, tableau, carrousel, graphique | Lisez-le ou affichez sa vue **Source** |
+| Diagramme Mermaid | Zoomez, déplacez le diagramme et agrandissez-le, ou affichez sa vue **Source** |
 | CSV et TSV | Lisez-le sous forme de tableau. Les valeurs comme `0042` conservent leurs zéros |
 | Image et SVG | Zoomez, déplacez l’image et comparez deux versions avec **Compare** |
 | PDF | Tournez les pages et zoomez |
@@ -52,7 +53,7 @@ Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une
 
 - **Changer de version :** ouvrez le menu à côté du titre, par exemple **Version 1**. L’onglet conserve votre version jusqu’à ce que vous en choisissiez une autre.
 - **Comparer deux images :** cliquez sur **Compare**, choisissez l’autre version, puis **Swipe**, **Overlay** ou **Split**. Ce bouton apparaît lorsqu’une image ou un SVG a deux versions.
-- **Zoomer sur une image :** maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez l’image. Faites-la glisser pour la déplacer.
+- **Zoomer sur une image ou un diagramme :** maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez avec deux doigts. Faites glisser le contenu pour le déplacer.
 - **Revenir à la discussion :** cliquez sur **Message** pour voir le message qui a publié l’artefact.
 - **Naviguer entre les titres Markdown :** dans **Preview**, un long artefact Markdown comportant au moins deux titres affiche un panneau flottant **Contents** en haut à droite. Cliquez sur un titre pour y accéder, ou utilisez **Minimize Table of Contents** et **Show Table of Contents** pour replier ou déplier le panneau.
 
@@ -77,15 +78,19 @@ Une citation extraite d’une page web indique aussi à l’agent que le texte e
 ## Exporter et créer un lien {#export-and-link}
 
 - **Envoyer l’artefact à quelqu’un :** cliquez sur **Export as HTML**. Vous obtenez un fichier unique qui s’ouvre dans n’importe quel navigateur web sans connexion réseau. Les fichiers PDF, les fichiers HTML et les autres fichiers n’ont qu’un bouton de téléchargement.
+- **Copier une image :** cliquez sur **Copy Image** dans l’en-tête pour copier l’image au format PNG. Dans le cas d’une animation, le fichier PNG ne contient qu’une seule image.
+- **Obtenir un diagramme Mermaid :** dans **Preview**, cliquez sur **Copy Source** dans l’en-tête pour copier le texte ou sur **Download SVG** pour télécharger le dessin. Pour enregistrer le fichier d’origine, ouvrez **More Artifact Actions** (`⋯`) et cliquez sur **Download Original**.
 - **Obtenir le fichier d’origine :** cliquez sur **Download Original**, ou sur **Download HTML Source** pour une page HTML.
 - **Obtenir un tableau pour un document :** cliquez sur **Copy as Markdown** sur un tableau CSV ou TSV.
 - **Créer un lien vers une version :** cliquez sur **Copy Version Link**. Le lien ne s’ouvre qu’avec votre propre compte : il ne permet donc pas de partager l’artefact. Dans LeapMux Desktop en mode Solo, ce bouton n’apparaît qu’après l’ajout d’une adresse dans **Preferences → Administration → Network Access**.
 
-Sur un téléphone, ces actions se trouvent dans le menu **More** (`⋯`).
+Dans un onglet étroit, certaines actions passent dans le menu **More Artifact Actions** (`⋯`).
 
 ## Retrouver un artefact {#find-an-artifact-again}
 
 La section **Artifacts** de la barre latérale droite répertorie ce que vous avez conservé dans cet espace de travail. Choisissez **All** pour voir les artefacts de tous les espaces de travail. Vous pouvez effectuer une recherche et filtrer par type et par machine.
+
+Lorsque l’espace de travail utilise plusieurs [Workers](/docs/machines/workers/), l’icône qui précède le titre de chaque artefact indique quel Worker l’héberge. Placez le pointeur sur l’icône pour voir le nom du Worker.
 
 Cliquez sur **Expand to Tab** pour ouvrir **Artifacts Library**, qui contient un tableau que vous pouvez trier. Sélectionnez des lignes dans ce tableau pour masquer plusieurs artefacts à la fois.
 

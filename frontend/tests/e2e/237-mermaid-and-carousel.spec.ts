@@ -333,6 +333,15 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await expect(slide2).not.toHaveAttribute('inert')
     await expect(slide2.locator('[data-mermaid-block] svg')).toBeVisible()
 
+    await carousel.getByRole('button', { name: 'Expand Slides' }).click()
+    await dialog.getByRole('button', { name: 'Expand Diagram' }).click()
+    const diagram = page.getByTestId('mermaid-expand-dialog')
+    await diagram.getByRole('button', { name: 'Open in Tab' }).click()
+    await expect(diagram).toBeHidden()
+    await expect(page.getByTestId('image-tab-header')).toBeVisible()
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('[data-panzoom-surface]:visible')).toContainText('SlideThreeEnd')
+
     await monitors.expectClean()
   })
 

@@ -1,7 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR, TOC_RIGHT_OFFSET_VAR } from '~/components/chat/chatChromeVars'
 import { controlReset } from '~/styles/shared.css'
-import { breakpoints } from '~/styles/tokens'
 
 const ARTIFACT_CARD_BORDER_PX = 1
 const ARTIFACT_CARD_BODY_PAD = 'var(--space-3)'
@@ -499,60 +498,6 @@ export const artifactReaderPane = style({
   overflow: 'hidden',
 })
 
-export const artifactReaderHeader = style({
-  'display': 'flex',
-  'flexDirection': 'row',
-  'alignItems': 'center',
-  'justifyContent': 'space-between',
-  'flexWrap': 'nowrap',
-  'gap': 'var(--space-2)',
-  'flexShrink': 0,
-  'minHeight': '40px',
-  'padding': 'var(--space-1) var(--space-3)',
-  'borderBottom': '1px solid var(--border)',
-  'background': 'var(--background)',
-  'position': 'relative',
-  'zIndex': 10,
-  'minWidth': 0,
-  '@media': {
-    [`(max-width: ${breakpoints.md - 1}px)`]: {
-      padding: 'var(--space-1) var(--space-2)',
-      gap: 'var(--space-1)',
-    },
-  },
-})
-
-export const artifactHeaderLeading = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-2)',
-  'minWidth': 0,
-  'flex': '1 1 auto',
-  '@media': {
-    [`(max-width: ${breakpoints.md - 1}px)`]: {
-      gap: 'var(--space-1)',
-    },
-  },
-})
-
-export const artifactHeaderTitle = style({
-  display: 'flex',
-  fontSize: 'var(--text-6)',
-  fontWeight: 600,
-  lineHeight: 1.25,
-  color: 'var(--foreground)',
-  margin: 0,
-  minWidth: 0,
-})
-
-export const artifactHeaderControls = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'nowrap',
-  gap: 'var(--space-1)',
-  flexShrink: 0,
-})
-
 export const artifactHeaderDivider = style({
   width: '1px',
   height: '16px',
@@ -851,6 +796,16 @@ export const artifactSelectedRow = style({
 })
 
 export const artifactPanZoomTab = style({
+  flex: 1,
+  minHeight: 0,
+})
+
+// Keep the inset for text, loading indicators and errors. A media preview fills the reader.
+globalStyle(`${artifactReaderBody}:has(> .${artifactPanZoomTab})`, {
+  padding: 0,
+})
+
+export const artifactCompareViewport = style({
   flex: 1,
   minHeight: '20rem',
   borderRadius: 'var(--radius-medium)',

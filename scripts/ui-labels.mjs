@@ -67,6 +67,10 @@ const ACTION_ATTRIBUTES = new Map([
     ['label'],
   ],
   [
+    'ExpandedViewer',
+    ['title'],
+  ],
+  [
     'HeaderLinkButton',
     ['tooltip'],
   ],

@@ -4578,6 +4578,32 @@ describe('ChatView', () => {
     expect(screen.queryByTestId('message-bubble')).not.toBeInTheDocument()
   })
 
+  it('expands an embedded Markdown image without a tab handler and closes it when the chat becomes inactive', async () => {
+    using _complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+    const src = 'data:image/png;base64,iVBORw0KGgo='
+    const messages = [makeMessage('assistant', `![Preview](${src}) ![](${src}) [![Link](${src})](https://example.com)`)]
+    const [active, setActive] = createSignal(true)
+    const view = render(() => (
+      <PreferencesProvider>
+        <ChatView messages={messages} tabActive={active()} />
+      </PreferencesProvider>
+    ))
+    await reportChatViewportSize(view)
+    await settleWorkerReplies()
+    const preview = within(view.container).getByAltText('Preview')
+    expect(within(view.container).getByRole('button', { name: 'Open Image' })).toHaveAttribute('alt', '')
+    expect(within(view.container).getByAltText('Link')).not.toHaveAttribute('role')
+    expect(preview).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(preview, { key: 'Enter' })
+    const dialog = screen.getByRole('dialog', { name: 'Image' })
+    expect(within(dialog).getByAltText('Preview')).toHaveAttribute('src', src)
+    expect(within(dialog).queryByRole('button', { name: 'Open in Tab' })).toBeNull()
+    setActive(false)
+    expect(dialog).not.toBeInTheDocument()
+    setActive(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('keeps an expanded mermaid diagram open when agent lifecycle callbacks or sibling context lookups update', async () => {
     const diagramMsg: AgentChatMessage = {
       ...makeMessage('assistant', '```mermaid\nflowchart LR\n  A --> B\n```', 'msg-mmd-expand'),

@@ -30,12 +30,7 @@ describe('artifacts.css', () => {
     expect(badge).toContain('whiteSpace: \'normal\'')
   })
 
-  it('limits the sidebar Worker badge while leaving clipping to ClippedText', () => {
-    const badge = extractStyleCallBlock(librarySource, 'sectionRowWorkerBadge')
-    expect(badge).toContain('maxWidth: \'40%\'')
-    expect(badge).toContain('flexShrink: 1')
-    expect(badge).not.toContain('textOverflow')
-
+  it('leaves clipping of sidebar titles and metadata to ClippedText', () => {
     const title = extractStyleCallBlock(librarySource, 'sectionRowTitle')
     expect(title).not.toContain('textOverflow')
     expect(title).not.toContain('whiteSpace')
@@ -65,13 +60,14 @@ describe('artifacts.css', () => {
     expect(pane).toContain(`overflow: 'hidden'`)
   })
 
-  it('pins a single-row artifactReaderHeader at the top and scrolls artifactReaderBody', () => {
-    const header = extractStyleCallBlock(source, 'artifactReaderHeader')
+  it('pins the shared header above the scrollable artifact body', () => {
+    const viewerStyles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../common/ViewerHeader.css.ts'), 'utf8')
+    const header = extractStyleCallBlock(viewerStyles, 'header')
     expect(header).toContain(`'flexDirection': 'row'`)
     expect(header).toContain(`'flexWrap': 'nowrap'`)
     expect(header).toContain(`'flexShrink': 0`)
 
-    const title = extractStyleCallBlock(source, 'artifactHeaderTitle')
+    const title = extractStyleCallBlock(viewerStyles, 'title')
     expect(title).toContain(`display: 'flex'`)
     expect(title).toContain(`fontSize: 'var(--text-6)'`)
     expect(title).toContain('minWidth: 0')

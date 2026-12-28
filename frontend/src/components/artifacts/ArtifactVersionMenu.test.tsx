@@ -34,10 +34,11 @@ function revisionView(fields: {
 }
 
 describe('ArtifactVersionMenu', () => {
-  it('opens a revision with the returned access source when it has no transcript origin', () => {
+  it.each([false, true])('opens a revision without a transcript origin using the returned access source (compact=%s)', (compact) => {
     const onOpen = vi.fn()
     render(() => (
       <ArtifactVersionMenu
+        compact={compact}
         versions={[
           revisionView({ revisionId: 'newer', ordinal: 2n, title: 'Newer report' }),
         ]}
@@ -50,7 +51,10 @@ describe('ArtifactVersionMenu', () => {
         onRetry={vi.fn()}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'View Version 2' }))
+    expect(screen.getByRole('button', { name: 'Version 1' })).toHaveTextContent(compact ? 'v1' : 'Version 1')
+    const update = screen.getByRole('button', { name: 'View Version 2' })
+    expect(update).toHaveTextContent(compact ? 'v2' : 'View Version 2')
+    fireEvent.click(update)
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: 'family', revisionId: 'newer' }),
       source: address.source,

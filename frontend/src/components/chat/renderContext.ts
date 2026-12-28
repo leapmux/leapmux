@@ -12,6 +12,7 @@ import type { ToolCall } from './model/toolCall'
 import type { RenderReadiness } from './renderReadiness'
 import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
+import type { MarkdownMermaidSegment } from '~/lib/markdownSegments'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 
@@ -23,6 +24,8 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 export interface MarkdownRenderContext {
   artifact?: ArtifactInlineContext | undefined
   sourceViewInParent?: boolean
+  /** Open a diagram from this document or its published version. */
+  openMermaidInTab?: ((diagram: MarkdownMermaidSegment) => void) | undefined
   artifactBlocks?: boolean | undefined
   /** Opt-in: emit `data-md-line-start`/`data-md-line-end` and `anchors` line map for file previews. */
   sourceLines?: boolean | undefined
@@ -259,8 +262,7 @@ export interface ImageRenderActions {
   /** The file-backed images of the row: their reads, and what the host holds of them. */
   files: FileImageSource
   /**
-   * Open one image this row drew in its own tab. Absent when the host has no handler:
-   * the image view then draws the image with no button (see ImageResultView).
+   * Open the image in its own tab. ChatView offers this action inside the expanded viewer.
    */
   openImage?: (image: { index: number, filePath?: string, title?: string }) => void
   /**

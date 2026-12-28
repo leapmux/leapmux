@@ -1,10 +1,12 @@
 import type { JSX } from 'solid-js'
-import type { MarkdownRenderContext } from './renderContext'
+import type { MermaidViewportOptions } from './MermaidBlock'
+import type { ImageRenderActions, MarkdownRenderContext } from './renderContext'
 import type {
   MarkdownSegment,
   RenderedMarkdown,
 } from '~/lib/markdownSegments'
 import { createEffect, createMemo, Match, Show, Switch } from 'solid-js'
+import { mermaidDiagrams } from '~/lib/markdownSegments'
 import { prefetchMarkdownDocument } from '~/lib/renderMarkdown'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { CarouselBlock } from './CarouselBlock'
@@ -13,6 +15,8 @@ import { MarkdownHtmlBody } from './markdownHtmlSegment'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
 import { markdownDocumentForContext, rowCachedMarkdownDocument } from './markdownRendering'
 import { MarkdownSegmentList } from './MarkdownSegmentList'
+import { MermaidBlock } from './MermaidBlock'
+import { overlayRenderContext } from './renderContext'
 import { useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import { SKELETON_LINE_PITCH_PX, SkeletonLines } from './widgets/ChatRowSkeleton'
 
@@ -42,6 +46,7 @@ function MarkdownPendingSkeleton(props: { text: string }): JSX.Element {
 function RichMarkdownBody(props: {
   segments: () => readonly MarkdownSegment[]
   context?: MarkdownRenderContext | undefined
+  onOpenDiagram?: ImageRenderActions['openImage']
   class?: string | undefined
   outputPreview?: boolean | undefined
   disableLinkTooltips?: boolean | undefined
@@ -50,6 +55,19 @@ function RichMarkdownBody(props: {
   const localLinks = useMarkdownLocalLinks()
   const localLinksActive = () => Boolean(localLinks?.workerId) && props.nonInteractive !== true
   const blockKeyPrefix = createMemo(() => props.context?.blockKeyPrefix ?? '')
+
+  const context = createMemo(() => {
+    const open = props.onOpenDiagram
+    if (!open)
+      return props.context
+    return overlayRenderContext<MarkdownRenderContext>(props.context, {
+      openMermaidInTab: (diagram) => {
+        const index = mermaidDiagrams(props.segments()).indexOf(diagram)
+        if (index >= 0)
+          open({ index, title: 'Mermaid diagram' })
+      },
+    })
+  })
 
   return (
     <div
@@ -66,7 +84,7 @@ function RichMarkdownBody(props: {
         segments={props.segments()}
         blockKeyPrefix={blockKeyPrefix()}
         htmlSegmentClass={markdownHtmlSegment}
-        context={props.context}
+        context={context()}
         disableLinkTooltips={props.disableLinkTooltips}
         nonInteractive={props.nonInteractive}
         renderCarousel={(carouselSeg, key) => (
@@ -74,7 +92,7 @@ function RichMarkdownBody(props: {
             slides={carouselSeg().slides}
             open={carouselSeg().open}
             blockKey={key()}
-            context={props.context}
+            context={context()}
             disableLinkTooltips={props.disableLinkTooltips}
             nonInteractive={props.nonInteractive}
           />
@@ -101,6 +119,10 @@ function RichMarkdownBody(props: {
 export function MarkdownText(props: {
   text: string
   context?: MarkdownRenderContext | undefined
+  /** A standalone diagram can use the whole viewer. Mixed Markdown keeps its individual cards. */
+  diagramViewport?: MermaidViewportOptions | undefined
+  /** Only a complete assistant message can address diagrams by their position in the document. */
+  onOpenDiagram?: ImageRenderActions['openImage']
   /** The class of the body element. Defaults to `markdownContent`. */
   class?: string
   /** Mark the body as returned tool output; see CollapsibleContentProps.outputPreview. */
@@ -157,6 +179,15 @@ export function MarkdownText(props: {
   })
 
   const doc = createMemo(() => docState().doc)
+  const soleDiagram = createMemo(() => {
+    if (!props.diagramViewport || props.nonInteractive)
+      return undefined
+    const current = doc()
+    if (current?.kind !== 'rich' || current.segments.length !== 1)
+      return undefined
+    const segment = current.segments[0]
+    return segment?.kind === 'mermaid' ? segment : undefined
+  })
   const docPending = () => doc() === undefined
   const docReplacing = () => docState().replacing
   const drawsOwnSkeleton = useRenderReadiness(() => props.context, docPending)
@@ -194,8 +225,22 @@ export function MarkdownText(props: {
             isDocumentRoot={true}
           />
         </Match>
+        <Match when={soleDiagram()}>
+          {diagram => (
+            <MermaidBlock
+              source={diagram().source}
+              sourceHtml={diagram().sourceHtml}
+              open={diagram().open}
+              context={props.context}
+              blockKey={`${props.context?.blockKeyPrefix ?? ''}m:0`}
+              disableLinkTooltips={props.disableLinkTooltips}
+              viewport={props.diagramViewport}
+            />
+          )}
+        </Match>
         <Match when={doc()?.kind === 'rich'}>
           <RichMarkdownBody
+            onOpenDiagram={props.onOpenDiagram}
             segments={() => {
               const current = doc()
               return current?.kind === 'rich'

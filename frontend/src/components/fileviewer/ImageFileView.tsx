@@ -74,6 +74,7 @@ export function ImageFileView(props: {
       content={props.content}
       mimeType={sniffImageMime(props.filePath, props.content)}
       name={basename(props.filePath)}
+      fileName={props.filePath}
       panState={panState}
       zoom={zoom()}
       onZoomChange={setZoom}

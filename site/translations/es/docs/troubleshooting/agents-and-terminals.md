@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes y terminales"
 description: "Soluciones para un agente que falta, no se inicia o no responde, una terminal que finalizó, un shell que falta y el error “no Hub selected” en una pestaña."
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 Esta página le ayuda cuando un agente o una terminal no se inicia, no responde o se comporta de forma distinta a como lo hace en su propio shell. Haga cada comprobación en la máquina que ejecuta el agente. La forma más rápida es usar una pestaña de terminal de LeapMux en esa máquina, salvo cuando un paso le pida que use su propia terminal.
@@ -85,6 +85,10 @@ La página [Poner en cola y programar mensajes, y reorientar al agente](/docs/ag
 ## El agente se reinicia cuando cambio un ajuste {#the-agent-restarts-after-i-change-a-setting}
 
 Es normal. La mayoría de los ajustes se aplican al agente en ejecución, pero cada agente tiene algunos que necesitan un proceso nuevo. En ese caso, LeapMux reinicia el agente en la misma pestaña y la conversación continúa. Si el nuevo proceso no se inicia, consulte [El agente no se inicia](#the-agent-fails-to-start).
+
+## No puedo copiar una imagen del chat {#i-cannot-copy-an-image-from-the-chat}
+
+Abra LeapMux mediante HTTPS o en localhost. Permita que el navegador escriba en el portapapeles. Si el navegador no puede copiar la imagen, haga clic en **Download Image**. Si la descarga falla, compruebe que el navegador permite las descargas y que hay suficiente espacio libre en el destino.
 
 ## Una terminal no admite entrada y muestra “Press Enter to restart” {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

@@ -103,17 +103,20 @@ const ArchivedFilePreviewDialog: Component<{
   return (
     <Dialog
       title={title()}
+      viewer
       huge
       data-testid="archived-file-preview-dialog"
       onClose={props.onClose}
     >
       <div class={styles.previewBody}>
-        <div class={styles.previewNotice} data-testid="archived-file-preview-notice">
-          Live file on disk (read-only) — archived workspace
-        </div>
         <div class={styles.previewPane}>
           <MarkdownLocalLinkProvider value={localLinkContext}>
             <FileViewer
+              headerNotice={(
+                <div class={styles.previewNotice} data-testid="archived-file-preview-notice">
+                  Live file on disk (read-only) — archived workspace
+                </div>
+              )}
               workerOnline={props.isViewerWorkerOnline?.(props.preview.workerId)}
               workerId={props.preview.workerId}
               filePath={props.preview.filePath}
@@ -195,6 +198,7 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
       >
         {item => (
           <Dialog
+            viewer
             title={item.title || 'Image'}
             huge
             data-testid="archived-image-preview-dialog"

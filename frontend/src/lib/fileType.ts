@@ -1,4 +1,4 @@
-import { extname } from './paths'
+import { basename, extname } from './paths'
 
 // Single source of truth for image extension → MIME-type mapping.
 // `IMAGE_EXTENSIONS` is derived from these keys so adding a new image
@@ -148,6 +148,14 @@ const IMAGE_HEADER_DECODER = new TextDecoder('latin1')
 /** MIME type for an image path; see `imageMimeFromExt`. */
 export function getImageMimeType(path: string): string {
   return imageMimeFromExt(extname(path))
+}
+
+export function imageDownloadName(mime: string, path?: string): string {
+  const name = path && basename(path, 'win32')
+  if (name && isImageExtension(name) && getImageMimeType(name) === mime && !/[:"<>*?|\p{Cc}\p{Cf}]/u.test(name))
+    return name
+  const extension = Object.keys(IMAGE_MIME_BY_EXT).find(ext => IMAGE_MIME_BY_EXT[ext] === mime)
+  return `image.${extension ?? 'bin'}`
 }
 
 function isAvifFtypBox(bytes: Uint8Array, head: string): boolean {

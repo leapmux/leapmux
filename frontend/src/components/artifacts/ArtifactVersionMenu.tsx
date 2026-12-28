@@ -45,6 +45,7 @@ function formatRevisionTime(createdAt: string): { age: string, full: string } | 
 export interface ArtifactVersionMenuProps {
   versions: readonly ArtifactRevisionView[]
   current: bigint
+  compact?: boolean
   currentTitle?: string | undefined
   earlier: bigint
   loading: boolean
@@ -93,9 +94,10 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
             type="button"
             class={artifactVersionTrigger}
             data-testid="artifact-version-trigger"
+            aria-label={`Version ${props.current}`}
             {...triggerProps}
           >
-            <span>{`Version ${props.current}`}</span>
+            <span>{props.compact ? `v${props.current}` : `Version ${props.current}`}</span>
             <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
           </button>
         )}
@@ -194,7 +196,14 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
         : undefined}
       >
         {view => (
-          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View Version ${view().revision?.ordinal}`}</button>
+          <button
+            type="button"
+            class={artifactVersionUpdateButton}
+            aria-label={`View Version ${view().revision?.ordinal}`}
+            onClick={() => open(view())}
+          >
+            {props.compact ? `v${view().revision?.ordinal}` : `View Version ${view().revision?.ordinal}`}
+          </button>
         )}
       </Show>
     </div>

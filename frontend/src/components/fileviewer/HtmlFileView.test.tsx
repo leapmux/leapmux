@@ -411,7 +411,7 @@ describe('HtmlFileView', () => {
     // Fresh ready handle resolves `#summary` and consumes without switching to Source.
     const freshScrollToId = vi.fn((frag: string) => frag === 'summary')
     latestOnAnchorHandle?.({ status: 'ready', scrollToId: freshScrollToId })
-    expect(freshScrollToId).toHaveBeenCalledWith('summary', expect.any(Number))
+    expect(freshScrollToId).toHaveBeenCalledWith('summary')
     expect(onConsumed).toHaveBeenCalledWith(1)
     expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
 

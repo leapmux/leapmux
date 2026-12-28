@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
+source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -20,7 +20,7 @@ Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, e
 3. Lesen Sie das Ergebnis und bitten Sie den Agent um eine Änderung.
 4. Der Agent veröffentlicht eine neue Version. In der Kopfzeile des Tabs erscheint eine Schaltfläche wie **View Version 2**. Klicken Sie darauf, um die neue Version zu sehen.
 
-{{< screenshot src="interactive-artifacts" alt="Ein Artefakt-Tab mit einem Mermaid-Diagramm. Die Kopfzeile enthält den Titel, das Versionsmenü, Preview und Source, einen Link zurück zur Nachricht und Symbole zum Speichern, Verlinken, Exportieren und Herunterladen." caption="Das Versionsmenü neben dem Titel eines Artefakt-Tabs listet jede Version auf." >}}
+{{< screenshot src="interactive-artifacts" alt="Ein Mermaid-Diagramm in einem Artefakt-Tab. Die Kopfzeile enthält das Versionsmenü, Preview und Source sowie Schaltflächen zum Kopieren, Herunterladen und Öffnen des Diagramms in der Großansicht. Die Zoomsteuerung befindet sich über der Zeichnung." caption="Das Versionsmenü neben dem Titel eines Artefakt-Tabs listet jede Version auf." >}}
 
 Agents lernen das Veröffentlichen aus den [Skills von LeapMux](/docs/cli/agent-skills/).
 
@@ -43,7 +43,8 @@ Klicken Sie auf der Zeichnung auf **Turn into Artifact**, um sie aufzubewahren. 
 
 | Art | Was Sie im Tab tun können |
 | --- | --- |
-| Markdown, Diagramm, Tabelle, Karussell, Grafik | Lesen oder den Quelltext unter **Source** ansehen |
+| Markdown, Tabelle, Karussell, Grafik | Lesen oder den Quelltext unter **Source** ansehen |
+| Mermaid-Diagramm | Das Diagramm zoomen, verschieben und in der Großansicht öffnen oder den Quelltext unter **Source** ansehen |
 | CSV und TSV | Als Tabelle lesen. Werte wie `0042` behalten ihre Nullen |
 | Bild und SVG | Zoomen, verschieben und mit **Compare** zwei Versionen vergleichen |
 | PDF | Blättern und zoomen |
@@ -52,7 +53,7 @@ Klicken Sie auf der Zeichnung auf **Turn into Artifact**, um sie aufzubewahren. 
 
 - **Die Version wechseln:** Öffnen Sie das Menü neben dem Titel, zum Beispiel **Version 1**. Der Tab bleibt bei Ihrer Version, bis Sie eine andere auswählen.
 - **Zwei Bilder vergleichen:** Klicken Sie auf **Compare**, wählen Sie die andere Version aus und wählen Sie **Swipe**, **Overlay** oder **Split**. Diese Schaltfläche erscheint, wenn ein Bild oder eine SVG-Datei zwei Versionen hat.
-- **Ein Bild zoomen:** Halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben.
+- **Ein Bild oder ein Diagramm zoomen:** Halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild oder das Diagramm, um es zu verschieben.
 - **Zum Chat zurückkehren:** Klicken Sie auf **Message**, um die Nachricht zu sehen, mit der das Artefakt veröffentlicht wurde.
 - **Zwischen Markdown-Überschriften springen:** In **Preview** zeigt ein langes Markdown-Artefakt mit zwei oder mehr Überschriften oben rechts ein schwebendes Panel **Contents**. Klicken Sie auf eine Überschrift, um dorthin zu springen, oder verwenden Sie **Minimize Table of Contents** und **Show Table of Contents**, um das Panel einzuklappen oder aufzuklappen.
 
@@ -77,15 +78,19 @@ Ein Zitat aus einer Webseite teilt dem Agent außerdem mit, dass es sich bei dem
 ## Exportieren und verlinken {#export-and-link}
 
 - **An jemanden senden:** Klicken Sie auf **Export as HTML**. Sie erhalten eine einzelne Datei, die sich ohne Netzwerkverbindung in jedem Webbrowser öffnen lässt. PDF-Dateien, HTML-Dateien und andere Dateien haben nur eine Schaltfläche zum Herunterladen.
+- **Ein Bild kopieren:** Klicken Sie in der Kopfzeile auf **Copy Image**, um das Bild als PNG zu kopieren. Bei einer Animation enthält die PNG-Datei nur ein Einzelbild.
+- **Ein Mermaid-Diagramm exportieren:** In der Kopfzeile der Ansicht **Preview** kopieren Sie mit **Copy Source** den Quelltext oder laden mit **Download SVG** die Zeichnung herunter. Um die Originaldatei zu speichern, öffnen Sie **More Artifact Actions** (`⋯`) und klicken Sie auf **Download Original**.
 - **Die Originaldatei erhalten:** Klicken Sie auf **Download Original** oder bei einer HTML-Seite auf **Download HTML Source**.
 - **Eine Tabelle für ein Dokument erhalten:** Klicken Sie bei einer CSV- oder TSV-Tabelle auf **Copy as Markdown**.
 - **Eine bestimmte Version verlinken:** Klicken Sie auf **Copy Version Link**. Der Link lässt sich nur mit Ihrem eigenen Konto öffnen. Sie können das Artefakt damit also nicht für andere freigeben. In LeapMux Desktop im Solo-Modus erscheint diese Schaltfläche erst, nachdem Sie unter **Preferences → Administration → Network Access** eine Adresse hinzugefügt haben.
 
-Auf einem Smartphone befinden sich diese Aktionen im Menü **More** (`⋯`).
+In einem schmalen Tab finden Sie einige Aktionen im Menü **More Artifact Actions** (`⋯`).
 
 ## Ein Artefakt wiederfinden {#find-an-artifact-again}
 
 Der Abschnitt **Artifacts** der rechten Seitenleiste listet auf, was Sie in diesem Workspace aufbewahrt haben. Wählen Sie **All**, um die Artefakte aller Workspaces zu sehen. Sie können suchen sowie nach Art und nach Rechner filtern.
+
+Wenn der Workspace mehrere [Worker](/docs/machines/workers/) nutzt, erkennen Sie am Symbol vor dem Titel jedes Artefakts, auf welchem Worker es liegt. Zeigen Sie auf das Symbol, um den Namen des Workers zu sehen.
 
 Klicken Sie auf **Expand to Tab**, um die **Artifacts Library** mit einer sortierbaren Tabelle zu öffnen. Markieren Sie dort Zeilen, um mehrere Artefakte auf einmal auszublenden.
 

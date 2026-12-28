@@ -3,12 +3,12 @@ import type { InspectedArtifactRaster } from './artifactRasterSource'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { PanState } from '~/components/common/panZoomController'
 import type { Size2D, ZoomMode } from '~/components/common/panZoomMath'
-import ExternalLink from 'lucide-solid/icons/external-link'
 import { createMemo, Show } from 'solid-js'
 import { useRenderReadiness, useReplacingReadiness } from '~/components/chat/renderReadiness'
-import { Icon } from '~/components/common/Icon'
+import { ImageViewerActions } from '~/components/common/ImageViewerActions'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
+import { ViewerActions } from '~/components/common/viewerActions'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
@@ -32,7 +32,9 @@ export function ArtifactRaster(props: {
   visible: boolean
   inline?: boolean | undefined
   view?: ArtifactRasterView | undefined
-  openImage?: (() => void) | undefined
+  extraActions?: JSX.Element
+  fileName?: string | undefined
+  downloadInHeader?: boolean | undefined
   readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const localView = createArtifactViewState()
@@ -70,23 +72,15 @@ export function ArtifactRaster(props: {
     return { w: dims.width, h: dims.height }
   })
 
-  const hasExtraActions = () => Boolean(props.openImage) || animated()
-
-  const extraActions = () => hasExtraActions()
+  let imageElement: HTMLImageElement | undefined
+  const playbackActions = () => animated()
     ? (
         <>
-          <Show when={props.openImage}>
-            <button type="button" class={panZoomStyles.toolbarTextButton} onClick={() => props.openImage?.()}>
-              <Icon icon={ExternalLink} size="xs" aria-hidden="true" />
-              <span>Open Image</span>
-            </button>
-          </Show>
-          <Show when={animated()}>
-            <RasterPlaybackButton playback={playback} disabled={!url() || failed()} />
-          </Show>
+          {props.inline && props.extraActions}
+          <RasterPlaybackButton playback={playback} disabled={!url() || failed()} />
         </>
       )
-    : undefined
+    : props.inline && props.extraActions
 
   return (
     <>
@@ -102,36 +96,50 @@ export function ArtifactRaster(props: {
         )}
       >
         {imageUrl => (
-          <PanZoomViewport
-            contentSize={contentSize()}
-            panState={view().previewPan}
-            zoom={zoom()}
-            onZoomChange={setZoom}
-            inline={props.inline}
-            checkerboard
-            extraActions={extraActions()}
-            class={props.inline
-              ? artifactPanZoomInline
-              : artifactPanZoomTab}
-          >
-            <img
-              src={imageUrl()}
-              alt={props.title}
-              class={panZoomStyles.imageFrame}
-              draggable={false}
-              style={contentSize()
-                ? {
-                    width: `${contentSize()!.w}px`,
-                    height: `${contentSize()!.h}px`,
-                  }
-                : {
-                    'max-width': '100%',
-                    'max-height': '100%',
-                    'object-fit': 'contain',
-                  }}
-              onError={() => setFailed(true)}
-            />
-          </PanZoomViewport>
+          <>
+            <Show when={!props.inline}>
+              <ViewerActions>
+                <ImageViewerActions
+                  image={() => imageElement}
+                  original={imageRequest()?.blob}
+                  fileName={props.fileName}
+                  downloadInHeader={props.downloadInHeader}
+                />
+                {props.extraActions}
+              </ViewerActions>
+            </Show>
+            <PanZoomViewport
+              contentSize={contentSize()}
+              panState={view().previewPan}
+              zoom={zoom()}
+              onZoomChange={setZoom}
+              inline={props.inline}
+              checkerboard
+              extraActions={playbackActions()}
+              class={props.inline
+                ? artifactPanZoomInline
+                : artifactPanZoomTab}
+            >
+              <img
+                ref={imageElement}
+                src={imageUrl()}
+                alt={props.title}
+                class={panZoomStyles.imageFrame}
+                draggable={false}
+                style={contentSize()
+                  ? {
+                      width: `${contentSize()!.w}px`,
+                      height: `${contentSize()!.h}px`,
+                    }
+                  : {
+                      'max-width': '100%',
+                      'max-height': '100%',
+                      'object-fit': 'contain',
+                    }}
+                onError={() => setFailed(true)}
+              />
+            </PanZoomViewport>
+          </>
         )}
       </Show>
       <Show when={animated() && !preview()?.canPlay}>

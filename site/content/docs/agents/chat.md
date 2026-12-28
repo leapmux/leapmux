@@ -70,9 +70,15 @@ To jump to a prompt or an error, see [Find a Place in a Long Chat](/docs/agents/
 
 ### Images and diagrams
 
-An image in a tool result, such as a screenshot, shows in the chat. Click it to open it in its own tab, where you can zoom. An image larger than 5.25 MiB shows a placeholder instead. LeapMux does not load an image from a web address. It shows a link.
+Click an image in the chat to expand it. Use the zoom controls or pinch to zoom. Drag to move the image. Press `Esc` to return to the chat. If the image is a link, clicking it follows the link.
 
-You can ask an agent for a diagram or a table in the chat. See [Artifacts](/docs/workspace/artifacts/) to open, quote, or keep it.
+**Copy Image** copies the image as a PNG. For an animation, it copies one frame. **Download Image** saves the image, including all frames of an animated tool result. Both buttons appear in the header of the expanded viewer and in file and image tabs.
+
+Click **Open in Tab** in the expanded viewer to keep an image beside the chat. This works for images in tool results and for image files on the agent’s machine. If the tool gives the full path to a file, the tab shows the file on disk.
+
+If an image in a tool result exceeds 5.25 MiB, LeapMux shows a placeholder. LeapMux does not load an image from a web address. It shows a link.
+
+On a Mermaid diagram, click **Expand Diagram**. In the header, use **Copy Source** for the diagram text or **Download SVG** for the drawing. **Open in Tab** opens the diagram from the conversation. To save a version, click **Turn into Artifact** in the chat. See [Artifacts](/docs/workspace/artifacts/) to manage saved versions.
 
 ## Follow goals, to-dos, and subagents
 

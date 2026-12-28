@@ -82,6 +82,30 @@ export type RenderedMarkdown
   = | { kind: 'html', html: string, anchors?: Readonly<Record<string, number>> }
     | { kind: 'rich', segments: readonly MarkdownSegment[], anchors?: Readonly<Record<string, number>> }
 
+function visitSegments(segments: readonly MarkdownSegment[], visit: (segment: MarkdownSegment) => void): void {
+  function walk(segment: MarkdownSegment) {
+    visit(segment)
+    if (segment.kind === 'html' && segment.nestedSlots) {
+      Object.values(segment.nestedSlots).forEach(walk)
+    }
+    else if (segment.kind === 'carousel') {
+      for (const slide of segment.slides)
+        slide.segments.forEach(walk)
+    }
+  }
+  segments.forEach(walk)
+}
+
+/** The source order that Image tabs use, including nested blocks and offscreen slides. */
+export function mermaidDiagrams(segments: readonly MarkdownSegment[]): MarkdownMermaidSegment[] {
+  const diagrams: MarkdownMermaidSegment[] = []
+  visitSegments(segments, (segment) => {
+    if (segment.kind === 'mermaid')
+      diagrams.push(segment)
+  })
+  return diagrams
+}
+
 const FORBIDDEN_SLOT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** Wrap a plain flat HTML string into the fast-path `RenderedMarkdown` union variant. */
@@ -131,27 +155,6 @@ export function renderedMarkdownCharLength(doc: RenderedMarkdown): number {
   return total
 }
 
-function collectSegmentHtml(segment: MarkdownSegment, out: string[]): void {
-  if (segment.kind === 'html') {
-    if (segment.html)
-      out.push(segment.html)
-    if (segment.nestedSlots) {
-      for (const nested of Object.values(segment.nestedSlots))
-        collectSegmentHtml(nested, out)
-    }
-    return
-  }
-  if (segment.kind === 'mermaid' || segment.kind === 'table') {
-    if (segment.sourceHtml)
-      out.push(segment.sourceHtml)
-    return
-  }
-  for (const slide of segment.slides) {
-    for (const child of slide.segments)
-      collectSegmentHtml(child, out)
-  }
-}
-
 /**
  * Collect every HTML fragment inside `doc` (including HTML segments, Mermaid
  * `sourceHtml`, `nestedSlots`, and carousel slides) so syntax-highlight style
@@ -164,8 +167,13 @@ export function collectRenderedMarkdownHtml(doc: RenderedMarkdown): string[] {
       : []
   }
   const out: string[] = []
-  for (const segment of doc.segments)
-    collectSegmentHtml(segment, out)
+  visitSegments(doc.segments, (segment) => {
+    if (segment.kind === 'carousel')
+      return
+    const html = segment.kind === 'html' ? segment.html : segment.sourceHtml
+    if (html)
+      out.push(html)
+  })
   return out
 }
 

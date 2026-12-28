@@ -1,7 +1,7 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
@@ -136,6 +136,43 @@ describe('ArtifactInline', () => {
       rendered.unmount()
       globalThis.ResizeObserver = originalObserver
     }
+  })
+
+  it('opens the published version from an expanded Mermaid diagram', async () => {
+    const ref = { artifactId: publication.artifactId, revisionId: publication.revisionId }
+    const content = new TextEncoder().encode('graph LR\n  A --> B')
+    const source = { reference: { case: 'messageId', value: 'diagram-message' } } as const
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: { ref, kind: ArtifactKind.MERMAID, ordinal: 2n, sourceSize: BigInt(content.length) },
+        source,
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const open = vi.fn()
+    render(() => (
+      <ArtifactInline
+        publication={{ ...publication, artifactKind: ArtifactKind.MERMAID, title: 'Flow', fileName: 'flow.mmd' }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'diagram-message',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+          open,
+        }}
+      />
+    ))
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Diagram' }))
+    const dialog = screen.getByRole('dialog', { name: 'Mermaid diagram' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open in Tab' }))
+    expect(dialog).not.toBeInTheDocument()
+    expect(open.mock.calls[0]?.[0]).toMatchObject({ ref, source })
   })
 
   it('opens a composed artifact from its exact source occurrence', () => {

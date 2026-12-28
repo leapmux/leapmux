@@ -8,7 +8,7 @@ import { markedParagraphs, readRowBox, recordPremeasureCommits, recordRowHeightC
 import { settleFrames, settleTransitions } from '../helpers/frames'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { readToolCall } from '../helpers/providerToolCalls'
-import { expectPngInRequest, expectToolRowImage, runToolImageTurn, solidPngBytes, toolResultImageForName } from '../helpers/toolImages'
+import { expectPngInRequest, expectToolRowImage, openToolImageInTab, runToolImageTurn, solidPngBytes, toolResultImageForName } from '../helpers/toolImages'
 import { chatScrollContainer, readAttached, selectedTabRow, visibleOnly } from '../helpers/ui'
 
 claudeTest.describe('Claude Code images in tool results', () => {
@@ -21,7 +21,7 @@ claudeTest.describe('Claude Code images in tool results', () => {
     })
     await expectToolRowImage(page, image.fileName)
     const toolImage = await toolResultImageForName(page, image.fileName)
-    await toolImage.locator('xpath=..').and(page.getByRole('button', { name: 'Open Image', exact: true })).click()
+    await openToolImageInTab(toolImage)
     await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'file')
     const file = visibleOnly(page.getByTestId('file-viewer-content'))
     const surface = file.locator('[data-panzoom-surface]')
@@ -106,10 +106,19 @@ claudeTest.describe('embedded GIF row heights', () => {
       const image = visibleOnly(list.locator('[data-seq] img')).first()
       await expect(image).toBeVisible()
       const play = list.getByRole('button', { name: 'Play', exact: true })
-      if (name === 'animated')
+      if (name === 'animated') {
         await expect(play).toBeEnabled()
-      else
+        await list.getByRole('button', { name: 'Open Image' }).click()
+        const dialog = page.getByRole('dialog', { name: 'Image', exact: true })
+        await dialog.getByRole('button', { name: 'Play', exact: true }).click()
+        await expect(dialog.getByRole('button', { name: 'Pause' })).toBeEnabled()
+        await dialog.getByRole('button', { name: 'Close' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(play).toBeEnabled()
+      }
+      else {
         await expect(play).toHaveCount(0)
+      }
       const seq = await readAttached(image, 'GIF row sequence', images =>
         images.find(el => el.isConnected)?.closest('[data-seq]')?.getAttribute('data-seq') ?? null)
       await waitForScrollRest(page)

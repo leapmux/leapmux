@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import type { Component, ParentComponent } from 'solid-js'
 import type { ClassifiedEntry } from './chatEntryCache'
 import type { ChatRowItem } from './chatRowItem'
 import type { MessageBubbleHost } from './MessageBubble'
@@ -41,6 +41,7 @@ import { AgentStartupBanner } from './AgentStartupBanner'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
 import { createChatFonts } from './chatFonts'
 import { ChatHiddenPremeasure } from './chatHiddenPremeasure'
+import { ChatImageExpansion } from './ChatImageExpansion'
 import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { createMessageUiState } from './chatMessageUiState'
 import { createOrderedTailReveal } from './chatOrderedReveal'
@@ -1619,6 +1620,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     </div>
   )
 
+  const ChatRowProviders: ParentComponent = rowProps => (
+    <ChatImageExpansion active={props.tabActive ?? true}>
+      <MessageContextMenuHostProvider>{rowProps.children}</MessageContextMenuHostProvider>
+    </ChatImageExpansion>
+  )
+
   return (
     <div
       ref={attachContainerInputListeners}
@@ -1629,7 +1636,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       {/* One shared menu for every row below. The host renders a trigger-less
           popover and is `display: contents`, so it adds no box to this column --
           see ~/styles/popover.css.ts. */}
-      <MessageContextMenuHostProvider>
+      <ChatRowProviders>
         <Show when={timeline.loaded() && timeline.currentEpisode()}>
           {ep => (
             <EpisodeHeader
@@ -2115,7 +2122,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             />
           )}
         </Show>
-      </MessageContextMenuHostProvider>
+      </ChatRowProviders>
     </div>
   )
 }

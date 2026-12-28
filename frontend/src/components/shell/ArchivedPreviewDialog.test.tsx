@@ -28,7 +28,12 @@ vi.mock('~/context/PreferencesContext', () => ({
 vi.mock('~/components/fileviewer/FileViewer', () => ({
   FileViewer: (props: Parameters<typeof FileViewer>[0]) => {
     capturedFileViewerProps.push(props)
-    return <div data-testid="mock-file-viewer">{props.filePath}</div>
+    return (
+      <div data-testid="mock-file-viewer">
+        {props.headerNotice}
+        {props.filePath}
+      </div>
+    )
   },
 }))
 

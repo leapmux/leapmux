@@ -139,6 +139,45 @@ function renderViewer(message: AgentChatMessage | undefined) {
 }
 
 describe('ChatImageViewer', () => {
+  it('resolves a nested diagram by its position in the assistant message', async () => {
+    const message = makeMessage({
+      seq: 7n,
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      content: rawContent({
+        type: 'assistant',
+        message: { role: 'assistant', content: [
+          { type: 'text', text: '```mermaid\ngraph LR\n  A --> B\n```\n\n> ```mermaid\n> graph LR\n>   Build --> Deploy\n> ```' },
+        ] },
+      }),
+    })
+    const view = render(() => (
+      <ChatImageViewer
+        workerId="w-1"
+        agentId="a-1"
+        seq={7n}
+        imageIndex={1}
+        messages={testMessageContext({ fetchMessage: async () => message })}
+      />
+    ))
+    await waitFor(() => expect(view.container.querySelector('[data-panzoom-surface] svg')).toHaveTextContent('Deploy'))
+    expect(view.getByRole('button', { name: 'Copy Source' })).toBeVisible()
+    expect(view.getByRole('button', { name: 'Download SVG' })).toBeVisible()
+    expect(view.queryByRole('button', { name: 'Open in Tab' })).toBeNull()
+  })
+
+  it('reports a missing diagram when its index no longer exists', async () => {
+    const view = renderViewer(makeMessage({
+      seq: 7n,
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      content: rawContent({
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Only text.' }] },
+      }),
+    }))
+    expect(await view.findByText('This diagram is unavailable.')).toBeVisible()
+    expect(view.queryByRole('toolbar')).toBeNull()
+  })
+
   it('draws the image the reference points at, resolved from the loaded window', async () => {
     const { container, fetchMessage } = renderViewer(
       claudeImageMessage([

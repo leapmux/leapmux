@@ -527,6 +527,14 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
       ...ISOLATED_DOCUMENT_CONTEXT_OVERRIDES,
       readiness: undefined,
       rowOffscreen: () => false,
+      // Opening a diagram tab must dismiss the slide deck above the new tab.
+      openMermaidInTab: props.context?.openMermaidInTab
+        ? (diagram) => {
+            const open = props.context?.openMermaidInTab
+            props.onClose()
+            open?.(diagram)
+          }
+        : undefined,
     }),
   )
 
@@ -603,7 +611,7 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
 
   return (
     <Portal>
-      <Dialog huge title="Slides" onClose={props.onClose} data-testid="carousel-expand-dialog">
+      <Dialog huge viewer title="Slides" onClose={props.onClose} data-testid="carousel-expand-dialog">
         <div class={styles.expandedContainer}>
           <div class={styles.searchBar}>
             <div class={styles.searchField}>

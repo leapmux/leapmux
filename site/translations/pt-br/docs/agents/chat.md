@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: a34ca24d3523dacfbe2efedbc6bd60a159680739
+source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -67,9 +67,15 @@ Para ir até um prompt ou um erro, consulte [Encontrar um ponto em um chat longo
 
 ### Imagens e diagramas {#images-and-diagrams}
 
-Uma imagem no resultado de uma ferramenta, como uma captura de tela, aparece no chat. Clique nela para abri-la em uma aba própria, na qual você pode aplicar zoom. No lugar de uma imagem maior que 5,25 MiB, aparece um espaço reservado. O LeapMux não carrega uma imagem de um endereço da web. Ele mostra um link.
+Clique em uma imagem no chat para expandi-la. Use os controles de zoom ou faça o gesto de pinça. Arraste para mover a imagem. Para voltar ao chat, pressione `Esc`. Se a imagem for um link, clicar nela abre o destino do link.
 
-Você pode pedir a um agente um diagrama ou uma tabela no chat. Para abrir, citar ou guardar o resultado, consulte [Artefatos](/docs/workspace/artifacts/).
+**Copy Image** copia a imagem em formato PNG. Se a imagem for uma animação, o botão copia apenas um quadro. **Download Image** salva a imagem. Se a ferramenta retornar uma animação, o download inclui todos os quadros. Os dois botões aparecem no cabeçalho do visualizador expandido e nas abas de arquivo e de imagem.
+
+Para manter uma imagem ao lado do chat, clique em **Open in Tab** no visualizador expandido. Essa opção está disponível para imagens nos resultados das ferramentas e para arquivos de imagem na máquina do agente. Se a ferramenta informar o caminho completo de um arquivo, a aba mostra o arquivo no disco.
+
+Se uma imagem no resultado de uma ferramenta tiver mais de 5,25 MiB, o LeapMux mostra um espaço reservado. O LeapMux não carrega uma imagem de um endereço da web. Ele mostra um link.
+
+Em um diagrama Mermaid, clique em **Expand Diagram**. No cabeçalho, use **Copy Source** para copiar o texto do diagrama ou **Download SVG** para baixar o desenho. **Open in Tab** abre o diagrama da conversa. Para salvar uma versão, clique em **Turn into Artifact** no chat. Para gerenciar as versões salvas, consulte [Artefatos](/docs/workspace/artifacts/).
 
 ## Acompanhar objetivos, tarefas pendentes e subagentes {#follow-goals-to-dos-and-subagents}
 

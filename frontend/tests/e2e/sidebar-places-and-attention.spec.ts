@@ -543,10 +543,10 @@ test.describe('unified flat places and needs attention section', () => {
     const artifactMenuX = await centerXOf(artifactMenuBtn)
     expect(Math.abs(artifactMenuX - artifactsHeaderX), `Artifacts row (${artifactMenuX}) vs header (${artifactsHeaderX})`).toBeLessThanOrEqual(1)
 
-    const artifactGeometry = await artifactRow.evaluate((row) => {
+    const artifactGeometry = await artifactTitle.evaluate((firstLine) => {
+      const row = firstLine.closest('[data-artifact-sidebar-row]')!
       const btn = row.querySelector<HTMLElement>('[data-dropdown-trigger]')!
       const tray = btn.closest('div')!
-      const firstLine = row.querySelector<HTMLElement>('button > span')!
       const rowRect = row.getBoundingClientRect()
       const btnRect = btn.getBoundingClientRect()
       const trayRect = tray.getBoundingClientRect()

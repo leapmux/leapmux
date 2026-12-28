@@ -10,20 +10,22 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import CodeXml from 'lucide-solid/icons/code-xml'
+import Columns2 from 'lucide-solid/icons/columns-2'
 import Copy from 'lucide-solid/icons/copy'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import ExternalLink from 'lucide-solid/icons/external-link'
+import Eye from 'lucide-solid/icons/eye'
 import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
-import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -31,6 +33,8 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createViewerActions } from '~/components/common/viewerActions'
+import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -38,7 +42,9 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { browserLinkOrigin } from '~/lib/systemInfo'
+import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
@@ -51,14 +57,10 @@ import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionOutline,
   artifactDocumentContent,
-  artifactHeaderControls,
   artifactHeaderDivider,
-  artifactHeaderLeading,
   artifactHeaderTextButton,
-  artifactHeaderTitle,
   artifactReader,
   artifactReaderBody,
-  artifactReaderHeader,
   artifactReaderPane,
   artifactReaderStage,
   artifactScroll,
@@ -126,6 +128,7 @@ export function ArtifactTabView(props: ArtifactTabViewProps) {
 }
 
 function ArtifactReader(props: ArtifactTabViewProps) {
+  const previewActions = createViewerActions()
   const [localView, setLocalView] = createSignal<ArtifactViewMode>('preview')
   const requestedView = () => props.viewMode ?? localView()
   const setView = (mode: ArtifactViewMode) => {
@@ -143,7 +146,21 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const [closingOriginal, setClosingOriginal] = createSignal(false)
   const [choosingRevision, setChoosingRevision] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactAddress>()
-  const compact = useIsMobileLayout()
+  const mobile = useIsMobileLayout()
+  const [narrow, setNarrow] = createSignal(false)
+  let pane!: HTMLElement
+  onMount(() => {
+    const measure = () => {
+      const width = pane.clientWidth
+      if (width > 0)
+        setNarrow(width < breakpoints.sm)
+    }
+    measure()
+    const observer = createRafResizeObserver(measure)
+    observer?.observe(pane)
+    onCleanup(() => observer?.disconnect())
+  })
+  const compact = () => mobile() || narrow()
   const embedded = () => props.embeddedBreadcrumb !== undefined
   const currentKnown = () => {
     const entry = known()
@@ -224,6 +241,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     ? props.selectionDestination?.(origin()?.agentId || undefined)
     : undefined
   const kind = () => revision()?.kind
+  const media = () => kind() === ArtifactKind.MERMAID || kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG
+  const compactMedia = () => compact() && media()
   const supportsSource = (value: ArtifactKind | undefined) => value !== undefined
     && value !== ArtifactKind.BINARY
     && value !== ArtifactKind.IMAGE
@@ -270,10 +289,10 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   })
   const showsData = () => dataAvailability()?.available === true
   const viewOptions = createMemo<PillOptions<ArtifactViewMode>>(() => {
-    const preview = { key: 'preview', label: 'Preview' } as const
-    const compare = { key: 'compare', label: 'Compare' } as const
+    const preview = { key: 'preview', label: 'Preview', ...(compactMedia() ? { icon: Eye } : {}) } as const
+    const compare = { key: 'compare', label: 'Compare', ...(compactMedia() ? { icon: Columns2 } : {}) } as const
     const data = { key: 'data', label: 'Data' } as const
-    const source = { key: 'source', label: 'Source' } as const
+    const source = { key: 'source', label: 'Source', ...(compactMedia() ? { icon: CodeXml } : {}) } as const
     if (!supportsSource(kind())) {
       return supportsCompare()
         ? [preview, compare]
@@ -574,23 +593,26 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       label: () => downloadLabel(),
       icon: Download,
       visible: () => true,
-      primary: true,
       disabled: () => !loadedRevision() || saving(),
       onClick: () => void download(),
     },
   ]
 
-  const headerActions = () => {
-    if (compact())
-      return []
-    return embedded()
-      ? readerActions.filter(action => action.primary)
-      : readerActions
-  }
-  const menuActions = () => readerActions.filter(action => !headerActions().includes(action))
+  const headerActions = createMemo(() => {
+    // Download SVG is the drawing. Keep Download Original in the menu for
+    // readers who want the Mermaid file itself.
+    const diagram = kind() === ArtifactKind.MERMAID && view() === 'preview'
+    return readerActions.filter((action) => {
+      if (action.key === 'download')
+        return !diagram && (!compact() || media())
+      return !compact() && (!embedded() || action.primary)
+    })
+  })
+  const menuActions = createMemo(() => readerActions.filter(action => !headerActions().includes(action)))
 
-  const renderReaderActions = (actions: readonly ReaderAction[], inMenu: boolean) => (
-    <For each={actions}>
+  // Keep the same buttons mounted while the document loads and its actions change.
+  const renderReaderActions = (actions: () => readonly ReaderAction[], inMenu: boolean) => (
+    <For each={actions()}>
       {action => (
         <Show when={action.visible()}>
           {inMenu
@@ -628,6 +650,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         <ArtifactVersionMenu
           versions={revisions.versions()}
           current={metadata().ordinal}
+          compact={compactMedia()}
           currentTitle={metadata().title}
           earlier={revisions.earlier()}
           loading={revisions.loading()}
@@ -647,6 +670,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       resolveQuoteContext={resolveArtifactQuoteContext}
     >
       <section
+        ref={pane}
         class={artifactReaderPane}
         aria-label={title()}
         data-artifact-id={revision()?.ref?.artifactId}
@@ -658,92 +682,84 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           : undefined}
         data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
       >
-        <header class={artifactReaderHeader} data-testid="artifact-tab-header">
-          <div class={artifactHeaderLeading}>
-            <Switch fallback={versionMenu()}>
-              <Match when={!embedded()}>
-                <h2 class={artifactHeaderTitle}>
-                  <ClippedText text={title()} focusWhenClipped />
-                </h2>
-                {versionMenu()}
-              </Match>
-              <Match when={!compact()}>{props.embeddedBreadcrumb?.()}</Match>
-            </Switch>
-          </div>
-          <div class={artifactHeaderControls}>
-            <Show when={embedded() && !compact()}>
-              <Show when={props.embeddedStepping}>
-                {stepping => (
-                  <>
-                    <ArtifactSteppingControls stepping={stepping()} />
-                    <span class={artifactHeaderDivider} aria-hidden="true" />
-                  </>
-                )}
-              </Show>
-              {versionMenu()}
-            </Show>
-            <Show when={hasViewToggle()}>
-              <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
-            </Show>
-            <Show when={!compact() && hasViewToggle()}>
-              <span class={artifactHeaderDivider} aria-hidden="true" />
-            </Show>
-            <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
-              <IconButton
-                icon={Copy}
-                size="lg"
-                title="Copy Source"
-                state={body()?.representation === ArtifactRepresentation.SOURCE
-                  ? IconButtonState.Enabled
-                  : IconButtonState.Disabled}
-                onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
-              />
-            </Show>
-            <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
-              <ArtifactHeaderLinkButton
-                compact={compact()}
-                icon={Globe}
-                label="Browser"
-                tooltip={browserProvenance()?.sanitizedUrl
-                  ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
-                  : 'Open in Browser'}
-                testId="artifact-open-provenance-browser"
-                onClick={() => {
-                  const prov = browserProvenance()
-                  if (prov)
-                    props.onOpenProvenanceInBrowser?.(prov)
-                }}
-              />
-            </Show>
-            <Show when={origin()?.agentId && props.backToMessage}>
-              <ArtifactHeaderLinkButton
-                compact={compact()}
-                icon={CornerUpLeft}
-                label="Message"
-                tooltip="Back to Message"
-                onClick={() => void backToMessage()}
-              />
-            </Show>
-            {renderReaderActions(headerActions(), false)}
-            <Show when={menuActions().some(action => action.visible())}>
-              <DropdownMenu trigger={trigger => (
-                <IconButton
-                  {...trigger}
-                  ref={(element) => {
-                    trigger.ref(element)
-                    moreTrigger = element
-                  }}
-                  icon={Ellipsis}
-                  size="lg"
-                  title="More Artifact Actions"
-                />
+        <ViewerHeader
+          testId="artifact-tab-header"
+          title={embedded() ? undefined : title()}
+          leading={embedded() && !mobile() ? props.embeddedBreadcrumb?.() : versionMenu()}
+        >
+          <Show when={embedded() && !mobile()}>
+            <Show when={props.embeddedStepping}>
+              {stepping => (
+                <>
+                  <ArtifactSteppingControls stepping={stepping()} />
+                  <span class={artifactHeaderDivider} aria-hidden="true" />
+                </>
               )}
-              >
-                {renderReaderActions(menuActions(), true)}
-              </DropdownMenu>
             </Show>
-          </div>
-        </header>
+            {versionMenu()}
+          </Show>
+          <Show when={hasViewToggle()}>
+            <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
+          </Show>
+          <Show when={!compact() && hasViewToggle()}>
+            <span class={artifactHeaderDivider} aria-hidden="true" />
+          </Show>
+          <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
+            <IconButton
+              icon={Copy}
+              size="lg"
+              title="Copy Source"
+              state={body()?.representation === ArtifactRepresentation.SOURCE
+                ? IconButtonState.Enabled
+                : IconButtonState.Disabled}
+              onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
+            />
+          </Show>
+          <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
+            <ArtifactHeaderLinkButton
+              compact={compact()}
+              icon={Globe}
+              label="Browser"
+              tooltip={browserProvenance()?.sanitizedUrl
+                ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
+                : 'Open in Browser'}
+              testId="artifact-open-provenance-browser"
+              onClick={() => {
+                const prov = browserProvenance()
+                if (prov)
+                  props.onOpenProvenanceInBrowser?.(prov)
+              }}
+            />
+          </Show>
+          <Show when={origin()?.agentId && props.backToMessage}>
+            <ArtifactHeaderLinkButton
+              compact={compact()}
+              icon={CornerUpLeft}
+              label="Message"
+              tooltip="Back to Message"
+              onClick={() => void backToMessage()}
+            />
+          </Show>
+          {previewActions.actions()}
+          {renderReaderActions(headerActions, false)}
+          <Show when={menuActions().some(action => action.visible())}>
+            <DropdownMenu trigger={trigger => (
+              <IconButton
+                {...trigger}
+                ref={(element) => {
+                  trigger.ref(element)
+                  moreTrigger = element
+                }}
+                icon={Ellipsis}
+                size="lg"
+                title="More Artifact Actions"
+              />
+            )}
+            >
+              {renderReaderActions(menuActions, true)}
+            </DropdownMenu>
+          </Show>
+        </ViewerHeader>
         <div class={artifactReaderStage}>
           <div
             ref={setBodyEl}
@@ -792,19 +808,21 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               <Match when={displayedBody()}>
                 {(loaded) => {
                   const renderDocument = () => (
-                    <ArtifactDocument
-                      body={loaded()}
-                      document={document()}
-                      workerId={props.workerId}
-                      visible={scrollVisible()}
-                      dataOnly={view() === 'data'}
-                      readiness={contentReadiness}
-                      onStaticMount={setStaticRegion}
-                      onFragmentNavigation={position.cancelRestore}
-                      onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
-                        ? openInOfflineBrowserTab
-                        : undefined}
-                    />
+                    <previewActions.Provider>
+                      <ArtifactDocument
+                        body={loaded()}
+                        document={document()}
+                        workerId={props.workerId}
+                        visible={scrollVisible()}
+                        dataOnly={view() === 'data'}
+                        readiness={contentReadiness}
+                        onStaticMount={setStaticRegion}
+                        onFragmentNavigation={position.cancelRestore}
+                        onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
+                          ? openInOfflineBrowserTab
+                          : undefined}
+                      />
+                    </previewActions.Provider>
                   )
                   return (
                     <Switch

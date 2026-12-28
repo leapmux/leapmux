@@ -12,6 +12,8 @@ import { Icon } from '~/components/common/Icon'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
+import { Tooltip } from '~/components/common/Tooltip'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
@@ -19,6 +21,7 @@ import { createOwnedTimers } from '~/lib/ownedTimers'
 import { pluralize } from '~/lib/plural'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { browserLinkOrigin } from '~/lib/systemInfo'
+import { inlineFlex } from '~/styles/shared.css'
 import {
   artifactEntryKey,
   canOpenCatalogEntryAsChild,
@@ -370,14 +373,16 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   />
                   <span class={styles.sectionRowText}>
                     <span class={styles.sectionRowTitleRow}>
+                      <Show when={multiWorker()}>
+                        <Tooltip text={entry.workerName || entry.workerId} ariaLabel>
+                          <span class={inlineFlex} role="img">
+                            <WorkerIcon workerId={entry.workerId} size="xs" />
+                          </span>
+                        </Tooltip>
+                      </Show>
                       <ClippedText class={styles.sectionRowTitle} text={info().title} />
                       <Show when={info().openBadge}>
                         {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
-                      </Show>
-                      <Show when={multiWorker()}>
-                        <span class={`badge compact ${styles.sectionRowWorkerBadge}`} data-variant="secondary">
-                          <ClippedText text={entry.workerName || entry.workerId} />
-                        </span>
                       </Show>
                     </span>
                     <ClippedText class={styles.sectionRowMeta} text={meta()} />

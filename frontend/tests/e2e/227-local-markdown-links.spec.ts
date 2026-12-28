@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
@@ -10,8 +10,10 @@ import { clearRecordedToasts, expectToastRecorded, getRecordedToasts } from './h
 import {
   agentTabs,
   assistantBubbles,
+  selectedTabRow,
   sidebarSectionHeader,
   treeRow,
+  visibleOnly,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -97,6 +99,52 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     await expect(selectedLine).toHaveCount(1)
     await expect(selectedLine).toHaveAttribute('data-line-num', '2')
     await expect(fileContent.getByText('# Local Guide Heading')).toBeVisible()
+  })
+
+  test('expands a standalone chat image and follows the link around a linked image', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Show the icon twice.',
+      answer: '![Icon](./docs/icon.svg) [![Guide](./docs/icon.svg)](./docs/guide.md)',
+    })
+    const bubble = assistantBubbles(page).filter({ has: page.getByAltText('Icon') })
+    const icon = bubble.getByAltText('Icon')
+    await icon.click()
+    const dialog = page.getByRole('dialog', { name: 'Image', exact: true })
+    const header = dialog.locator('[data-viewer-header]')
+    await expect(header.getByRole('heading', { name: 'Image' })).toBeVisible()
+    await expect(header.getByRole('button', { name: 'Close' })).toBeVisible()
+    const surface = dialog.locator('[data-panzoom-surface]')
+    await expect(surface.getByAltText('Icon')).toHaveAttribute('src', await icon.getAttribute('src') ?? '')
+    await expect(surface.locator('svg')).toHaveCount(0)
+    await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'agent')
+    await dialog.getByRole('button', { name: 'Actual Size (100%)' }).click()
+    await dialog.getByRole('button', { name: 'Zoom In' }).click()
+    await expect(dialog.getByTestId('panzoom-label')).toHaveText('125%')
+    await header.getByRole('button', { name: 'Copy Image' }).click()
+    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
+    const download = page.waitForEvent('download')
+    await header.getByRole('button', { name: 'Download Image' }).click()
+    const file = await download
+    expect(file.suggestedFilename()).toBe('icon.svg')
+    expect(readFileSync(await file.path(), 'utf8')).toBe(TINY_SVG_SOURCE)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('[data-testid="tab"][data-tab-type="file"]')).toHaveCount(0)
+
+    await bubble.getByRole('button', { name: 'Icon', exact: true }).press('Space')
+    await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(selectedTabRow(page)).toContainText('icon.svg')
+    const fileHeader = visibleOnly(page.getByTestId('file-viewer-top-bar'))
+    await expect(fileHeader.getByRole('heading', { name: 'icon.svg' })).toBeVisible()
+    await expect(fileHeader).toHaveCSS('height', '40px')
+    await expect(fileHeader.getByRole('heading')).toHaveCSS('font-size', '16px')
+
+    await agentTabs(page).first().click()
+    await bubble.getByAltText('Guide').click()
+    await expect(selectedTabRow(page)).toContainText('guide.md')
+    await expect(dialog).toBeHidden()
   })
 
   test('renders inline local PNG and SVG images in FileViewer and resolves relative file links', async ({ page, authenticatedWorkspace, modelScript }) => {

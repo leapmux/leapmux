@@ -4,6 +4,8 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { motion } from '~/styles/tokens'
 import * as styles from './Dialog.css'
 import { IconButton, IconButtonState } from './IconButton'
+import { createViewerActions } from './viewerActions'
+import { ViewerHeader } from './ViewerHeader'
 
 /**
  * Handler invoked after the exit animation finishes. A function returning
@@ -22,6 +24,7 @@ interface DialogProps {
   'tall'?: boolean
   'wide'?: boolean
   'huge'?: boolean
+  'viewer'?: boolean
   'busy'?: boolean
   'class'?: string
   'data-testid'?: string
@@ -194,6 +197,18 @@ export const Dialog: Component<DialogProps> = (props) => {
     }
   })
 
+  const viewerActions = createViewerActions()
+  const closeButton = () => (
+    <IconButton
+      icon={X}
+      size={props.viewer ? 'lg' : 'sm'}
+      {...(props.viewer ? {} : { class: styles.closeButton })}
+      state={props.busy ? IconButtonState.Disabled : IconButtonState.Enabled}
+      onClick={beginClose}
+      aria-label="Close"
+    />
+  )
+
   return (
     <dialog
       ref={dialogRef}
@@ -239,21 +254,22 @@ export const Dialog: Component<DialogProps> = (props) => {
           void props.onClose()
       }}
     >
-      <header class={styles.header}>
-        <h2 ref={el => props.headingRef?.(el)} tabIndex={props.headingTabIndex}>{props.title}</h2>
-        <IconButton
-          icon={X}
-          size="sm"
-          class={styles.closeButton}
-          {...(props.busy
-            ? { state: IconButtonState.Disabled }
-            : {})}
-          onClick={() => beginClose()}
-          aria-label="Close"
-        />
-      </header>
-      <div ref={bodyRef} class={styles.body} tabindex={-1}>
-        {props.children}
+      <Show
+        when={props.viewer}
+        fallback={(
+          <header class={styles.header}>
+            <h2 ref={el => props.headingRef?.(el)} tabIndex={props.headingTabIndex}>{props.title}</h2>
+            {closeButton()}
+          </header>
+        )}
+      >
+        <ViewerHeader title={props.title}>
+          {viewerActions.actions()}
+          {closeButton()}
+        </ViewerHeader>
+      </Show>
+      <div ref={bodyRef} class={styles.body} classList={{ [styles.viewerBody]: props.viewer }} tabindex={-1}>
+        {props.viewer ? <viewerActions.Provider>{props.children}</viewerActions.Provider> : props.children}
       </div>
     </dialog>
   )

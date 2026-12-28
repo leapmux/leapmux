@@ -318,7 +318,7 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
     mermaidView.unmount()
   })
 
-  it('propagates wrapped floatingTopBar height to MarkdownFileView ToC stickyTopPx and fragment jump clearance', async () => {
+  it('places the table of contents and fragment targets relative to the pane below the header', async () => {
     const originalResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const doc = [
@@ -357,15 +357,15 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
       await triggerResizeObserverFor(contentWrapper)
       await triggerResizeObserverFor(scrollPane)
 
-      // 88 + 16 = 104px clearance updates both pinned ToC top offset and fragment jump clearance.
+      expect(topBar.querySelector('h2')).toHaveTextContent('wrapped.md')
       const toc = view.getByTestId('markdown-toc')
-      expect(toc.style.top).toBe('104px')
+      expect(toc.style.top).toBe('8px')
 
       const detailsHeading = scrollPane.querySelector<HTMLElement>('h2[data-md-anchor="details"]')!
       detailsHeading.getBoundingClientRect = () => new DOMRect(0, 504, 400, 28)
       const fragmentLink = scrollPane.querySelector<HTMLElement>('[data-fragment-link="#details"]')!
       fireEvent.click(fragmentLink)
-      expect(scrollPane.scrollTop).toBe(400)
+      expect(scrollPane.scrollTop).toBe(504)
 
       view.unmount()
     }
@@ -374,7 +374,7 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
     }
   })
 
-  it('publishes wrapped floatingTopBar clearance as --file-viewer-top-clearance and forwards it to non-Markdown viewers', async () => {
+  it('scrolls a source line to the start of its own pane regardless of header height', async () => {
     const originalResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const lines = Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1}`).join('\n')
@@ -389,12 +389,11 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
         />
       ))
       await settleWorkerReplies()
-      const root = view.container.firstElementChild as HTMLElement
       const topBar = view.getByTestId('file-viewer-top-bar')
       stubElementBox(topBar, { width: 400, height: 88, top: 8 })
       await triggerResizeObserverFor(topBar)
 
-      expect(root.style.getPropertyValue('--file-viewer-top-clearance')).toBe('104px')
+      expect(topBar.querySelector('h2')).toHaveTextContent('plain.ts')
 
       const scrollPane = view.container.querySelector<HTMLElement>('[class*="textViewContainer"]')!
       scrollPane.style.overflowY = 'auto'
@@ -408,7 +407,7 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
 
       setTarget({ lineRange: { startLine: 20, endLine: 20 }, nonce: 1 })
       await waitFor(() => {
-        expect(scrollPane.scrollTop).toBe(400)
+        expect(scrollPane.scrollTop).toBe(504)
       })
       view.unmount()
     }

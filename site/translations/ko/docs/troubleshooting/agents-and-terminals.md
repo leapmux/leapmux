@@ -3,7 +3,7 @@ title: "에이전트와 터미널 문제 해결하기"
 description: "에이전트가 목록에 없거나 시작되지 않거나 응답하지 않을 때, 터미널이 종료되었을 때, 셸이 없을 때, 탭에서 \"no Hub selected\" 오류가 날 때의 해결 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
+source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 ---
 
 에이전트나 터미널이 시작되지 않거나, 응답하지 않거나, 평소 쓰는 셸과 다르게 작동할 때 이 페이지를 참고하세요. 각 확인은 에이전트를 실행하는 컴퓨터에서 하세요. LeapMux 밖의 터미널을 쓰라고 하는 단계가 아니라면, 그 컴퓨터에서 LeapMux의 터미널 탭을 여는 것이 가장 빠릅니다.
@@ -85,6 +85,10 @@ LeapMux는 로그인 셸을 통해 각 에이전트를 시작합니다. 그래�
 ## 설정을 바꾼 뒤 에이전트가 다시 시작될 때 {#the-agent-restarts-after-i-change-a-setting}
 
 정상적인 동작입니다. 대부분의 설정은 실행 중인 에이전트에 바로 적용되지만, 에이전트마다 새 프로세스가 필요한 설정이 몇 가지 있습니다. 이때 LeapMux는 같은 탭에서 에이전트를 다시 시작하고, 대화는 이어집니다. 새 프로세스가 시작되지 않으면 [에이전트가 시작되지 않을 때](#the-agent-fails-to-start)를 참고하세요.
+
+## 채팅에서 이미지를 복사할 수 없을 때 {#i-cannot-copy-an-image-from-the-chat}
+
+HTTPS로 연결하거나 localhost에서 LeapMux를 여세요. 브라우저가 클립보드에 쓸 수 있도록 허용하세요. 브라우저에서 이미지를 복사할 수 없으면 **Download Image**를 클릭하세요. 다운로드에 실패하면 브라우저에서 다운로드를 허용하는지, 저장할 위치에 여유 공간이 충분한지 확인하세요.
 
 ## 터미널에 입력할 수 없고 "Press Enter to restart"가 표시될 때 {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 

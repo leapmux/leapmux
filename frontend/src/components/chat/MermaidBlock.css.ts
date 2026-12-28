@@ -62,15 +62,8 @@ globalStyle(`${sourceWrap} pre`, {
   borderRadius: 0,
 })
 
-export const expandedBody = style({
-  position: 'relative',
-  width: '100%',
-  height: 'min(75vh, 720px)',
-  overflow: 'hidden',
+export const diagramViewport = style({
   backgroundColor: 'var(--pele-bg)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxSizing: 'border-box',
 })
 
 export const expandedSvgStage = style({

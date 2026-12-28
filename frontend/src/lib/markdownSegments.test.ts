@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   collectRenderedMarkdownHtml,
   isValidRenderedMarkdown,
+  mermaidDiagrams,
   plainRenderedMarkdown,
   renderedMarkdownCharLength,
   RICH_SLOT_ATTRIBUTE,
@@ -65,6 +66,8 @@ describe('markdownSegments', () => {
       + 'pie\n"A":1'.length
       + '<pre class="highlights"><code>pie</code></pre>'.length
 
+    expect(mermaidDiagrams(rich.segments).map(segment => segment.source)).toEqual(['flowchart LR\nA-->B', 'pie\n"A":1'])
+    expect(mermaidDiagrams([])).toEqual([])
     expect(renderedMarkdownCharLength(rich)).toBe(expectedChars)
     expect(collectRenderedMarkdownHtml(rich)).toEqual([
       '<blockquote><div data-md-rich-slot="0"></div></blockquote>',

@@ -2,17 +2,22 @@ import type { ComponentProps, JSX } from 'solid-js'
 import type { ImageRenderActions } from '../renderContext'
 import type { RenderReadiness } from '../renderReadiness'
 import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlineContext'
+import type { InspectedArtifactRaster } from '~/components/artifacts/artifactRasterSource'
 import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { artifactViewAddress } from '~/components/artifacts/artifactData'
 import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
 import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { ArtifactRaster, InvalidAnimation } from '~/components/artifacts/ArtifactRaster'
 import { isArtifactRasterMediaType, withinRasterLimits } from '~/components/artifacts/artifactRasterSource'
 import { artifactPanZoomInline } from '~/components/artifacts/artifacts.css'
 import { artifactViewState } from '~/components/artifacts/artifactViewState'
+import { IconButton } from '~/components/common/IconButton'
 import { decodeImageBytes, imageRenderInfo, imageSkipPlaceholder, parseDataImageUrl } from '~/lib/imageBlocks'
 import { sniffImageDimensionsFromBase64, sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
+import { useChatImageExpansion } from '../ChatImageExpansion'
 import { useRequestReadiness } from '../renderReadiness'
 import { TOOL_IMAGE_MAX_HEIGHT_PX, toolImage, toolImageBox, toolImageBoxFailed, toolImageButton, toolImageRow, toolInputSummary } from '../toolStyles.css'
 import { createFileImageHeaderSize } from './fileImageHeaderSize'
@@ -27,20 +32,21 @@ interface FileImageDisplay {
 }
 
 function openImageResult(
-  source: ImageResultSource,
-  index: number | undefined,
-  title: string | undefined,
-  open: ImageRenderActions['openImage'],
+  { index = 0, title, actions, source }: ComponentProps<typeof ImageResultView>,
+  preview: string | InspectedArtifactRaster,
+  expand: ReturnType<typeof useChatImageExpansion>,
 ): void {
-  open?.({
-    index: index ?? 0,
-    ...(source.filePath === undefined
-      ? {}
-      : { filePath: source.filePath }),
-    ...(title === undefined
-      ? {}
-      : { title }),
-  })
+  const { filePath } = source
+  const open = actions?.openImage
+  const openInTab = open && (() => open({
+    index,
+    ...(filePath === undefined ? {} : { filePath }),
+    ...(title === undefined ? {} : { title }),
+  }))
+  if (expand)
+    expand({ source: preview, fileName: filePath, alt: source.description || title || 'Image', openInTab })
+  else
+    openInTab?.()
 }
 
 /**
@@ -88,10 +94,8 @@ export function imageReservationMatchesDecoded(
 /**
  * One image: the `<img>` when it is renderable, else the placeholder.
  *
- * When the image actions hold an open handler (`actions.openImage`), the image is
- * wrapped in a button that opens it in its own tab. Without the handler it renders as a
- * bare `<img>` -- a button that does nothing is worse than no button, and it
- * would take a tab stop.
+ * ChatView expands the displayed image. Hosts that only support tabs open one
+ * directly. Without either action the image takes no tab stop.
  */
 export function ImageResultView(props: {
   source: ImageResultSource
@@ -343,8 +347,13 @@ export function ImageResultView(props: {
     },
   ))
 
-  const open = () => openImageResult(source(), props.index, props.title, props.actions?.openImage)
-  const openable = () => Boolean(props.actions?.openImage)
+  const expand = useChatImageExpansion()
+  const open = () => {
+    const src = info().src
+    if (src)
+      openImageResult({ ...props, source: source() }, src, expand)
+  }
+  const openable = () => Boolean(expand || props.actions?.openImage)
 
   // What the image is, for a reader who cannot see it.
   const imageLabel = () => source().description || source().mimeType || 'image'
@@ -457,20 +466,21 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
   artifact?: ArtifactInlineContext | undefined
   premeasure?: boolean | undefined
 }): JSX.Element {
+  const expand = useChatImageExpansion()
   const source = createMemo(() => props.source)
   const locator = createMemo(() => embeddedImageArtifactLocator(source(), props.index))
-  const revisionId = createMemo(() => {
+  const savedView = createMemo(() => {
     const key = locator()
     if (key === undefined)
       return undefined
     const result = props.artifact?.lookup(key)?.result
     return result?.case === 'view'
-      ? result.value.revision?.ref?.revisionId
+      ? result.value
       : undefined
   })
   const workerId = createMemo(() => props.artifact?.workerId)
   const playbackView = () => {
-    const revision = revisionId()
+    const revision = savedView()?.revision?.ref?.revisionId
     const worker = workerId()
     return worker && revision
       ? artifactViewState(worker, revision)
@@ -507,13 +517,18 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
       ? { ...playback, bytes: image.content }
       : undefined
   })
-  const fallbackActions = (): ImageRenderActions | undefined => {
+  const fallbackActions = createMemo((): ImageRenderActions | undefined => {
     const actions = props.actions
-    if (actions === undefined || revisionId() === undefined)
+    const saved = savedView()
+    if (!actions || !saved?.revision?.ref)
       return actions
+    const address = artifactViewAddress(saved)
+    const open = props.artifact?.open
+    if (expand && address && open)
+      return { ...actions, openImage: () => open(address) }
     const { openImage: _openImage, ...remaining } = actions
     return remaining
-  }
+  })
 
   return (
     <ArtifactOccurrence context={props.artifact} locator={locator()} measure={props.premeasure}>
@@ -529,8 +544,15 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
                 inline
                 view={playbackView()}
                 readiness={props.readiness}
-                openImage={fallbackActions()?.openImage
-                  ? () => openImageResult(props.source, props.index, props.title, fallbackActions()?.openImage)
+                extraActions={expand || fallbackActions()?.openImage
+                  ? (
+                      <IconButton
+                        icon={Maximize2}
+                        size="sm"
+                        title="Open Image"
+                        onClick={() => openImageResult({ ...props, actions: fallbackActions() }, image(), expand)}
+                      />
+                    )
                   : undefined}
               />
             )}

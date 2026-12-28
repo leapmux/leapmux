@@ -290,7 +290,13 @@ test('preserves viewer position in hex and recovers a stat-only card', async ({ 
     writeFileSync(path, Buffer.alloc(16384, 66))
     await expect(card).toContainText('16.0 KiB')
     await file.getByTestId('unsupported-show-anyway-button').click()
+    const header = visibleOnly(page.getByTestId('file-viewer-top-bar'))
+    await expect(header.getByRole('heading', { name: 'data.zip' })).toBeVisible()
+    await expect(header).toHaveCSS('height', '40px')
+    expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     const check = await measure(file, 1800, 1, 24)
+    const box = (await header.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual((await file.boundingBox())!.y + 1)
     const row = file.locator('[data-hex-row]').first()
     await expect(row).toContainText('BBBBBBBB')
     const offset = await row.locator('span').first().textContent()
