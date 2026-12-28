@@ -100,6 +100,7 @@ function zipEntryNames(bytes: Buffer): string[] {
 interface GroupEntry {
   path: string
   artifactId?: string
+  revisionId?: string
   groupId?: string
   revision?: number
   children?: GroupEntry[]
@@ -258,10 +259,24 @@ test('downloads a group as a ZIP file with its folders', async ({ page, authenti
   expect(zipEntryNames(await readFile(output)).filter(name => !name.endsWith('/'))).toEqual(expected)
 })
 
-test('an agent reads a group and downloads its latest artifact from another Worker', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {
+test('an agent reads a group and downloads exact and latest versions from another Worker', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {
   const { workspaceId } = authenticatedWorkspace
   const query = `shared-${crypto.randomUUID()}`
   const { groupId } = await publishGroup(page, modelScript, query)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const group = await runCLI(cli, ['artifact', 'group', 'get', groupId]) as { entries: GroupEntry[] }
+  const approved = group.entries.find(entry => entry.path === 'summary.md')
+  const otherVersion = group.entries.find(entry => entry.path === 'timings.csv')?.revisionId
+  if (!approved?.artifactId || !approved.revisionId || !otherVersion)
+    throw new Error('The group must identify both published file versions.')
+
+  // Keep the original IDs for the reviewer before the publisher adds a version.
+  const { artifactId: summaryId, revisionId: approvedVersion } = approved
+  const updated = '# Revised audit result\n'
+  await writeFile(join(agentWorkingDir, 'updated.md'), updated)
+  await runInAgentTab(page, modelScript, 'Revise the summary after approval.', [
+    bashToolCall(AgentProvider.CLAUDE_CODE, 'revise-summary', `leapmux artifact revise ${summaryId} updated.md`),
+  ])
   const readerDir = createTestDirectory('artifact-reader-')
   initGitRepo(readerDir)
   await withNativeWorker(leapmuxServer, { dataDirPrefix: 'reader-worker', workerName: 'Artifact reader' }, async ({ server }) => {
@@ -275,22 +290,27 @@ test('an agent reads a group and downloads its latest artifact from another Work
     ])
     const reply = JSON.parse(await readFile(join(readerDir, 'group.json'), 'utf8')) as { data: { entries: GroupEntry[] } }
     expect(reply).toHaveProperty('data.entries')
-    const summaryId = reply.data.entries.find(entry => entry.path === 'summary.md')?.artifactId
-    expect(summaryId).toBeTruthy()
+    expect(reply.data.entries.find(entry => entry.path === 'summary.md')).toMatchObject({ artifactId: summaryId, revision: 2 })
     await runInAgentTab(page, modelScript, 'Download the summary from that group.', [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-approved', `leapmux artifact get ${summaryId} --revision ${approvedVersion} --output approved.md`),
       bashToolCall(AgentProvider.CLAUDE_CODE, 'read-summary', `leapmux artifact get ${summaryId} --output copy.md`),
       bashToolCall(AgentProvider.CLAUDE_CODE, 'read-explicit', `leapmux artifact get ${summaryId} --worker ${leapmuxServer.workerId} --output explicit.md`),
       bashToolCall(AgentProvider.CLAUDE_CODE, 'list-both', `leapmux artifact list --query ${query} --limit 1 --json > first.json`),
     ])
-    const expected = await readFile(join(agentWorkingDir, 'results', 'summary.md'))
     for (const file of ['copy.md', 'explicit.md'])
-      expect(await readFile(join(readerDir, file))).toEqual(expected)
+      expect(await readFile(join(readerDir, file), 'utf8')).toBe(updated)
+
+    const output = join(readerDir, 'approved.md')
+    const original = await readFile(join(agentWorkingDir, 'results', 'summary.md'))
+    expect(await readFile(output)).toEqual(original)
+    const mismatched = ['artifact', 'get', summaryId, '--revision', otherVersion, '--output', output]
+    await expect(runCLI(cli, mismatched)).rejects.toMatchObject({ code: 'not_found' })
+    expect(await readFile(output)).toEqual(original)
 
     // Continue the agent's merged page from the CLI outside a tab.
     const { data: first } = JSON.parse(await readFile(join(readerDir, 'first.json'), 'utf8')) as { data: { artifacts: unknown[], nextCursor: string } }
     expect(first.artifacts).toEqual([expect.objectContaining({ workerId: server.workerId, title: query })])
     expect(first.nextCursor).toBeTruthy()
-    const cli = await mintCLITokenForAdmin(leapmuxServer)
     const second = await runCLI(cli, ['artifact', 'list', '--query', query, '--limit', '1', '--cursor', first.nextCursor])
     expect(second).toEqual({ artifacts: [expect.objectContaining({ workerId: leapmuxServer.workerId, groupId })] })
   })
