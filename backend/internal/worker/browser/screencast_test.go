@@ -431,6 +431,38 @@ func TestScreencastForceRefreshesOnQuickResumeFromEmptySize(t *testing.T) {
 	assert.Equal(t, "quick-resume", string(nextFrame(t, v).GetJpeg()))
 }
 
+func TestScreencastResumesAfterTheLastViewerPausesPastDebounce(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	casts := recordScreencast(f)
+	s := f.session("tab-paused", "")
+	f.open(s)
+	size := ViewSize{Width: 800, Height: 600, DPR: 1}
+	v := s.Watch(size)
+	defer v.Close()
+	eventually(t, "the initial start", func() bool { return casts.startCount() == 1 })
+	page := pageOf(t, s, "p1")
+	emitFrame(f, page, 1, "before")
+	before := nextFrame(t, v)
+	v.Ack(before.GetSeq())
+
+	// The same viewer stays connected while Chromium stops sending frames.
+	v.Resize(ViewSize{})
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	require.Equal(t, 1, casts.stopCount())
+	require.Equal(t, 1, casts.startCount())
+
+	v.Resize(size)
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	require.Equal(t, 2, casts.startCount())
+	emitFrame(f, page, 2, "after")
+	after := nextFrame(t, v)
+	assert.Greater(t, after.GetSeq(), before.GetSeq())
+	assert.Equal(t, "after", string(after.GetJpeg()))
+}
+
 func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(t *testing.T) {
 	t.Parallel()
 

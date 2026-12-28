@@ -1455,8 +1455,39 @@ describe('TileRenderer browser panes', () => {
     expect(pane).toHaveAttribute('data-on-screen', 'true')
   })
 
-  // Only the tile's active tab is on screen; a hidden pane stays mounted, as
-  // every other pane kind does, and holds no stream.
+  it('keeps a popover open across metadata changes and closes it when the pane hides', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    s.addAgent('a1', tileId)
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId, { launcher: fakeLauncher(drafts) })
+    const pane = await screen.findByTestId('browser-pane-stub')
+    const menu = document.createElement('menu')
+    menu.setAttribute('popover', 'auto')
+    pane.append(menu)
+    menu.showPopover()
+    expect(menu.matches(':popover-open')).toBe(true)
+
+    s.metadata.patch('b1', { browserTitle: 'New page' })
+    await waitFor(() => expect(s.view.getBrowserTab('b1')?.title).toBe('New page'))
+    expect(menu.matches(':popover-open')).toBe(true)
+
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    await waitFor(() => expect(pane).toHaveAttribute('data-on-screen', 'false'))
+    expect(menu.matches(':popover-open')).toBe(false)
+
+    s.selection.setActiveById(TabType.BROWSER, 'b1')
+    await waitFor(() => expect(pane).toHaveAttribute('data-on-screen', 'true'))
+    menu.showPopover()
+    expect(menu.matches(':popover-open')).toBe(true)
+    drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
+    expect(menu.matches(':popover-open')).toBe(false)
+  })
+
+  // A hidden Browser pane stays mounted and pauses its stream.
   it('keeps a hidden Browser pane mounted with tilePaneHidden, and tells it it is off screen', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

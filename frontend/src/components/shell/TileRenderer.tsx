@@ -1741,13 +1741,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ) ?? []
 
     let realPanelsEl: HTMLDivElement | undefined
-    createEffect(on(
-      () => [activePaneKey(), displayed()?.kind === 'draft'] as const,
-      () => {
-        dismissPopoversInSubtree(realPanelsEl)
-      },
-      { defer: true },
-    ))
+    // The key becomes null when a draft replaces the pane. Metadata updates
+    // rebuild displayed() for the same pane and must leave its menus open.
+    createEffect(on(activePaneKey, () => {
+      dismissPopoversInSubtree(realPanelsEl)
+    }, { defer: true }))
 
     return (
       <>

@@ -186,10 +186,13 @@ test.describe('a Browser tab that the user drives', () => {
     await expect.poll(() => browserElementText(cli, tabId, 'region', 'Popup result')).toBe('Opened a popup')
 
     const pane = browserPane(page, tabId)
-    const shownSeq = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
     await pane.getByTestId('browser-page-menu-trigger').click()
     const popupItem = pane.getByTestId('browser-page-p2')
     await expect(popupItem, 'the page menu lists the popup').toBeVisible()
+    await browserCLI(cli, ['goto', testPages.url('dialogs.html'), '--tab', tabId])
+    await expect(tabById(page, tabId)).toContainText('Test dialogs')
+    await expect(popupItem, 'updating the active page title keeps the page menu open').toBeVisible()
+    const shownSeq = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
     await popupItem.click()
     await expect(pane.getByTestId('browser-page-menu-trigger')).toContainText('p2')
     await expect(pane.getByTestId('browser-url'), 'the toolbar shows the popup\'s page').toHaveValue(testPages.url('form.html'))
@@ -264,8 +267,9 @@ test.describe('a Browser tab that the user drives', () => {
     const initialSeq = Number(await viewport.getAttribute('data-frame-seq'))
     expect(initialSeq).toBeGreaterThan(0)
 
-    // Quick (< 200 ms) bounce away and back: retains non-blank preview, then receives a fresh live frame.
+    // Switch back as soon as the hidden pane retains its preview.
     await tabById(page, authenticatedWorkspace.agentId).click()
+    await expect(viewport).toBeHidden()
     await expect(viewport, 'a hidden Browser tab retains its read-only preview frame').toHaveAttribute('data-frame-seq', /^\d+$/)
     const hiddenSeq = Number(await viewport.getAttribute('data-frame-seq'))
     expect(hiddenSeq).toBeGreaterThanOrEqual(initialSeq)
@@ -277,9 +281,12 @@ test.describe('a Browser tab that the user drives', () => {
     const quickResumeSeq = await waitForBrowserFrame(page, tabId, hiddenSeq)
     expect(quickResumeSeq).toBeGreaterThan(hiddenSeq)
 
-    // Longer (> 250 ms) switch away and back: still retains preview and unlocks interaction once live frame paints.
+    // While frames pause, the stream still delivers page state. Wait for
+    // the hidden toolbar to reflect a navigation within the same document.
     await tabById(page, authenticatedWorkspace.agentId).click()
-    await page.waitForTimeout(350)
+    await expect(viewport).toBeHidden()
+    await browserEval(cli, tabId, 'location.hash = "background"')
+    await expect(browserPane(page, tabId).getByTestId('browser-url')).toHaveValue(testPages.url('form.html#background'))
     await expect(viewport).toHaveAttribute('data-frame-seq', /^\d+$/)
     const hiddenSeqAfterPause = Number(await viewport.getAttribute('data-frame-seq'))
     expect(hiddenSeqAfterPause).toBeGreaterThanOrEqual(quickResumeSeq)

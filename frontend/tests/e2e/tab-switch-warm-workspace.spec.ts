@@ -4,6 +4,7 @@ import { test } from './fixtures'
 import { attachmentPills, writeAttachmentFixture } from './helpers/attachments'
 import { waitForScrollRest, wheelChatUp } from './helpers/chatScrollStability'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
@@ -66,8 +67,8 @@ test.describe('desktop tab-switch and warm workspace LRU', () => {
     await waitForTerminalText(page, 'WARM_WS1_TERM')
 
     // Active workspace layer scoping attribute matches ws1.
-    const ws1Layer = page.locator(`[data-workspace-active][data-workspace-id="${ws1}"]`)
-    const ws2Layer = page.locator(`[data-workspace-active][data-workspace-id="${ws2}"]`)
+    const ws1Layer = page.locator(`[data-workspace-active][data-workspace-id="${cssAttributeValue(ws1)}"]`)
+    const ws2Layer = page.locator(`[data-workspace-active][data-workspace-id="${cssAttributeValue(ws2)}"]`)
     await expect(ws1Layer).toHaveAttribute('data-workspace-active', 'true')
 
     // Stamp a DOM marker on ws1's layer to verify zero remount on warm bounce.

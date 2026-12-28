@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { afterLineIndent } from '~/lib/regexp'
 import { collectE2EFiles, e2eRoot } from '~/test-support/e2eFiles'
+import { stripCommentLines } from '~/test-support/sourceScan'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import { isAllowedE2ESpecPath, isPlaywrightSpec, isUnitTest, providerSpecDependencies, siblingModulePath } from '~/test-support/testFileNaming'
 import { DOM_SHARED_TEST_FILES, NODE_SHARED_TEST_FILES, NODE_TEST_FILES, TIMEZONE_TEST_FILES } from '../../vitest.node'
@@ -187,6 +188,16 @@ describe('test file naming', () => {
       mocking,
       'Move a node test to `NODE_ISOLATED_TEST_FILES`. Delete the entry of a DOM test, so that the isolated `dom` project runs it.',
     ).toEqual([])
+  })
+
+  // The storage module opens its channel once. In a shared worker it keeps
+  // the first file's channel, while each subsequent file gets a new one.
+  it('isolates DOM tests that open a peer channel for browser storage', () => {
+    const peer = /\bnew\s+BroadcastChannel\(\s*['"]leapmux:browser-storage['"]/
+    const shared = DOM_SHARED_TEST_FILES.filter(entry =>
+      peer.test(stripCommentLines(readFileSync(join(frontendRoot, entry), 'utf8'))),
+    )
+    expect(shared, 'Remove these files from DOM_SHARED_TEST_FILES so their peers can reach the storage channel.').toEqual([])
   })
 
   it('finds the files it judges, so no case above passes vacuously', () => {

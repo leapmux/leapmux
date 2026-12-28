@@ -26,6 +26,7 @@ import {
   onKeyPinsInvalidated,
   onStorageChanged,
   PREFIX_EDITOR_DRAFT,
+  PREFIX_EDITOR_MIN_HEIGHT,
   PREFIX_FILES_SHOW_HIDDEN,
   prepareStorageAccount,
   readKeyPinState,
@@ -80,11 +81,7 @@ function createHangingIdbFactory(): IDBFactory {
   } as unknown as IDBFactory
 }
 
-// The worker segment is UNIQUE TO THIS FILE, and that is load-bearing rather
-// than cosmetic. A BroadcastChannel bus is shared by every test file running in
-// one process, so a sibling file writing the same key delivers a change
-// notification here -- with a different `from`, so the echo check does not
-// suppress it -- and the cross-tab cases below would count it as their own.
+// Keep the storage keys of this fixture distinct from those of other Workers.
 const WORKER = 'w-browserstoragedb'
 
 /** A `sync`-tier key, so the mirror answers for it. */
@@ -758,8 +755,7 @@ describe('the write queue', () => {
     setStorageAccount(ACCOUNT)
     expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(4)
 
-    // ...and another tab then commits a LARGER mark, which this tab's mirror
-    // does not hear about (no BroadcastChannel in this environment reaches it).
+    // Simulate a larger commit from another tab without notifying this mirror.
     enqueueKvPut({ k: stored, v: 10, e: Date.now() + 60_000 }, { publish: false })
     await flushStorageWrites()
 
@@ -1254,10 +1250,8 @@ describe('cross-tab changes', () => {
   /**
    * Wait until `ready` answers true, and fail the case if it never does.
    *
-   * A FIXED WAIT IS NOT A BARRIER, which is the whole reason this exists. jsdom
-   * implements no BroadcastChannel, so the class is Node's: a message crosses a
-   * MessagePort and is dispatched on the event loop's message phase, while
-   * `setTimeout` here is jsdom's window timer. Nothing orders those two. An idle
+   * The test setup uses Node's BroadcastChannel. Messages cross a MessagePort
+   * and can arrive before or after a window timer fires. An idle
    * machine delivers first every time, so a `setTimeout(0)` looks like a barrier
    * and is not one -- the macOS and linux-arm64 CI runners each failed one
    * arrival case that passes locally on every run.
@@ -1272,11 +1266,8 @@ describe('cross-tab changes', () => {
   /**
    * Record what THIS module instance publishes, and supply the barrier for it.
    *
-   * The channel name is a module constant and a BroadcastChannel bus is shared
-   * by every test FILE in one process, so a sibling file's sweep publishes onto
-   * the same channel while this one listens -- for the same keys, since both
-   * files exercise the same registry. Matching the sender is what keeps these
-   * cases about this tab's own writes instead of about who runs beside them.
+   * Each file has its own broadcast channel. Match the sender to exclude
+   * messages that the test sends as another tab on that channel.
    *
    * `drain` writes the sentinel key and returns once THIS channel received the
    * publish it caused. That publish leaves the same sender and arrives at the
@@ -1312,12 +1303,8 @@ describe('cross-tab changes', () => {
   }
 
   /**
-   * Record the change notifications that name one of `keys`.
-   *
-   * Same isolation problem as {@link recordPublished}, reached from the
-   * receiving side: this module's own `onKvBroadcast` handler answers a sibling
-   * file's publish too. A `null` set means "the whole store changed" and is
-   * always kept, because every entry has to answer for it.
+   * Record changes to the requested keys. Keep every `null` notification
+   * because it means that the entire store changed.
    */
   function recordHeard(...keys: readonly string[]): { heard: Array<ReadonlySet<string> | null>, stop: () => void } {
     const wanted = new Set(keys)
@@ -1386,16 +1373,27 @@ describe('cross-tab changes', () => {
     ])
   })
 
-  it('does not publish an unmirrored write', async () => {
+  it('publishes only the draft key so peers can discard cached prose', async () => {
     const { seen, drain, stop } = recordPublished()
-
-    // No other tab holds a copy of a draft, and publishing one would put the
-    // user's prose on a channel every tab receives.
     localStorageStore(ASYNC_KEY, { content: 'private', cursor: 0 })
     await flushStorageWrites()
     await drain()
     stop()
 
+    expect(seen).toStrictEqual([{
+      from: kvInstanceIdForTests(),
+      changes: [{ k: accountStorageKey(ACCOUNT, ASYNC_KEY), invalidate: true }],
+    }])
+  })
+
+  it('keeps unmirrored writes without peer invalidation off the channel', async () => {
+    const { seen, drain, stop } = recordPublished()
+    const write = localStorageStore(`${PREFIX_EDITOR_MIN_HEIGHT}${WORKER}-agent-1`, 120)
+    await flushStorageWrites()
+    await drain()
+    stop()
+
+    expect(await write.durable).toBe(true)
     expect(seen).toEqual([])
   })
 

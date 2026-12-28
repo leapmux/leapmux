@@ -144,9 +144,8 @@ async function switchController(page: Page, tabId: string, buttonTestId: string,
 /**
  * Wait until the pane of the Browser tab `tabId` draws a frame whose seq is above `afterSeq`, and return that seq.
  *
- * The viewport states the seq of the frame that it shows in `data-frame-seq`. The seq counts the frames of one stream
- * from 1. A hidden pane closes its stream and drops the attribute, and the pane counts from 1 again when it shows
- * again. So pass 0 after the pane opens or shows again, and the returned seq while the pane stays on screen.
+ * The viewport keeps the last painted sequence in `data-frame-seq` while hidden. Pass that sequence when the
+ * same stream resumes. A new stream counts from 1, so pass 0 when the pane opens with no preview.
  */
 export async function waitForBrowserFrame(page: Page, tabId: string, afterSeq: number): Promise<number> {
   if (!Number.isSafeInteger(afterSeq) || afterSeq < 0)

@@ -868,7 +868,7 @@ export const TIMEZONE_TEST_FILES = [
 /** The timezone that every `TIMEZONE_TEST_FILES` test runs in. */
 export const PINNED_TEST_TIMEZONE = 'America/New_York'
 
-// Stateless DOM tests that run without per-file module isolation so jsdom
+// Stateless DOM tests that run without per-file module isolation so happy-dom
 // and shared Solid/CSS modules are initialized once per worker thread.
 export const DOM_SHARED_TEST_FILES = [
   'src/api/desktopNotificationClicks.test.ts',
@@ -956,7 +956,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/chatViewportGeometry.test.ts',
   'src/components/chat/composer/ComposerPlusMenu.test.tsx',
   'src/components/chat/composer/ComposerScheduleControl.test.tsx',
-  'src/components/chat/composer/scheduleDrafts.test.ts',
   'src/components/chat/controlDecisionSummary.test.ts',
   'src/components/chat/controlResponseRow.test.tsx',
   'src/components/chat/controls/AskUserQuestionControl.test.tsx',
@@ -980,7 +979,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/fileImageResolver.test.ts',
   'src/components/chat/leapmuxRows.test.ts',
   'src/components/chat/markdownEditor/MarkdownEditor.codeHighlight.test.tsx',
-  'src/components/chat/markdownEditor/draftManagement.test.ts',
   'src/components/chat/markdownEditor/editorLayout.test.ts',
   'src/components/chat/markdownEditor/editorSetup.test.ts',
   'src/components/chat/markdownEditor/pasteDecision.test.ts',
@@ -1387,7 +1385,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/lib/dragAutoScroll.test.ts',
   'src/lib/dragRow.test.tsx',
   'src/lib/editor/codeHighlightPlugin.test.ts',
-  'src/lib/editor/draftPersistence.test.ts',
   'src/lib/editor/editorMinHeight.test.ts',
   'src/lib/editor/documentMarkdown.test.ts',
   'src/lib/editor/keyboardPlugins.codeSpan.test.ts',
