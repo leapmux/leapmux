@@ -16,6 +16,55 @@
 # Entries list changes either under grouped `sections` (`title` + `items`) or a
 # flat `highlights` list for compact milestones.
 entries:
+  - date: "2026-12-28"
+    label: "2026-12-28"
+    start_commit: "026759a47"
+    end_commit: "9508b46eb"
+    title: "Pinned Tabs, Artifact Groups, and Agent Diagnostics"
+    summary: "Pin important tabs and follow each agent’s progress as you switch workspaces. Check why an agent cannot start. Browse a folder of screenshots as a gallery."
+    sections:
+      - title: "Tabs and Workspaces"
+        items:
+          - "[Pin a tab](/docs/workspace/tabs/#pin-a-tab) from its menu or with `leapmux tab pin`. Pinned tabs stay at the front of their group and block a tile from closing. Deleting a workspace still closes its pinned tabs."
+          - "Choose [notifications](/docs/workspace/tabs/#tab-notifications) for each agent or terminal tab. Mute a tab or delegate alerts to its parent. If the parent stops or stays idle, LeapMux shows you the delegated tab’s unanswered approval requests and questions."
+          - "Switch faster between tabs and recent workspaces. The sidebar scrolls to the current tab, and a closing tab shows a spinner. Menus stay open when a page title changes."
+          - "Hover over a progress badge to see the full tab title, status, and percentage. Give each Worker its own icon and color to distinguish machines across the workspace."
+      - title: "Artifacts and Viewers"
+        items:
+          - "Publish a folder as an [artifact group](/docs/workspace/artifact-groups/). Browse the gallery, step through images with `[` and `]`, or download the group as a ZIP file. Publish the folder again to give changed files new versions."
+          - "Revise an artifact from another tab on the same Worker. Agents can [find and read artifacts across online Workers](/docs/workspace/artifacts/#read-from-another-worker) and get a specific version for a review."
+          - "Expand an image or Mermaid diagram over the chat, or keep it open in a tab. The floating **Contents** panel takes you to headings in long Markdown files and artifacts."
+          - "View radar and polar area charts in chat, artifacts, and HTML exports. Use the keyboard to read values in chart tooltips."
+          - "LeapMux captures the full page width in browser screenshots and restores the scrollbars afterward. On pages with cross-site frames, LeapMux checks where an agent’s click will land after scrolling."
+      - title: "Chat and Agents"
+        items:
+          - "Commands such as `cp ~/a ~/b` and code such as `arr[0]` reach the agent as typed. In the composer, `Shift+Tab` switches plan mode. Press `Backspace` at the start of a list item to move it out one level."
+          - "Attach files when you [answer a question](/docs/agents/permissions/#answer-a-question), deny permission, or reject a plan. The agent receives file paths. You can also attach files with `leapmux agent answer` and `leapmux agent deny`."
+          - "Running tools show elapsed time even in subagents and after a reload. Oh My Pi supports plan approval, and Antigravity CLI shows task lists and links to local files."
+          - "Use **Preferences → Agents** or `leapmux doctor --provider all` to check installation and sign-in on each Worker. Inspect models and options before launch with `leapmux agent providers --options`."
+          - "Ask [two agents to review a change](/docs/guides/second-opinion-review/) with `/leapmux-review --reviewers 2`. The coordinating agent’s tab shows how many reviews have arrived."
+      - title: "Usage and Prices"
+        items:
+          - "Filter [Usage](/docs/agents/usage/) by several agents and Workers at once. **Refresh Usage** keeps your filters. Antigravity CLI totals combine the effort levels of each model."
+          - "LeapMux uses the cost an agent reports when available. Otherwise it uses your price override or the catalog price for the day of the turn. Workers refresh prices daily by default. Check a model with `leapmux usage prices opus`."
+      - title: "Terminals and Remote Commands"
+        items:
+          - "Adjust how much you see behind [terminal tabs](/docs/workspace/terminals/) in LeapMux Desktop. On a phone, use `Ctrl`, `Alt`, and shell keys above the keyboard. Tapping inside the terminal keeps the keyboard open."
+          - "[Run a remote command](/docs/cli/remote-commands/) with `leapmux worker exec` and read output as it arrives. Use `--stdin` to send input or `--shell` for pipes and shell expressions."
+          - "LeapMux requires confirmation before deleting a branch or worktree with commits that no other branch, tag, or remote-tracking branch holds. In scripts, use `--force` only if you intend to discard those commits."
+      - title: "Sign-In, Privacy, and Setup"
+        items:
+          - "Sign in with a passkey in a web browser without typing a username. Review and end [account sessions](/docs/preferences/account/). When you log out, choose whether to delete local data for that account."
+          - "[Register a Worker](/docs/machines/outbound-worker/) by approving a code in your browser. Scripts that use a registration key must pass it through `--registration-key-stdin`."
+          - "Agents cannot approve their own requests or change their own permissions. Set `accept_worker_calls: false` on a Worker to refuse calls from agents and terminals on other Workers."
+          - "Choose which HTTPS domains open without confirmation. Save the list for your account or customize it on one device."
+          - "A local reset deletes drafts, closed-tab history, and device preferences for every account in that browser or app. If local storage is corrupt, you can [reset it before sign-in](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted)."
+      - title: "Installation, CLI, and Documentation"
+        items:
+          - "The Linux CLI runs without a system copy of glibc, including on Alpine. Set `LEAPMUX_VERSION` to install a specific version with the install script."
+          - "`leapmux terminal run --wait` matches only output after the command starts. The `run` command no longer accepts `--scrollback`. LeapMux also removes the `leapmux agent secrets` commands and the Hub’s `/metrics` endpoint."
+          - "The [manual](/docs/) is available in nine languages, with step-by-step guides for tasks such as [running agents in CI](/docs/guides/run-in-ci/)."
+
   - date: "2026-12-22"
     label: "2026-12-22"
     start_commit: "3b72676a7"
