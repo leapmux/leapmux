@@ -3,7 +3,7 @@ title: "Probleme mit Agents und Terminals beheben"
 description: "Hilfe bei einem Agent, der fehlt, nicht startet oder nicht antwortet, einem beendeten Terminal, einer fehlenden Shell und dem Fehler „no Hub selected“ im Tab."
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 Diese Seite hilft, wenn ein Agent oder ein Terminal nicht startet, nicht antwortet oder sich anders verhält als in Ihrer eigenen Shell. Führen Sie jede Prüfung auf dem Rechner aus, auf dem der Agent läuft. Am schnellsten geht das in einem Terminal-Tab von LeapMux auf diesem Rechner, außer wenn ein Schritt Ihr eigenes Terminal verlangt.
@@ -14,10 +14,11 @@ Das Menü für den Agent und das Modell zeigt **No agents available**, oder ein 
 
 LeapMux führt einen Agent nur auf, wenn die Login-Shell des Rechners den Befehl dieses Agents findet. Unter Windows ist diese Shell standardmäßig PowerShell. Einen Agent, den Sie nur in WSL installiert haben, findet LeapMux daher nicht. Installieren Sie einen solchen Agent auch in Windows. Die [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) nennt den Befehl jedes Agents.
 
-1. Sehen Sie sich im Launcher die erste Schaltfläche über dem Nachrichtenfeld an. Sie muss den Rechner zeigen, auf dem Sie den Agent installiert haben.
-2. Öffnen Sie einen Terminal-Tab auf diesem Rechner und führen Sie den Befehl des Agents aus, zum Beispiel `claude --version`.
-3. Wenn die Shell den Befehl nicht findet, installieren Sie den Agent dort. Wenn der Agent bereits installiert ist, fügen Sie sein Verzeichnis in Ihrem Shell-Profil zu `PATH` hinzu, zum Beispiel in `~/.zshrc` oder `~/.bashrc`.
-4. Öffnen Sie im Launcher das Menü für den Agent und das Modell und klicken Sie auf **Refresh Agents and Models**.
+1. Öffnen Sie **Preferences → Agents** (oder wählen Sie **Check Agents…** im Menü des Rechners unter **Workers** aus) und klappen Sie den Rechner auf, um seine Login-Shell, `PATH`, gefundene ausführbare Dateien und den Hinweis zu sehen. Über die Befehlszeile führen Sie `leapmux doctor --provider <provider>` (oder `leapmux doctor --provider all`) aus.
+2. Sehen Sie sich im Launcher die erste Schaltfläche über dem Nachrichtenfeld an. Sie muss den Rechner zeigen, auf dem Sie den Agent installiert haben.
+3. Öffnen Sie einen Terminal-Tab auf diesem Rechner und führen Sie den Befehl des Agents aus, zum Beispiel `claude --version`.
+4. Wenn die Shell den Befehl nicht findet, installieren Sie den Agent dort. Wenn der Agent bereits installiert ist, fügen Sie sein Verzeichnis in Ihrem Shell-Profil zu `PATH` hinzu, zum Beispiel in `~/.zshrc` oder `~/.bashrc`.
+5. Öffnen Sie im Launcher das Menü für den Agent und das Modell und klicken Sie auf **Refresh Agents and Models**.
 
 Das Menü führt den Agent jetzt auf. `leapmux agent providers` gibt dieselbe Liste aus.
 
@@ -33,10 +34,11 @@ Wenn der Agent weiterhin fehlt, prüfen Sie diese Ursachen:
 
 Der Tab zeigt eine Meldung wie **Claude Code failed to start** und darunter einen Fehler.
 
-1. Lesen Sie den Fehler. In den meisten Fällen stammt er vom Agent selbst.
-2. Öffnen Sie einen Terminal-Tab auf demselben Rechner und im selben Ordner und starten Sie den Agent dort, zum Beispiel mit `claude`.
-3. Beheben Sie, was der Agent meldet. Die üblichen Ursachen sind eine abgelaufene Anmeldung und ein Ordner, der nicht mehr vorhanden ist.
-4. Kehren Sie zum Tab des Agents zurück und wählen Sie unter dem Fehler **Restart Agent…**.
+1. Öffnen Sie **Preferences → Agents** (oder wählen Sie **Check Agents…** im Menü des Rechners unter **Workers** aus) oder führen Sie über die Befehlszeile `leapmux doctor --provider <provider>` aus, um Bereitschaftsstatus, Anmeldestatus, Fehler und Hinweis zu sehen.
+2. Lesen Sie den Fehler. In den meisten Fällen stammt er vom Agent selbst.
+3. Öffnen Sie einen Terminal-Tab auf demselben Rechner und im selben Ordner und starten Sie den Agent dort, zum Beispiel mit `claude`.
+4. Beheben Sie, was der Agent meldet. Die üblichen Ursachen sind eine abgelaufene Anmeldung und ein Ordner, der nicht mehr vorhanden ist.
+5. Kehren Sie zum Tab des Agents zurück und wählen Sie unter dem Fehler **Restart Agent…**.
 
 Der Tab behält seinen Chat und seine Einstellungen. Die Seite [Neu starten, fortsetzen und forken](/docs/agents/restart-and-fork/) beschreibt, was zu tun ist, wenn der Agent die Unterhaltung nicht fortsetzen kann.
 

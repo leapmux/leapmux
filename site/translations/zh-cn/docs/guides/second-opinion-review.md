@@ -3,7 +3,7 @@ title: "听取另一个智能体的意见"
 description: "在合并更改之前，让另一家公司的智能体进行审查：可以在应用中操作，使用 /leapmux-review 技能，或通过脚本获取经过检查的回复。"
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 智能体审查自己的更改时，往往会再次漏掉同一个错误。本指南介绍如何让第二个智能体使用另一家公司的模型查看更改，并报告其中的问题。
@@ -40,6 +40,12 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ```
 
 审查智能体会作为子标签页打开。您的智能体会等待它完成，将其报告的每个问题与代码进行对照，并告诉您哪些问题确实存在。
+
+如需并行运行两个来自不同模型厂商的审查智能体，并合并它们发现的问题，请传入 `--reviewers 2`（或重复使用 `--provider`）：
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## 通过脚本操作 {#from-a-script}
 

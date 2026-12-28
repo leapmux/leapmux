@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -98,6 +98,18 @@ También puede cambiar estos ajustes en el lugar donde los usa:
 
 - **Expand Agent Thoughts** y **Show Hidden Messages** están en la barra de pestañas. Haga clic en la flecha (**More Options**) situada junto a los botones de pestaña nueva y busque en **Advanced**.
 - Los otros tres están en el menú **+** del composer. Allí, **Enter key behavior** es **Send with ⌘⏎** en macOS y **Send with Ctrl+⏎** en Windows y Linux, y **Composer status bar** es **Show Status Bar**.
+
+## Agentes (Agents) {#agents}
+
+Esta categoría comprueba si cada agente de programación puede iniciarse en cada una de sus máquinas (**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="El panel Agents de Preferences, que muestra una máquina en línea con Claude Code listo, Codex sin sesión iniciada junto con su indicación y sus detalles desplegados, una lista Not installed y una máquina sin conexión" caption="Despliegue una máquina en línea para comprobar sus agentes instalados y ver qué impide que un agente funcione." >}}
+
+- Despliegue una máquina en línea para comprobar sus agentes instalados, o haga clic en **Check All** para comprobar todas las máquinas en línea.
+- Cada fila de agente muestra su estado de disponibilidad, su versión, el alias del shell o las rutas de los ejecutables, el estado de inicio de sesión, las variables de entorno relevantes, los modelos disponibles y una indicación cuando algo lo bloquea.
+- Haga clic en **Check Again** en una máquina o en un solo agente para volver a ejecutar la comprobación, o en **Copy Report** para copiar un informe con los datos sensibles ocultos y sin el nombre de la máquina.
+
+Una comprobación inicia el programa de cada agente y vuelve a detenerlo sin enviar ningún mensaje a un modelo. Una comprobación de Hermes puede iniciar su gateway, que después permanece en ejecución.
 
 ## Herramientas de desarrollo (Developer Tools) {#developer-tools}
 

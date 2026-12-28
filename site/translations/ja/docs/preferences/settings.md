@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -98,6 +98,18 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 
 - **Expand Agent Thoughts**と**Show Hidden Messages**は、タブバーにあります。新しいタブを開くボタンの横にある矢印（**More Options**）をクリックし、**Advanced**の下を確認してください。
 - ほかの3つは、コンポーザーの\ **+**\ メニューにあります。このメニューでは、**Enter key behavior**は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ と表示されます。**Composer status bar**は、**Show Status Bar**と表示されます。
+
+## エージェント（Agents） {#agents}
+
+このカテゴリーでは、自分の各マシンで、各コーディングエージェントが起動できるかどうかを確認します（**Agents on your Workers**）。
+
+{{< screenshot src="preferences-agents" alt="PreferencesのAgentsパネル。オンラインのマシン（準備完了のClaude Code、ヒントと詳細を展開したサインアウト状態のCodex、Not installedの一覧）と、オフラインのマシンを表示した画面" caption="オンラインのマシンを展開すると、インストール済みのエージェントを確認し、起動できない原因を調べられます。" >}}
+
+- オンラインのマシンを展開してインストール済みのエージェントを確認するか、**Check All**をクリックしてすべてのオンラインのマシンを確認してください。
+- 各エージェントの行には、準備状態、バージョン、シェルのエイリアスまたは実行ファイルのパス、サインイン状態、関連する環境変数、利用可能なモデルが表示され、起動を妨げる問題がある場合はヒントも表示されます。
+- チェックを再実行するには、マシンまたは1つのエージェントで**Check Again**をクリックしてください。機密情報をマスクしてマシン名を除いたレポートをコピーするには、**Copy Report**をクリックしてください。
+
+チェックでは、モデルにメッセージを送信せずに、各エージェントのプログラムを起動してから再び停止します。Hermesのチェックではゲートウェイが起動することがあり、起動したゲートウェイはそのまま動作し続けます。
 
 ## 開発者ツール（Developer Tools） {#developer-tools}
 

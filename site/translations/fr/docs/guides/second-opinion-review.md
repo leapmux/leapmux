@@ -3,7 +3,7 @@ title: "Demander un deuxième avis"
 description: "Faites relire une modification par un agent d’un autre fournisseur avant la fusion : application, skill /leapmux-review ou script avec réponse vérifiée."
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 Un agent qui relit sa propre modification passe souvent deux fois à côté de la même erreur. Ce guide montre comment faire lire la modification par un deuxième agent, doté d’un modèle d’une autre entreprise, qui vous signale les erreurs qu’il y trouve.
@@ -40,6 +40,12 @@ L’agent qui a écrit la modification peut démarrer lui-même l’agent relect
 ```
 
 L’agent relecteur s’ouvre dans un onglet enfant. Votre agent l’attend, compare chaque problème signalé avec le code et vous indique lesquels sont réels.
+
+Pour exécuter en parallèle deux agents relecteurs de fournisseurs de modèles différents et regrouper leurs constats, passez `--reviewers 2` (ou répétez `--provider`) :
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## Depuis un script {#from-a-script}
 

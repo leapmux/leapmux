@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Apprenez à vos agents à répartir une tâche, à demander un deuxième avis, à transmettre un travail et à publier des artefacts. Installation et mises à jour."
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
 ---
 
 Avec les Agent Skills, un agent peut faire dans LeapMux ce que vous faites vous-même : démarrer d’autres agents, les attendre, répondre à leurs questions et combiner leur travail. Un skill est un fichier texte qui contient des instructions, qu’un agent de programmation lit lorsqu’il en a besoin. LeapMux en contient sept.
@@ -15,8 +15,8 @@ Commencez par [installer les skills](#install-the-skills). Envoyez ensuite un me
 | Je veux | Message à envoyer | Ce qui se passe |
 | --- | --- | --- |
 | Terminer plus vite une tâche de grande ampleur | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Chaque agent reçoit son propre worktree et s’ouvre dans un onglet enfant. Votre agent relit et teste le résultat combiné. |
-| Demander un deuxième avis | `/leapmux-review Review the change on this branch against main` | Un agent d’un autre fournisseur lit la modification. Votre agent vérifie chaque problème signalé. |
-| Trancher une question difficile | `/leapmux-council Why does this test fail only on Linux?` | Plusieurs agents examinent la question en même temps. Votre agent confronte leurs réponses au code. |
+| Demander un deuxième avis | `/leapmux-review Review the change on this branch against main` | Un ou plusieurs agents de fournisseurs de modèles différents lisent la modification (passez `--reviewers 2` ou `--provider` pour en ouvrir plusieurs). Votre agent regroupe les problèmes signalés et vérifie chacun d’eux. |
+| Trancher une question difficile | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | Deux agents ou plus (les fournisseurs que vous indiquez, ou des candidats de fournisseurs différents) examinent la question en même temps. Votre agent confronte leurs réponses au code. |
 | Continuer avec un autre agent | `/leapmux-handoff --provider codex Finish the tests` | Un nouvel agent s’ouvre avec un résumé du travail, et votre agent s’arrête. |
 | Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artefact](/docs/workspace/artifacts/) avec gestion des versions. |
 | Apprendre ou réparer quelque chose dans LeapMux | `/leapmux-help Why is my machine offline?` | Votre agent lit cette documentation et effectue des vérifications qui ne modifient rien. |
@@ -83,7 +83,7 @@ Vous pouvez modifier les fichiers installés. LeapMux ne remplace pas les fichie
 
 | Skill | Autres pages du skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [vérifications du travail combiné](/skills/leapmux/references/integration-verification.md), [commandes à distance](/skills/leapmux/references/remote-execution.md), [commandes du navigateur](/skills/leapmux/references/browser.md), [détails des commandes](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Choix des agents](/skills/leapmux/references/choose-agents.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [vérifications du travail combiné](/skills/leapmux/references/integration-verification.md), [commandes à distance](/skills/leapmux/references/remote-execution.md), [commandes du navigateur](/skills/leapmux/references/browser.md), [détails des commandes](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats et limites](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schémas pour une relecture](/skills/leapmux-review/references/review-schemas.md) |

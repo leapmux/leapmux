@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -57,9 +56,23 @@ func File(t testing.TB, updatedAt, models, names string) []byte {
 		vendors = append(vendors, v)
 	}
 	slices.Sort(vendors)
-	vendorsJSON, err := json.Marshal(vendors)
+	document, err := json.Marshal(struct {
+		SchemaVersion int             `json:"schemaVersion"`
+		Version       string          `json:"version"`
+		UpdatedAt     string          `json:"updatedAt"`
+		Vendors       []string        `json:"vendors"`
+		Models        json.RawMessage `json:"models"`
+		Names         json.RawMessage `json:"names"`
+	}{
+		SchemaVersion: 1,
+		Version:       Version,
+		UpdatedAt:     updatedAt,
+		Vendors:       vendors,
+		Models:        json.RawMessage(models),
+		Names:         json.RawMessage(names),
+	})
 	require.NoError(t, err)
-	return Compress(t, fmt.Sprintf(`{"schemaVersion":1,"version":%q,"updatedAt":%q,"vendors":%s,"models":%s,"names":%s}`, Version, updatedAt, vendorsJSON, models, names))
+	return Compress(t, string(document))
 }
 
 // Compress returns the compressed file of a whole catalog document.

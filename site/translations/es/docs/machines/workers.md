@@ -3,7 +3,7 @@ title: "Sus máquinas (Workers)"
 description: "Lea la lista Workers: vea qué máquina está en línea, vuelva a conectarla, deténgala, reiníciela o actualícela, y compruebe una máquina cuya clave cambió."
 type: docs
 weight: 2
-source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
+source_blob: 35e0d6f5b49434584aea3a3450bd020381a795e2
 ---
 
 Esta página explica la sección **Workers** de la barra lateral izquierda. Muestra las máquinas que ejecutan sus agentes, y desde ella puede controlar cada máquina.
@@ -21,7 +21,7 @@ Un Worker es el componente de LeapMux que se ejecuta en una máquina e inicia en
 
 Cada máquina recibe un icono correspondiente a su sistema operativo (Linux, macOS o Windows) y un color de la paleta del tema activo cuando se registra o se inicia por primera vez. Cuando tiene más de una máquina, LeapMux muestra el icono coloreado de la máquina en los checkouts, las carpetas y las pestañas para que pueda identificar a qué máquina pertenece cada elemento. Las pestañas situadas dentro de un checkout o una carpeta omiten el icono repetido de la máquina, salvo cuando una pestaña hija se ejecuta en una máquina diferente.
 
-Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones. Haga doble clic en el nombre para cambiarlo.
+Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones, incluida **Check Agents…**, que abre **Preferences → Agents** con esa máquina desplegada. Haga doble clic en el nombre para cambiarlo.
 
 ### Cambiar el icono y el color de una máquina {#change-a-machines-icon-and-color}
 

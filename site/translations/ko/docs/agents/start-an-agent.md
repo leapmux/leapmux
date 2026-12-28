@@ -3,7 +3,7 @@ title: "에이전트 시작하기"
 description: "LeapMux에서 코딩 에이전트를 시작하는 방법을 설명합니다. 폴더, Git 워크트리, 모델, 권한을 선택하고 첫 메시지를 보냅니다. 여러 에이전트를 한꺼번에 시작할 수도 있습니다."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 원하는 폴더에서 코딩 에이전트를 시작하세요. 첫 메시지는 함께 보내도 되고, 보내지 않아도 됩니다.
@@ -93,6 +93,14 @@ Hermes, Pi, Grok Build는 한 폴더에서만 작업합니다. 폴더를 추가�
 Muse Code에서는 여기에 **Workspace trust**가 추가됩니다. 이 설정은 Muse Code가 프로젝트의 설정을 불러올지 결정합니다.
 
 ## 명령줄에서 에이전트 시작하기 {#start-an-agent-from-the-command-line}
+
+컴퓨터에서 사용할 수 있는 에이전트와 각 에이전트의 모델, 제공사, 옵션 기본값을 확인하려면 다음 명령을 실행하세요.
+
+```sh
+leapmux agent providers --options
+```
+
+에이전트 하나만 확인하려면 `leapmux agent providers claude --options`처럼 제공자 이름을 전달하고, 에이전트를 실시간으로 조회하려면 `--refresh`를 추가하세요.
 
 다음 명령은 `~/src/shop` 저장소의 `fix-login` 브랜치용 워크트리를 만들고, 그 워크트리에서 Claude Code를 시작한 다음, 첫 메시지를 보냅니다.
 

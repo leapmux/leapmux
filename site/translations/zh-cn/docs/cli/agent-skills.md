@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "让编程智能体学会使用 LeapMux：将任务拆分给多个智能体、听取其他智能体的意见、移交工作，以及发布 artifact。本页还介绍技能的安装与更新。"
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
 ---
 
 借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含七个技能。
@@ -15,8 +15,8 @@ source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
 | 目的 | 发送的消息 | 执行过程 |
 | --- | --- | --- |
 | 更快地完成大型任务 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 每个智能体都有自己的 worktree，并在子标签页中打开。您的智能体会审查并测试合并后的结果。 |
-| 听取另一个智能体的意见 | `/leapmux-review Review the change on this branch against main` | 由另一家公司的智能体查看更改。您的智能体会核实报告的每个问题。 |
-| 解决疑难问题 | `/leapmux-council Why does this test fail only on Linux?` | 多个智能体同时分析该问题。您的智能体会对照代码比较它们的回答。 |
+| 听取另一个智能体的意见 | `/leapmux-review Review the change on this branch against main` | 由不同模型厂商的一个或多个智能体查看更改（传入 `--reviewers 2` 或 `--provider` 可打开多个）。您的智能体会汇总并核实报告的每个问题。 |
+| 解决疑难问题 | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | 两个或多个智能体（您指定的提供方，或不同厂商的候选智能体）同时分析该问题。您的智能体会对照代码比较它们的回答。 |
 | 换用另一个智能体继续工作 | `/leapmux-handoff --provider codex Finish the tests` | 打开一个新的智能体，并附上工作摘要；您的智能体随即停止。 |
 | 保存计划、报告或界面原型 | `/leapmux-artifacts Write a migration plan` | 结果以带有版本记录的 [artifact](/docs/workspace/artifacts/) 形式打开。 |
 | 了解 LeapMux 的功能或修复问题 | `/leapmux-help Why is my machine offline?` | 您的智能体会阅读本文档，并进行不更改任何内容的检查。 |
@@ -83,7 +83,7 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 该技能的其他页面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [选择智能体](/skills/leapmux/references/choose-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式与限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [审查的 schema](/skills/leapmux-review/references/review-schemas.md) |

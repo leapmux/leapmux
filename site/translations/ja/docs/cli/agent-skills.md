@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、アーティファクトの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
 ---
 
 Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージェントが実行できるようになります。エージェントは、ほかのエージェントを起動し、完了を待ち、質問に答え、それぞれの作業を統合します。スキルとは、コーディングエージェントが必要なときに読む、指示が書かれたテキストファイルです。LeapMuxには7つのスキルが含まれています。
@@ -15,8 +15,8 @@ Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージ
 | 目的 | 送るメッセージ | 起こること |
 | --- | --- | --- |
 | 大きなタスクを早く終える | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 各エージェントは専用のworktreeを使い、子タブとして開きます。依頼したエージェントが、統合した結果をレビューしてテストします。 |
-| セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 別の会社のエージェントが変更をレビューします。依頼したエージェントが、報告された問題を1つずつ確認します。 |
-| 難しい問題について判断する | `/leapmux-council Why does this test fail only on Linux?` | 複数のエージェントが、同じ問題を同時に検討します。依頼したエージェントが、それぞれの回答をコードと照らし合わせます。 |
+| セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 異なるモデルベンダーの1つ以上のエージェントが変更をレビューします（複数起動する場合は`--reviewers 2`または`--provider`を指定します）。依頼したエージェントが、報告された問題を統合して1つずつ確認します。 |
+| 難しい問題について判断する | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | 2つ以上のエージェント（指定したプロバイダー、または異なるベンダーの候補）が、同じ問題を同時に検討します。依頼したエージェントが、それぞれの回答をコードと照らし合わせます。 |
 | 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが起動し、依頼したエージェントは停止します。 |
 | 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[アーティファクト](/docs/workspace/artifacts/)として開きます。 |
 | LeapMuxについて調べる、または問題を解決する | `/leapmux-help Why is my machine offline?` | 依頼したエージェントがこのドキュメントを読み、何も変更せずに状況を確認します。 |
@@ -83,7 +83,7 @@ LeapMuxが起動時にホームフォルダーのスキルを更新するのは�
 
 | スキル | スキルの追加ページ |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [エージェントの選び方](/skills/leapmux/references/choose-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [形式と上限](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [レビューのスキーマ](/skills/leapmux-review/references/review-schemas.md) |

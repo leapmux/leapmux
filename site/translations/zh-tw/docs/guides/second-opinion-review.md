@@ -3,7 +3,7 @@ title: "取得第二意見"
 description: "在合併變更之前，讓另一家公司的代理程式進行審查：可以在應用程式中操作、使用 /leapmux-review 技能，或使用會檢查回覆的指令碼。"
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 讓代理程式審查自己的變更，經常會再次漏掉同一個錯誤。本指南說明如何讓第二個代理程式使用其他公司的模型查看變更，並回報問題所在。
@@ -40,6 +40,12 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ```
 
 負責審查的代理程式會以子分頁的形式開啟。您的代理程式會等待審查完成，將每個回報的問題與程式碼比對，並告訴您哪些問題確實存在。
+
+若要平行執行兩個來自不同模型廠商的審查代理程式，並彙整兩者發現的問題，請傳入 `--reviewers 2`（或重複指定 `--provider`）：
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## 透過指令碼執行 {#from-a-script}
 

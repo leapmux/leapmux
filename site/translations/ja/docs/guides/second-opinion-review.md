@@ -3,7 +3,7 @@ title: "セカンドオピニオンを得る"
 description: "変更をマージする前に、別の会社のエージェントにレビューさせます。アプリ、/leapmux-reviewスキル、返信を検証するスクリプトのいずれかを使えます。"
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 エージェントが自分の変更を自分でレビューすると、同じ間違いをまた見落とすことがよくあります。このガイドでは、別の会社のモデルを使う2つ目のエージェントに変更を確認させ、問題を報告させる方法を説明します。
@@ -40,6 +40,12 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ```
 
 レビュアーが子タブとして開きます。元のエージェントは、レビュアーを待ち、報告された問題をそれぞれコードと照らし合わせて、どれが実際の問題かを知らせます。
+
+異なるモデルベンダーの2つのレビュアーを並列で実行し、それぞれの指摘を統合するには、`--reviewers 2`を指定してください（`--provider`を繰り返し指定することもできます）。
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## スクリプトから実行する {#from-a-script}
 

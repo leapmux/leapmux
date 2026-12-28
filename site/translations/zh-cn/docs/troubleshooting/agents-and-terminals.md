@@ -3,7 +3,7 @@ title: "解决智能体与终端问题"
 description: "解决以下问题：智能体缺失、无法启动或没有响应，终端已结束，缺少 shell，以及标签页中出现“no Hub selected”错误。"
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 如果智能体或终端无法启动、没有响应，或者其行为与在您自己的 shell 中不同，请参阅本页。请在运行该智能体的机器上执行每项检查。最快的方法是使用该机器上的 LeapMux 终端标签页，但要求使用您自己的终端的步骤除外。
@@ -14,10 +14,11 @@ source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 
 只有当机器的登录 shell 能找到某个智能体的命令时，LeapMux 才会列出该智能体。在 Windows 上，此 shell 默认为 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。请在 Windows 中也安装这类智能体。[智能体功能矩阵](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)列出了每种智能体的命令。
 
-1. 在启动器中，查看消息输入框上方的第一个按钮。它必须显示您安装该智能体的机器。
-2. 在该机器上打开终端标签页，并运行该智能体的命令，例如 `claude --version`。
-3. 如果 shell 找不到该命令，请在该机器上安装智能体。如果已经安装，请在 shell 配置文件（例如 `~/.zshrc` 或 `~/.bashrc`）中将其所在目录添加到 `PATH`。
-4. 在启动器中，打开智能体和模型的菜单，然后点击 **Refresh Agents and Models**。
+1. 打开 **Preferences → Agents**（或在 **Workers** 中打开该机器的菜单并选择 **Check Agents…**），展开该机器，查看其登录 shell、`PATH`、找到的可执行文件和提示。在命令行中，运行 `leapmux doctor --provider <provider>`（或 `leapmux doctor --provider all`）。
+2. 在启动器中，查看消息输入框上方的第一个按钮。它必须显示您安装该智能体的机器。
+3. 在该机器上打开终端标签页，并运行该智能体的命令，例如 `claude --version`。
+4. 如果 shell 找不到该命令，请在该机器上安装智能体。如果已经安装，请在 shell 配置文件（例如 `~/.zshrc` 或 `~/.bashrc`）中将其所在目录添加到 `PATH`。
+5. 在启动器中，打开智能体和模型的菜单，然后点击 **Refresh Agents and Models**。
 
 现在，菜单中会列出该智能体。`leapmux agent providers` 会输出相同的列表。
 
@@ -33,10 +34,11 @@ source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 
 标签页显示类似 **Claude Code failed to start** 的消息，下方附有错误信息。
 
-1. 阅读错误信息。在大多数情况下，错误来自智能体本身。
-2. 在同一机器的同一文件夹中打开终端标签页，并在其中启动该智能体，例如运行 `claude`。
-3. 解决智能体报告的问题。常见原因是登录已过期，或者文件夹已不存在。
-4. 返回该智能体的标签页，在错误信息下方选择 **Restart Agent…**。
+1. 打开 **Preferences → Agents**（或在 **Workers** 中打开该机器的菜单并选择 **Check Agents…**），或在命令行中运行 `leapmux doctor --provider <provider>`，查看就绪状态、登录状态、错误信息和提示。
+2. 阅读错误信息。在大多数情况下，错误来自智能体本身。
+3. 在同一机器的同一文件夹中打开终端标签页，并在其中启动该智能体，例如运行 `claude`。
+4. 解决智能体报告的问题。常见原因是登录已过期，或者文件夹已不存在。
+5. 返回该智能体的标签页，在错误信息下方选择 **Restart Agent…**。
 
 标签页会保留其聊天和设置。如果智能体无法继续对话，处理方法请参阅[重启、恢复与分叉](/docs/agents/restart-and-fork/)。
 

@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -93,6 +93,14 @@ Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中�
 Muse Code 还会在此处添加 **Workspace trust**，它决定是否加载项目的配置。
 
 ## 从命令行启动智能体 {#start-an-agent-from-the-command-line}
+
+如需查看某台机器提供哪些智能体，以及它们的模型、厂商和选项默认值，请运行：
+
+```sh
+leapmux agent providers --options
+```
+
+传入提供方名称（例如 `leapmux agent providers claude --options`）可查看单个智能体，或添加 `--refresh` 实时探测智能体。
 
 以下命令为仓库 `~/src/shop` 的分支 `fix-login` 创建一个 worktree，在其中启动 Claude Code，并发送第一条消息：
 

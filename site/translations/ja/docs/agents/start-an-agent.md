@@ -3,7 +3,7 @@ title: "エージェントを起動する"
 description: "LeapMuxでコーディングエージェントを起動する方法を説明します。フォルダー、Gitのworktree、モデル、権限を選択し、最初のメッセージを送ります。複数のエージェントを一度に起動することもできます。"
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 選択したフォルダーで、コーディングエージェントを起動します。最初のメッセージは、送っても送らなくてもかまいません。
@@ -93,6 +93,14 @@ Hermes、Pi、Grok Buildが作業できるフォルダーは、1つだけです�
 Muse Codeでは、ここに**Workspace trust**が追加されます。この設定は、プロジェクトの設定を読み込むかどうかを決めます。
 
 ## コマンドラインからエージェントを起動する {#start-an-agent-from-the-command-line}
+
+マシンで利用できるエージェントと、それぞれのモデル、ベンダー、オプションのデフォルト値を確認するには、次のコマンドを実行してください。
+
+```sh
+leapmux agent providers --options
+```
+
+1つのエージェントを調べるには、`leapmux agent providers claude --options`のようにプロバイダー名を指定してください。エージェントに直接問い合わせて最新の状態を確認するには、`--refresh`を追加してください。
 
 次のコマンドは、`~/src/shop`のリポジトリにブランチ`fix-login`用のworktreeを作成し、そのworktreeでClaude Codeを起動して、最初のメッセージを送ります。
 

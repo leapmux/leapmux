@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes y terminales"
 description: "Soluciones para un agente que falta, no se inicia o no responde, una terminal que finalizó, un shell que falta y el error “no Hub selected” en una pestaña."
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 Esta página le ayuda cuando un agente o una terminal no se inicia, no responde o se comporta de forma distinta a como lo hace en su propio shell. Haga cada comprobación en la máquina que ejecuta el agente. La forma más rápida es usar una pestaña de terminal de LeapMux en esa máquina, salvo cuando un paso le pida que use su propia terminal.
@@ -14,10 +14,11 @@ El menú del agente y del modelo muestra **No agents available**, o no incluye u
 
 LeapMux muestra un agente solo cuando el shell de inicio de sesión de la máquina encuentra el comando de ese agente. En Windows, este shell es PowerShell de forma predeterminada, por lo que LeapMux no encuentra un agente que usted instaló solo en WSL. Instale ese agente también en Windows. La [matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indica el comando de cada agente.
 
-1. En el lanzador, observe el primer botón situado encima del campo de mensaje. Debe mostrar la máquina en la que instaló el agente.
-2. Abra una pestaña de terminal en esa máquina y ejecute el comando del agente, por ejemplo `claude --version`.
-3. Si el shell no encuentra el comando, instale el agente allí. Si el agente ya está instalado, añada su directorio a `PATH` en el perfil de su shell, como `~/.zshrc` o `~/.bashrc`.
-4. En el lanzador, abra el menú del agente y del modelo, y haga clic en **Refresh Agents and Models**.
+1. Abra **Preferences → Agents** (o seleccione **Check Agents…** en el menú de la máquina en **Workers**) y despliegue la máquina para ver su shell de inicio de sesión, su `PATH`, los ejecutables encontrados y la indicación. Desde la línea de comandos, ejecute `leapmux doctor --provider <provider>` (o `leapmux doctor --provider all`).
+2. En el lanzador, observe el primer botón situado encima del campo de mensaje. Debe mostrar la máquina en la que instaló el agente.
+3. Abra una pestaña de terminal en esa máquina y ejecute el comando del agente, por ejemplo `claude --version`.
+4. Si el shell no encuentra el comando, instale el agente allí. Si el agente ya está instalado, añada su directorio a `PATH` en el perfil de su shell, como `~/.zshrc` o `~/.bashrc`.
+5. En el lanzador, abra el menú del agente y del modelo, y haga clic en **Refresh Agents and Models**.
 
 El menú ya muestra el agente. `leapmux agent providers` muestra la misma lista.
 
@@ -33,10 +34,11 @@ Si el menú sigue sin mostrarlo, compruebe estas causas:
 
 La pestaña muestra un mensaje como **Claude Code failed to start**, con un error debajo.
 
-1. Lea el error. En la mayoría de los casos, procede del propio agente.
-2. Abra una pestaña de terminal en la misma máquina y en la misma carpeta, e inicie allí el agente, por ejemplo con `claude`.
-3. Corrija lo que indique el agente. Las causas habituales son un inicio de sesión caducado y una carpeta que ya no existe.
-4. Vuelva a la pestaña del agente y seleccione **Restart Agent…** debajo del error.
+1. Abra **Preferences → Agents** (o seleccione **Check Agents…** en el menú de la máquina en **Workers**), o ejecute `leapmux doctor --provider <provider>` desde la línea de comandos, para ver el estado de disponibilidad, el estado de inicio de sesión, el error y la indicación.
+2. Lea el error. En la mayoría de los casos, procede del propio agente.
+3. Abra una pestaña de terminal en la misma máquina y en la misma carpeta, e inicie allí el agente, por ejemplo con `claude`.
+4. Corrija lo que indique el agente. Las causas habituales son un inicio de sesión caducado y una carpeta que ya no existe.
+5. Vuelva a la pestaña del agente y seleccione **Restart Agent…** debajo del error.
 
 La pestaña conserva su chat y sus ajustes. La página [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/) explica qué hacer cuando el agente no puede continuar la conversación.
 

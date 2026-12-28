@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -98,6 +98,18 @@ Você também pode mudar essas configurações onde as usa:
 
 - **Expand Agent Thoughts** e **Show Hidden Messages** ficam na barra de abas. Clique na seta ao lado dos botões de nova aba (**More Options**) e procure em **Advanced**.
 - As outras três ficam no menu **+** do composer. Ali, **Enter key behavior** é **Send with ⌘⏎** no macOS e **Send with Ctrl+⏎** no Windows e no Linux, e **Composer status bar** é **Show Status Bar**.
+
+## Agentes (Agents) {#agents}
+
+Esta categoria verifica se cada agente de programação consegue iniciar em cada uma das suas máquinas (**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="Painel Agents em Preferences mostrando uma máquina online com o Claude Code pronto, o Codex sem login (com a dica e os detalhes expandidos), uma lista Not installed e uma máquina offline" caption="Expanda uma máquina online para verificar os agentes instalados nela e ver o que impede um deles de iniciar." >}}
+
+- Expanda uma máquina online para verificar os agentes instalados nela ou clique em **Check All** para verificar todas as máquinas online.
+- Cada linha de agente mostra se ele está pronto, bem como a versão, o alias do shell ou os caminhos dos executáveis, o estado de login, as variáveis de ambiente relevantes, os modelos disponíveis e uma dica quando algo o bloqueia.
+- Clique em **Check Again** em uma máquina ou em um agente para executar a verificação novamente, ou em **Copy Report** para copiar um relatório com dados sensíveis ocultados, sem o nome da máquina.
+
+Uma verificação inicia o programa de cada agente e o encerra em seguida, sem enviar nenhuma mensagem a um modelo. A verificação do Hermes pode iniciar o gateway dele, que permanece em execução depois disso.
 
 ## Ferramentas de desenvolvedor (Developer Tools) {#developer-tools}
 

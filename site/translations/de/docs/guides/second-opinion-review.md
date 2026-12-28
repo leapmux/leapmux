@@ -3,7 +3,7 @@ title: "Eine zweite Meinung einholen"
 description: "Lassen Sie einen Agent eines anderen Anbieters eine Änderung vor dem Merge prüfen: in der App, mit /leapmux-review oder per Skript mit geprüfter Antwort."
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 Ein Agent, der seine eigene Änderung prüft, übersieht denselben Fehler oft zweimal. Diese Anleitung zeigt, wie ein zweiter Agent, der ein Modell eines anderen Anbieters verwendet, die Änderung liest und Ihnen Fehler meldet.
@@ -40,6 +40,12 @@ Der Agent, der die Änderung geschrieben hat, kann den prüfenden Agent selbst s
 ```
 
 Der prüfende Agent erscheint als untergeordneter Tab. Ihr Agent wartet auf ihn, vergleicht jedes gemeldete Problem mit dem Code und sagt Ihnen, welche Probleme tatsächlich bestehen.
+
+Um zwei prüfende Agents unterschiedlicher Modellanbieter parallel auszuführen und ihre Ergebnisse zusammenzuführen, übergeben Sie `--reviewers 2` (oder wiederholen Sie `--provider`):
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## Aus einem Skript {#from-a-script}
 

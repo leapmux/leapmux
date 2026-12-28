@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -93,6 +93,14 @@ Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續�
 Muse Code 會在此處增加 **Workspace trust**，用來決定是否載入專案的設定。
 
 ## 從命令列啟動代理程式 {#start-an-agent-from-the-command-line}
+
+若要查看機器提供哪些代理程式，以及各代理程式的模型、廠商與選項預設值，請執行：
+
+```sh
+leapmux agent providers --options
+```
+
+傳入提供者名稱（例如 `leapmux agent providers claude --options`）即可查看單一代理程式，或加上 `--refresh` 以即時探測代理程式。
 
 下列命令會為儲存庫 `~/src/shop` 建立 `fix-login` 分支的 worktree，在該 worktree 中啟動 Claude Code，並傳送第一則訊息：
 
