@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,7 +162,9 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 	const diffContent = "fixture-private-skill-diff"
 	skillDir := filepath.Join(svc.HomeDir, ".agents", "skills", "leapmux")
 	require.NoError(t, os.MkdirAll(skillDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(diffContent), 0o600))
+	// Keep the response larger than one frame even if the bundled skill shrinks.
+	localSkill := diffContent + "\n" + strings.Repeat("x", contracts.MaxPlaintextPerChunk)
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(localSkill), 0o600))
 
 	logs := testutil.CaptureDefaultLogger(t)
 	dispatcher := channel.NewDispatcher()
@@ -216,30 +219,44 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 		request, err := channelwire.SealChannelMessage(initiator, channelID, id, pb.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, encoded)
 		require.NoError(t, err)
 		manager.HandleMessage(request)
-		select {
-		case frame := <-frames:
-			replyID, plain, err := channelwire.OpenChannelMessage(initiator, frame)
+
+		ctx := testutil.WallClockContext(t)
+		var reply channelwire.ChunkBuffer
+		for {
+			var frame *pb.ChannelMessage
+			select {
+			case frame = <-frames:
+			case <-ctx.Done():
+				t.Fatalf("the Worker did not finish the response to %s", method)
+			}
+			replyID, chunk, err := channelwire.OpenChannelMessage(initiator, frame)
 			require.NoError(t, err)
 			require.Equal(t, id, replyID)
-			var envelope pb.InnerMessage
-			require.NoError(t, proto.Unmarshal(plain, &envelope))
-			require.NotNil(t, envelope.GetResponse())
-			return envelope.GetResponse()
-		case <-time.After(30 * time.Second):
-			t.Fatal("the Worker did not answer the encrypted request")
-			return nil
+			more, valid := channelwire.ChunkContinuation(frame.GetFlags())
+			require.True(t, valid, "unexpected frame flags %v", frame.GetFlags())
+			_, breached := reply.AppendChunk(chunk, contracts.DefaultMaxReassembledMessageSize)
+			require.False(t, breached, "response exceeds the channel message limit")
+			if !more {
+				break
+			}
 		}
+		var envelope pb.InnerMessage
+		require.NoError(t, proto.Unmarshal(reply.Join(), &envelope))
+		require.NotNil(t, envelope.GetResponse())
+		return envelope.GetResponse()
 	}
 
 	const diffTargetSpelling = " AgEnTs "
 	diffResponse := call(rpc.WorkerSystemServiceDiffWorkerSkillsProcedure, 1, &pb.DiffWorkerSkillsRequest{SkillNames: []string{"leapmux"}, Targets: []string{diffTargetSpelling}})
 	require.Nil(t, diffResponse.GetError())
+	require.Greater(t, len(diffResponse.GetPayload()), contracts.MaxPlaintextPerChunk)
 	require.Contains(t, string(diffResponse.GetPayload()), diffContent)
 	ordinaryError := call(ordinaryMethod, 2, &pb.PingRequest{}).GetError()
 	require.Equal(t, int32(codes.Internal), ordinaryError.GetCode())
 	require.Equal(t, ordinaryDetail, ordinaryError.GetMessage())
 
 	logged := logs.String()
+	assert.Contains(t, logged, rpc.WorkerSystemServiceDiffWorkerSkillsProcedure)
 	assert.Contains(t, logged, ordinaryDetail)
 	assert.NotContains(t, logged, diffTargetSpelling)
 	assert.NotContains(t, logged, diffContent)
