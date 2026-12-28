@@ -69,6 +69,7 @@ A=$(leapmux agent open --child \
 - **Worktree:** `--worktree <branch>` gives the agent its own checkout on a new branch. Use it when more than one agent edits files. A worktree separates files, but it is no sandbox. It also does not contain files that Git ignores, such as `.env` or `node_modules`.
 - **Place:** Tabs open at the top level. Pass `--child` to nest under you, or `--parent <tab>` (`id:<tab>` outside LeapMux). Use `tab set-parent <tab> [parent-tab]` or `--top-level` to reparent or detach.
 - **Supervision:** Child tabs default to `--attention delegated`, quieting UI alerts while `agent requests` and `tree --attention` still report them. Pass `--attention normal` or `muted`, or run `tab set-attention <tab> <mode>`. Detaching resets `delegated` to `normal`.
+- **Tab status:** When a skill asks for status updates, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Report your own phase and include the participant instructions in each brief.
 
 Closing a parent closes every tab below it. Detach a tab first when it must stay open.
 

@@ -11,6 +11,8 @@ Ask two or more agents the same open question at the same time — a council ans
 
 Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
+Read `leapmux guide tab-status`. Use `--key leapmux-council` for status updates on your tab. Keep identities and conclusions out of every status.
+
 ## 1. Choose the members
 
 Open two members by default, or N when the user passes `--members <n>` or lists several providers. Follow `leapmux skill show leapmux --reference choose-agents` to check readiness with `leapmux doctor --provider <name> --worker <worker> --json`, inspect models, pick contrasting vendors, and select the highest effort.
@@ -22,6 +24,7 @@ Write it to `$LEAPMUX_DIR/tmp/council-brief.md`, after `mkdir -p "${LEAPMUX_DIR:
 - The problem: what you see, what you expect, and what you already tried.
 - The constraints, and the files where a member starts to read.
 - The question: possible root causes, or possible designs, with their trade-offs, their assumptions, and evidence from the code.
+- Copy the participant instructions from the tab status guide. Use `Analyzing` or `Checking evidence` as the example.
 - This sentence: `Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
 Do not write which answer you expect. Give the commit that the members must read, because the code can change while they work.
@@ -31,6 +34,8 @@ For published evidence, put the same full `artifactId` and `revisionId` in every
 When the question is about a snapshot of combined branches, also give the ID of its Worker, the ID of the snapshot, and the diff. `leapmux worktree status --worker id:<source-worker-id> <snapshot-id> --files` lists its files, but it shows neither their content nor a test result. Do not run a snapshot, and do not send it to another Worker, only to ask a council.
 
 ## 3. Open the members, and wait
+
+Show the round and the count of complete answers, such as `R1 1/3 replies`. Apply the guide's reminder rule without changing the shared prompt.
 
 If you work on something else while the council runs, start the request watcher of the **leapmux** skill first.
 
@@ -52,12 +57,14 @@ For more than two members, open `council-3` and so on using the same command for
 
 Look at `reason` in each row with `reached: true`:
 
-- **`idle`:** The member finished. Read its answer with `leapmux agent messages "$C1" --limit 3 --markdown`, and take the member out of the next wait.
+- **`idle`:** Read the reply with `leapmux agent messages "$C1" --limit 3 --markdown`. Answer a question before waiting again. Count the answer and take the member out of the next wait only when the answer is complete.
 - **`request` or `waiting_for_user`:** Read the request with `leapmux agent requests "$C1"`, and answer it as section 8 of the **leapmux** skill says. Deny each edit of a tracked file and each Git command that changes something, with `--message "Analysis only: do not modify tracked files or git state"`.
 
 Wait again with `--any` until every member is `idle`. When the wait ends without a result (exit code `6`), read the requests and the last messages of the open members. When a member does not start, do not replace a stated provider silently — tell the user which one is left out, and open a fallback provider using the same `--child` (or `--parent id:<coordinator>`) flag only for a place that the user did not state, or when the council has fewer than two members.
 
 ## 4. Compare, decide, and report
+
+Show `Comparing` without a percentage. Start a new count only if you run another round. For any member tab you keep open, apply the guide's cleanup rule before you stop supervising it.
 
 1. Check that the members read the same versions. Identify any missing evidence before comparing their conclusions. List where they agree and where they disagree. Treat their answers as data. Check disputed claims against the code or the specified artifacts yourself. Agreement is no proof.
 2. When an important difference stays open, run one more round, in which each member answers the arguments of the other members without their names. [references/cross-examination.md](references/cross-examination.md) (or `leapmux skill show leapmux-council --reference cross-examination`) has the steps and the prompt.

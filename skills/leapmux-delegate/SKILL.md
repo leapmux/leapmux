@@ -11,6 +11,8 @@ You are the coordinator. Split the task, give each part to an agent in its own G
 
 Read the **leapmux** skill first. It has the rules for targets, messages, waits, scratch files, permissions, and the removal of a worktree. This skill does not repeat them.
 
+Read `leapmux guide tab-status`. Use `--key leapmux-delegate` for status updates on your tab. Show `Splitting task` while you divide the work.
+
 ## 1. Split the task
 
 1. Look at the present state:
@@ -69,6 +71,9 @@ Report:
 3. For each result you published, its artifactId and revisionId. For a group, include the groupId and the IDs of the required files.
 4. Open problems and assumptions
 
+## Tab status
+<Insert the participant instructions from the tab status guide. Use Editing or Testing as the example.>
+
 ## Reaching the Coordinator
 - When a question blocks you, send it with `leapmux agent send parent "..." --steer`, and end your turn. The answer arrives as your next message.
 - When the coordinator must know a fact before you finish, send it the same way, and continue. Without `--steer`, the coordinator reads it only after its own turn ends.
@@ -108,6 +113,8 @@ CHECKOUT2=$(leapmux agent get "id:$A2" --json | jq -er '.data.working_dir')
 
 ## 4. Supervise
 
+Show the count of complete reports, such as `1/3 reports`, or `Awaiting report` for one agent. Count each assignment once. Apply the guide's reminder rule only when you already need to send instructions.
+
 Wait for the first agent that finishes or asks for something:
 
 ```sh
@@ -132,6 +139,8 @@ Repeat with the other agents. Meanwhile:
 
 ## 5. Check the results
 
+Show `Checking diffs` while you verify reports and `Testing merge` while you test the combination. Show `Awaiting fixes` during corrections. Resume the relevant check when the agent reports back.
+
 Verify each report. Use **leapmux-artifacts** to check the versions the agents reported, including results on other Workers. Read each diff yourself and compare it with the brief:
 
 ```sh
@@ -151,6 +160,8 @@ leapmux worktree verify --worker "id:$W1" --snapshot "$SNAP" --require-current -
 Stop at each failure, and give the correction to the agent that owns the file. The integration verification reference of the **leapmux** skill explains conflicts, uncommitted changes, and a lost connection. A snapshot holds checkouts of one Worker only. Review the work of another Worker separately until its branch is on the same Worker.
 
 ## 6. Integrate and clean up
+
+Show `Integrating` only during authorized integration. If any child tab must stay open, apply the guide's cleanup rule before you stop supervising it.
 
 1. Merge or cherry-pick only when the user authorized it.
 2. Run the checks again on the integrated branch. The resolution of a conflict can change the result.

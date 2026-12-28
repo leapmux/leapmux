@@ -11,6 +11,8 @@ Give your task to another agent. The new agent must continue at once: it does no
 
 Read the **leapmux** skill first. It has the rules for targets, permissions, and scratch files.
 
+Read `leapmux guide tab-status`. Use `--key leapmux-handoff` for status updates on your tab. Use text alone. Clear your key on success or failure, before you stop or close your tab.
+
 ## 1. Choose the kind of handoff
 
 | The user wants | Do this |
@@ -34,6 +36,8 @@ leapmux worker list
 When the user states a provider, model, or effort, or before opening another provider on a Worker, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`.
 
 ## 2. Write the brief
+
+For a fresh session, show `Writing brief`. For a copy of the conversation, skip the brief and go to section 3.
 
 Write it to `$LEAPMUX_DIR/tmp/handoff-brief.md`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 
@@ -78,6 +82,7 @@ Use this template, and leave out a section that has no content:
 ## 4. Decisions & Constraints
 - <decision or preference of the user>
 - <what must stay true>
+- <Insert the participant instructions from the tab status guide for the new agent's own work.>
 
 ## 5. What Was Tried / Ruled Out
 - <approach, and the exact reason why it failed>
@@ -97,6 +102,8 @@ Run before you report that the work is complete:
 ```
 
 ## 3. Open the new agent
+
+Show `Copying files` only during a transfer. Show `Opening agent` when you open or fork the agent.
 
 Open it at the top level with `--top-level`, because it takes over the task and does not report to you.
 
@@ -162,8 +169,10 @@ leapmux agent fork <agent> --top-level \
 1. Tell the user the ID, the title, and the Worker of the new agent, and its branch or path.
 2. End your work on the task. Do not wait for the new agent, and do not check its progress.
 
+Leave the new tab's status to the new agent. A one-way handoff needs no reminders or cleanup on its tab.
+
 Only when the user asks for it:
 
-- Supervise the new agent. Open it with `--child`, and follow sections 6 and 8 of the **leapmux** skill.
+- Supervise the new agent. Open it with `--child`, and follow sections 6 and 8 of the **leapmux** skill. Apply the tab status guide's reminder and cleanup rules while supervising it.
 - Show its tab with `leapmux agent reveal <id>`.
 - Close your own tab.

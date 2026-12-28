@@ -24,6 +24,8 @@ Hand your task to an agent of another company with `/leapmux-handoff`. The new a
 | Keep a plan, a report, or a mockup | `/leapmux-artifacts Write a migration plan` | The result opens as an [artifact](/docs/workspace/artifacts/) with versions. |
 | Learn or repair something in LeapMux | `/leapmux-help Why is my machine offline?` | Your agent reads these docs and makes checks that change nothing. |
 
+When agents work together, each can show its activity in the [status beside its tab title](/docs/cli/inside-a-tab/#tell-the-user-what-happens). A count on the coordinating agent's tab covers only the current phase. For example, `2/3 reviews` means that two reviewers have submitted reports. The coordinating agent still needs to check the findings.
+
 The seventh skill, `leapmux`, explains the `leapmux` command. The others use it, and an agent also reads it when you ask for something else, such as "Open a terminal and start the dev server".
 
 - If your agent does not know a message that starts with `/`, use normal words: "Use the leapmux-delegate skill to split this task."
@@ -86,7 +88,7 @@ You can edit the installed files. LeapMux does not replace a file that you chang
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Tab status](/skills/leapmux/references/tab-status.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas for a review](/skills/leapmux-review/references/review-schemas.md) |

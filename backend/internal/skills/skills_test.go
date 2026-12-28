@@ -367,6 +367,74 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 	assert.Contains(t, leapmux.Description, "as a `mermaid` code block")
 }
 
+func TestBundledSkills_OrchestrationTabStatus(t *testing.T) {
+	t.Parallel()
+
+	const instructions = "participant instructions from the tab status guide"
+	for _, name := range []string{"leapmux-delegate", "leapmux-review", "leapmux-council", "leapmux-handoff"} {
+		skill, ok := Lookup(name)
+		require.True(t, ok, name)
+		intro, _, found := strings.Cut(skill.Body(), "## 1. ")
+		require.True(t, found, name)
+		assert.Contains(t, intro, "leapmux guide tab-status", name)
+		assert.Contains(t, intro, "--key "+name, name)
+
+		_, rest, found := strings.Cut(skill.Body(), "## 2. Write ")
+		require.True(t, found, name)
+		brief, _, found := strings.Cut(rest, "## 3. Open ")
+		require.True(t, found, name)
+		switch name {
+		case "leapmux-delegate", "leapmux-handoff":
+			blocks := extractFencedCodeBlocks(brief)
+			require.Len(t, blocks, 1, name)
+			assert.Contains(t, blocks[0], instructions, name)
+		default:
+			assert.Contains(t, brief, "- Copy the "+instructions, name)
+		}
+		if name == "leapmux-handoff" {
+			assert.Contains(t, skill.Body(), "Do not wait for the new agent")
+		}
+		if name == "leapmux-council" {
+			round, ok := skill.Reference("cross-examination")
+			require.True(t, ok)
+			prompt, _, found := strings.Cut(round.Content, "## Send them")
+			require.True(t, found)
+			blocks := extractFencedCodeBlocks(prompt)
+			require.Len(t, blocks, 1)
+			assert.Contains(t, blocks[0], instructions)
+		}
+	}
+
+	base, ok := Lookup("leapmux")
+	require.True(t, ok)
+	guide, ok := base.Reference("tab-status")
+	require.True(t, ok)
+	coordinator, rest, found := strings.Cut(guide.Content, "## Participant instructions")
+	require.True(t, found)
+	participant, supervision, found := strings.Cut(rest, "## Supervise a child")
+	require.True(t, found)
+
+	// Check all examples, including inline commands in the brief. Only the
+	// final clear may change an entry on another tab.
+	commands := regexp.MustCompile("leapmux tab status [^`\r\n]+")
+	assert.Equal(t, []string{
+		`leapmux tab status set self "2/3 reviews" --key leapmux-review --progress 66`,
+		`leapmux tab status set self "Checking findings" --key leapmux-review`,
+		"leapmux tab status clear self --key leapmux-review",
+	}, commands.FindAllString(coordinator, -1))
+	assert.Equal(t, []string{
+		`leapmux tab status set self "Reading diff" --key leapmux-task`,
+		"leapmux tab status clear self --key leapmux-task",
+	}, commands.FindAllString(participant, -1))
+	assert.Equal(t, []string{
+		`leapmux tab status list "id:$CHILD" --json`,
+		`leapmux tab status clear "id:$CHILD" --key leapmux-task`,
+	}, commands.FindAllString(supervision, -1))
+	assert.Contains(t, supervision, ".data.statuses")
+	assert.Regexp(t, "(?m)^> .*`leapmux-task`", supervision)
+	assert.NotContains(t, supervision, "agent send")
+}
+
 func TestAggregateState_SeverityOrdering(t *testing.T) {
 	t.Parallel()
 
