@@ -10,13 +10,14 @@ import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import {
-  clearDevtoolsTarget,
+  clearPreferencesTarget,
   closePreferences,
-  devtoolsTarget,
+  openAgentDiagnostics,
   openDevtools,
   openDevtoolsFromNativeMenu,
   openPreferences,
   PreferencesAddress,
+  preferencesTarget,
   showPreferencesDialog,
 } from './UserMenuState'
 
@@ -207,7 +208,7 @@ describe('preferences address', () => {
     expect(showPreferencesDialog()).toBeNull()
   })
 
-  it('stores devtoolsTarget and clears it on closePreferences and trust-scope abort', async () => {
+  it('stores preferencesTarget for devtools and agents and clears it on category change, closePreferences, and trust-scope abort', async () => {
     mountAddress()
     const controller = new AbortController()
     const clearScopeReader = setWorkerTrustScopeReader(() => ({
@@ -219,18 +220,28 @@ describe('preferences address', () => {
     try {
       openDevtools('w-remote')
       await waitFor(() => expect(showPreferencesDialog()).toBe('devtools'))
-      expect(devtoolsTarget()).toBe('w-remote')
+      expect(preferencesTarget('devtools')).toBe('w-remote')
+      expect(preferencesTarget('agents')).toBeNull()
 
       closePreferences()
       await waitFor(() => expect(showPreferencesDialog()).toBeNull())
-      expect(devtoolsTarget()).toBeNull()
+      expect(preferencesTarget('devtools')).toBeNull()
+
+      openAgentDiagnostics('w-agent-1')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('agents'))
+      expect(preferencesTarget('agents')).toBe('w-agent-1')
+      expect(preferencesTarget('devtools')).toBeNull()
+
+      openPreferences('appearance')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('appearance'))
+      expect(preferencesTarget('agents')).toBeNull()
 
       openDevtools('desktop')
-      expect(devtoolsTarget()).toBe('desktop')
+      expect(preferencesTarget('devtools')).toBe('desktop')
       controller.abort()
-      expect(devtoolsTarget()).toBeNull()
+      expect(preferencesTarget('devtools')).toBeNull()
 
-      clearDevtoolsTarget()
+      clearPreferencesTarget()
     }
     finally {
       clearScopeReader()

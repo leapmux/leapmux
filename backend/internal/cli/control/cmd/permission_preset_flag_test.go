@@ -183,6 +183,7 @@ func TestAgentProviders_ListsPresetsBeforeOpeningATab(t *testing.T) {
 	t.Setenv(controlenv.TabIDVariable, "")
 	t.Setenv(controlenv.TabTypeVariable, "")
 	data := runControl(t, "agent", "providers", "--worker", "self").Data(t)
+	assert.Equal(t, presetWorkerID, data["worker_id"])
 	rows := data["providers"].([]any)
 	require.Len(t, rows, 2)
 	claude := rows[0].(map[string]any)

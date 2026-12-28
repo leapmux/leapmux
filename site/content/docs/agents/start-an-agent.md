@@ -109,6 +109,14 @@ Muse Code adds **Workspace trust** here, which decides whether it loads the conf
 
 ## Start an agent from the command line
 
+To see which agents a machine offers together with their models, vendors, and option defaults, run:
+
+```sh
+leapmux agent providers --options
+```
+
+Pass a provider name (such as `leapmux agent providers claude --options`) to inspect one agent, or add `--refresh` to probe the agent live.
+
 This command creates a worktree of the repository `~/src/shop` for the branch `fix-login`, starts Claude Code in it, and sends the first message:
 
 ```sh

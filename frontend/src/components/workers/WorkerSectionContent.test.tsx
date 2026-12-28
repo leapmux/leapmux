@@ -12,10 +12,10 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, isTauriApp, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { createWorkerReconnect } from '~/components/shell/createWorkerReconnect'
-import { openDevtools } from '~/components/shell/UserMenuState'
+import { openAgentDiagnostics, openDevtools } from '~/components/shell/UserMenuState'
 import { actionSlot, actionSlotResting, sidebarActionsSlot } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -66,6 +66,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
     ...actual,
     desktopHub: () => null,
     getCapabilities: vi.fn(() => actual.getCapabilities()),
+    isTauriApp: vi.fn(() => false),
     isTunnelAvailable: vi.fn(() => false),
     platformBridge: {
       ...actual.platformBridge,
@@ -81,8 +82,10 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 // The verify button's one action: the browser channel path that resolves the
 // Worker key pin. Mocked so a test sees the call without opening a channel.
 const openDevtoolsSpy = vi.hoisted(() => vi.fn())
+const openAgentDiagnosticsSpy = vi.hoisted(() => vi.fn())
 vi.mock('~/components/shell/UserMenuState', () => ({
   openDevtools: openDevtoolsSpy,
+  openAgentDiagnostics: openAgentDiagnosticsSpy,
 }))
 
 const verifyWorkerKey = vi.hoisted(() => vi.fn<(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal) => Promise<TunnelKeyApproval>>())
@@ -109,6 +112,7 @@ beforeEach(() => {
   authState.setUserId?.('user-1')
   setStorageAccountForTests('user-1')
   resetCollapsedWorkersForTests()
+  vi.mocked(isTauriApp).mockReturnValue(false)
   vi.mocked(isTunnelAvailable).mockReturnValue(false)
 })
 
@@ -2428,6 +2432,35 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const item = screen.getByTestId('worker-menu-devtools')
     fireEvent.click(item)
     expect(openDevtools).toHaveBeenCalledExactlyOnceWith('w-remote-1')
+  })
+
+  it('opens agent diagnostics with the plain Worker ID even for the local Desktop Worker', () => {
+    openAgentDiagnosticsSpy.mockReset()
+    openDevtoolsSpy.mockReset()
+    vi.mocked(isTauriApp).mockReturnValue(true)
+    vi.mocked(getCapabilities).mockReturnValue({
+      ...getCapabilities(),
+      localSolo: true,
+      localWorker: true,
+    })
+    const w = create(WorkerSchema, { id: 'w-local-desktop', online: true, autoRegistered: true })
+    const localTunnelStore = createTunnelStore(authState.scope!)
+    render(() => (
+      <TunnelProvider store={localTunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={[w]}
+            workerInfo={() => null}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    fireEvent.click(screen.getByTestId('worker-menu-check-agents'))
+    expect(openAgentDiagnostics).toHaveBeenCalledExactlyOnceWith('w-local-desktop')
+    fireEvent.click(screen.getByTestId('worker-menu-devtools'))
+    expect(openDevtools).toHaveBeenCalledExactlyOnceWith('desktop')
   })
 
   describe('inline worker rename', () => {

@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -98,6 +98,18 @@ composer 是聊天下方的訊息輸入框。
 
 - **Expand Agent Thoughts** 與 **Show Hidden Messages** 位於分頁列中。按一下新增分頁按鈕旁的箭頭（**More Options**），然後在 **Advanced** 下方尋找。
 - 其他 3 項位於 composer 的 **+** 選單中。在該處，**Enter key behavior** 在 macOS 上顯示為 **Send with ⌘⏎**，在 Windows 與 Linux 上顯示為 **Send with Ctrl+⏎**，而 **Composer status bar** 則顯示為 **Show Status Bar**。
+
+## 代理程式（Agents） {#agents}
+
+此類別會檢查每個程式開發代理程式是否能在您的每台機器上啟動（**Agents on your Workers**）。
+
+{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，顯示一台在線上的機器（包含已就緒的 Claude Code、已登出並展開提示與詳細資訊的 Codex，以及 Not installed 清單）與一台離線的機器" caption="展開在線上的機器，即可檢查其已安裝的代理程式，並查看代理程式無法運作的原因。" >}}
+
+- 展開在線上的機器即可檢查其已安裝的代理程式，或按一下 **Check All** 檢查每台在線上的機器。
+- 每個代理程式的列都會顯示就緒狀態、版本、shell 別名或執行檔路徑、登入狀態、相關環境變數、可用模型，以及受阻時的提示。
+- 在機器或單一代理程式上按一下 **Check Again** 即可重新執行檢查，或按一下 **Copy Report** 複製已隱藏敏感資訊且不含機器名稱的報告。
+
+檢查會啟動每個代理程式的處理程序，隨後再將其停止，不會向模型傳送訊息。檢查 Hermes 時可能會啟動其閘道，且該閘道之後會繼續執行。
 
 ## 開發者工具（Developer Tools） {#developer-tools}
 

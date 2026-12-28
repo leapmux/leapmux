@@ -19,9 +19,35 @@ import (
 // StartFunc starts one agent of a provider.
 type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (Agent, error)
 
+// CatalogProbe holds the result of probing a provider's live option-group
+// catalog. SignIn is valid even when the probe returns an error; UNSPECIFIED
+// means the provider did not report its sign-in state.
+type CatalogProbe struct {
+	OptionGroups []*leapmuxv1.AvailableOptionGroup
+	SignIn       leapmuxv1.AgentSignInState
+	Cached       bool
+}
+
 // CatalogProbeFunc discovers a provider's live option-group catalog without
 // leaving a persistent session behind.
-type CatalogProbeFunc func(ctx context.Context, opts Options) ([]*leapmuxv1.AvailableOptionGroup, error)
+type CatalogProbeFunc func(ctx context.Context, opts Options, services ProviderServices) (CatalogProbe, error)
+
+// Lookup is the resolved command details from a provider's Locator.
+type Lookup = launch.Lookup
+
+// Installation describes the installed version of one provider.
+type Installation struct {
+	Version    string
+	VersionErr error
+}
+
+// InstallationFunc inspects one provider's installed version using the lookup
+// resolved during discovery.
+type InstallationFunc func(ctx context.Context, opts Options, lookup Lookup) Installation
+
+// SignInFunc reports whether one provider has an active account without
+// starting a session.
+type SignInFunc func(ctx context.Context, opts Options) (leapmuxv1.AgentSignInState, error)
 
 // ForkSupport describes native history forks. A running provider can also
 // withdraw support for a particular session through ForkCapable.
@@ -94,11 +120,19 @@ type Registration struct {
 	// Start starts one agent of the provider.
 	Start StartFunc
 	// ProbeCatalog discovers the provider's live option-group catalog without
-	// leaving a persistent session behind. Each provider with a live catalog must supply this probe.
+	// leaving a persistent session behind. Every registered provider must supply this probe.
 	ProbeCatalog CatalogProbeFunc
-	// StaticCatalogOnly marks a provider whose option catalog is entirely
-	// static (no live models or options to probe on demand).
-	StaticCatalogOnly bool
+	// InspectInstallation inspects the provider's installed program and version.
+	InspectInstallation InstallationFunc
+	// CheckSignIn reports the provider's sign-in state without opening a session.
+	// Nil when ProbeCatalog reports the sign-in state.
+	CheckSignIn SignInFunc
+	// CredentialVariables lists the environment variables whose presence the
+	// diagnostic reports and whose values it redacts.
+	CredentialVariables []string
+	// RedactVariables lists additional environment variables whose values the
+	// diagnostic redacts without reporting their presence in the UI or CLI.
+	RedactVariables []string
 	// Locator supplies a shared candidate list or resolver for availability and launch.
 	Locator launch.Locator
 	// DefaultModels is the static model catalog served before a running agent
@@ -256,10 +290,8 @@ type Registry struct {
 //   - a second Registration for the same Provider;
 //   - a nil Plugin or a nil Start;
 //   - a Locator that states no way, or two ways, to find the program;
-//   - StaticCatalogOnly combined with a non-nil ProbeCatalog;
 //   - FixedPermissionModes without a static permission-mode group;
 //   - a permission preset that validatePermissionPresets refuses;
-//   - a helper with a blank name or a nil HelperFunc;
 //   - an AgentDir that agentdir.Spec.Validate refuses, and two AgentDir specs
 //     with one prefix.
 //
@@ -307,9 +339,6 @@ func validateRegistration(reg Registration) error {
 	}
 	if !reg.Locator.Valid() {
 		errs = append(errs, errors.New("the Locator states no single way to find the program"))
-	}
-	if reg.StaticCatalogOnly && reg.ProbeCatalog != nil {
-		errs = append(errs, errors.New("StaticCatalogOnly cannot be combined with ProbeCatalog"))
 	}
 	if reg.FixedPermissionModes && optionids.GroupByID(reg.OptionGroups, OptionIDPermissionMode) == nil {
 		errs = append(errs, errors.New("FixedPermissionModes with no static permission-mode group"))

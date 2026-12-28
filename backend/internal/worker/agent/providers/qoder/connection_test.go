@@ -3,13 +3,20 @@ package qoder
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 )
 
 func TestSDKInputRoutesSessionFrames(t *testing.T) {
@@ -255,6 +262,83 @@ func TestQoderRestoredDirectories(t *testing.T) {
 			}
 			require.Len(t, stdin.frames, 6)
 			assert.JSONEq(t, `{"subtype":"add_directories","directories":["/work"]}`, string(stdin.frames[5]["request"]))
+		})
+	}
+}
+
+func TestQoderProbeCatalogSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		authReply  string
+		wantSignIn leapmuxv1.AgentSignInState
+		wantErr    bool
+	}{
+		{
+			name:       "signed in",
+			authReply:  `{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"authenticated":true}}}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+		},
+		{
+			name:       "signed out when daemon reports no authenticated identity",
+			authReply:  `{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"authenticated":false}}}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+			wantErr:    true,
+		},
+		{
+			name:       "unspecified when daemon.authenticate RPC fails",
+			authReply:  `{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"daemon connection reset"}}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+			wantErr:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			binDir := t.TempDir()
+			script := `#!/bin/sh
+while IFS= read -r line; do
+  req_id=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"subtype":"daemon.initialize"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"daemon_protocol_version":2,"capabilities":["multi_session_v2"]}}}\n' "$req_id"
+      ;;
+    *'"subtype":"daemon.authenticate"'*)
+      printf '` + tc.authReply + `\n' "$req_id"
+      ;;
+    *'"subtype":"daemon.list_byok_configs"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"configs":[]}}}\n' "$req_id"
+      ;;
+    *'"subtype":"daemon.open_session"'*)
+      printf '{"type":"control_response","session_id":"qoder-probe-1","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$req_id"
+      ;;
+    *'"subtype":"initialize"'*)
+      printf '{"type":"control_response","session_id":"qoder-probe-1","response":{"subtype":"success","request_id":"%s","response":{"models":[{"value":"auto","displayName":"Auto"}]}}}\n' "$req_id"
+      ;;
+  esac
+done
+`
+			testutil.WriteExecutable(t, filepath.Join(binDir, "qodercli"), script)
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+				AgentID:        "qoder-probe-" + tc.name,
+				WorkingDir:     t.TempDir(),
+				HomeDir:        t.TempDir(),
+				Shell:          "/bin/sh",
+				StartupTimeout: 30 * time.Second,
+				APITimeout:     10 * time.Second,
+				AgentDirs:      agentdirtest.NewDirs(t, []agentdir.Spec{*Registration().AgentDir}),
+				ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
+			}, agent.NewProbeProviderServices())
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.NotEmpty(t, probe.OptionGroups)
+			}
+			assert.Equal(t, tc.wantSignIn, probe.SignIn)
 		})
 	}
 }

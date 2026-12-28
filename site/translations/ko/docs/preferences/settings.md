@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -98,6 +98,18 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 - **Expand Agent Thoughts**와 **Show Hidden Messages**는 탭 표시줄에 있습니다. 새 탭 버튼 옆의 화살표(**More Options**)를 클릭하고 **Advanced** 아래를 확인하세요.
 - 나머지 세 설정은 컴포저의 **+** 메뉴에 있습니다. 이 메뉴에서 **Enter key behavior**의 이름은 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 이고, **Composer status bar**의 이름은 **Show Status Bar**입니다.
+
+## 에이전트(Agents) {#agents}
+
+이 카테고리에서는 컴퓨터마다 각 코딩 에이전트가 시작할 수 있는지 점검합니다(**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="Preferences의 Agents 패널. 온라인 컴퓨터와 오프라인 컴퓨터가 표시되어 있으며, 온라인 컴퓨터에는 준비 상태의 Claude Code, 힌트와 세부 정보가 펼쳐진 로그아웃 상태의 Codex, Not installed 목록이 보입니다." caption="온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하고, 실행을 막는 원인을 확인하세요." >}}
+
+- 온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하거나, **Check All**을 클릭해 모든 온라인 컴퓨터를 점검하세요.
+- 각 에이전트 행에는 준비 상태, 버전, 셸 별칭 또는 실행 파일 경로, 로그인 상태, 관련 환경 변수, 사용할 수 있는 모델이 표시되며, 실행을 막는 원인이 있으면 힌트도 함께 표시됩니다.
+- 점검을 다시 실행하려면 컴퓨터나 개별 에이전트에서 **Check Again**을 클릭하고, 민감한 정보를 가리고 컴퓨터 이름을 뺀 보고서를 복사하려면 **Copy Report**를 클릭하세요.
+
+점검은 모델에 메시지를 보내지 않고 각 에이전트의 프로그램을 시작했다가 다시 중지합니다. Hermes를 점검하면 게이트웨이가 시작될 수 있으며, 그 게이트웨이는 계속 실행됩니다.
 
 ## 개발자 도구(Developer Tools) {#developer-tools}
 

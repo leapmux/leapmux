@@ -21,6 +21,8 @@ Read the **leapmux** skill first. It has the rules for targets, messages, waits,
    leapmux git status
    ```
 
+   To honor a provider, model, or effort that the user states and verify readiness before opening tabs, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`.
+
 2. Split the task into parts that share no file. Two agents must never edit the same file at the same time. When two parts need the same file, give both parts to one agent, or do the shared change yourself first.
 3. Check that nobody edits these files now. Repeat `--path` for each area, and use the branch that you will merge into as the base:
 
@@ -116,7 +118,7 @@ Repeat with the other agents. Meanwhile:
 
 - **An agent leaves its scope, or asks a question in a message:** answer with `leapmux agent send "$A1" "..." --steer`.
 - **The wait ends without a result (exit code `6`):** look before you send anything again: `leapmux agent tree`, `leapmux agent requests children`, and the last messages.
-- **An agent does not start:** close its tab, and open a new one on another provider with `--child` (or `--parent id:<coordinator>`).
+- **An agent does not start:** close its tab. Do not replace a stated provider silently — tell the user which one is left out, and open a new tab on another provider with `--child` (or `--parent id:<coordinator>`) only for a place that the user did not state.
 - **A long task:** follow the edits of both checkouts, and stop when your supervision ends:
 
   ```sh

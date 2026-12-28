@@ -56,7 +56,7 @@ func (m *Manager) OptionGroupsWithLive(agentID string, provider leapmuxv1.AgentP
 	if running {
 		return groups, live
 	}
-	return m.forReaders(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), false
+	return m.CompleteCatalog(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), false
 }
 
 // LiveOptionGroups samples one live provider's catalog for a settings publication.
@@ -93,49 +93,109 @@ func (m *Manager) LiveOptionGroups(agentID string, provider leapmuxv1.AgentProvi
 		}
 	}
 	m.mu.Unlock()
-	return m.forReaders(live, provider)
+	return m.CompleteCatalog(live, provider)
 }
 
-// forReaders completes a catalog for the callers outside this package: it marks the default model, and it adds the context
-// window of each model for which the agent states none. It copies the model group before a change.
-func (m *Manager) forReaders(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
-	return m.withContextWindows(m.registry.withModelGroupDefaultMarked(groups, provider), provider)
+// ModelFacts carries model metadata looked up from the Worker's model catalog.
+type ModelFacts struct {
+	ContextWindow int64
+	Vendor        string
 }
 
-// SetContextWindowLookup sets the source of the context windows that the agents do not state. It returns 0 for a model
-// that it does not know. Call it before anything can read a catalog. Wire does.
-func (m *Manager) SetContextWindowLookup(lookup func(provider leapmuxv1.AgentProvider, model string) int64) {
+// CompleteCatalog completes a catalog for callers outside this package: it marks
+// the default model and fills context windows and model vendors from the model
+// catalog. It copies the model group before mutating it.
+func (m *Manager) CompleteCatalog(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
+	return m.withModelFacts(m.registry.withModelGroupDefaultMarked(groups, provider), provider)
+}
+
+// SetModelFactsLookup sets the source of the context windows and vendors that
+// the agents do not state. Call it before anything can read a catalog. Wire does.
+func (m *Manager) SetModelFactsLookup(lookup func(provider leapmuxv1.AgentProvider, model string) ModelFacts) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.contextWindow = lookup
+	m.modelFacts = lookup
 }
 
-func (m *Manager) withContextWindows(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
+func (m *Manager) withModelFacts(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
 	m.mu.RLock()
-	lookup := m.contextWindow
+	lookup := m.modelFacts
 	m.mu.RUnlock()
 	index := slices.IndexFunc(groups, func(g *leapmuxv1.AvailableOptionGroup) bool { return g.GetId() == OptionIDModel })
 	if lookup == nil || index < 0 {
 		return groups
 	}
-	var changed *leapmuxv1.AvailableOptionGroup
-	for i, option := range groups[index].GetOptions() {
-		// A stored catalog can hold an estimate of an older version of the model catalog.
-		if option.GetContextWindow() != 0 && !option.GetContextWindowEstimated() {
-			continue
-		}
-		window := lookup(provider, option.GetId())
-		if option == nil || window == option.GetContextWindow() {
-			continue
-		}
-		if changed == nil {
-			changed = proto.Clone(groups[index]).(*leapmuxv1.AvailableOptionGroup)
-		}
-		changed.Options[i].ContextWindow = window
-		changed.Options[i].ContextWindowEstimated = window != 0
+	options := groups[index].GetOptions()
+	type resolved struct {
+		window       int64
+		estimated    bool
+		vendor       string
+		updateWindow bool
+		updateVendor bool
 	}
-	if changed == nil {
+	updates := make([]resolved, len(options))
+	var (
+		commonVendor string
+		seenVendor   bool
+		mixedVendors bool
+		anyChange    bool
+	)
+	for i, option := range options {
+		if option == nil || option.GetId() == DefaultModelSentinel {
+			continue
+		}
+		facts := lookup(provider, option.GetId())
+		if facts.Vendor != "" {
+			if !seenVendor {
+				commonVendor = facts.Vendor
+				seenVendor = true
+			} else if facts.Vendor != commonVendor {
+				mixedVendors = true
+				commonVendor = ""
+			}
+		}
+		if option.GetContextWindow() == 0 || option.GetContextWindowEstimated() {
+			wantWindow := facts.ContextWindow
+			wantEstimated := wantWindow != 0
+			if wantWindow != option.GetContextWindow() || wantEstimated != option.GetContextWindowEstimated() {
+				updates[i].window = wantWindow
+				updates[i].estimated = wantEstimated
+				updates[i].updateWindow = true
+				anyChange = true
+			}
+		}
+		if facts.Vendor != option.GetModelVendor() {
+			updates[i].vendor = facts.Vendor
+			updates[i].updateVendor = true
+			anyChange = true
+		}
+	}
+	sentinelVendor := ""
+	if !mixedVendors {
+		sentinelVendor = commonVendor
+	}
+	for i, option := range options {
+		if option == nil || option.GetId() != DefaultModelSentinel {
+			continue
+		}
+		if sentinelVendor != option.GetModelVendor() {
+			updates[i].vendor = sentinelVendor
+			updates[i].updateVendor = true
+			anyChange = true
+		}
+	}
+	if !anyChange {
 		return groups
+	}
+	changed := proto.Clone(groups[index]).(*leapmuxv1.AvailableOptionGroup)
+	for i, u := range updates {
+		if u.updateWindow {
+			changed.Options[i].ContextWindow = u.window
+			changed.Options[i].ContextWindowEstimated = u.estimated
+		}
+		if u.updateVendor {
+			changed.Options[i].ModelVendor = u.vendor
+		}
 	}
 	groups = slices.Clone(groups)
 	groups[index] = changed
@@ -165,12 +225,12 @@ func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentPro
 	// refresh.
 	if liveGroups := p.OptionGroups(); len(liveGroups) > 0 {
 		m.refreshCachedCatalog(agentID, entry, liveGroups)
-		return m.forReaders(liveGroups, provider), true, true, cached
+		return m.CompleteCatalog(liveGroups, provider), true, true, cached
 	}
 	// Transiently-empty live read: serve the freshest known cached catalog (refreshCachedCatalog
 	// keeps it), NOT a caller's persisted snapshot.
 	isLive := cached.registration == entry && !exiting && len(cached.groups) > 0
-	return m.forReaders(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, isLive, cached
+	return m.CompleteCatalog(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, isLive, cached
 }
 
 // OptionGroupsForRow returns an agent's option-group catalog, preferring a running agent's live
@@ -205,7 +265,7 @@ func (m *Manager) OptionGroupsForRowWithLive(agentID string, provider leapmuxv1.
 	// Surface the row's model even when no selectable model group was built (a dynamic-model ACP
 	// provider with a model-default env override but no discovered catalog), so the remote CLI's
 	// by-id model read doesn't report "" for a model the row holds.
-	return ensureModelGroup(m.forReaders(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel), false
+	return ensureModelGroup(m.CompleteCatalog(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel), false
 }
 
 // refreshCachedCatalog keeps the cache coherent with the live catalog while the agent

@@ -151,6 +151,11 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, review.Content(), "as a child tab by passing `--child`")
 	assert.Contains(t, review.Content(), "`--parent id:<coordinator>`")
 	assert.Contains(t, review.Content(), "fallback provider")
+	assert.Contains(t, review.Content(), "--reference choose-agents")
+	assert.Contains(t, review.Content(), "--any")
+	assert.Contains(t, review.Content(), "leapmux doctor --provider")
+	assert.Contains(t, review.ArgumentHint, "[--provider <provider>]...")
+	assert.Contains(t, review.ArgumentHint, "--reviewers <n>")
 	assert.Contains(t, review.References, "review-schemas")
 	ref, ok := review.Reference("review-schemas")
 	require.True(t, ok)
@@ -166,6 +171,20 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, council.Content(), "`--parent id:<coordinator>`")
 	assert.Contains(t, council.Content(), "fallback replacement")
 	assert.Contains(t, council.Content(), "fallback provider using the same `--child`")
+	assert.Contains(t, council.Content(), "--reference choose-agents")
+	assert.Contains(t, council.Content(), "--any")
+	assert.Contains(t, council.Content(), "leapmux doctor --provider")
+	assert.Contains(t, council.ArgumentHint, "[--provider <provider>]...")
+	assert.Contains(t, council.ArgumentHint, "--members <n>")
+
+	for _, name := range []string{"leapmux-review", "leapmux-council"} {
+		s, ok := Lookup(name)
+		require.True(t, ok, name)
+		for _, block := range extractFencedCodeBlocks(s.Content()) {
+			assert.NotContains(t, block, "--provider claude", "%s code block must not hardcode provider claude", name)
+			assert.NotContains(t, block, "--provider codex", "%s code block must not hardcode provider codex", name)
+		}
+	}
 
 	delegate, ok := Lookup("leapmux-delegate")
 	require.True(t, ok)
@@ -174,15 +193,41 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, delegate.Content(), "`--parent id:<coordinator>`")
 	assert.Contains(t, delegate.Content(), "fallback replacement")
 	assert.Contains(t, delegate.Content(), "with `--child` (or `--parent id:<coordinator>`)")
+	assert.Contains(t, delegate.Content(), "--reference choose-agents")
 
 	handoff, ok := Lookup("leapmux-handoff")
 	require.True(t, ok)
+	assert.Contains(t, handoff.Content(), "--reference choose-agents")
 	assert.NotContains(t, handoff.Content(), "keep full conversation history")
 	assert.NotContains(t, handoff.Content(), "conversation fork")
 	assert.NotContains(t, handoff.Content(), "Fork with conversation context")
 	assert.Contains(t, handoff.Content(), "leapmux agent fork self --fresh")
 	assert.NotContains(t, handoff.Content(), "`leapmux agent fork self`.")
 	assert.NotContains(t, handoff.Content(), "leapmux agent fork self \\\n  --worktree")
+}
+
+func extractFencedCodeBlocks(md string) []string {
+	var blocks []string
+	var cur strings.Builder
+	inFence := false
+	for line := range strings.SplitSeq(md, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				blocks = append(blocks, cur.String())
+				cur.Reset()
+				inFence = false
+			} else {
+				inFence = true
+			}
+			continue
+		}
+		if inFence {
+			cur.WriteString(line)
+			cur.WriteByte('\n')
+		}
+	}
+	return blocks
 }
 
 func TestVerifyDirectoryMatchesCatalog_RejectsUnderscoreEntries(t *testing.T) {
@@ -294,7 +339,7 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 		"leapmux-handoff":  {"## 7. Verification Commands", "worktree status", "Integration evidence"},
 		"leapmux-council":  {"worktree status", "snapshot freshness"},
 		"leapmux-delegate": {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
-		"leapmux-help":     {"worktree status", "file stat", "worker exec", "| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:"},
+		"leapmux-help":     {"worktree status", "file stat", "worker exec", "| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:", "leapmux doctor --provider <provider> --worker <worker>", "- For a problem with an agent:"},
 	}
 	for name, phrases := range inline {
 		s, ok := Lookup(name)

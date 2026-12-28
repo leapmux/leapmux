@@ -57,15 +57,17 @@ var claudeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agen
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
-		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Plugin:        claudeProvider{},
-		Start:         Start,
-		ProbeCatalog:  ProbeCatalog,
-		Locator:       claudeLocator,
-		DefaultModels: claudeCodeAvailableModels,
-		OptionGroups:  claudeStaticOptionGroups,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Plugin:              claudeProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		CheckSignIn:         CheckSignIn,
+		CredentialVariables: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+		Locator:             claudeLocator,
+		DefaultModels:       claudeCodeAvailableModels,
+		OptionGroups:        claudeStaticOptionGroups,
 		// Each Claude model carries its effort AND extended-thinking groups, so the
 		// frontend rebuilds both on a model switch (the static fallback needs this
 		// too, hence the registration rather than only Claude.OptionGroups).

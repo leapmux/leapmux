@@ -104,6 +104,8 @@ These are the causes of `7`:
 leapmux tree --attention                   # tabs that need attention (includes delegated and muted tabs)
 leapmux tab set-attention "$A" normal      # normal, delegated (child tabs only), or muted
 leapmux doctor                             # checks when something does not work
+leapmux doctor --provider codex            # checks whether Codex can start on your Workers
+leapmux agent providers codex --options    # lists the models and options of Codex
 ```
 
 ### Read what an agent does

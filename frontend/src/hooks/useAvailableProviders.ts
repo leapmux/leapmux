@@ -185,17 +185,16 @@ export function createAvailableProvidersStore() {
   }
 
   /**
-   * Scan the worker for its providers, then refresh the catalog of each one
-   * that has a live catalog. The scan comes first, so that the refresh covers a
-   * new provider and skips a removed one. All requests start together, because
-   * the Worker limits how many catalogs it probes at once.
+   * Scan the worker for its providers, then refresh the catalog of each one.
+   * The scan comes first, so that the refresh covers a new provider and skips
+   * a removed one. All requests start together, because the Worker limits how
+   * many catalogs it probes at once.
    */
   const refreshWithCatalogs = async (workerId: string): Promise<void> => {
     const discovered = await scan(workerId, true)
     if (!discovered)
       return
     const outcomes = await Promise.all(discovered
-      .filter(record => record.supportsCatalogRefresh)
       .map(record => requestCatalog(workerId, record.provider)))
     const failures = outcomes.flatMap(failure => failure && !isDisconnectError(failure.error)
       ? [failure]

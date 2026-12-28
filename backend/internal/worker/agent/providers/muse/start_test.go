@@ -2,9 +2,15 @@ package muse
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -42,4 +48,39 @@ func TestOpenSessionAcceptsAnUnselectedNativeModel(t *testing.T) {
 	require.NoError(t, a.openSession(agent.FreshSession(), sessionStart{}, time.Second))
 	assert.Equal(t, "unselected", a.sessionID)
 	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDModel)
+}
+
+func TestMuseProbeCatalogSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell wrapper for the fake Muse host")
+	}
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(executable, "'", "'\\''") + "' -test.run '^TestMuseNativeHostHelper$' -- \"$@\"\n"
+	testutil.WriteExecutable(t, filepath.Join(binDir, "muse"), script)
+
+	for _, tc := range []struct {
+		mode       string
+		wantSignIn leapmuxv1.AgentSignInState
+	}{
+		{mode: "probe-signed-in", wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN},
+		{mode: "probe-signed-out", wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT},
+		{mode: "probe-malformed-account", wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", tc.mode)
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+				AgentID:        "muse-probe-" + tc.mode,
+				WorkingDir:     t.TempDir(),
+				HomeDir:        t.TempDir(),
+				Shell:          "/bin/sh",
+				StartupTimeout: 30 * time.Second,
+				APITimeout:     10 * time.Second,
+			}, agent.NewProbeProviderServices())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSignIn, probe.SignIn)
+		})
+	}
 }

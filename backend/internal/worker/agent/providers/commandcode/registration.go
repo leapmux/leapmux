@@ -28,6 +28,8 @@ func Registration() agent.Registration {
 		Plugin:              commandcodeProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
+		CheckSignIn:         CheckSignIn,
+		CredentialVariables: []string{"COMMAND_CODE_API_KEY"},
 		Locator:             commandcodeLocator,
 		DefaultModels:       registrationModels(),
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{permissionModeGroup},

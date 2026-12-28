@@ -183,6 +183,26 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 		case "initialized":
 		case "model/list":
 			modelID = request.ID
+			if os.Getenv("LEAPMUX_TEST_CODEX_PROBE_ACCOUNT") != "" {
+				send(modelID, "result", catalog)
+			}
+		case "account/read":
+			switch os.Getenv("LEAPMUX_TEST_CODEX_PROBE_ACCOUNT") {
+			case "signed-in":
+				send(request.ID, "result", `{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`)
+			case "no-auth-required":
+				send(request.ID, "result", `{"account":null,"requiresOpenaiAuth":false}`)
+			case "signed-out":
+				send(request.ID, "result", `{"account":null,"requiresOpenaiAuth":true}`)
+			case "auth-rejection":
+				send(request.ID, "error", `{"code":-32000,"message":"workspace routing discovery unauthorized (401)"}`)
+			case "other-error":
+				send(request.ID, "error", `{"code":-32603,"message":"temporary backend error"}`)
+			case "malformed":
+				send(request.ID, "result", `{"account":123}`)
+			default:
+				send(request.ID, "result", `{}`)
+			}
 		case "permissionProfile/list":
 			profileID = request.ID
 		case "configRequirements/read":
@@ -272,4 +292,91 @@ func TestRestartThreadIdentityRequiresReply(t *testing.T) {
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"expected"}}`)))
 	_, _, err := decision.Decision()
 	require.ErrorIs(t, err, agent.ErrResumeUnverified)
+}
+
+func TestProbeCatalogSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		scenario string
+		want     leapmuxv1.AgentSignInState
+	}{
+		{scenario: "signed-in", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN},
+		{scenario: "no-auth-required", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN},
+		{scenario: "signed-out", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT},
+		{scenario: "auth-rejection", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT},
+		{scenario: "other-error", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED},
+		{scenario: "malformed", want: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+				Binary:    "codex",
+				HelperRun: "TestHelperCodexConcurrentStartup",
+				WantEnv:   "LEAPMUX_TEST_CODEX_STARTUP",
+				Env:       []string{"LEAPMUX_TEST_CODEX_PROBE_ACCOUNT=" + tc.scenario},
+			})
+			sink := &agenttest.Sink{}
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+				AgentID:        "codex-probe-" + tc.scenario,
+				WorkingDir:     t.TempDir(),
+				Shell:          testutil.TestShell(),
+				StartupTimeout: 30 * time.Second,
+				APITimeout:     10 * time.Second,
+			}, agent.NewProviderServices(sink))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, probe.SignIn)
+			assert.NotEmpty(t, probe.OptionGroups)
+			assert.Empty(t, sink.UsageAccounts(), "catalog probe must not store account metadata")
+		})
+	}
+
+	t.Run("empty model list still probes account sign-in", func(t *testing.T) {
+		agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+			Binary:    "codex",
+			HelperRun: "TestHelperCodexConcurrentStartup",
+			WantEnv:   "LEAPMUX_TEST_CODEX_STARTUP",
+			Env: []string{
+				"LEAPMUX_TEST_CODEX_PROBE_ACCOUNT=signed-out",
+				"LEAPMUX_TEST_CODEX_EMPTY_CATALOG=true",
+			},
+		})
+		sink := &agenttest.Sink{}
+		probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+			AgentID:        "codex-probe-empty-signed-out",
+			WorkingDir:     t.TempDir(),
+			Shell:          testutil.TestShell(),
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     10 * time.Second,
+		}, agent.NewProviderServices(sink))
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, probe.SignIn)
+	})
+}
+
+func TestProbeAccountSignInDoesNotMarkRecoveryRequired(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		reply agenttest.RPCReply
+		want  leapmuxv1.AgentSignInState
+	}{
+		{
+			name:  "authentication rejection",
+			reply: agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"workspace routing discovery unauthorized (401)"}`)},
+			want:  leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+		},
+		{
+			name:  "other error",
+			reply: agenttest.RPCReply{Error: json.RawMessage(`{"code":-32603,"message":"internal error"}`)},
+			want:  leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, _, _ := newCodexAgentForRPCRequests(t, func(request codexRecordedRequest) agenttest.RPCReply {
+				require.Equal(t, codexMethodAccountRead, request.Method)
+				return tc.reply
+			})
+			assert.Equal(t, tc.want, a.probeAccountSignIn())
+			assert.False(t, a.InputProcessRecoveryRequired())
+		})
+	}
 }

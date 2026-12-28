@@ -36,6 +36,8 @@ func Registration() agent.Registration {
 		Plugin:              opencodeProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
+		CheckSignIn:         CheckSignIn,
+		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
 		Locator:             opencodeLocator,
 		OptionGroups:        opencodeStaticOptionGroups,
 		EnvModelKey:         "LEAPMUX_OPENCODE_DEFAULT_MODEL",

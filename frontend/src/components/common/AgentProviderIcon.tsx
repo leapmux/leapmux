@@ -5,18 +5,13 @@ import type { JSX } from 'solid-js'
 import type { NativeProviderMark } from './nativeProviderMarks'
 import Bot from 'lucide-solid/icons/bot'
 import { createUniqueId, For, Match, Show, Switch } from 'solid-js'
-import { PROVIDER_DISPLAY_NAME } from '~/generated/contracts/providers'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { agentProviderLabel } from '~/lib/agentProviders'
 import { GrokBuildIcon } from './GrokBuildIcon'
 import { iconStyle } from './iconStyle'
 import { NATIVE_PROVIDER_MARKS } from './nativeProviderMarks'
 
-// The labels are generated from contracts/providers.json -- the same file the
-// Go side's agentlabels.DisplayName reads -- so the CLI envelope, the log
-// lines, and this picker render one vocabulary.
-export function agentProviderLabel(provider?: AgentProvider): string {
-  return PROVIDER_DISPLAY_NAME[provider ?? AgentProvider.UNSPECIFIED] ?? 'Unknown'
-}
+export { agentProviderLabel }
 
 function ClaudeCodeIcon(props: { size: number, class?: string }): JSX.Element {
   return (

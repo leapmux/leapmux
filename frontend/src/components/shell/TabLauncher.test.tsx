@@ -1475,8 +1475,8 @@ describe('launcher lifetime', () => {
       order.push('listAvailableProviders')
       return create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.CODEX, supportsCatalogRefresh: true },
-          { provider: AgentProvider.CLAUDE_CODE, supportsCatalogRefresh: true },
+          { provider: AgentProvider.CODEX },
+          { provider: AgentProvider.CLAUDE_CODE },
         ],
       })
     })
@@ -1487,7 +1487,6 @@ describe('launcher lifetime', () => {
           ...(req.provider !== undefined
             ? { provider: req.provider }
             : {}),
-          supportsCatalogRefresh: true,
         }),
       })
     })
@@ -1525,26 +1524,6 @@ describe('launcher lifetime', () => {
     expect(refreshCatalog).toHaveBeenCalledTimes(1)
   }))
 
-  it('skips live catalog probe on refresh when the selected provider has supportsCatalogRefresh=false', () => withTestLayoutBridge(async () => {
-    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
-      create(ListAvailableProvidersResponseSchema, {
-        providers: [
-          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
-        ],
-      }),
-    )
-    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog')
-
-    const { draft, launcher } = setup('agent')
-    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
-    listProviders.mockClear()
-
-    await launcher.refresh(draft.id)
-
-    expect(listProviders).toHaveBeenCalledOnce()
-    expect(refreshCatalog).not.toHaveBeenCalled()
-  }))
-
   it('refreshes workers, shells, and Git state on Terminal draft refresh', () => withTestLayoutBridge(async () => {
     using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       $typeName: 'leapmux.v1.ListAvailableShellsResponse',
@@ -1575,7 +1554,7 @@ describe('launcher lifetime', () => {
       callCount += 1
       const response = create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI },
         ],
       })
       if (callCount === 1)
@@ -1584,6 +1563,11 @@ describe('launcher lifetime', () => {
         resolveProviders = () => resolve(response)
       })
     })
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog').mockResolvedValue(
+      create(RefreshProviderOptionCatalogResponseSchema, {
+        provider: create(AvailableAgentProviderSchema, { provider: AgentProvider.PI }),
+      }),
+    )
     using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
 
     const { draft, launcher } = setup('agent')
@@ -1601,6 +1585,8 @@ describe('launcher lifetime', () => {
 
     resolveProviders()
     await second
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+    expect(refreshCatalog).toHaveBeenCalledWith('host', { provider: AgentProvider.PI }, expect.anything())
     await waitFor(() => expect(button).not.toHaveAttribute('data-refreshing', 'true'))
   }))
 
@@ -1608,8 +1594,13 @@ describe('launcher lifetime', () => {
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
       create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI },
         ],
+      }),
+    )
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog').mockResolvedValue(
+      create(RefreshProviderOptionCatalogResponseSchema, {
+        provider: create(AvailableAgentProviderSchema, { provider: AgentProvider.PI }),
       }),
     )
     using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
@@ -1623,9 +1614,11 @@ describe('launcher lifetime', () => {
     expect(button).toBeDisabled()
     refetch.mockClear()
     listProviders.mockClear()
+    refreshCatalog.mockClear()
     await launcher.refresh(draft.id)
     expect(refetch).not.toHaveBeenCalled()
     expect(listProviders).not.toHaveBeenCalled()
+    expect(refreshCatalog).not.toHaveBeenCalled()
 
     // Restoring editing + expanding into Full view transfers refresh ownership cleanly.
     drafts.update(draft.id, { phase: 'editing' })
@@ -1634,20 +1627,24 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
     refetch.mockClear()
     listProviders.mockClear()
+    refreshCatalog.mockClear()
 
     await launcher.refresh(draft.id)
     expect(refetch).toHaveBeenCalledOnce()
     expect(listProviders).toHaveBeenCalledOnce()
+    expect(refreshCatalog).toHaveBeenCalledOnce()
 
     // Collapsing back restores tile refresh ownership.
     launcher.collapse(draft.id)
     await waitFor(() => expect(screen.getByTestId('tab-launcher')).toBeInTheDocument())
     refetch.mockClear()
     listProviders.mockClear()
+    refreshCatalog.mockClear()
 
     await launcher.refresh(draft.id)
     expect(refetch).toHaveBeenCalledOnce()
     expect(listProviders).toHaveBeenCalledOnce()
+    expect(refreshCatalog).toHaveBeenCalledOnce()
   }))
 
   it('invalidates an in-flight refresh when switching launcher modes so the new mode refreshes immediately', () => withTestLayoutBridge(async () => {
@@ -1657,7 +1654,7 @@ describe('launcher lifetime', () => {
       callCount += 1
       const response = create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI },
         ],
       })
       if (callCount === 1)
@@ -1666,6 +1663,11 @@ describe('launcher lifetime', () => {
         resolveProviders = () => resolve(response)
       })
     })
+    using _refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog').mockResolvedValue(
+      create(RefreshProviderOptionCatalogResponseSchema, {
+        provider: create(AvailableAgentProviderSchema, { provider: AgentProvider.PI }),
+      }),
+    )
     using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       $typeName: 'leapmux.v1.ListAvailableShellsResponse',
       shells: ['/bin/zsh'],

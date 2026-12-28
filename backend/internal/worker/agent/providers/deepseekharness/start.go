@@ -21,17 +21,24 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `dsh --profile web`, authenticates, fetches
 // `session/modelCatalog` and auto-review availability, and stops without
 // opening the Remote stream or creating a session.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, _, startupCancel, _, err := connectDeepSeekHarness(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, _, startupCancel, _, err := connectDeepSeekHarness(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		var signIn leapmuxv1.AgentSignInState
+		if errors.Is(err, errDeepSeekNoConfiguredProviders) {
+			signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+		}
+		return agent.CatalogProbe{SignIn: signIn}, err
 	}
 	defer startupCancel()
 	defer func() {
 		a.Stop()
 		_ = a.Wait()
 	}()
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+	}, nil
 }
 
 // Start chooses the full native Web profile and opens its Remote stream before input.

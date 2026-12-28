@@ -23,15 +23,6 @@ export const VERIFY_MACHINE = 'Couldn’t verify this machine. Refresh to check 
 export type CapabilityKey = 'terminal' | 'agents'
 export const capabilityLabels = { terminal: 'Terminal', agents: 'Coding agents' }
 
-export function formatMachineOS(os: string) {
-  switch (os.toLowerCase()) {
-    case 'darwin': return 'macOS'
-    case 'linux': return 'Linux'
-    case 'windows': return 'Windows'
-    default: return os
-  }
-}
-
 export function skillSummary(h: SetupSkillHealth) {
   const total = h.current + h.modified + h.unmanaged + h.needsReview + h.outdated + h.missing
   return [

@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -93,6 +93,14 @@ Klicken Sie in der Reihe über dem Nachrichtenfeld auf **Options**. Dort finden 
 Bei Muse Code kommt hier **Workspace trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
 
 ## Einen Agent über die Befehlszeile starten {#start-an-agent-from-the-command-line}
+
+Um die verfügbaren Agents eines Rechners samt ihren Modellen, Modellanbietern und den Standardwerten ihrer Optionen anzuzeigen, führen Sie diesen Befehl aus:
+
+```sh
+leapmux agent providers --options
+```
+
+Übergeben Sie einen Anbieternamen (zum Beispiel `leapmux agent providers claude --options`), um einen einzelnen Agent zu prüfen, oder fügen Sie `--refresh` hinzu, um den Agent live abzufragen.
 
 Dieser Befehl legt zum Repository in `~/src/shop` einen Worktree für den Branch `fix-login` an, startet Claude Code darin und sendet die erste Nachricht:
 

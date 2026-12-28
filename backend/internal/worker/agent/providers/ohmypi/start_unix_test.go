@@ -95,7 +95,10 @@ const (
 	ompScenarioResumeMismatch = "resume-mismatch"
 	// ompScenarioConfigAuto runs omp's own auto when the launch states no level, as
 	// omp does for a user whose configuration sets `defaultThinkingLevel: auto`.
-	ompScenarioConfigAuto = "config-auto"
+	ompScenarioConfigAuto      = "config-auto"
+	ompScenarioEmptyModels     = "empty-models"
+	ompScenarioNoDefaultModel  = "no-default-model"
+	ompScenarioMalformedModels = "malformed-models"
 )
 
 // ompTerminalPaneEnv is one of the terminal identity variables that the worker
@@ -129,12 +132,29 @@ func TestHelperProcessOmp(*testing.T) {
 }
 
 func runFakeOmp(scenario, recordDir string, args []string) int {
+	if len(args) >= 2 && args[0] == "models" && args[1] == "--json" {
+		switch scenario {
+		case ompScenarioNoDefaultModel, ompScenarioEmptyModels:
+			_, _ = fmt.Fprintln(os.Stdout, `{"models":[]}`)
+			return 0
+		case ompScenarioExitBeforeReady, ompScenarioServe:
+			_, _ = fmt.Fprintln(os.Stdout, `{"models":[{"provider":"openai","id":"gpt-5.5"}]}`)
+			return 0
+		default:
+			_, _ = fmt.Fprintln(os.Stderr, "models unavailable")
+			return 1
+		}
+	}
 	dir, _ := os.Getwd()
 	_, hasPane := os.LookupEnv(ompTerminalPaneEnv)
 	raw, _ := json.Marshal(ompHelperRecord{Args: args, Dir: dir, HasTerminalPane: hasPane})
 	_ = os.WriteFile(filepath.Join(recordDir, "record.json"), raw, 0o600)
 	if scenario == ompScenarioExitBeforeReady {
 		_, _ = fmt.Fprintln(os.Stderr, "Error: Model not found: mock/missing")
+		return 1
+	}
+	if scenario == ompScenarioNoDefaultModel {
+		_, _ = fmt.Fprintln(os.Stderr, "No default model selected")
 		return 1
 	}
 
@@ -226,7 +246,14 @@ func fakeOmpReply(scenario string, thinking fakeOmpThinking, id, command string,
 		}
 		return []string{state}
 	case CommandGetAvailableModels:
-		return []string{response(availableModels)}
+		switch scenario {
+		case ompScenarioEmptyModels:
+			return []string{response(`{"models":[]}`)}
+		case ompScenarioMalformedModels:
+			return []string{response(`{"models":7}`)}
+		default:
+			return []string{response(availableModels)}
+		}
 	case CommandPrompt:
 		frames := []string{response(""), `{"type":"agent_start"}`,
 			`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Hello from the fake."}],"stopReason":"stop"}}`}
@@ -678,4 +705,65 @@ func TestStartRefusesUnconfirmedDirectoryGrants(t *testing.T) {
 		_ = started.Wait()
 	}
 	require.ErrorContains(t, err, "directory grants")
+}
+
+func TestProbeCatalogSignInAndMalformedModels(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		scenario   string
+		wantSignIn leapmuxv1.AgentSignInState
+		wantErr    bool
+	}{
+		{
+			name:       "signed in with models",
+			scenario:   ompScenarioServe,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+		},
+		{
+			name:       "signed out on empty model list",
+			scenario:   ompScenarioEmptyModels,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+			wantErr:    true,
+		},
+		{
+			name:       "signed out when startup fails and omp models --json is empty",
+			scenario:   ompScenarioNoDefaultModel,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+			wantErr:    true,
+		},
+		{
+			name:       "unspecified sign-in when startup fails but omp models --json has models",
+			scenario:   ompScenarioExitBeforeReady,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+			wantErr:    true,
+		},
+		{
+			name:       "malformed model list returns error and unspecified sign-in",
+			scenario:   ompScenarioMalformedModels,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+			wantErr:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeOmp(t, tc.scenario)
+			opts := ompStartOptions(t)
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), opts, agent.NewProbeProviderServices())
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.NotEmpty(t, probe.OptionGroups)
+			}
+			assert.Equal(t, tc.wantSignIn, probe.SignIn)
+		})
+	}
+}
+
+func TestStartSucceedsWithMalformedModelList(t *testing.T) {
+	installFakeOmp(t, ompScenarioMalformedModels)
+	opts := ompStartOptions(t)
+	started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	started.Stop()
+	_ = started.Wait()
 }

@@ -3,7 +3,7 @@ title: "다른 에이전트의 의견 듣기"
 description: "변경 사항을 병합하기 전에 다른 회사의 에이전트가 검토하게 합니다. 앱에서 하는 방법, /leapmux-review 스킬을 쓰는 방법, 스크립트에서 응답을 검사하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 에이전트가 자신이 만든 변경 사항을 직접 검토하면 같은 실수를 또 놓치는 경우가 많습니다. 이 가이드에서는 다른 회사의 모델을 사용하는 두 번째 에이전트가 변경 사항을 읽고 잘못된 점을 보고하게 하는 방법을 설명합니다.
@@ -40,6 +40,12 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ```
 
 검토 에이전트가 하위 탭으로 열립니다. 변경 사항을 작성한 에이전트는 검토가 끝날 때까지 기다리고, 보고된 각 문제를 코드와 비교한 다음, 어느 것이 실제 문제인지 알려 줍니다.
+
+서로 다른 모델 제공사의 검토 에이전트 두 개를 병렬로 실행하고 검토 결과를 취합하려면 `--reviewers 2`를 전달하거나 `--provider`를 여러 번 지정하세요.
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## 스크립트에서 {#from-a-script}
 

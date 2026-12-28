@@ -3,10 +3,17 @@ package pi
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -131,4 +138,146 @@ func TestRestartFileIdentityBlocksEarlyDialog(t *testing.T) {
 	handlePiOutput(a, line)
 	_, _, err := proof.Decision()
 	require.ErrorIs(t, err, agent.ErrResumeUnverified)
+}
+
+func writeFakePiScript(t *testing.T, modelsBody string, sendDialog bool, failAfterDialog bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	dialogBlock := ""
+	if sendDialog {
+		if failAfterDialog {
+			dialogBlock = `
+      printf '{"type":"extension_ui_request","id":"dlg-1","method":"confirm","title":"Trust folder?"}\n'
+      IFS= read -r _
+      exit 1
+`
+		} else {
+			dialogBlock = `
+      printf '{"type":"extension_ui_request","id":"dlg-1","method":"confirm","title":"Trust folder?"}\n'
+`
+		}
+	}
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"type":"get_state"'*)
+      printf '{"type":"response","id":"%s","command":"get_state","success":true,"data":{"sessionId":"pi-s1","thinkingLevel":"medium","model":{"id":"gpt-5.5","provider":"openai"}}}\n' "$id"
+      ;;
+    *'"type":"get_commands"'*)
+      printf '{"type":"response","id":"%s","command":"get_commands","success":true,"data":{"commands":[]}}\n' "$id"
+      ;;
+    *'"type":"get_available_models"'*)` + dialogBlock + `
+      printf '{"type":"response","id":"%s","command":"get_available_models","success":true,"data":` + modelsBody + `}\n' "$id"
+      ;;
+  esac
+done
+`
+	testutil.WriteExecutable(t, filepath.Join(dir, "pi"), script)
+	return dir
+}
+
+func TestPiProbeCatalogSignInAndMalformedModels(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		modelsBody string
+		wantSignIn leapmuxv1.AgentSignInState
+	}{
+		{
+			name:       "signed in with models",
+			modelsBody: `{"models":[{"id":"gpt-5.5","name":"GPT 5.5","provider":"openai","reasoning":true}]}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+		},
+		{
+			name:       "signed out with empty list",
+			modelsBody: `{"models":[]}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+		},
+		{
+			name:       "malformed model list succeeds with unspecified sign-in",
+			modelsBody: `{"models":7}`,
+			wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			binDir := writeFakePiScript(t, tc.modelsBody, false, false)
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+				AgentID:        "pi-probe-" + tc.name,
+				WorkingDir:     t.TempDir(),
+				HomeDir:        t.TempDir(),
+				Shell:          "/bin/sh",
+				StartupTimeout: 30 * time.Second,
+				APITimeout:     10 * time.Second,
+				ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
+			}, agent.NewProbeProviderServices())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSignIn, probe.SignIn)
+		})
+	}
+}
+
+func TestPiStartSucceedsWithMalformedModelList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	t.Parallel()
+
+	binDir := writeFakePiScript(t, `{"models":7}`, false, false)
+	started, err := Start(testutil.WallClockContext(t), agent.Options{
+		AgentID:        "pi-start-malformed",
+		WorkingDir:     t.TempDir(),
+		HomeDir:        t.TempDir(),
+		Shell:          "/bin/sh",
+		StartupTimeout: 30 * time.Second,
+		APITimeout:     10 * time.Second,
+		AgentDirs:      agentdirtest.NewDirs(t, []agentdir.Spec{*Registration().AgentDir}),
+		ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
+	}, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	started.Stop()
+	_ = started.Wait()
+}
+
+func TestPiProbeCatalogControlRefusalThroughManager(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	t.Parallel()
+
+	t.Run("refused dialog followed by exit 1 returns ErrCatalogProbeControlRefused", func(t *testing.T) {
+		t.Parallel()
+		m := agent.NewManager(agenttest.MustNewRegistry(Registration()), nil)
+		binDir := writeFakePiScript(t, `{"models":[]}`, true, true)
+		_, err := m.ProbeProviderOptionCatalog(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, agent.Options{
+			WorkingDir:     t.TempDir(),
+			HomeDir:        t.TempDir(),
+			Shell:          "/bin/sh",
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     10 * time.Second,
+			ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
+		}, true)
+		require.ErrorIs(t, err, agent.ErrCatalogProbeControlRefused)
+	})
+
+	t.Run("refused dialog followed by valid model list succeeds", func(t *testing.T) {
+		t.Parallel()
+		m := agent.NewManager(agenttest.MustNewRegistry(Registration()), nil)
+		binDir := writeFakePiScript(t, `{"models":[{"id":"gpt-5.5","name":"GPT 5.5","provider":"openai","reasoning":true}]}`, true, false)
+		probe, err := m.ProbeProviderOptionCatalog(testutil.WallClockContext(t), leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, agent.Options{
+			WorkingDir:     t.TempDir(),
+			HomeDir:        t.TempDir(),
+			Shell:          "/bin/sh",
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     10 * time.Second,
+			ExtraEnv:       []string{"PATH=" + binDir + ":/usr/bin:/bin"},
+		}, true)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, probe.SignIn)
+	})
 }

@@ -209,6 +209,48 @@ func TestEveryRegisteredProviderStatesARunningCompaction(t *testing.T) {
 	}
 }
 
+// signInExemptProviders lists providers whose CLI offers neither an account
+// status command nor a sign-in signal in its catalog probe.
+var signInExemptProviders = map[leapmuxv1.AgentProvider]string{
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN:      "Devin CLI is not installed here and exposes no verified sign-in status command or probe signal",
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD: "Grok Build CLI is not installed here and exposes no verified sign-in status command or probe signal",
+}
+
+// TestEveryRegisteredProviderDeclaresDiagnostics checks that every provider
+// supplies InspectInstallation and reports sign-in through CheckSignIn, its
+// catalog probe, or an explicit documented exemption.
+func TestEveryRegisteredProviderDeclaresDiagnostics(t *testing.T) {
+	t.Parallel()
+	reg := Registry()
+	providers := reg.Providers()
+	require.NotEmpty(t, providers, "the sweep proves nothing against an empty registry")
+	for _, id := range providers {
+		dir, ok := providerDirs[id]
+		require.Truef(t, ok, "%v has no package directory in providerDirs", id)
+		entry, ok := reg.Registration(id)
+		require.True(t, ok)
+		assert.NotNilf(t, entry.InspectInstallation, "%s must register InspectInstallation", dir)
+
+		if entry.CheckSignIn != nil {
+			continue
+		}
+		if reason, exempt := signInExemptProviders[id]; exempt {
+			assert.NotEmptyf(t, reason, "%s exemption must state a reason", dir)
+			continue
+		}
+		reportsInProbe := false
+		testutil.ForEachPackageSourceFile(t, dir, func(_ *token.FileSet, file *ast.File) {
+			ast.Inspect(file, func(node ast.Node) bool {
+				if sel, isSel := node.(*ast.SelectorExpr); isSel {
+					reportsInProbe = reportsInProbe || sel.Sel.Name == "AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN"
+				}
+				return !reportsInProbe
+			})
+		})
+		assert.Truef(t, reportsInProbe, "%s must register CheckSignIn or report AGENT_SIGN_IN_STATE_SIGNED_IN in its package source", dir)
+	}
+}
+
 // TestEveryProviderPackageRunsItsConformanceSuites checks each row of
 // requiredSuites against the tests of its package, and checks that each
 // registered provider has a row.

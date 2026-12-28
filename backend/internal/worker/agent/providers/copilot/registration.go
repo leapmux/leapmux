@@ -71,13 +71,14 @@ var copilotLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Age
 // before any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
-		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
-		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
-		Plugin:       copilotProvider{},
-		Start:        Start,
-		ProbeCatalog: ProbeCatalog,
-		Locator:      copilotLocator,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
+		Plugin:              copilotProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		CredentialVariables: []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"},
+		Locator:             copilotLocator,
 		// The account decides which models exist, so the catalog is read from the
 		// open session rather than declared here.
 		DefaultModels:       nil,

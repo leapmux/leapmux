@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes e terminais"
 description: "Resolva problemas com um agente que não aparece, não inicia ou não responde, um terminal encerrado, um shell ausente e o erro “no Hub selected” em uma aba."
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 Esta página ajuda quando um agente ou um terminal não inicia, não responde ou não se comporta como no seu próprio shell. Faça cada verificação na máquina que roda o agente. A maneira mais rápida é usar uma aba de terminal do LeapMux nessa máquina, exceto quando uma etapa pedir o seu próprio terminal.
@@ -14,10 +14,11 @@ O menu do agente e do modelo mostra **No agents available** ou não lista um age
 
 O LeapMux lista um agente somente quando o shell de login da máquina encontra o comando desse agente. No Windows, esse shell é, por padrão, o PowerShell; por isso, o LeapMux não encontra um agente que você instalou apenas no WSL. Instale esse agente também no Windows. A [matriz de recursos dos agentes](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) lista o comando de cada agente.
 
-1. No launcher, observe o primeiro botão acima da caixa de mensagem. Ele deve mostrar a máquina em que você instalou o agente.
-2. Abra uma aba de terminal nessa máquina e rode o comando do agente, por exemplo, `claude --version`.
-3. Se o shell não encontrar o comando, instale o agente nessa máquina. Se o agente já estiver instalado, adicione o diretório dele ao `PATH` no perfil do seu shell, como `~/.zshrc` ou `~/.bashrc`.
-4. No launcher, abra o menu do agente e do modelo e clique em **Refresh Agents and Models**.
+1. Abra **Preferences → Agents** (ou escolha **Check Agents…** no menu da máquina em **Workers**) e expanda a máquina para ver o shell de login dela, o `PATH`, os executáveis encontrados e a dica. Pela linha de comando, rode `leapmux doctor --provider <provider>` (ou `leapmux doctor --provider all`).
+2. No launcher, observe o primeiro botão acima da caixa de mensagem. Ele deve mostrar a máquina em que você instalou o agente.
+3. Abra uma aba de terminal nessa máquina e rode o comando do agente, por exemplo, `claude --version`.
+4. Se o shell não encontrar o comando, instale o agente nessa máquina. Se o agente já estiver instalado, adicione o diretório dele ao `PATH` no perfil do seu shell, como `~/.zshrc` ou `~/.bashrc`.
+5. No launcher, abra o menu do agente e do modelo e clique em **Refresh Agents and Models**.
 
 Agora o menu lista o agente. O comando `leapmux agent providers` mostra a mesma lista.
 
@@ -33,10 +34,11 @@ Se o menu ainda não listar o agente, verifique estas causas:
 
 A aba mostra uma mensagem como **Claude Code failed to start**, com um erro abaixo dela.
 
-1. Leia o erro. Na maioria dos casos, ele vem do próprio agente.
-2. Abra uma aba de terminal na mesma máquina e na mesma pasta e inicie o agente nela, por exemplo, com `claude`.
-3. Corrija o que o agente informar. As causas mais comuns são um login expirado e uma pasta que não existe mais.
-4. Volte à aba do agente e escolha **Restart Agent…** abaixo do erro.
+1. Abra **Preferences → Agents** (ou escolha **Check Agents…** no menu da máquina em **Workers**), ou rode `leapmux doctor --provider <provider>` pela linha de comando, para ver se o agente está pronto, bem como o estado de login, o erro e a dica.
+2. Leia o erro. Na maioria dos casos, ele vem do próprio agente.
+3. Abra uma aba de terminal na mesma máquina e na mesma pasta e inicie o agente nela, por exemplo, com `claude`.
+4. Corrija o que o agente informar. As causas mais comuns são um login expirado e uma pasta que não existe mais.
+5. Volte à aba do agente e escolha **Restart Agent…** abaixo do erro.
 
 A aba mantém o chat e as configurações. A página [Reiniciar, retomar e bifurcar](/docs/agents/restart-and-fork/) descreve o que fazer quando o agente não consegue continuar a conversa.
 

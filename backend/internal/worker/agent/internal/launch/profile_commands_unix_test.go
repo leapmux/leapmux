@@ -196,7 +196,8 @@ func TestCheckBinaryDiscardsACompletedProbeWithProcessFailure(t *testing.T) {
 	names := []string{name}
 	script := shellwrap.RenderCommandProbe("sh", nonce, names, false, false)
 	results, _ := parseCommandProbe(runShellProbe(t.Context(), "sh", "/bin/sh", false, script), nonce, names, false)
-	require.Equal(t, ProbeYes, results[name], "the script emits a complete presence result")
+	require.Equal(t, ProbeYes, results[name].result, "the script emits a complete presence result")
+	assert.False(t, results[name].shellCallable)
 
 	t.Run("the shell exits nonzero after emitting the completion record", func(t *testing.T) {
 		output := runShellProbe(t.Context(), "sh", "/bin/sh", false, script+"exit 43\n")
@@ -654,6 +655,12 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 			t.Setenv(profilePeerLiteralEnv, "overwrite in child and gate")
 
 			const candidate = "leapmux_profile_matrix"
+			const plain = "leapmux_profile_matrix_plain"
+			binDir := t.TempDir()
+			testutil.WriteExecutable(t, filepath.Join(binDir, candidate), "#!/bin/sh\nexit 0\n")
+			testutil.WriteExecutable(t, filepath.Join(binDir, plain), "#!/bin/sh\nexit 0\n")
+			t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
 			locator := Binaries("leapmux_profile_matrix_missing", candidate)
 			const login = true
 			profileReads := func(t *testing.T) {
@@ -665,6 +672,23 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 			}
 			require.Equal(t, []Resolution{Found}, ScanAvailability(t.Context(), shell, login, []Locator{locator}))
 			profileReads(t)
+
+			shadowLookup := locator.Lookup(testutil.WallClockContext(t), shell, login)
+			assert.Equal(t, Found, shadowLookup.Resolution)
+			assert.Equal(t, candidate, shadowLookup.Command)
+			assert.True(t, shadowLookup.ShellCallable, "shell callable shadowing an executable must report ShellCallable=true")
+			profileReads(t)
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, login, candidate))
+			profileReads(t)
+
+			plainLookup := Binaries("leapmux_profile_matrix_missing", plain).Lookup(testutil.WallClockContext(t), shell, login)
+			assert.Equal(t, Found, plainLookup.Resolution)
+			assert.Equal(t, plain, plainLookup.Command)
+			assert.False(t, plainLookup.ShellCallable, "plain executable must report ShellCallable=false")
+			profileReads(t)
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, login, plain))
+			profileReads(t)
+
 			logUnixProfileShell(t, shell, login)
 			spec, err := locator.Resolve(t.Context(), shell, login, "Shell matrix")
 			require.NoError(t, err)
@@ -982,4 +1006,118 @@ func TestProfileCommandZshFindsAnAliasWithoutAnExternalPrintf(t *testing.T) {
 			assert.Contains(t, string(output), delimiter+"\n"+test.want+"\n")
 		})
 	}
+}
+
+func TestLocatorLookupDistinguishesShellCallablesFromExecutables(t *testing.T) {
+	const shadowed = "leapmux_shadowed_tool"
+	const plain = "leapmux_plain_tool"
+
+	type shellCase struct {
+		row      string
+		binary   string
+		login    bool
+		setupEnv func(t *testing.T, home, binDir string)
+	}
+
+	cases := []shellCase{
+		{
+			row:    "bash",
+			binary: "bash",
+			login:  false,
+			setupEnv: func(t *testing.T, home, binDir string) {
+				profile := filepath.Join(home, "profile.sh")
+				require.NoError(t, os.WriteFile(profile, []byte(shadowed+"() { return 0; }\n"), 0o600))
+				t.Setenv("BASH_ENV", profile)
+				t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+			},
+		},
+		{
+			row:    "zsh",
+			binary: "zsh",
+			login:  false,
+			setupEnv: func(t *testing.T, home, binDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".zshenv"), []byte("alias "+shadowed+"='true'\n"), 0o600))
+				t.Setenv("ZDOTDIR", home)
+				t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+			},
+		},
+		{
+			row:    "fish",
+			binary: "fish",
+			login:  true,
+			setupEnv: func(t *testing.T, home, binDir string) {
+				cfgDir := filepath.Join(home, "fish")
+				require.NoError(t, os.MkdirAll(cfgDir, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.fish"), []byte("function "+shadowed+"; true; end\n"), 0o600))
+				t.Setenv("XDG_CONFIG_HOME", home)
+				t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+			},
+		},
+		{
+			row:    "sh",
+			binary: "sh",
+			login:  true,
+			setupEnv: func(t *testing.T, home, binDir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte(shadowed+"() { return 0; }\n"), 0o600))
+				t.Setenv("HOME", home)
+				t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.row, func(t *testing.T) {
+			shell := requireProfileShell(t, tc.row, tc.binary)
+			home := t.TempDir()
+			binDir := t.TempDir()
+			testutil.WriteExecutable(t, filepath.Join(binDir, shadowed), "#!/bin/sh\nexit 0\n")
+			testutil.WriteExecutable(t, filepath.Join(binDir, plain), "#!/bin/sh\nexit 0\n")
+			tc.setupEnv(t, home, binDir)
+
+			shadowLookup := Binaries(shadowed).Lookup(testutil.WallClockContext(t), shell, tc.login)
+			assert.Equal(t, Found, shadowLookup.Resolution)
+			assert.Equal(t, shadowed, shadowLookup.Command)
+			assert.True(t, shadowLookup.ShellCallable, "shell callable shadowing an executable must report ShellCallable=true")
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, tc.login, shadowed))
+
+			plainLookup := Binaries("missing_first", plain).Lookup(testutil.WallClockContext(t), shell, tc.login)
+			assert.Equal(t, Found, plainLookup.Resolution)
+			assert.Equal(t, plain, plainLookup.Command)
+			assert.False(t, plainLookup.ShellCallable, "plain executable must report ShellCallable=false")
+			assert.Equal(t, ProbeYes, CheckBinary(testutil.WallClockContext(t), shell, tc.login, plain))
+		})
+	}
+}
+
+func TestReadEnvironmentCapturesProfilePathAndTimesOutOnHangingShell(t *testing.T) {
+	t.Run("reads PATH and requested variables after login profile", func(t *testing.T) {
+		home := t.TempDir()
+		extraDir := t.TempDir()
+		profile := "export PATH=" + shellquote.POSIX.Quote(extraDir) + ":\"$PATH\"\nexport TEST_CRED_VAR=secret-value\n"
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600))
+		t.Setenv("HOME", home)
+
+		env := ReadEnvironment(testutil.WallClockContext(t), "/bin/sh", true, []string{"TEST_CRED_VAR", "UNSET_CRED_VAR"})
+		require.Equal(t, ProbeYes, env.Result)
+		assert.Equal(t, "/bin/sh", env.Shell)
+		assert.True(t, env.LoginShell)
+		require.NotEmpty(t, env.Path)
+		assert.Equal(t, extraDir, env.Path[0])
+		assert.Equal(t, "secret-value", env.Values["TEST_CRED_VAR"])
+		_, hasUnset := env.Values["UNSET_CRED_VAR"]
+		assert.False(t, hasUnset)
+	})
+
+	t.Run("hanging shell returns ProbeUnknown within context deadline", func(t *testing.T) {
+		t.Parallel()
+		hangShell := filepath.Join(t.TempDir(), "hang-shell")
+		testutil.WriteExecutable(t, hangShell, "#!/bin/sh\nsleep 30\n")
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		env := ReadEnvironment(ctx, hangShell, true, []string{"ANY_VAR"})
+		assert.Less(t, time.Since(start), 5*time.Second, "ReadEnvironment must return promptly on context timeout rather than waiting for sleep 30")
+		assert.Equal(t, ProbeUnknown, env.Result)
+		assert.Empty(t, env.Path)
+	})
 }

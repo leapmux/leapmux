@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -105,16 +106,58 @@ func TestStartReportsWhyTheGatewayDidNotStart(t *testing.T) {
 func TestProbeCatalogReadsTheModelsWithoutASession(t *testing.T) {
 	gateway := newFakeGateway(t)
 	opts, _ := installedHermes(t, gateway)
-	groups, err := ProbeCatalog(t.Context(), opts)
+	probe, err := ProbeCatalog(t.Context(), opts, agent.NewProbeProviderServices())
 	require.NoError(t, err)
-	models := group(groups, agent.OptionIDModel)
+	models := group(probe.OptionGroups, agent.OptionIDModel)
 	assert.Equal(t, []string{"acme/fast-1", "acme/plain-1"}, agenttest.OptionIDs(models.GetOptions()))
 	assert.Empty(t, gateway.called(methodSessionCreate))
 	assert.NotContains(t, gateway.called(methodModelOptions)[0], "session_id")
 
 	gateway.refuse(methodModelOptions, "busy")
-	_, err = ProbeCatalog(t.Context(), opts)
+	_, err = ProbeCatalog(t.Context(), opts, agent.NewProbeProviderServices())
 	require.ErrorContains(t, err, "busy")
+}
+
+func TestProbeCatalogSignIn(t *testing.T) {
+	t.Run("signed in when at least one provider is authenticated", func(t *testing.T) {
+		gateway := newFakeGateway(t)
+		gateway.reply(methodModelOptions, object{
+			"provider": "acme",
+			"model":    "fast-1",
+			"providers": []object{
+				{"slug": "other", "name": "Other", "models": []string{"m1"}, "authenticated": false},
+				{"slug": "acme", "name": "Acme", "models": []string{"fast-1"}, "authenticated": true},
+			},
+		})
+		opts, _ := installedHermes(t, gateway)
+		probe, err := ProbeCatalog(t.Context(), opts, agent.NewProbeProviderServices())
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN, probe.SignIn)
+		assert.NotEmpty(t, probe.OptionGroups)
+	})
+
+	t.Run("signed out when all providers are unauthenticated", func(t *testing.T) {
+		gateway := newFakeGateway(t)
+		gateway.reply(methodModelOptions, object{
+			"providers": []object{
+				{"slug": "other", "name": "Other", "models": []string{"m1"}, "authenticated": false},
+				{"slug": "acme", "name": "Acme", "models": []string{"fast-1"}, "authenticated": false},
+			},
+		})
+		opts, _ := installedHermes(t, gateway)
+		probe, err := ProbeCatalog(t.Context(), opts, agent.NewProbeProviderServices())
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, probe.SignIn)
+	})
+
+	t.Run("malformed model options returns error and unspecified sign-in", func(t *testing.T) {
+		gateway := newFakeGateway(t)
+		gateway.reply(methodModelOptions, "not-an-object")
+		opts, _ := installedHermes(t, gateway)
+		probe, err := ProbeCatalog(t.Context(), opts, agent.NewProbeProviderServices())
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED, probe.SignIn)
+	})
 }
 
 // Without the answer of the shell the session keeps the environment of the

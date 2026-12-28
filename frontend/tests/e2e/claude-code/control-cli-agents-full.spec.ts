@@ -44,7 +44,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
     await chooseSettingsOption(page, 'permissionMode-bypassPermissions')
     await waitForSettingsIdle(page)
 
-    // 1. `agent providers`, `agent list`, `agent get`, `agent sessions`.
+    // 1. `agent providers`, `agent providers --options`, `doctor --provider`, `agent list`, `agent get`, `agent sessions`.
     const providers = await runCLI(cli, [
       'agent',
       'providers',
@@ -52,6 +52,47 @@ claudeTest.describe('control CLI agents full coverage', () => {
       leapmuxServer.workerId,
     ]) as { providers: Array<{ name: string, aliases: string[] }> }
     expect(providers.providers.some(p => p.aliases.includes('claude'))).toBe(true)
+
+    const doctor = await runCLI(cli, [
+      'doctor',
+      '--provider',
+      'claude-code',
+      '--worker',
+      leapmuxServer.workerId,
+    ]) as {
+      healthy: boolean
+      providers: Array<{ worker_id: string, provider: string, readiness: string }>
+    }
+    expect(doctor.healthy).toBe(true)
+    expect(doctor.providers).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        worker_id: leapmuxServer.workerId,
+        provider: 'claude-code',
+        readiness: 'ready',
+      }),
+    ]))
+
+    const providersWithOptions = await runCLI(cli, [
+      'agent',
+      'providers',
+      '--options',
+      '--worker',
+      leapmuxServer.workerId,
+    ]) as {
+      worker_id: string
+      providers: Array<{
+        name: string
+        aliases: string[]
+        option_groups?: Array<{
+          id: string
+          choices?: Array<{ id: string, vendor?: string }>
+        }>
+      }>
+    }
+    expect(providersWithOptions.worker_id).toBe(leapmuxServer.workerId)
+    const claudeOptions = providersWithOptions.providers.find(p => p.aliases.includes('claude-code'))
+    const modelGroup = claudeOptions?.option_groups?.find(g => g.id === 'model')
+    expect(modelGroup?.choices?.some(c => c.vendor === 'anthropic')).toBe(true)
 
     const listed = await runCLI(cli, [
       'agent',

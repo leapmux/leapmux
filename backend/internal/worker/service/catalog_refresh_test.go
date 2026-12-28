@@ -29,8 +29,8 @@ func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProvi
 	reg, ok := testRegistry.Registration(provider)
 	require.True(t, ok)
 	reg.Locator = agenttest.RetryableLocator("codex", func(context.Context) bool { return true })
-	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-		return []*leapmuxv1.AvailableOptionGroup{
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{OptionGroups: []*leapmuxv1.AvailableOptionGroup{
 			{
 				Id:           agent.OptionIDModel,
 				Label:        "Model",
@@ -74,7 +74,7 @@ func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProvi
 					{Id: "code", Name: "Code"},
 				},
 			},
-		}, nil
+		}}, nil
 	}
 
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
@@ -140,20 +140,14 @@ func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProvi
 	assert.Equal(t, "gpt-5.5-pro", listedModel.GetOptions()[0].GetId())
 }
 
-func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
+func TestRefreshProviderOptionCatalog_StubAndErrorPaths(t *testing.T) {
 	t.Parallel()
-
-	const staticProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
-	staticReg, ok := testRegistry.Registration(staticProvider)
-	staticReg.ProbeCatalog = nil
-	staticReg.StaticCatalogOnly = true
-	require.True(t, ok)
 
 	const stubProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
 	stubReg, ok := testRegistry.Registration(stubProvider)
 	require.True(t, ok)
-	stubReg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-		return []*leapmuxv1.AvailableOptionGroup{
+	stubReg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{OptionGroups: []*leapmuxv1.AvailableOptionGroup{
 			{
 				Id:             agent.OptionIDModel,
 				Label:          "Model",
@@ -162,18 +156,18 @@ func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
 				ReadOnlyReason: "waiting for session",
 				Options:        []*leapmuxv1.AvailableOption{{Id: "stub-only", Name: "Stub"}},
 			},
-		}, nil
+		}}, nil
 	}
 
 	const failingProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE
 	failingReg, ok := testRegistry.Registration(failingProvider)
 	require.True(t, ok)
 	var probeErr error
-	failingReg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-		return nil, probeErr
+	failingReg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{}, probeErr
 	}
 
-	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(staticReg, stubReg, failingReg)))
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(stubReg, failingReg)))
 	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
 
 	// 1. Unspecified provider returns InvalidArgument.
@@ -187,23 +181,7 @@ func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
 	require.Len(t, wBad.errors, 1)
 	assert.Equal(t, int32(codes.InvalidArgument), wBad.errors[0].code)
 
-	// 2. Static provider returns static option groups without persisting an empty cache.
-	payloadStatic, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: staticProvider})
-	require.NoError(t, err)
-	wStatic := newTestWriter()
-	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
-		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
-		Payload: payloadStatic,
-	}, wStatic)
-	require.Empty(t, wStatic.errors)
-	require.Len(t, wStatic.responses, 1)
-	var staticResp leapmuxv1.RefreshProviderOptionCatalogResponse
-	require.NoError(t, proto.Unmarshal(wStatic.responses[0].GetPayload(), &staticResp))
-	assert.Equal(t, staticProvider, staticResp.GetProvider().GetProvider())
-	assert.False(t, staticResp.GetProvider().GetSupportsCatalogRefresh())
-	assert.NotEmpty(t, staticResp.GetProvider().GetOptionGroups())
-
-	// 3. Read-only stub probe preserves existing persisted catalog instead of clobbering it.
+	// 2. Read-only stub probe preserves existing persisted catalog instead of clobbering it.
 	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), stubProvider, []*leapmuxv1.AvailableOptionGroup{
 		{
 			Id:           agent.OptionIDModel,
@@ -292,8 +270,8 @@ func TestRefreshProviderOptionCatalog_EmptyProbePreservesPersistedCatalogAndNorm
 		}
 		return id
 	}
-	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-		return nil, nil
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{}, nil
 	}
 
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
@@ -337,10 +315,10 @@ func TestRefreshProviderOptionCatalog_StopAllMapsToUnavailable(t *testing.T) {
 	reg, ok := testRegistry.Registration(provider)
 	require.True(t, ok)
 	started := make(chan struct{})
-	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
 		close(started)
 		<-ctx.Done()
-		return nil, ctx.Err()
+		return agent.CatalogProbe{}, ctx.Err()
 	}
 
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
@@ -386,11 +364,11 @@ func TestRefreshProviderOptionCatalog_MapsTimeoutAndCanceledRequest(t *testing.T
 	reg, ok := testRegistry.Registration(provider)
 	require.True(t, ok)
 	started := make(chan struct{}, 2)
-	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.CatalogProbe, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		// A provider often reports the closed pipe, and not the timeout behind it.
-		return nil, errors.New("the process closed its output")
+		return agent.CatalogProbe{}, errors.New("the process closed its output")
 	}
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
 
@@ -431,24 +409,24 @@ func TestRefreshProviderOptionCatalog_WaitForOtherProbesDoesNotTimeOut(t *testin
 	for _, other := range others[:limit] {
 		reg, ok := testRegistry.Registration(other)
 		require.True(t, ok)
-		reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 			holding <- struct{}{}
 			<-release
-			return nil, nil
+			return agent.CatalogProbe{}, nil
 		}
 		regs = append(regs, reg)
 	}
 	reg, ok := testRegistry.Registration(provider)
 	require.True(t, ok)
-	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-		return nil, nil
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{}, nil
 	}
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(append(regs, reg)...)))
 
 	var wg sync.WaitGroup
 	for _, other := range others[:limit] {
 		wg.Go(func() {
-			_, err := svc.Agents.ProbeProviderOptionCatalog(t.Context(), other, agent.Options{StartupTimeout: time.Hour})
+			_, err := svc.Agents.ProbeProviderOptionCatalog(t.Context(), other, agent.Options{StartupTimeout: time.Hour}, true)
 			assert.NoError(t, err)
 		})
 	}
@@ -468,4 +446,212 @@ func TestRefreshProviderOptionCatalog_WaitForOtherProbesDoesNotTimeOut(t *testin
 	wg.Wait()
 	assert.Empty(t, w.errors)
 	assert.Len(t, w.responses, 1)
+}
+
+func TestRefreshProviderOptionCatalog_RedactsSecretsInFailedProbeError(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{}, errors.New("start failed: Authorization: Bearer sk-secret-token-1234567890")
+	}
+	_, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+
+	w := refreshCatalog(t, t.Context(), dispatcher, provider)
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+	assert.Contains(t, w.errors[0].message, "[redacted]")
+	assert.NotContains(t, w.errors[0].message, "sk-secret-token-1234567890")
+}
+
+func testModelOptionWithEffort(id, name string) *leapmuxv1.AvailableOption {
+	return &leapmuxv1.AvailableOption{
+		Id:   id,
+		Name: name,
+		SubGroups: []*leapmuxv1.AvailableOptionGroup{{
+			Id:           agent.OptionIDEffort,
+			Label:        "Effort",
+			DefaultValue: "medium",
+			Mutable:      true,
+			Order:        agent.OptionOrderEffort,
+			Options:      []*leapmuxv1.AvailableOption{{Id: "medium", Name: "Medium"}},
+		}},
+	}
+}
+
+func TestRefreshProviderOptionCatalog_SignedOutWithoutModelsPreservesStoredModels(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{
+			SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT,
+			OptionGroups: []*leapmuxv1.AvailableOptionGroup{
+				{
+					Id:           agent.OptionIDPermissionMode,
+					Label:        "Mode",
+					DefaultValue: "default",
+					Mutable:      true,
+					Options:      []*leapmuxv1.AvailableOption{{Id: "default", Name: "Default"}},
+				},
+			},
+		}, nil
+	}
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "claude-opus-4-6",
+			Mutable:      true,
+			Options:      []*leapmuxv1.AvailableOption{testModelOptionWithEffort("claude-opus-4-6", "Claude Opus 4.6")},
+		},
+	})
+	before := loadCachedProviderOptionCatalogs(t.Context(), svc.Queries)[provider]
+	require.NotEmpty(t, before.groups)
+
+	w := refreshCatalog(t, t.Context(), dispatcher, provider)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+
+	var resp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	mg := optionids.GroupByID(resp.GetProvider().GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, mg)
+	require.Len(t, mg.GetOptions(), 1)
+	assert.Equal(t, "claude-opus-4-6", mg.GetOptions()[0].GetId())
+
+	after := loadCachedProviderOptionCatalogs(t.Context(), svc.Queries)[provider]
+	assert.Equal(t, before.updatedAt, after.updatedAt, "stored row updated_at must stay unchanged")
+	afterMG := optionids.GroupByID(after.groups, agent.OptionIDModel)
+	require.NotNil(t, afterMG)
+	require.Len(t, afterMG.GetOptions(), 1)
+}
+
+func TestListAvailableProvidersAndRefresh_ApplyModelFactsWithoutPersistingThem(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.Locator = agenttest.RetryableLocator("codex", func(context.Context) bool { return true })
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+		return agent.CatalogProbe{
+			OptionGroups: []*leapmuxv1.AvailableOptionGroup{{
+				Id:           agent.OptionIDModel,
+				Label:        "Model",
+				DefaultValue: "gpt-5.4",
+				Mutable:      true,
+				Options:      []*leapmuxv1.AvailableOption{testModelOptionWithEffort("gpt-5.4", "GPT-5.4")},
+			}},
+		}, nil
+	}
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	svc.Agents.SetModelFactsLookup(func(_ leapmuxv1.AgentProvider, model string) agent.ModelFacts {
+		if model == "gpt-5.4" {
+			return agent.ModelFacts{ContextWindow: 400_000, Vendor: "openai"}
+		}
+		return agent.ModelFacts{}
+	})
+
+	// Static catalog before any refresh has empty option_groups_updated_at.
+	listStatic := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+	}, listStatic)
+	require.Empty(t, listStatic.errors)
+	var staticResp leapmuxv1.ListAvailableProvidersResponse
+	require.NoError(t, proto.Unmarshal(listStatic.responses[0].GetPayload(), &staticResp))
+	require.Len(t, staticResp.GetProviders(), 1)
+	assert.Empty(t, staticResp.GetProviders()[0].GetOptionGroupsUpdatedAt())
+
+	// Live refresh populates model_vendor, estimated context window, and option_groups_updated_at.
+	w := refreshCatalog(t, t.Context(), dispatcher, provider)
+	require.Empty(t, w.errors)
+	var refreshResp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &refreshResp))
+	assert.NotEmpty(t, refreshResp.GetProvider().GetOptionGroupsUpdatedAt())
+	mg := optionids.GroupByID(refreshResp.GetProvider().GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, mg)
+	require.Len(t, mg.GetOptions(), 1)
+	assert.Equal(t, "openai", mg.GetOptions()[0].GetModelVendor())
+	assert.Equal(t, int64(400_000), mg.GetOptions()[0].GetContextWindow())
+	assert.True(t, mg.GetOptions()[0].GetContextWindowEstimated())
+
+	// ListAvailableProviders also returns model_vendor, estimated window, and option_groups_updated_at.
+	listStored := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+	}, listStored)
+	require.Empty(t, listStored.errors)
+	var storedResp leapmuxv1.ListAvailableProvidersResponse
+	require.NoError(t, proto.Unmarshal(listStored.responses[0].GetPayload(), &storedResp))
+	require.Len(t, storedResp.GetProviders(), 1)
+	assert.Equal(t, refreshResp.GetProvider().GetOptionGroupsUpdatedAt(), storedResp.GetProviders()[0].GetOptionGroupsUpdatedAt())
+	listMG := optionids.GroupByID(storedResp.GetProviders()[0].GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, listMG)
+	assert.Equal(t, "openai", listMG.GetOptions()[0].GetModelVendor())
+	assert.Equal(t, int64(400_000), listMG.GetOptions()[0].GetContextWindow())
+	assert.True(t, listMG.GetOptions()[0].GetContextWindowEstimated())
+
+	// Neither model_vendor nor the estimated window is stored in the DB row.
+	raw := loadCachedProviderOptionCatalogs(t.Context(), svc.Queries)[provider]
+	rawMG := optionids.GroupByID(raw.groups, agent.OptionIDModel)
+	require.NotNil(t, rawMG)
+	require.Len(t, rawMG.GetOptions(), 1)
+	assert.Empty(t, rawMG.GetOptions()[0].GetModelVendor())
+	assert.Zero(t, rawMG.GetOptions()[0].GetContextWindow())
+	assert.False(t, rawMG.GetOptions()[0].GetContextWindowEstimated())
+}
+
+func TestRefreshProviderOptionCatalog_ErrorPrecedenceAndSignedOutMessage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("signed-out error reports signed-out message even with timeout", func(t *testing.T) {
+		t.Parallel()
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		reg, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			return agent.CatalogProbe{SignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT}, errors.Join(errors.New("auth fail"), context.DeadlineExceeded)
+		}
+		_, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+		w := refreshCatalog(t, t.Context(), dispatcher, provider)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+		assert.Equal(t, "the agent is not signed in on this Worker", w.errors[0].message)
+	})
+
+	t.Run("control refused wins over deadline exceeded", func(t *testing.T) {
+		t.Parallel()
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		reg, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
+			return agent.CatalogProbe{}, errors.Join(agent.ErrCatalogProbeControlRefused, context.DeadlineExceeded)
+		}
+		_, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+		w := refreshCatalog(t, t.Context(), dispatcher, provider)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+		assert.Contains(t, w.errors[0].message, "interactive approval")
+	})
+
+	t.Run("failed environment read during error redaction returns generic message", func(t *testing.T) {
+		t.Parallel()
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		reg, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+		msg := m.RedactProbeError(t.Context(), provider, agent.Options{
+			Shell:      "/nonexistent-shell-for-redact-test",
+			APITimeout: time.Second,
+		}, errors.New("boom sk-1234567890abcdef"))
+		assert.Equal(t, "the agent did not start", msg)
+	})
 }

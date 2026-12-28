@@ -193,7 +193,6 @@ describe('AgentLaunchFields worker providers', () => {
 describe('AgentLaunchFields model menu refresh', () => {
   const live = (provider: AgentProvider, model: string) => create(AvailableAgentProviderSchema, {
     provider,
-    supportsCatalogRefresh: true,
     optionGroups: [
       create(AvailableOptionGroupSchema, {
         id: 'model',
@@ -215,7 +214,7 @@ describe('AgentLaunchFields model menu refresh', () => {
       providers: [
         live(AgentProvider.CLAUDE_CODE, 'claude-old'),
         live(AgentProvider.CODEX, 'codex-old'),
-        create(AvailableAgentProviderSchema, { provider: AgentProvider.PI, supportsCatalogRefresh: false }),
+        create(AvailableAgentProviderSchema, { provider: AgentProvider.PI }),
       ],
     }))
     vi.mocked(workerAgent.refreshProviderOptionCatalog).mockImplementation(async (_workerId, req) => create(
@@ -248,7 +247,7 @@ describe('AgentLaunchFields model menu refresh', () => {
     renderDialog()
     await openMenuAndRefresh()
 
-    await waitFor(() => expect(refreshedProviders()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+    await waitFor(() => expect(refreshedProviders()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX, AgentProvider.PI]))
     expect(workerAgent.listAvailableProviders).toHaveBeenCalledOnce()
     expect(await screen.findByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-claude_code-new`)).toBeInTheDocument()
     fireEvent.click(screen.getByTestId(`launcher-provider-toggle-${AgentProvider.CODEX}`))
@@ -1362,7 +1361,6 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
       providers: [
         create(AvailableAgentProviderSchema, {
           provider: AgentProvider.CLAUDE_CODE,
-          supportsCatalogRefresh: true,
         }),
       ],
     })

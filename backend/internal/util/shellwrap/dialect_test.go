@@ -55,9 +55,16 @@ func TestDialectRenderProbeMatchesRenderCommandProbe(t *testing.T) {
 				want := resolveDialect(shell).renderProbe(nonce, candidates, nativeOnly, loginShell)
 				assert.Equal(t, want, got, "shell=%s nativeOnly=%t loginShell=%t", shell, nativeOnly, loginShell)
 				assert.Contains(t, got, nonce+":start")
-				assert.Contains(t, got, nonce+":0:yes")
+				if nativeOnly {
+					assert.Contains(t, got, nonce+":0:yes")
+					assert.Contains(t, got, nonce+":1:yes")
+				} else {
+					assert.Contains(t, got, nonce+":0:yes:external")
+					assert.Contains(t, got, nonce+":0:yes:shell")
+					assert.Contains(t, got, nonce+":1:yes:external")
+					assert.Contains(t, got, nonce+":1:yes:shell")
+				}
 				assert.Contains(t, got, nonce+":0:no")
-				assert.Contains(t, got, nonce+":1:yes")
 				assert.Contains(t, got, nonce+":1:no")
 				assert.Contains(t, got, nonce+":complete")
 			}
@@ -77,9 +84,11 @@ func TestDialectRenderProbeMatchesRenderCommandProbe(t *testing.T) {
 	shNative := RenderCommandProbe("sh", nonce, candidates, true, false)
 	assert.Contains(t, shNative, `__lm_path="$(__leapmux_builtin pwd -P)/$__lm_path"`)
 
-	// PowerShell emits __leapmux_native only for native probes.
+	// PowerShell emits __leapmux_native only for native probes and treats ExternalScript (.ps1) as external, not shell callable.
 	pwshCommand := RenderCommandProbe("pwsh", nonce, candidates, false, false)
 	assert.NotContains(t, pwshCommand, "function __leapmux_native")
+	assert.Contains(t, pwshCommand, "ExternalScript")
+	assert.Contains(t, pwshCommand, nonce+":0:yes:external:")
 	pwshNative := RenderCommandProbe("pwsh", nonce, candidates, true, false)
 	assert.Contains(t, pwshNative, "function __leapmux_native")
 	assert.Equal(t, pwshNative, RenderCommandProbe("powershell", nonce, candidates, true, false))

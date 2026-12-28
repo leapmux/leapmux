@@ -26,6 +26,7 @@ import {
   SETTING_KEY_TERMINAL_SEE_THROUGH,
   SETTING_KEY_TRUSTED_LINK_DOMAINS,
 } from '~/generated/contracts/user-settings'
+import { AGENTS_DIAGNOSTICS_HELP } from '~/lib/agentReadiness'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
 import { canSeeThroughWindow } from '~/lib/seeThroughWindow'
@@ -470,6 +471,28 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.steerOnSend),
+  },
+  {
+    id: 'agents.diagnostics',
+    category: 'agents',
+    label: 'Agents on your Workers',
+    help: AGENTS_DIAGNOSTICS_HELP,
+    keywords: [
+      'agent',
+      'agents',
+      'doctor',
+      'diagnostics',
+      'readiness',
+      'check',
+      'sign-in',
+      'PATH',
+      'shell',
+      'models',
+    ],
+    scope: 'destination',
+    control: { kind: 'custom', id: 'agents' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
   {
     id: 'devtools.setup',

@@ -29,11 +29,14 @@ func viewerRegistration(reg agent.Registration) agent.Registration {
 	}
 	reg.Plugin = fixtureHermesProvider{}
 	reg.Start = g.startViewer
-	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 		if g.endpoint == "" {
-			return nil, agent.ErrGatewayUnsupported
+			return agent.CatalogProbe{}, agent.ErrGatewayUnsupported
 		}
-		return fixtureCatalog(), nil
+		return agent.CatalogProbe{
+			OptionGroups: fixtureCatalog(),
+			SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+		}, nil
 	}
 	reg.Locator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		if g.endpoint == "" {

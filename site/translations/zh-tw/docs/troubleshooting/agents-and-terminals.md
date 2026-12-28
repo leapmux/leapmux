@@ -3,7 +3,7 @@ title: "解決代理程式與終端機問題"
 description: "解決代理程式未列出、無法啟動或沒有回應，終端機已結束，缺少 shell，以及分頁中出現「no Hub selected」錯誤等問題。"
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 如果代理程式或終端機無法啟動、沒有回應，或行為與在您自己的 shell 中不同，請參閱本頁。請在執行該代理程式的機器上進行所有檢查。最快的方式是使用該機器上的 LeapMux 終端機分頁，但步驟要求使用您自己的終端機時除外。
@@ -14,10 +14,11 @@ source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 
 只有在機器的登入 shell 找得到某個代理程式的命令時，LeapMux 才會列出該代理程式。在 Windows 上，此 shell 預設為 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。請將這類代理程式也安裝在 Windows 中。如需每個代理程式的命令，請參閱[代理程式功能矩陣](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)。
 
-1. 在啟動器中，查看訊息輸入框上方的第一個按鈕。該按鈕必須顯示您安裝代理程式的機器。
-2. 在該機器上開啟終端機分頁，並執行代理程式的命令，例如 `claude --version`。
-3. 如果 shell 找不到該命令，請在該機器上安裝代理程式。如果已安裝代理程式，請在 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中，將代理程式所在的目錄加入 `PATH`。
-4. 在啟動器中，開啟代理程式與模型的選單，然後按一下 **Refresh Agents and Models**。
+1. 開啟 **Preferences → Agents**（或在 **Workers** 中開啟該機器的選單並選取 **Check Agents…**），並展開該機器，即可查看其登入 shell、`PATH`、找到的執行檔與提示。若使用命令列，請執行 `leapmux doctor --provider <provider>`（或 `leapmux doctor --provider all`）。
+2. 在啟動器中，查看訊息輸入框上方的第一個按鈕。該按鈕必須顯示您安裝代理程式的機器。
+3. 在該機器上開啟終端機分頁，並執行代理程式的命令，例如 `claude --version`。
+4. 如果 shell 找不到該命令，請在該機器上安裝代理程式。如果已安裝代理程式，請在 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中，將代理程式所在的目錄加入 `PATH`。
+5. 在啟動器中，開啟代理程式與模型的選單，然後按一下 **Refresh Agents and Models**。
 
 選單現在會列出該代理程式。`leapmux agent providers` 會輸出相同的清單。
 
@@ -33,10 +34,11 @@ source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 
 分頁會顯示 **Claude Code failed to start** 之類的訊息，並在下方顯示錯誤。
 
-1. 查看錯誤訊息。在大多數情況下，錯誤來自代理程式本身。
-2. 在同一台機器上的同一個資料夾中開啟終端機分頁，並在其中啟動代理程式，例如執行 `claude`。
-3. 修正代理程式回報的問題。常見的原因是登入資訊已過期，或資料夾已不存在。
-4. 返回代理程式的分頁，然後選擇錯誤下方的 **Restart Agent…**。
+1. 開啟 **Preferences → Agents**（或在 **Workers** 中開啟該機器的選單並選取 **Check Agents…**），或從命令列執行 `leapmux doctor --provider <provider>`，即可查看就緒狀態、登入狀態、錯誤訊息與提示。
+2. 查看錯誤訊息。在大多數情況下，錯誤來自代理程式本身。
+3. 在同一台機器上的同一個資料夾中開啟終端機分頁，並在其中啟動代理程式，例如執行 `claude`。
+4. 修正代理程式回報的問題。常見的原因是登入資訊已過期，或資料夾已不存在。
+5. 返回代理程式的分頁，然後選擇錯誤下方的 **Restart Agent…**。
 
 分頁會保留聊天內容與設定。如需代理程式無法繼續對話時的處理方式，請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
 

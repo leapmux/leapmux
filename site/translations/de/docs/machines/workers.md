@@ -3,7 +3,7 @@ title: "Ihre Rechner (Worker)"
 description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
-source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
+source_blob: 35e0d6f5b49434584aea3a3450bd020381a795e2
 ---
 
 Diese Seite erklärt den Abschnitt **Workers** der linken Seitenleiste. Er zeigt die Rechner, auf denen Ihre Agents laufen, und Sie steuern dort jeden Rechner.
@@ -21,7 +21,7 @@ Ein Worker ist der Teil von LeapMux, der auf einem Rechner läuft und dort die A
 
 Jeder Rechner erhält beim Registrieren oder ersten Start ein Symbol für sein Betriebssystem (Linux, macOS oder Windows) und eine Farbe aus der Palette des aktiven Farbschemas. Wenn Sie mehr als einen Rechner haben, zeigt LeapMux das farbige Symbol des Rechners an Checkouts, Ordnern und Tabs an, damit Sie sofort erkennen, zu welchem Rechner jedes Element gehört. Tabs innerhalb eines Checkouts oder Ordners lassen das wiederholte Rechnersymbol weg, es sei denn, ein untergeordneter Tab läuft auf einem anderen Rechner.
 
-Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen. Um den Namen zu ändern, doppelklicken Sie darauf.
+Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen – darunter **Check Agents…**, womit Sie **Preferences → Agents** mit aufgeklapptem Eintrag für diesen Rechner öffnen. Um den Namen zu ändern, doppelklicken Sie darauf.
 
 ### Symbol und Farbe eines Rechners ändern {#change-a-machines-icon-and-color}
 

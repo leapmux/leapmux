@@ -119,15 +119,16 @@ func codexPermissionPresets() agent.PermissionPresets {
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
-		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
-		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		Plugin:        codexProvider{},
-		Start:         Start,
-		ProbeCatalog:  ProbeCatalog,
-		Locator:       codexLocator,
-		DefaultModels: codexDefaultModels,
-		OptionGroups:  codexStaticOptionGroups,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Plugin:              codexProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		CredentialVariables: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
+		Locator:             codexLocator,
+		DefaultModels:       codexDefaultModels,
+		OptionGroups:        codexStaticOptionGroups,
 		// The static option groups declare the provider axes except effort.
 		// The model catalog supplies effort, so declare that axis here.
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},

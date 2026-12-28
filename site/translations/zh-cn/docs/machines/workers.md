@@ -3,7 +3,7 @@ title: "您的机器（Worker）"
 description: "读懂 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
 type: docs
 weight: 2
-source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
+source_blob: 35e0d6f5b49434584aea3a3450bd020381a795e2
 ---
 
 本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，您也可以在其中控制每台机器。
@@ -21,7 +21,7 @@ Worker 是 LeapMux 在机器上运行的部分，负责启动该机器上的智�
 
 每台机器在首次注册或启动时，都会获得对应操作系统（Linux、macOS 或 Windows）的图标以及当前主题调色板中的一种颜色。当您有两台及以上机器时，LeapMux 会在 checkout、文件夹和标签页上显示对应机器的彩色图标，便于区分每项内容属于哪台机器。checkout 或文件夹内的标签页不会重复显示机器图标，但运行在另一台机器上的子标签页除外。
 
-点击一行，可以查看通向该机器的[隧道](/docs/machines/tunnels/)。打开其 `⋯` 菜单或右键点击该行，可以查看其版本、操作系统和所有操作。双击名称可以更改名称。
+点击一行，可以查看通向该机器的[隧道](/docs/machines/tunnels/)。打开其 `⋯` 菜单或右键点击该行，可以查看其版本、操作系统和所有操作，其中包括 **Check Agents…**，它会打开 **Preferences → Agents** 并展开该机器。双击名称可以更改名称。
 
 ### 更改机器的图标和颜色 {#change-a-machines-icon-and-color}
 

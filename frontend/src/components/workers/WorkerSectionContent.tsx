@@ -28,7 +28,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
-import { openDevtools } from '~/components/shell/UserMenuState'
+import { openAgentDiagnostics, openDevtools } from '~/components/shell/UserMenuState'
 import * as shared from '~/components/tree/sharedTree.css'
 import { actionSlot, actionSlotResting, sidebarActionsSlot } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
@@ -1042,6 +1042,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           onEditAppearance: props.onEditAppearance
                             ? () => props.onEditAppearance?.(workerId)
                             : undefined,
+                          onCheckAgents: () => openAgentDiagnostics(workerId),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),
                         }}

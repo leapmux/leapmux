@@ -67,7 +67,8 @@ type ResolverFunc func(ctx context.Context, shellPath string, loginShell bool) (
 
 // CheckBinary reports whether the command resolves in a fresh shell.
 func CheckBinary(ctx context.Context, shellPath string, loginShell bool, binaryName string) ProbeResult {
-	return checkBinaries(ctx, shellPath, loginShell, []string{binaryName})[binaryName]
+	entries, _ := probeCommands(ctx, shellPath, loginShell, []string{binaryName}, false)
+	return entries[binaryName].result
 }
 
 // ProbeResult is the answer every environment probe in this package gives: does the
@@ -96,19 +97,32 @@ const (
 // authoritative absence from a probe that never ran.
 func (r ProbeResult) Settled() bool { return r != ProbeUnknown }
 
+type commandProbeEntry struct {
+	result        ProbeResult
+	shellCallable bool
+	path          string
+}
+
 // checkBinaries runs one fresh shell so all candidates see the same profile and PATH.
 func checkBinaries(ctx context.Context, shellPath string, loginShell bool, names []string) map[string]ProbeResult {
-	results, _ := probeCommands(ctx, shellPath, loginShell, names, false)
+	entries, _ := probeCommands(ctx, shellPath, loginShell, names, false)
+	if len(entries) == 0 {
+		return nil
+	}
+	results := make(map[string]ProbeResult, len(entries))
+	for name, entry := range entries {
+		results[name] = entry.result
+	}
 	return results
 }
 
 // ProgramPath finds a native executable even when a shell callable shadows it.
 func ProgramPath(ctx context.Context, shellPath string, loginShell bool, name string) (string, ProbeResult) {
-	results, path := probeCommands(ctx, shellPath, loginShell, []string{name}, true)
-	return path, results[name]
+	entries, path := probeCommands(ctx, shellPath, loginShell, []string{name}, true)
+	return path, entries[name].result
 }
 
-func probeCommands(ctx context.Context, shellPath string, loginShell bool, names []string, nativeOnly bool) (map[string]ProbeResult, string) {
+func probeCommands(ctx context.Context, shellPath string, loginShell bool, names []string, nativeOnly bool) (map[string]commandProbeEntry, string) {
 	validNames := shellwrap.ValidCandidates(names)
 	if nativeOnly {
 		validNames = len(names) == 1 && validNativeProgramName(names[0])
@@ -161,8 +175,8 @@ func runShellProbe(ctx context.Context, shell, shellPath string, loginShell bool
 
 // parseCommandProbe rejects an incomplete batch, including a duplicated or
 // out-of-order record. Profiles can write before the frame and in exit hooks.
-func parseCommandProbe(output, nonce string, names []string, nativeOnly bool) (map[string]ProbeResult, string) {
-	results := make(map[string]ProbeResult, len(names))
+func parseCommandProbe(output, nonce string, names []string, nativeOnly bool) (map[string]commandProbeEntry, string) {
+	results := make(map[string]commandProbeEntry, len(names))
 	started, complete := false, false
 	index := 0
 	path := ""
@@ -199,15 +213,21 @@ func parseCommandProbe(output, nonce string, names []string, nativeOnly bool) (m
 		}
 		switch {
 		case record == "no":
-			results[names[index]] = ProbeNo
-		case record == "yes" && !nativeOnly:
-			results[names[index]] = ProbeYes
+			results[names[index]] = commandProbeEntry{result: ProbeNo}
+		case !nativeOnly && strings.HasPrefix(record, "yes:external:"):
+			entryPath := strings.TrimPrefix(record, "yes:external:")
+			if !filepath.IsAbs(entryPath) {
+				return nil, ""
+			}
+			results[names[index]] = commandProbeEntry{result: ProbeYes, shellCallable: false, path: entryPath}
+		case !nativeOnly && record == "yes:shell":
+			results[names[index]] = commandProbeEntry{result: ProbeYes, shellCallable: true}
 		case nativeOnly && strings.HasPrefix(record, "yes:"):
 			path = strings.TrimPrefix(record, "yes:")
 			if !filepath.IsAbs(path) {
 				return nil, ""
 			}
-			results[names[index]] = ProbeYes
+			results[names[index]] = commandProbeEntry{result: ProbeYes}
 		default:
 			return nil, ""
 		}
@@ -231,7 +251,13 @@ type Locator struct {
 	// resolver replaces the binaries probe for a provider whose program is not a
 	// bare name the login shell can resolve (see ResolverFunc).
 	resolver ResolverFunc
+	// lookup optionally supplies diagnostic lookup details in one pass when
+	// resolver is set.
+	lookup LookupFunc
 }
+
+// LookupFunc resolves a custom provider's full diagnostic Lookup in one pass.
+type LookupFunc func(ctx context.Context, shellPath string, loginShell bool) Lookup
 
 // Binaries finds a program by probing bare names in the user's shell,
 // the preferred name first.
@@ -242,6 +268,12 @@ func Binaries(names ...string) Locator {
 // Custom finds a program through a resolver of the provider's own.
 func Custom(fn ResolverFunc) Locator {
 	return Locator{resolver: fn}
+}
+
+// CustomWithLookup finds a program through a resolver of the provider's own
+// and uses lookup for diagnostic inspection so discovery runs once.
+func CustomWithLookup(resolve ResolverFunc, lookup LookupFunc) Locator {
+	return Locator{resolver: resolve, lookup: lookup}
 }
 
 // Candidates returns a copy of the bare names that the locator probes, the
@@ -278,12 +310,48 @@ func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool,
 	return shellwrap.ShellCommands(l.binaries...), nil
 }
 
-func (l Locator) binaryAvailability(results map[string]ProbeResult) Resolution {
+// Lookup is the resolved command details for one Locator probe.
+type Lookup struct {
+	Resolution    Resolution
+	Spec          shellwrap.Spec
+	Command       string
+	Path          string
+	Override      string
+	ShellCallable bool
+}
+
+// Lookup resolves the locator in the given shell and reports the resolved
+// launch spec, first matching candidate command, resolved external path (when
+// not shadowed by a shell callable), any command override, and whether a shell
+// alias, function, or cmdlet resolves it.
+func (l Locator) Lookup(ctx context.Context, shellPath string, loginShell bool) Lookup {
+	if l.lookup != nil {
+		return l.lookup(ctx, shellPath, loginShell)
+	}
+	if l.resolver != nil {
+		spec, res := l.resolver(ctx, shellPath, loginShell)
+		return Lookup{Resolution: res, Spec: spec}
+	}
+	if !shellwrap.ValidCandidates(l.binaries) {
+		return Lookup{Resolution: Missing}
+	}
+	entries, _ := probeCommands(ctx, shellPath, loginShell, l.binaries, false)
+	return l.binaryLookup(entries)
+}
+
+func (l Locator) binaryLookup(entries map[string]commandProbeEntry) Lookup {
 	settled := true
 	for _, name := range l.binaries {
-		switch results[name] {
+		entry := entries[name]
+		switch entry.result {
 		case ProbeYes:
-			return Found
+			return Lookup{
+				Resolution:    Found,
+				Spec:          shellwrap.ShellCommands(l.binaries...),
+				Command:       name,
+				Path:          entry.path,
+				ShellCallable: entry.shellCallable,
+			}
 		case ProbeUnknown:
 			settled = false
 		case ProbeNo:
@@ -291,9 +359,9 @@ func (l Locator) binaryAvailability(results map[string]ProbeResult) Resolution {
 		}
 	}
 	if !settled {
-		return Unknown
+		return Lookup{Resolution: Unknown}
 	}
-	return Missing
+	return Lookup{Resolution: Missing}
 }
 
 // ScanAvailability checks ordinary locators together in one shell. Custom
@@ -317,10 +385,10 @@ func ScanAvailability(ctx context.Context, shellPath string, loginShell bool, lo
 			}
 		}
 	}
-	binaries := checkBinaries(ctx, shellPath, loginShell, names)
+	entries, _ := probeCommands(ctx, shellPath, loginShell, names, false)
 	for index, locator := range locators {
 		if locator.resolver == nil {
-			results[index] = locator.binaryAvailability(binaries)
+			results[index] = locator.binaryLookup(entries).Resolution
 		}
 	}
 	pending.Wait()

@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -98,6 +98,18 @@ Vous pouvez aussi modifier ces paramètres là où vous les utilisez :
 
 - **Expand Agent Thoughts** et **Show Hidden Messages** se trouvent dans la barre d’onglets. Cliquez sur la flèche à côté des boutons d’ouverture d’onglet (**More Options**) et regardez sous **Advanced**.
 - Les trois autres se trouvent dans le menu **+** du composer. Dans ce menu, **Enter key behavior** s’appelle **Send with ⌘⏎** sous macOS et **Send with Ctrl+⏎** sous Windows et Linux, et **Composer status bar** s’appelle **Show Status Bar**.
+
+## Agents {#agents}
+
+Cette catégorie vérifie si chaque agent de programmation peut démarrer sur chacune de vos machines (**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="Le panneau Agents dans Preferences affichant une machine en ligne avec Claude Code prêt, Codex déconnecté avec son indication et ses détails dépliés, une liste Not installed et une machine hors ligne" caption="Dépliez une machine en ligne pour vérifier ses agents installés et voir ce qui bloque l’un d’eux." >}}
+
+- Dépliez une machine en ligne pour vérifier ses agents installés, ou cliquez sur **Check All** pour vérifier toutes les machines en ligne.
+- Chaque ligne d’agent affiche son état de disponibilité, sa version, son alias de shell ou les chemins des exécutables, son état d’authentification, les variables d’environnement pertinentes, les modèles disponibles et une indication lorsqu’un élément bloque l’agent.
+- Cliquez sur **Check Again** sur une machine ou sur un agent pour relancer la vérification, ou sur **Copy Report** pour copier un rapport expurgé sans le nom de la machine.
+
+Une vérification démarre le programme de chaque agent puis l’arrête sans envoyer de message à un modèle. Une vérification de Hermes peut démarrer sa passerelle, qui reste ensuite en cours d’exécution.
 
 ## Outils de développement (Developer Tools) {#developer-tools}
 

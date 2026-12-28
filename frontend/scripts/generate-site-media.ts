@@ -20,6 +20,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
+import type { StandalonePanelMediaOptions } from './sitePanelMediaServer'
 import type { SshEnvironmentFiles } from './siteSshHost'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -78,20 +79,30 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
 
-async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
-  const { startDevtoolsMedia } = await import('./siteDevtoolsServer')
-  const fixture = await startDevtoolsMedia()
+interface StandalonePanelCaptureOptions {
+  media: StandalonePanelMediaOptions
+  viewport: { width: number, height: number }
+  clipLabel: string
+  waitUntilReady: (page: Page) => Promise<void>
+  // Keep each snap call at the caller with a string literal name;
+  // scripts/site-media-files.test.mjs extracts literal screenshot names statically.
+  onSnap: (page: Page, theme: 'light' | 'dark', clip: ClipRect) => Promise<void>
+}
+
+async function captureStandalonePanelViews(opts: StandalonePanelCaptureOptions) {
+  const { startStandalonePanelMedia } = await import('./sitePanelMediaServer')
+  const fixture = await startStandalonePanelMedia(opts.media)
   try {
     const browser = await chromium.launch()
     try {
       const page = await browser.newPage({
-        viewport: { width: 760, height: 960 },
+        viewport: opts.viewport,
         deviceScaleFactor: 2,
       })
       for (const theme of ['light', 'dark'] as const) {
         await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
-        await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
-        await snap(page, 'preferences-devtools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
+        await opts.waitUntilReady(page)
+        await opts.onSnap(page, theme, await requireBox(page.locator('main'), opts.clipLabel))
       }
     }
     finally {
@@ -101,6 +112,53 @@ async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
   finally {
     await fixture.close()
   }
+}
+
+async function captureAgentsViews(recorded: Record<string, ClipRect>) {
+  await captureStandalonePanelViews({
+    media: {
+      name: 'agents',
+      fixtureFile: './siteAgentsFixture.ts',
+      aliasedModules: [
+        '~/api/workerRpc',
+        '~/components/shell/UserMenuState',
+        '~/context/AuthContext',
+        '~/lib/listAllWorkers',
+        '~/stores/workerInfo.store',
+      ],
+      entryScript: 'scripts/siteAgentsPanels.tsx',
+      routePath: '/agents-view',
+    },
+    viewport: { width: 820, height: 1120 },
+    clipLabel: 'agents diagnostics status',
+    waitUntilReady: async (page) => {
+      await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
+      await page.getByTestId('agent-diagnostic-panel').getByText('Not installed', { exact: true }).waitFor({ timeout: 90_000 })
+    },
+    onSnap: (page, theme, clip) => snap(page, 'preferences-agents', theme, clip, recorded),
+  })
+}
+
+async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
+  await captureStandalonePanelViews({
+    media: {
+      name: 'devtools',
+      fixtureFile: './siteDevtoolsFixture.ts',
+      aliasedModules: [
+        '~/api/devtools',
+        '~/context/AuthContext',
+        '~/stores/workerInfo.store',
+      ],
+      entryScript: 'scripts/siteDevtoolsPanels.tsx',
+      routePath: '/setup-view',
+    },
+    viewport: { width: 760, height: 960 },
+    clipLabel: 'developer tools status',
+    waitUntilReady: async (page) => {
+      await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
+    },
+    onSnap: (page, theme, clip) => snap(page, 'preferences-devtools', theme, clip, recorded),
+  })
 }
 
 /**
@@ -1681,7 +1739,7 @@ async function captureBrowserTabViews(
 }
 
 /** The groups that need neither the second Worker nor a seeded workspace. They run first, on a Hub without a workspace. */
-const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['devtools', 'preferences', 'quick-start'])
+const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['agents', 'devtools', 'preferences', 'quick-start'])
 
 interface StandaloneCaptureContext {
   plan: Extract<ReturnType<typeof parseMediaSelection>, { mode: 'run' }>
@@ -1818,11 +1876,12 @@ async function main(runDir: string): Promise<void> {
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
-    if (plan.groups.has('devtools')) {
+    if (plan.groups.has('agents'))
+      await captureAgentsViews(recordedClips)
+    if (plan.groups.has('devtools'))
       await captureDevtoolsViews(recordedClips)
-      if (plan.groups.size === 1 && !plan.clips.length)
-        return
-    }
+    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools'))
+      return
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)
 

@@ -2226,16 +2226,16 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 // ephemeral probe sink, populates the reported models, modes, and config
 // options, and stops the process without running StartSpec.AfterHandshake or
 // mutating startup settings.
-func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, spec StartSpec[T], defaultSecondary string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, services agentapi.ProviderServices, spec StartSpec[T], defaultSecondary string) (agentapi.CatalogProbe, error) {
 	spec.AfterHandshake = nil
-	a, b, handshake, _, err := startACP(ctx, opts, agentapi.NewProbeProviderServices(), spec)
+	a, b, handshake, _, err := startACP(ctx, opts, services, spec)
 	if err != nil {
-		return nil, err
+		return agentapi.CatalogProbe{}, err
 	}
 	defer b.stopAndWait()
 	if spec.AfterProbeHandshake != nil {
 		if err := spec.AfterProbeHandshake(a); err != nil {
-			return nil, err
+			return agentapi.CatalogProbe{}, err
 		}
 	}
 	b.applyHandshakeModels(handshake)
@@ -2262,7 +2262,7 @@ func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, spec StartS
 		b.finishSessionUpdates()
 		b.trySetStartupModel("")
 	}
-	return b.OptionGroups(), nil
+	return agentapi.CatalogProbe{OptionGroups: b.OptionGroups()}, nil
 }
 
 func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ *T, _ *Base, _ *SessionResult, _ context.CancelFunc, retErr error) {

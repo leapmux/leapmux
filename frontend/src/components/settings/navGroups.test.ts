@@ -30,6 +30,12 @@ describe('the section order (NAV_GROUPS)', () => {
     expect(new Set(NAV_GROUPS.map(g => g.id)).size).toBe(NAV_GROUPS.length)
   })
 
+  it('places Agents between Chat & Composer and Developer Tools', () => {
+    const ids = NAV_GROUPS.map(g => g.id)
+    expect(ids.slice(ids.indexOf('chat'), ids.indexOf('devtools') + 1))
+      .toEqual(['chat', 'agents', 'devtools'])
+  })
+
   // Desktop sits between Terminal and Files & Applications. The docs page
   // lists the categories in navigation order
   // (site/content/docs/preferences/settings.md), and nothing derives that page from

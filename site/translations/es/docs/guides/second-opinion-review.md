@@ -3,7 +3,7 @@ title: "Obtener una segunda opinión"
 description: "Haga que un agente de otra empresa revise un cambio antes de fusionarlo: en la aplicación, con la skill /leapmux-review o en un script que valida la respuesta."
 type: docs
 weight: 4
-source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
+source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 ---
 
 Un agente que revisa su propio cambio suele pasar por alto dos veces el mismo error. Esta guía muestra cómo hacer que un segundo agente, con un modelo de otra empresa, lea el cambio e informe de lo que está mal.
@@ -40,6 +40,12 @@ El agente que escribió el cambio puede iniciar el revisor por sí mismo. [Insta
 ```
 
 El revisor se abre como pestaña hija. Su agente lo espera, contrasta con el código cada problema señalado y le indica cuáles son reales.
+
+Para ejecutar en paralelo dos revisores de distintos proveedores de modelos y combinar sus hallazgos, pase `--reviewers 2` (o repita `--provider`):
+
+```text
+/leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
 
 ## Desde un script {#from-a-script}
 

@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -98,6 +98,18 @@ Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
 
 - **Expand Agent Thoughts** und **Show Hidden Messages** befinden sich in der Tab-Leiste. Klicken Sie auf den Pfeil neben den Schaltflächen für neue Tabs (**More Options**) und sehen Sie unter **Advanced** nach.
 - Die anderen drei befinden sich im Menü **+** des Composers. Dort heißt **Enter key behavior** unter macOS **Send with ⌘⏎** und unter Windows und Linux **Send with Ctrl+⏎**, und **Composer status bar** heißt **Show Status Bar**.
+
+## Agents {#agents}
+
+In dieser Kategorie prüfen Sie, ob jeder Coding-Agent auf jedem Ihrer Rechner starten kann (**Agents on your Workers**).
+
+{{< screenshot src="preferences-agents" alt="Der Bereich Agents in Preferences zeigt einen Rechner, der online ist, und einen Rechner, der offline ist. Beim Rechner, der online ist, sind Claude Code als bereit, Codex als nicht angemeldet mit aufgeklapptem Hinweis und aufgeklappten Details sowie eine Liste Not installed zu sehen." caption="Klappen Sie einen Rechner auf, der online ist, um seine installierten Agents zu prüfen und zu sehen, was einen Agent blockiert." >}}
+
+- Klappen Sie einen Rechner auf, der online ist, um seine installierten Agents zu prüfen, oder klicken Sie auf **Check All**, um jeden Rechner zu prüfen, der online ist.
+- Jede Agent-Zeile zeigt Bereitschaftsstatus, Version, Shell-Alias oder Pfade zu ausführbaren Dateien, Anmeldestatus, relevante Umgebungsvariablen, verfügbare Modelle und einen Hinweis, wenn etwas den Agent blockiert.
+- Klicken Sie bei einem Rechner oder bei einem einzelnen Agent auf **Check Again**, um die Prüfung erneut auszuführen, oder auf **Copy Report**, um einen bereinigten Bericht ohne den Namen des Rechners zu kopieren.
+
+Eine Prüfung startet das Programm jedes Agents und beendet es wieder, ohne eine Nachricht an ein Modell zu senden. Eine Prüfung von Hermes kann sein Gateway starten, das danach weiterläuft.
 
 ## Entwicklertools (Developer Tools) {#developer-tools}
 

@@ -3,7 +3,7 @@ title: "Iniciar um agente"
 description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
 ---
 
 Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
@@ -93,6 +93,14 @@ Clique em **Options**, na linha acima da caixa de mensagem, para ver as configur
 O Muse Code acrescenta aqui **Workspace trust**, que decide se ele carrega a configuração do projeto.
 
 ## Iniciar um agente pela linha de comando {#start-an-agent-from-the-command-line}
+
+Para ver quais agentes uma máquina oferece, junto com os modelos, os fornecedores e os valores padrão das opções de cada um, rode:
+
+```sh
+leapmux agent providers --options
+```
+
+Passe o nome de um provedor (como `leapmux agent providers claude --options`) para inspecionar um único agente ou adicione `--refresh` para consultar o agente diretamente.
 
 Este comando cria uma worktree do repositório `~/src/shop` para o branch `fix-login`, inicia o Claude Code nela e envia a primeira mensagem:
 

@@ -120,7 +120,6 @@ interface ProviderSection {
   currentModelId: string
   defaultModelId: string
   models: AvailableOption[]
-  supportsCatalogRefresh: boolean
 }
 
 const ProviderModelSection: Component<{
@@ -187,7 +186,7 @@ const ProviderModelSection: Component<{
     && props.section().models.length > PROVIDER_MODEL_PREVIEW_LIMIT
   const isRefreshing = () => props.refreshingProvider?.(provider()) ?? false
   const showExpandBtn = () => !props.searching() && props.section().models.length > 0 && !props.singleProvider()
-  const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog) && props.section().supportsCatalogRefresh
+  const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog)
   const showHeaderActions = () => showExpandBtn() || showRefreshBtn()
   const isProviderHeaderSelected = () => props.activeProvider() === provider() && props.section().models.length === 0
 
@@ -435,7 +434,6 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           currentModelId: modelGroup?.currentValue ?? '',
           defaultModelId: modelGroup?.defaultValue ?? '',
           models,
-          supportsCatalogRefresh: record?.supportsCatalogRefresh ?? false,
         })
       }
     }
@@ -467,7 +465,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     if (p === undefined)
       return true
     const record = catalogByProvider().get(p)
-    if (props.onRefreshProviderCatalog && record?.supportsCatalogRefresh)
+    if (props.onRefreshProviderCatalog && record)
       return false
     const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
     return !modelGroup || modelGroup.options.length === 0

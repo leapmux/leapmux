@@ -2,9 +2,11 @@ package muse
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -21,13 +23,34 @@ var (
 // ProbeCatalog connects to `muse serve`, opens an ephemeral session, reads the
 // live model catalog, and closes without applying launch effort or publishing
 // session state.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, closeConn, err := openMuseCatalog(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, closeConn, err := openMuseCatalog(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer func() { _ = closeConn() }()
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       a.probeAccountSignIn(opts.EffectiveAPITimeout()),
+	}, nil
+}
+
+func (a *Agent) probeAccountSignIn(timeout time.Duration) leapmuxv1.AgentSignInState {
+	raw, err := a.request(methodAccountRead, map[string]any{}, timeout, nil)
+	if err != nil {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
+	}
+	if parseMuseAccountInfo(raw) != nil {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN
+	}
+	var payload struct {
+		State              string `json:"state"`
+		CredentialRequired bool   `json:"credentialRequired"`
+	}
+	if json.Unmarshal(raw, &payload) == nil && payload.State == "loggedOut" && payload.CredentialRequired {
+		return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+	}
+	return leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_UNSPECIFIED
 }
 
 func launchArgs(opts agent.Options) ([]string, error) {

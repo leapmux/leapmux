@@ -267,7 +267,22 @@ func TestMuseNativeHostHelper(t *testing.T) {
 				write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "The native model catalog is unavailable"}})
 				continue
 			}
+			if mode == "probe-signed-in" {
+				reply(request.ID, map[string]any{"models": []any{map[string]any{"modelId": "muse-1", "displayLabel": "Muse 1", "isDefault": true}}})
+				continue
+			}
 			reply(request.ID, map[string]any{"models": []any{}})
+		case methodAccountRead:
+			switch mode {
+			case "probe-signed-in":
+				reply(request.ID, map[string]any{"account": map[string]any{"accountId": "acct-1", "email": "ada@example.com"}})
+			case "probe-signed-out":
+				reply(request.ID, map[string]any{"state": "loggedOut", "credentialRequired": true})
+			case "probe-malformed-account":
+				reply(request.ID, "not-an-object")
+			default:
+				reply(request.ID, map[string]any{})
+			}
 		case methodSessionList:
 			session := map[string]any{"sessionId": "native-session", "kind": "root", "modelId": nil, "activeTurnId": nil, "createdAt": "2026-10-08T00:00:00Z", "updatedAt": "2026-10-08T00:00:01Z", "lastActivityAt": "2026-10-08T00:00:01Z"}
 			if field := os.Getenv("LEAPMUX_MUSE_NATIVE_LIST_INVALID_DATE"); field != "" {

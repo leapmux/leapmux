@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -330,4 +333,105 @@ func TestAntigravityStartupReadsTheCatalogAfterTheAutoProbe(t *testing.T) {
 	assert.Equal(t, "gemini-4-neon", a.catalog.defaultModel)
 	assert.Empty(t, a.effort, "nobody chose a level")
 	requireEffortReport(t, a, "", "high")
+}
+
+const probeSignInPeerEnv = "LEAPMUX_TEST_AGY_PROBE_SIGNIN"
+
+func TestAntigravityProbeSignInPeer(t *testing.T) {
+	scenario := os.Getenv(probeSignInPeerEnv)
+	if scenario == "" {
+		return
+	}
+	var logPath string
+	for _, argument := range os.Args {
+		if path, found := strings.CutPrefix(argument, "--log-file="); found {
+			logPath = path
+		}
+	}
+	require.NotEmpty(t, logPath)
+	var ls *httptest.Server
+	if scenario == "signed-in" {
+		ls = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case languageServerService + "GetStatus":
+				_, _ = w.Write([]byte(`{}`))
+			case languageServerService + "GetServerConfiguration":
+				_, _ = w.Write([]byte(`{"config":{"sandboxAvailable":false,"appDataDir":"antigravity-cli"}}`))
+			case languageServerService + "GetCascadeModelConfigData":
+				_, _ = fmt.Fprintf(w, `{"clientModelConfigs":%s,"defaultOverrideModelConfig":{"modelOrAlias":{"model":"NEON_HIGH"}}}`, neonCarbonConfigs)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ls.Close()
+		u, err := url.Parse(ls.URL)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(logPath, []byte("Language server listening on random port at "+u.Port()+" for HTTP\n"), 0o600))
+	} else {
+		require.NoError(t, os.WriteFile(logPath, []byte("sign-in required\n"), 0o600))
+	}
+	input := bufio.NewScanner(os.Stdin)
+	for input.Scan() {
+		var request struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.Unmarshal(input.Bytes(), &request) != nil {
+			continue
+		}
+		switch request.Method {
+		case "initialize":
+			_, _ = fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"agentInfo\":{\"version\":\"1.0.0\"}}}\n", request.ID)
+		case "session/list":
+			if scenario == "signed-in" {
+				_, _ = fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\n", request.ID)
+			} else {
+				_, _ = fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32000,\"message\":\"requires sign-in\"}}\n", request.ID)
+			}
+		case "authenticate":
+			_, _ = fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32000,\"message\":\"not signed in\"}}\n", request.ID)
+		default:
+			_, _ = fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\n", request.ID)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestAntigravityProbeCatalogSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an isolated POSIX executable")
+	}
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		scenario   string
+		wantSignIn leapmuxv1.AgentSignInState
+		wantErr    bool
+	}{
+		{scenario: "signed-in", wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN},
+		{scenario: "signed-out", wantSignIn: leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT, wantErr: true},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.WriteExecutable(t, filepath.Join(dir, "agy"), "#!/bin/sh\n"+probeSignInPeerEnv+
+				"="+tc.scenario+" exec "+shellquote.POSIX.Quote(executable)+" -test.run=^TestAntigravityProbeSignInPeer$ -- \"$@\"\n")
+			t.Setenv("PATH", dir)
+			probe, err := ProbeCatalog(testutil.WallClockContext(t), agent.Options{
+				AgentID:        "antigravity-probe-" + tc.scenario,
+				WorkingDir:     dir,
+				HomeDir:        dir,
+				Shell:          "/bin/sh",
+				StartupTimeout: 30 * time.Second,
+				APITimeout:     10 * time.Second,
+				AgentDirs:      agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "antigravity"}}),
+			}, agent.NewProbeProviderServices())
+			if tc.wantErr {
+				require.ErrorIs(t, err, errAntigravitySignIn)
+			} else {
+				require.NoError(t, err)
+				assert.NotEmpty(t, probe.OptionGroups)
+			}
+			assert.Equal(t, tc.wantSignIn, probe.SignIn)
+		})
+	}
 }

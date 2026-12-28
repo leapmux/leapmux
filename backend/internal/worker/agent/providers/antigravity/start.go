@@ -29,10 +29,14 @@ const antigravityStopSignal = syscall.SIGTERM
 
 // ProbeCatalog launches `agy acp`, discovers the language server and loads the
 // live model catalog, then stops without starting a persistent cascade.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, capability, _, err := connectAntigravity(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, capability, _, err := connectAntigravity(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		var signIn leapmuxv1.AgentSignInState
+		if errors.Is(err, errAntigravitySignIn) {
+			signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+		}
+		return agent.CatalogProbe{SignIn: signIn}, err
 	}
 	defer func() {
 		a.Stop()
@@ -42,7 +46,10 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	a.autoSettingsPath = capability.path
 	a.swarmPath = capability.swarmPath
 	a.Mu.Unlock()
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+	}, nil
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {

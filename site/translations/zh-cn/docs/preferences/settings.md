@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: c3769038490033c860438d67352b23c04032c9fc
+source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -98,6 +98,18 @@ composer 是聊天下方的消息输入框。
 
 - **Expand Agent Thoughts** 和 **Show Hidden Messages** 位于标签栏中。点击新建标签页按钮旁边的箭头（**More Options**），然后在 **Advanced** 下查找。
 - 其他三项设置位于 composer 的 **+** 菜单中。在该菜单中，**Enter key behavior** 在 macOS 上显示为 **Send with ⌘⏎**，在 Windows 和 Linux 上显示为 **Send with Ctrl+⏎**，而 **Composer status bar** 显示为 **Show Status Bar**。
+
+## 智能体（Agents） {#agents}
+
+此类别用于检查每个编程智能体能否在您的每台机器上启动（**Agents on your Workers**）。
+
+{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，显示一台在线机器（其中 Claude Code 已就绪，Codex 未登录且已展开提示和详情）、Not installed 列表，以及一台离线机器" caption="展开在线机器，检查其已安装的智能体，并查看阻止智能体运行的原因。" >}}
+
+- 展开在线机器以检查其已安装的智能体，或点击 **Check All** 检查每台在线机器。
+- 每个智能体所在的行都会显示其就绪状态、版本、shell 别名或可执行文件路径、登录状态、相关环境变量、可用模型，以及存在阻碍时的提示。
+- 点击机器或单个智能体上的 **Check Again** 重新运行检查，或点击 **Copy Report** 复制不含机器名称的脱敏报告。
+
+检查会启动每个智能体的程序并随即将其停止，不会向模型发送消息。检查 Hermes 可能会启动其网关，之后该网关会保持运行。
 
 ## 开发者工具（Developer Tools） {#developer-tools}
 

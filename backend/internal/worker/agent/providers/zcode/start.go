@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/regularfile"
@@ -38,17 +37,17 @@ var zcodeBuiltinEnvObservation = envprobe.Request{
 // registry, opens a session to observe live models and thought levels, and
 // exits without installing tool-transcript watchers, mutating startup settings,
 // or subscribing to live session events.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	p, err := prepareZCodeAgent(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	p, err := prepareZCodeAgent(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	cleanup, err := connectZCodeSession(ctx, p.agent, p.stdout, p.stderr, opts)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer cleanup()
-	return p.agent.OptionGroups(), nil
+	return agent.CatalogProbe{OptionGroups: p.agent.OptionGroups()}, nil
 }
 
 type preparedZCode struct {

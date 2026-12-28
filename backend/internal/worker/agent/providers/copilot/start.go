@@ -3,9 +3,11 @@ package copilot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/coder/quartz"
 	"github.com/google/uuid"
@@ -24,13 +26,31 @@ var (
 // ProbeCatalog opens an ephemeral native Copilot session, queries `model.list`
 // and current settings, and closes without registering control events, reading
 // native goals, or launching the background folder-trust check.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, err := openCopilotCatalogSession(ctx, opts, agent.NewProbeProviderServices(), nil)
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, cleanup, err := openCopilotCatalogSession(ctx, opts, services, nil)
 	if err != nil {
-		return nil, err
+		var signIn leapmuxv1.AgentSignInState
+		if isCopilotAuthenticationError(err) {
+			signIn = leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_OUT
+		}
+		return agent.CatalogProbe{SignIn: signIn}, err
 	}
 	defer cleanup()
-	return a.OptionGroups(), nil
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       leapmuxv1.AgentSignInState_AGENT_SIGN_IN_STATE_SIGNED_IN,
+	}, nil
+}
+
+func isCopilotAuthenticationError(err error) bool {
+	var rpcErr *providerkit.JSONRPCResponseError
+	if !errors.As(err, &rpcErr) || len(rpcErr.Data) == 0 {
+		return false
+	}
+	var data struct {
+		ErrorType string `json:"errorType"`
+	}
+	return json.Unmarshal(rpcErr.Data, &data) == nil && strings.EqualFold(data.ErrorType, "authentication")
 }
 
 // Start starts the Copilot CLI on its NATIVE protocol and opens a session.

@@ -51,7 +51,7 @@ func TestProfileCommandWindowsPowerShellExplicitProfile(t *testing.T) {
 					if candidate == windowsProfileNative {
 						target = native
 					}
-					assertWindowsPowerShellExplicitDiscovery(t, shell, dir, target, configure)
+					assertWindowsPowerShellExplicitDiscovery(t, shell, dir, target, candidate != windowsProfileNative, configure)
 
 					if candidate == windowsProfileFunction {
 						assertWindowsPowerShellFunction(t, shell, dir, configure)
@@ -81,6 +81,9 @@ func TestProfileCommandWindowsGitBash(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			home, binaries := t.TempDir(), t.TempDir()
 			native := installWindowsProfilePeer(t, binaries, windowsProfileNative)
+			// Install executables with the alias and function names so the shell callables shadow real files on PATH.
+			installWindowsProfilePeer(t, binaries, windowsProfileAlias)
+			installWindowsProfilePeer(t, binaries, windowsProfileFunction)
 			witness := filepath.Join(home, "profile.log")
 			profile := filepath.Join(home, mode.profile)
 			t.Setenv("HOME", filepath.ToSlash(home))
@@ -108,11 +111,15 @@ printf '%s\t%s\t%s\t%s\n' "$BASH_VERSION" "$BASH" "$OSTYPE" "$leapmux_profile_mo
 
 			for _, candidate := range []string{windowsProfileNative, windowsProfileAlias, windowsProfileFunction} {
 				t.Run(candidate, func(t *testing.T) {
+					lookup := Binaries(candidate).Lookup(t.Context(), shell, mode.login)
+					require.Equal(t, Found, lookup.Resolution)
+					require.Equal(t, candidate, lookup.Command)
+					require.Equal(t, candidate != windowsProfileNative, lookup.ShellCallable)
 					require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, mode.login, candidate))
 					assertWindowsNativeProfileLaunch(t, shell, home, mode.login, shellwrap.ShellCommands(candidate), func(*exec.Cmd) {})
 				})
 			}
-			assertWindowsGitBashProfileReads(t, witness, mode.name, mode.profile, 9)
+			assertWindowsGitBashProfileReads(t, witness, mode.name, mode.profile, 12)
 		})
 	}
 }
@@ -174,7 +181,7 @@ func assertWindowsNativeProfileLaunch(t *testing.T, shell, directory string, log
 	assertProfileCommandCancellation(t, stopCtx, stop, stopped, true)
 }
 
-func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, candidate string, configure func(*exec.Cmd)) {
+func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, candidate string, wantShellCallable bool, configure func(*exec.Cmd)) {
 	t.Helper()
 	const nonce = "__WINDOWS_PROFILE_FIXTURE__"
 	const missing = "leapmux-windows-missing"
@@ -187,7 +194,9 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 	output, err := probe.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	results, _ := parseCommandProbe(string(output), nonce, names, false)
-	require.Equal(t, map[string]ProbeResult{missing: ProbeNo, candidate: ProbeYes}, results)
+	require.Equal(t, ProbeNo, results[missing].result)
+	require.Equal(t, ProbeYes, results[candidate].result)
+	require.Equal(t, wantShellCallable, results[candidate].shellCallable)
 }
 
 func assertWindowsPowerShellFunction(t *testing.T, shell, directory string, configure func(*exec.Cmd)) {

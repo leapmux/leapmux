@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -23,8 +22,8 @@ var (
 var devinBaseArgs = []string{"acp", "--process-model", "in-process"}
 
 // ProbeCatalog opens a session to read the models and the options of the account.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	return acp.ProbeCatalog(ctx, opts, services, acp.StartSpec[Agent]{
 		Registration: Registration(),
 		ProviderName: "devin",
 		BaseArgs:     devinBaseArgs,

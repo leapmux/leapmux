@@ -578,6 +578,7 @@ Protocol decisions to preserve:
 
 - **Backend:** Add a method to `Provider` in `backend/internal/worker/agent/provider.go` (for example, `IsSelfDisplayingControlTool`), implement it in each provider package, and dispatch through `Manager.Registry().Plugin(provider)`. `providers.Registrations()` lists every provider explicitly; `bootstrap` builds the single `Registry` from it.
 - **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows Grok, Devin and OpenCode to import the shared ACP package. OpenCode uses its static option groups. OpenCode and ZCode share a test fixture for session queries. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
+- **Diagnostics:** Each provider `Registration` declares `InspectInstallation` (executables, version, and shell-callable detection), `CheckSignIn` (non-interactive sign-in state without a session, when supported outside the catalog probe), and `CredentialVariables` (environment variable names checked for presence and redaction).
 - **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest` and `acp/acptest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
 - **Frontend:** Add provider capabilities to `ProviderPlugin` (`frontend/src/components/chat/providers/capabilities.ts`: `transcript`, `session`, or `configuration`) and implement them per plugin. Permission presets live in Go's `Registration` (`PermissionPresets`) and arrive via `AgentInfo.permission_presets`. `registry.ts` only registers and looks up plugins. Neutral shapes (`{content}`, `{controlResponse}`) may share a `default*` helper; provider-specific parsing stays in its plugin.
 - **Icon:** Add the icon to `icons/agents/` and to the README. Then run `task generate-provider-dark-icons`, which writes a version for dark pages to `icons/agents/dark/` when the icon is black or nearly black. The README and the site show both, and `scripts/provider-dark-icons.test.mjs` finds a missing one.
@@ -608,6 +609,7 @@ Use consistent filenames across concrete provider packages, creating a file only
 | `family_base.go` | Base behavior shared by one protocol family |
 | `model_names.go` | Model ID normalization |
 | `launch_env.go` | Launch environment detection |
+| `sign_in.go` | `CheckSignIn`: reads the sign-in state without a session |
 | `reply_text.go` | `ReplyText`: reply text of a stored row matching browser transcript extraction |
 
 Additional package conventions:

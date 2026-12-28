@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -244,27 +247,54 @@ func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, regis
 	persistSanitizedProviderOptionCatalog(ctx, queries, provider, sanitized)
 }
 
-func persistSanitizedProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, sanitized []*leapmuxv1.AvailableOptionGroup) {
+func persistSanitizedProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, sanitized []*leapmuxv1.AvailableOptionGroup) bool {
 	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || len(sanitized) == 0 {
-		return
+		return false
 	}
 	catalog, err := marshalOptionGroups(sanitized)
 	if err != nil || catalog == "" || catalog == "[]" {
 		if err != nil {
 			slog.Warn("failed to marshal provider option-group catalog", "provider", provider, "error", err)
 		}
-		return
+		return false
 	}
 	if err := queries.UpsertProviderOptionCatalog(ctx, db.UpsertProviderOptionCatalogParams{
 		AgentProvider: provider,
 		OptionGroups:  catalog,
 	}); err != nil {
 		slog.Warn("failed to persist provider option-group catalog", "provider", provider, "error", err)
+		return false
 	}
+	return true
 }
 
-func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup {
-	cached := map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup{}
+type cachedProviderCatalog struct {
+	groups    []*leapmuxv1.AvailableOptionGroup
+	updatedAt time.Time
+}
+
+func loadCachedProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider) cachedProviderCatalog {
+	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		return cachedProviderCatalog{}
+	}
+	row, err := queries.GetProviderOptionCatalog(ctx, provider)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("failed to load cached provider option catalog; falling back to static defaults", "provider", provider, "error", err)
+		}
+		return cachedProviderCatalog{}
+	}
+	if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
+		return cachedProviderCatalog{
+			groups:    groups,
+			updatedAt: row.UpdatedAt.Time,
+		}
+	}
+	return cachedProviderCatalog{}
+}
+
+func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider]cachedProviderCatalog {
+	cached := map[leapmuxv1.AgentProvider]cachedProviderCatalog{}
 	if queries == nil {
 		return cached
 	}
@@ -275,7 +305,10 @@ func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) 
 	}
 	for _, row := range rows {
 		if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
-			cached[row.AgentProvider] = groups
+			cached[row.AgentProvider] = cachedProviderCatalog{
+				groups:    groups,
+				updatedAt: row.UpdatedAt.Time,
+			}
 		}
 	}
 	return cached

@@ -8,6 +8,7 @@ import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
 import { AccountSessions } from '../account/AccountSessions'
 import { AppRegistrations } from '../account/AppRegistrations'
+import { AgentsControl } from '../agents/AgentsControl'
 import { LocalWorkerCallsSettingRow } from '../desktop/LocalWorkerCallsSettingRow'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
@@ -118,6 +119,7 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   terminalTheme: TerminalThemeControl,
   /** Highlighted code. Separate from the terminal: different surface, different habits. */
   syntaxTheme: SyntaxThemeControl,
+  agents: AgentsControl,
   devtools: DevtoolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,

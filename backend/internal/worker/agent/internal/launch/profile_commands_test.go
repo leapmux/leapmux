@@ -207,7 +207,14 @@ func TestProfileCommandPowerShellRegistrySizedProbe(t *testing.T) {
 			require.True(t, strings.HasSuffix(strings.ReplaceAll(string(output), "\r\n", "\n"), nonce+":complete\n"),
 				"the batch did not emit an exact completion record: %q", output)
 			results, path := parseCommandProbe(string(output), nonce, names, false)
-			assert.Equal(t, want, results)
+			got := make(map[string]ProbeResult, len(results))
+			for name, entry := range results {
+				got[name] = entry.result
+			}
+			assert.Equal(t, want, got)
+			assert.False(t, results[executable].shellCallable, "external executable must report shellCallable=false")
+			assert.True(t, results[alias].shellCallable, "PowerShell alias to executable must report shellCallable=true")
+			assert.True(t, results[function].shellCallable, "PowerShell function must report shellCallable=true")
 			assert.Empty(t, path)
 		})
 	}

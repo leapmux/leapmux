@@ -43,17 +43,24 @@ func claudeModelEffortGate(modelEffortArgs []string) *shellwrap.EnvGatedArgs {
 // environment. Settings are merged in priority order per Claude Code docs:
 // User (lowest) < Project < Local < Managed (highest).
 func detectThirdPartyProvider(homeDir, workingDir string) bool {
+	return detectThirdPartyProviderWithEnv(homeDir, workingDir, os.Getenv)
+}
+
+func detectThirdPartyProviderWithEnv(homeDir, workingDir string, getenv func(string) string) bool {
 	// Merge env vars from settings files (lowest to highest priority).
 	merged := make(map[string]string)
 
 	// 1. User settings (lowest priority).
-	mergeSettingsEnv(merged, filepath.Join(homeDir, ".claude", "settings.json"))
+	if homeDir != "" {
+		mergeSettingsEnv(merged, filepath.Join(homeDir, ".claude", "settings.json"))
+	}
 
-	// 2. Project settings.
-	mergeSettingsEnv(merged, filepath.Join(workingDir, ".claude", "settings.json"))
-
-	// 3. Local project settings.
-	mergeSettingsEnv(merged, filepath.Join(workingDir, ".claude", "settings.local.json"))
+	// 2. Project and local settings (skip when workingDir is empty so we never
+	// read relative to the Worker process working directory).
+	if workingDir != "" {
+		mergeSettingsEnv(merged, filepath.Join(workingDir, ".claude", "settings.json"))
+		mergeSettingsEnv(merged, filepath.Join(workingDir, ".claude", "settings.local.json"))
+	}
 
 	// 4. Managed settings (highest priority).
 	if path := managedSettingsPath(); path != "" {
@@ -67,10 +74,9 @@ func detectThirdPartyProvider(homeDir, workingDir string) bool {
 		}
 	}
 
-	// Also check process environment as fallback (someone may have
-	// exported these vars in their shell profile).
+	// Also check environment (process or probed launch shell).
 	for _, key := range thirdPartyProviderEnvVars {
-		if os.Getenv(key) != "" {
+		if getenv(key) != "" {
 			return true
 		}
 	}

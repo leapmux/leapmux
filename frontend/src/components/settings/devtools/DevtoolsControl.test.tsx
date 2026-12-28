@@ -47,8 +47,10 @@ vi.mock('~/context/AuthContext', () => ({
 }))
 
 vi.mock('~/components/shell/UserMenuState', () => ({
-  devtoolsTarget: () => targetSignal(),
-  clearDevtoolsTarget: () => {
+  preferencesTarget: (category: string) => (category === 'devtools'
+    ? targetSignal()
+    : null),
+  clearPreferencesTarget: () => {
     mocks.clearTarget()
     setTargetSignal(null)
   },

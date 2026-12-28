@@ -3,7 +3,7 @@ title: "Résoudre les problèmes d’agents et de terminaux"
 description: "Agent absent, qui ne démarre pas ou ne répond pas, terminal arrêté, shell manquant ou erreur « no Hub selected » dans un onglet : trouvez la solution."
 type: docs
 weight: 2
-source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
+source_blob: b37aa115f9ab44e40ad993dc70993a715723ead7
 ---
 
 Cette page vous aide lorsqu’un agent ou un terminal ne démarre pas, ne répond pas ou se comporte autrement que dans votre propre shell. Effectuez chaque vérification sur la machine qui exécute l’agent. Le moyen le plus rapide est d’utiliser un onglet de terminal de LeapMux sur cette machine, sauf lorsqu’une étape vous demande d’utiliser votre propre terminal.
@@ -14,10 +14,11 @@ Le menu de l’agent et du modèle affiche **No agents available**, ou il ne ré
 
 LeapMux ne répertorie un agent que lorsque le shell de connexion de la machine trouve la commande de cet agent. Sous Windows, ce shell est PowerShell par défaut : LeapMux ne trouve donc pas un agent que vous avez installé uniquement dans WSL. Installez également cet agent sous Windows. La [matrice des fonctionnalités des agents](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indique la commande de chaque agent.
 
-1. Dans le lanceur, regardez le premier bouton au-dessus de la zone de saisie. Il doit indiquer la machine où vous avez installé l’agent.
-2. Ouvrez un onglet de terminal sur cette machine et exécutez la commande de l’agent, par exemple `claude --version`.
-3. Si le shell ne trouve pas la commande, installez l’agent sur cette machine. Si l’agent est installé, ajoutez son répertoire à `PATH` dans le profil de votre shell, par exemple `~/.zshrc` ou `~/.bashrc`.
-4. Dans le lanceur, ouvrez le menu de l’agent et du modèle, puis cliquez sur **Refresh Agents and Models**.
+1. Ouvrez **Preferences → Agents** (ou choisissez **Check Agents…** dans le menu de la machine dans **Workers**) et dépliez la machine pour voir son shell de connexion, sa variable `PATH`, les exécutables trouvés et l’indication. Depuis la ligne de commande, exécutez `leapmux doctor --provider <provider>` (ou `leapmux doctor --provider all`).
+2. Dans le lanceur, regardez le premier bouton au-dessus de la zone de saisie. Il doit indiquer la machine où vous avez installé l’agent.
+3. Ouvrez un onglet de terminal sur cette machine et exécutez la commande de l’agent, par exemple `claude --version`.
+4. Si le shell ne trouve pas la commande, installez l’agent sur cette machine. Si l’agent est installé, ajoutez son répertoire à `PATH` dans le profil de votre shell, par exemple `~/.zshrc` ou `~/.bashrc`.
+5. Dans le lanceur, ouvrez le menu de l’agent et du modèle, puis cliquez sur **Refresh Agents and Models**.
 
 Le menu répertorie maintenant l’agent. `leapmux agent providers` affiche la même liste.
 
@@ -33,10 +34,11 @@ Si ce n’est pas le cas, examinez les causes suivantes :
 
 L’onglet affiche un message comme **Claude Code failed to start**, avec une erreur en dessous.
 
-1. Lisez l’erreur. Dans la plupart des cas, elle provient de l’agent lui-même.
-2. Ouvrez un onglet de terminal sur la même machine et dans le même dossier, puis démarrez-y l’agent, par exemple avec `claude`.
-3. Corrigez ce que l’agent signale. Les causes habituelles sont une authentification expirée et un dossier qui n’existe plus.
-4. Revenez à l’onglet de l’agent et choisissez **Restart Agent…** sous l’erreur.
+1. Ouvrez **Preferences → Agents** (ou choisissez **Check Agents…** dans le menu de la machine dans **Workers**), ou exécutez `leapmux doctor --provider <provider>` depuis la ligne de commande, pour voir l’état de disponibilité, l’état d’authentification, l’erreur et l’indication.
+2. Lisez l’erreur. Dans la plupart des cas, elle provient de l’agent lui-même.
+3. Ouvrez un onglet de terminal sur la même machine et dans le même dossier, puis démarrez-y l’agent, par exemple avec `claude`.
+4. Corrigez ce que l’agent signale. Les causes habituelles sont une authentification expirée et un dossier qui n’existe plus.
+5. Revenez à l’onglet de l’agent et choisissez **Restart Agent…** sous l’erreur.
 
 L’onglet conserve sa discussion et ses paramètres. La page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/) indique ce qu’il faut faire lorsque l’agent ne peut pas poursuivre la conversation.
 

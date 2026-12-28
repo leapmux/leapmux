@@ -119,6 +119,19 @@ func TestRunCLIRefusesTooMuchOutput(t *testing.T) {
 	assert.Contains(t, err.Error(), "exceeds 4 bytes", "a cut record cannot be read")
 }
 
+func TestRunCLIPreservesExitErrorAndStderrWhenStdoutTruncated(t *testing.T) {
+	t.Parallel()
+	_, err := RunCLI(context.Background(), CLIRun{
+		Locator: fakeProgram(t, `printf '0123456789'; echo 'fatal boom' >&2; exit 3`), Label: "Tool", Shell: "/bin/sh",
+		Timeout: 30 * time.Second, MaxOutput: 4,
+	})
+	require.Error(t, err)
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 3, exit.ExitCode())
+	assert.Contains(t, err.Error(), "fatal boom")
+}
+
 func TestRunCLIStopsAProgramThatDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -362,4 +375,82 @@ func TestRunCLIPreservesCancellationWhenTheLiveCommandExitsDuringIt(t *testing.T
 		t.Fatal("the CLI did not finish after cancellation")
 	}
 	agenttest.RequireProcessPeerClosed(t, conn)
+}
+
+func TestRunCLIResultReturnsOutputAndExitCodeOnNonZeroExit(t *testing.T) {
+	t.Parallel()
+	tool := fakeProgram(t, `printf '{"loggedIn":false}\n'; printf 'not signed in\n' >&2; exit 1`)
+
+	res, err := RunCLIResult(t.Context(), CLIRun{
+		Locator:   tool,
+		Label:     "Tool",
+		Shell:     "/bin/sh",
+		Timeout:   30 * time.Second,
+		MaxOutput: 1 << 10,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, "{\"loggedIn\":false}\n", string(res.Stdout))
+	assert.Contains(t, string(res.Stderr), "not signed in")
+
+	_, err = RunCLI(t.Context(), CLIRun{
+		Locator:   tool,
+		Label:     "Tool",
+		Shell:     "/bin/sh",
+		Timeout:   30 * time.Second,
+		MaxOutput: 1 << 10,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not signed in")
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 1, exit.ExitCode())
+}
+
+func TestRunCLIWrapsContextErrorOnTimeoutAndCancellation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("timeout wraps DeadlineExceeded", func(t *testing.T) {
+		t.Parallel()
+		_, err := RunCLI(t.Context(), CLIRun{
+			Locator:   fakeProgram(t, `sleep 30`),
+			Label:     "Tool",
+			Shell:     "/bin/sh",
+			Timeout:   150 * time.Millisecond,
+			MaxOutput: 1 << 10,
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.NotErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("caller cancellation wraps Canceled", func(t *testing.T) {
+		t.Parallel()
+		fixture := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
+		tool := fakeProgram(t, fixture.ShellCommand+" &\nwait")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := RunCLI(ctx, CLIRun{
+				Locator:   tool,
+				Label:     "Tool",
+				Shell:     "/bin/sh",
+				Timeout:   30 * time.Second,
+				MaxOutput: 1 << 10,
+			})
+			done <- err
+		}()
+		conn, _, _ := fixture.Accept(t)
+		cancel()
+		select {
+		case err := <-done:
+			require.Error(t, err)
+			assert.ErrorIs(t, err, context.Canceled)
+			assert.NotErrorIs(t, err, context.DeadlineExceeded)
+		case <-testutil.WallClockContext(t).Done():
+			t.Fatal("the CLI did not finish after cancellation")
+		}
+		agenttest.RequireProcessPeerClosed(t, conn)
+	})
 }

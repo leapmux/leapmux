@@ -60,8 +60,8 @@ type Manager struct {
 	// read from the configuration. SetStartupConcurrency replaces it.
 	startupSlots chan struct{}
 
-	// contextWindow is the source of SetContextWindowLookup, or nil.
-	contextWindow func(provider leapmuxv1.AgentProvider, model string) int64
+	// modelFacts is the source of SetModelFactsLookup, or nil.
+	modelFacts func(provider leapmuxv1.AgentProvider, model string) ModelFacts
 
 	// turnRetries counts the goroutines that run accepted turn retries. StopAll
 	// joins it, and WaitTurnRetriesForTest waits on it in a test. RetryTurn
@@ -71,12 +71,15 @@ type Manager struct {
 	turnRetries sync.WaitGroup
 
 	// catalogProbes deduplicates concurrent live option-catalog probes per
-	// provider so two callers do not spawn duplicate CLIs simultaneously.
-	// catalogProbeWG counts every active probe goroutine (including dying ones
-	// detached from catalogProbes when their last waiter canceled) so StopAll
-	// joins all of them. Both are guarded by m.mu for registration/closure.
-	catalogProbes  map[leapmuxv1.AgentProvider]*catalogProbeCall
-	catalogProbeWG sync.WaitGroup
+	// provider and options key so two callers do not spawn duplicate CLIs
+	// simultaneously. activeCatalogProbes tracks every running probe goroutine
+	// (including superseded probes) so StopAll cancels all of them.
+	// catalogProbeWG counts every active probe goroutine so StopAll joins all
+	// of them. All are guarded by m.mu for registration/closure.
+	catalogProbes       map[catalogProbeKey]*catalogProbeCall
+	activeCatalogProbes map[*catalogProbeCall]struct{}
+	catalogProbeCache   map[catalogProbeKey]cachedCatalogProbe
+	catalogProbeWG      sync.WaitGroup
 
 	// catalogProbeSlots caps how many catalog probes run at once. The model
 	// menu can ask for the catalogs of all installed providers together, and
@@ -117,14 +120,16 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		panic("agent: NewManager requires a registry")
 	}
 	return &Manager{
-		registry:           registry,
-		agents:             make(map[string]*agentRegistration),
-		cachedOptionGroups: make(map[string]cachedCatalog),
-		lifecycleLocks:     make(map[string]*lifecycleEntry),
-		catalogProbes:      make(map[leapmuxv1.AgentProvider]*catalogProbeCall),
-		onExit:             onExit,
-		startupSlots:       newStartupSlots(config.ResolveStartupConcurrency(0)),
-		catalogProbeSlots:  newStartupSlots(config.ResolveStartupConcurrency(0)),
+		registry:            registry,
+		agents:              make(map[string]*agentRegistration),
+		cachedOptionGroups:  make(map[string]cachedCatalog),
+		lifecycleLocks:      make(map[string]*lifecycleEntry),
+		catalogProbes:       make(map[catalogProbeKey]*catalogProbeCall),
+		activeCatalogProbes: make(map[*catalogProbeCall]struct{}),
+		catalogProbeCache:   make(map[catalogProbeKey]cachedCatalogProbe),
+		onExit:              onExit,
+		startupSlots:        newStartupSlots(config.ResolveStartupConcurrency(0)),
+		catalogProbeSlots:   newStartupSlots(config.ResolveStartupConcurrency(0)),
 	}
 }
 
@@ -1506,11 +1511,12 @@ func (m *Manager) StopAll(timeout time.Duration) []string {
 	for id, entry := range m.agents {
 		stoppages = append(stoppages, stoppage{id: id, provider: entry.provider, done: entry.done})
 	}
-	activeProbes := make([]*catalogProbeCall, 0, len(m.catalogProbes))
-	for provider, probe := range m.catalogProbes {
+	activeProbes := make([]*catalogProbeCall, 0, len(m.activeCatalogProbes))
+	for probe := range m.activeCatalogProbes {
 		activeProbes = append(activeProbes, probe)
-		delete(m.catalogProbes, provider)
+		delete(m.activeCatalogProbes, probe)
 	}
+	clear(m.catalogProbes)
 	m.mu.Unlock()
 
 	for _, probe := range activeProbes {

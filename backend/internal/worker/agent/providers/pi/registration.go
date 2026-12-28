@@ -15,13 +15,14 @@ var piLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentPro
 // agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
-		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
-		Plugin:        piProvider{},
-		Start:         Start,
-		ProbeCatalog:  ProbeCatalog,
-		Locator:       piLocator,
-		DefaultModels: piDefaultModels,
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+		Plugin:              piProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		CredentialVariables: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"},
+		Locator:             piLocator,
+		DefaultModels:       piDefaultModels,
 		// No static option groups; thinking levels live on each model.
 		OptionGroups: nil,
 		// Pi's model-dependent group is its thinking level, labeled "Thinking Level"

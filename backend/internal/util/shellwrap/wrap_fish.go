@@ -42,8 +42,8 @@ func (fishDialect) probeResult(name, present, absent string, nativeOnly bool) st
 		return fmt.Sprintf("__leapmux_lookup %s path\nif test \"$__lm_kind\" = external; if not string match -q '/*' -- \"$__lm_path\"; set __lm_path \"$PWD/$__lm_path\"; end; builtin printf '%%s:%%s\\n' '%s' \"$__lm_path\"; else; builtin printf '%%s\\n' '%s'; end\n",
 			shellquote.Fish.Quote(name), present, absent)
 	}
-	return fmt.Sprintf("__leapmux_lookup %s command\nif test \"$__lm_kind\" != missing; builtin printf '%%s\\n' '%s'; else; builtin printf '%%s\\n' '%s'; end\n",
-		shellquote.Fish.Quote(name), present, absent)
+	return fmt.Sprintf("__leapmux_lookup %s command\nif test \"$__lm_kind\" = external; if not string match -q '/*' -- \"$__lm_path\"; set __lm_path \"$PWD/$__lm_path\"; end; builtin printf '%%s:%%s\\n' '%s:external' \"$__lm_path\"; else if test \"$__lm_kind\" != missing; builtin printf '%%s\\n' '%s:shell'; else; builtin printf '%%s\\n' '%s'; end\n",
+		shellquote.Fish.Quote(name), present, present, absent)
 }
 
 func (d fishDialect) buildCommand(spec shellLaunchSpec, prepared *PreparedLaunch) (string, error) {

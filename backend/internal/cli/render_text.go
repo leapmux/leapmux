@@ -54,7 +54,7 @@ func renderTextOpts(w io.Writer, v any, opts tableOptions) error {
 		}
 		if len(opts.fields) > 0 {
 			want := fieldSet(opts.fields)
-			if listField, ok := primaryListField(n); ok {
+			if listField, ok := primaryListField(n, primaryListKeyOf(v)); ok {
 				isObjList := listField.value.isObjectList()
 				if (isObjList && (!objectHasAllFields(n, want) || nodeListHasAnyField(listField.value, want))) ||
 					(!isObjList && !objectHasAnyField(n, want)) {
@@ -119,7 +119,7 @@ func renderTSV(w io.Writer, v any, opts tableOptions) error {
 	case nodeList:
 		return writeTSVList(w, n, opts)
 	case nodeObject:
-		if listField, ok := primaryListField(n); ok {
+		if listField, ok := primaryListField(n, primaryListKeyOf(v)); ok {
 			return writeTSVList(w, listField.value, opts)
 		}
 		return writeTSVRecord(w, n, opts.fields)
@@ -353,7 +353,7 @@ func writeIDs(w io.Writer, v any) error {
 	case n.kind == nodeObject && idOf(n) != "":
 		ids = []string{idOf(n)}
 	default:
-		if listField, ok := primaryListField(n); ok {
+		if listField, ok := primaryListField(n, primaryListKeyOf(v)); ok {
 			ids = idsOf(listField.value.items)
 		}
 	}

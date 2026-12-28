@@ -1160,3 +1160,92 @@ func TestMultiFieldStructWithScalarSliceIsNotUnwrapped(t *testing.T) {
 		}
 	})
 }
+
+type multiListItem struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type multiListWorker struct {
+	WorkerID string `json:"worker_id"`
+}
+
+type multiListReport struct {
+	Healthy bool              `json:"healthy"`
+	Items   []multiListItem   `json:"items"`
+	Workers []multiListWorker `json:"workers"`
+	key     string
+}
+
+func (r multiListReport) PrimaryListKey() string { return r.key }
+
+func TestPrimaryListKeyer(t *testing.T) {
+	t.Parallel()
+
+	sample := multiListReport{
+		Healthy: true,
+		Items: []multiListItem{
+			{ID: "i-1", Title: "Alpha"},
+			{ID: "i-2", Title: "Beta"},
+		},
+		Workers: []multiListWorker{{WorkerID: "w-1"}},
+		key:     "items",
+	}
+
+	t.Run("JSON --fields projects primary list and preserves sibling metadata", func(t *testing.T) {
+		p, out, _ := newTestPrinter(FormatJSON)
+		p.Fields = []string{"id"}
+		require.NoError(t, p.Result(sample))
+		assert.JSONEq(t, `{"data":{"healthy":true,"items":[{"id":"i-1"},{"id":"i-2"}],"workers":[{"worker_id":"w-1"}]}}`, out.String())
+	})
+
+	t.Run("JSON --fields for top-level keys filters top-level fields", func(t *testing.T) {
+		p, out, _ := newTestPrinter(FormatJSON)
+		p.Fields = []string{"healthy"}
+		require.NoError(t, p.Result(sample))
+		assert.JSONEq(t, `{"data":{"healthy":true}}`, out.String())
+	})
+
+	t.Run("text --fields renders projected primary list table", func(t *testing.T) {
+		p, out, _ := newTestPrinter(FormatText)
+		p.Fields = []string{"id", "title"}
+		require.NoError(t, p.Result(sample))
+		assert.Contains(t, out.String(), "ID")
+		assert.Contains(t, out.String(), "TITLE")
+		assert.Contains(t, out.String(), "i-1")
+		assert.Contains(t, out.String(), "Alpha")
+	})
+
+	t.Run("TSV, NDJSON, and quiet project primary list", func(t *testing.T) {
+		pTSV, outTSV, _ := newTestPrinter(FormatTSV)
+		require.NoError(t, pTSV.Result(sample))
+		assert.Equal(t, "ID\tTITLE\ni-1\tAlpha\ni-2\tBeta\n", outTSV.String())
+
+		pND, outND, _ := newTestPrinter(FormatNDJSON)
+		pND.Fields = []string{"id"}
+		require.NoError(t, pND.Result(sample))
+		assert.Equal(t, "{\"id\":\"i-1\"}\n{\"id\":\"i-2\"}\n", outND.String())
+
+		pQ, outQ, _ := newTestPrinter(FormatQuiet)
+		require.NoError(t, pQ.Result(sample))
+		assert.Equal(t, "i-1\ni-2\n", outQ.String())
+	})
+
+	t.Run("empty primary list, missing key, and typed nil pointer", func(t *testing.T) {
+		empty := multiListReport{Healthy: true, Items: []multiListItem{}, Workers: []multiListWorker{{WorkerID: "w-1"}}, key: "items"}
+		pJSON, outJSON, _ := newTestPrinter(FormatJSON)
+		pJSON.Fields = []string{"id"}
+		require.NoError(t, pJSON.Result(empty))
+		assert.JSONEq(t, `{"data":{"healthy":true,"items":[],"workers":[{"worker_id":"w-1"}]}}`, outJSON.String())
+
+		missing := sample
+		missing.key = "nonexistent"
+		pMiss, outMiss, _ := newTestPrinter(FormatJSON)
+		pMiss.Fields = []string{"id"}
+		require.NoError(t, pMiss.Result(missing))
+		assert.JSONEq(t, `{"data":{}}`, outMiss.String())
+
+		var nilReport *multiListReport
+		assert.Equal(t, "", primaryListKeyOf(nilReport))
+	})
+}

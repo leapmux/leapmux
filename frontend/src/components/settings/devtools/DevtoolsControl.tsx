@@ -20,13 +20,14 @@ import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
-import { clearDevtoolsTarget, devtoolsTarget } from '~/components/shell/UserMenuState'
+import { clearPreferencesTarget, preferencesTarget } from '~/components/shell/UserMenuState'
 import { useAuth } from '~/context/AuthContext'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
-import { assembleMachines, capabilityLabels, formatMachineOS, issueCount, repairPlan, sameRouteDestination, selectionKey, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
+import { assembleMachines, capabilityLabels, issueCount, repairPlan, sameRouteDestination, selectionKey, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { createKeyedQueue } from '~/lib/keyedQueue'
+import { formatMachineOS } from '~/lib/machineOs'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { pluralize } from '~/lib/plural'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
@@ -348,16 +349,16 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   // Deep-link target matching: match against route, status.workerId, and aliasWorkerIds.
   // Clear target only once matched OR once inspectMachines finishes loading.
   createEffect(() => {
-    const target = devtoolsTarget()
+    const target = preferencesTarget('devtools')
     if (!target)
       return
     const matched = findMachineByRouteOrAlias(machines(), target)
     if (matched) {
       setSelectedRoute(matched.route)
-      clearDevtoolsTarget()
+      clearPreferencesTarget()
     }
     else if (!loading()) {
-      clearDevtoolsTarget()
+      clearPreferencesTarget()
     }
   })
 

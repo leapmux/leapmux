@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -81,24 +80,29 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `codex app-server`, runs `initialize` + `model/list` +
 // permission discovery, and exits without calling `thread/start` so no empty
 // Codex session rollout is created.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, modelCatalog, _, err := connectCodex(ctx, opts, agent.NewProbeProviderServices())
+func ProbeCatalog(ctx context.Context, opts agent.Options, services agent.ProviderServices) (agent.CatalogProbe, error) {
+	a, cleanup, modelCatalog, _, err := connectCodex(ctx, opts, services)
 	if err != nil {
-		return nil, err
+		return agent.CatalogProbe{}, err
 	}
 	defer cleanup()
 	models := <-modelCatalog
 	if len(models) == 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return agent.CatalogProbe{}, err
 		}
-		return nil, errors.New("codex model discovery returned no models")
+		signIn := a.probeAccountSignIn()
+		return agent.CatalogProbe{SignIn: signIn}, errors.New("codex model discovery returned no models")
 	}
 	a.Mu.Lock()
 	a.availableModels = models
 	a.reconcileModelCatalog()
 	a.Mu.Unlock()
-	return a.OptionGroups(), nil
+	signIn := a.probeAccountSignIn()
+	return agent.CatalogProbe{
+		OptionGroups: a.OptionGroups(),
+		SignIn:       signIn,
+	}, nil
 }
 
 // codexInitializeParams builds the `initialize` request: the client identity

@@ -107,9 +107,10 @@ describe('WorkerContextMenu', () => {
     expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
   })
 
-  it('places Developer tools directly below Mention in chat and above SSH and tunnel items', async () => {
+  it('places Check Agents and Developer Tools directly below Mention in Chat and above SSH and tunnel items', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
+    const onCheckAgents = vi.fn()
     const onDevtools = vi.fn()
     const onRestartHermesGateway = vi.fn()
     render(() => (
@@ -136,6 +137,7 @@ describe('WorkerContextMenu', () => {
             hasTunnels: false,
             onAddTunnel: vi.fn(),
             onDeleteAllTunnels: vi.fn(),
+            onCheckAgents,
             onDevtools,
             onRestartHermesGateway,
             onDeregister: vi.fn(),
@@ -150,14 +152,19 @@ describe('WorkerContextMenu', () => {
         ? 'divider'
         : item.textContent?.trim())
     const mentionIdx = items.indexOf('Mention in Chat')
+    const checkAgentsIdx = items.indexOf('Check Agents…')
     const devToolsIdx = items.indexOf('Developer Tools…')
     const tunnelIdx = items.indexOf('Add Tunnel…')
     expect(mentionIdx).toBeGreaterThan(-1)
-    expect(devToolsIdx).toBe(mentionIdx + 1)
+    expect(checkAgentsIdx).toBe(mentionIdx + 1)
+    expect(devToolsIdx).toBe(checkAgentsIdx + 1)
     expect(items.indexOf('Restart Hermes Gateway…')).toBe(devToolsIdx + 1)
     screen.getByText('Restart Hermes Gateway…').click()
     expect(onRestartHermesGateway).toHaveBeenCalledOnce()
     expect(tunnelIdx).toBeGreaterThan(devToolsIdx)
+
+    screen.getByTestId('worker-menu-check-agents').click()
+    expect(onCheckAgents).toHaveBeenCalledOnce()
 
     screen.getByTestId('worker-menu-devtools').click()
     expect(onDevtools).toHaveBeenCalledOnce()
