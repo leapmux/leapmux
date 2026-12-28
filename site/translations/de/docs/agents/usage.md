@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
+source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -63,6 +63,8 @@ Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tab
 
 Wählen Sie **Sessions** aus und klicken Sie auf eine Sitzung, um ihre Durchgänge zu sehen. Zu jedem Durchgang sehen Sie das Modell, die Tokens und die Kosten. Ein Subagent hat eigene Zeilen unter dem Durchgang, der ihn gestartet hat, und LeapMux zählt seine Tokens nicht doppelt.
 
+Bei Antigravity CLI fassen **Breakdown** und der Modellfilter alle Stufen des Denkaufwands eines Modells zusammen. So zählen etwa `gemini-4-neon-high` und `gemini-4-neon-low` beide zu `gemini-4-neon`. **Sessions** zeigt den Denkaufwand getrennt an, wenn der Agent ihn angibt.
+
 Hermes speichert nur die Summen je Modell einer Sitzung. Eine Hermes-Sitzung zeigt deshalb diese Summen statt ihrer Durchgänge, und LeapMux rechnet sie dem Tag der ersten Anfrage zu.
 
 Klicken Sie auf **Jump**, um zu einem Durchgang im Chat zu gehen, oder auf **Open Child**, um den Tab eines Subagents zu öffnen.
@@ -90,6 +92,8 @@ Die Kosten sind eine Schätzung zu API-Preisen. **Diese Schätzung ist nicht die
 3. Die Preisliste von LeapMux. Sie enthält den Preis, der am Tag des Durchgangs galt.
 
 Ein Modell ohne Preis zeigt **Plan quota**. Um einen Preis hinzuzufügen, klicken Sie in der Tabelle **Breakdown** neben dem Modell auf **Set Price**.
+
+Bei Antigravity CLI gilt ein Preis, den Sie für `gemini-4-neon` festlegen, für alle Stufen des Denkaufwands dieses Modells. Ein Preis, den Sie für `gemini-4-neon-high` festlegen, hat für diese Variante Vorrang.
 
 Jeder Rechner lädt einmal am Tag die neueste Preisliste von leapmux.dev herunter. Um sie sofort herunterzuladen, klicken Sie auf **Set Price** und dann auf **Check for New Prices**. Sie können [den Download ausschalten](/docs/self-hosting/configuration-reference/#model-catalog-options). Der Rechner verwendet dann die Preise, die mit seiner Version von LeapMux geliefert wurden.
 

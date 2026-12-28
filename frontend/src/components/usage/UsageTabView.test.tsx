@@ -38,6 +38,7 @@ import {
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
 import { createUsageStore } from '~/stores/usage.store'
 import { clippedText } from '~/styles/shared.css'
+import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { withPreferences } from '~/test-support/preferencesProvider'
@@ -490,6 +491,21 @@ function setupHarness(opts?: {
 }
 
 describe('UsageTabView', () => {
+  it('shows a spinner before the loading message only while waiting for the first overview', async () => {
+    const { rpc, store, workers } = setupHarness()
+    const result = deferred<ReturnType<typeof makeFixtureOverview>>()
+    rpc.queryUsageOverview.mockReturnValueOnce(result.promise)
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    const loading = screen.getByText('Loading usage overview…')
+    expect(loading.firstElementChild).toHaveClass('lucide-loader-circle')
+    expect(loading).toHaveAttribute('role', 'status')
+    result.resolve(makeFixtureOverview())
+    await screen.findByTestId('usage-hero-value')
+    expect(loading).not.toBeInTheDocument()
+  })
+
   it('switches between overview, limits, and sessions modes and honors usageModeTarget', async () => {
     const { store, workers } = setupHarness()
     const tabMetadata = createTabMetadataStore()
@@ -781,6 +797,35 @@ describe('UsageTabView', () => {
         inputId: 'input-retry-42',
       })
     })
+  })
+
+  it('shows the primary model efforts and keeps the native variant separate from the turn label', async () => {
+    const { rpc, store, workers } = setupHarness()
+    const agentProvider = AgentProvider.ANTIGRAVITY_CLI
+    const agentSessionId = 'neon'
+    const modelId = 'gemini-4-neon'
+    rpc.queryUsageSessions.mockResolvedValue(create(QueryUsageSessionsResponseSchema, {
+      sessions: [{ agentSessionId, agentProvider, primaryModelId: modelId, primaryModelEfforts: ['high', 'low'] }],
+    }))
+    rpc.queryUsageSessionTurns.mockResolvedValue(create(QueryUsageSessionTurnsResponseSchema, {
+      turns: [
+        { id: 'one', agentSessionId, agentProvider, modelId, effort: 'low', nativeModelId: 'gemini-4-neon-low', servingModelId: 'wire' },
+        { id: 'two', agentSessionId, agentProvider, modelId: 'gemini-3.5-flash-lite' },
+      ],
+    }))
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    fireEvent.click(screen.getByRole('radio', { name: 'Sessions' }))
+    const toggle = await screen.findByTestId('usage-session-toggle-neon')
+    expect(toggle).toHaveTextContent('gemini-4-neon · Effort: high, low')
+    fireEvent.click(toggle)
+    await screen.findByText('Effort: low')
+    const turns = screen.getByTestId('usage-session-turns-neon')
+    expect(turns).toHaveTextContent(modelId)
+    expect(turns).toHaveTextContent('gemini-3.5-flash-lite')
+    expect(turns).not.toHaveTextContent('gemini-4-neon-low')
+    expect(turns).not.toHaveTextContent('wire')
   })
 
   it('expands sessions to show root turns and nested child subagents with jump and open child actions', async () => {

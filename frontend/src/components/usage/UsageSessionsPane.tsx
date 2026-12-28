@@ -244,12 +244,18 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                 item.session.agentSessionId,
                 turnsState()?.turns ?? [],
               ))
+              const modelText = () => {
+                const { primaryModelId, primaryModelEfforts } = item.session
+                return primaryModelEfforts.length
+                  ? `${primaryModelId} · Effort: ${primaryModelEfforts.join(', ')}`
+                  : primaryModelId
+              }
               const subLineText = () => {
                 const parts: string[] = [
                   agentProviderLabel(item.session.agentProvider),
                 ]
                 if (item.session.primaryModelId)
-                  parts.push(item.session.primaryModelId)
+                  parts.push(modelText())
                 parts.push(item.workerName)
                 if (item.session.workspaceHint) {
                   parts.push(props.redactPii
@@ -296,7 +302,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                       </span>
                       <ClippedText text={subLineText()} class={styles.sessionSubLine}>
                         {agentProviderLabel(item.session.agentProvider)}
-                        <Show when={item.session.primaryModelId}>
+                        <Show when={modelText()}>
                           {m => ` · ${m()}`}
                         </Show>
                         {' · '}
@@ -414,7 +420,15 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                                           </Show>
                                         </td>
                                         <td class={`${styles.tableTd} ${styles.mono}`}>
-                                          {t.modelId || t.servingModelId || '—'}
+                                          <span>{t.modelId || t.servingModelId || '—'}</span>
+                                          <Show when={t.effort}>
+                                            {effort => (
+                                              <>
+                                                {' '}
+                                                <span class={styles.tag}>{`Effort: ${effort()}`}</span>
+                                              </>
+                                            )}
+                                          </Show>
                                         </td>
                                         <td class={styles.tableTdNum}>{formatCompactTokens(tb?.uncachedInputTokens ?? 0n)}</td>
                                         <td class={styles.tableTdNum}>{formatCompactTokens(tb?.cacheReadTokens ?? 0n)}</td>

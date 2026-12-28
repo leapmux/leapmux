@@ -196,6 +196,8 @@ message UsageSessionSummary {
   string first_occurred_at = 18;
   string last_occurred_at = 19;
   int64 overage_tokens = 20;
+  // Distinct effort levels observed for the primary model in this result.
+  repeated string primary_model_efforts = 21;
 }
 
 message QueryUsageSessionsRequest {
@@ -231,6 +233,9 @@ message UsageTurnEvent {
   int64 latency_ms = 18;
   int64 ttft_ms = 19;
   bool is_overage = 20;
+  string effort = 21;
+  // Exact model ID when it differs from the family in model_id.
+  string native_model_id = 22;
 }
 
 message QueryUsageSessionTurnsRequest {

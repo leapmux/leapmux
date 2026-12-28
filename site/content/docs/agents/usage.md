@@ -66,6 +66,8 @@ Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown
 
 Choose **Sessions**, and click a session to see its turns. Each turn states its model, its tokens, and its cost. A subagent has its own rows below the turn that started it, and LeapMux does not count its tokens twice.
 
+For Antigravity CLI, **Breakdown** and the model filter group all effort levels of a model. For example, `gemini-4-neon-high` and `gemini-4-neon-low` both count toward `gemini-4-neon`. **Sessions** shows the effort separately when the agent reports it.
+
 Hermes stores only the totals of each model in a session. So a Hermes session shows these totals instead of its turns, and LeapMux counts them on the day of the first request.
 
 Click **Jump** to go to a turn in the chat, or **Open Child** to open the tab of a subagent.
@@ -93,6 +95,8 @@ The cost is an estimate at API prices. **It is not the bill of your subscription
 3. The price list of LeapMux. It gives the price that applied on the day of the turn.
 
 A model without a price shows **Plan quota**. To add a price, click **Set Price** beside the model in the **Breakdown** table.
+
+For Antigravity CLI, a price you set for `gemini-4-neon` applies to all its effort levels. A price you set for `gemini-4-neon-high` takes precedence for that variant.
 
 Each machine downloads the newest price list from leapmux.dev once a day. To download it now, click **Set Price**, and then **Check for New Prices**. You can [turn the download off](/docs/self-hosting/configuration-reference/#model-catalog-options). The machine then uses the prices that came with its version of LeapMux.
 

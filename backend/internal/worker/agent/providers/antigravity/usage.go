@@ -50,6 +50,22 @@ const (
 	antigravityProtoStepStatusCanceled = 5
 )
 
+func (antigravityProvider) SplitUsageModel(nativeID string) (string, string) {
+	return splitModelEffort(nativeID)
+}
+
+func (antigravityProvider) UsageModelVariants(family string) []string {
+	// A native ID supplied directly to the CLI selects only that variant.
+	if _, effort := splitModelEffort(family); family == "" || effort != "" {
+		return nil
+	}
+	variants := make([]string, 0, len(effortSuffixes))
+	for _, suffix := range effortSuffixes {
+		variants = append(variants, family+"-"+suffix)
+	}
+	return variants
+}
+
 // modelIDForToken resolves a wire model token (e.g. "NEONH" or "MODEL_PLACEHOLDER_M532")
 // back to the catalog's human-readable model ID (e.g. "gemini-4-neon-high").
 func (c antigravityCatalog) modelIDForToken(token string) string {

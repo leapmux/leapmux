@@ -885,15 +885,16 @@ func TestUsageSessions_MergesDeduplicatesSortsAndCaps(t *testing.T) {
 							LastOccurredAt: "2026-04-15T11:45:00Z",
 						},
 						{
-							AgentSessionId: "sess-newest-3",
-							AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-							SourceOrigin:   leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN,
-							Title:          "Newest CLI run",
-							PrimaryModelId: "claude-sonnet-4-6",
-							TurnCount:      6,
-							Tokens:         &leapmuxv1.UsageTokenBuckets{UncachedInputTokens: 2000},
-							CostUsdMicros:  400_000,
-							LastOccurredAt: "2026-04-15T11:59:00Z",
+							AgentSessionId:      "sess-newest-3",
+							AgentProvider:       leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+							SourceOrigin:        leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN,
+							Title:               "Newest CLI run",
+							PrimaryModelId:      "gemini-4-neon",
+							PrimaryModelEfforts: []string{"high", "low"},
+							TurnCount:           6,
+							Tokens:              &leapmuxv1.UsageTokenBuckets{UncachedInputTokens: 2000},
+							CostUsdMicros:       400_000,
+							LastOccurredAt:      "2026-04-15T11:59:00Z",
 						},
 					},
 				}, nil
@@ -912,6 +913,8 @@ func TestUsageSessions_MergesDeduplicatesSortsAndCaps(t *testing.T) {
 	sessions := data["sessions"].([]any)
 	require.Len(t, sessions, 2, "merged sessions must be capped to --limit 2")
 	assert.Equal(t, "sess-newest-3", sessions[0].(map[string]any)["id"])
+	assert.Equal(t, "gemini-4-neon", sessions[0].(map[string]any)["model"])
+	assert.Equal(t, []any{"high", "low"}, sessions[0].(map[string]any)["efforts"])
 	shared := sessions[1].(map[string]any)
 	assert.Equal(t, "sess-shared-1", shared["id"])
 	assert.Equal(t, true, shared["is_live_tab"], "live tab entry must win over external scan duplicate")

@@ -2,6 +2,7 @@ import { expect } from '@playwright/test'
 import { AgentInputKind, AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { domSamplesDuring } from './helpers/domSamples'
 import { readNativeInputQueue } from './helpers/nativeInputQueueIdle'
 import { gitRepositoryWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
@@ -58,6 +59,23 @@ interface UsageSessionsCLI {
     total_tokens: number
   }>
 }
+
+test('shows a loading circle before the first Usage overview arrives', async ({ page, emptyWorkspace, leapmuxServer }) => {
+  await loginViaToken(page, leapmuxServer.adminToken)
+  await openWorkspace(page, emptyWorkspace.workspaceId)
+  const overview = visibleOnly(page.getByTestId('usage-overview-pane')).first()
+  // The Worker can answer before the next Playwright action.
+  const samples = await domSamplesDuring(page, () => {
+    const message = document.querySelector('[data-testid="usage-overview-pane"] [role="status"]')
+    return message?.textContent?.trim() === 'Loading usage overview…'
+      && message.firstElementChild?.matches('svg.lucide-loader-circle')
+  }, async () => {
+    await visibleOnly(page.getByTestId('sidebar-open-usage-tab')).first().click()
+    await expect(overview.getByTestId('usage-hero-value')).toBeVisible()
+  })
+  expect(samples).toContain(true)
+  await expect(overview.getByText('Loading usage overview…')).toHaveCount(0)
+})
 
 test('covers Usage tab, sidebar strip, quick popover, launcher badge, operational control, preferences, reload, and CLI parity', async ({
   page,

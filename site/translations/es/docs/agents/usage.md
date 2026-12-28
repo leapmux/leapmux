@@ -3,7 +3,7 @@ title: "Uso y límites"
 description: "Consulte cuánto queda de sus suscripciones de agentes, cuántos tokens usaron sus agentes y cuánto costaron a precios de API, en todas sus máquinas a la vez."
 type: docs
 weight: 7
-source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
+source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 ---
 
 La vista **Usage** responde a dos preguntas: cuánto queda de los límites de su suscripción y cuántos tokens usaron sus agentes. Abarca todos los agentes de todas las máquinas conectadas a LeapMux.
@@ -63,6 +63,8 @@ Debajo del gráfico aparecen **Cache hit rate** y cuatro totales más. La tabla 
 
 Seleccione **Sessions** y haga clic en una sesión para ver sus turnos. Cada turno indica su modelo, sus tokens y su costo. Un subagente tiene sus propias filas debajo del turno que lo inició, y LeapMux no cuenta sus tokens dos veces.
 
+En Antigravity CLI, **Breakdown** y el filtro de modelos agrupan todos los niveles de esfuerzo de un mismo modelo. Por ejemplo, el uso de `gemini-4-neon-high` y de `gemini-4-neon-low` se suma al total de `gemini-4-neon`. **Sessions** muestra el nivel de esfuerzo por separado cuando el agente lo indica.
+
 Hermes guarda solo los totales de cada modelo de una sesión. Por eso, una sesión de Hermes muestra estos totales en lugar de sus turnos, y LeapMux los asigna al día de la primera solicitud.
 
 Haga clic en **Jump** para ir a un turno en el chat, o en **Open Child** para abrir la pestaña de un subagente.
@@ -90,6 +92,8 @@ El costo es una estimación a precios de API. **No es la factura de su suscripci
 3. La lista de precios de LeapMux. Indica el precio vigente el día del turno.
 
 Un modelo sin precio muestra **Plan quota**. Para añadir un precio, haga clic en **Set Price** junto al modelo en la tabla **Breakdown**.
+
+En Antigravity CLI, el precio que establezca para `gemini-4-neon` se aplica a todos los niveles de esfuerzo de ese modelo. Si establece un precio para `gemini-4-neon-high`, ese precio tiene prioridad para esa variante.
 
 Cada máquina descarga una vez al día la lista de precios más reciente de leapmux.dev. Para descargarla ahora, haga clic en **Set Price** y luego en **Check for New Prices**. Puede [desactivar la descarga](/docs/self-hosting/configuration-reference/#model-catalog-options). En ese caso, la máquina usa los precios incluidos en su versión de LeapMux.
 

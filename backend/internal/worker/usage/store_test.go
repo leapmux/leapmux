@@ -25,7 +25,7 @@ func openTestUsageStore(t *testing.T, clock quartz.Clock) (*Store, *sql.DB) {
 	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
 	require.NoError(t, workerdb.Migrate(t.Context(), sqlDB))
 
-	st, err := NewStore(StoreConfig{DB: sqlDB, Catalog: testCatalogSource(t), ModelSeller: testModelSeller, Clock: clock})
+	st, err := NewStore(StoreConfig{DB: sqlDB, Catalog: testCatalogSource(t), Registry: testRegistry(t), Clock: clock})
 	require.NoError(t, err)
 	return st, sqlDB
 }
@@ -1204,7 +1204,7 @@ func TestStoreRescanResolvesServingTokenWithoutDuplicatingUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.Buckets, 2)
 	for _, b := range resp.Buckets {
-		if b.ModelId == "model-high" {
+		if b.ModelId == "model" {
 			assert.Equal(t, int64(2), b.TurnCount)
 			assert.Equal(t, int64(240), b.TotalTokens)
 		} else {
@@ -1217,6 +1217,14 @@ func TestStoreRescanResolvesServingTokenWithoutDuplicatingUsage(t *testing.T) {
 	require.Len(t, turns.Turns, 3)
 	for _, turn := range turns.Turns {
 		assert.Equal(t, "opaque", turn.ServingModelId)
-		assert.Contains(t, []string{"", "model-high"}, turn.ModelId)
+		if turn.DedupKey == "second" {
+			assert.Empty(t, turn.ModelId)
+			assert.Empty(t, turn.NativeModelId)
+			assert.Empty(t, turn.Effort)
+		} else {
+			assert.Equal(t, "model", turn.ModelId)
+			assert.Equal(t, "model-high", turn.NativeModelId)
+			assert.Equal(t, "high", turn.Effort)
+		}
 	}
 }

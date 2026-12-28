@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
+source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -63,6 +63,8 @@ source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
 
 选择 **Sessions**，然后点击某个会话以查看其轮次。每个轮次都会列出模型、token 和费用。子智能体在启动它的轮次下方有单独的行，LeapMux 不会重复计算其 token。
 
+对于 Antigravity CLI，**Breakdown** 和模型筛选器会将同一模型的所有推理强度归为一组。例如，`gemini-4-neon-high` 和 `gemini-4-neon-low` 的用量都计入 `gemini-4-neon` 的总量。如果智能体提供推理强度，**Sessions** 会单独显示该信息。
+
 Hermes 只保存会话中每个模型的总量。因此，Hermes 会话显示的是这些总量而不是轮次，LeapMux 会将其计入第一次请求的当天。
 
 点击 **Jump** 可前往聊天中的某个轮次，点击 **Open Child** 可打开子智能体的标签页。
@@ -90,6 +92,8 @@ LeapMux 对这些文件只读取，不更改。如需更改您的答案，请打
 3. LeapMux 的价格表。它给出该轮次当天有效的价格。
 
 没有价格的模型会显示 **Plan quota**。如需添加价格，请在 **Breakdown** 表中点击该模型旁边的 **Set Price**。
+
+对于 Antigravity CLI，您为 `gemini-4-neon` 设置的价格适用于该模型的所有推理强度。如果您为 `gemini-4-neon-high` 单独设置了价格，该变体会优先使用这个价格。
 
 每台机器每天从 leapmux.dev 下载一次最新的价格表。如需立即下载，请点击 **Set Price**，然后点击 **Check for New Prices**。您可以[关闭此下载功能](/docs/self-hosting/configuration-reference/#model-catalog-options)。关闭后，机器会使用其 LeapMux 版本自带的价格。
 

@@ -53,11 +53,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
-	storeConfig := StoreConfig{DB: cfg.SQLDB, Catalog: cfg.Catalog, Clock: clock}
-	if cfg.Registry != nil {
-		storeConfig.ModelSeller = cfg.Registry.ModelCatalogProvider
-	}
-	store, err := NewStore(storeConfig)
+	store, err := NewStore(StoreConfig{DB: cfg.SQLDB, Catalog: cfg.Catalog, Clock: clock, Registry: cfg.Registry})
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +185,8 @@ func (e *Engine) RecordLiveUsage(ctx context.Context, provider leapmuxv1.AgentPr
 		return
 	}
 	if inserted && meta.AgentID != "" {
+		// Keep the exact variant in storage for pricing. Live activity shows the family.
+		rec.ModelID, _ = e.Store.registry.Plugin(provider).SplitUsageModel(rec.ModelID)
 		e.Live.OnUsageRecorded(meta.AgentID, rec, meta)
 	}
 }

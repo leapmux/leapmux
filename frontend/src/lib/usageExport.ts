@@ -182,6 +182,7 @@ export function exportUsageSessionsToCsv(
     'session_id',
     'title',
     'model',
+    'efforts',
     'workspace',
     'source_origin',
     'is_live_tab',
@@ -212,6 +213,7 @@ export function exportUsageSessionsToCsv(
       session.agentSessionId,
       session.title,
       session.primaryModelId,
+      session.primaryModelEfforts.join(', '),
       redact
         ? (session.workspaceHint ? '[redacted]' : '')
         : session.workspaceHint,

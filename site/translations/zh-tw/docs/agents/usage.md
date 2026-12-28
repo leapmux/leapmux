@@ -3,7 +3,7 @@ title: "用量與限額"
 description: "在單一檢視中查看所有機器的用量：代理程式訂閱的剩餘額度、代理程式使用的 token 數量，以及依 API 價格計算的費用。"
 type: docs
 weight: 7
-source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
+source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 ---
 
 **Usage** 檢視回答兩個問題：您的訂閱限額還剩多少，以及您的代理程式使用了多少 token。此檢視涵蓋與 LeapMux 連線的每台機器上的每個代理程式。
@@ -63,6 +63,8 @@ source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
 
 選擇 **Sessions**，然後按一下工作階段以查看其回合。每個回合都會列出模型、token 與費用。在啟動子代理程式的回合下方，該子代理程式有自己的列。LeapMux 不會重複計算其 token。
 
+對於 Antigravity CLI，**Breakdown** 與模型篩選選單會將同一模型的所有推理強度歸為一組。例如，`gemini-4-neon-high` 與 `gemini-4-neon-low` 的用量都會計入 `gemini-4-neon` 的總用量。若代理程式提供推理強度，**Sessions** 會另外顯示這項資訊。
+
 Hermes 只儲存工作階段中每個模型的總量。因此，Hermes 工作階段顯示的是這些總量，而不是回合，LeapMux 會將其計入第一次請求的當天。
 
 按一下 **Jump** 可前往聊天中的某個回合，按一下 **Open Child** 則可開啟子代理程式的分頁。
@@ -90,6 +92,8 @@ LeapMux 只會讀取這些檔案，不會變更。若要變更您的答案，請
 3. LeapMux 的價格表。此表提供該回合當天有效的價格。
 
 沒有價格的模型會顯示 **Plan quota**。若要新增價格，請在 **Breakdown** 表格中按一下該模型旁的 **Set Price**。
+
+對於 Antigravity CLI，您為 `gemini-4-neon` 設定的價格適用於該模型的所有推理強度。若您另外為 `gemini-4-neon-high` 設定價格，這個變體會優先套用個別設定的價格。
 
 每台機器每天會從 leapmux.dev 下載一次最新的價格表。若要立即下載，請按一下 **Set Price**，再按一下 **Check for New Prices**。您可以[停用此下載功能](/docs/self-hosting/configuration-reference/#model-catalog-options)。停用後，機器會使用其 LeapMux 版本內附的價格。
 

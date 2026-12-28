@@ -15,6 +15,7 @@ import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
+import { Spinner } from '~/components/common/Spinner'
 import {
   formatCreditQuotaReadout,
   formatUsageCost,
@@ -395,7 +396,12 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
         when={props.overview}
         fallback={(
           <div class={styles.emptyPane}>
-            {props.loading ? 'Loading usage overview…' : 'No usage data available yet.'}
+            <Show when={props.loading} fallback="No usage data available yet.">
+              <span class={styles.loadingOverview} role="status">
+                <Spinner />
+                Loading usage overview…
+              </span>
+            </Show>
           </div>
         )}
       >
@@ -634,17 +640,14 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                           <th class={styles.tableThNum}>Cache read</th>
                           <th class={styles.tableThNum}>Output / rsn</th>
                         </Show>
+                        <th class={styles.tableThNum}>Turns</th>
                         <Show when={dimension() === 'worker'}>
-                          <th class={styles.tableThNum}>Turns</th>
                           <th class={styles.tableThNum}>
                             <button type="button" class={styles.tableSortBtn} onClick={() => toggleSort('cacheHit')}>
                               Cache hit
                               <Icon icon={ArrowUpDown} size="xs" />
                             </button>
                           </th>
-                        </Show>
-                        <Show when={dimension() === 'workspace'}>
-                          <th class={styles.tableThNum}>Turns</th>
                         </Show>
                         <th class={styles.tableThNum}>
                           <button type="button" class={styles.tableSortBtn} onClick={() => toggleSort('totalTokens')}>
@@ -697,13 +700,9 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                                 <td class={styles.tableTdNum}>{formatCompactTokens(outRsn())}</td>
                               </Show>
 
+                              <td class={styles.tableTdNum}>{row.turnCount.toString()}</td>
                               <Show when={dimension() === 'worker'}>
-                                <td class={styles.tableTdNum}>{row.turnCount.toString()}</td>
                                 <td class={styles.tableTdNum}>{formatPercent(row.cacheHitRate, 1)}</td>
-                              </Show>
-
-                              <Show when={dimension() === 'workspace'}>
-                                <td class={styles.tableTdNum}>{row.turnCount.toString()}</td>
                               </Show>
 
                               <td class={styles.tableTdNum}>

@@ -825,3 +825,23 @@ CREATE TABLE executor_metadata (idx integer PRIMARY KEY, data blob);`)
 		assert.Equal(t, int64(4), res3.UpdatedCursors[0].LastRowID)
 	})
 }
+
+func TestAntigravityUsageModelVariants(t *testing.T) {
+	t.Parallel()
+	provider := antigravityProvider{}
+	for _, id := range []string{"", "gemini-4-neon-low", "gemini-4-neon-xhigh"} {
+		assert.Empty(t, provider.UsageModelVariants(id), id)
+	}
+	for _, family := range []string{"gemini-4-neon", "gemini-4-hydrogen-tiered", "gemini-3.5-flash-lite"} {
+		model, level := provider.SplitUsageModel(family)
+		assert.Equal(t, family, model)
+		assert.Empty(t, level)
+		var levels []string
+		for _, variant := range provider.UsageModelVariants(family) {
+			model, level := provider.SplitUsageModel(variant)
+			assert.Equal(t, family, model)
+			levels = append(levels, level)
+		}
+		assert.ElementsMatch(t, []string{"low", "medium", "high", "xhigh", "max"}, levels)
+	}
+}

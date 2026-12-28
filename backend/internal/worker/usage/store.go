@@ -39,12 +39,11 @@ var (
 // quota snapshots, scan cursors, scan consent preferences, and price overrides
 // in Worker SQLite.
 type Store struct {
-	sqlDB   *sql.DB
-	queries *db.Queries
-	catalog CatalogSource
-	// modelSeller is the sellerOf of each PricingResolver.
-	modelSeller func(leapmuxv1.AgentProvider) string
-	clock       quartz.Clock
+	sqlDB    *sql.DB
+	queries  *db.Queries
+	catalog  CatalogSource
+	registry *agent.Registry
+	clock    quartz.Clock
 }
 
 // CatalogSource supplies the current model catalog. *modelcatalog.Service implements it.
@@ -54,11 +53,9 @@ type CatalogSource interface {
 
 // StoreConfig configures a Store.
 type StoreConfig struct {
-	DB      *sql.DB
-	Catalog CatalogSource
-	// ModelSeller returns the catalog provider that an agent buys its models from, or empty. See
-	// agent.Registration.ModelCatalogProvider. It can be nil.
-	ModelSeller func(leapmuxv1.AgentProvider) string
+	DB       *sql.DB
+	Catalog  CatalogSource
+	Registry *agent.Registry
 	// Clock is the real clock when it is nil.
 	Clock quartz.Clock
 }
@@ -71,22 +68,22 @@ func NewStore(cfg StoreConfig) (*Store, error) {
 	if cfg.Clock == nil {
 		cfg.Clock = quartz.NewReal()
 	}
-	if cfg.ModelSeller == nil {
-		cfg.ModelSeller = func(leapmuxv1.AgentProvider) string { return "" }
+	if cfg.Registry == nil {
+		cfg.Registry = &agent.Registry{}
 	}
 	return &Store{
-		sqlDB:       cfg.DB,
-		queries:     db.New(cfg.DB),
-		catalog:     cfg.Catalog,
-		modelSeller: cfg.ModelSeller,
-		clock:       cfg.Clock,
+		sqlDB:    cfg.DB,
+		queries:  db.New(cfg.DB),
+		catalog:  cfg.Catalog,
+		registry: cfg.Registry,
+		clock:    cfg.Clock,
 	}, nil
 }
 
 // ContextWindow returns the context window that the model catalog lists for a
 // model of an agent, or 0.
 func (s *Store) ContextWindow(provider leapmuxv1.AgentProvider, model string) int64 {
-	return s.catalog.Catalog().ContextWindow(s.modelSeller(provider), model)
+	return s.catalog.Catalog().ContextWindow(s.registry.ModelCatalogProvider(provider), model)
 }
 
 // pricing returns the prices for one query.
@@ -95,7 +92,7 @@ func (s *Store) pricing(ctx context.Context) (*PricingResolver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewPricingResolver(s.catalog.Catalog(), s.modelSeller, overrides), nil
+	return NewPricingResolver(s.catalog.Catalog(), s.registry, overrides), nil
 }
 
 // RecordUsageEvent saves a deduplicated event and updates the affected
@@ -1009,7 +1006,9 @@ func (s *Store) QuerySessions(
 		var creditsUnit string
 		var primaryModel string
 		var primaryModelTokens int64
-		// A model has one bucket for each day, so only the sum over its buckets compares the models.
+		// Sum across days and effort levels before choosing the primary model.
+		plugin := s.registry.Plugin(row.AgentProvider)
+		efforts := make(map[string][]string)
 		modelTokens := make(map[string]int64, 1)
 		effectiveSource := leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED
 
@@ -1027,10 +1026,14 @@ func (s *Store) QuerySessions(
 			aggTokens.NonReasoningOutput = agent.SaturatingAddInt64(aggTokens.NonReasoningOutput, tb.NonReasoningOutput)
 			aggTokens.Reasoning = agent.SaturatingAddInt64(aggTokens.Reasoning, tb.Reasoning)
 
-			modelTokens[mb.ModelID] = agent.SaturatingAddInt64(modelTokens[mb.ModelID], tb.Total())
-			if tot := modelTokens[mb.ModelID]; tot >= primaryModelTokens && mb.ModelID != "" {
+			family, effort := plugin.SplitUsageModel(mb.ModelID)
+			if effort != "" && !slices.Contains(efforts[family], effort) {
+				efforts[family] = append(efforts[family], effort)
+			}
+			modelTokens[family] = agent.SaturatingAddInt64(modelTokens[family], tb.Total())
+			if tot := modelTokens[family]; tot >= primaryModelTokens && family != "" {
 				primaryModelTokens = tot
-				primaryModel = mb.ModelID
+				primaryModel = family
 			}
 
 			bucketCost, bucketSource, _, _ := pricing.settle(PricedUsage{
@@ -1046,6 +1049,7 @@ func (s *Store) QuerySessions(
 			effectiveSource = mergeCostSource(effectiveSource, bucketSource)
 		}
 
+		slices.Sort(efforts[primaryModel])
 		sessions = append(sessions, &leapmuxv1.UsageSessionSummary{
 			AgentSessionId:      row.AgentSessionID,
 			AgentId:             row.AgentID,
@@ -1053,6 +1057,7 @@ func (s *Store) QuerySessions(
 			SourceOrigin:        leapmuxv1.UsageSourceOrigin(row.SourceOrigin),
 			Title:               row.LiveTitle,
 			PrimaryModelId:      primaryModel,
+			PrimaryModelEfforts: efforts[primaryModel],
 			AccountId:           row.AccountID,
 			WorkingDir:          row.WorkingDir,
 			WorkspaceHint:       row.WorkspaceHint,
@@ -1133,6 +1138,11 @@ func (s *Store) QuerySessionTurns(
 			Provider: ev.AgentProvider, ModelID: ev.ModelID, ServingModelID: ev.ServingModelID,
 			Day: modelcatalog.DayOf(ev.OccurredAt.Time), Tokens: tokens,
 		}, ev.CostSource, ev.CostUsdMicros)
+		family, effort := s.registry.Plugin(ev.AgentProvider).SplitUsageModel(ev.ModelID)
+		var nativeID string
+		if family != ev.ModelID {
+			nativeID = ev.ModelID
+		}
 		turns = append(turns, &leapmuxv1.UsageTurnEvent{
 			Id:                  ev.ID,
 			AgentProvider:       ev.AgentProvider,
@@ -1143,7 +1153,9 @@ func (s *Store) QuerySessionTurns(
 			ParentSessionId:     ev.ParentSessionID,
 			SubagentRole:        ev.SubagentRole,
 			AccountId:           ev.AccountID.String,
-			ModelId:             ev.ModelID,
+			ModelId:             family,
+			Effort:              effort,
+			NativeModelId:       nativeID,
 			ServingModelId:      ev.ServingModelID,
 			OccurredAt:          ev.OccurredAt.String(),
 			Tokens:              tokensToProto(tokens),
@@ -1571,7 +1583,7 @@ func resolveRollupRow(row db.UsageHourlyRollup, pricing *PricingResolver) *leapm
 		UtcHourBucket:         row.UtcHourBucket,
 		AgentProvider:         row.AgentProvider,
 		AccountId:             row.AccountID,
-		ModelId:               row.ModelID,
+		ModelId:               pricing.modelFamily(row.AgentProvider, row.ModelID),
 		WorkingDir:            row.WorkingDir,
 		WorkspaceHint:         row.WorkspaceHint,
 		SourceOrigin:          row.SourceOrigin,
@@ -1629,7 +1641,7 @@ func windowEventToDedupDigest(ev db.ListUsageEventsForWindowRow, pricing *Pricin
 		DedupKey:              ev.DedupKey,
 		UtcHourBucket:         ev.OccurredAt.UTC().Truncate(time.Hour).Format(time.RFC3339),
 		AccountId:             ev.AccountID.String,
-		ModelId:               ev.ModelID,
+		ModelId:               pricing.modelFamily(ev.AgentProvider, ev.ModelID),
 		WorkspaceHint:         ev.WorkspaceHint,
 		WorkingDir:            ev.WorkingDir,
 		SourceOrigin:          ev.SourceOrigin,
@@ -1714,7 +1726,7 @@ func (s *Store) parseFilter(ctx context.Context, f *leapmuxv1.UsageFilter, now t
 	if err != nil {
 		return out, err
 	}
-	out.filterModels, out.modelsJSON, err = encodeStringFilter(f.ModelIds)
+	out.filterModels, out.modelsJSON, err = s.encodeModelFilter(f.ModelIds)
 	if err != nil {
 		return out, err
 	}
@@ -1790,6 +1802,26 @@ func encodeProviderFilter(providers []leapmuxv1.AgentProvider) (int64, string, e
 		return 0, "", err
 	}
 	return 1, string(raw), nil
+}
+
+// Scope native variants to the agent that interprets them. A suffix
+// that selects effort for one agent may identify a different model for another.
+func (s *Store) encodeModelFilter(ids []string) (int64, string, error) {
+	if len(ids) == 0 {
+		return 0, "[]", nil
+	}
+	var keys []string
+	for _, provider := range AllProviders() {
+		prefix := strconv.Itoa(int(provider)) + ":"
+		plugin := s.registry.Plugin(provider)
+		for _, id := range ids {
+			keys = append(keys, prefix+id)
+			for _, variant := range plugin.UsageModelVariants(id) {
+				keys = append(keys, prefix+variant)
+			}
+		}
+	}
+	return encodeStringFilter(keys)
 }
 
 func encodeStringFilter(values []string) (int64, string, error) {

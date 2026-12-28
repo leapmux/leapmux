@@ -14,26 +14,27 @@ import (
 )
 
 type usageSessionRow struct {
-	ID            string `json:"id" table:"SESSION,short"`
-	WorkerID      string `json:"worker_id" table:"WORKER,short"`
-	Provider      string `json:"provider" table:"PROVIDER"`
-	Model         string `json:"model" table:"MODEL"`
-	Title         string `json:"title,omitempty" table:"TITLE"`
-	Source        string `json:"source" table:"SOURCE,dim"`
-	Turns         int64  `json:"turns" table:"TURNS"`
-	TotalTokens   int64  `json:"total_tokens" table:"TOKENS"`
-	OverageTokens int64  `json:"overage_tokens,omitempty"`
-	Cost          string `json:"cost" table:"EST. COST"`
-	CostUSDMicros int64  `json:"cost_usd_micros"`
-	CostSource    string `json:"cost_source,omitempty"`
-	LastActive    string `json:"last_active,omitempty" table:"LAST ACTIVE,dim"`
-	FirstActive   string `json:"first_active,omitempty"`
-	AgentID       string `json:"agent_id,omitempty"`
-	Workspace     string `json:"workspace,omitempty"`
-	WorkingDir    string `json:"working_dir,omitempty"`
-	IsLiveTab     bool   `json:"is_live_tab,omitempty"`
-	Subagents     int64  `json:"subagent_count,omitempty"`
-	Credits       string `json:"credits,omitempty"`
+	ID            string   `json:"id" table:"SESSION,short"`
+	WorkerID      string   `json:"worker_id" table:"WORKER,short"`
+	Provider      string   `json:"provider" table:"PROVIDER"`
+	Model         string   `json:"model" table:"MODEL"`
+	Efforts       []string `json:"efforts,omitempty" table:"EFFORT"`
+	Title         string   `json:"title,omitempty" table:"TITLE"`
+	Source        string   `json:"source" table:"SOURCE,dim"`
+	Turns         int64    `json:"turns" table:"TURNS"`
+	TotalTokens   int64    `json:"total_tokens" table:"TOKENS"`
+	OverageTokens int64    `json:"overage_tokens,omitempty"`
+	Cost          string   `json:"cost" table:"EST. COST"`
+	CostUSDMicros int64    `json:"cost_usd_micros"`
+	CostSource    string   `json:"cost_source,omitempty"`
+	LastActive    string   `json:"last_active,omitempty" table:"LAST ACTIVE,dim"`
+	FirstActive   string   `json:"first_active,omitempty"`
+	AgentID       string   `json:"agent_id,omitempty"`
+	Workspace     string   `json:"workspace,omitempty"`
+	WorkingDir    string   `json:"working_dir,omitempty"`
+	IsLiveTab     bool     `json:"is_live_tab,omitempty"`
+	Subagents     int64    `json:"subagent_count,omitempty"`
+	Credits       string   `json:"credits,omitempty"`
 }
 
 type usageSessionsResult struct {
@@ -177,6 +178,7 @@ func mergeUsageSessions(payloads []workerSessionsPayload, limit int, warnings []
 			WorkerID:      e.workerID,
 			Provider:      usageProviderLabel(s.GetAgentProvider()),
 			Model:         model,
+			Efforts:       s.GetPrimaryModelEfforts(),
 			Title:         s.GetTitle(),
 			Source:        source,
 			Turns:         s.GetTurnCount(),

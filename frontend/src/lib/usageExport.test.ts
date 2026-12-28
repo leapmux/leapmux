@@ -113,10 +113,11 @@ describe('exportUsageSessionsToCsv and exportUsageToJson', () => {
     const session = create(UsageSessionSummarySchema, {
       agentSessionId: 'sess-1',
       agentId: 'ag-1',
-      agentProvider: AgentProvider.CODEX,
+      agentProvider: AgentProvider.ANTIGRAVITY_CLI,
       sourceOrigin: UsageSourceOrigin.LEAPMUX_LIVE,
       title: '-2 dangerous title, "quoted"',
-      primaryModelId: 'gpt-5.4-codex',
+      primaryModelId: 'gemini-4-neon',
+      primaryModelEfforts: ['high', 'low'],
       workspaceHint: 'core-app',
       isLiveTab: true,
       turnCount: 4n,
@@ -140,6 +141,7 @@ describe('exportUsageSessionsToCsv and exportUsageToJson', () => {
     ])
     expect(csv).toContain('"\'-2 dangerous title, ""quoted"""')
     expect(csv).toContain('0.750000')
+    expect(csv).toContain('gemini-4-neon,"high, low"')
     expect(csv).toContain(',overage_tokens,')
     expect(csv).toContain(',50,450,0.750000,')
 

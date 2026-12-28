@@ -1315,6 +1315,12 @@ export const emptyPane = style({
   borderRadius: 'var(--radius-large)',
 })
 
+export const loadingOverview = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+})
+
 export const loadMoreWrap = style({
   display: 'flex',
   justifyContent: 'center',
