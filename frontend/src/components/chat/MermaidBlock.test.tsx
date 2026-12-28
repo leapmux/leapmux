@@ -766,16 +766,15 @@ describe('MermaidBlock', () => {
   })
 
   it('scales tall inline diagrams to fit MAX_RICH_BLOCK_HEIGHT_PX without creating an inner scrollbar', async () => {
-    const cssSource = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), 'MermaidBlock.css.ts'),
-      'utf8',
-    )
+    const directory = dirname(fileURLToPath(import.meta.url))
+    const cssSource = readFileSync(join(directory, 'MermaidBlock.css.ts'), 'utf8')
     const stageBlock = extractStyleCallBlock(cssSource, 'stage')
     expect(stageBlock).toContain(`overflow: 'hidden'`)
     expect(stageBlock).not.toContain(`overflow: 'auto'`)
     expect(stageBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
 
-    const expandedBodyBlock = extractStyleCallBlock(cssSource, 'expandedBody')
+    const sharedStyles = readFileSync(join(directory, 'richMarkdownCard.css.ts'), 'utf8')
+    const expandedBodyBlock = extractStyleCallBlock(sharedStyles, 'expandedBody')
     expect(expandedBodyBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
 
     const tallSource = [

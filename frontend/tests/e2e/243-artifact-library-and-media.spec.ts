@@ -172,6 +172,27 @@ test('plays long GIFs on request in chat, in a tab and when comparing two revisi
   await checkPlayback(visibleOnly(page.getByTestId('artifact-raster-compare')), 2)
 })
 
+test('opens the published Mermaid version from its expanded preview', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
+  void authenticatedWorkspace
+  await writeFile(join(agentWorkingDir, 'flow.mmd'), 'graph LR\n  Build --> Deploy')
+  const step = await modelScript.queue({
+    toolCalls: [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-flow', `${executable} artifact publish flow.mmd --kind mermaid --title "Build flow"`),
+    ],
+  }, { text: 'Published the diagram.' })
+  await sendMessage(page, modelScript.prompt('Publish the build diagram.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+  const viewer = artifactViewer(page, 'Build flow')
+  await viewer.getByRole('button', { name: 'Expand Diagram' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Mermaid diagram' })
+  await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(viewer.getByRole('heading', { name: 'Build flow', exact: true })).toBeVisible()
+  await expect(viewer.locator('[data-mermaid-block] svg')).toBeVisible()
+})
+
 test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders PanZoomViewport + multi-page PDF', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const step = await modelScript.queue(
@@ -222,6 +243,9 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   const rasterTab = artifactViewer(page, 'Raster Plot')
   await expect(rasterTab.getByRole('heading', { name: 'Raster Plot', exact: true })).toBeVisible()
   await expect(rasterTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(rasterTab.getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  await expect(rasterTab.getByRole('button', { name: 'Download Original' })).toBeVisible()
+  await expect(rasterTab.getByRole('button', { name: 'Download Image' })).toHaveCount(0)
   await expect(rasterTab.locator('[data-panzoom-surface]')).toHaveCSS('touch-action', 'none')
   const tabRasterBox = await rasterTab.locator('[data-panzoom-stage]').boundingBox()
   expect(tabRasterBox).not.toBeNull()
@@ -251,6 +275,9 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(svgTab.getByRole('heading', { name: 'System Diagram', exact: true })).toBeVisible()
   await expect(svgTab.locator('img[src^="blob:"]')).toBeVisible()
   await expect(svgTab.getByRole('button', { name: 'Fit' })).toBeVisible()
+  await expect(svgTab.getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  await expect(svgTab.getByRole('button', { name: 'Download Original' })).toBeVisible()
+  await expect(svgTab.getByRole('button', { name: 'Download Image' })).toHaveCount(0)
   const tabSvgBox = await svgTab.locator('[data-panzoom-stage]').boundingBox()
   expect(tabSvgBox).not.toBeNull()
   expect(tabSvgBox!.height).toBeGreaterThan(20)

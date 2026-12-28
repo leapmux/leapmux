@@ -11,7 +11,7 @@ import { assertPrivateNativeAncestor, withNativeConfigurationFile } from '../hel
 import { codexViewImageToolCall } from '../helpers/providerToolCalls'
 import { sendScriptedTurn } from '../helpers/scriptedTurn'
 import { getGlobalState } from '../helpers/server'
-import { expectMcpToolImage, expectPngInRequest, expectToolRowImage, mcpResultImage, runToolImageTurn, writeToolImage } from '../helpers/toolImages'
+import { expectMcpToolImage, expectPngInRequest, expectToolRowImage, mcpResultImage, openToolImageInTab, runToolImageTurn, writeToolImage } from '../helpers/toolImages'
 import { agentTabs, selectedTabRow, tabById, visibleOnly } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 
@@ -69,7 +69,7 @@ codexTest.describe('Codex images in tool results', () => {
         expectPngInRequest(request)
         await expectMcpToolImage(page, fileName, callId)
         if (scenario.startsWith('preserves')) {
-          await (await mcpResultImage(page, fileName, callId)).first().click()
+          await openToolImageInTab((await mcpResultImage(page, fileName, callId)).first())
           const selected = selectedTabRow(page)
           await expect(selected).toHaveAttribute('data-tab-type', 'image')
           const id = await selected.getAttribute('data-tab-id')

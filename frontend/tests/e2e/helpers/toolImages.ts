@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { MockModelRequestRecord, MockModelToolCall } from './mockModelScript'
 import type { NativeScenarioContext } from './nativeScenario'
 import { Buffer } from 'node:buffer'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { FINISHED_TOOL_STATUSES } from '../../../src/components/chat/model/toolCallStatus'
@@ -10,7 +10,7 @@ import { escapeRegExp } from '../../../src/lib/regexp'
 import { nativeTextStep } from './nativeScenario'
 import { runNativeToolTurn } from './nativeToolExecution'
 import { encodePng, PNG_SIGNATURE } from './png'
-import { answerControl, readAttached, sendMessage, toolRows, waitForAgentIdle, waitForControlBanner } from './ui'
+import { answerControl, readAttached, selectedTabRow, sendMessage, toolRows, waitForAgentIdle, waitForControlBanner } from './ui'
 
 /**
  * Image-in-tool-result fixtures and assertions.
@@ -166,6 +166,32 @@ export async function runToolImageTurn(context: NativeScenarioContext, turn: Too
   await context.modelScript.waitForSteps(start + 2)
   await waitForAgentIdle(context.page)
   return { ...image, resultRequest: await context.modelScript.requestAt(start + 1) }
+}
+
+/** Check the preview before the reader explicitly asks for a tab. */
+export async function openToolImageInTab(image: Locator): Promise<void> {
+  const page = image.page()
+  const tabs = page.getByTestId('tab')
+  const count = await tabs.count()
+  const src = await image.getAttribute('src')
+  await image.click()
+  const dialog = page.getByRole('dialog', { name: 'Image', exact: true })
+  const preview = dialog.locator('[data-panzoom-surface] img')
+  await expectDecodedImage(preview)
+  expect(await preview.getAttribute('src') === src).toBe(true)
+  await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'agent')
+  await expect(tabs).toHaveCount(count)
+  await dialog.getByRole('button', { name: 'Copy Image' }).click()
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download Image' }).click()
+  expect(readFileSync(await (await download).path())).toEqual(Buffer.from(src!.split(',')[1]!, 'base64'))
+  await dialog.getByRole('button', { name: 'Open in Tab' }).click()
+  await expect(dialog).toBeHidden()
+  const toolbar = page.getByRole('toolbar', { name: 'Zoom controls' })
+  await expect(toolbar.getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  await expect(toolbar.getByRole('button', { name: 'Download Image' })).toBeVisible()
+  await expect(toolbar.getByRole('button', { name: 'Open in Tab' })).toHaveCount(0)
 }
 
 /** Check the picture inside one correlated result bubble. */

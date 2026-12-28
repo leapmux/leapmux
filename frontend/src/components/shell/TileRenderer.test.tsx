@@ -728,7 +728,7 @@ function createSetup(
 }
 
 describe('TileRenderer image navigation', () => {
-  it('focuses the source tile before opening its image', async () => {
+  it('expands the image and focuses the source tile when the reader chooses Open in Tab', async () => {
     // jsdom does not decode the PNG, so supply the loaded state before measuring it.
     const imageComplete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
     setupCleanups.push(() => imageComplete.mockRestore())
@@ -781,6 +781,11 @@ describe('TileRenderer image navigation', () => {
     await reportChatViewportSize(view)
     const image = await screen.findByRole('button', { name: 'Open Image' })
     fireEvent.click(image)
+    expect(onOpenChatImage).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog', { name: 'Image' })
+    expect(within(dialog).getByRole('img')).toHaveAttribute('src', image.querySelector('img')!.src)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open in Tab' }))
+    expect(dialog).not.toBeInTheDocument()
     expect(onOpenChatImage).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'image-agent', workerId: 'image-worker' }))
     expect(focusedAtOpen).toEqual([sourceTile])
   })

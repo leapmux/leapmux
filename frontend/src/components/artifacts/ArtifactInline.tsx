@@ -326,6 +326,9 @@ export function ArtifactInline(props: {
                   body={loaded}
                   document={document()}
                   visible={visible()}
+                  openMermaidInTab={loaded.revision.kind === ArtifactKind.MERMAID && !props.measure && props.context?.open
+                    ? () => props.context?.open?.(address())
+                    : undefined}
                   premeasureMode={props.measure}
                   readiness={props.readiness}
                   inline

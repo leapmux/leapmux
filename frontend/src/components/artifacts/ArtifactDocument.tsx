@@ -108,6 +108,7 @@ export function ArtifactDocument(props: {
   premeasureMode?: boolean | undefined
   readiness?: RenderReadiness | undefined
   onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
+  openMermaidInTab?: (() => void) | undefined
   onFragmentNavigation?: (() => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
@@ -209,6 +210,7 @@ export function ArtifactDocument(props: {
                 setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
                 readiness: props.readiness,
                 sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
+                get openMermaidInTab() { return props.openMermaidInTab },
                 keepPreviousWhileRendering: props.inline !== true,
                 onAnchorJump: props.onFragmentNavigation
                   ? () => props.onFragmentNavigation?.()
@@ -228,6 +230,7 @@ export function ArtifactDocument(props: {
           </Match>
           <Match when={props.document?.kind === 'image'}>
             <ArtifactRaster
+              downloadInHeader
               source={raster()}
               title={props.body.revision.title}
               visible={props.visible}
@@ -238,6 +241,7 @@ export function ArtifactDocument(props: {
           </Match>
           <Match when={props.document?.kind === 'svg'}>
             <PanZoomImage
+              downloadInHeader
               panState={(familyView() ?? view()).previewPan}
               content={props.body.bytes}
               mimeType="image/svg+xml"

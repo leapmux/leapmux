@@ -6,8 +6,6 @@ import Copy from 'lucide-solid/icons/copy'
 import Download from 'lucide-solid/icons/download'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import { createEffect, createMemo, createRenderEffect, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
-import { Portal } from 'solid-js/web'
-import { Dialog } from '~/components/common/Dialog'
 import { IconButton } from '~/components/common/IconButton'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -18,6 +16,7 @@ import { tooltipPathForLocalLink } from '~/lib/localLinks'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
 import { getCachedMermaidSvg, requestMermaidSvg } from '~/lib/renderMermaid'
 import { activateUntrustedLink, linkLabelFromText } from '~/lib/untrustedLinks'
+import { ExpandedViewer, OpenInTabButton } from './ExpandedViewer'
 import { createDelegatedLinkHandlers, localLinkPathOptions } from './markdownHtmlSegment'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
@@ -279,6 +278,7 @@ export interface MermaidBlockProps {
   nonInteractive?: boolean | undefined
   defer?: (() => boolean) | undefined
   extraHeaderActions?: JSX.Element
+  openInTab?: (() => void) | undefined
 }
 
 /**
@@ -518,33 +518,32 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
       </div>
       <Show when={expanded() && okResult()}>
         {ok => (
-          <Portal>
-            <Dialog huge title="Mermaid diagram" onClose={closeExpanded} data-testid="mermaid-expand-dialog">
-              <div class={styles.expandedBody}>
-                <MarkdownLocalLinkProvider value={dialogLocalLinks}>
-                  <PanZoomViewport
-                    allowTextSelection
-                    contentSize={{ w: ok().width, h: ok().height }}
-                    extraActions={(
-                      <>
-                        <CopySourceButton copied={copied()} onClick={copy} />
-                        <DownloadSvgButton onClick={handleDownload} />
-                      </>
-                    )}
-                  >
-                    <MermaidSvgStage
-                      svg={ok().svg}
-                      class={styles.expandedSvgStage}
-                      interactive
-                      disableLinkTooltips={props.disableLinkTooltips === true}
-                      naturalSize={{ w: ok().width, h: ok().height }}
-                      onSvgMount={(el) => { dialogSvgEl = el }}
-                    />
-                  </PanZoomViewport>
-                </MarkdownLocalLinkProvider>
-              </div>
-            </Dialog>
-          </Portal>
+          <ExpandedViewer title="Mermaid diagram" onClose={closeExpanded} testId="mermaid-expand-dialog">
+            <MarkdownLocalLinkProvider value={dialogLocalLinks}>
+              <PanZoomViewport
+                allowTextSelection
+                contentSize={{ w: ok().width, h: ok().height }}
+                extraActions={(
+                  <>
+                    <CopySourceButton copied={copied()} onClick={copy} />
+                    <DownloadSvgButton onClick={handleDownload} />
+                    <Show when={props.openInTab} keyed>
+                      {open => <OpenInTabButton close={closeExpanded} open={open} />}
+                    </Show>
+                  </>
+                )}
+              >
+                <MermaidSvgStage
+                  svg={ok().svg}
+                  class={styles.expandedSvgStage}
+                  interactive
+                  disableLinkTooltips={props.disableLinkTooltips === true}
+                  naturalSize={{ w: ok().width, h: ok().height }}
+                  onSvgMount={(el) => { dialogSvgEl = el }}
+                />
+              </PanZoomViewport>
+            </MarkdownLocalLinkProvider>
+          </ExpandedViewer>
         )}
       </Show>
     </Show>

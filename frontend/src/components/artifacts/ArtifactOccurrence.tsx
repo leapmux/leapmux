@@ -36,7 +36,7 @@ export function ArtifactOccurrence(props: {
   locator?: string | undefined
   measure?: boolean | undefined
   displayHeld?: boolean | undefined
-  renderHost?: ((artifactActions: JSX.Element) => JSX.Element) | undefined
+  renderHost?: ((artifactActions: JSX.Element, openInTab: () => (() => void) | undefined) => JSX.Element) | undefined
   children?: JSX.Element
 }): JSX.Element {
   const [saveError, setSaveError] = createSignal('')
@@ -143,6 +143,18 @@ export function ArtifactOccurrence(props: {
     if (nextAddress !== undefined)
       props.context?.open?.(nextAddress)
   }
+
+  const openInTab = () => {
+    const current = address()
+    if (current)
+      props.context?.open?.(current)
+    else if (canSave() && !saving())
+      void turnIntoArtifact()
+  }
+
+  const tabAction = () => !props.measure && props.context?.open && (address() || (canSave() && !saving()))
+    ? openInTab
+    : undefined
 
   const promotion = (): ArtifactPromotion | undefined => {
     const context = props.context
@@ -269,7 +281,7 @@ export function ArtifactOccurrence(props: {
         when={props.renderHost}
         fallback={renderContent()}
       >
-        {host => host()(renderHostedActions())}
+        {host => host()(renderHostedActions(), tabAction)}
       </Show>
       <Show when={!props.measure && (diagnostic() || saveError())}>
         <p role="status">{diagnostic() || saveError()}</p>

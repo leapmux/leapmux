@@ -1067,9 +1067,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
    * a message reference instead of a path -- because the two are the same class
    * of secret and take the same route to the worker.
    *
-   * An image whose provider named a file goes through `handleFileOpen`
-   * instead (see `ImageResultView`'s click handler): the file on disk is the
-   * same picture at full resolution, and it costs no new tab.
+   * When the tool supplies an absolute path, `handleChatImageOpen` routes
+   * Open in Tab to `handleFileOpen` so the reader sees the original file.
    */
   const handleImageOpen = (
     image: { agentId: string, seq: bigint, imageIndex: number, title: string },
@@ -1122,20 +1121,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   }
 
   /**
-   * Open an image a chat row was clicked on, in whichever tab kind can show it
-   * best.
-   *
-   * The whole decision is whether the provider named a file. When it did --
-   * Claude's `Read`, Pi's `read`, an ACP block with a `file://` uri, Codex's
-   * saved generation -- that file on disk is the SAME picture at full
-   * resolution, so it opens as an ordinary FILE tab and no image tab is created
-   * at all. The transcript's copy is a downsample the agent sent to its model.
-   * Only an image that exists nowhere but in the transcript (an MCP screenshot,
-   * a `Bash` data URI) becomes an IMAGE tab.
-   *
-   * It lives here rather than at the click site because both destinations do,
-   * and a caller that had to choose between them could route half the images to
-   * a tab kind that shows a smaller picture than the one on disk.
+   * Open in Tab from the expanded chat viewer. An absolute path opens the file
+   * at full resolution. The copy in the transcript can have a lower resolution.
+   * Without an absolute path, an image tab displays the copy in the transcript.
    */
   const handleChatImageOpen = (image: {
     agentId: string
