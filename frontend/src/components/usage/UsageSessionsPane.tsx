@@ -4,7 +4,7 @@ import type { UsageStore, WorkerUsageSessionItem } from '~/stores/usage.store'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Search from 'lucide-solid/icons/search'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
@@ -158,35 +158,6 @@ function arrangeSessionTurns(sessionId: string, turns: readonly UsageTurnEvent[]
 export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
   const store = () => props.store ?? usageStore
   const [expandedKeys, setExpandedKeys] = createSignal<Set<string>>(new Set())
-  const [turnsByKey, setTurnsByKey] = createSignal<Record<string, SessionTurnsState>>({})
-
-  const loadTurns = (item: WorkerUsageSessionItem) => {
-    const key = sessionKey(item)
-    const current = turnsByKey()[key]
-    if (current?.loading)
-      return
-    setTurnsByKey(prev => ({
-      ...prev,
-      [key]: { loading: true, turns: [] },
-    }))
-    void store().querySessionTurns(
-      item.workerId,
-      item.session.agentProvider,
-      item.session.agentSessionId,
-    ).then((turns) => {
-      setTurnsByKey(prev => ({
-        ...prev,
-        [key]: { loading: false, turns },
-      }))
-    }).catch((err: unknown) => {
-      showWarnToast('Failed to load session turns', err)
-      setTurnsByKey(prev => ({
-        ...prev,
-        [key]: { loading: false, turns: [], error: 'Failed to load turns.' },
-      }))
-    })
-  }
-
   const toggleExpand = (item: WorkerUsageSessionItem) => {
     const key = sessionKey(item)
     const currentlyOpen = expandedKeys().has(key)
@@ -198,10 +169,6 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
         next.add(key)
       return next
     })
-
-    const existing = turnsByKey()[key]
-    if (!currentlyOpen && (!existing || existing.error))
-      loadTurns(item)
   }
 
   return (
@@ -238,8 +205,33 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
           <For each={props.sessions}>
             {(item) => {
               const key = () => sessionKey(item)
-              const isOpen = () => expandedKeys().has(key())
-              const turnsState = () => turnsByKey()[key()]
+              const isOpen = createMemo(() => expandedKeys().has(key()))
+              // A refreshed session gets a new row. Keep the expansion by key,
+              // but fetch turns for this row and discard the previous result.
+              const [turnsState, setTurnsState] = createSignal<SessionTurnsState>()
+              const [attempt, setAttempt] = createSignal(0)
+              createEffect(() => {
+                if (!isOpen())
+                  return
+                void attempt()
+                const controller = new AbortController()
+                onCleanup(() => controller.abort())
+                setTurnsState({ loading: true, turns: [] })
+                void store().querySessionTurns(
+                  item.workerId,
+                  item.session.agentProvider,
+                  item.session.agentSessionId,
+                  controller.signal,
+                ).then((turns) => {
+                  if (!controller.signal.aborted)
+                    setTurnsState({ loading: false, turns })
+                }).catch((err: unknown) => {
+                  if (controller.signal.aborted)
+                    return
+                  showWarnToast('Failed to load session turns', err)
+                  setTurnsState({ loading: false, turns: [], error: 'Failed to load turns.' })
+                })
+              })
               const totalTok = () => sessionTotalTokens(item.session)
               const cachePct = () => sessionCacheHitPct(item.session)
               const costInfo = () => formatSessionOrTurnCost(
@@ -252,12 +244,18 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                 item.session.agentSessionId,
                 turnsState()?.turns ?? [],
               ))
+              const modelText = () => {
+                const { primaryModelId, primaryModelEfforts } = item.session
+                return primaryModelEfforts.length
+                  ? `${primaryModelId} · Effort: ${primaryModelEfforts.join(', ')}`
+                  : primaryModelId
+              }
               const subLineText = () => {
                 const parts: string[] = [
                   agentProviderLabel(item.session.agentProvider),
                 ]
                 if (item.session.primaryModelId)
-                  parts.push(item.session.primaryModelId)
+                  parts.push(modelText())
                 parts.push(item.workerName)
                 if (item.session.workspaceHint) {
                   parts.push(props.redactPii
@@ -304,7 +302,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                       </span>
                       <ClippedText text={subLineText()} class={styles.sessionSubLine}>
                         {agentProviderLabel(item.session.agentProvider)}
-                        <Show when={item.session.primaryModelId}>
+                        <Show when={modelText()}>
                           {m => ` · ${m()}`}
                         </Show>
                         {' · '}
@@ -363,7 +361,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                             <button
                               type="button"
                               class="outline small"
-                              onClick={() => loadTurns(item)}
+                              onClick={() => setAttempt(v => v + 1)}
                               data-testid={`usage-session-retry-${item.session.agentSessionId}`}
                             >
                               Retry
@@ -422,7 +420,15 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                                           </Show>
                                         </td>
                                         <td class={`${styles.tableTd} ${styles.mono}`}>
-                                          {t.modelId || t.servingModelId || '—'}
+                                          <span>{t.modelId || t.servingModelId || '—'}</span>
+                                          <Show when={t.effort}>
+                                            {effort => (
+                                              <>
+                                                {' '}
+                                                <span class={styles.tag}>{`Effort: ${effort()}`}</span>
+                                              </>
+                                            )}
+                                          </Show>
                                         </td>
                                         <td class={styles.tableTdNum}>{formatCompactTokens(tb?.uncachedInputTokens ?? 0n)}</td>
                                         <td class={styles.tableTdNum}>{formatCompactTokens(tb?.cacheReadTokens ?? 0n)}</td>

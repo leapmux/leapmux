@@ -917,7 +917,7 @@ describe('deduplicateQuotas', () => {
     expect(UNASSIGNED_WORKSPACE_LABEL).toBe('Unassigned')
 
     // SCAN-29 / SCAN-26 / DESIGN-5: EXCEEDED snapshot without numeric utilization pools at 1.0,
-    // and workerId filter recomputes pooledProviders.
+    // and the Worker filter recomputes pooledProviders.
     const now = new Date('2030-01-08T17:00:00Z')
     const w1: WorkerQuotaEntry = {
       workerId: 'w-1',
@@ -968,7 +968,7 @@ describe('deduplicateQuotas', () => {
     }
     const pooledAll = deduplicateQuotas([w1, w2], { now })
     expect(pooledAll.pooledProviders[0]?.weightedUtilization).toBeCloseTo(0.6, 6)
-    const pooledW2 = deduplicateQuotas([w1, w2], { now, workerId: 'w-2' })
+    const pooledW2 = deduplicateQuotas([w1, w2], { now, workerIds: ['w-2'] })
     expect(pooledW2.pooledProviders[0]?.segments).toHaveLength(1)
     expect(pooledW2.pooledProviders[0]?.weightedUtilization).toBeCloseTo(0.2, 6)
 

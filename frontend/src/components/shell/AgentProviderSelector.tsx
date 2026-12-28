@@ -46,7 +46,7 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
     const workerId = resolvedWorkerId()
     return usageStore.getDeduplicatedQuotas(
       workerId !== undefined
-        ? { workerId }
+        ? { workerIds: [workerId] }
         : undefined,
     )
   })

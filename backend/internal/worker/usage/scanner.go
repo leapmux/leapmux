@@ -32,7 +32,7 @@ type HistoryScanner struct {
 
 	mu         sync.Mutex
 	stopped    bool
-	inProgress map[leapmuxv1.AgentProvider]bool
+	inProgress map[leapmuxv1.AgentProvider]chan struct{}
 	counter    drain.Counter
 }
 
@@ -62,7 +62,7 @@ func NewHistoryScanner(cfg HistoryScannerConfig) *HistoryScanner {
 		workspaceHintFunc: cfg.WorkspaceHintFunc,
 		baseCtx:           ctx,
 		cancel:            cancel,
-		inProgress:        make(map[leapmuxv1.AgentProvider]bool),
+		inProgress:        make(map[leapmuxv1.AgentProvider]chan struct{}),
 	}
 }
 
@@ -70,7 +70,7 @@ func NewHistoryScanner(cfg HistoryScannerConfig) *HistoryScanner {
 func (s *HistoryScanner) IsScanning(provider leapmuxv1.AgentProvider) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inProgress[provider]
+	return s.inProgress[provider] != nil
 }
 
 // TriggerAsync schedules an asynchronous scan of opted-in providers (filtered
@@ -166,16 +166,27 @@ func (s *HistoryScanner) scanOneProvider(ctx context.Context, provider leapmuxv1
 	}
 
 	s.mu.Lock()
-	if s.stopped || s.inProgress[provider] {
+	if s.stopped {
 		s.mu.Unlock()
 		return
 	}
-	s.inProgress[provider] = true
+	if done := s.inProgress[provider]; done != nil {
+		s.mu.Unlock()
+		// A refresh during an import must wait for the imported rows.
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		return
+	}
+	done := make(chan struct{})
+	s.inProgress[provider] = done
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		delete(s.inProgress, provider)
+		close(done)
 		s.mu.Unlock()
 	}()
 
@@ -246,10 +257,10 @@ func (s *HistoryScanner) scanOneProvider(ctx context.Context, provider leapmuxv1
 			scanErr = flushErr
 		}
 	}
-	if len(result.UpdatedCursors) > 0 && ctx.Err() == nil {
-		if saveErr := s.store.SaveScanCursors(ctx, provider, result.UpdatedCursors); saveErr != nil && scanErr == nil {
-			scanErr = saveErr
-		}
+	// An unsaved batch can contain the last events of several files.
+	// Replaying committed batches is safe because the store deduplicates them.
+	if scanErr == nil && len(result.UpdatedCursors) > 0 && ctx.Err() == nil {
+		scanErr = s.store.SaveScanCursors(ctx, provider, result.UpdatedCursors)
 	}
 	if ctx.Err() == nil {
 		_ = s.store.UpdateProviderScanResult(ctx, provider, scanErr)

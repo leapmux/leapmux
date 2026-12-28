@@ -239,12 +239,17 @@ describe('createUsageStore', () => {
       })
       expect(offlineOverview.workerStatuses[0]?.cachedAt).toBeDefined()
 
+      const filtered = await store2.queryOverview({ providers: [AgentProvider.CLAUDE_CODE] }, {
+        workers: [{ id: 'w-macbook', name: 'macbook', online: false }],
+      })
+      expect(filtered.totalTokens).toBe(0n)
+
       // Excluding an offline Worker omits its cached summary.
       const excludedOverview = await store2.queryOverview({}, {
         workers: [
           { id: 'w-macbook', name: 'macbook', online: false },
         ],
-        excludeOfflineWorkerIds: new Set(['w-macbook']),
+        includeOfflineCached: false,
       })
       expect(excludedOverview.totalTokens).toBe(0n)
 
@@ -477,6 +482,15 @@ describe('createUsageStore', () => {
       expect(turns).toHaveLength(1)
       expect(turns[0]?.id).toBe('t-1')
 
+      store.applyQuotaState('w-1', create(UsageQuotaStateLevelSchema, {
+        snapshots: [{ agentProvider: AgentProvider.CODEX, bucketKey: 'weekly' }],
+      }))
+      store.applyLiveActivity('w-1', create(UsageLiveActivityLevelSchema, {
+        burningTabs: [
+          { agentProvider: AgentProvider.CODEX, agentId: 'other' },
+          { agentProvider: AgentProvider.CLAUDE_CODE, agentId: 'finished' },
+        ],
+      }))
       rpc.refreshUsageQuotas
         .mockResolvedValueOnce(create(RefreshUsageQuotasResponseSchema, {
           snapshots: [
@@ -517,6 +531,8 @@ describe('createUsageStore', () => {
       expect(refresh.offlineWorkerIds).toEqual(['w-3'])
       expect(Object.keys(refresh.errors)).toEqual(['w-2'])
       expect(store.getDeduplicatedQuotas().rollingWindows[0]?.snapshot.utilization).toBe(0.55)
+      expect(store.quotaByWorker['w-1']?.snapshots.map(s => s.bucketKey)).toContain('weekly')
+      expect(store.burningTabs().map(item => item.tab.agentId)).toEqual(['other'])
 
       dispose()
     })

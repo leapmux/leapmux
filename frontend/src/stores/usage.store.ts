@@ -24,7 +24,6 @@ import type {
   UpdateUsageConfigResponse,
   UsageAccount,
   UsageBurningTab,
-  UsageFilterSchema,
   UsageLiveActivityLevel,
   UsageQuotaRefreshStatus,
   UsageQuotaSnapshot,
@@ -48,6 +47,7 @@ import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { workerPrivate } from '~/api/workerRpc'
 import {
   QueryUsageOverviewResponseSchema,
+  UsageFilterSchema,
   UsageQuotaStateLevelSchema,
   UsageSourceOrigin,
 } from '~/generated/proto/leapmux/v1/usage_pb'
@@ -116,7 +116,6 @@ export interface QueryOverviewOptions {
   workers: readonly UsageWorkerTarget[]
   includePriorPeriod?: boolean
   includeOfflineCached?: boolean
-  excludeOfflineWorkerIds?: ReadonlySet<string>
   granularity?: 'day' | 'hour'
   signal?: AbortSignal
 }
@@ -137,6 +136,7 @@ export interface MergedUsageSessionsResult {
 }
 
 export interface RefreshQuotasOptions {
+  scanHistory?: boolean
   workers?: readonly UsageWorkerTarget[]
   signal?: AbortSignal
 }
@@ -259,10 +259,10 @@ export function formatWorkerFanoutSummary(
 // ---------------------------------------------------------------------------
 
 interface CachedWorkerUsageRecord {
-  version: 2
+  version: 3
   cachedAt: string
   quotas?: JsonObject
-  overview?: JsonObject
+  overview?: { query: string, cachedAt: string, response: JsonObject }
 }
 
 const QUOTA_CACHE_DEBOUNCE_MS = 250
@@ -318,7 +318,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
   const [quotaByWorker, setQuotaByWorker] = createStore<Record<string, WorkerQuotaRecord>>({})
   const [liveByWorker, setLiveByWorker] = createStore<Record<string, WorkerLiveActivityRecord>>({})
   const [accountLinks, setAccountLinks] = createSignal<UsageAccountLinkMap>(loadStringRecord(KEY_USAGE_ACCOUNT_LINKS))
-  const cachedOverviewByWorker = new Map<string, { cachedAt: string, response: QueryUsageOverviewResponse }>()
+  const cachedOverviewByWorker = new Map<string, { query: string, cachedAt: string, response: QueryUsageOverviewResponse }>()
   const cacheRecordByWorker = new Map<string, CachedWorkerUsageRecord>()
   const pendingCacheTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -394,7 +394,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     workerId: string,
     patch: {
       quotas?: { snapshots: readonly UsageQuotaSnapshot[], accounts: readonly UsageAccount[] }
-      overview?: QueryUsageOverviewResponse
+      overview?: { query: string, response: QueryUsageOverviewResponse }
     },
     opts?: { debounce?: boolean },
   ): void {
@@ -403,7 +403,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     const nowIso = nowFn().toISOString()
     const prev = cacheRecordByWorker.get(workerId)
     const next: CachedWorkerUsageRecord = {
-      version: 2,
+      version: 3,
       cachedAt: nowIso,
       ...(patch.quotas !== undefined
         ? {
@@ -414,7 +414,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
           : {}),
       ...(patch.overview !== undefined
         ? {
-            overview: serializeOverviewForCache(patch.overview),
+            overview: { query: patch.overview.query, cachedAt: nowIso, response: serializeOverviewForCache(patch.overview.response) },
           }
         : prev?.overview !== undefined
           ? { overview: prev.overview }
@@ -454,7 +454,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     const account = storageAccountId()
     try {
       const stored = await localStorageLoad<CachedWorkerUsageRecord>(`${PREFIX_USAGE_WORKER_CACHE}${workerId}`)
-      if (!stored || stored.version !== 2 || !isSameAccount(gen, account))
+      if (!stored || stored.version !== 3 || !isSameAccount(gen, account))
         return null
       cacheRecordByWorker.set(workerId, stored)
       return stored
@@ -526,8 +526,9 @@ export function createUsageStore(deps?: UsageStoreDeps) {
         return
       if (cached.overview && !cachedOverviewByWorker.has(workerId)) {
         cachedOverviewByWorker.set(workerId, {
-          cachedAt: cached.cachedAt,
-          response: deserializeOverviewFromCache(cached.overview),
+          query: cached.overview.query,
+          cachedAt: cached.overview.cachedAt,
+          response: deserializeOverviewFromCache(cached.overview.response),
         })
       }
       const current = untrack(() => quotaByWorker[workerId])
@@ -580,14 +581,12 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     workerNames?: Readonly<Record<string, string>>
     paceMode?: UsagePaceMode
     now?: Date | number
-    workerId?: string
-    provider?: AgentProvider
+    workerIds?: readonly string[]
+    providers?: readonly AgentProvider[]
   }): DeduplicatedQuotaResult {
     const entries: WorkerQuotaEntry[] = []
     for (const [workerId, record] of Object.entries(quotaByWorker)) {
       if (!record)
-        continue
-      if (opts?.workerId !== undefined && workerId !== opts.workerId)
         continue
       const workerName = opts?.workerNames?.[workerId] || getWorkerName(workerId)
       entries.push({
@@ -606,12 +605,8 @@ export function createUsageStore(deps?: UsageStoreDeps) {
       ...(opts?.paceMode !== undefined
         ? { paceMode: opts.paceMode }
         : {}),
-      ...(opts?.workerId !== undefined
-        ? { workerId: opts.workerId }
-        : {}),
-      ...(opts?.provider !== undefined
-        ? { provider: opts.provider }
-        : {}),
+      workerIds: opts?.workerIds,
+      providers: opts?.providers,
       now: opts?.now ?? nowFn(),
     })
   }
@@ -624,7 +619,9 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     const account = storageAccountId()
     const includePriorPeriod = opts.includePriorPeriod ?? true
     const includeOfflineCached = opts.includeOfflineCached ?? true
-    const excluded = opts.excludeOfflineWorkerIds
+    // The Worker computes distinct sessions and prior totals for the entire query.
+    // A cached result cannot be narrowed to a different set of filters locally.
+    const query = JSON.stringify([toJson(UsageFilterSchema, create(UsageFilterSchema, filter)), includePriorPeriod])
 
     const entriesByWorker = new Map<string, WorkerOverviewEntry>()
     const onlineWorkers: UsageWorkerTarget[] = []
@@ -661,8 +658,10 @@ export function createUsageStore(deps?: UsageStoreDeps) {
           response: resp,
         })
         const nowIso = nowFn().toISOString()
-        cachedOverviewByWorker.set(w.id, { cachedAt: nowIso, response: resp })
-        persistWorkerCache(w.id, { overview: resp })
+        if (opts.signal?.aborted)
+          return
+        cachedOverviewByWorker.set(w.id, { query, cachedAt: nowIso, response: resp })
+        persistWorkerCache(w.id, { overview: { query, response: resp } })
       }
       catch {
         failedOnlineWorkers.push(w)
@@ -676,10 +675,10 @@ export function createUsageStore(deps?: UsageStoreDeps) {
         ...failedOnlineWorkers,
       ]
       await Promise.all(cacheTargets.map(async (w) => {
-        if (excluded?.has(w.id))
-          return
         const memCached = cachedOverviewByWorker.get(w.id)
         if (memCached) {
+          if (memCached.query !== query)
+            return
           entriesByWorker.set(w.id, {
             workerId: w.id,
             workerName: w.name || getWorkerName(w.id),
@@ -690,15 +689,15 @@ export function createUsageStore(deps?: UsageStoreDeps) {
           return
         }
         const stored = await loadWorkerCache(w.id)
-        if (!stored?.overview || !isSameAccount(gen, account))
+        if (stored?.overview?.query !== query || !isSameAccount(gen, account))
           return
-        const response = deserializeOverviewFromCache(stored.overview)
-        cachedOverviewByWorker.set(w.id, { cachedAt: stored.cachedAt, response })
+        const response = deserializeOverviewFromCache(stored.overview.response)
+        cachedOverviewByWorker.set(w.id, { query, cachedAt: stored.overview.cachedAt, response })
         entriesByWorker.set(w.id, {
           workerId: w.id,
           workerName: w.name || getWorkerName(w.id),
           online: false,
-          cachedAt: stored.cachedAt,
+          cachedAt: stored.overview.cachedAt,
           response,
         })
       }))
@@ -889,6 +888,7 @@ export function createUsageStore(deps?: UsageStoreDeps) {
               ...(providers ?? []),
             ],
             force,
+            ...(opts?.scanHistory ? { scanHistory: true } : {}),
           },
           opts?.signal
             ? { signal: opts.signal }
@@ -896,19 +896,31 @@ export function createUsageStore(deps?: UsageStoreDeps) {
         )
         if (!isSameAccount(gen, account))
           return
-        const nowIso = nowFn().toISOString()
-        const snapshots = [...resp.snapshots]
+        // A filtered refresh returns all accounts but only the requested
+        // agents' snapshots. Other views still need the rest of the snapshots.
+        const merge = <T extends { agentProvider: AgentProvider }>(previous: T[] | undefined, updated: T[]) =>
+          providers?.length && previous
+            ? [...previous.filter(s => !providers.includes(s.agentProvider)), ...updated]
+            : [...updated]
+        const snapshots = merge(unwrap(quotaByWorker[w.id])?.snapshots, resp.snapshots)
         const accounts = [...resp.accounts]
         setQuotaByWorker(w.id, reconcile({
           workerId: w.id,
           online: true,
           snapshots,
           accounts,
-          updatedAt: nowIso,
+          updatedAt: nowFn().toISOString(),
         }))
-        persistWorkerCache(w.id, {
-          quotas: { snapshots, accounts },
-        })
+        persistWorkerCache(w.id, { quotas: { snapshots, accounts } })
+        if (force) {
+          const activity = unwrap(liveByWorker[w.id])
+          setLiveByWorker(w.id, reconcile({
+            workerId: w.id,
+            burningTabs: merge(activity?.burningTabs, resp.burningTabs),
+            scheduledRetries: merge(activity?.scheduledRetries, resp.scheduledRetries),
+            updatedAt: nowFn().toISOString(),
+          }))
+        }
         providerStatusesByWorker[w.id] = resp.providerStatuses
         refreshedWorkerIds.push(w.id)
       }

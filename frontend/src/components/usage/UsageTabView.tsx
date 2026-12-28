@@ -14,14 +14,13 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Download from 'lucide-solid/icons/download'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
 import { UsageScanConsent, UsageScopeFilter } from '~/generated/proto/leapmux/v1/usage_pb'
@@ -40,6 +39,7 @@ import { UsageLimitsPane } from './UsageLimitsPane'
 import { UsageOverviewPane } from './UsageOverviewPane'
 import { UsagePriceOverrideDialog } from './UsagePriceOverrideDialog'
 import { formatRelativeAge } from './UsageQuotaMeter'
+import { UsageRefreshButton } from './UsageRefreshButton'
 import { UsageScanConsentBanner } from './UsageScanConsentBanner'
 import { UsageSessionsPane } from './UsageSessionsPane'
 import * as styles from './UsageTabView.css'
@@ -85,8 +85,47 @@ const METRIC_OPTIONS = [
   { key: 'cost' as const, label: 'Est. cost' },
 ] as const
 
-const ALL_VALUE = '__all__'
+const ALL_VALUE = ''
 const UNASSIGNED_WORKSPACE_FILTER = '__unassigned__'
+
+function UsageFilterMenu(props: {
+  label: string
+  plural: string
+  options: readonly SelectMenuOption[]
+  selected: readonly string[]
+  onChange: (values: string[]) => void
+  testId: string
+}) {
+  const toggle = (value: string) => {
+    if (value === ALL_VALUE)
+      props.onChange([])
+    else if (props.selected.includes(value))
+      props.onChange(props.selected.filter(v => v !== value))
+    else
+      props.onChange([...props.selected, value])
+  }
+  const selectedLabels = () => {
+    const selected = new Set(props.selected)
+    return props.options.filter(option => selected.has(option.value)).map(option => option.label)
+  }
+  const summary = () => props.selected.length > 1
+    ? `${props.selected.length} ${props.plural}`
+    : undefined
+  return (
+    <SelectMenu
+      variant="chip"
+      ariaLabel={props.label}
+      options={props.options}
+      value={props.selected.length ? props.selected : [ALL_VALUE]}
+      onChange={toggle}
+      emptyLabel={`No ${props.plural}`}
+      customized={props.selected.length > 0}
+      triggerLabel={summary()}
+      triggerTooltip={summary() ? selectedLabels().join(', ') : undefined}
+      triggerTestId={props.testId}
+    />
+  )
+}
 
 function parseYmdLocal(ymd: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim())
@@ -126,13 +165,13 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const [metric, setMetric] = createSignal<UsageChartMetric>('tokens')
 
   // Multi-dimensional filters
-  const [providerFilter, setProviderFilter] = createSignal<string>(ALL_VALUE)
-  const [workerFilter, setWorkerFilter] = createSignal<string>(ALL_VALUE)
-  const [accountFilter, setAccountFilter] = createSignal<string>(ALL_VALUE)
-  const [modelFilter, setModelFilter] = createSignal<string>(ALL_VALUE)
-  const [workspaceFilter, setWorkspaceFilter] = createSignal<string>(ALL_VALUE)
+  const [providerFilter, setProviderFilter] = createSignal<string[]>([])
+  const [workerFilter, setWorkerFilter] = createSignal<string[]>([])
+  const [accountFilter, setAccountFilter] = createSignal<string[]>([])
+  const [modelFilter, setModelFilter] = createSignal<string[]>([])
+  const [workspaceFilter, setWorkspaceFilter] = createSignal<string[]>([])
   const [scopeLeapMuxOnly, setScopeLeapMuxOnly] = createSignal(false)
-  const [excludedOfflineIds, setExcludedOfflineIds] = createSignal<Set<string>>(new Set())
+  const providers = createMemo(() => providerFilter().map(value => Number(value) as AgentProvider))
   const [hiddenSeries, setHiddenSeries] = createSignal<Set<UsageSeriesKey>>(new Set())
 
   // Data state
@@ -144,8 +183,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const [sessionsHasMore, setSessionsHasMore] = createSignal(false)
   const [sessionCursors, setSessionCursors] = createSignal<Record<string, string>>({})
   const [sessionSearch, setSessionSearch] = createSignal('')
-  const [refreshingQuotas, setRefreshingQuotas] = createSignal(false)
-  const [refreshNotice, setRefreshNotice] = createSignal('')
   const [pendingConsentWorkers, setPendingConsentWorkers] = createSignal<WorkerNotAskedProviders[]>([])
   const [priceOverrideModal, setPriceOverrideModal] = createSignal<{
     modelPattern: string
@@ -179,13 +216,14 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const filteredWorkers = createMemo<UsageWorkerTarget[]>(() => {
     const wf = workerFilter()
     const list = allWorkers()
-    if (wf === ALL_VALUE)
+    if (!wf.length)
       return list
-    return list.filter(w => w.id === wf)
+    return list.filter(w => wf.includes(w.id))
   })
 
   // Date window calculation
   const dateWindow = createMemo(() => {
+    void refreshVersion()
     const now = nowFn()
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0)
@@ -242,27 +280,25 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     }
   })
 
+  // Results omit unselected choices. Keep each active filter's full list
+  // so the next response cannot remove choices or move keyboard focus.
+  const accountChoices = createMemo<MergedUsageOverview['accounts']>(previous =>
+    accountFilter().length ? previous : overview()?.accounts ?? [], [])
+  const modelChoices = createMemo<MergedUsageOverview['byModel']>(previous =>
+    modelFilter().length ? previous : overview()?.byModel ?? [], [])
+  const workspaceChoices = createMemo<MergedUsageOverview['byWorkspace']>(previous =>
+    workspaceFilter().length ? previous : overview()?.byWorkspace ?? [], [])
+
   const activeFilter = createMemo<MessageInitShape<typeof UsageFilterSchema>>(() => {
     const win = dateWindow()
-    const providers: AgentProvider[] = providerFilter() !== ALL_VALUE
-      ? [
-          Number(providerFilter()) as AgentProvider,
-        ]
-      : []
-    const modelIds = modelFilter() !== ALL_VALUE
-      ? [
-          modelFilter(),
-        ]
-      : []
-    const af = accountFilter()
     const accounts: MessageInitShape<typeof UsageAccountFilterSchema>[] = []
-    if (af !== ALL_VALUE) {
+    for (const af of accountFilter()) {
       const sep = af.indexOf(':')
       if (sep > 0) {
         const provider = Number(af.slice(0, sep)) as AgentProvider
         const canonicalKey = af.slice(sep + 1)
         const keySet = new Set<string>([canonicalKey])
-        const matched = untrack(() => overview()?.accounts ?? []).find(
+        const matched = accountChoices().find(
           a => a.agentProvider === provider && a.effectiveIdentityKey === canonicalKey,
         )
         for (const k of matched?.identityKeys ?? [])
@@ -281,18 +317,14 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       }
     }
     const wsf = workspaceFilter()
-    const includeUnassignedWorkspace = wsf === UNASSIGNED_WORKSPACE_FILTER
-    const workspaceHints = !includeUnassignedWorkspace && wsf !== ALL_VALUE
-      ? [wsf]
-      : []
     return {
       startRfc3339: win.startRfc3339,
       endRfc3339: win.endRfc3339,
-      providers,
-      modelIds,
+      providers: providers(),
+      modelIds: modelFilter(),
       accounts,
-      workspaceHints,
-      includeUnassignedWorkspace,
+      workspaceHints: wsf.filter(value => value !== UNASSIGNED_WORKSPACE_FILTER),
+      includeUnassignedWorkspace: wsf.includes(UNASSIGNED_WORKSPACE_FILTER),
       scope: scopeLeapMuxOnly()
         ? UsageScopeFilter.LEAPMUX_ONLY
         : UsageScopeFilter.ALL_ACTIVITY,
@@ -302,57 +334,32 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   // Deduplicated quotas & live operational activity
   const workerNameMap = createMemo(() => buildWorkerNameMap(allWorkers()))
 
-  const quotas = createMemo(() => {
-    const pf = providerFilter()
-    const wf = workerFilter()
-    return store().getDeduplicatedQuotas({
-      workerNames: workerNameMap(),
-      paceMode: paceMode(),
-      now: nowFn(),
-      ...(wf !== ALL_VALUE
-        ? { workerId: wf }
-        : {}),
-      ...(pf !== ALL_VALUE
-        ? {
-            provider: Number(pf) as AgentProvider,
-          }
-        : {}),
-    })
-  })
+  const quotas = createMemo(() => store().getDeduplicatedQuotas({
+    workerNames: workerNameMap(),
+    paceMode: paceMode(),
+    now: nowFn(),
+    workerIds: workerFilter(),
+    providers: providers(),
+  }))
 
-  const burningTabs = createMemo(() => {
-    const pf = providerFilter()
-    const wf = workerFilter()
-    const targetProvider = pf !== ALL_VALUE
-      ? Number(pf) as AgentProvider
-      : null
-    return store().burningTabs().filter(item =>
-      (targetProvider === null || item.tab.agentProvider === targetProvider)
-      && (wf === ALL_VALUE || item.workerId === wf),
-    )
-  })
+  const matchesActivity = (workerId: string, provider: AgentProvider) =>
+    (!providers().length || providers().includes(provider))
+    && (!workerFilter().length || workerFilter().includes(workerId))
 
-  const scheduledRetries = createMemo(() => {
-    const pf = providerFilter()
-    const wf = workerFilter()
-    const targetProvider = pf !== ALL_VALUE
-      ? Number(pf) as AgentProvider
-      : null
-    return store().scheduledRetries().filter(item =>
-      (targetProvider === null || item.retry.agentProvider === targetProvider)
-      && (wf === ALL_VALUE || item.workerId === wf),
-    )
-  })
+  const burningTabs = createMemo(() => store().burningTabs().filter(item =>
+    matchesActivity(item.workerId, item.tab.agentProvider),
+  ))
+  const scheduledRetries = createMemo(() => store().scheduledRetries().filter(item =>
+    matchesActivity(item.workerId, item.retry.agentProvider),
+  ))
 
   // Fetch Overview when visible and inputs change
   createEffect(() => {
     if (!props.visible)
       return
-    void refreshVersion()
     const workers = filteredWorkers()
     const filter = activeFilter()
     const granularity = dateWindow().granularity
-    const excluded = excludedOfflineIds()
 
     if (workers.length === 0) {
       setOverview(null)
@@ -368,12 +375,12 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       workers,
       includePriorPeriod: true,
       includeOfflineCached: true,
-      excludeOfflineWorkerIds: excluded,
       granularity,
       signal: controller.signal,
     }).then((result) => {
-      if (!controller.signal.aborted)
-        setOverview(result)
+      if (controller.signal.aborted)
+        return
+      setOverview(result)
     }).catch((err: unknown) => {
       if (!controller.signal.aborted)
         showWarnToast('Failed to query usage overview', err)
@@ -399,7 +406,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   createEffect(() => {
     if (!props.visible || mode() !== 'sessions')
       return
-    void refreshVersion()
     const workers = filteredWorkers()
     const filter = activeFilter()
     const search = sessionSearch().trim()
@@ -592,50 +598,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     }
   }
 
-  const handleRefreshQuotas = async () => {
-    if (refreshingQuotas())
-      return
-    setRefreshingQuotas(true)
-    setRefreshNotice('')
-    try {
-      const providers: AgentProvider[] = providerFilter() !== ALL_VALUE
-        ? [
-            Number(providerFilter()) as AgentProvider,
-          ]
-        : []
-      const result = await store().refreshQuotas(providers, false, {
-        workers: filteredWorkers(),
-      })
-      const retryHints: string[] = []
-      let cachedCount = 0
-      for (const statuses of Object.values(result.providerStatusesByWorker)) {
-        for (const st of statuses) {
-          if (st.servedFromCache)
-            cachedCount++
-          if (st.retryAfter)
-            retryHints.push(`${agentProviderLabel(st.agentProvider)} retry after ${st.retryAfter}`)
-        }
-      }
-      if (retryHints.length > 0) {
-        setRefreshNotice(`Rate-limited: ${retryHints.join(' · ')}`)
-      }
-      else if (cachedCount > 0) {
-        setRefreshNotice('Limits refreshed. For some agents, LeapMux used a result that is less than 5 minutes old.')
-      }
-      else if (result.refreshedWorkerIds.length > 0) {
-        setRefreshNotice(`Refreshed quotas across ${result.refreshedWorkerIds.length} Worker${result.refreshedWorkerIds.length === 1
-          ? ''
-          : 's'}.`)
-      }
-    }
-    catch (err) {
-      showWarnToast('Failed to refresh quotas', err)
-    }
-    finally {
-      setRefreshingQuotas(false)
-    }
-  }
-
   const handleOpenPriceOverride = async (modelPattern: string) => {
     let existing: UsagePriceOverride | undefined
     const firstOnline = allWorkers().find(w => w.online)
@@ -649,17 +611,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       }
     }
     setPriceOverrideModal({ modelPattern, existing })
-  }
-
-  const handleToggleOfflineWorker = (workerId: string) => {
-    setExcludedOfflineIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(workerId))
-        next.delete(workerId)
-      else
-        next.add(workerId)
-      return next
-    })
   }
 
   const handleAlignBillingCycle = () => {
@@ -714,12 +665,25 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
 
   // SelectMenu option lists
   const providerOptions = createMemo<SelectMenuOption[]>(() => [
-    { value: ALL_VALUE, label: `All agents (${PROVIDER_DISPLAY_ORDER.length})` },
+    { value: ALL_VALUE, label: 'All agents' },
     ...PROVIDER_DISPLAY_ORDER.map(p => ({
       value: String(p),
       label: agentProviderLabel(p),
     })),
   ])
+
+  const cachedAtByWorker = createMemo(() => {
+    const map = new Map<string, string>()
+    for (const st of overview()?.workerStatuses ?? []) {
+      if (st.cachedAt)
+        map.set(st.workerId, st.cachedAt)
+    }
+    for (const [id, rec] of Object.entries(store().quotaByWorker)) {
+      if (rec?.cachedAt && !map.has(id))
+        map.set(id, rec.cachedAt)
+    }
+    return map
+  })
 
   const workerOptions = createMemo<SelectMenuOption[]>(() => [
     { value: ALL_VALUE, label: `All Workers (${allWorkers().length})` },
@@ -727,13 +691,18 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       value: w.id,
       label: w.name,
       detail: {
-        text: () => (w.online ? 'online' : 'offline'),
+        text: () => {
+          if (w.online)
+            return 'Online'
+          const age = formatRelativeAge(cachedAtByWorker().get(w.id), nowFn().getTime())
+          return age ? `Offline · Cached ${age}` : 'Offline'
+        },
       },
     })),
   ])
 
   const accountOptions = createMemo<SelectMenuOption[]>(() => {
-    const accounts = overview()?.accounts ?? []
+    const accounts = accountChoices()
     return [
       { value: ALL_VALUE, label: `All accounts (${accounts.length})` },
       ...accounts.map((a) => {
@@ -758,7 +727,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   })
 
   const modelOptions = createMemo<SelectMenuOption[]>(() => {
-    const models = overview()?.byModel ?? []
+    const models = modelChoices()
     const seen = new Set<string>()
     const opts: SelectMenuOption[] = [
       { value: ALL_VALUE, label: 'All models' },
@@ -776,7 +745,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   })
 
   const workspaceOptions = createMemo<SelectMenuOption[]>(() => {
-    const workspaces = overview()?.byWorkspace ?? []
+    const workspaces = workspaceChoices()
     const seen = new Set<string>()
     let hasUnassigned = false
     const opts: SelectMenuOption[] = [
@@ -806,19 +775,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     return opts
   })
 
-  const cachedAtByWorker = createMemo(() => {
-    const map = new Map<string, string>()
-    for (const st of overview()?.workerStatuses ?? []) {
-      if (st.cachedAt)
-        map.set(st.workerId, st.cachedAt)
-    }
-    for (const [id, rec] of Object.entries(store().quotaByWorker)) {
-      if (rec?.cachedAt && !map.has(id))
-        map.set(id, rec.cachedAt)
-    }
-    return map
-  })
-
   const toggleSeries = (series: UsageSeriesKey) => {
     setHiddenSeries((prev) => {
       const next = new Set(prev)
@@ -837,6 +793,15 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
         <div class={styles.topRow}>
           <div class={styles.titleBlock}>
             <h1 class={styles.viewTitle}>Usage</h1>
+            <UsageRefreshButton
+              workers={filteredWorkers()}
+              providers={providers()}
+              scanHistory={mode() !== 'limits' && !scopeLeapMuxOnly()}
+              store={store()}
+              loading={overviewLoading() || (mode() === 'sessions' && sessionsLoading())}
+              onRefresh={() => setRefreshVersion(v => v + 1)}
+              testId="usage-refresh"
+            />
             <span class={styles.rangeCaption} data-testid="usage-range-caption">
               {dateWindow().caption}
             </span>
@@ -922,70 +887,61 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
 
         {/* Multi-Dimensional Filter Row */}
         <div class={styles.filterRow} data-testid="usage-filter-row">
-          <SelectMenu
-            variant="chip"
-            ariaLabel="Filter by agent"
+          <UsageFilterMenu
+            label="Filter by agent"
+            plural="agents"
             options={providerOptions()}
-            value={providerFilter()}
+            selected={providerFilter()}
             onChange={setProviderFilter}
-            emptyLabel="No agents"
-            customized={providerFilter() !== ALL_VALUE}
-            triggerTestId="usage-filter-provider"
+            testId="usage-filter-provider"
           />
-          <SelectMenu
-            variant="chip"
-            ariaLabel="Filter by Worker"
+          <UsageFilterMenu
+            label="Filter by Worker"
+            plural="Workers"
             options={workerOptions()}
-            value={workerFilter()}
+            selected={workerFilter()}
             onChange={setWorkerFilter}
-            emptyLabel="No Workers"
-            customized={workerFilter() !== ALL_VALUE}
-            triggerTestId="usage-filter-worker"
+            testId="usage-filter-worker"
           />
-          <SelectMenu
-            variant="chip"
-            ariaLabel="Filter by account"
-            options={accountOptions()}
-            value={accountFilter()}
-            onChange={setAccountFilter}
-            emptyLabel="No accounts"
-            customized={accountFilter() !== ALL_VALUE}
-            triggerTestId="usage-filter-account"
-          />
-          <SelectMenu
-            variant="chip"
-            ariaLabel="Filter by model"
-            options={modelOptions()}
-            value={modelFilter()}
-            onChange={setModelFilter}
-            emptyLabel="No models"
-            customized={modelFilter() !== ALL_VALUE}
-            triggerTestId="usage-filter-model"
-          />
-          <SelectMenu
-            variant="chip"
-            ariaLabel="Filter by workspace"
-            options={workspaceOptions()}
-            value={workspaceFilter()}
-            onChange={setWorkspaceFilter}
-            emptyLabel="No workspaces"
-            customized={workspaceFilter() !== ALL_VALUE}
-            triggerTestId="usage-filter-workspace"
-          />
-
-          <button
-            type="button"
-            class={scopeLeapMuxOnly()
-              ? `${styles.outlineToggle} ${styles.outlineToggleActive}`
-              : styles.outlineToggle}
-            aria-pressed={scopeLeapMuxOnly()}
-            onClick={() => setScopeLeapMuxOnly(v => !v)}
-            data-testid="usage-scope-toggle"
-          >
-            {scopeLeapMuxOnly()
-              ? 'Scope: LeapMux Only'
-              : 'Scope: All Activity'}
-          </button>
+          <Show when={mode() !== 'limits'}>
+            <UsageFilterMenu
+              label="Filter by account"
+              plural="accounts"
+              options={accountOptions()}
+              selected={accountFilter()}
+              onChange={setAccountFilter}
+              testId="usage-filter-account"
+            />
+            <UsageFilterMenu
+              label="Filter by model"
+              plural="models"
+              options={modelOptions()}
+              selected={modelFilter()}
+              onChange={setModelFilter}
+              testId="usage-filter-model"
+            />
+            <UsageFilterMenu
+              label="Filter by workspace"
+              plural="workspaces"
+              options={workspaceOptions()}
+              selected={workspaceFilter()}
+              onChange={setWorkspaceFilter}
+              testId="usage-filter-workspace"
+            />
+            <button
+              type="button"
+              class={scopeLeapMuxOnly()
+                ? `${styles.outlineToggle} ${styles.outlineToggleActive}`
+                : styles.outlineToggle}
+              aria-pressed={scopeLeapMuxOnly()}
+              onClick={() => setScopeLeapMuxOnly(v => !v)}
+              data-testid="usage-scope-toggle"
+            >
+              {scopeLeapMuxOnly()
+                ? 'Scope: LeapMux Only'
+                : 'Scope: All Activity'}
+            </button>
+          </Show>
 
           <button
             type="button"
@@ -1030,56 +986,6 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
               Export JSON
             </button>
           </DropdownMenu>
-
-          {/* Worker Online / Offline Health Pills */}
-          <Show when={allWorkers().length > 0}>
-            <span class={styles.workerHealth} data-testid="usage-worker-health">
-              <For each={allWorkers()}>
-                {(w) => {
-                  const isExcluded = () => excludedOfflineIds().has(w.id)
-                  const cachedAge = () => formatRelativeAge(cachedAtByWorker().get(w.id), nowFn().getTime())
-                  return (
-                    <Show
-                      when={!w.online}
-                      fallback={(
-                        <span class={styles.workerPill} data-worker-pill={w.id} data-online="true">
-                          <span class={`${styles.dot} ${styles.dotOk}`} />
-                          <span>{w.name}</span>
-                        </span>
-                      )}
-                    >
-                      <Tooltip text={isExcluded()
-                        ? `Include cached offline data from ${w.name}`
-                        : `Exclude cached offline data from ${w.name}`}
-                      >
-                        <button
-                          type="button"
-                          class={isExcluded()
-                            ? `${styles.workerPillButton} ${styles.workerPillExcluded}`
-                            : styles.workerPillButton}
-                          aria-pressed={!isExcluded()}
-                          onClick={() => handleToggleOfflineWorker(w.id)}
-                          data-worker-pill={w.id}
-                          data-online="false"
-                          data-excluded={isExcluded()
-                            ? 'true'
-                            : 'false'}
-                        >
-                          <span class={`${styles.dot} ${styles.dotMuted}`} />
-                          <span>
-                            {w.name}
-                            <Show when={cachedAge()}>
-                              {age => ` (${age()})`}
-                            </Show>
-                          </span>
-                        </button>
-                      </Tooltip>
-                    </Show>
-                  )
-                }}
-              </For>
-            </span>
-          </Show>
         </div>
 
         {/* Mode Panes */}
@@ -1091,9 +997,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
             granularity={dateWindow().granularity}
             rangeDays={dateWindow().days}
             rangeStartDayKey={dateWindow().startDayKey}
-            selectedProvider={providerFilter() !== ALL_VALUE
-              ? Number(providerFilter()) as AgentProvider
-              : null}
+            selectedProviders={providers()}
             scopeLeapMuxOnly={scopeLeapMuxOnly()}
             redactPii={redactPii()}
             paceMode={paceMode()}
@@ -1101,9 +1005,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
             now={nowFn()}
             hiddenSeries={hiddenSeries()}
             onToggleSeries={toggleSeries}
-            onSelectProvider={p => setProviderFilter(p === null
-              ? ALL_VALUE
-              : String(p))}
+            onSelectProvider={p => setProviderFilter(p === null ? [] : [String(p)])}
             onJumpToLimits={() => setMode('limits')}
             onOpenPriceOverride={m => void handleOpenPriceOverride(m)}
           />
@@ -1116,13 +1018,10 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
             scheduledRetries={scheduledRetries()}
             paceMode={paceMode()}
             redactPii={redactPii()}
-            refreshing={refreshingQuotas()}
-            refreshNotice={refreshNotice()}
             now={nowFn()}
             onTogglePaceMode={() => setPaceMode(paceMode() === 'workday'
               ? 'continuous'
               : 'workday')}
-            onRefreshQuotas={handleRefreshQuotas}
             onFocusTab={props.onFocusTab}
             onInterruptAgent={props.onInterruptAgent}
             onCancelRetry={props.onCancelRetry}

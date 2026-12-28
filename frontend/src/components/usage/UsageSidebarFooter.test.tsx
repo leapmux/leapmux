@@ -264,7 +264,7 @@ describe('UsageSidebarFooter', () => {
     fireEvent.click(screen.getByTestId('usage-popover-refresh'))
     await waitFor(() => {
       expect(rpc.refreshUsageQuotas).toHaveBeenCalledTimes(1)
-      expect(rpc.refreshUsageQuotas).toHaveBeenCalledWith('w-1', { providers: [], force: false }, undefined)
+      expect(rpc.refreshUsageQuotas).toHaveBeenCalledWith('w-1', { providers: [], force: true }, undefined)
     })
 
     // Open Usage Tab invokes callback with 'limits' mode

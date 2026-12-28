@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
+source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -14,7 +14,7 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 ## 查看剩余限额 {#see-how-much-is-left}
 
-左侧边栏的 **Usage** 分区始终显示您将最先达到的限额。点击该分区可打开 **Usage Limits** 摘要。侧边栏折叠时，带有图表图标的按钮显示最高的百分比。
+左侧边栏的 **Usage** 分区始终显示您将最先达到的限额。点击该分区可打开 **Usage Limits** 摘要。点击分区标题旁的 **Refresh Limits**，无需打开摘要即可更新限额。侧边栏折叠时，带有图表图标的按钮显示最高的百分比。
 
 {{< screenshot src="usage-quick-popover" alt="侧边栏 Usage 分区上方的 Usage Limits 摘要：三个账户及其百分比和重置时间、一项点数余额，以及三个正在使用 token 的智能体" caption="摘要列出每个账户、其重置时间，以及正在使用 token 的智能体。" >}}
 
@@ -27,6 +27,10 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 {{< screenshot src="usage-limits" alt="Limits 模式下的 Usage 标签页：Claude Code、Codex 和 OpenCode 账户的卡片及其 5 小时和 7 天窗口，以及一项 Codex 点数余额" caption="每个进度条上的细标记表示匀速使用时的用量。进度条超过该标记，说明限额消耗得过快。" >}}
 
+使用智能体和 Worker 筛选器选择要显示的限额。每个菜单都可以选择多项。例如，先选择 Claude Code 和 Codex，再选择三个 Worker，即可查看这两种智能体在对应机器上的限额。选择菜单中的第一项即可清除对应的筛选条件。
+
+点击标签页标题旁的 **Refresh Usage**，即可更新所选智能体和 Worker 的数据。
+
 进度条上的细标记表示，如果匀速使用，到目前为止应有的用量。进度条下方的一行显示结果：**Lasts to reset**（足以用到重置），或距离达到限额的剩余时间。**Pace** 按钮用于设置 LeapMux 按一周中的 5 个工作日计算，还是按全部 7 天计算。
 
 只有当智能体或其提供方报告限额时，LeapMux 才会显示该限额。使用 API 密钥的智能体没有套餐限额。
@@ -37,7 +41,9 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 选择 **Overview**。默认显示最近 30 天的用量。使用 **Today**、**7d**、**30d** 或 **Custom…** 更改时间段，并在 **Tokens** 和 **Est. cost** 之间切换。
 
-{{< screenshot src="usage-overview" alt="Overview 模式下的 Usage 标签页：最接近上限的限额、token 总量和智能体列表，以及每天一根堆叠柱形的图表" caption="点击列表中的某个智能体可筛选视图。点击图表下方的某个名称可在柱形中隐藏相应部分。" >}}
+{{< screenshot src="usage-overview" alt="Overview 模式下的 Usage 标签页：最接近上限的限额、token 总量和智能体列表，以及每天一根堆叠柱形的图表" caption="点击某个智能体，即可只显示该智能体。再次点击同一个智能体，即可显示所有智能体。" >}}
+
+在 **Overview** 和 **Sessions** 中，还可以选择多个账户、模型或项目文件夹。点击 **Refresh Usage** 后，筛选条件保持不变。如果包含 LeapMux 之外的活动，所选的 Worker 会先读取您允许访问的本地历史记录，再更新总计。
 
 图表将 token 分为五个部分：
 
@@ -56,6 +62,8 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ## 查看单段对话 {#look-into-one-conversation}
 
 选择 **Sessions**，然后点击某个会话以查看其轮次。每个轮次都会列出模型、token 和费用。子智能体在启动它的轮次下方有单独的行，LeapMux 不会重复计算其 token。
+
+对于 Antigravity CLI，**Breakdown** 和模型筛选器会将同一模型的所有推理强度归为一组。例如，`gemini-4-neon-high` 和 `gemini-4-neon-low` 的用量都计入 `gemini-4-neon` 的总量。如果智能体提供推理强度，**Sessions** 会单独显示该信息。
 
 Hermes 只保存会话中每个模型的总量。因此，Hermes 会话显示的是这些总量而不是轮次，LeapMux 会将其计入第一次请求的当天。
 
@@ -85,6 +93,8 @@ LeapMux 对这些文件只读取，不更改。如需更改您的答案，请打
 
 没有价格的模型会显示 **Plan quota**。如需添加价格，请在 **Breakdown** 表中点击该模型旁边的 **Set Price**。
 
+对于 Antigravity CLI，您为 `gemini-4-neon` 设置的价格适用于该模型的所有推理强度。如果您为 `gemini-4-neon-high` 单独设置了价格，该变体会优先使用这个价格。
+
 每台机器每天从 leapmux.dev 下载一次最新的价格表。如需立即下载，请点击 **Set Price**，然后点击 **Check for New Prices**。您可以[关闭此下载功能](/docs/self-hosting/configuration-reference/#model-catalog-options)。关闭后，机器会使用其 LeapMux 版本自带的价格。
 
 ## 隐藏名称和导出数据 {#hide-names-and-export-the-data}
@@ -107,6 +117,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **卡片显示“Stale”：**\ 该数字已超过 15 分钟未更新。点击 **Refresh**。LeapMux 向同一提供方发出请求的频率最高为每 5 分钟一次；如果提供方拒绝请求，频率会更低。
-- **机器处于离线状态：**\ LeapMux 会显示其最后已知的数据。如需排除这些数据，请点击筛选器右侧该机器的名称。
+- **卡片显示“Stale”：**\ 该数字已超过 15 分钟未更新。点击 **Refresh Usage**。每个 Worker 向同一提供方发送的两次手动请求之间至少间隔 1 分钟。提供方可能要求等待更长时间。
+- **机器处于离线状态：**\ 在 Worker 筛选器中查看连接状态。只有在时间段和筛选条件都匹配时，**Overview** 才会计入已保存的总计。只选择在线的 Worker 即可排除已保存的总计。
 - **标签页无法打开：**\ 至少有一台机器在线，才能打开新的 **Usage** 标签页。

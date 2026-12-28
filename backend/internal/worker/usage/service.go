@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/util/drain"
+	"golang.org/x/sync/errgroup"
 )
 
 // EngineConfig configures a Worker usage Engine.
@@ -52,11 +53,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
-	storeConfig := StoreConfig{DB: cfg.SQLDB, Catalog: cfg.Catalog, Clock: clock}
-	if cfg.Registry != nil {
-		storeConfig.ModelSeller = cfg.Registry.ModelCatalogProvider
-	}
-	store, err := NewStore(storeConfig)
+	store, err := NewStore(StoreConfig{DB: cfg.SQLDB, Catalog: cfg.Catalog, Clock: clock, Registry: cfg.Registry})
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +185,8 @@ func (e *Engine) RecordLiveUsage(ctx context.Context, provider leapmuxv1.AgentPr
 		return
 	}
 	if inserted && meta.AgentID != "" {
+		// Keep the exact variant in storage for pricing. Live activity shows the family.
+		rec.ModelID, _ = e.Store.registry.Plugin(provider).SplitUsageModel(rec.ModelID)
 		e.Live.OnUsageRecorded(meta.AgentID, rec, meta)
 	}
 }
@@ -287,17 +286,23 @@ func (e *Engine) ListQuotas(ctx context.Context, req *leapmuxv1.ListUsageQuotasR
 	}, nil
 }
 
-// RefreshQuotas delegates to QuotaCollector.Refresh and includes live activity
-// filtered to the requested providers.
+// RefreshQuotas returns the selected providers' limits and live activity.
+// A dashboard refresh also waits for the histories that the user enabled.
 func (e *Engine) RefreshQuotas(ctx context.Context, req *leapmuxv1.RefreshUsageQuotasRequest) (*leapmuxv1.RefreshUsageQuotasResponse, error) {
-	var providers []leapmuxv1.AgentProvider
-	var force bool
-	if req != nil {
-		providers = req.Providers
-		force = req.Force
+	providers := req.GetProviders()
+	var resp *leapmuxv1.RefreshUsageQuotasResponse
+	group, refreshCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		var err error
+		resp, err = e.Collector.Refresh(refreshCtx, providers, req.GetForce())
+		return err
+	})
+	if req.GetScanHistory() {
+		group.Go(func() error {
+			return e.Scanner.ScanOptedIn(refreshCtx, providers)
+		})
 	}
-	resp, err := e.Collector.Refresh(ctx, providers, force)
-	if err != nil {
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
 	burningTabs, retries := e.liveActivityForProviders(ctx, providers)

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/antigravity"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog/modelcatalogtest"
 	"github.com/stretchr/testify/assert"
@@ -39,17 +41,19 @@ func testCatalogSource(t testing.TB) CatalogSource {
 	}`)
 }
 
-func testModelSeller(provider leapmuxv1.AgentProvider) string {
-	if provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT {
-		return "github-copilot"
-	}
-	return ""
+func testRegistry(t testing.TB) *agent.Registry {
+	t.Helper()
+	copilot := testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, &stubUsageProvider{})
+	copilot.ModelCatalogProvider = "github-copilot"
+	registry, err := agent.NewRegistry(copilot, antigravity.Registration())
+	require.NoError(t, err)
+	return registry
 }
 
 // resolve estimates the cost of a usage of 2026-12-23.
 func resolve(t testing.TB, model, servingModel string, tokens TokenBuckets, overrides map[string]PriceOverride) (int64, leapmuxv1.UsageCostSource, int64) {
 	t.Helper()
-	return NewPricingResolver(testCatalogSource(t).Catalog(), testModelSeller, overrides).Resolve(PricedUsage{
+	return NewPricingResolver(testCatalogSource(t).Catalog(), testRegistry(t), overrides).Resolve(PricedUsage{
 		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ModelID: model, ServingModelID: servingModel, Day: "2026-12-23", Tokens: tokens,
 	})
 }
@@ -57,7 +61,7 @@ func resolve(t testing.TB, model, servingModel string, tokens TokenBuckets, over
 func TestPricingResolverUsesThePriceOfTheDay(t *testing.T) {
 	t.Parallel()
 
-	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testModelSeller, nil)
+	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testRegistry(t), nil)
 	for day, want := range map[modelcatalog.Day]int64{"2026-12-01": 750_000, "2026-12-31": 750_000, "2027-01-01": 1_500_000} {
 		cost, source, _ := resolver.Resolve(PricedUsage{ModelID: "gemini-3.8-flash", Day: day, Tokens: TokenBuckets{UncachedInput: 1_000_000}})
 		assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CATALOG_ESTIMATE, source, day)
@@ -68,7 +72,7 @@ func TestPricingResolverUsesThePriceOfTheDay(t *testing.T) {
 func TestPricingResolverPrefersTheProviderOfTheAgent(t *testing.T) {
 	t.Parallel()
 
-	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testModelSeller, nil)
+	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testRegistry(t), nil)
 	for provider, want := range map[leapmuxv1.AgentProvider]int64{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT: 10_000_000,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE:    15_000_000,
@@ -97,7 +101,7 @@ func TestPricingResolverAppliesAnOverrideToEachNameOfItsModel(t *testing.T) {
 func TestPricingResolverKeepsACostThatTheProviderStated(t *testing.T) {
 	t.Parallel()
 
-	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testModelSeller, nil)
+	resolver := NewPricingResolver(testCatalogSource(t).Catalog(), testRegistry(t), nil)
 	usage := PricedUsage{ModelID: "claude-opus-4-6", Day: "2026-12-23", Tokens: TokenBuckets{UncachedInput: 1_000_000, CacheRead: 1_000_000}}
 	for name, tc := range map[string]struct {
 		model                       string
@@ -261,4 +265,29 @@ func TestPricingResolverRegressionOverflowAndUniformAliasHops(t *testing.T) {
 	cost, src, _ := resolve(t, "hop-1", "", TokenBuckets{UncachedInput: 1_000_000}, overrides)
 	assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, src)
 	assert.Equal(t, int64(3_000_000), cost)
+}
+
+func TestAntigravityUsageOverrideWithPricedVariant(t *testing.T) {
+	t.Parallel()
+	// Both the family and the variant are separate entries in the test catalog.
+	const family = "claude-opus-4-6"
+	const variant = family + "-max"
+	catalog := testCatalogSource(t).Catalog()
+	registry := testRegistry(t)
+	usage := PricedUsage{
+		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+		ModelID:  variant, Day: "2026-12-21", Tokens: TokenBuckets{UncachedInput: 1_000_000},
+	}
+	cost, _, _ := NewPricingResolver(catalog, registry, nil).Resolve(usage)
+	assert.Equal(t, int64(30_000_000), cost)
+	overrides := map[string]PriceOverride{family: {AliasTarget: "claude-sonnet-4-6"}}
+	cost, source, _ := NewPricingResolver(catalog, registry, overrides).Resolve(usage)
+	assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, source)
+	assert.Equal(t, int64(3_000_000), cost)
+	overrides[variant] = PriceOverride{Rates: modelcatalog.Rates{InputUSDPerMtokMicros: 9_000_000}}
+	resolver := NewPricingResolver(catalog, registry, overrides)
+	cost, _, _ = resolver.Resolve(usage)
+	assert.Equal(t, int64(9_000_000), cost)
+	cost, _, _, _ = resolver.settle(usage, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_PROVIDER_REPORTED, 123)
+	assert.Equal(t, int64(123), cost)
 }

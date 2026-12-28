@@ -85,6 +85,24 @@ SET uncached_input_tokens = sqlc.arg(uncached_input_tokens),
 WHERE agent_provider = sqlc.arg(agent_provider)
   AND dedup_key = sqlc.arg(dedup_key);
 
+-- name: ResolveUsageEventModel :one
+UPDATE usage_events SET model_id = sqlc.arg(model_id)
+WHERE agent_provider = sqlc.arg(agent_provider) AND dedup_key = sqlc.arg(dedup_key)
+  AND source_origin = sqlc.arg(source_origin) AND serving_model_id = sqlc.arg(serving_model_id)
+  AND (model_id = serving_model_id OR model_id = '') AND model_id <> sqlc.arg(model_id)
+RETURNING occurred_at;
+
+-- name: DeleteUsageRollupsForHour :exec
+DELETE FROM usage_hourly_rollups
+WHERE agent_provider = sqlc.arg(agent_provider) AND utc_hour_bucket = sqlc.arg(utc_hour_bucket)
+  AND source_origin = sqlc.arg(source_origin);
+
+-- name: ListUsageEventsForHour :many
+SELECT * FROM usage_events
+WHERE agent_provider = sqlc.arg(agent_provider) AND source_origin = sqlc.arg(source_origin)
+  AND occurred_at >= sqlc.arg(start_at) AND occurred_at < sqlc.arg(end_at)
+ORDER BY occurred_at, id;
+
 -- name: UpsertUsageHourlyRollup :exec
 INSERT INTO usage_hourly_rollups (
     utc_hour_bucket, agent_provider, account_id, model_id, serving_model_id,
@@ -131,7 +149,7 @@ WHERE utc_hour_bucket >= sqlc.arg(start_hour)
   )
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -172,7 +190,7 @@ WHERE occurred_at >= sqlc.arg(start_at)
   )
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -200,7 +218,7 @@ WHERE agent_session_id <> ''
   )
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -230,7 +248,7 @@ WHERE occurred_at >= sqlc.arg(start_at)
   )
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -272,7 +290,7 @@ WHERE (e.parent_session_id <> '' OR e.agent_session_id <> '')
   )
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR e.model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(e.agent_provider AS TEXT) || ':' || e.model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -319,7 +337,7 @@ WHERE parent_session_id <> ''
   AND occurred_at <= sqlc.arg(end_at)
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0
@@ -362,7 +380,7 @@ WHERE (parent_session_id <> '' OR agent_session_id <> '')
   AND occurred_at <= sqlc.arg(end_at)
   AND (
       CAST(sqlc.arg(filter_models) AS INTEGER) = 0
-      OR model_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
+      OR (CAST(agent_provider AS TEXT) || ':' || model_id) IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(models_json) AS TEXT)) AS je)
   )
   AND (
       CAST(sqlc.arg(filter_accounts) AS INTEGER) = 0

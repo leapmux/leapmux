@@ -391,6 +391,10 @@ type Provider interface {
 	// into the runtime's own answer. A decision that does not answer the
 	// prompt fails with ErrInvalidControlDecision.
 	AnswerControlRequest(input ControlAnswerInput) (ControlAnswer, error)
+	// SplitUsageModel separates the model family and effort for Usage.
+	SplitUsageModel(nativeID string) (family, effort string)
+	// UsageModelVariants returns additional native IDs for a family filter.
+	UsageModelVariants(family string) []string
 	// ScanUsageHistory incrementally scans this provider's native on-disk
 	// session transcripts or databases, emitting deduplicated UsageRecord and
 	// UsageAccountInfo values and returning updated resumable cursors.
@@ -518,6 +522,10 @@ func (ProviderDefaults) ResolveResumeHandle(handle, _ string) (string, error) {
 func (ProviderDefaults) ListStoredSessions(context.Context, StoredSessionQuery) ([]StoredSession, error) {
 	return nil, nil
 }
+
+func (ProviderDefaults) SplitUsageModel(nativeID string) (string, string) { return nativeID, "" }
+
+func (ProviderDefaults) UsageModelVariants(string) []string { return nil }
 
 func (ProviderDefaults) ScanUsageHistory(context.Context, UsageScanQuery, func(UsageRecord) error, func(UsageAccountInfo) error) (UsageScanResult, error) {
 	return UsageScanResult{}, nil

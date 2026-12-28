@@ -65,9 +65,8 @@ type PricedUsage struct {
 // PricingResolver estimates the cost of usage from one version of the model catalog and one set of overrides. A query
 // makes one for all of its rows, so a new catalog never changes the prices in the middle of an answer.
 type PricingResolver struct {
-	catalog *modelcatalog.Catalog
-	// sellerOf returns the catalog provider that an agent buys its models from. See agent.Registration.ModelCatalogProvider.
-	sellerOf  func(leapmuxv1.AgentProvider) string
+	catalog   *modelcatalog.Catalog
+	registry  *agent.Registry
 	overrides map[string]PriceOverride
 	// found holds each answer of lookupModel. A long period has many rows and few models.
 	found map[modelOnDay]modelPrice
@@ -86,10 +85,10 @@ type modelPrice struct {
 }
 
 // NewPricingResolver returns a PricingResolver for one goroutine.
-func NewPricingResolver(catalog *modelcatalog.Catalog, sellerOf func(leapmuxv1.AgentProvider) string, overrides map[string]PriceOverride) *PricingResolver {
+func NewPricingResolver(catalog *modelcatalog.Catalog, registry *agent.Registry, overrides map[string]PriceOverride) *PricingResolver {
 	return &PricingResolver{
 		catalog:   catalog,
-		sellerOf:  sellerOf,
+		registry:  registry,
 		overrides: normalizeOverridesMap(overrides),
 		found:     make(map[modelOnDay]modelPrice),
 	}
@@ -152,12 +151,25 @@ func (r *PricingResolver) lookupModel(provider leapmuxv1.AgentProvider, name str
 	return modelcatalog.Rates{}, source, false
 }
 
+func (r *PricingResolver) modelFamily(provider leapmuxv1.AgentProvider, nativeID string) string {
+	family, _ := r.registry.Plugin(provider).SplitUsageModel(nativeID)
+	return family
+}
+
 // lookupHop returns the override of a name, or else the rates of the catalog.
 //
 // An override of any name of the model applies: with an override of claude-opus-5-6, an agent that reports opus has it
 // also.
 func (r *PricingResolver) lookupHop(provider leapmuxv1.AgentProvider, name string, day modelcatalog.Day) (*PriceOverride, modelcatalog.Rates, bool) {
-	seller := r.sellerOf(provider)
+	seller := r.registry.ModelCatalogProvider(provider)
+	// An exact variant override wins over the family override, even when
+	// the catalog gives that variant its own price.
+	family := r.modelFamily(provider, name)
+	if family != name {
+		if override := r.firstOverride(modelcatalog.NormalizeKey(name), modelcatalog.NormalizeKey(family)); override != nil {
+			return override, modelcatalog.Rates{}, false
+		}
+	}
 	if override := r.firstOverride(r.catalog.Forms(seller, name)...); override != nil {
 		return override, modelcatalog.Rates{}, false
 	}

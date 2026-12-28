@@ -65,7 +65,7 @@ export const topRow = style({
 
 export const titleBlock = style({
   display: 'flex',
-  alignItems: 'baseline',
+  alignItems: 'center',
   gap: 'var(--space-2)',
   flexWrap: 'wrap',
   minWidth: 0,
@@ -98,7 +98,7 @@ export const filterRow = style({
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
-  gap: 'var(--space-2)',
+  gap: 'var(--space-1)',
   paddingBottom: 'var(--space-3)',
   marginBottom: 'var(--space-3)',
   borderBottom: '1px solid var(--border)',
@@ -145,59 +145,6 @@ export const outlineToggleActive = style({
   },
 })
 
-export const workerHealth = style({
-  'marginLeft': 'auto',
-  'display': 'inline-flex',
-  'alignItems': 'center',
-  'flexWrap': 'wrap',
-  'gap': 'var(--space-1)',
-  'fontSize': 'var(--text-section-header)',
-  'color': 'var(--muted-foreground)',
-  '@container': {
-    [`${usageContainer} (max-width: 480px)`]: {
-      marginLeft: 0,
-      width: '100%',
-    },
-  },
-})
-
-export const workerPill = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: '2px var(--space-2)',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-section-header)',
-  lineHeight: 1.3,
-})
-
-export const workerPillButton = style([
-  controlReset,
-  workerPill,
-  {
-    cursor: 'pointer',
-    transition: 'background-color var(--transition-fast), border-color var(--transition-fast)',
-    selectors: {
-      '&:hover': {
-        backgroundColor: 'var(--secondary)',
-        color: 'var(--foreground)',
-      },
-      '&:focus-visible': {
-        outline: '2px solid var(--ring)',
-        outlineOffset: '1px',
-      },
-    },
-  },
-])
-
-export const workerPillExcluded = style({
-  opacity: 0.55,
-  textDecoration: 'line-through',
-})
-
 export const dot = style({
   width: '7px',
   height: '7px',
@@ -205,9 +152,6 @@ export const dot = style({
   display: 'inline-block',
   flexShrink: 0,
 })
-
-export const dotOk = style({ backgroundColor: 'var(--success)' })
-export const dotMuted = style({ backgroundColor: 'var(--muted-foreground)' })
 
 // Inline banners (custom range, scan consent, status notices)
 export const inlineBanner = style({
@@ -530,7 +474,6 @@ export const heroGrid = style({
   'gridTemplateColumns': 'minmax(250px, 310px) minmax(0, 1fr)',
   'gap': 'var(--space-4)',
   'marginBottom': 'var(--space-4)',
-  'alignItems': 'start',
   '@container': {
     [`${usageContainer} (max-width: 720px)`]: {
       gridTemplateColumns: 'minmax(0, 1fr)',
@@ -539,6 +482,8 @@ export const heroGrid = style({
 })
 
 export const heroCard = style({
+  display: 'flex',
+  flexDirection: 'column',
   backgroundColor: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-large)',
@@ -598,11 +543,24 @@ export const honestNote = style({
   marginBottom: 'var(--space-3)',
 })
 
+// On wide tiles the chart sets the row height. Additional agents scroll
+// inside the card. Stacked cards can use their natural height.
 export const providerRank = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '2px',
-  marginTop: 'var(--space-2)',
+  'flex': '1 1 0px',
+  'contain': 'size',
+  'minHeight': '3rem',
+  'overflowY': 'auto',
+  '@container': {
+    [`${usageContainer} (max-width: 720px)`]: {
+      flex: '0 1 auto',
+      contain: 'none',
+      maxHeight: '16rem',
+    },
+  },
+  'display': 'flex',
+  'flexDirection': 'column',
+  'gap': '2px',
+  'marginTop': 'var(--space-2)',
 })
 
 export const rankRow = style([
@@ -610,6 +568,8 @@ export const rankRow = style([
   {
     display: 'grid',
     gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+    flexShrink: 0,
+    lineHeight: 1.25,
     alignItems: 'center',
     gap: 'var(--space-2)',
     padding: 'var(--space-1) var(--space-2)',
@@ -1353,6 +1313,12 @@ export const emptyPane = style({
   backgroundColor: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-large)',
+})
+
+export const loadingOverview = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
 })
 
 export const loadMoreWrap = style({

@@ -38,6 +38,7 @@ import {
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
 import { createUsageStore } from '~/stores/usage.store'
 import { clippedText } from '~/styles/shared.css'
+import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { withPreferences } from '~/test-support/preferencesProvider'
@@ -490,6 +491,21 @@ function setupHarness(opts?: {
 }
 
 describe('UsageTabView', () => {
+  it('shows a spinner before the loading message only while waiting for the first overview', async () => {
+    const { rpc, store, workers } = setupHarness()
+    const result = deferred<ReturnType<typeof makeFixtureOverview>>()
+    rpc.queryUsageOverview.mockReturnValueOnce(result.promise)
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    const loading = screen.getByText('Loading usage overview…')
+    expect(loading.firstElementChild).toHaveClass('lucide-loader-circle')
+    expect(loading).toHaveAttribute('role', 'status')
+    result.resolve(makeFixtureOverview())
+    await screen.findByTestId('usage-hero-value')
+    expect(loading).not.toBeInTheDocument()
+  })
+
   it('switches between overview, limits, and sessions modes and honors usageModeTarget', async () => {
     const { store, workers } = setupHarness()
     const tabMetadata = createTabMetadataStore()
@@ -783,6 +799,35 @@ describe('UsageTabView', () => {
     })
   })
 
+  it('shows the primary model efforts and keeps the native variant separate from the turn label', async () => {
+    const { rpc, store, workers } = setupHarness()
+    const agentProvider = AgentProvider.ANTIGRAVITY_CLI
+    const agentSessionId = 'neon'
+    const modelId = 'gemini-4-neon'
+    rpc.queryUsageSessions.mockResolvedValue(create(QueryUsageSessionsResponseSchema, {
+      sessions: [{ agentSessionId, agentProvider, primaryModelId: modelId, primaryModelEfforts: ['high', 'low'] }],
+    }))
+    rpc.queryUsageSessionTurns.mockResolvedValue(create(QueryUsageSessionTurnsResponseSchema, {
+      turns: [
+        { id: 'one', agentSessionId, agentProvider, modelId, effort: 'low', nativeModelId: 'gemini-4-neon-low', servingModelId: 'wire' },
+        { id: 'two', agentSessionId, agentProvider, modelId: 'gemini-3.5-flash-lite' },
+      ],
+    }))
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    fireEvent.click(screen.getByRole('radio', { name: 'Sessions' }))
+    const toggle = await screen.findByTestId('usage-session-toggle-neon')
+    expect(toggle).toHaveTextContent('gemini-4-neon · Effort: high, low')
+    fireEvent.click(toggle)
+    await screen.findByText('Effort: low')
+    const turns = screen.getByTestId('usage-session-turns-neon')
+    expect(turns).toHaveTextContent(modelId)
+    expect(turns).toHaveTextContent('gemini-3.5-flash-lite')
+    expect(turns).not.toHaveTextContent('gemini-4-neon-low')
+    expect(turns).not.toHaveTextContent('wire')
+  })
+
   it('expands sessions to show root turns and nested child subagents with jump and open child actions', async () => {
     const { rpc, store, workers } = setupHarness()
     const onFocusTab = vi.fn()
@@ -814,7 +859,7 @@ describe('UsageTabView', () => {
       expect(rpc.queryUsageSessionTurns).toHaveBeenCalledWith(
         'w-imac',
         { agentProvider: AgentProvider.CLAUDE_CODE, agentSessionId: 'sess-root-1' },
-        undefined,
+        { signal: expect.any(AbortSignal) },
       )
       const turnsRegion = screen.getByTestId('usage-session-turns-sess-root-1')
       expect(turnsRegion.textContent).toContain('Turn #1 (Root)')
@@ -826,6 +871,8 @@ describe('UsageTabView', () => {
 
     fireEvent.click(screen.getByTestId('usage-open-child-turn-child-sql'))
     expect(onFocusTab).toHaveBeenCalledWith('agent-child-sql')
+    fireEvent.click(screen.getByTestId('usage-session-toggle-sess-ext-2'))
+    expect(rpc.queryUsageSessionTurns).toHaveBeenCalledTimes(2)
   })
 
   it('classifies direct child subagent turns with an empty role as nested children', async () => {
@@ -891,39 +938,24 @@ describe('UsageTabView', () => {
     expect(onFocusTab).toHaveBeenCalledWith('agent-child-unnamed')
   })
 
-  it('toggles cached offline worker data via the offline worker health pill and supports export', async () => {
+  it('selects multiple Workers and shows offline status in the filter before export', async () => {
     const { store, workers } = setupHarness()
-    // Seed an offline cached overview for w-mbp by querying it while online once, then marking offline.
     const spyQueryOverview = vi.spyOn(store, 'queryOverview')
-
-    const { container } = render(withPreferences(() => (
-      <UsageTabView
-        tabId="usage-tab-1"
-        visible
-        workers={workers}
-        store={store}
-        now={() => FIXED_NOW}
-      />
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
     )))
-
-    await waitFor(() => {
-      expect(screen.getByTestId('usage-hero-value').textContent).toBe('70.0M')
-    })
-
-    const offlinePill = container.querySelector('button[data-worker-pill="w-mbp"]') as HTMLButtonElement
-    expect(offlinePill).toBeTruthy()
-    expect(offlinePill.getAttribute('data-excluded')).toBe('false')
-
-    fireEvent.click(offlinePill)
-    await waitFor(() => {
-      expect(offlinePill.getAttribute('data-excluded')).toBe('true')
-      const lastOpts = spyQueryOverview.mock.calls.at(-1)?.[1]
-      expect(lastOpts?.excludeOfflineWorkerIds?.has('w-mbp')).toBe(true)
-    })
-
-    await waitFor(() => {
-      expect(screen.getByTestId('usage-hero-value').textContent).toBe('70.0M')
-    })
+    await screen.findByTestId('usage-hero-value')
+    expect(screen.queryByTestId('usage-worker-health')).toBeNull()
+    fireEvent.click(screen.getByTestId('usage-filter-worker'))
+    const selectWorker = (name: RegExp) => fireEvent.click(screen.getByRole('menuitemcheckbox', { name, hidden: true }))
+    selectWorker(/imac/)
+    selectWorker(/devbox/)
+    expect(spyQueryOverview.mock.calls.at(-1)?.[1].workers.map(w => w.id)).toEqual(['w-imac', 'w-devbox'])
+    selectWorker(/macbook-air.*offline/i)
+    selectWorker(/devbox/)
+    expect(spyQueryOverview.mock.calls.at(-1)?.[1].workers.map(w => w.id)).toEqual(['w-imac', 'w-mbp'])
+    selectWorker(/All Workers/)
+    expect(spyQueryOverview.mock.calls.at(-1)?.[1].workers).toEqual(workers)
 
     // Trigger CSV and JSON exports.
     fireEvent.click(screen.getByTestId('usage-export-csv'))
@@ -970,6 +1002,90 @@ describe('UsageTabView', () => {
 
     expect(screen.getByRole('alert').textContent).toContain('Input rate must be a non-negative number.')
     expect(rpc.setUsagePriceOverride).not.toHaveBeenCalled()
+  })
+
+  it('resets the agent filter from the ranking and combines agent, model and workspace filters', async () => {
+    const { rpc, store, workers } = setupHarness()
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    const rank = await screen.findByTestId('usage-provider-rank')
+    const row = () => rank.querySelector('button')!
+    fireEvent.click(row())
+    expect(screen.getByText(/Click to reset/)).toBeTruthy()
+    expect(row()).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(row())
+    expect(screen.getByText(/Click to filter/)).toBeTruthy()
+    const select = (name: RegExp) => fireEvent.click(screen.getByRole('menuitemcheckbox', { name, hidden: true }))
+    fireEvent.click(screen.getByTestId('usage-filter-provider'))
+    select(/^Codex$/)
+    select(/^Claude Code$/)
+    fireEvent.click(screen.getByTestId('usage-filter-model'))
+    select(/claude-opus-4-6/)
+    await waitFor(() => expect(rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter.modelIds).toEqual(['claude-opus-4-6']))
+    select(/GLM-5.3-Flash/)
+    fireEvent.click(screen.getByTestId('usage-filter-workspace'))
+    select(/infra\/deploy/)
+    select(/leapmux\/leapmux/)
+    const filter = rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter
+    expect(filter.providers).toEqual([AgentProvider.CODEX, AgentProvider.CLAUDE_CODE])
+    expect(filter.modelIds).toEqual(['claude-opus-4-6', 'GLM-5.3-Flash'])
+    expect(filter.workspaceHints).toEqual(['infra/deploy', 'leapmux/leapmux'])
+    fireEvent.click(screen.getByRole('radio', { name: 'Sessions' }))
+    expect(rpc.queryUsageSessions.mock.calls.at(-1)?.[1].filter).toEqual(filter)
+  })
+
+  it('keeps the other models available after the Worker narrows the result', async () => {
+    const { rpc, store, workers } = setupHarness()
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => FIXED_NOW} />
+    )))
+    await screen.findByTestId('usage-hero-value')
+    const narrowed = makeFixtureOverview()
+    narrowed.buckets.pop()
+    rpc.queryUsageOverview.mockResolvedValueOnce(narrowed)
+    fireEvent.click(screen.getByTestId('usage-filter-model'))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /claude-opus-4-6/, hidden: true }))
+    await waitFor(() => expect(screen.getByTestId('usage-hero-value')).toHaveTextContent('60.0M'))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /GLM-5.3-Flash/, hidden: true }))
+    expect(rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter.modelIds).toEqual(['claude-opus-4-6', 'GLM-5.3-Flash'])
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /All models/, hidden: true }))
+    expect(rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter.modelIds).toEqual([])
+  })
+
+  it('refreshes the current range, sessions and selected limits without resetting filters', async () => {
+    const { rpc, store, workers } = setupHarness()
+    let now = FIXED_NOW
+    render(withPreferences(() => (
+      <UsageTabView tabId="usage" visible workers={workers} store={store} now={() => now} />
+    )))
+    await screen.findByTestId('usage-hero-value')
+    fireEvent.click(screen.getByTestId('usage-filter-provider'))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /^Codex$/, hidden: true }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Sessions' }))
+    await screen.findByTestId('usage-sessions-pane')
+    const refresh = screen.getByTestId('usage-refresh')
+    await waitFor(() => expect(refresh).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('usage-session-toggle-sess-root-1'))
+    await screen.findByText('Turn #1 (Root)')
+    rpc.queryUsageSessionTurns.mockClear()
+    const prevEnd = rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter.endRfc3339
+    now = new Date(now.getTime() + 86_400_000)
+    rpc.queryUsageSessions.mockClear()
+    rpc.refreshUsageQuotas.mockClear()
+    fireEvent.click(refresh)
+    await waitFor(() => expect(rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter.endRfc3339).not.toBe(prevEnd))
+    expect(rpc.queryUsageSessions).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(rpc.queryUsageSessionTurns).toHaveBeenCalledOnce())
+    expect(rpc.refreshUsageQuotas).toHaveBeenCalledTimes(2)
+    expect(rpc.refreshUsageQuotas.mock.calls[0]?.[1]).toEqual({ providers: [AgentProvider.CODEX], force: true, scanHistory: true })
+    await waitFor(() => expect(refresh).not.toBeDisabled())
+    fireEvent.click(screen.getByRole('radio', { name: 'Limits' }))
+    expect(screen.queryByTestId('usage-filter-model')).toBeNull()
+    expect(screen.queryByTestId('usage-scope-toggle')).toBeNull()
+    fireEvent.click(refresh)
+    expect(rpc.refreshUsageQuotas.mock.calls.at(-1)?.[1]).toEqual({ providers: [AgentProvider.CODEX], force: true })
+    await waitFor(() => expect(refresh).not.toBeDisabled())
   })
 
   it('triggers a cached on-demand quota refresh when opened and skips offline workers', async () => {
@@ -1111,6 +1227,17 @@ describe('UsageTabView', () => {
 
   it('uses canonical account filters, explicit unassigned workspace flag, and Worker-computed or hidden burning-tab context percent', async () => {
     const { rpc, store, workers } = setupHarness()
+    const overview = makeFixtureOverview()
+    overview.accounts.push(create(UsageAccountSchema, {
+      id: 'acc-zcode',
+      agentProvider: AgentProvider.ZCODE,
+      identityKey: 'zcode:home',
+      displayLabel: 'Home',
+    }))
+    overview.buckets[1]!.workspaceHint = ''
+    overview.buckets[1]!.workingDir = ''
+    rpc.queryUsageOverview.mockImplementation(async workerId =>
+      workerId === 'w-imac' ? overview : create(QueryUsageOverviewResponseSchema))
     store.applyLiveActivity('w-imac', create(UsageLiveActivityLevelSchema, {
       burningTabs: [
         create(UsageBurningTabSchema, {
@@ -1166,13 +1293,26 @@ describe('UsageTabView', () => {
     // ALTITUDE-3: Selecting an account sends canonical (agentProvider, identityKey) rather than local accountIds.
     const accountTrigger = screen.getByTestId('usage-filter-account')
     fireEvent.click(accountTrigger)
-    const claudeAcctOption = await screen.findByRole('menuitemradio', { name: /Claude Code · Work/, hidden: true })
+    const claudeAcctOption = await screen.findByRole('menuitemcheckbox', { name: /Claude Code · Work/, hidden: true })
     fireEvent.click(claudeAcctOption)
     await waitFor(() => {
       const lastCall = rpc.queryUsageOverview.mock.calls.at(-1)
       expect(lastCall?.[1]?.filter?.accounts).toEqual([
         { agentProvider: AgentProvider.CLAUDE_CODE, identityKey: 'claude-work-key' },
       ])
+    })
+
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /ZCode · Home/, hidden: true }))
+    fireEvent.click(screen.getByTestId('usage-filter-workspace'))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Unassigned/, hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /leapmux\/leapmux/, hidden: true }))
+    expect(rpc.queryUsageOverview.mock.calls.at(-1)?.[1].filter).toMatchObject({
+      accounts: [
+        { agentProvider: AgentProvider.CLAUDE_CODE, identityKey: 'claude-work-key' },
+        { agentProvider: AgentProvider.ZCODE, identityKey: 'zcode:home' },
+      ],
+      workspaceHints: ['leapmux/leapmux'],
+      includeUnassignedWorkspace: true,
     })
 
     // ALTITUDE-6: Limits pane takes the percent that the Worker computed from the compaction threshold (100k / 167k),
