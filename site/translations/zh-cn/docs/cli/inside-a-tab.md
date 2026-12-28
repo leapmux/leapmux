@@ -3,7 +3,7 @@ title: "标签页内的命令"
 description: "了解 LeapMux 的标签页为智能体或脚本提供的内容：leapmux 命令、登录信息，以及存放临时文件的文件夹，并了解标签页无法执行的操作。"
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 在 LeapMux 标签页中运行的智能体或脚本无需任何设置，即可使用 `leapmux` 命令。本页说明标签页为命令提供了什么、会拒绝哪些操作，以及脚本如何向您报告工作情况。
@@ -91,15 +91,19 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 ## 向用户报告进展 {#tell-the-user-what-happens}
 
-在标签页标题旁边显示状态。在您清除状态、标签页关闭或该机器上的 LeapMux 停止之前，状态会一直显示：
+为每个脚本指定不同的 `--key` 值。标签页会显示最近设置的状态条目。再次使用同一个键设置状态时，会替换整个条目。清除该键对应的条目后，如果还有其他条目，标签页会显示其中最近设置的一条。
+
+在以下示例中，脚本先报告进度，再显示测试失败的状态，最后清除自己的条目。
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-可用的色调为 `neutral`、`success`、`warning` 和 `error`。
+可用的色调为 `neutral`、`success`、`warning` 和 `error`。省略 `--progress` 会移除条目中的百分比。条目会一直保留，直到您替换或清除该条目、标签页关闭或该标签页所属的 Worker 停止运行。
+
+如需[在自己的技能中显示里程碑](/docs/cli/agent-skills/#show-milestones-in-your-own-skills)，请使用 `leapmux guide tab-status` 向智能体提供内置指南。
 
 向每个打开的 LeapMux 窗口发送通知。如果您开启了 **Desktop notifications**，窗口隐藏时还会收到桌面通知：
 

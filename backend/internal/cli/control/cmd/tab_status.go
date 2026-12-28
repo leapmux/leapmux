@@ -21,13 +21,14 @@ too. The most recently set status is visible.
 Give each reporter a --key to keep its status separate. Setting a key again
 replaces its previous status. Without --key, the command uses "default".
 
---progress adds a progress ring, from 0 to 100. Without it, the status shows
-no progress. --tone colors the status: neutral (the default), success,
-warning or error.
+--progress sets a percentage from 0 to 100. Omit it to remove the percentage
+from this entry. --tone selects neutral (the default), success, warning or error.
 
 The status stays until "tab status clear" removes its key, the tab closes, or
 the tab's Worker stops. Use "tab status list" to see all keys. The Worker
-reports its limits on the status text and keys when it refuses a request.`
+reports its limits on the status text and keys when it refuses a request.
+
+Run "leapmux guide tab-status" for milestones, nested skills and outcomes.`
 
 // maxTabStatusProgress is the progress of finished work. TabStatus states its
 // progress from 0 to 100, so this bound is the meaning of a percentage rather

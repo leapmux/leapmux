@@ -98,15 +98,19 @@ A child can use another folder, another worktree, or another machine.
 Show the progress of a long script on its tab with `leapmux tab status set self "Running tests" --progress 40`.
 {{< /tip-of-the-day >}}
 
-Show a status beside the title of the tab. It stays until you clear it, the tab closes, or LeapMux stops on that machine:
+Give each script its own `--key`. The tab shows the most recent entry. Setting the same key again replaces the whole entry. When you clear that key, the tab shows the most recent remaining entry, if any.
+
+In this example, the script reports progress, shows a failure, and clears its own entry.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-The tones are `neutral`, `success`, `warning`, and `error`.
+The tones are `neutral`, `success`, `warning`, and `error`. Omitting `--progress` removes the percentage from the entry. An entry stays until you replace or clear it, the tab closes, or its Worker stops.
+
+To [show milestones in your own skills](/docs/cli/agent-skills/#show-milestones-in-your-own-skills), give your agent the built-in guide with `leapmux guide tab-status`.
 
 {{< tip-of-the-day >}}
 End a long command with `; leapmux notify "Build done"` in a terminal tab. LeapMux tells you when it is complete.

@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "讓您的程式開發代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 7 個技能。
@@ -21,7 +21,7 @@ source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 | 保存計畫、報告或設計稿 | `/leapmux-artifacts Write a migration plan` | 結果會以 [artifact](/docs/workspace/artifacts/) 的形式開啟，並保留各個版本。 |
 | 了解 LeapMux 或排除其中的問題 | `/leapmux-help Why is my machine offline?` | 您的代理程式會閱讀這份文件，並進行不會變更任何內容的檢查。 |
 
-多個代理程式協同工作時，每個代理程式都可以在[自己的分頁標題旁顯示狀態](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，說明目前正在執行的工作。負責協調的代理程式在分頁上顯示的數字只反映目前階段的進度。例如，`2/3 reviews` 表示 3 個負責審查的代理程式中，已有 2 個提交報告。負責協調的代理程式還需要檢查報告中指出的問題。
+多個代理程式協同工作時，每個代理程式都可以在[自己的分頁標題旁顯示狀態](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，說明目前正在執行的工作。內建技能會在每個回合結束時清除這些暫時顯示的狀態。負責協調的代理程式在分頁上顯示的數字只反映目前階段的進度。例如，`2/3 reviews` 表示 3 個負責審查的代理程式中，已有 2 個提交報告。負責協調的代理程式還需要檢查報告中指出的問題。
 
 第七個技能 `leapmux` 說明 `leapmux` 命令。其他技能都會使用此技能。當您提出其他要求時，例如「Open a terminal and start the dev server」（開啟終端機並啟動開發伺服器），代理程式也會讀取此技能。
 
@@ -30,6 +30,20 @@ source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 - 這些技能會使用 `leapmux` 命令。LeapMux Desktop 的 `.AppImage` 不包含此命令，因此技能在其中無法運作。
 
 如需完整範例，請參閱[平行執行代理程式](/docs/guides/parallel-agents/)與[取得第二意見](/docs/guides/second-opinion-review/)。
+
+## 在自己的技能中顯示里程碑 {#show-milestones-in-your-own-skills}
+
+告訴代理程式這項任務有哪些里程碑。若要了解如何回報里程碑，包括技能呼叫其他技能或等待核准時的做法，請參閱[分頁狀態指南](/skills/leapmux/references/tab-status.md)。即使您從未安裝過技能，CLI 也內含這份指南。
+
+您可以將下列規則加入代理程式的指示檔，例如 `AGENTS.md`。
+
+> 如果操作手冊或任務說明列出了要在分頁上顯示的里程碑，且環境變數 `LEAPMUX_CONTROL_SOCK` 已設定且值不為空，請執行 `leapmux guide tab-status`，並遵循回報里程碑的規則。只有在自己的分頁中執行該任務的代理程式才能回報進度。
+
+接著，在技能或任務說明中列出要讓代理程式回報的里程碑。以下以發布新版本為例。
+
+> 以 `release` 的身分回報進度。進度為 0% 時顯示 `Preparing`。驗證期間顯示 `Verifying`，並根據已完成的檢查項目數，將進度從 20% 逐步調整至 80%。開始發布時顯示 `Publishing`，進度為 80%。只有在發布成功後，才顯示 `Released` 並將進度設為 100%。
+
+代理程式會執行設定狀態的命令。最終結果會一直顯示在分頁上，直到有人取代或清除該筆狀態、分頁關閉，或該分頁所屬的 Worker 停止執行為止。
 
 ## 安裝技能 {#install-the-skills}
 

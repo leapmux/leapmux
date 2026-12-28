@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Enseñe a sus agentes de programación a usar LeapMux: dividir una tarea entre varios agentes, pedir una segunda opinión, traspasar trabajo y publicar artefactos."
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 Con las Agent Skills, un agente puede hacer en LeapMux lo que usted hace manualmente: iniciar otros agentes, esperarlos, responder a sus preguntas y combinar su trabajo. Una skill es un archivo de texto con instrucciones que un agente de programación lee cuando las necesita. LeapMux incluye siete.
@@ -21,7 +21,7 @@ Primero, siga los pasos de [Instalar las skills](#install-the-skills). Después,
 | Conservar un plan, un informe o una maqueta | `/leapmux-artifacts Write a migration plan` | El resultado se abre como [artefacto](/docs/workspace/artifacts/) con versiones. |
 | Aprender o reparar algo en LeapMux | `/leapmux-help Why is my machine offline?` | Su agente lee esta documentación y hace comprobaciones que no cambian nada. |
 
-Cuando varios agentes trabajan juntos, cada uno puede mostrar un [estado junto al título de su pestaña](/docs/cli/inside-a-tab/#tell-the-user-what-happens) para indicar qué está haciendo. El contador de la pestaña del agente coordinador se refiere solo a la fase actual. Por ejemplo, `2/3 reviews` significa que dos de los tres revisores ya han entregado sus informes. El agente coordinador aún debe comprobar los problemas señalados.
+Cuando varios agentes trabajan juntos, cada uno puede mostrar un [estado junto al título de su pestaña](/docs/cli/inside-a-tab/#tell-the-user-what-happens) para indicar qué está haciendo. Las skills integradas borran estos estados temporales al final de cada turno. El contador de la pestaña del agente coordinador se refiere solo a la fase actual. Por ejemplo, `2/3 reviews` significa que dos de los tres revisores ya han entregado sus informes. El agente coordinador aún debe comprobar los problemas señalados.
 
 La séptima skill, `leapmux`, explica el comando `leapmux`. Las demás la usan, y un agente también la lee cuando usted pide otra cosa, como “Abra una terminal e inicie el servidor de desarrollo”.
 
@@ -30,6 +30,20 @@ La séptima skill, `leapmux`, explica el comando `leapmux`. Las demás la usan, 
 - Las skills usan el comando `leapmux`. No funcionan en el `.AppImage` de LeapMux Desktop, que no lo contiene.
 
 Las páginas [Ejecutar agentes en paralelo](/docs/guides/parallel-agents/) y [Obtener una segunda opinión](/docs/guides/second-opinion-review/) muestran ejemplos completos.
+
+## Mostrar hitos en sus propias skills {#show-milestones-in-your-own-skills}
+
+Indique al agente los hitos de la tarea. La [guía sobre el estado de la pestaña](/skills/leapmux/references/tab-status.md) explica cómo mostrarlos, incluso cuando una skill llama a otra o espera una aprobación. La CLI incluye la guía aunque nunca haya instalado las skills.
+
+Puede añadir esta regla a las instrucciones del agente, por ejemplo, en `AGENTS.md`.
+
+> Si un procedimiento o una tarea especifica qué hitos mostrar en la pestaña y la variable `LEAPMUX_CONTROL_SOCK` está definida y no está vacía, ejecute `leapmux guide tab-status` y siga las reglas sobre los hitos. Solo el agente que ejecuta la tarea en su propia pestaña informa del progreso.
+
+A continuación, indique los hitos al agente en una skill o en la descripción de la tarea. En este ejemplo, la tarea consiste en publicar una versión.
+
+> Use el rol `release` para informar del progreso. Muestre `Preparing` al 0 %. Muestre `Verifying` del 20 % al 80 % y calcule el porcentaje según el número de comprobaciones completadas. Muestre `Publishing` al 80 %. Muestre `Released` al 100 % solo cuando la publicación se haya completado correctamente.
+
+El agente ejecuta los comandos de estado. El resultado final sigue visible en la pestaña hasta que alguien sustituya o borre la entrada, se cierre la pestaña o se detenga el Worker de esa pestaña.
 
 ## Instalar las skills {#install-the-skills}
 

@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "让编程智能体学会使用 LeapMux：将任务拆分给多个智能体、听取其他智能体的意见、移交工作，以及发布 artifact。本页还介绍技能的安装与更新。"
 type: docs
 weight: 7
-source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
+source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 ---
 
 借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含七个技能。
@@ -21,7 +21,7 @@ source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 | 保存计划、报告或界面原型 | `/leapmux-artifacts Write a migration plan` | 结果以带有版本记录的 [artifact](/docs/workspace/artifacts/) 形式打开。 |
 | 了解 LeapMux 的功能或修复问题 | `/leapmux-help Why is my machine offline?` | 您的智能体会阅读本文档，并进行不更改任何内容的检查。 |
 
-多个智能体协作时，每个智能体都可以在[自己的标签页标题旁显示状态](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，说明自己正在做什么。负责协调的智能体在标签页上显示的计数只反映当前阶段的进度。例如，`2/3 reviews` 表示三个审查智能体中已有两个提交了报告。负责协调的智能体还需要核实报告中指出的问题。
+多个智能体协作时，每个智能体都可以在[自己的标签页标题旁显示状态](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，说明自己正在做什么。内置技能会在每个轮次结束时清除这些临时状态。负责协调的智能体在标签页上显示的计数只反映当前阶段的进度。例如，`2/3 reviews` 表示三个审查智能体中已有两个提交了报告。负责协调的智能体还需要核实报告中指出的问题。
 
 第七个技能 `leapmux` 说明 `leapmux` 命令的用法。其他技能都会用到它。当您提出其他请求时，例如“打开终端并启动开发服务器”，智能体也会读取它。
 
@@ -30,6 +30,20 @@ source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 - 这些技能使用 `leapmux` 命令。它们在 LeapMux Desktop 的 `.AppImage` 中无法使用，因为其中不包含该命令。
 
 [并行运行智能体](/docs/guides/parallel-agents/)和[听取另一个智能体的意见](/docs/guides/second-opinion-review/)提供了完整的示例。
+
+## 在自己的技能中显示里程碑 {#show-milestones-in-your-own-skills}
+
+告诉智能体任务有哪些里程碑。[标签页状态指南](/skills/leapmux/references/tab-status.md)说明了如何报告各个里程碑，包括技能调用其他技能或等待审批时的处理方式。即使您从未安装过技能，CLI 也自带这份指南。
+
+可以将以下规则写入智能体的指令文件，例如 `AGENTS.md`。
+
+> 如果操作手册或任务说明指定了要在标签页上显示的里程碑，同时 `LEAPMUX_CONTROL_SOCK` 已设置且非空，请运行 `leapmux guide tab-status` 并遵循里程碑报告规则。只有在自己的标签页中执行该任务的智能体才能报告进度。
+
+然后，在技能或任务说明中为智能体指定里程碑。下面以发布新版本为例。
+
+> 以 `release` 的身份报告进度。进度为 0% 时显示 `Preparing`。验证期间显示 `Verifying`，根据已完成的检查项数将进度从 20% 更新到 80%。开始发布时，进度为 80%，显示 `Publishing`。只有在发布成功后，才将进度设为 100% 并显示 `Released`。
+
+智能体会运行状态命令。最终结果会一直显示在标签页上，直到有人替换或清除该条目、标签页关闭或该标签页所属的 Worker 停止运行。
 
 ## 安装技能 {#install-the-skills}
 

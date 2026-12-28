@@ -7,6 +7,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { checkoutPlaceKey } from './branchKeys'
 import {
   anyTabHasNotification,
@@ -17,6 +18,7 @@ import {
   NO_BRANCH_LABEL,
   sumDiffStatsFromTabs,
   tabBuildKey,
+  tabChildCounts,
   workerProjectionsEqual,
 } from './workspaceTabTree.model'
 
@@ -606,6 +608,29 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const place = checkoutsOf(buildTree(tabs, repoGitStore, ['tile-1', 'tile-2']))[0]!
     expect(place.nodes.map(n => n.tab.id)).toEqual(['a', 'c', 'b'])
+  })
+})
+
+describe('tabChildCounts', () => {
+  it('counts direct children across tiles and uses native parents once known', () => {
+    const root = makeAgent({ id: 'root' })
+    const child = makeTerminal({ id: 'shell', parentTabId: 'root', tileId: 'other-tile' })
+    const native = makeAgent({ id: 'nested', nativeRootAgentId: 'root' })
+    const grandchild = makeAgent({ id: 'deep', parentAgentId: 'nested', nativeRootAgentId: 'root' })
+    expect(tabChildCounts([grandchild, native, child, root])).toEqual({
+      [tabKey(root)]: 2,
+      [tabKey(native)]: 1,
+    })
+  })
+
+  it('excludes cycles, absent parents and tabs in other workspaces', () => {
+    expect(tabChildCounts([])).toEqual({})
+    expect(tabChildCounts([
+      makeAgent({ id: 'a', parentTabId: 'b' }),
+      makeAgent({ id: 'b', parentTabId: 'a' }),
+      makeTerminal({ id: 'x', parentTabId: 'a', workspaceId: 'other' }),
+      makeTerminal({ id: 'orphan', parentTabId: 'gone' }),
+    ])).toEqual({})
   })
 })
 

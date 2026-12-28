@@ -1,5 +1,5 @@
 // The client half of `leapmux.v1.TabStatus`: the short status that a process
-// reports for its tab through `leapmux control tab status set`, which the tab
+// reports for its tab through `leapmux tab status set`, which the tab
 // bar and the sidebar draw beside the tab's title.
 //
 // The wire form carries an open proto enum and a progress whose presence is the
@@ -18,7 +18,7 @@ export interface TabStatusView {
   text: string
   /**
    * How far the work is, from 0 to 100, or undefined when the reporter gave
-   * none. Undefined draws no progress at all; 0 draws an empty ring.
+   * none. Zero shows an empty track.
    */
   progressPercent: number | undefined
   tone: TabStatusToneName
@@ -51,7 +51,7 @@ function toneName(tone: TabStatusTone): TabStatusToneName {
  *
  * The Worker refuses a status without a text and a progress over 100, so the
  * checks here defend the drawing against a Worker that does not, rather than
- * state the rules: an empty text would draw a bare ring with nothing to say,
+ * state the rules: an empty text would leave the status without a label,
  * and a progress over 100 would overfill it.
  */
 export function tabStatusView(status: TabStatus | undefined): TabStatusView | undefined {
@@ -67,10 +67,7 @@ export function tabStatusView(status: TabStatus | undefined): TabStatusView | un
   }
 }
 
-/**
- * The full text of a status, for its tooltip and its accessible name: the
- * text that the badge may cut, and the progress, which the ring alone shows.
- */
+/** The full status for a tooltip or a screen reader, even when the badge hides the text. */
 export function tabStatusDescription(status: TabStatusView): string {
   return status.progressPercent === undefined
     ? status.text

@@ -30,6 +30,7 @@ import { DIFF_TINT } from '~/styles/diffTint'
 import { keyMaterialVarsForVariant } from '~/styles/keyMaterialPalette'
 import { declareAppLayers } from '~/styles/layers'
 import { sidebarVarsForVariant } from '~/styles/sidebarPalette'
+import { tabBadgeVarsForVariant } from '~/styles/tabBadgePalette'
 import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { bodyHeight, bodySafeAreaTop, breakpoints, scrollbarThumb, scrollbarThumbHover, scrollbarWidthPx } from '~/styles/tokens'
@@ -283,11 +284,15 @@ const DARK_ELEVATION_VARS = {
   '--overlay-shadow': 'var(--shadow-medium), var(--overlay-sheen)',
 } as const
 
-function diagramAndChartVars(variant: ThemeVariant): Record<string, string> {
+function componentPaletteVars(variant: ThemeVariant): Record<string, string> {
   const diagramVars = diagramVarsForVariant(variant)
   return {
     ...diagramVars,
     ...chartSeriesVarsFromDiagramVars(diagramVars, variant),
+    ...keyMaterialVarsForVariant(variant),
+    ...sidebarVarsForVariant(variant),
+    ...tabBadgeVarsForVariant(variant),
+    ...workerPaletteVarsForVariant(variant),
   }
 }
 
@@ -326,14 +331,11 @@ globalStyle('html', {
     // Warm light-mode elevation (dark variants switch to pure black below).
     ...LIGHT_ELEVATION_VARS,
 
-    // Pele diagram and shared chart tokens derived for the default light palette.
+    // Component colors for the default light palette.
     ...DIAGRAM_ROOT_STATIC_VARS,
     ...DIAGRAM_SURFACE_VARS,
     ...USAGE_CHART_SERIES_VARS,
-    ...diagramAndChartVars(resolveVariant(defaultTheme, undefined, 'light')),
-    ...keyMaterialVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
-    ...sidebarVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
-    ...workerPaletteVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
+    ...componentPaletteVars(resolveVariant(defaultTheme, undefined, 'light')),
 
     // Crisp fast transition curve shared with the documentation site.
     '--transition-fast': `${DESIGN_TOKENS.motion.fastMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
@@ -395,10 +397,7 @@ for (const variant of LIGHT_VARIANTS) {
         ...LIGHT_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
         ...USAGE_CHART_SERIES_VARS,
-        ...diagramAndChartVars(variant),
-        ...keyMaterialVarsForVariant(variant),
-        ...sidebarVarsForVariant(variant),
-        ...workerPaletteVarsForVariant(variant),
+        ...componentPaletteVars(variant),
       },
     },
   )
@@ -414,10 +413,7 @@ for (const variant of DARK_VARIANTS) {
         ...DARK_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
         ...USAGE_CHART_SERIES_VARS,
-        ...diagramAndChartVars(variant),
-        ...keyMaterialVarsForVariant(variant),
-        ...sidebarVarsForVariant(variant),
-        ...workerPaletteVarsForVariant(variant),
+        ...componentPaletteVars(variant),
       },
     },
   )

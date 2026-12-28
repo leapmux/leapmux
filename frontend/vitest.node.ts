@@ -435,6 +435,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/styles/diagramPalette.test.ts',
   'src/styles/keyMaterialPalette.test.ts',
   'src/styles/slidePanel.test.ts',
+  'src/styles/tabBadgePalette.test.ts',
   'src/test-support/anyErrorAssertions.test.ts',
   'src/test-support/channelSessionDoubles.test.ts',
   'src/test-support/channelStreamFake.test.ts',

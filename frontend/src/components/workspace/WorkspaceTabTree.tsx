@@ -49,8 +49,8 @@ import { NotificationDot } from '~/components/common/NotificationDot'
 import { PinnedMarker } from '~/components/common/PinnedMarker'
 import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
-import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
+import { TabTooltip } from '~/components/common/TabTooltip'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
@@ -69,7 +69,7 @@ import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
-import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
+import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { isImageTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
@@ -478,6 +478,7 @@ const TabLeaf: Component<{
   isActive: boolean
   containsCurrent: boolean
   deferSingleTap: boolean
+  childCount: number
   childContext?: ChildContext | undefined
   onJumpToSourceAgent?: (() => void) | undefined
   onClick: () => void
@@ -493,6 +494,7 @@ const TabLeaf: Component<{
 }> = (props) => {
   const sel = useRowSelection()
   const edit = useRowEditing()
+  const details = createMemo(() => tabDetails(props.tab, props.childCount))
   const isEditing = () => edit.session.editingKey() === tabKey(props.tab)
   const canRename = () => edit.session.canRename(props.tab)
   const [rowEl, setRowEl] = createContextMenuAnchor()
@@ -546,7 +548,7 @@ const TabLeaf: Component<{
         ? css.nativeSubagentRow
         : ''}`}
       classList={{
-        [rowWithRestingAction]: hasNotificationDot(),
+        [rowWithRestingAction]: hasNotificationDot() && !details().badge,
       }}
       style={{
         'padding-left': `${4 + props.depth * 16}px`,
@@ -595,7 +597,7 @@ const TabLeaf: Component<{
       aria-label={becomingParent()
         ? `Make child of ${tabDisplayLabel(props.tab)}`
         : tabDisplayLabel(props.tab)}
-      aria-description={props.tab.pinned ? 'Pinned' : undefined}
+      aria-description={details().description}
     >
       <Show when={props.onToggleChildren} fallback={<div class={css.disclosureSlot} />}>
         {toggle => (
@@ -635,18 +637,18 @@ const TabLeaf: Component<{
           <InlineRenameInput session={edit.session} item={props.tab} class={css.tabRenameInput} />
         )}
       >
-        <Tooltip text={tabTooltipText(props.tab)} showWhen={tabTooltipShowWhen(props.tab)}>
+        <TabTooltip details={details()}>
           <span
             class={css.tabLabel}
             data-testid="sidebar-tab-label"
             classList={terminalStatusClassList(props.terminalStatus)}
           >
-            {tabDisplayLabel(props.tab)}
+            {details().title}
           </span>
-        </Tooltip>
+        </TabTooltip>
       </Show>
       <Show when={props.isActive && !isEditing()}>
-        <Check size={14} class={css.tabIcon} aria-hidden="true" />
+        <Check size={14} class={css.groupIcon} aria-hidden="true" />
       </Show>
       <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show when={props.tab.pinned}>
@@ -667,14 +669,9 @@ const TabLeaf: Component<{
           </WorkerDisplayScope>
         )}
       </Show>
-      <Show when={props.tab.tabStatus}>
-        {status => <TabStatusBadge status={status()} />}
-      </Show>
-      <Show when={tabProgressView(props.tab)}>
-        {progress => <TabProgressWash progress={progress()} />}
-      </Show>
+      <TabStatusBadge details={details()} layout="sidebar" />
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
-      <div class={sidebarActions}>
+      <div class={details().badge ? css.actionsBesideBadge : sidebarActions}>
         <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}
@@ -806,6 +803,7 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
   return (
     <TabLeaf
       tab={props.tab}
+      childCount={props.childNodes.length}
       childContext={childContext()}
       onJumpToSourceAgent={provenanceAgent()
         ? () => {

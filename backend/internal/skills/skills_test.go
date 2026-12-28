@@ -362,6 +362,9 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 
 	leapmux, ok := Lookup("leapmux")
 	require.True(t, ok)
+	assert.Contains(t, leapmux.Description, "leapmux guide tab-status")
+	assert.Contains(t, leapmux.Description, "tab status or progress")
+	assert.Contains(t, leapmux.Body(), "leapmux guide tab-status")
 	assert.Contains(t, leapmux.Description, "as a Markdown link, such as [src/app.ts:42](src/app.ts#L42)")
 	assert.Contains(t, leapmux.Description, "[src/app.ts:42-50](src/app.ts#L42-L50) for a range")
 	assert.Contains(t, leapmux.Description, "as a `mermaid` code block")
@@ -378,6 +381,7 @@ func TestBundledSkills_OrchestrationTabStatus(t *testing.T) {
 		require.True(t, found, name)
 		assert.Contains(t, intro, "leapmux guide tab-status", name)
 		assert.Contains(t, intro, "--key "+name, name)
+		assert.Contains(t, intro, "temporary", name)
 
 		_, rest, found := strings.Cut(skill.Body(), "## 2. Write ")
 		require.True(t, found, name)
@@ -409,12 +413,17 @@ func TestBundledSkills_OrchestrationTabStatus(t *testing.T) {
 	require.True(t, ok)
 	guide, ok := base.Reference("tab-status")
 	require.True(t, ok)
-	coordinator, rest, found := strings.Cut(guide.Content, "## Participant instructions")
+	general, temporary, found := strings.Cut(guide.Content, "## Temporary updates")
+	require.True(t, found)
+	assert.Contains(t, general, "LEAPMUX_CONTROL_SOCK")
+	assert.Contains(t, general, "skill.<reporter>")
+	assert.NotContains(t, general, "leapmux-task")
+	coordinator, rest, found := strings.Cut(temporary, "## Participant instructions")
 	require.True(t, found)
 	participant, supervision, found := strings.Cut(rest, "## Supervise a child")
 	require.True(t, found)
 
-	// Check all examples, including inline commands in the brief. Only the
+	// Check the temporary updates, including inline commands in the brief. Only the
 	// final clear may change an entry on another tab.
 	commands := regexp.MustCompile("leapmux tab status [^`\r\n]+")
 	assert.Equal(t, []string{
@@ -471,6 +480,11 @@ func TestInstallStatusDriftAndUninstall(t *testing.T) {
 	s, ok := Lookup("leapmux")
 	require.True(t, ok)
 	assert.Equal(t, StateUpToDate, InspectOne(dir, s).State)
+	guide, ok := s.Reference("tab-status")
+	require.True(t, ok)
+	installed, err := os.ReadFile(filepath.Join(dir, s.Name, "references", "tab-status.md"))
+	require.NoError(t, err)
+	assert.Equal(t, guide.Content, string(installed))
 
 	review, ok := Lookup("leapmux-review")
 	require.True(t, ok)

@@ -3,7 +3,7 @@ title: "分頁內的命令"
 description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。同時說明分頁無法執行的操作。"
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 在 LeapMux 分頁中執行的代理程式或指令碼，不需要任何設定就能使用 `leapmux` 命令。本頁說明分頁為命令提供的內容、分頁會拒絕的操作，以及指令碼如何向您回報工作狀況。
@@ -91,15 +91,19 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 ## 告知使用者目前的狀況 {#tell-the-user-what-happens}
 
-在分頁標題旁邊顯示狀態。該狀態會持續顯示，直到您清除狀態、分頁關閉，或該機器上的 LeapMux 停止為止：
+使用 `--key` 為每個指令碼指定不同的識別碼。分頁會顯示最近設定的那筆狀態。使用相同的識別碼再次設定狀態時，會取代整筆狀態。清除該識別碼對應的狀態後，如果還有其他狀態，分頁會顯示其中最近設定的一筆。
+
+在下列範例中，指令碼會回報進度、顯示失敗訊息，然後清除自己的狀態。
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-色調可以是 `neutral`、`success`、`warning` 或 `error`。
+色調可以是 `neutral`、`success`、`warning` 或 `error`。省略 `--progress` 會移除該筆狀態中的百分比。每筆狀態都會保留，直到您取代或清除該筆狀態、分頁關閉，或該分頁所屬的 Worker 停止執行為止。
+
+若要[在自己的技能中顯示里程碑](/docs/cli/agent-skills/#show-milestones-in-your-own-skills)，請使用 `leapmux guide tab-status` 將內建指南提供給代理程式。
 
 傳送通知至每個開啟的 LeapMux 視窗。如果您已啟用 **Desktop notifications**，在視窗隱藏時也會收到桌面通知：
 

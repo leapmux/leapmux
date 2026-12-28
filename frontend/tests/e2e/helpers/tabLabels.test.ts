@@ -19,7 +19,7 @@ function tabWithChrome(label: string): Element {
   tab.innerHTML = `
     <span>${label}</span>
     <span data-testid="tab-notification">1</span>
-    <span data-testid="tab-progress">42%</span>
+    <span data-testid="tab-status">Testing <span data-testid="tab-progress"></span>42%</span>
     <span data-testid="tab-remote-badge">remote</span>
     <button data-testid="tab-close">x</button>
     <menu popover><li>Rename</li><li>Close</li></menu>
@@ -29,7 +29,7 @@ function tabWithChrome(label: string): Element {
 }
 
 describe('readTabLabels', () => {
-  it('reads each label without the close button, the badges, the progress ring, or a closed menu', () => {
+  it('reads each label without the close button, the badges, or a closed menu', () => {
     const tabs = [
       tabWithChrome('Terminal Orca'),
       tabWithChrome('Agent Heron'),

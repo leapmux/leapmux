@@ -2641,7 +2641,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
   })
 })
 
-// The status a process reported (`leapmux control tab status set`), beside
+// The status a process reported (`leapmux tab status set`), beside
 // the tab's title in the sidebar, as in the tab strip.
 describe('WorkspaceTabTree tab status', () => {
   function renderTabs(tabs: () => Tab[]) {
@@ -2673,11 +2673,39 @@ describe('WorkspaceTabTree tab status', () => {
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'success')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Migrating rows')
-    const progress = within(builder).getByRole('progressbar', { name: 'Migrating rows' })
-    expect(progress, 'a progress of 0 still draws the wash').toHaveAttribute('aria-valuenow', '0')
+    const progress = within(status).getByRole('progressbar', { name: 'Migrating rows' })
+    expect(status).toHaveTextContent('0%')
+    expect(progress).toHaveAttribute('aria-valuenow', '0')
     expect(progress).toHaveAttribute('data-tone', 'success')
     expect(within(quiet).queryByTestId('tab-status')).toBeNull()
     expect(within(quiet).queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows direct child counts and status on both hover targets even when collapsed', () => {
+    vi.useFakeTimers()
+    try {
+      renderTabs(() => [
+        { ...makeTab(TabType.AGENT, 'a1', 'Builder'), pinned: true, tabStatus: { text: 'Testing', tone: 'neutral', progressPercent: 42 } },
+        { ...makeTab(TabType.TERMINAL, 't1'), parentTabId: 'a1' },
+        { ...makeTab(TabType.AGENT, 'a2'), nativeRootAgentId: 'a1' },
+        { ...makeTab(TabType.AGENT, 'a3'), nativeRootAgentId: 'a1', parentAgentId: 'a2' },
+      ])
+      const parent = screen.getByRole('group', { name: 'Builder' })
+      const disclosure = within(parent).getByRole('button', { name: 'Child Tabs of Builder' })
+      fireEvent.click(disclosure)
+      expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+      const label = within(parent).getByTestId('sidebar-tab-label')
+      const tooltip = hoverForTooltip(label)
+      expect(tooltip).toHaveTextContent('Builder')
+      expect(tooltip).toHaveTextContent('Testing (42%)')
+      expect(tooltip).toHaveTextContent('Pinned')
+      expect(tooltip).toHaveTextContent('2 child tabs')
+      unhoverTooltip(label)
+      expect(hoverForTooltip(within(parent).getByTestId('tab-status'))?.textContent).toBe(tooltip?.textContent)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   // A status changes without changing the tree's structure, so the row must

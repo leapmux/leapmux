@@ -3,7 +3,7 @@ title: "Commandes dans un onglet"
 description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
@@ -91,15 +91,19 @@ Un onglet enfant peut utiliser un autre dossier, un autre worktree ou une autre 
 
 ## Informer l’utilisateur {#tell-the-user-what-happens}
 
-Affichez un état à côté du titre de l’onglet. Il reste visible jusqu’à ce que vous l’effaciez, que l’onglet se ferme ou que LeapMux s’arrête sur cette machine :
+Attribuez une clé distincte à chaque script avec `--key`. L’onglet affiche l’entrée la plus récente. Si vous définissez un nouvel état avec la même clé, vous remplacez toute l’entrée. Si vous effacez cette entrée et qu’il en reste d’autres, l’onglet affiche la plus récente d’entre elles.
+
+Dans cet exemple, le script indique sa progression, signale un échec, puis efface sa propre entrée.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-Les tons disponibles sont `neutral`, `success`, `warning` et `error`.
+Les tons disponibles sont `neutral`, `success`, `warning` et `error`. Si vous omettez `--progress`, le pourcentage disparaît de l’entrée. L’entrée est conservée jusqu’à ce que vous la remplaciez ou l’effaciez, que l’onglet se ferme ou que son Worker s’arrête.
+
+Pour [afficher les étapes clés dans vos propres skills](/docs/cli/agent-skills/#show-milestones-in-your-own-skills), transmettez à votre agent le guide intégré qu’affiche la commande `leapmux guide tab-status`.
 
 Envoyez une notification à chaque fenêtre LeapMux ouverte. Lorsque la fenêtre est masquée, vous recevez aussi une notification de bureau, si vous avez activé **Desktop notifications** :
 

@@ -9,11 +9,10 @@ describe('tabStatusView', () => {
     expect(tabStatusView(status)).toEqual({ text: 'Running the tests', progressPercent: 40, tone: 'warning' })
   })
 
-  it('keeps an unset progress unset, so no ring is drawn', () => {
+  it('keeps an absent percentage distinct from zero', () => {
     expect(tabStatusView(create(TabStatusSchema, { text: 'Waiting' }))?.progressPercent).toBeUndefined()
   })
 
-  // 0 is a progress: it draws an empty ring, not the dot.
   it('keeps a progress of 0', () => {
     expect(tabStatusView(create(TabStatusSchema, { text: 'Starting', progressPercent: 0 }))?.progressPercent).toBe(0)
   })
@@ -59,7 +58,7 @@ describe('tabStatusView', () => {
 })
 
 describe('tabStatusDescription', () => {
-  it('states the progress, which the ring alone shows', () => {
+  it('includes the percentage even at zero', () => {
     expect(tabStatusDescription({ text: 'Migrating rows', progressPercent: 40, tone: 'neutral' })).toBe('Migrating rows (40%)')
     expect(tabStatusDescription({ text: 'Starting', progressPercent: 0, tone: 'neutral' })).toBe('Starting (0%)')
   })

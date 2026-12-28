@@ -2437,18 +2437,9 @@ export function sidebarLeaves(page: Page, workspaceId: string): Locator {
   return workspaceChildren(page, workspaceId).locator('[data-testid="tab-tree-leaf"]')
 }
 
-/**
- * Rendered titles of `workspaceId`'s sidebar leaves, with the close icon /
- * badges stripped so only the label text remains.
- */
+/** Read the labels directly so badges and child context never enter the titles. */
 export async function sidebarLeafLabels(page: Page, workspaceId: string): Promise<string[]> {
-  return sidebarLeaves(page, workspaceId).evaluateAll(leaves =>
-    leaves.map((leaf) => {
-      const clone = leaf.cloneNode(true) as HTMLElement
-      clone.querySelectorAll('button, svg').forEach(n => n.remove())
-      return (clone.textContent ?? '').trim()
-    }),
-  )
+  return sidebarLeaves(page, workspaceId).getByTestId('sidebar-tab-label').allTextContents()
 }
 
 /**

@@ -3,7 +3,7 @@ title: "탭 안에서 쓰는 명령"
 description: "LeapMux의 탭이 에이전트나 스크립트에 제공하는 것(leapmux 명령, 로그인, 임시 파일용 폴더)과 탭에서 할 수 없는 일을 설명합니다."
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설정 없이 `leapmux` 명령을 쓸 수 있습니다. 이 페이지에서는 탭이 명령에 무엇을 제공하고 무엇을 거부하는지, 그리고 스크립트가 작업 상황을 사용자에게 알리는 방법을 설명합니다.
@@ -91,15 +91,19 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 ## 진행 상황을 사용자에게 알리기 {#tell-the-user-what-happens}
 
-탭 제목 옆에 상태를 표시할 수 있습니다. 상태는 직접 지우거나, 탭이 닫히거나, 그 컴퓨터에서 LeapMux가 중지될 때까지 남아 있습니다.
+스크립트마다 서로 다른 `--key` 값을 지정하세요. 탭에는 가장 최근에 설정한 상태 항목이 표시됩니다. 같은 키로 상태를 다시 설정하면 해당 항목 전체가 바뀝니다. 그 키의 항목을 지운 뒤 다른 항목이 남아 있으면 그중 가장 최근에 설정한 항목이 표시됩니다.
+
+다음 예에서 스크립트는 진행률을 보고하고, 실패를 표시한 다음, 자신의 항목을 지웁니다.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-상태의 톤은 `neutral`, `success`, `warning`, `error`입니다.
+상태의 톤은 `neutral`, `success`, `warning`, `error`입니다. `--progress`를 생략하면 항목에서 진행률이 사라집니다. 항목은 직접 바꾸거나 지우거나, 탭이 닫히거나, 해당 탭의 Worker가 중지될 때까지 남아 있습니다.
+
+[직접 만든 스킬에서 주요 단계를 표시](/docs/cli/agent-skills/#show-milestones-in-your-own-skills)하려면 `leapmux guide tab-status`로 에이전트에 기본 제공 가이드를 전달하세요.
 
 열려 있는 모든 LeapMux 창에 알림을 보낼 수 있습니다. **Desktop notifications**를 켜 두었다면, 창이 보이지 않을 때 데스크톱 알림도 표시됩니다.
 

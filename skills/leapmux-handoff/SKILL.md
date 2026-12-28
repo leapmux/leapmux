@@ -11,7 +11,7 @@ Give your task to another agent. The new agent must continue at once: it does no
 
 Read the **leapmux** skill first. It has the rules for targets, permissions, and scratch files.
 
-Read `leapmux guide tab-status`. Use `--key leapmux-handoff` for status updates on your tab. Use text alone. Clear your key on success or failure, before you stop or close your tab.
+Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `--key leapmux-handoff` for status updates on your tab. Use text alone. Clear your key on success or failure, before you stop or close your tab.
 
 ## 1. Choose the kind of handoff
 

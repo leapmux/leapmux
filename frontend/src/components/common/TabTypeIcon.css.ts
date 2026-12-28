@@ -30,7 +30,7 @@ globalStyle(`${working} > svg`, {
 // Rounded-square perimeter frame around an actively working icon, echoing
 // LeapMux's inset pill radius (`--radius-pill`) and staying distinct from
 // circular close-button spinners. The mask cuts out the content box so the
-// center stays transparent over row fills and `TabProgressWash`, while
+// center stays transparent over the selected row, while
 // `::before` paints a conic comet head and tail that stays frozen as a static
 // working cue when reduced motion is enabled. `--sidebar-icon` guarantees >=3:1
 // contrast across all 31 theme variants, including warm light accents like Ayu.

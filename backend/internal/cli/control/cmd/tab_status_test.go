@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +29,70 @@ func requireOneSetTabStatus(t *testing.T, w *privateCommandWorker) *leapmuxv1.Se
 
 func uint32Ptr(n uint32) *uint32 { return new(n) }
 
+// Exercise direct requests and milestones through the CLI with an isolated tab.
+// A bare clear would remove the default entry. A zero and an omitted
+// percentage also have different meanings for the Worker.
+func TestGuideTabStatusExamples(t *testing.T) {
+	help := runControlText(t, "tab", "status", "set", "--help")
+	require.Equal(t, cli.ExitOK, help.Code, help.Stderr)
+	assert.Contains(t, help.Stdout, "leapmux guide tab-status")
+
+	examples, _, found := strings.Cut(guideTopicText(t, "tab-status"), "## Temporary updates")
+	require.True(t, found)
+	command := regexp.MustCompile("leapmux tab status [^`\r\n]+")
+	commands := command.FindAllString(examples, -1)
+	common := guideTopicText(t, "common-operations")
+	assert.Contains(t, common, "leapmux guide tab-status")
+	inline := command.FindString(common)
+	require.NotEmpty(t, inline)
+	assert.Contains(t, commands, inline, "the shortcut must match an example exercised below")
+
+	w := &privateCommandWorker{}
+	self := agentTab()
+	startTabWorker(t, w, self)
+	t.Setenv("LEAPMUX_CONTROL_TAB_ID", self.GetTab().GetTabId())
+	for _, line := range commands {
+		args, err := splitShellWords(line)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(args), 5)
+		require.Equal(t, "self", args[4], line)
+		out := runControlText(t, args[1:]...)
+		require.Equal(t, cli.ExitOK, out.Code, "%s: %s", line, out.Stderr)
+	}
+
+	type update struct {
+		key, tone string
+		percent   *uint32
+	}
+	var updates []update
+	for _, call := range w.recorded() {
+		req, ok := call.request.(*leapmuxv1.SetTabStatusRequest)
+		require.True(t, ok, "unexpected request %T", call.request)
+		assert.Equal(t, self.GetTab().GetTabId(), req.GetTabId())
+		entry := update{key: req.GetKey()}
+		if status := req.GetStatus(); status != nil {
+			assert.NotEmpty(t, status.GetText())
+			entry.tone = tabStatusToneToken(status.GetTone())
+			entry.percent = status.ProgressPercent
+		}
+		updates = append(updates, entry)
+	}
+	assert.Equal(t, []update{
+		{"task", "neutral", nil},
+		{"task", "neutral", uint32Ptr(40)},
+		{"task", "success", uint32Ptr(100)},
+		{"task", "", nil},
+		{"skill.release", "neutral", uint32Ptr(0)},
+		{"skill.release", "neutral", uint32Ptr(20)},
+		{"skill.release", "neutral", uint32Ptr(60)},
+		{"skill.check", "neutral", nil},
+		{"skill.check", "", nil},
+		{"skill.release", "warning", uint32Ptr(80)},
+		{"skill.release", "neutral", uint32Ptr(80)},
+		{"skill.release", "success", uint32Ptr(100)},
+	}, updates)
+}
+
 func TestTabStatusSetOverIPC_SendsTheStatus(t *testing.T) {
 	w := &privateCommandWorker{}
 	tab := agentTab()
@@ -49,9 +115,8 @@ func TestTabStatusSetOverIPC_SendsTheStatus(t *testing.T) {
 	assert.True(t, proto.Equal(want, got), "request: %v", got)
 }
 
-// Without --progress the request leaves the progress UNSET, which is what
-// tells the frontend to draw no ring; 0 would draw an empty one. The tone
-// defaults to neutral, which the proto states as unspecified.
+// Without --progress this entry supplies no percentage. The tone defaults
+// to neutral, which the proto states as unspecified.
 func TestTabStatusSetOverIPC_LeavesTheProgressUnsetWithoutTheFlag(t *testing.T) {
 	w := &privateCommandWorker{}
 	startTabWorker(t, w, terminalTab())
@@ -65,8 +130,7 @@ func TestTabStatusSetOverIPC_LeavesTheProgressUnsetWithoutTheFlag(t *testing.T) 
 }
 
 // 0 and 100 are the two ends of the range, and both are sent as set values.
-// The result prints a progress of 0 too, because 0 draws an empty ring, and
-// only an absent progress draws none.
+// The result includes zero so the frontend can distinguish it from no percentage.
 func TestTabStatusSetOverIPC_SendsBothEndsOfTheProgressRange(t *testing.T) {
 	for _, progress := range []uint32{0, 100} {
 		t.Run(strconv.Itoa(int(progress)), func(t *testing.T) {

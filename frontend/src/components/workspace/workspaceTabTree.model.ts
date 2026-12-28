@@ -381,17 +381,14 @@ export function buildBranchRef(
 }
 
 /**
- * Nest ordinary child tabs (via `parentTabId`) and native subagents (via
+ * Resolve ordinary child tabs (via `parentTabId`) and native subagents (via
  * `parentAgentId || nativeRootAgentId`) into a workspace-wide forest.
  *
  * Checking `nativeRootAgentId` as a fallback prevents native subagent tabs from
  * flashing as top-level roots before `ListAgents` hydrates `parentAgentId`.
  */
-export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
-  const nodes = new Map<string, TabNode>(tabs.map(tab => [
-    tabKey(tab),
-    { tab, children: [] },
-  ]))
+function tabParentKeys(tabs: readonly Tab[]) {
+  const byKey = new Map(tabs.map(tab => [tabKey(tab), tab]))
   const ordinaryById = new Map(
     tabs
       .filter(tab => !isSubagentTab(tab))
@@ -401,8 +398,7 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
       ]),
   )
   const parents = new Map<string, string>()
-  for (const [key, node] of nodes) {
-    const tab = node.tab
+  for (const [key, tab] of byKey) {
     let parent: string | undefined
     if (tab.parentTabId) {
       parent = ordinaryById.get(tab.parentTabId)
@@ -412,7 +408,7 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
       if (nativeParentId)
         parent = tabKey({ type: TabType.AGENT, id: nativeParentId })
     }
-    if (parent && parent !== key && nodes.get(parent)?.tab.workspaceId === tab.workspaceId)
+    if (parent && parent !== key && byKey.get(parent)?.workspaceId === tab.workspaceId)
       parents.set(key, parent)
   }
 
@@ -439,6 +435,23 @@ export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
       visited.add(processed)
   }
 
+  return parents
+}
+
+/** Count direct children across tiles with the same parent rules as the sidebar. */
+export function tabChildCounts(tabs: readonly Tab[]) {
+  const counts: Record<string, number> = {}
+  for (const parent of tabParentKeys(tabs).values())
+    counts[parent] = (counts[parent] ?? 0) + 1
+  return counts
+}
+
+export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
+  const parents = tabParentKeys(tabs)
+  const nodes = new Map<string, TabNode>(tabs.map(tab => [
+    tabKey(tab),
+    { tab, children: [] },
+  ]))
   const roots: TabNode[] = []
   for (const [key, node] of nodes) {
     const parentKey = parents.get(key)

@@ -32,6 +32,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { motion } from '~/styles/tokens'
 import { deferred, flush } from '~/test-support/async'
+import { hoverForTooltip, stubClipped, unhoverTooltip } from '~/test-support/clipStub'
 import { setupHost } from '~/test-support/devtools'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
@@ -290,6 +291,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   sheetList: 'sheetList',
   sheetContent: 'sheetContent',
   sheetRow: 'sheetRow',
+  sheetCheck: 'sheetCheck',
   sheetRowLabel: 'sheetRowLabel',
   sheetEmpty: 'sheetEmpty',
   sheetGripSpacer: 'sheetGripSpacer',
@@ -311,6 +313,7 @@ function nthOf<T>(list: T[], index: number): T {
 }
 
 const defaultProps = {
+  childCount: () => 0,
   tileId: 'tile-1',
   tabs: [] as any[],
   isWorkerStreamOnline: () => true,
@@ -1151,13 +1154,6 @@ describe('tabBar row identity', () => {
   })
 })
 
-/**
- * A tab's tooltip repeats the label for most tabs, but a terminal's carries its
- * live PTY title, which the label never shows. `showWhen="clipped"` is
- * documented for the repeating case only — it hides the tooltip from screen
- * readers too — so a terminal whose OSC title differs must not depend on the
- * label happening to overflow.
- */
 describe('TabBar terminal status', () => {
   const terminal = (status: TerminalStatus): Tab => ({
     ...makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
@@ -1203,7 +1199,7 @@ describe('TabBar terminal status', () => {
   })
 })
 
-// The status a process reported (`leapmux control tab status set`), beside
+// The status a process reported (`leapmux tab status set`), beside
 // the tab's title.
 describe('TabBar tab status', () => {
   function renderTabs(tabs: () => Tab[]) {
@@ -1218,6 +1214,7 @@ describe('TabBar tab status', () => {
     renderTabs(() => [
       {
         ...makeTab(TabType.AGENT, 'a1', 'Builder'),
+        pinned: true,
         tabStatus: { text: 'Running the tests', progressPercent: 40, tone: 'warning' },
       } as Tab,
       makeTab(TabType.TERMINAL, 't1', 'Shell'),
@@ -1226,10 +1223,12 @@ describe('TabBar tab status', () => {
     const [builder, shell] = screen.getAllByTestId('tab')
     if (builder === undefined || shell === undefined)
       throw new Error('expected two tab rows')
+    expect(within(builder).getByRole('tab')).toHaveAttribute('aria-description', 'Pinned, Running the tests (40%)')
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'warning')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Running the tests')
-    const progress = within(builder).getByRole('progressbar', { name: 'Running the tests' })
+    const progress = within(status).getByRole('progressbar', { name: 'Running the tests' })
+    expect(status).toHaveTextContent('40%')
     expect(progress).toHaveAttribute('aria-valuenow', '40')
     expect(progress).toHaveAttribute('data-tone', 'warning')
     expect(within(shell).queryByTestId('tab-status')).toBeNull()
@@ -1311,6 +1310,59 @@ describe('tabBar tooltip mode', () => {
     expect(screen.getByRole('tooltip', { hidden: true }).textContent).toContain('vim src/app.ts')
   })
 
+  it('shows the same live details on an unclipped title and its badge', () => {
+    const [percent, setPercent] = createSignal(0)
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[{
+            type: TabType.TERMINAL,
+            id: 'build',
+            workspaceId: 'ws-1',
+            title: 'Build',
+            ptyTitle: 'make all',
+            pinned: true,
+            tabStatus: { text: 'Compiling', progressPercent: percent(), tone: 'neutral' },
+          }]}
+        />
+      </PreferencesProvider>
+    ))
+    const label = screen.getByText('Build')
+    const tooltip = hoverForTooltip(label)
+    expect(tooltip).toHaveTextContent('Build')
+    expect(tooltip).toHaveTextContent('make all')
+    expect(tooltip).toHaveTextContent('Compiling (0%)')
+    expect(tooltip).toHaveTextContent('Pinned')
+    setPercent(100)
+    expect(tooltip).toHaveTextContent('Compiling (100%)')
+    const updated = tooltip?.textContent
+    unhoverTooltip(label)
+    expect(hoverForTooltip(screen.getByTestId('tab-status'))?.textContent).toBe(updated)
+  })
+
+  it('shows pin or child details on a fitting title without a badge', () => {
+    const [children, setChildren] = createSignal(1)
+    const tabs = [
+      makeTab(TabType.AGENT, 'root', 'Parent'),
+      { ...makeTab(TabType.AGENT, 'pinned', 'Review'), pinned: true },
+    ]
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tabs={tabs} childCount={tab => tab.id === 'root' ? children() : 0} />
+      </PreferencesProvider>
+    ))
+    const parent = screen.getByText('Parent')
+    const tooltip = hoverForTooltip(parent)
+    expect(tooltip).toHaveTextContent('1 child tab')
+    setChildren(2)
+    expect(tooltip).toHaveTextContent('2 child tabs')
+    unhoverTooltip(parent)
+    setChildren(0)
+    expect(hoverForTooltip(parent)).toBeNull()
+    expect(hoverForTooltip(screen.getByText('Review'))).toHaveTextContent('Pinned')
+  })
+
   it('keeps the clipped-only mode when the tooltip merely repeats the label', () => {
     renderTabs([
       makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
@@ -1319,6 +1371,13 @@ describe('tabBar tooltip mode', () => {
     hoverLabel('Agent Olivia')
 
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+  })
+
+  it('shows the full title alone when a plain tab is clipped', () => {
+    renderTabs([makeTab(TabType.AGENT, 'a1', 'Review changes')])
+    const title = screen.getByText('Review changes')
+    stubClipped(title)
+    expect(hoverForTooltip(title)?.textContent).toBe('Review changes')
   })
 
   it('keeps the clipped-only mode for a terminal with no PTY title', () => {
@@ -2640,7 +2699,7 @@ it('marks the active working tab icon in the mobile TabBar chip', () => {
   expect(chip.querySelector('[data-working="true"]')).not.toBeNull()
 })
 
-it('renders a single unified progress wash on TabBar tabs and mobile chip for OSC 9;4 and tabStatus', () => {
+it('shows one progress badge on the strip, mobile chip and sheet for OSC 9;4 and tabStatus', () => {
   const mobile = createMobileOverlayState()
   const oscTerminal: Tab = {
     type: TabType.TERMINAL,
@@ -2676,6 +2735,9 @@ it('renders a single unified progress wash on TabBar tabs and mobile chip for OS
 
   const [oscRow, bothRow] = screen.getAllByTestId('tab')
   const oscBar = within(oscRow!).getByRole('progressbar', { name: 'Terminal progress' })
+  const badge = within(oscRow!).getByTestId('tab-status')
+  expect(badge).toContainElement(oscBar)
+  expect(badge).toHaveTextContent('75%')
   expect(oscBar).toHaveAttribute('aria-valuenow', '75')
   expect(oscBar).toHaveAttribute('data-tone', 'warning')
 
@@ -2705,6 +2767,9 @@ it('renders a single unified progress wash on TabBar tabs and mobile chip for OS
   const chipBar = within(screen.getByTestId('tab-chip')).getByRole('progressbar')
   expect(chipBar).toHaveAttribute('aria-valuenow', '75')
   expect(chipBar).toHaveAttribute('data-tone', 'warning')
+  expect(within(screen.getByTestId('tab-chip')).getByTestId('tab-status')).toContainElement(chipBar)
+  mobile.toggleSheet()
+  expect(within(screen.getByTestId('tab-sheet-row')).getByTestId('tab-status')).toHaveTextContent('75%')
 })
 
 it('shares the trailing slot between NotificationDot and tab close button on desktop strip tabs', () => {

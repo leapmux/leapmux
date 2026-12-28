@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -91,15 +91,19 @@ Uma aba filha pode usar outra pasta, outra worktree ou outra máquina.
 
 ## Informar o usuário sobre o que acontece {#tell-the-user-what-happens}
 
-Mostre um status ao lado do título da aba. Ele permanece até que você o limpe, a aba seja fechada ou o LeapMux seja encerrado nessa máquina:
+Use um valor diferente de `--key` para cada script. A aba mostra a entrada mais recente. Ao definir um novo status com a mesma chave, você substitui a entrada inteira. Se você remover essa entrada e ainda houver outras, a aba mostrará a mais recente delas.
+
+Neste exemplo, o script informa o progresso, mostra uma falha e remove a própria entrada.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-Os tons são `neutral`, `success`, `warning` e `error`.
+Os tons são `neutral`, `success`, `warning` e `error`. Omitir `--progress` remove a porcentagem da entrada. A entrada permanece até que você a substitua ou remova, a aba seja fechada ou o Worker da aba pare.
+
+Para [mostrar marcos nas suas próprias skills](/docs/cli/agent-skills/#show-milestones-in-your-own-skills), forneça ao agente o guia incluído na CLI com `leapmux guide tab-status`.
 
 Envie uma notificação para cada janela aberta do LeapMux. Quando a janela está oculta, você também recebe uma notificação na área de trabalho, se tiver ativado **Desktop notifications**:
 

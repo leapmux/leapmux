@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
+source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -91,15 +91,19 @@ Ein untergeordneter Tab kann einen anderen Ordner, einen anderen Worktree oder e
 
 ## Den Benutzer informieren {#tell-the-user-what-happens}
 
-Zeigen Sie einen Status neben dem Titel des Tabs an. Er bleibt, bis Sie ihn löschen, der Tab geschlossen wird oder LeapMux auf diesem Rechner beendet wird:
+Geben Sie jedem Skript mit `--key` einen eigenen Schlüssel. Der Tab zeigt den neuesten Eintrag an. Wenn Sie den Status für denselben Schlüssel erneut setzen, ersetzen Sie den gesamten Eintrag. Wenn Sie den Eintrag für diesen Schlüssel löschen und noch andere Einträge vorhanden sind, zeigt der Tab den neuesten davon an.
+
+In diesem Beispiel meldet das Skript seinen Fortschritt, zeigt einen Fehler an und löscht seinen eigenen Eintrag.
 
 ```sh
-leapmux tab status set self "Running tests" --progress 40
-leapmux tab status set self "Tests failed" --tone error
-leapmux tab status clear self
+leapmux tab status set self "Running tests" --key tests --progress 40
+leapmux tab status set self "Tests failed" --key tests --tone error
+leapmux tab status clear self --key tests
 ```
 
-Für den Stil (tone) gibt es die Werte `neutral`, `success`, `warning` und `error`.
+Für den Stil (tone) gibt es die Werte `neutral`, `success`, `warning` und `error`. Wenn Sie `--progress` weglassen, entfernt LeapMux die Prozentangabe aus dem Eintrag. Ein Eintrag bleibt erhalten, bis Sie ihn ersetzen oder löschen, der Tab geschlossen wird oder der zugehörige Worker stoppt.
+
+Um [Meilensteine in eigenen Skills anzuzeigen](/docs/cli/agent-skills/#show-milestones-in-your-own-skills), geben Sie Ihrem Agent mit `leapmux guide tab-status` die integrierte Anleitung.
 
 Senden Sie eine Benachrichtigung an jedes geöffnete Fenster von LeapMux. Wenn das Fenster ausgeblendet ist, erhalten Sie zusätzlich eine Desktop-Benachrichtigung, sofern Sie **Desktop notifications** aktiviert haben:
 

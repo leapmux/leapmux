@@ -61,6 +61,7 @@ leapmux agent providers
 | An agent is not in the list | `leapmux doctor --provider <provider>` | The shell, `PATH`, executables, and the hint from the Worker |
 | An agent is in the list, but it does not start or is signed out | `leapmux doctor --provider <provider> --worker <worker>` | The readiness, the sign-in, and the hint |
 | An agent does not continue | `leapmux agent get <agent>`, `leapmux agent requests <agent>`, `leapmux agent queue list <agent>` | A request without an answer, or a paused queue |
+| A tab shows the wrong status | `leapmux guide tab-status`, `leapmux tab status list <tab> --json` | Check which key is first. A nested skill can hide another entry. |
 | A skill is missing or old | `leapmux skill status`, `leapmux skill diff` | The directory, and the state `modified` or `outdated` |
 | A flag or a call is unknown | `leapmux version` | The versions of the CLI, the Hub, and the Worker differ. |
 | An artifact or group is missing | `leapmux worker list`, `leapmux artifact list --all --json` | Check for offline Workers, warnings on standard error, hidden items, and another page in `data.nextCursor`. |

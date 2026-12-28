@@ -11,7 +11,7 @@ Ask two or more agents the same open question at the same time — a council ans
 
 Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
-Read `leapmux guide tab-status`. Use `--key leapmux-council` for status updates on your tab. Keep identities and conclusions out of every status.
+Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `--key leapmux-council` for status updates on your tab. Keep identities and conclusions out of every status.
 
 ## 1. Choose the members
 

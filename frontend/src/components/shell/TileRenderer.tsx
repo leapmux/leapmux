@@ -85,6 +85,7 @@ import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
+import { tabChildCounts } from '~/components/workspace/workspaceTabTree.model'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -95,6 +96,7 @@ import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/la
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { canSeeThroughWindow, holdPageSeeThrough } from '~/lib/seeThroughWindow'
+import { shallowEqual } from '~/lib/shallowEqual'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
@@ -1262,6 +1264,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
   }
 
+  // A child can live in another tile or a floating window. Share the
+  // workspace counts across all strips and the mobile sheet.
+  const childCounts = createMemo(
+    () => tabChildCounts(view.forWorkspace(activeWorkspace()?.id ?? '')),
+    {},
+    { equals: shallowEqual },
+  )
+
   const createTabBarForTile = (tileId: string, actions?: () => TileActions) => {
     // Reactive accessor either way: callers from `renderTile` pass their
     // own memo (so predicate updates propagate to surviving leaves); the
@@ -1277,6 +1287,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         tileId={tileId}
         launcher={launcher}
         tabs={view.forTile(tileId)}
+        childCount={tab => childCounts()[tabKey(tab)] ?? 0}
         isWorkerStreamOnline={workerOnline.isOnline}
         activeTabKey={selection.activeKeyForTile(tileId)}
         archived={isActiveWorkspaceArchived()}
