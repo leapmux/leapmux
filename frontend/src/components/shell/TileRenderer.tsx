@@ -1615,11 +1615,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // Lazy-mount panes with a per-tile warm LRU pool (cap 6), preserving mount
     // insertion order so `<For>` never moves DOM nodes (keeping scroll position
     // and focus intact when tabs reorder or new tabs open beside them).
+    onCleanup(() => {
+      panePool.deleteTile(tileId)
+    })
     const paneTabs = createMemo<Tab[]>(() => {
       panePoolVersion()
       const allTabs = view.forTile(tileId)
-      if (allTabs.length === 0)
-        return []
       const byKey = new Map(allTabs.map(t => [tabKey(t), t]))
       const current = tab()
       const activeKey = current
@@ -2902,7 +2903,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <MountedAgentEditorPanel
           containerHeight={props.containerHeight}
           active={editorActive}
-          agentId={() => focusedAgentId() ?? retainedAgentId()}
+          agentId={() => (editorActive()
+            ? focusedAgentId()
+            : undefined) ?? retainedAgentId()}
         />
       </Show>
     )

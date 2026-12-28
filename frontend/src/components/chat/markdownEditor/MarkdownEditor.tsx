@@ -301,9 +301,11 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   const isActive = createMemo(() => props.active !== false)
   const editorDisabled = () => props.disabled === true || props.hideInput === true || draftLoading()
   const mountedAccount = storageAccountId()
+  const draftSaveDebounce: { current: TrailingDebounced | undefined } = { current: undefined }
   let accountChanged = false
   onCleanup(onStorageAccountChange(() => {
     accountChanged = true
+    draftSaveDebounce.current?.cancel()
   }))
   const canPersistForMountedAccount = () =>
     !accountChanged && storageAccountId() === mountedAccount && hasStorageAccount()
@@ -501,19 +503,22 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       dismissSoftKeyboard()
   }
 
-  const draftSaveDebounce: { current: TrailingDebounced | undefined } = { current: undefined }
   let dirtyForUnload = false
   let docDirty = false
   let invalidatedWhileInactive = false
 
   onCleanup(onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (logicalKey) => {
     const key = logicalKey.slice(PREFIX_EDITOR_DRAFT.length)
-    if (!untrack(isActive) && prevDraftKey === key)
+    if (!untrack(isActive) && prevDraftKey === key) {
       invalidatedWhileInactive = true
+      draftSaveDebounce.current?.cancel()
+    }
   }))
   onCleanup(onStorageChanged((storedKeys) => {
-    if (storedKeys === null && !untrack(isActive) && prevDraftKey)
+    if (storedKeys === null && !untrack(isActive) && prevDraftKey) {
       invalidatedWhileInactive = true
+      draftSaveDebounce.current?.cancel()
+    }
   }))
 
   const handleSend = async (chord: SendChord = 'primary') => {
@@ -708,7 +713,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     docDirty = false
     draftSaveDebounce.current?.cancel()
     if (prevDraftKey) {
-      if (!canPersistForMountedAccount())
+      if (!canPersistForMountedAccount() || invalidatedWhileInactive)
         return
       try {
         saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey), { dirty: outgoingDirty })
@@ -802,7 +807,11 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       },
       // The key of the document on screen, which `prevDraftKey` states and the
       // key props do not: see `EditorSetupOptions.getDocumentDraftKey`.
-      getDocumentDraftKey: () => prevDraftKey ?? undefined,
+      getDocumentDraftKey: () => (
+        canPersistForMountedAccount() && untrack(isActive) && !invalidatedWhileInactive
+          ? (prevDraftKey ?? undefined)
+          : undefined
+      ),
       getDraftMetadataRecords: key => metadataRecords(key) ?? [],
       draftSaveDebounce,
       onDraftSaved: () => {
@@ -1080,7 +1089,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // already changed by cleanup time). A key change whose read has not landed also leaves the
     // OUTGOING document on screen while the props name the incoming key.
     if (editorInstance && prevDraftKey) {
-      if (canPersistForMountedAccount()) {
+      if (canPersistForMountedAccount() && !invalidatedWhileInactive) {
         try {
           saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey), { dirty: docDirty })
         }
@@ -1105,7 +1114,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     if (!editorInstance)
       return
     focusAfterDraftSwap = undefined
-    const willApplySync = newDraftKey === null || tryReadDraftSync(newDraftKey) !== undefined
     const outgoingDirty = docDirty
     dirtyForUnload = false
     docDirty = false
@@ -1137,6 +1145,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     const swapTarget = editorInstance
     const notifyDraftKeyChanged = untrack(() => props.onDraftKeyChanged)
     const notifyDocumentDraftReady = untrack(() => props.onDocumentDraftReady)
+    const willApplySync = newDraftKey === null || tryReadDraftSync(newDraftKey) !== undefined
     if (!willApplySync) {
       setDraftLoading(true)
       notifyDocumentDraftReady?.(null)
@@ -1204,6 +1213,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         setLinkRange(null)
         setCodeLangPopoverOpen(false)
         setCodeLangNodePos(-1)
+        draftSaveDebounce.current?.cancel()
         flushPendingDraftOnHide()
         return
       }

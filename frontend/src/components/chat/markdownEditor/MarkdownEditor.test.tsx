@@ -876,7 +876,7 @@ describe('MarkdownEditor draft key swaps', () => {
     expect(applied).toEqual(['sync C'])
   })
 
-  it('skips serializeEditorDocument on clean cached outgoing doc and falls back after LRU eviction', async () => {
+  it('skips serializeEditorDocument on clean cached outgoing doc with a cursor move and falls back after LRU eviction', async () => {
     saveDraft(KEY_A, 'clean cached prose', 3)
     saveDraft(KEY_B, 'target B', -1)
     await flushStorageWrites()
@@ -896,22 +896,40 @@ describe('MarkdownEditor draft key swaps', () => {
     await waitFor(() => expect(ready).toBe(true))
     expect(container.querySelector('.ProseMirror')).toHaveTextContent('clean cached prose')
 
+    const moveSelectionToOffset = (offset: number) => {
+      const proseMirror = container.querySelector('.ProseMirror') as HTMLElement | null
+      const textNode = proseMirror?.querySelector('p')?.firstChild
+      expect(textNode?.nodeType).toBe(Node.TEXT_NODE)
+      proseMirror?.focus()
+      const range = document.createRange()
+      range.setStart(textNode!, offset)
+      range.collapse(true)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    }
+
     const serializeSpy = vi.spyOn(documentMarkdown, 'serializeEditorDocument')
     try {
-      // Clean cached swap skips serializeEditorDocument.
+      // Move the cursor on the clean cached doc before swapping: persists updated cursor without serializing.
+      moveSelectionToOffset(8)
       setKey(KEY_B)
       expect(container.querySelector('.ProseMirror')).toHaveTextContent('target B')
       expect(serializeSpy).not.toHaveBeenCalled()
+      await flushStorageWrites()
+      expect(await loadDraft(KEY_A)).toEqual({ content: 'clean cached prose', cursor: 9 })
 
-      // Switch back to A, evict A from LRU, then swap to B: falls back to serializeEditorDocument and never saves ''.
+      // Switch back to A, evict A from LRU, move the cursor again, then swap to B: falls back to serializeEditorDocument and preserves prose and cursor.
       setKey(KEY_A)
       expect(container.querySelector('.ProseMirror')).toHaveTextContent('clean cached prose')
       invalidateDraftCache(KEY_A)
+      moveSelectionToOffset(12)
       serializeSpy.mockClear()
       setKey(KEY_B)
       expect(serializeSpy).toHaveBeenCalled()
       await flushStorageWrites()
-      expect((await loadDraft(KEY_A)).content).toBe('clean cached prose')
+      expect(await loadDraft(KEY_A)).toEqual({ content: 'clean cached prose', cursor: 13 })
     }
     finally {
       serializeSpy.mockRestore()
@@ -964,6 +982,153 @@ describe('MarkdownEditor draft key swaps', () => {
       stopProbe()
       sender.close()
     }
+  })
+
+  it('skips saving stale prose on unmount when the hidden draft was invalidated while inactive', async () => {
+    saveDraft(KEY_A, 'initial local draft', -1)
+    await flushStorageWrites()
+
+    const [active, setActive] = createSignal(true)
+    let ready = false
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          active={active()}
+          draftKey={KEY_A}
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+    expect(container.querySelector('.ProseMirror')).toHaveTextContent('initial local draft')
+
+    setActive(false)
+    localStorageStore(`${PREFIX_EDITOR_DRAFT}${KEY_A}`, { content: 'peer updated draft', cursor: -1 })
+    await flushStorageWrites()
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    let delivered = false
+    const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+      if (k === `${PREFIX_EDITOR_DRAFT}${KEY_A}`)
+        delivered = true
+    })
+    try {
+      sender.postMessage({
+        from: 'peer-tab-editor-hidden-unmount',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_EDITOR_DRAFT}${KEY_A}`), invalidate: true }],
+      })
+      await waitFor(() => expect(delivered).toBe(true))
+      unmount()
+      await flushStorageWrites()
+      expect((await loadDraft(KEY_A)).content).toBe('peer updated draft')
+    }
+    finally {
+      stopProbe()
+      sender.close()
+    }
+  })
+
+  it('prevents delayed markdownUpdated debounce from overwriting a hidden invalidated draft', async () => {
+    saveDraft(KEY_A, 'initial local draft', -1)
+    await flushStorageWrites()
+
+    const [active, setActive] = createSignal(true)
+    let ready = false
+    let setContent: ((text: string) => boolean) | undefined
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          active={active()}
+          draftKey={KEY_A}
+          onSend={() => {}}
+          imperative={{
+            onReady: () => { ready = true },
+            contentRef: (_get, set) => { setContent = set },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+    expect(container.querySelector('.ProseMirror')).toHaveTextContent('initial local draft')
+
+    // Edit while active, then hide immediately before Milkdown's 200 ms markdownUpdated fires.
+    expect(setContent?.('edited right before hide')).toBe(true)
+    setActive(false)
+    await flushStorageWrites()
+
+    // Peer tab updates IndexedDB and broadcasts key invalidation while this editor is hidden.
+    localStorageStore(`${PREFIX_EDITOR_DRAFT}${KEY_A}`, { content: 'peer updated draft', cursor: -1 })
+    await flushStorageWrites()
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    let delivered = false
+    const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+      if (k === `${PREFIX_EDITOR_DRAFT}${KEY_A}`)
+        delivered = true
+    })
+    try {
+      sender.postMessage({
+        from: 'peer-tab-editor-delayed-debounce',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_EDITOR_DRAFT}${KEY_A}`), invalidate: true }],
+      })
+      await waitFor(() => expect(delivered).toBe(true))
+
+      // Wait past Milkdown's 200 ms listener debounce + 500 ms draftSaveDebounce.
+      await new Promise(resolve => setTimeout(resolve, 900))
+      await flushStorageWrites()
+      expect((await loadDraft(KEY_A)).content).toBe('peer updated draft')
+
+      // Reactivating must reload the peer draft rather than keeping stale local text.
+      setActive(true)
+      await waitFor(() => expect(container.querySelector('.ProseMirror')).toHaveTextContent('peer updated draft'))
+    }
+    finally {
+      stopProbe()
+      sender.close()
+    }
+  })
+
+  it('enters draftLoading when saving the outgoing draft evicts the incoming key from the 2 MiB LRU cache', async () => {
+    const nearCapDraft = 'b'.repeat(2 * 1024 * 1024 - 16)
+    saveDraft(KEY_A, 'hi', -1)
+    gateDraftRead(KEY_B)
+    // Seed KEY_B back into the 2 MiB LRU while keeping loadDraft(KEY_B) gated on an LRU miss.
+    saveDraft(KEY_B, nearCapDraft, -1)
+    await flushStorageWrites()
+
+    const [key, setKey] = createSignal(KEY_A)
+    const readyKeys: Array<string | null> = []
+    let insert: ((text: string) => void) | undefined
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={key()}
+          onSend={() => {}}
+          onDocumentDraftReady={k => readyKeys.push(k)}
+          imperative={{
+            insertRef: (fn) => { insert = fn },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    const view = () => container.querySelector('.ProseMirror')
+    await waitFor(() => expect(insert).toBeTypeOf('function'))
+    await waitFor(() => expect(view()).toHaveTextContent('hi'))
+
+    // Make KEY_A dirty and large enough that saving it overflows 2 MiB and evicts KEY_B.
+    insert?.(' plus outgoing text exceeding the 2 MiB cache cap')
+    readyKeys.length = 0
+    setKey(KEY_B)
+
+    await waitFor(() => expect(gatedReadStarted()).toBe(true))
+    expect(readyKeys).toContain(null)
+    await waitFor(() => expect(view()).toHaveAttribute('contenteditable', 'false'))
+
+    unmount()
+    releaseGatedDraft()
+    await flushStorageWrites()
   })
 
   it('skips saving the outgoing draft during unmount after an account switch', async () => {

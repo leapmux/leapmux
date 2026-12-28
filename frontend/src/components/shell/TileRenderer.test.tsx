@@ -38,10 +38,11 @@ import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
+import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitSetTabPinned, setTabParent } from '~/stores/tabOps'
+import { emitMoveTabToTile, emitSetTabPinned, setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -441,7 +442,7 @@ interface RenderRendererOptions {
   /** Extra tiles to mount beside focusedTileId for split-pane tests. */
   extraTileIds?: string[]
   /** Extra tiles with explicit workspace IDs for multi-workspace warm-mounting tests. */
-  extraTiles?: Array<{ tileId: string, workspaceId: string }>
+  extraTiles?: Array<{ tileId: string, workspaceId: string }> | (() => Array<{ tileId: string, workspaceId: string }>)
   isMobileLayout?: () => boolean
   isActiveWorkspaceMutatable?: () => boolean
   mobileOverlay?: ReturnType<typeof createMobileOverlayState>
@@ -621,7 +622,10 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         <For each={options.extraTileIds ?? []}>
           {tileId => r.renderTile(tileId, s.workspaceId)}
         </For>
-        <For each={options.extraTiles ?? []}>
+        <For each={typeof options.extraTiles === 'function'
+          ? options.extraTiles()
+          : (options.extraTiles ?? [])}
+        >
           {entry => r.renderTile(entry.tileId, entry.workspaceId)}
         </For>
         {options.withComposer
@@ -1209,6 +1213,69 @@ describe('TileRenderer pane identity', () => {
 
     expect(screen.getByTestId('chat-container'), 'the pane is the SAME DOM node').toBe(pane)
   })
+
+  it('runs a single handleTabSelect transaction on cross-tile strip click without focusing the destination tile beforehand', async () => {
+    const s = createSetup()
+    const initialTile = s.layoutStore.focusedTileId()!
+    const tile2 = s.layoutStore.splitTile(initialTile, 'horizontal')!
+    const tile1 = s.layoutStore.owner().findHeirTile(tile2)!
+    s.addAgent('a1', tile1, 'Agent One')
+    const a2Tab = s.addAgent('a2', tile2, 'Agent Two')
+    s.layoutStore.setFocusedTile(tile1)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    const focusedAtEntry: string[] = []
+    const handleTabSelect = vi.fn((tab: Tab) => {
+      focusedAtEntry.push(s.layoutStore.focusedTileId())
+      batch(() => {
+        s.layoutStore.setFocusedTile(tab.tileId ?? null)
+        s.selection.setActive(tab)
+      })
+    })
+    const observedFocusedTiles: string[] = []
+    createRoot((dispose) => {
+      setupCleanups.push(dispose)
+      createEffect(() => {
+        observedFocusedTiles.push(s.layoutStore.focusedTileId())
+      })
+    })
+
+    renderRenderer(s, tile1, {
+      extraTileIds: [tile2],
+      handleTabSelect,
+    })
+
+    const tile2El = document.querySelector<HTMLElement>(`[data-tile-id="${tile2}"]`)!
+    const tabButton = within(tile2El).getByRole('tab', { name: 'Agent Two' })
+
+    tabButton.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    }))
+    tabButton.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    }))
+    tabButton.dispatchEvent(new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }))
+
+    expect(handleTabSelect).toHaveBeenCalledOnce()
+    expect(handleTabSelect.mock.calls[0]?.[0].id).toBe(a2Tab.id)
+    expect(focusedAtEntry).toEqual([tile1])
+    expect(s.layoutStore.focusedTileId()).toBe(tile2)
+    expect(observedFocusedTiles).toEqual([tile1, tile2])
+  })
 })
 
 // The browser drops the scroll position and the focus of a pane whose DOM node
@@ -1288,6 +1355,82 @@ describe('TileRenderer pane order', () => {
     expect(document.getElementById('panel-f1')).toBeNull()
     for (const id of ['f2', 'f3', 'f4', 'f5', 'f6', 'f7'])
       expect(document.getElementById(`panel-${id}`)).not.toBeNull()
+  })
+
+  it('clears tile pane pool entries when a tile empties and when a warm workspace unmounts', async () => {
+    const s = createSetup()
+    const ws1 = s.workspaceId
+    const ws2 = 'ws-evict-pool'
+    const initialTile = s.layoutStore.focusedTileId()!
+    const tile2 = s.layoutStore.splitTile(initialTile, 'horizontal')!
+    const tile1 = s.layoutStore.owner().findHeirTile(tile2)!
+    const ws2Tile = 'tile-ws2-evict'
+    seedWorkspace(s.harness, ws2, ws2Tile)
+
+    s.addFile('f1', tile1)
+    s.addFile('f2', tile1)
+    s.selection.setActiveById(TabType.FILE, 'f1')
+
+    addTestTab({ type: TabType.FILE, id: 'w1', workspaceId: ws2, tileId: ws2Tile, position: 'p1', workerId: 'worker-1' })
+    s.metadata.patch('w1', { title: 'w1', filePath: '/repo/w1.ts', workingDir: '/repo' })
+    addTestTab({ type: TabType.FILE, id: 'w2', workspaceId: ws2, tileId: ws2Tile, position: 'p2', workerId: 'worker-1' })
+    s.metadata.patch('w2', { title: 'w2', filePath: '/repo/w2.ts', workingDir: '/repo' })
+    s.selection.setActiveById(TabType.FILE, 'w1')
+
+    const [warmIds, setWarmIds] = createSignal<readonly string[]>([ws1, ws2])
+    const [extraTiles, setExtraTiles] = createSignal<Array<{ tileId: string, workspaceId: string }>>([
+      { tileId: tile2, workspaceId: ws1 },
+      { tileId: ws2Tile, workspaceId: ws2 },
+    ])
+
+    renderRenderer(s, tile1, {
+      activeWorkspace: () => ({ id: ws1 }),
+      warmWorkspaceIds: warmIds,
+      extraTiles,
+    })
+
+    // Warm both f1 and f2 in tile1, and both w1 and w2 in ws2Tile.
+    await waitFor(() => expect(document.getElementById('panel-f1')).not.toBeNull())
+    s.selection.setActiveById(TabType.FILE, 'f2')
+    await waitFor(() => expect(document.getElementById('panel-f2')).not.toBeNull())
+
+    await waitFor(() => expect(document.getElementById('panel-w1')).not.toBeNull())
+    s.selection.setActiveById(TabType.FILE, 'w2')
+    await waitFor(() => expect(document.getElementById('panel-w2')).not.toBeNull())
+    s.selection.setActiveById(TabType.FILE, 'w1')
+
+    // Move f1 out first (removing f1 from tile1's pool), then move f2 out so tile1 empties completely.
+    emitMoveTabToTile(TabType.FILE, 'f1', tile2)
+    await waitFor(() => expect(s.view.forTile(tile1).map(t => t.id)).toEqual(['f2']))
+    emitMoveTabToTile(TabType.FILE, 'f2', tile2)
+    await waitFor(() => expect(s.view.forTile(tile1)).toEqual([]))
+
+    // Move both tabs back to tile1 with f1 active: f2 must NOT still be warm from before tile1 emptied.
+    batch(() => {
+      emitMoveTabToTile(TabType.FILE, 'f1', tile1)
+      emitMoveTabToTile(TabType.FILE, 'f2', tile1)
+      s.selection.setActiveById(TabType.FILE, 'f1')
+    })
+    await waitFor(() => expect(document.getElementById('panel-f1')).not.toBeNull())
+    expect(document.getElementById('panel-f2')).toBeNull()
+
+    // Evict ws2 so renderTileContent(ws2Tile, ws2) unmounts, then re-enter ws2 with w1 active:
+    // w2 must NOT be synchronously remounted from stale pool state.
+    batch(() => {
+      setWarmIds([ws1])
+      setExtraTiles([{ tileId: tile2, workspaceId: ws1 }])
+    })
+    await waitFor(() => expect(document.getElementById('panel-w1')).toBeNull())
+
+    batch(() => {
+      setWarmIds([ws1, ws2])
+      setExtraTiles([
+        { tileId: tile2, workspaceId: ws1 },
+        { tileId: ws2Tile, workspaceId: ws2 },
+      ])
+    })
+    await waitFor(() => expect(document.getElementById('panel-w1')).not.toBeNull())
+    expect(document.getElementById('panel-w2')).toBeNull()
   })
 })
 
@@ -2883,14 +3026,31 @@ describe('TileRenderer fileDropMode', () => {
     const panel = await screen.findByTestId('agent-editor-panel')
     await waitFor(() => expect(renderer!.fileDropMode()).toBe('attachOrSend'))
     await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('composer-editor')).toHaveAttribute('aria-busy', 'false'))
+    expect(getActiveChatPanel()).toBeDefined()
 
-    // Switch to Terminal tab: panel stays mounted (same DOM node), becomes hidden/inert, unregisters ref, refuses drops.
+    // Focus an element inside the composer so hiding must blur focus out of the hidden panel.
+    const focusTarget = screen.getByTestId('schedule-send-trigger')
+    focusTarget.focus()
+    expect(panel.contains(document.activeElement)).toBe(true)
+
+    // Switch to Terminal tab: panel stays mounted (same DOM node), blurs, becomes hidden/inert,
+    // unregisters editorRef and focusedChatPanel, and refuses file drops.
     s.selection.setActive(t1Tab)
     expect(screen.getByTestId('agent-editor-panel')).toBe(panel)
+    expect(panel.contains(document.activeElement)).toBe(false)
     expect(panel).toHaveAttribute('hidden')
     expect(panel).toHaveAttribute('inert')
     expect(getEditorRef('a1')).toBeUndefined()
+    expect(getActiveChatPanel()).toBeUndefined()
     expect(renderer!.fileDropMode()).toBe('refuse')
+
+    // Dropping a file while on Terminal must not attach anything to the hidden composer.
+    const ignoredFile = new File(['ignored'], 'ignored.txt', { type: 'text/plain' })
+    await renderer!.handleFileDrop({ files: [ignoredFile], items: [], types: ['Files'] } as unknown as DataTransfer, false)
+    await settle()
+    expect(screen.queryAllByTestId('attachment-pill')).toHaveLength(0)
 
     // Background queue mutation on retained agent must not flip fileDropMode out of refuse while hidden.
     queues.apply('a1', create(AgentInputQueueSnapshotSchema, {
@@ -2899,12 +3059,19 @@ describe('TileRenderer fileDropMode', () => {
     }))
     expect(renderer!.fileDropMode()).toBe('refuse')
 
-    // Switch back to Agent: same panel node reactivates and restores drop mode.
+    // Switch back to Agent: same panel node reactivates and restores drop mode and file drops.
     s.selection.setActive(a1Tab)
     expect(screen.getByTestId('agent-editor-panel')).toBe(panel)
     expect(panel).not.toHaveAttribute('hidden')
     expect(panel).not.toHaveAttribute('inert')
     await waitFor(() => expect(renderer!.fileDropMode()).toBe('attachOrSend'))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    expect(getActiveChatPanel()).toBeDefined()
+
+    const attachedFile = new File(['kept'], 'attached.txt', { type: 'text/plain' })
+    await renderer!.handleFileDrop({ files: [attachedFile], items: [], types: ['Files'] } as unknown as DataTransfer, false)
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1))
+    expect(screen.getByTestId('attachment-pill')).toHaveTextContent('attached.txt')
 
     // Same-account newSession unmounts old panel and re-arms cleanly with a new DOM node.
     setStorageAccount(initialAccount, { newSession: true })
@@ -2920,6 +3087,43 @@ describe('TileRenderer fileDropMode', () => {
     // Changing storageAccount signal to another account does not arm while deleted.
     setAccount(storageAccountFor(TEST_HUB, 'other-user'))
     expect(screen.queryByTestId('agent-editor-panel')).toBeNull()
+  })
+
+  it('holds the last valid agentId while inactive on an archived workspace with a focused agent', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.addAgent('a2', tileId)
+    const a1Tab = s.view.getAgentTab('a1')!
+    const a2Tab = s.view.getAgentTab('a2')!
+    s.selection.setActive(a1Tab)
+    const [archived, setArchived] = createSignal(false)
+
+    renderRenderer(s, tileId, {
+      isActiveWorkspaceArchived: archived,
+      withComposer: true,
+    })
+
+    const panel = await screen.findByTestId('agent-editor-panel')
+    await waitFor(() => expect(editorPanelState.props?.agentId).toBe('a1'))
+    expect(editorPanelState.props?.active).toBe(true)
+
+    // Switch to an archived workspace whose focused tab is agent a2:
+    // the panel stays mounted and hidden, and holds the last valid agentId (a1).
+    batch(() => {
+      setArchived(true)
+      s.selection.setActive(a2Tab)
+    })
+    expect(screen.getByTestId('agent-editor-panel')).toBe(panel)
+    expect(panel).toHaveAttribute('hidden')
+    expect(panel).toHaveAttribute('inert')
+    expect(editorPanelState.props?.active).toBe(false)
+    expect(editorPanelState.props?.agentId).toBe('a1')
+
+    // Returning to an active workspace updates agentId normally.
+    setArchived(false)
+    expect(editorPanelState.props?.active).toBe(true)
+    expect(editorPanelState.props?.agentId).toBe('a2')
   })
 
   it('scopes composer onLayoutChange notifications to visible chats only', async () => {
@@ -5460,6 +5664,22 @@ describe('TileRenderer warm workspace isolation', () => {
     // Both warm workspaces have live messageContext resolvers.
     expect(renderer.messageContext('worker-1', 'a-ws2')).toBeDefined()
 
+    // Each warm workspace's TabBar keeps its own tabs and per-workspace archived/mutatable controls.
+    const assertTabBarBindings = () => {
+      const ws1Bar = document.querySelector<HTMLElement>(`[data-tab-bar-tile-id="${ws1Tile}"]`)!
+      const ws2Bar = document.querySelector<HTMLElement>(`[data-tab-bar-tile-id="${ws2Tile}"]`)!
+      expect(ws1Bar.querySelector('[data-tab-id="t-ws1"]')).not.toBeNull()
+      expect(ws1Bar.querySelector('[data-tab-id="a-ws2"]')).toBeNull()
+      expect(within(ws1Bar).getAllByTestId('new-tab-button').length).toBeGreaterThan(0)
+      expect(within(ws1Bar).getByTestId('tab-close')).toBeInTheDocument()
+
+      expect(ws2Bar.querySelector('[data-tab-id="a-ws2"]')).not.toBeNull()
+      expect(ws2Bar.querySelector('[data-tab-id="t-ws1"]')).toBeNull()
+      expect(within(ws2Bar).queryAllByTestId('new-tab-button')).toHaveLength(0)
+      expect(within(ws2Bar).queryByTestId('tab-close')).toBeNull()
+    }
+    assertTabBarBindings()
+
     // Switch to ws2: ws1 terminal turns off-screen and releases page see-through; ws2 agent's startup banner becomes visible.
     setActiveWsId(ws2)
     await waitFor(() => {
@@ -5467,6 +5687,7 @@ describe('TileRenderer warm workspace isolation', () => {
       expect(pageIsOpen()).toBe(false)
     })
     expect(renderer.startupBannerVisible('a-ws2')).toBe(true)
+    assertTabBarBindings()
 
     // Verify per-workspace archived isolation on a FileViewer in ws2 (archived) vs ws1 (active).
     addTestTab({ type: TabType.FILE, id: 'f-ws2', workspaceId: ws2, tileId: ws2Tile, position: 'p2', workerId: 'worker-1' })
@@ -5498,6 +5719,7 @@ describe('TileRenderer warm workspace isolation', () => {
     const ws1TileA = s.layoutStore.owner().findHeirTile(ws1TileB)!
     const ws2Tile = 'tile-ws2-sole'
     seedWorkspace(s.harness, ws2, ws2Tile)
+    const floatingTile = s.floatingWindowStore.addWindow()!.tileId
 
     // Leave ws1 focusedTileId unset so ws1TileA relies on default firstLeafIdFor(ws1).
     s.layoutStore.setFocusedTile(null, ws1)
@@ -5512,27 +5734,39 @@ describe('TileRenderer warm workspace isolation', () => {
       warmWorkspaceIds: () => [ws1, ws2],
       extraTiles: [
         { tileId: ws1TileB, workspaceId: ws1 },
+        { tileId: floatingTile, workspaceId: ws1 },
         { tileId: ws2Tile, workspaceId: ws2 },
       ],
     })
 
-    // ws1 has 2 empty tiles (default-focused ws1TileA gets a draft, unfocused ws1TileB does not);
+    // ws1 has 2 empty main tiles (default-focused ws1TileA gets a draft, unfocused ws1TileB and floatingTile do not);
     // ws2 is a 1-tile warm workspace (sole tile gets its own ws2-scoped draft, never ws1-scoped).
     const initialDrafts = drafts.all()
     expect(initialDrafts.some(d => d.workspaceId === ws1 && d.tileId === ws1TileA)).toBe(true)
     expect(initialDrafts.some(d => d.workspaceId === ws1 && d.tileId === ws1TileB)).toBe(false)
+    expect(initialDrafts.some(d => d.workspaceId === ws1 && d.tileId === floatingTile)).toBe(false)
     expect(initialDrafts.some(d => d.workspaceId === ws2 && d.tileId === ws2Tile)).toBe(true)
     expect(initialDrafts.some(d => d.workspaceId === ws1 && d.tileId === ws2Tile)).toBe(false)
 
-    // Focusing an empty floating-window tile keeps draft focus on that tile via focusedTileIdFor(ws1).
-    const floatingTile = s.floatingWindowStore.addWindow()?.tileId
-    if (floatingTile) {
-      s.layoutStore.setFocusedTile(floatingTile, ws1)
-      expect(s.layoutStore.focusedTileIdFor(ws1)).toBe(floatingTile)
-    }
+    const ws1TileEl = document.querySelector<HTMLElement>(`[data-tile-id="${ws1TileA}"]`)!
+    const floatingTileEl = document.querySelector<HTMLElement>(`[data-tile-id="${floatingTile}"]`)!
+    const ws1Launcher = within(ws1TileEl).getByTestId('tab-launcher')
+    expect(within(floatingTileEl).queryByTestId('tab-launcher')).toBeNull()
 
-    // Switching to ws2 must not create any spurious draft under ws2 for ws1's tiles.
+    // Switching to ws2 must preserve ws1's TabLauncher DOM node without teardown or spurious ws2 drafts.
     setActiveWsId(ws2)
-    expect(drafts.all().some(d => d.workspaceId === ws2 && (d.tileId === ws1TileA || d.tileId === ws1TileB))).toBe(false)
+    expect(within(ws1TileEl).getByTestId('tab-launcher')).toBe(ws1Launcher)
+    expect(drafts.all().some(d => d.workspaceId === ws2 && (d.tileId === ws1TileA || d.tileId === ws1TileB || d.tileId === floatingTile))).toBe(false)
+
+    // Focusing an empty floating-window tile through TileRenderer creates a ws1 draft and renders TabLauncher there.
+    setActiveWsId(ws1)
+    s.layoutStore.setFocusedTile(floatingTile, ws1)
+    expect(s.layoutStore.focusedTileIdFor(ws1)).toBe(floatingTile)
+    expect(drafts.all().some(d => d.workspaceId === ws1 && d.tileId === floatingTile)).toBe(true)
+    const floatingLauncher = within(floatingTileEl).getByTestId('tab-launcher')
+
+    // Switching back to ws2 preserves the floating tile's TabLauncher without teardown as well.
+    setActiveWsId(ws2)
+    expect(within(floatingTileEl).getByTestId('tab-launcher')).toBe(floatingLauncher)
   })
 })

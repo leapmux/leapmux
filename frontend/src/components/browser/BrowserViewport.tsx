@@ -215,7 +215,10 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
 
   /** Decode and draw one frame, with no delivery when redrawing saved pixels. */
   const drawFrame = (frame: BrowserFrame, drawGeneration: number, delivery?: BrowserFrameDelivery): Promise<void> => {
-    const canPaint = () => props.active && !disposed && drawGeneration === generation && (delivery?.isCurrent() ?? true)
+    const canPaint = () => props.active
+      && !disposed
+      && drawGeneration === generation
+      && (delivery === undefined || (!props.streamPaused && delivery.isCurrent()))
     let settled = false
     const finish = (painted: boolean) => {
       if (settled)
@@ -263,7 +266,9 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       // The new attempt can paint while an old decode is still pending.
       drawing = Promise.resolve()
     }
-    const drawGeneration = generation
+    const drawGeneration = props.streamPaused
+      ? -1
+      : generation
     drawing = drawing.then(() => drawFrame(delivery.frame, drawGeneration, delivery))
   }
 
@@ -303,12 +308,15 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   createRenderEffect(on(() => props.previewKey, clearRetainedPreview, { defer: true }))
   onCleanup(onStorageAccountChange(clearRetainedPreview))
 
-  // Mark the retained preview stale whenever the stream pauses (off-screen or
-  // hidden document), decoupled from `props.active` so playing a recording over
-  // a live tab does not deadlock input on a static page.
+  // Mark the retained preview stale and invalidate in-flight decodes whenever
+  // the stream pauses (off-screen or hidden document), decoupled from
+  // `props.active` so playing a recording over a live tab does not deadlock
+  // input on a static page.
   createRenderEffect(on(() => props.streamPaused, (paused) => {
-    if (paused)
+    if (paused) {
+      generation++
       setPreviewStale(true)
+    }
   }, { defer: true }))
 
   // Inactive: cancel pending decodes while keeping the last painted frame as a

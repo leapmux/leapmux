@@ -829,6 +829,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   createEffect(() => {
     const activeWorkspaceId = params.getActiveWorkspaceId() ?? ''
+    const visibleAgents = new Map<string, { workerId: string, workerSignal: AbortSignal | undefined }>()
     const visibleColdAgents = new Map<string, { workerId: string, workerSignal: AbortSignal | undefined }>()
     if (activeWorkspaceId) {
       for (const tab of view.forWorkspace(activeWorkspaceId)) {
@@ -838,17 +839,18 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           continue
         if (!isTabOnScreen(tab, activeWorkspaceId, tileId => selection.activeKeyForTile(tileId)))
           continue
-        if (chatStore.isInitialLoadComplete(tab.id))
-          continue
-        visibleColdAgents.set(tab.id, {
+        const target = {
           workerId: tab.workerId,
           workerSignal: abortSignalFor(tab.workerId),
-        })
+        }
+        visibleAgents.set(tab.id, target)
+        if (!chatStore.isInitialLoadComplete(tab.id))
+          visibleColdAgents.set(tab.id, target)
       }
     }
 
     for (const [agentId, entry] of [...coldLoadControllers.entries()]) {
-      const next = visibleColdAgents.get(agentId)
+      const next = visibleAgents.get(agentId)
       if (!next || next.workerId !== entry.workerId || next.workerSignal !== entry.workerSignal)
         abortColdLoad(agentId)
     }
@@ -870,7 +872,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             unlink()
           }
         })
-      void chatStore.loadLandmarks(workerId, agentId, controller.signal)
+      void chatStore.loadLandmarks(workerId, agentId, workerSignal)
     }
   })
 

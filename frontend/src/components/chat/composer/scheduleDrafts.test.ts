@@ -1,7 +1,7 @@
 import { createMemo, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as storage from '~/lib/browserStorage'
-import { accountStorageKey, deliverStorageChangeForTests, flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
+import { accountStorageKey, deleteAccountData, deliverStorageChangeForTests, flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
@@ -148,7 +148,7 @@ describe('schedule draft persistence', () => {
     expect(await localStorageLoad(persisted(neighbor))).toBe('')
   })
 
-  it('tracks readiness via settled hydration and reloads after BroadcastChannel invalidation or forgetAgentScheduleDrafts', async () => {
+  it('tracks readiness via settled hydration and clears caches on BroadcastChannel invalidation, forgetAgentScheduleDrafts, and deleteAccountData', async () => {
     expect(isScheduleDraftReady('agent-ready')).toBe(false)
     await hydrateScheduleDraft('agent-ready')
     expect(isScheduleDraftReady('agent-ready')).toBe(true)
@@ -209,5 +209,13 @@ describe('schedule draft persistence', () => {
     expect(isScheduleDraftReady('agent-ready')).toBe(true)
     await forgetAgentScheduleDrafts('agent-ready')
     expect(isScheduleDraftReady('agent-ready')).toBe(false)
+
+    // deleteAccountData clears both cached schedule values and hydrated readiness.
+    setScheduleDraft('agent-ready', '2030-07-07T10:00')
+    expect(isScheduleDraftReady('agent-ready')).toBe(true)
+    expect(getScheduleDraft('agent-ready')).toBe('2030-07-07T10:00')
+    await deleteAccountData(TEST_ACCOUNT)
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
+    expect(getScheduleDraft('agent-ready')).toBeUndefined()
   })
 })

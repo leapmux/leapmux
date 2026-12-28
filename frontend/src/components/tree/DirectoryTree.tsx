@@ -1112,7 +1112,12 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   }))
 
   // Restore the state of the current key and account.
-  createEffect(() => {
+  // `createComputed` runs before render effects and `createEffect`, so the
+  // restored cache and `origin` are always in place before the JSX renders
+  // and before `createDirectoryListings` checks whether the root is cached.
+  // A sibling `createEffect` cannot guarantee that ordering because Solid's
+  // swap-with-last observer cleanup reorders sibling effects across re-runs.
+  createComputed(() => {
     const restoredOrigin: StateOrigin = {
       cacheKey: storageKey(),
       expandedKey: expandedStorageKey(),
@@ -1140,17 +1145,19 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     }
     catch { /* ignore corrupt data or absent account */ }
     const currentRoot = rootPath()
-    setState('expandedPaths', reconcile(
-      // The root row has no chevron and is always open, so keep it in
-      // `expandedPaths` even if a restored payload omitted it.
-      expandedPaths
-        ? { ...expandedPaths, [currentRoot]: true }
-        : { [currentRoot]: true },
-    ))
-    setState({
-      childrenCache,
-      truncatedDirs,
-      unreadableDirs: {},
+    batch(() => {
+      setState('expandedPaths', reconcile(
+        // The root row has no chevron and is always open, so keep it in
+        // `expandedPaths` even if a restored payload omitted it.
+        expandedPaths
+          ? { ...expandedPaths, [currentRoot]: true }
+          : { [currentRoot]: true },
+      ))
+      setState({
+        childrenCache,
+        truncatedDirs,
+        unreadableDirs: {},
+      })
     })
   })
 

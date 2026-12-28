@@ -973,9 +973,9 @@ describe('chat and tab locators', () => {
     { name: 'chatScrollContainer', locate: chatScrollContainer, selector: '[data-chat-scroll-container="true"]:visible' },
     { name: 'composerEditor', locate: composerEditor, selector: '[data-testid="composer-editor"]:visible .ProseMirror' },
     { name: 'interruptButton', locate: interruptButton, selector: '[data-testid="interrupt-button"]:visible' },
-    { name: 'agentTabs', locate: agentTabs, selector: '[data-testid="tab"][data-tab-type="agent"]' },
-    { name: 'terminalTabs', locate: terminalTabs, selector: '[data-testid="tab"][data-tab-type="terminal"]' },
-    { name: 'tiles', locate: tiles, selector: '[data-testid="tile"]' },
+    { name: 'agentTabs', locate: agentTabs, selector: '[data-testid="tab"][data-tab-type="agent"]:visible' },
+    { name: 'terminalTabs', locate: terminalTabs, selector: '[data-testid="tab"][data-tab-type="terminal"]:visible' },
+    { name: 'tiles', locate: tiles, selector: '[data-testid="tile"]:visible' },
   ])('$name selects $selector', ({ locate, selector }) => {
     expect(locate(selectorPage())).toBe(selector)
   })
@@ -1983,7 +1983,7 @@ function workspaceRowPage(state: { expanded: boolean, active: boolean, chevronWo
       if (selector === rowSelector)
         return row
       // The tab strip that `waitForWorkspaceReady` reads.
-      expect(selector).toBe('[data-testid="tab"]')
+      expect(selector).toBe('[data-testid="tab"]:visible')
       return {
         first: () => ({
           isVisible: async () => true,
@@ -2223,7 +2223,7 @@ describe('openTerminalViaUI', () => {
             }),
           })
         }
-        if (selector === '[data-testid="tab"][data-tab-type="terminal"]') {
+        if (selector === '[data-testid="tab"][data-tab-type="terminal"]:visible') {
           return opaqueHandle<PlaywrightLocator>({
             evaluateAll: (async () => clicked
               ? idsAfterClick

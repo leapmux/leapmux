@@ -1497,6 +1497,43 @@ describe('createChatStore', () => {
           dispose()
         })
       })
+
+      it('resets a background agent trimmed to zero messages back to cold state so return reloads history', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const id of ['bg-1', 'bg-2']) {
+            store.setMessages(id, Array.from({ length: 40 }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+          store.trimNewestEnd('bg-1', 35)
+          store.saveViewportScrollForRemount('bg-1', {
+            anchor: { id: 'bg-1-5', offsetWithinRow: 12, seq: 6n },
+            atBottom: false,
+            hasMoreNewer: true,
+          })
+          expect(store.isInitialLoadComplete('bg-1')).toBe(true)
+          expect(store.hasNewerMessages('bg-1')).toBe(true)
+          expect(store.getResumeAfterSeq('bg-1')).toBe(40n)
+          expect(store.viewportScroll.get('bg-1')).toBeDefined()
+
+          // Total = 75, budget = 40: trims bg-1 (35 -> 0) and leaves bg-2 at 40.
+          store.trimBackgroundAgentsToBudget(new Set(), 40, ['bg-1', 'bg-2'])
+
+          expect(store.getMessages('bg-1')).toHaveLength(0)
+          expect(store.isInitialLoadComplete('bg-1')).toBe(false)
+          expect(store.hasOlderMessages('bg-1')).toBe(false)
+          expect(store.hasNewerMessages('bg-1')).toBe(false)
+          expect(store.isTailFillDeferred('bg-1')).toBe(false)
+          expect(store.getResumeAfterSeq('bg-1')).toBe(0n)
+          expect(store.viewportScroll.get('bg-1')).toBeUndefined()
+
+          // Non-evicted background agent retains its loaded state.
+          expect(store.getMessages('bg-2')).toHaveLength(40)
+          expect(store.isInitialLoadComplete('bg-2')).toBe(true)
+          expect(store.getResumeAfterSeq('bg-2')).toBe(40n)
+          dispose()
+        })
+      })
     })
 
     describe('trimOldestToViewport', () => {

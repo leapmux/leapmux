@@ -27,6 +27,8 @@ export interface TilePanePool {
     allTabKeys: readonly string[],
     activeTabKey: string | null,
   ) => string[]
+  /** Remove a tile's entries immediately (e.g. when a tile or warm workspace unmounts). */
+  deleteTile: (tileId: string) => void
   /** Clear all per-tile pools (for account switch / teardown). */
   reset: () => void
 }
@@ -102,6 +104,10 @@ export function createTilePanePool(options: TilePanePoolOptions = {}): TilePaneP
         return []
       }
       return [...entries.keys()]
+    },
+
+    deleteTile(tileId: string): void {
+      tiles.delete(tileId)
     },
 
     reset(): void {

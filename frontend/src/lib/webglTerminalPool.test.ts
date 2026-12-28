@@ -2,7 +2,7 @@ import type { Mock } from 'vitest'
 import type { TerminalInstance } from './terminal'
 import type { WebglTerminalPool } from './webglTerminalPool'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWebglTerminalPool } from './webglTerminalPool'
+import { createWebglTerminalPool, MAX_BACKGROUND_WEBGL_CONTEXTS, MAX_WEBGL_TERMINAL_CONTEXTS } from './webglTerminalPool'
 
 // Drain all pending microtasks (the pool coalesces reconcile onto a microtask,
 // and attach awaits `fontsReady`). A macrotask tick guarantees every chained
@@ -32,17 +32,20 @@ function fakeInstance(overrides: Partial<TerminalInstance> = {}): TerminalInstan
 describe('createWebglTerminalPool', () => {
   let attach: Mock<(instance: TerminalInstance, onContextLoss: () => void) => boolean>
   let detach: Mock<(instance: TerminalInstance) => void>
-  // The most recent onContextLoss callback handed to `attach`, so tests can
-  // simulate the browser force-dropping a context.
+  // The most recent onContextLoss callback handed to `attach`, plus a per-instance
+  // lookup so tests can simulate context loss on specific active or hidden slots.
   let lastOnContextLoss: (() => void) | undefined
+  let onContextLossByInstance: Map<TerminalInstance, () => void>
 
   const makePool = (capacity: number): WebglTerminalPool =>
     createWebglTerminalPool({ capacity, attach, detach })
 
   beforeEach(() => {
     lastOnContextLoss = undefined
-    attach = vi.fn<(instance: TerminalInstance, onContextLoss: () => void) => boolean>((_instance, onContextLoss) => {
+    onContextLossByInstance = new Map()
+    attach = vi.fn<(instance: TerminalInstance, onContextLoss: () => void) => boolean>((instance, onContextLoss) => {
       lastOnContextLoss = onContextLoss
+      onContextLossByInstance.set(instance, onContextLoss)
       return true
     })
     detach = vi.fn<(instance: TerminalInstance) => void>()
@@ -527,5 +530,86 @@ describe('createWebglTerminalPool', () => {
 
     pool.disposeAll()
     expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+  })
+
+  it('drops all retained background slots without re-attaching hidden terminals when a hidden slot loses its context', async () => {
+    const pool = createWebglTerminalPool({
+      capacity: 4,
+      maxBackground: 2,
+      attach,
+      detach,
+    })
+
+    const instA = fakeInstance()
+    const instB = fakeInstance()
+    const instC = fakeInstance()
+
+    // Retain two hidden background slots (a, b) alongside an active focused slot (c).
+    pool.acquire('a', instA)
+    await flush()
+    pool.release('a')
+    pool.acquire('b', instB)
+    await flush()
+    pool.release('b')
+    pool.acquire('c', instC, { focused: true })
+    await flush()
+
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(true)
+    expect(pool.has('c')).toBe(true)
+    expect(attach).toHaveBeenCalledTimes(3)
+
+    // Trigger context loss on hidden slot a: both hidden slots drop without re-attaching,
+    // while active slot c stays attached undisturbed.
+    onContextLossByInstance.get(instA)!()
+    await flush()
+
+    expect(pool.has('a')).toBe(false)
+    expect(pool.has('b')).toBe(false)
+    expect(pool.has('c')).toBe(true)
+    expect(pool.size()).toBe(1)
+    expect(detach).toHaveBeenCalledTimes(2)
+    expect(detach.mock.calls[0]![0]).toBe(instA)
+    expect(detach.mock.calls[1]![0]).toBe(instB)
+    expect(detach.mock.calls.some(([inst]) => inst === instC)).toBe(false)
+    expect(attach).toHaveBeenCalledTimes(3)
+    pool.disposeAll()
+  })
+
+  it('retains up to the default background cap (MAX_BACKGROUND_WEBGL_CONTEXTS = 4) across 6 terminals and evicts the coldest', async () => {
+    expect(MAX_BACKGROUND_WEBGL_CONTEXTS).toBe(4)
+    const pool = createWebglTerminalPool({
+      capacity: MAX_WEBGL_TERMINAL_CONTEXTS,
+      attach,
+      detach,
+    })
+
+    const instances = Array.from({ length: 6 }, () => fakeInstance())
+    const ids = ['t1', 't2', 't3', 't4', 't5', 't6']
+
+    // Acquire t1..t5 sequentially, hiding each previous terminal: t1..t4 stay retained (cap 4).
+    for (let i = 0; i < 5; i++) {
+      if (i > 0)
+        pool.release(ids[i - 1]!)
+      pool.acquire(ids[i]!, instances[i]!, { focused: true })
+      await flush()
+    }
+    expect(pool.size()).toBe(5)
+    for (const id of ids.slice(0, 5))
+      expect(pool.has(id)).toBe(true)
+    expect(detach).not.toHaveBeenCalled()
+
+    // Hiding t5 and acquiring t6 exceeds the default background cap of 4, evicting coldest t1.
+    pool.release('t5')
+    pool.acquire('t6', instances[5]!, { focused: true })
+    await flush()
+
+    expect(pool.size()).toBe(MAX_BACKGROUND_WEBGL_CONTEXTS + 1)
+    expect(pool.has('t1')).toBe(false)
+    for (const id of ids.slice(1))
+      expect(pool.has(id)).toBe(true)
+    expect(detach).toHaveBeenCalledTimes(1)
+    expect(detach.mock.calls[0]![0]).toBe(instances[0])
+    pool.disposeAll()
   })
 })

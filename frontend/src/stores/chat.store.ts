@@ -1143,7 +1143,22 @@ export function createChatStore(opts?: ChatStoreOptions) {
         if (count === 0)
           continue
         const target = Math.max(0, count - (totalBackground - budget))
-        this.trimOldestEnd(agentId, target)
+        if (target === 0) {
+          // Reset a completely evicted agent back to cold state so returning
+          // to its tab reloads history instead of stranding an empty window.
+          batch(() => {
+            this.trimOldestEnd(agentId, 0)
+            setState('initialLoadComplete', agentId, false)
+            setState('hasMoreOlder', agentId, false)
+            setState('hasMoreNewer', agentId, false)
+            setState('tailFillDeferred', agentId, false)
+            liveTail.forget(agentId)
+            viewportScroll.clear(agentId)
+          })
+        }
+        else {
+          this.trimOldestEnd(agentId, target)
+        }
         totalBackground -= count - loadedRows(agentId).length
       }
     },

@@ -1542,6 +1542,26 @@ describe('tabMetadata', () => {
       })
     })
 
+    it('cancels a pending MRU debounce timer and unsubscribes before-flush when disposed', () => {
+      vi.useFakeTimers()
+      const { m, dispose } = createRoot(dispose => ({
+        m: createTabMetadataStore(),
+        dispose,
+      }))
+      m.touchMru('disposed')
+      dispose()
+      window.dispatchEvent(new Event('pagehide'))
+      vi.advanceTimersByTime(500)
+      expect(localStorageGet(KEY_TAB_MRU)).toBeUndefined()
+
+      // Even if a retained reference schedules another debounce after disposal,
+      // pagehide must not flush because onBeforeStorageFlush was unsubscribed.
+      m.touchMru('after-dispose')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(localStorageGet(KEY_TAB_MRU)).toBeUndefined()
+      vi.clearAllTimers()
+    })
+
     /**
      * The end-to-end behaviour issue #345 specifies: a reload wipes memory, the new
      * store reconstructs its MRU ordering from what the previous session wrote.

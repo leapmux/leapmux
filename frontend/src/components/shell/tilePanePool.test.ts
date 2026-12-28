@@ -76,4 +76,18 @@ describe('createTilePanePool', () => {
     // Passing empty allTabIds evicts the tile's remaining entries immediately.
     expect(pool.mountedIdsForTile('t1', [], null)).toEqual([])
   })
+
+  it('removes a single tile entry on deleteTile without affecting sibling tiles', () => {
+    const pool = createTilePanePool()
+    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'b')).toEqual(['a', 'b'])
+    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'x')).toEqual(['x'])
+    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'y')).toEqual(['x', 'y'])
+
+    pool.deleteTile('t1')
+
+    // Re-entering t1 lazy-mounts only the active tab while t2 retains its warm panes.
+    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'y')).toEqual(['x', 'y'])
+  })
 })

@@ -16,6 +16,7 @@ import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import * as readGitBlobModule from '~/lib/readGitBlob'
 import { artifactListPage } from '~/test-support/artifactListPage'
+import { deferred } from '~/test-support/async'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
@@ -498,11 +499,12 @@ describe('FileViewer artifact promotion', () => {
     expect(onOpenArtifact).not.toHaveBeenCalled()
   })
 
-  it('coalesces listArtifacts across clean hide/show and refreshes after hidden artifact events, mode toggles, offline recovery, or account switch', async () => {
+  it('retains matchedFamily across clean hide/show, refreshes on invalidation/mode/online changes, and clears immediately on filePath or account switch', async () => {
     setStorageAccountForTests('fv-user-1')
     const [visible, setVisible] = createSignal(true)
     const [workerOnline, setWorkerOnline] = createSignal(true)
     const [fileViewMode, setFileViewMode] = createSignal<'working' | 'unified-diff'>('working')
+    const [filePath, setFilePath] = createSignal('/repo/docs/notes.md')
     vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary('art-1', 'Design Doc', 2n, '/repo/docs/notes.md'),
@@ -514,7 +516,7 @@ describe('FileViewer artifact promotion', () => {
       <FileViewer
         workerId="w1"
         workspaceId="ws1"
-        filePath="/repo/docs/notes.md"
+        filePath={filePath()}
         rootPath="/repo"
         visible={visible()}
         workerOnline={workerOnline()}
@@ -522,7 +524,19 @@ describe('FileViewer artifact promotion', () => {
       />
     ))
 
+    const openSaveArtifactMenu = async () => {
+      const trigger = await screen.findByTestId('file-save-artifact-trigger')
+      await waitFor(() => expect(trigger).toBeEnabled())
+      if (trigger.getAttribute('aria-expanded') !== 'true')
+        fireEvent.click(trigger)
+      await screen.findByRole('menuitem', { name: 'Save as New Artifact' })
+      return trigger
+    }
+
     await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1))
+    const initialTrigger = await openSaveArtifactMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(initialTrigger)
 
     // Clean online hide -> show retains matchedFamily and skips redundant listArtifacts RPC.
     setVisible(false)
@@ -531,6 +545,9 @@ describe('FileViewer artifact promotion', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1)
+    const revealTrigger = await openSaveArtifactMenu()
+    expect(screen.getByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(revealTrigger)
 
     // Artifact history invalidation while hidden does not RPC while hidden, and refreshes on reveal.
     setVisible(false)
@@ -553,9 +570,43 @@ describe('FileViewer artifact promotion', () => {
     expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(3)
     setWorkerOnline(true)
     await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(4))
+    const recoveredTrigger = await openSaveArtifactMenu()
+    expect(await screen.findByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeVisible()
+    fireEvent.click(recoveredTrigger)
 
-    // Account switch clears cached match and re-fetches under the new account.
-    setStorageAccountForTests('fv-user-2')
+    // File path change clears the prior match immediately while the replacement lookup is pending.
+    const nextFileLookup = deferred<ReturnType<typeof artifactListPage>>()
+    vi.mocked(workerArtifact.listArtifacts).mockReturnValueOnce(nextFileLookup.promise)
+    setFilePath('/repo/docs/other.md')
     await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(5))
+    expect(workerArtifact.listArtifacts).toHaveBeenLastCalledWith(
+      'w1',
+      { sourcePath: '/repo/docs/other.md', limit: 1 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+    const pendingFileTrigger = await openSaveArtifactMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Save as v3 of "Design Doc"' })).toBeNull()
+    nextFileLookup.resolve(artifactListPage({
+      artifacts: [
+        makeSummary('art-2', 'Other Doc', 1n, '/repo/docs/other.md'),
+      ],
+      nextCursor: '',
+    }))
+    expect(await screen.findByRole('menuitem', { name: 'Save as v2 of "Other Doc"' })).toBeVisible()
+    fireEvent.click(pendingFileTrigger)
+
+    // Account switch clears the prior account's match immediately while the replacement lookup is pending.
+    const nextAccountLookup = deferred<ReturnType<typeof artifactListPage>>()
+    vi.mocked(workerArtifact.listArtifacts).mockReturnValueOnce(nextAccountLookup.promise)
+    setStorageAccountForTests('fv-user-2')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(6))
+    await openSaveArtifactMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Save as v2 of "Other Doc"' })).toBeNull()
+    nextAccountLookup.resolve(artifactListPage({
+      artifacts: [],
+      nextCursor: '',
+    }))
+    await Promise.resolve()
+    expect(screen.queryByRole('menuitem', { name: /Save as v/ })).toBeNull()
   })
 })

@@ -21,6 +21,7 @@ import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, openTerminalViaUI, queuePauseButton, sendMessage, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -564,6 +565,39 @@ test.describe('mobile drawers (phone)', () => {
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
+  })
+
+  test('switches workspaces and closes the mobile drawer on a single workspace-row tap', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const second = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Second Mobile Workspace', {
+      agentTitles: ['Second Tab'],
+    })
+
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
+    await workspacesToggle.tap()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const drawer = page.getByTestId('mobile-drawer-left')
+    await expect(drawer).toBeInViewport()
+    await stableBox(drawer)
+
+    const firstRow = drawer.getByTestId(`workspace-item-${authenticatedWorkspace.workspaceId}`)
+    const secondRow = drawer.getByTestId(`workspace-item-${second.workspaceId}`)
+    await expect(firstRow).toHaveAttribute('data-active', 'true')
+    await expect(secondRow).toHaveAttribute('data-active', 'false')
+
+    await secondRow.scrollIntoViewIfNeeded()
+    const secondTitle = secondRow.getByTestId('workspace-title')
+    await expect(secondTitle).toBeInViewport()
+    const secondTitleBox = await stableBox(secondTitle)
+    await touchTap(page, {
+      x: secondTitleBox.x + secondTitleBox.width / 2,
+      y: secondTitleBox.y + secondTitleBox.height / 2,
+    })
+
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(secondRow).toHaveAttribute('data-active', 'true')
+    await expect(firstRow).toHaveAttribute('data-active', 'false')
+    await expect(page.getByTestId('tab-chip')).toContainText('Second Tab')
   })
 
   test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
