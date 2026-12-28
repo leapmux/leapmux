@@ -3,7 +3,7 @@ title: "Groupes d’artefacts"
 description: "Conservez les captures d’écran, rapports et tableaux liés d’un agent dans un même groupe. Parcourez sa galerie, téléchargez-le en ZIP et publiez un dossier."
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artifacts/) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions.
@@ -69,6 +69,8 @@ Ces options sont utiles dans un script :
 - **Un seul fichier :** `leapmux artifact publish <file> --group <group>` ajoute un artefact au groupe.
 - **Sans carte dans la discussion :** transmettez `--no-card`.
 - **Fichier ZIP :** `leapmux artifact group get <group> --output <file>` télécharge le groupe.
+
+Vous pouvez [consulter un groupe sur un autre Worker](/docs/workspace/artifacts/#read-from-another-worker) et modifier son titre ou son résumé avec `leapmux artifact group revise <group> --worker <worker> --title "Final results"`. Publiez les fichiers depuis un onglet du Worker qui héberge le groupe.
 
 La [référence des commandes d’artefact](/docs/reference/commands/artifacts/) répertorie toutes les options, ainsi que le format du manifeste permettant d’attribuer un titre propre à chaque fichier.
 

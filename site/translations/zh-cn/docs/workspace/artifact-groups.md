@@ -3,7 +3,7 @@ title: "Artifact 分组"
 description: "将智能体生成的相关屏幕截图、报告和表格保存在同一个分组中。可以在画廊中逐项浏览、将其下载为 ZIP 文件，以及发布文件夹。"
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 **artifact 分组**是由相关 [artifact](/docs/workspace/artifacts/) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。
@@ -69,6 +69,8 @@ source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
 - **单个文件：**\ `leapmux artifact publish <file> --group <group>` 可以向该分组添加一个 artifact。
 - **不在聊天中显示卡片：**\ 传入 `--no-card`。
 - **ZIP 文件：**\ `leapmux artifact group get <group> --output <file>` 可以下载该分组。
+
+可以[读取另一个 Worker 上的分组](/docs/workspace/artifacts/#read-from-another-worker)，并使用 `leapmux artifact group revise <group> --worker <worker> --title "Final results"` 更改分组的标题或摘要。要发布文件，请在存放该分组的 Worker 上的标签页中运行发布命令。
 
 [artifact 命令参考](/docs/reference/commands/artifacts/)列出了每个标志，以及可为每个文件单独指定标题的清单（manifest）格式。
 

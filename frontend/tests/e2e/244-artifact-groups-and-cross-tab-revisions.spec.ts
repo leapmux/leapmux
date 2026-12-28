@@ -10,6 +10,7 @@ import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
+import { withNativeWorker } from './helpers/nativeWorker'
 import { encodePng } from './helpers/png'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -255,6 +256,30 @@ test('downloads a group as a ZIP file with its folders', async ({ page, authenti
   // The command writes the file and prints nothing, so its answer is no JSON envelope.
   await runCLIText(cli, ['artifact', 'group', 'get', groupId, '--output', output, '--worker', leapmuxServer.workerId])
   expect(zipEntryNames(await readFile(output)).filter(name => !name.endsWith('/'))).toEqual(expected)
+})
+
+test('an agent reads a group and downloads its latest artifact from another Worker', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { groupId } = await publishGroup(page, modelScript)
+  const readerDir = createTestDirectory('artifact-reader-')
+  initGitRepo(readerDir)
+  await withNativeWorker(leapmuxServer, { dataDirPrefix: 'reader-worker', workerName: 'Artifact reader' }, async ({ server }) => {
+    const reader = await openAgentViaAPI(server, workspaceId, readerDir)
+    await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
+    await tabById(page, reader).click()
+    const target = `--worker ${leapmuxServer.workerId}`
+    await runInAgentTab(page, modelScript, 'Read the group on the first Worker.', [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-group', `leapmux artifact group get ${groupId} ${target} --json > group.json`),
+    ])
+    const reply = JSON.parse(await readFile(join(readerDir, 'group.json'), 'utf8')) as { data: { entries: GroupEntry[] } }
+    expect(reply).toHaveProperty('data.entries')
+    const summaryId = reply.data.entries.find(entry => entry.path === 'summary.md')?.artifactId
+    expect(summaryId).toBeTruthy()
+    await runInAgentTab(page, modelScript, 'Download the summary from that group.', [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'read-summary', `leapmux artifact get ${summaryId} ${target} --output copy.md`),
+    ])
+    expect(await readFile(join(readerDir, 'copy.md'))).toEqual(await readFile(join(agentWorkingDir, 'results', 'summary.md')))
+  })
 })
 
 test('revises the artifacts of another tab in place, and forks only on request', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {

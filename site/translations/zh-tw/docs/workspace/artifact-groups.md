@@ -3,7 +3,7 @@ title: "Artifact 群組"
 description: "將代理程式產生的相關螢幕擷取畫面、報告與表格保留在同一個群組中。您可以依序瀏覽圖庫、下載為 ZIP 檔案，以及發布資料夾。"
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 **artifact 群組**是存放相關 [artifact](/docs/workspace/artifacts/) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。
@@ -69,6 +69,8 @@ source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
 - **單一檔案：**\ `leapmux artifact publish <file> --group <group>` 會將單一 artifact 新增至群組。
 - **不在聊天中顯示卡片：**\ 傳入 `--no-card`。
 - **ZIP 檔案：**\ `leapmux artifact group get <group> --output <file>` 會下載該群組。
+
+可以[讀取其他 Worker 上的群組](/docs/workspace/artifacts/#read-from-another-worker)，並使用 `leapmux artifact group revise <group> --worker <worker> --title "Final results"` 變更群組的標題或摘要。若要發布檔案，請使用存放該群組的 Worker 上的分頁。
 
 [artifact 命令參考資料](/docs/reference/commands/artifacts/)列出所有旗標，以及用來為每個檔案分別指定標題的資訊清單（manifest）格式。
 

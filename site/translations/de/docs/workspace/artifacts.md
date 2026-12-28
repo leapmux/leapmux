@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -139,12 +139,23 @@ Ein Agent verwendet diese Befehle während seines Durchgangs, und Sie können si
 Drei Regeln sind in einem Skript nützlich:
 
 - **Titel:** Eine HTML-Seite, ein Bild oder eine Binärdatei liefert keinen Titel. Geben Sie einen mit `--title` an, auch bei jeder neuen Version. Ohne diese Angabe wird der Dateiname zum Titel.
-- **Ein anderer Bearbeiter:** Jeder Agent und jeder Terminal-Tab Ihres Kontos kann einem Artefakt eine Version hinzufügen, auch wenn ein anderer Tab es veröffentlicht hat. Übergeben Sie `--fork`, um das Original unverändert zu lassen. Der Befehl erstellt dann ein neues Artefakt mit Version 1.
+- **Ein anderer Bearbeiter:** Auf dem Worker, auf dem das Artefakt gespeichert ist, kann jeder Agent und jeder Terminal-Tab eine Version hinzufügen, auch wenn ein anderer Tab das Artefakt veröffentlicht hat. Übergeben Sie `--fork`, um das Original unverändert zu lassen. Der Befehl erstellt dann ein neues Artefakt mit Version 1.
 - **Zwei Bearbeiter:** Übergeben Sie `--base-revision` mit der `revisionId` der letzten Antwort. Der Befehl schlägt dann fehl, wenn jemand anderes nach Ihrer Version eine weitere veröffentlicht hat.
 
 Wenn Sie einen ganzen Ordner auf einmal veröffentlichen möchten, siehe [Einen Ordner mit einem Befehl veröffentlichen](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Um von der Standardeingabe zu lesen, verwenden Sie `--input -` und geben Sie die Art mit `--kind` an. Um die Bytes eines Artefakts zu erhalten, führen Sie `leapmux artifact get <artifact> --output <file>` aus. Die [Befehlsreferenz für Artefakte](/docs/reference/commands/artifacts/) führt jede Option auf.
+
+### Artefakte von einem anderen Worker lesen {#read-from-another-worker}
+
+Verwenden Sie für ein Artefakt oder eine Gruppe auf einem anderen Rechner die Option `--worker` mit `list`, `get` oder `hide`. Mit `leapmux worker list` ermitteln Sie die Worker-ID. Ersetzen Sie `<worker>` durch diese ID und `<artifact>` durch eine ID aus der Liste der Artefakte.
+
+```sh
+leapmux artifact list --worker <worker> --json
+leapmux artifact get <artifact> --worker <worker> --output plan.md
+```
+
+Der Befehl schreibt `plan.md` auf den Rechner, auf dem Sie ihn ausführen. Ein Tab kann keine Version aus einem archivierten Workspace lesen. Der andere Worker kann [Aufrufe von Ihrem Rechner ablehnen](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
 
 ## Grenzwerte {#limits}
 

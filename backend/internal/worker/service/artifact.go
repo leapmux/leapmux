@@ -964,10 +964,8 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
-	if !direct {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return nil, err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, q, caller, launch); err != nil {
+		return nil, err
 	}
 	budget := svc.payloadBudget(sender)
 	response, err := svc.listArtifactCatalog(ctx, q, caller.UserID, filter, position, int(limit), budget, mode)
@@ -998,10 +996,8 @@ func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
-	if !direct {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, q, caller, launch); err != nil {
+		return err
 	}
 	ownerID, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {

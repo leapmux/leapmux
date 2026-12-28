@@ -17,12 +17,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
 const (
@@ -322,7 +325,7 @@ func TestArtifactCLIGroupPublishRefusesInvalidInputBeforeRPC(t *testing.T) {
 		})
 	}
 	t.Run("another Hub, machine, or Worker", func(t *testing.T) {
-		for _, command := range [][]string{{"publish", good}, {"revise", "g1", good}, {"revise", "g1", "--title", "T"}, {"create", "--title", "T"}} {
+		for _, command := range [][]string{{"publish", good}, {"revise", "g1", good}, {"create", "--title", "T"}} {
 			for _, flag := range []string{"--hub=https://example.invalid", "--ssh=other", "--via-worker=sibling"} {
 				result := runControlText(t, append(append([]string{"artifact", "group"}, command...), flag)...)
 				require.NotZero(t, result.Code, "%v %s", command, flag)
@@ -422,6 +425,31 @@ func TestStageArtifactGroupBatchChecksTheAnswersOfTheWorker(t *testing.T) {
 			assert.Equal(t, tc.cancelled, cancelled)
 		})
 	}
+}
+
+func TestArtifactCLIGroupReviseTargetsAnotherWorkerOnlyForMetadata(t *testing.T) {
+	local, remote := &fakeBrowserWorker{}, &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{workers: workerRows("worker-A", "worker-B")}, local, func(r *controlipc.Router) {
+		r.CrossWorker = &browserSiblings{workers: map[string]*fakeBrowserWorker{"worker-B": remote}}
+		r.ArtifactRelayRefusal = func(context.Context, channel.Caller) *channelwire.RPCError { return nil }
+	})
+	remote.setAnswer(groupUpdateRPC, answerRPC(func(req *leapmuxv1.UpdateArtifactGroupRequest) (proto.Message, error) {
+		return &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetGroupId(), Title: req.GetTitle()}, nil
+	}))
+	result := runControlText(t, "artifact", "group", "revise", "g1", "--worker", "worker-B", "--title", "Reviewed")
+	require.Zero(t, result.Code, result.Stderr)
+	calls := remote.recorded(groupUpdateRPC)
+	require.Len(t, calls, 1)
+	requireProtoEqual(t, &leapmuxv1.UpdateArtifactGroupRequest{GroupId: "g1", Title: new("Reviewed")},
+		decodeCall(t, calls[0], &leapmuxv1.UpdateArtifactGroupRequest{}))
+
+	for _, args := range [][]string{{"folder"}, {"--manifest", "manifest.json"}} {
+		result := runControlText(t, append([]string{"artifact", "group", "revise", "g1", "--worker", "worker-B"}, args...)...)
+		assert.Equal(t, int(cli.ExitUsage), result.Code)
+		assert.Contains(t, result.Stderr, "--worker")
+	}
+	assert.Empty(t, local.methods())
+	assert.Equal(t, []string{groupUpdateRPC}, remote.methods())
 }
 
 func TestArtifactCLIGroupReviseAndCreate(t *testing.T) {

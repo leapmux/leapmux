@@ -250,22 +250,29 @@ type artifactPersistMode struct {
 	emitAgentMessage  bool
 }
 
-func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevisionView, error) {
-	if caller.UserID.IsZero() || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
-		return nil, errArtifactAccess
+// A tab publishes on its own Worker. Only that Worker can commit the
+// publication with the turn and the chat message that it belongs to.
+func (svc *Service) authorizeArtifactPublisher(caller channel.Caller) (artifactLaunch, error) {
+	if !caller.UserID.MatchesUser(svc.RegisteredBy()) || !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
+		return artifactLaunch{}, errArtifactAccess
 	}
-	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
-		return nil, errArtifactAccess
+	launch := svc.artifactLaunch(caller)
+	if !launch.valid() && !isDirectArtifactCaller(caller) {
+		return artifactLaunch{}, errArtifactAccess
+	}
+	return launch, nil
+}
+
+func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactRevisionView, error) {
+	launch, err := svc.authorizeArtifactPublisher(caller)
+	if err != nil {
+		return nil, err
 	}
 	if err := validatePublicationPlacement(req); err != nil {
 		return nil, err
 	}
-	if isDirectArtifactCaller(caller) {
-		return svc.runArtifactPublication(ctx, caller, req, svc.directArtifactPrincipal())
-	}
-	launch := svc.artifactLaunch(caller)
 	if !launch.valid() {
-		return nil, errArtifactAccess
+		return svc.runArtifactPublication(ctx, caller, req, svc.directArtifactPrincipal())
 	}
 	if launch.terminalID != "" {
 		return svc.runArtifactPublication(ctx, caller, req, svc.terminalArtifactPrincipal(launch))

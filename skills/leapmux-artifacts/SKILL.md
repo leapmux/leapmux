@@ -74,7 +74,7 @@ Keep the `artifactId` or the `groupId` of the receipt. Tell the user that the ar
 
 ## 5. Revise
 
-When you change something that is already an artifact, publish a new version of it, not a new artifact. This also applies to the artifact of another agent or terminal. The user can then compare the versions in one tab:
+When you change something that is already an artifact, publish a new version of it on the Worker that holds it. This also applies to the artifact of another agent or terminal. The user can then compare the versions in one tab:
 
 ```sh
 leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
@@ -97,6 +97,8 @@ A file that is no longer in the directory stays in the group. Pass `--prune` onl
 
 ## 6. Find, read, and hide
 
+For an artifact or a group on another Worker of the user, add `--worker <worker>` to any command below. Use `leapmux worker list` to find the Worker ID. The command writes the file you specify with `--output` on your machine.
+
 ```sh
 leapmux artifact list --kind markdown,svg --query design --json
 leapmux artifact get "$ARTIFACT_ID" --output design.md
@@ -106,5 +108,7 @@ leapmux artifact group get "$GROUP_ID" --json
 leapmux artifact group get "$GROUP_ID" --output checkout.zip
 leapmux artifact group hide "$GROUP_ID"
 ```
+
+You can also change the title or summary of a group on another Worker, for example with `leapmux artifact group revise "$GROUP_ID" --worker name:build-box --title "Final results"`. To publish files, run the command in a tab on the Worker that holds the group.
 
 `get` always writes the raw bytes of the artifact, also with `--json`, so give `--output`. To see the newest version number, use `list`. `hide` takes an old artifact out of the library, and the cards in chats still open it. `leapmux artifact hide "$ARTIFACT_ID" --undo` brings it back. The commands for a group work the same way, but `group get` lists the content of the group without `--output`, and writes a ZIP file with it.

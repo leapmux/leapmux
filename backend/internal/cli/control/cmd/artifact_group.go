@@ -79,7 +79,7 @@ and "fileName".`,
 }
 
 func newArtifactGroupReviseCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "revise <group> [path...]", Short: "Publish new versions of the artifacts in a group", Mutates: true,
 		Args: map[string]string{"group": groupArgumentHelp, "path": "A directory or a file to publish."},
 		Long: `Compare files with an artifact group, and publish what changed. Give the files as
@@ -94,20 +94,22 @@ command removes it from the group. An open tab and a chat card can still show a
 removed artifact.
 
 Without paths and without --manifest, the command changes only the title or the
-summary of the group.`,
+summary of the group. Use --worker to change these fields on another Worker.
+Publish files from a tab on the Worker that holds the group.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact group revise g1 ./results"},
 			{Command: "leapmux artifact group revise g1 ./results --prune --request-id run-2 --json"},
-			{Command: `leapmux artifact group revise g1 --title "Final results"`},
+			{Command: `leapmux artifact group revise g1 --title "Final results" --worker name:build-box`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addGroupInputFlags(fs)
 			fs.Bool("prune", false, "remove the artifacts and the subgroups that the input does not list")
 			cli.SetFlagGroup(fs, "prune", "Input")
 			addGroupPublicationFlags(fs, "new title of the group")
+			addWorkerFlag(fs)
 		},
 		Run: runArtifactGroupRevise,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 func newArtifactGroupCreateCommand() *cobra.Command {
@@ -203,6 +205,9 @@ func runArtifactGroupRevise(inv *cli.Invocation) (any, error) {
 	if len(paths) == 0 && !inv.Changed("manifest") {
 		return updateArtifactGroupMetadata(inv, groupID)
 	}
+	if inv.Changed(workerFlag) {
+		return nil, cli.Usagef("use --worker only to change the group title or summary. Omit paths and --manifest")
+	}
 	input, err := collectGroupInput(inv, paths)
 	if err != nil {
 		return nil, err
@@ -223,11 +228,6 @@ func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, erro
 			return nil, cli.Usagef("--%s requires paths or --manifest", flag)
 		}
 	}
-	peer, err := openLocalArtifactPublisher(inv)
-	if err != nil {
-		return nil, err
-	}
-	call := localArtifactCall(inv, peer)
 	request := &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID}
 	if inv.Changed("title") {
 		request.Title = new(stringFlag(inv, "title"))
@@ -236,7 +236,9 @@ func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, erro
 		request.Summary = new(stringFlag(inv, "summary"))
 	}
 	var summary leapmuxv1.ArtifactGroupSummary
-	if err := call(leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, &summary); err != nil {
+	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
+		return call(leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, &summary)
+	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
 	return groupReceiptOf(&leapmuxv1.PublishArtifactGroupResponse{Group: &summary})

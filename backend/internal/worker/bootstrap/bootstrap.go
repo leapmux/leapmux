@@ -556,17 +556,18 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 	}
 
 	factory := &controlipc.Factory{
-		WorkerID:      p.WorkerID,
-		Dispatcher:    dispatcher,
-		CrossWorker:   siblings.client,
-		HubBridge:     hubBridge,
-		HubStreams:    hubStreams,
-		Streams:       svc,
-		LocalTunnels:  svc,
-		TabTunnels:    svc.TabTunnels,
-		Delegation:    delegationLifecycle,
-		OwnerUsername: svc.OwnerUsername,
-		HubURL:        p.Client.Endpoint().URL(),
+		WorkerID:             p.WorkerID,
+		Dispatcher:           dispatcher,
+		CrossWorker:          siblings.client,
+		HubBridge:            hubBridge,
+		HubStreams:           hubStreams,
+		Streams:              svc,
+		ArtifactRelayRefusal: svc.ArtifactRelayRefusal,
+		LocalTunnels:         svc,
+		TabTunnels:           svc.TabTunnels,
+		Delegation:           delegationLifecycle,
+		OwnerUsername:        svc.OwnerUsername,
+		HubURL:               p.Client.Endpoint().URL(),
 		// The tab sockets close only after the service stopped, so a tunnel
 		// session of a tab reads the end of this lifetime to state that this
 		// Worker stops.

@@ -1,26 +1,56 @@
 package controlipc_test
 
 import (
+	"context"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
+func TestArtifactRouterRefusesUnverifiedTabOnEveryRelayPath(t *testing.T) {
+	t.Parallel()
+	sibling := &fakeCrossWorker{}
+	router := &controlipc.Router{WorkerID: "local", UserID: userid.MustNew("owner"), CrossWorker: sibling}
+	info := controlipc.TokenInfo{TabID: "tab", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+	method := "worker." + leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure
+	reply, err := router.CallInner(t.Context(), info, method, nil, "sibling")
+	require.NoError(t, err)
+	assert.EqualValues(t, codes.PermissionDenied, reply.GetError().GetCode())
+	err = router.StreamInner(t.Context(), info, method, nil, "sibling", "", func(*leapmuxv1.InnerStreamMessage) error { return nil })
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	assert.Zero(t, sibling.calls)
+
+	router.ArtifactRelayRefusal = func(_ context.Context, caller channel.Caller) *channelwire.RPCError {
+		assert.Equal(t, info.TabID, caller.SourceTabID)
+		assert.True(t, caller.IsLocalIPC())
+		return &channelwire.RPCError{Code: int32(codes.Internal), Message: "storage unavailable"}
+	}
+	reply, err = router.CallInner(t.Context(), info, method, nil, "sibling")
+	require.NoError(t, err)
+	assert.EqualValues(t, codes.Internal, reply.GetError().GetCode())
+	assert.Zero(t, sibling.calls)
+}
+
 func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
+	t.Parallel()
 	owner := userid.MustNew("owner")
 	local := &fakeLocalDispatcher{respPayload: []byte{1}}
 	sibling := &fakeCrossWorker{}
 	router := &controlipc.Router{
 		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling,
-		Streams: &fakeStreams{},
+		Streams:              &fakeStreams{},
+		ArtifactRelayRefusal: func(context.Context, channel.Caller) *channelwire.RPCError { return nil },
 	}
 	request := &leapmuxv1.PublishArtifactRequest{
 		RequestId: "one", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
@@ -75,6 +105,7 @@ func TestRouterRefusesCrossWorkerGroupPublicationAndStaging(t *testing.T) {
 	sibling := &fakeCrossWorker{}
 	router := &controlipc.Router{
 		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling, Streams: &fakeStreams{},
+		ArtifactRelayRefusal: func(context.Context, channel.Caller) *channelwire.RPCError { return nil },
 	}
 	token := controlipc.TokenInfo{
 		UserID: owner, WorkerID: "local", TabID: "agent", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, ControlLaunchID: "launch",

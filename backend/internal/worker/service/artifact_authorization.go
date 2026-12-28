@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
@@ -105,19 +108,54 @@ func (svc *Service) artifactLaunch(caller channel.Caller) artifactLaunch {
 	}
 }
 
-func (svc *Service) authorizeArtifactCallerIdentity(caller channel.Caller, launch artifactLaunch) (bool, error) {
-	if caller.UserID.IsZero() || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
-		return false, errArtifactAccess
+// ArtifactRelayRefusal checks the tab before each call leaves this Worker.
+// Only this Worker knows whether the launch is current and the workspace is active.
+func (svc *Service) ArtifactRelayRefusal(ctx context.Context, caller channel.Caller) *channelwire.RPCError {
+	const domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT
+	err := errArtifactAccess
+	if caller.IsLocalIPC() && caller.UserID.MatchesUser(svc.RegisteredBy()) {
+		err = verifyArtifactCallerWorkspace(ctx, svc.Queries, caller, svc.artifactLaunch(caller))
 	}
-	direct := isDirectArtifactCaller(caller)
-	if !direct && (!launch.valid() || launch.tabID() != caller.SourceTabID) {
-		return false, errArtifactAccess
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errArtifactAccess):
+		return &channelwire.RPCError{Code: int32(codes.PermissionDenied), Domain: domain, Message: errArtifactAccess.Error()}
+	case errors.Is(err, context.Canceled):
+		return &channelwire.RPCError{Code: int32(codes.Canceled), Domain: domain, Message: "artifact request cancelled"}
+	case errors.Is(err, context.DeadlineExceeded):
+		return &channelwire.RPCError{Code: int32(codes.DeadlineExceeded), Domain: domain, Message: "artifact request timed out"}
+	default:
+		return &channelwire.RPCError{Code: int32(codes.Internal), Domain: domain, Message: "cannot check the workspace of the calling tab"}
 	}
-	return direct, nil
 }
 
-func verifyLocalArtifactCallerNotArchived(ctx context.Context, q *db.Queries, launch artifactLaunch) error {
+// authorizeArtifactCallerIdentity returns true only for a direct account call.
+// The Hub identifies a relay, and that Worker verifies the tab before forwarding
+// the request. The same archive rules apply to both local and relayed tabs.
+func (svc *Service) authorizeArtifactCallerIdentity(caller channel.Caller, launch artifactLaunch) (bool, error) {
+	if !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+		return false, errArtifactAccess
+	}
 	switch {
+	case isDirectArtifactCaller(caller):
+		return true, nil
+	case caller.Origin == channel.CallerOriginRelay && caller.RelayWorkerID != "" &&
+		caller.SourceTabID != "" && caller.ChannelLifetime.Err() == nil:
+		return false, nil
+	case caller.IsLocalIPC() && launch.valid() && launch.tabID() == caller.SourceTabID:
+		return false, nil
+	default:
+		return false, errArtifactAccess
+	}
+}
+
+// verifyArtifactCallerWorkspace runs on the Worker of the calling tab. A direct
+// account has no tab, and a relay already checked its tab before the call.
+func verifyArtifactCallerWorkspace(ctx context.Context, q *db.Queries, caller channel.Caller, launch artifactLaunch) error {
+	switch {
+	case !caller.IsLocalIPC():
+		return nil
 	case launch.agentID != "":
 		row, err := q.GetAgentID(ctx, launch.agentID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && row.WorkspaceArchived) {
@@ -192,7 +230,7 @@ func verifyArtifactFamilyNotArchived(ctx context.Context, q *db.Queries, family 
 	return nil
 }
 
-// authorizeArtifactAddressFor enforces owner match and direct/local-launch
+// authorizeArtifactAddressFor enforces owner match and caller
 // eligibility before touching storage, then verifies the source reference and
 // archive boundaries.
 func (svc *Service) authorizeArtifactAddressFor(
@@ -211,7 +249,7 @@ func (svc *Service) authorizeArtifactAddressFor(
 // head/history lookups). When requireUnarchivedSource is true, direct callers
 // must also reference a non-archived MessageId/TabId workspace (used when
 // creating viewer pins so authorization and archive checks run in one pass). A
-// local-control caller needs an origin that is not archived for the family, and
+// tab needs an origin that is not archived for the family, and
 // also for the revision when requireRevision is true.
 func (svc *Service) authorizeArtifactAddressWithOptions(
 	ctx context.Context,
@@ -230,10 +268,8 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 	if ref.GetArtifactId() == "" || (requireRevision && ref.GetRevisionId() == "") {
 		return errArtifactAccess
 	}
-	if !direct {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, q, caller, launch); err != nil {
+		return err
 	}
 	ownerID, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {

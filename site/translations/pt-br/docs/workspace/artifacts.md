@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -139,12 +139,23 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
 Três regras são úteis em um script:
 
 - **Título:** Uma página HTML, uma imagem ou um arquivo binário não fornece título. Informe um com `--title`, inclusive para cada nova versão. Sem essa opção, o título é o nome do arquivo.
-- **Outro autor:** Cada agente e cada aba de terminal da sua conta pode adicionar uma versão a um artefato, mesmo quando outro agente ou outro terminal o publicou. Passe `--fork` para manter o original como está. Nesse caso, o comando cria um novo artefato com a versão 1.
+- **Outro autor:** No Worker que armazena o artefato, qualquer aba de agente ou de terminal pode adicionar uma versão, mesmo que outra aba tenha publicado o artefato. Passe `--fork` para manter o original como está. Nesse caso, o comando cria um novo artefato com a versão 1.
 - **Duas gravações simultâneas:** Passe `--base-revision` com o `revisionId` da última resposta. Nesse caso, o comando falha se alguém tiver publicado uma versão depois da sua.
 
 Para publicar uma pasta inteira de uma vez, consulte [Publicar uma pasta com um comando](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para obter os bytes de um artefato, rode `leapmux artifact get <artifact> --output <file>`. A [referência dos comandos de artefato](/docs/reference/commands/artifacts/) lista todas as opções.
+
+### Ler artefatos de outro Worker {#read-from-another-worker}
+
+Para acessar um artefato ou um grupo em outra máquina, use `--worker` com `list`, `get` ou `hide`. Rode `leapmux worker list` para obter o ID do Worker. Substitua `<worker>` por esse ID e `<artifact>` pelo ID de um artefato da lista que o primeiro comando do exemplo retorna.
+
+```sh
+leapmux artifact list --worker <worker> --json
+leapmux artifact get <artifact> --worker <worker> --output plan.md
+```
+
+O comando salva `plan.md` na máquina em que você o roda. Uma aba não pode ler uma versão de um workspace arquivado. O outro Worker pode [recusar chamadas da sua máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
 
 ## Limites {#limits}
 

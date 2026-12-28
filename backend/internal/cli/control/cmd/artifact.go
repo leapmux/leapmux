@@ -100,7 +100,7 @@ func newArtifactReviseCommand() *cobra.Command {
 publish" runs, and give the source in the same way.
 
 The new revision becomes the next version of the same artifact, also when another
-tab published it. --fork creates a new artifact at version 1 instead, and the
+tab on this Worker published it. --fork creates a new artifact at version 1 instead, and the
 result states its ID. A revision from a tab in an archived workspace cannot be the
 base, with or without --fork. Run "leapmux artifact publish" in that case.
 
@@ -864,6 +864,7 @@ The command finds the artifact in the Artifacts Library, unless
 --source-message or --source-tab gives another place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact get a1 --output report.md"},
+			{Command: "leapmux artifact get a1 --worker name:build-box --output report.md"},
 			{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html"},
 		},
 		Flags: func(fs *pflag.FlagSet) {

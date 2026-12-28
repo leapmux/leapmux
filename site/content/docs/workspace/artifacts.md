@@ -162,12 +162,23 @@ An agent uses these commands during its turn, and you can use them in a terminal
 Three rules are useful in a script:
 
 - **Title:** An HTML page, an image, or a binary file supplies no title. Give one with `--title`, also for each new version. Without it, the title is the name of the file.
-- **Another writer:** Each agent and each terminal tab of your account can add a version to an artifact, also when another one published it. Pass `--fork` to keep the original as it is. The command then creates a new artifact with version 1.
+- **Another writer:** Any agent or terminal tab on the Worker that holds the artifact can add a version, even when another tab published it. Pass `--fork` to keep the original as it is. The command then creates a new artifact with version 1.
 - **Two writers:** Pass `--base-revision` with the `revisionId` of the last answer. The command then fails when somebody else published a version after yours.
 
 To publish a whole folder at once, see [Publish a folder from a command](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 To read from standard input, use `--input -` and give the kind with `--kind`. To get the bytes of an artifact, run `leapmux artifact get <artifact> --output <file>`. The [artifact command reference](/docs/reference/commands/artifacts/) lists every flag.
+
+### Read from another Worker
+
+Use `--worker` with `list`, `get`, or `hide` for an artifact or a group on another machine. Run `leapmux worker list` to find the Worker ID. Replace `<worker>` with that ID and `<artifact>` with an ID from the artifact list.
+
+```sh
+leapmux artifact list --worker <worker> --json
+leapmux artifact get <artifact> --worker <worker> --output plan.md
+```
+
+The command writes `plan.md` on the machine where you run it. A tab cannot read a version from an archived workspace. The other Worker can [refuse calls from your machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
 
 ## Limits
 

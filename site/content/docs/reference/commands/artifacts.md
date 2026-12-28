@@ -67,7 +67,7 @@ leapmux artifact publish --group g1 --group-path checkout.png screenshot.png
 
 Publish a new revision of an artifact. Run this command where `leapmux artifact publish` runs, and give the source in the same way.
 
-The new revision becomes the next version of the same artifact, also when another tab published it. `--fork` creates a new artifact at version 1 instead, and the result states its ID. A revision from a tab in an archived workspace cannot be the base, with or without `--fork`. Run `leapmux artifact publish` in that case.
+The new revision becomes the next version of the same artifact, also when another tab on this Worker published it. `--fork` creates a new artifact at version 1 instead, and the result states its ID. A revision from a tab in an archived workspace cannot be the base, with or without `--fork`. Run `leapmux artifact publish` in that case.
 
 The new revision keeps the kind of the base revision, but not its title and its summary. Without `--base-revision`, the base is the newest revision. With it, the command fails when a newer revision exists. The command finds the artifact in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
 
@@ -135,6 +135,7 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 
 ```sh
 leapmux artifact get a1 --output report.md
+leapmux artifact get a1 --worker name:build-box --output report.md
 leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html
 ```
 
@@ -254,7 +255,7 @@ The command matches each file with the artifact at the same path in the group. A
 
 An artifact that the input does not list stays in the group. With `--prune`, the command removes it from the group. An open tab and a chat card can still show a removed artifact.
 
-Without paths and without `--manifest`, the command changes only the title or the summary of the group.
+Without paths and without `--manifest`, the command changes only the title or the summary of the group. Use `--worker` to change these fields on another Worker. Publish files from a tab on the Worker that holds the group.
 
 _Mutates state._
 
@@ -275,12 +276,12 @@ leapmux artifact group revise <group> [path...] [flags]
 | `--summary string` | short description of the group |
 | `--no-card` | publish without a card in the chat |
 
-_Common: `<group>`, `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<group>`, `--request-id`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux artifact group revise g1 ./results
 leapmux artifact group revise g1 ./results --prune --request-id run-2 --json
-leapmux artifact group revise g1 --title "Final results"
+leapmux artifact group revise g1 --title "Final results" --worker name:build-box
 ```
 
 #### `leapmux artifact group create`

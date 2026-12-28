@@ -3,7 +3,7 @@ title: "Grupos de artefactos"
 description: "Reúna capturas de pantalla, informes y tablas relacionados de un agente en un grupo. Recorra la galería, descárguelo como archivo ZIP y publique una carpeta."
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 Un **grupo de artefactos** es una carpeta de [artefactos](/docs/workspace/artifacts/) relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Puede contener subgrupos, y cada artefacto en su interior conserva sus propias versiones.
@@ -69,6 +69,8 @@ Estas opciones resultan útiles en un script:
 - **Un solo archivo:** `leapmux artifact publish <file> --group <group>` añade un artefacto al grupo.
 - **Sin tarjeta en el chat:** Pase `--no-card`.
 - **Archivo ZIP:** `leapmux artifact group get <group> --output <file>` descarga el grupo.
+
+Puede [leer un grupo en otro Worker](/docs/workspace/artifacts/#read-from-another-worker) y cambiar el título o el resumen del grupo con `leapmux artifact group revise <group> --worker <worker> --title "Final results"`. Publique los archivos desde una pestaña del Worker donde se guarda el grupo.
 
 La [referencia de comandos de artefactos](/docs/reference/commands/artifacts/) enumera todas las opciones y el formato de un manifiesto que asigna su propio título a cada archivo.
 

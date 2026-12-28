@@ -3,7 +3,7 @@ title: "아티팩트"
 description: "에이전트가 만든 계획, 다이어그램, 보고서, 표, 이미지를 저장합니다. 버전을 비교하고, 일부를 인용해 에이전트에 보내고, 내보내거나 직접 만든 파일을 게시할 수도 있습니다."
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 236eadf82b7cd234332f4a18cbf93c9fb9042da7
 ---
 
 **아티팩트**는 계획, 다이어그램, 표, 보고서, 스크린샷처럼 저장해 두는 결과물입니다. 별도의 탭에서 열리며 모든 버전이 보관됩니다. 채팅이 길어지거나 디스크의 파일이 바뀐 뒤에도 다시 찾을 수 있습니다.
@@ -139,12 +139,23 @@ HTML 아티팩트는 스크립트 없이 페이지로 열립니다. 스크립트
 스크립트에서는 다음 세 가지 규칙을 알아 두면 유용합니다.
 
 - **제목:** HTML 페이지, 이미지, 바이너리 파일에서는 제목을 가져오지 않습니다. `--title`로 제목을 지정하세요. 새 버전을 추가할 때마다 지정해야 합니다. 지정하지 않으면 파일 이름이 제목이 됩니다.
-- **다른 작성자:** 다른 에이전트나 터미널 탭이 게시한 아티팩트라도, 사용자 계정의 모든 에이전트와 터미널 탭이 버전을 추가할 수 있습니다. 원본을 그대로 두려면 `--fork`를 지정하세요. 그러면 명령이 버전 1인 새 아티팩트를 만듭니다.
+- **다른 작성자:** 아티팩트가 저장된 Worker에서는 어느 에이전트 탭이나 터미널 탭에서든 버전을 추가할 수 있습니다. 다른 탭에서 게시한 아티팩트도 마찬가지입니다. 원본을 그대로 두려면 `--fork`를 지정하세요. 그러면 명령이 버전 1인 새 아티팩트를 만듭니다.
 - **작성자가 둘인 경우:** 마지막 응답의 `revisionId`를 `--base-revision`으로 전달하세요. 그러면 그 버전 이후에 다른 누군가가 버전을 게시한 경우 명령이 실패합니다.
 
 폴더 전체를 한 번에 게시하려면 [명령으로 폴더 게시하기](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command)를 참고하세요.
 
 표준 입력에서 읽으려면 `--input -`을 사용하고 `--kind`로 종류를 지정하세요. 아티팩트의 내용을 바이트 그대로 받으려면 `leapmux artifact get <artifact> --output <file>`을 실행하세요. 모든 플래그는 [아티팩트 명령 참조](/docs/reference/commands/artifacts/)에 나와 있습니다.
+
+### 다른 Worker에서 읽어 오기 {#read-from-another-worker}
+
+다른 컴퓨터에 있는 아티팩트나 그룹을 대상으로 명령을 실행하려면 `list`, `get`, `hide`에 `--worker`를 지정하세요. `leapmux worker list`를 실행해 Worker ID를 확인하세요. `<worker>`는 그 ID로, `<artifact>`는 아래 명령으로 조회한 목록에 있는 아티팩트 ID로 바꾸세요.
+
+```sh
+leapmux artifact list --worker <worker> --json
+leapmux artifact get <artifact> --worker <worker> --output plan.md
+```
+
+`plan.md`는 명령을 실행한 컴퓨터에 저장됩니다. 탭에서는 보관된 워크스페이스에서 게시한 버전을 읽을 수 없습니다. 아티팩트가 있는 Worker는 [명령을 실행한 컴퓨터에서 오는 요청을 거부](/docs/self-hosting/managing-workers/#refuse-your-other-workers)할 수 있습니다.
 
 ## 제한 {#limits}
 

@@ -283,7 +283,7 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/queue.html" --title 'Queue controls' 
 
 ## Revise with an exact base
 
-`leapmux artifact revise "$ARTIFACT_ID" <file> --json` appends to the newest version of the artifact, also when another agent or terminal published it. `--fork` creates a new artifact at version 1 instead, and leaves the original as it is.
+`leapmux artifact revise "$ARTIFACT_ID" <file> --json` appends to the newest version of the artifact, also when another agent or terminal on this Worker published it. `--fork` creates a new artifact at version 1 instead, and leaves the original as it is.
 
 When two writers work on one artifact, give the version that you started from. The command then fails when somebody published a newer one:
 
