@@ -84,11 +84,15 @@ interface UseTabOperationsOpts {
    */
   getActiveWorkspaceId: () => string | undefined
   /**
-   * Agent IDs currently visible on screen across active split tiles and
-   * floating windows. Drives deferred background chat trimming uniformly
-   * across tab, split, floating-window, and workspace switches.
+   * Optional predicate indicating whether `tileId` currently renders a draft
+   * launcher over its tabs (so any agent tab underneath is not on screen).
    */
-  getVisibleAgentIds?: (() => ReadonlySet<string>) | undefined
+  isTileCoveredByDraft?: ((tileId: string) => boolean) | undefined
+  /**
+   * When in single-tile mobile layout, returns the sole tile rendered on screen
+   * (or `null` when desktop multi-tile layout is active).
+   */
+  getMobileFocusedTileId?: (() => string | null) | undefined
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
   /**
@@ -232,114 +236,147 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
 
   const visibleAgentIds = createMemo<ReadonlySet<string>>(() => {
-    if (opts.getVisibleAgentIds)
-      return opts.getVisibleAgentIds()
     const activeWs = getActiveWorkspaceId() ?? null
     const ids = new Set<string>()
     if (!activeWs)
       return ids
+    const mobileTileId = opts.getMobileFocusedTileId?.() ?? null
     for (const tab of view.forWorkspace(activeWs)) {
-      if (tab.type === TabType.AGENT && isTabOnScreen(tab, activeWs, tileId => selection.activeKeyForTile(tileId)))
+      if (tab.type !== TabType.AGENT)
+        continue
+      if (mobileTileId !== null && tab.tileId !== mobileTileId)
+        continue
+      if (tab.tileId && opts.isTileCoveredByDraft?.(tab.tileId))
+        continue
+      if (isTabOnScreen(tab, activeWs, tileId => selection.activeKeyForTile(tileId)))
         ids.add(tab.id)
     }
     return ids
   }, new Set(), { equals: sameKeys })
 
   interface PendingBackgroundTrim {
-    generation: number
     timer: ReturnType<typeof setTimeout> | null
     idleHandle: number | null
   }
-  const pendingTrims = new Map<string, PendingBackgroundTrim>()
-  const trimGenerations = new Map<string, number>()
-  const backgroundLru: string[] = []
-  let prevVisibleAgentIds = new Set<string>()
+  const createBackgroundChatTrimmer = () => {
+    const pendingTrims = new Map<string, PendingBackgroundTrim>()
+    const backgroundLru = new Set<string>()
+    let budgetIdleHandle: number | null = null
+    let prevVisibleAgentIds = new Set<string>()
 
-  const removeFromBackgroundLru = (agentId: string) => {
-    const idx = backgroundLru.indexOf(agentId)
-    if (idx !== -1)
-      backgroundLru.splice(idx, 1)
-  }
-
-  const cancelPendingTrim = (agentId: string) => {
-    const entry = pendingTrims.get(agentId)
-    if (entry) {
-      if (entry.timer !== null)
+    const clearTrimEntry = (entry: PendingBackgroundTrim) => {
+      if (entry.timer !== null) {
         clearTimeout(entry.timer)
-      if (entry.idleHandle !== null)
+        entry.timer = null
+      }
+      if (entry.idleHandle !== null) {
         cancelIdle(entry.idleHandle)
+        entry.idleHandle = null
+      }
+    }
+
+    const cancelBudgetIdle = () => {
+      if (budgetIdleHandle !== null) {
+        cancelIdle(budgetIdleHandle)
+        budgetIdleHandle = null
+      }
+    }
+
+    const cancelPendingTrim = (agentId: string) => {
+      const entry = pendingTrims.get(agentId)
+      if (!entry)
+        return
+      clearTrimEntry(entry)
       pendingTrims.delete(agentId)
     }
-    trimGenerations.set(agentId, (trimGenerations.get(agentId) ?? 0) + 1)
-  }
 
-  const cancelAllPendingTrims = () => {
-    for (const entry of pendingTrims.values()) {
-      if (entry.timer !== null)
-        clearTimeout(entry.timer)
-      if (entry.idleHandle !== null)
-        cancelIdle(entry.idleHandle)
+    const cancelAllPendingTrims = () => {
+      for (const entry of pendingTrims.values())
+        clearTrimEntry(entry)
+      pendingTrims.clear()
+      cancelBudgetIdle()
+      backgroundLru.clear()
+      prevVisibleAgentIds = new Set()
     }
-    pendingTrims.clear()
-    trimGenerations.clear()
-    backgroundLru.length = 0
-    prevVisibleAgentIds = new Set()
-  }
 
-  const executeBackgroundTrim = (agentId: string, generation: number) => {
-    if (trimGenerations.get(agentId) !== generation)
-      return
-    pendingTrims.delete(agentId)
-    const currentVisible = untrack(visibleAgentIds)
-    if (currentVisible.has(agentId))
-      return
-    if (!view.getAgentTab(agentId)) {
-      removeFromBackgroundLru(agentId)
-      return
+    const pruneClosedFromLru = () => {
+      for (const id of [...backgroundLru]) {
+        if (!untrack(() => view.getAgentTab(id)))
+          backgroundLru.delete(id)
+      }
     }
-    if (chatStore.getMessages(agentId).length > MAX_BACKGROUND_CHAT_MESSAGES)
-      chatStore.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
-    chatStore.trimBackgroundAgentsToBudget(currentVisible, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES, backgroundLru)
-  }
 
-  const scheduleBackgroundTrim = (agentId: string) => {
-    cancelPendingTrim(agentId)
-    const generation = (trimGenerations.get(agentId) ?? 0) + 1
-    trimGenerations.set(agentId, generation)
-    removeFromBackgroundLru(agentId)
-    backgroundLru.push(agentId)
-    const entry: PendingBackgroundTrim = {
-      generation,
-      timer: null,
-      idleHandle: null,
+    const enforceGlobalBudget = () => {
+      const currentVisible = untrack(visibleAgentIds)
+      pruneClosedFromLru()
+      chatStore.trimBackgroundAgentsToBudget(currentVisible, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES, [...backgroundLru])
     }
-    entry.timer = setTimeout(() => {
-      entry.timer = null
-      if (trimGenerations.get(agentId) !== generation)
+
+    const scheduleGlobalBudgetCheck = () => {
+      if (budgetIdleHandle !== null)
         return
-      entry.idleHandle = requestIdle(() => {
-        entry.idleHandle = null
-        executeBackgroundTrim(agentId, generation)
+      budgetIdleHandle = requestIdle(() => {
+        budgetIdleHandle = null
+        enforceGlobalBudget()
       }, { timeout: BACKGROUND_CHAT_TRIM_IDLE_TIMEOUT_MS })
-    }, BACKGROUND_CHAT_TRIM_GRACE_MS)
-    pendingTrims.set(agentId, entry)
-  }
+    }
 
-  createComputed(() => {
-    const current = visibleAgentIds()
-    for (const id of current) {
-      if (pendingTrims.has(id))
-        cancelPendingTrim(id)
-      removeFromBackgroundLru(id)
+    const executeBackgroundTrim = (agentId: string, entry: PendingBackgroundTrim) => {
+      if (pendingTrims.get(agentId) !== entry)
+        return
+      pendingTrims.delete(agentId)
+      const currentVisible = untrack(visibleAgentIds)
+      if (currentVisible.has(agentId))
+        return
+      if (!untrack(() => view.getAgentTab(agentId))) {
+        backgroundLru.delete(agentId)
+        return
+      }
+      if (chatStore.getMessages(agentId).length > MAX_BACKGROUND_CHAT_MESSAGES)
+        chatStore.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
+      enforceGlobalBudget()
     }
-    for (const id of prevVisibleAgentIds) {
-      if (!current.has(id) && view.getAgentTab(id))
-        scheduleBackgroundTrim(id)
+
+    const scheduleBackgroundTrim = (agentId: string) => {
+      cancelPendingTrim(agentId)
+      backgroundLru.delete(agentId)
+      backgroundLru.add(agentId)
+      const entry: PendingBackgroundTrim = {
+        timer: null,
+        idleHandle: null,
+      }
+      entry.timer = setTimeout(() => {
+        entry.timer = null
+        if (pendingTrims.get(agentId) !== entry)
+          return
+        entry.idleHandle = requestIdle(() => {
+          entry.idleHandle = null
+          executeBackgroundTrim(agentId, entry)
+        }, { timeout: BACKGROUND_CHAT_TRIM_IDLE_TIMEOUT_MS })
+      }, BACKGROUND_CHAT_TRIM_GRACE_MS)
+      pendingTrims.set(agentId, entry)
+      // Enforce the global 2,400-message ceiling on idle without waiting the
+      // full 30 s per-agent grace window when background buffers exceed it.
+      scheduleGlobalBudgetCheck()
     }
-    prevVisibleAgentIds = new Set(current)
-  })
-  onCleanup(cancelAllPendingTrims)
-  onCleanup(onStorageAccountChange(cancelAllPendingTrims))
+
+    createComputed(() => {
+      const current = visibleAgentIds()
+      for (const id of current) {
+        if (pendingTrims.has(id))
+          cancelPendingTrim(id)
+        backgroundLru.delete(id)
+      }
+      for (const id of prevVisibleAgentIds) {
+        if (!current.has(id) && untrack(() => view.getAgentTab(id)))
+          scheduleBackgroundTrim(id)
+      }
+      prevVisibleAgentIds = new Set(current)
+    })
+    onCleanup(cancelAllPendingTrims)
+    onCleanup(onStorageAccountChange(cancelAllPendingTrims))
+  }
+  createBackgroundChatTrimmer()
 
   const handleTabSelect = (tab: Tab) => {
     const trace = beginTabSwitchTrace('tab', tab.id)
@@ -390,12 +427,24 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         focusTile(layoutStore, floatingWindowStore, tab.tileId, tab.workspaceId)
     })
     markTabSwitchStage(trace, 'batchEnd')
-    markTabSwitchStage(trace, 'trimEnd')
     finishTabSwitchPaint(trace)
+
+    const isStillSelectedTab = () => {
+      const current = activeTab()
+      if (!current || current.type !== tab.type || current.id !== tab.id)
+        return false
+      return !tab.workspaceId || tab.workspaceId === getActiveWorkspaceId()
+    }
+    const focusMovedToInputOrDialog = (terminalTextarea: HTMLElement | undefined) => {
+      const activeEl = document.activeElement
+      if (!(activeEl instanceof HTMLElement) || activeEl === document.body || activeEl === terminalTextarea)
+        return false
+      return activeEl.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog') !== null
+    }
 
     if (tab.type === TabType.AGENT) {
       requestAnimationFrame(() => {
-        if (isTabEditing())
+        if (isTabEditing() || !isStillSelectedTab())
           return
         focusEditor()
         markTabSwitchStage(trace, 'focusReady')
@@ -429,17 +478,22 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         }
       }
       requestAnimationFrame(() => {
-        if (isTabEditing()) {
+        if (isTabEditing() || !isStillSelectedTab()) {
           cancelSoftKeyboard?.()
           return
         }
         const instance = getTerminalInstance(tab.id)
         if (!focusedSynchronously) {
-          if (instance && !claimSoftKeyboardTransfer(() => instance.terminal.focus()))
+          if (instance && !focusMovedToInputOrDialog(instance.terminal.textarea) && !claimSoftKeyboardTransfer(() => instance.terminal.focus()))
             instance.terminal.focus()
           markTabSwitchStage(trace, 'focusReady')
         }
-        else if (instance && instance.terminal.textarea && document.activeElement !== instance.terminal.textarea) {
+        else if (
+          instance
+          && instance.terminal.textarea
+          && document.activeElement !== instance.terminal.textarea
+          && !focusMovedToInputOrDialog(instance.terminal.textarea)
+        ) {
           instance.terminal.focus()
         }
         cancelSoftKeyboard?.()

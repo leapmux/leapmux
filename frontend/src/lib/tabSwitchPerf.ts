@@ -1,8 +1,10 @@
+import { batch } from 'solid-js'
+import { requestFrame } from '~/lib/animationFrame'
 import { monotonicNow } from '~/lib/monotonicNow'
 
 export type TabSwitchTraceKind = 'tab' | 'workspace' | 'reveal'
 
-export type TabSwitchStage = 'scrollCaptureEnd' | 'batchEnd' | 'trimEnd' | 'focusReady'
+export type TabSwitchStage = 'scrollCaptureEnd' | 'batchEnd' | 'focusReady'
 
 export interface TabSwitchTraceSample {
   id: number
@@ -11,7 +13,6 @@ export interface TabSwitchTraceSample {
   start: number
   scrollCaptureEnd?: number
   batchEnd?: number
-  trimEnd?: number
   firstPaint?: number
   focusReady?: number
 }
@@ -25,10 +26,7 @@ declare global {
 
 const MAX_TRACE_SAMPLES = 200
 let nextTraceId = 0
-
-function isTraceEnabled(): boolean {
-  return typeof window !== 'undefined' && window.__LEAPMUX_PERF_TRACE__ === true
-}
+let activeTraceDepth = 0
 
 function safeMark(name: string): void {
   if (typeof performance !== 'undefined' && typeof performance.mark === 'function')
@@ -58,16 +56,24 @@ function stageMeasureName(id: number, stage: TabSwitchStage | 'firstPaint'): str
   return `leapmux:switch:${id}:to:${stage}`
 }
 
+function recordStage(sample: TabSwitchTraceSample, stage: TabSwitchStage | 'firstPaint'): void {
+  sample[stage] = Math.max(0, monotonicNow() - sample.start)
+  const endMark = stageMarkName(sample.id, stage)
+  safeMark(endMark)
+  safeMeasure(stageMeasureName(sample.id, stage), startMarkName(sample.id), endMark)
+}
+
 /**
  * Starts a tab- or workspace-switch trace when `window.__LEAPMUX_PERF_TRACE__`
- * is `true`. Returns `null` with zero allocations when disabled or when
- * `window` is absent.
+ * is `true` and no outer composite trace (`runTabSwitchTrace`) is active.
+ * Returns `null` with zero allocations when disabled, nested, or when `window`
+ * is absent.
  */
 export function beginTabSwitchTrace(
   kind: TabSwitchTraceKind,
   target: string,
 ): TabSwitchTraceSample | null {
-  if (!isTraceEnabled())
+  if (activeTraceDepth > 0 || typeof window === 'undefined' || window.__LEAPMUX_PERF_TRACE__ !== true)
     return null
   const id = ++nextTraceId
   const start = monotonicNow()
@@ -96,10 +102,7 @@ export function markTabSwitchStage(
 ): void {
   if (sample === null)
     return
-  sample[stage] = Math.max(0, monotonicNow() - sample.start)
-  const endMark = stageMarkName(sample.id, stage)
-  safeMark(endMark)
-  safeMeasure(stageMeasureName(sample.id, stage), startMarkName(sample.id), endMark)
+  recordStage(sample, stage)
 }
 
 /**
@@ -109,14 +112,31 @@ export function markTabSwitchStage(
 export function finishTabSwitchPaint(sample: TabSwitchTraceSample | null): void {
   if (sample === null)
     return
-  const recordPaint = () => {
-    sample.firstPaint = Math.max(0, monotonicNow() - sample.start)
-    const endMark = stageMarkName(sample.id, 'firstPaint')
-    safeMark(endMark)
-    safeMeasure(stageMeasureName(sample.id, 'firstPaint'), startMarkName(sample.id), endMark)
+  requestFrame(() => {
+    recordStage(sample, 'firstPaint')
+  })
+}
+
+/**
+ * Runs a composite switch inside a single Solid `batch(...)` under one outer
+ * trace, suppressing nested inner traces and recording `batchEnd` strictly
+ * after the outer batch flushes.
+ */
+export function runTabSwitchTrace<T>(
+  kind: TabSwitchTraceKind,
+  target: string,
+  fn: (trace: TabSwitchTraceSample | null) => T,
+): T {
+  const trace = beginTabSwitchTrace(kind, target)
+  activeTraceDepth++
+  let result!: T
+  try {
+    result = batch(() => fn(trace))
   }
-  if (typeof requestAnimationFrame === 'function')
-    requestAnimationFrame(recordPaint)
-  else
-    recordPaint()
+  finally {
+    activeTraceDepth--
+  }
+  markTabSwitchStage(trace, 'batchEnd')
+  finishTabSwitchPaint(trace)
+  return result
 }

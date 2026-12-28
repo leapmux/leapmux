@@ -2199,6 +2199,30 @@ describe('tabBar mobile variant', () => {
     }
   })
 
+  it('does not preventDefault mousedown on non-editor/non-terminal tabs so keyboard focus moves to the tab strip', () => {
+    const agentTab = makeTab(TabType.AGENT, 'a1', 'Agent 1')
+    const fileTab = makeTab(TabType.FILE, 'f1', 'README.md')
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[agentTab, fileTab]}
+          activeTabKey={tabKey(agentTab)}
+        />
+      </PreferencesProvider>
+    ))
+    const renderedTabs = screen.getAllByTestId('tab')
+    const agentBtn = within(nthOf(renderedTabs, 0)).getByRole('tab')
+    const fileBtn = within(nthOf(renderedTabs, 1)).getByRole('tab')
+    const fileDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    fileBtn.dispatchEvent(fileDown)
+    expect(fileDown.defaultPrevented).toBe(false)
+
+    const agentDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    agentBtn.dispatchEvent(agentDown)
+    expect(agentDown.defaultPrevented).toBe(true)
+  })
+
   it('cancels an active sheet rename and clears isEditingRef when the sheet closes programmatically', () => {
     const onRename = vi.fn()
     let isEditing: (() => boolean) | undefined

@@ -65,20 +65,15 @@ export function readDraftFromEditor(editor: Editor): Draft {
 export interface SaveDraftFromEditorOptions {
   /** False when no ProseMirror document edit occurred since the last load or save. */
   dirty?: boolean
-  /** Verified text for `draftKey` when the document is clean. */
-  lastKnownContent?: string | undefined
-  /** Cursor corresponding to `lastKnownContent` when the document is clean. */
-  lastKnownCursor?: number | undefined
 }
 
 /**
  * Read the document of the editor and save it as a draft.
  *
- * When `options.dirty === false` and verified cached or `lastKnownContent` text
- * is available for `draftKey`, skip `serializeEditorDocument` and persist only
- * when the cursor or metadata changed. When the cache evicted the key and no
- * `lastKnownContent` is supplied, fall back to `serializeEditorDocument` so a
- * non-empty editor is never saved as `''`.
+ * When `options.dirty === false` and a verified cached draft exists for
+ * `draftKey`, skip `serializeEditorDocument` and persist only when the cursor
+ * actually moved on a non-empty draft. When the cache evicted the key, fall
+ * back to `serializeEditorDocument` so a non-empty editor is never saved as `''`.
  */
 export function saveDraftFromEditor(
   editor: Editor,
@@ -88,14 +83,15 @@ export function saveDraftFromEditor(
 ): void {
   if (options?.dirty === false) {
     const cached = getCachedDraft(draftKey)
-    const knownContent = cached?.content ?? options.lastKnownContent
-    if (knownContent !== undefined) {
+    if (cached !== undefined) {
       const cursor = editor.action((ctx: Ctx) => ctx.get(editorViewCtx).state.selection.from)
-      const knownCursor = cached?.cursor ?? options.lastKnownCursor
-      const hasMetadata = metadata !== undefined && metadata.length > 0
-      if (knownCursor === cursor && !hasMetadata)
+      // An empty cached draft stores `cursor: -1`, while ProseMirror places the
+      // selection at position `1` inside the empty `<p>`. Treat that default
+      // position as unchanged so clean switches off empty drafts do no storage I/O.
+      const cursorUnchanged = cached.cursor === cursor || (cached.content === '' && cached.cursor === -1)
+      if (cursorUnchanged)
         return
-      saveDraft(draftKey, knownContent, cursor, metadata)
+      saveDraft(draftKey, cached.content, cursor, metadata)
       return
     }
   }
@@ -116,24 +112,20 @@ const EMPTY_DRAFT: Draft = { content: '', cursor: -1 }
  * `apply` is per swap because it closes over the editor instance and the
  * content-change handler that were current when the swap STARTED. A null key
  * means "no draft to restore", which shows an empty document.
+ *
+ * `onAsyncStart`, when supplied, runs synchronously only on an async cache miss
+ * before `read(draftKey)` resolves, so callers probe `tryReadSync` once.
  */
 export function createDraftSwapper(
   read: (key: string) => Promise<Draft> = loadDraft,
   tryReadSync?: (key: string) => Draft | undefined,
-): (draftKey: string | null, apply: (draft: Draft) => void) => Promise<void> {
+): (draftKey: string | null, apply: (draft: Draft) => void, onAsyncStart?: () => void) => Promise<void> {
   let token = 0
-  return (draftKey, apply) => {
+  return (draftKey, apply, onAsyncStart) => {
     const mine = ++token
-    if (draftKey === null) {
-      try {
-        apply(EMPTY_DRAFT)
-        return Promise.resolve()
-      }
-      catch (error) {
-        return Promise.reject(error)
-      }
-    }
-    const syncDraft = tryReadSync?.(draftKey)
+    const syncDraft = draftKey === null
+      ? EMPTY_DRAFT
+      : tryReadSync?.(draftKey)
     if (syncDraft !== undefined) {
       try {
         apply(syncDraft)
@@ -143,7 +135,8 @@ export function createDraftSwapper(
         return Promise.reject(error)
       }
     }
-    return read(draftKey).then((draft) => {
+    onAsyncStart?.()
+    return read(draftKey as string).then((draft) => {
       // A later swap won. Replacing the document now would install an older key's
       // prose over the one the user is looking at.
       if (mine !== token)

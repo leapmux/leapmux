@@ -258,8 +258,8 @@ func cloneFrame(f *leapmuxv1.BrowserFrame) *leapmuxv1.BrowserFrame {
 }
 
 // screencastState holds the session's screencast viewers, active stream, and
-// debounce timer. viewers, cast, castScheduled, castTimer, and windowFrameSeed
-// are guarded by Session.mu.
+// debounce timer. viewers, cast, castForceRefresh, castScheduled, castTimer,
+// and windowFrameSeed are guarded by Session.mu.
 //
 // castMu serializes everything that changes the picture of a page as Chromium
 // composes it: the start and the stop of a screencast, each capture, and each

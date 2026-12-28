@@ -332,7 +332,15 @@ export type LocalKeySpec = LocalKeyRetention & (
    * `monotonic` would read as fenced and be written unfenced -- which is the
    * relay wedge the flag exists to prevent, arriving through the registry.
    */
-    | (KeySpec & { readonly access: 'async', readonly monotonic?: never })
+    | (KeySpec & {
+      readonly access: 'async'
+      readonly monotonic?: never
+      /**
+       * Publish post-commit key-only invalidations over BroadcastChannel so
+       * peer tabs evict in-memory caches and re-read from IndexedDB on demand.
+       */
+      readonly publishInvalidation?: true
+    })
 )
 
 /** What happens to a key when the user deletes the data of the account at Log Out. */
@@ -570,12 +578,14 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: EDITOR_DRAFT_TTL_MS,
     access: 'async',
+    publishInvalidation: true,
   },
   [PREFIX_COMPOSER_SCHEDULE_DRAFT]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: EDITOR_DRAFT_TTL_MS,
     access: 'async',
+    publishInvalidation: true,
   },
   [PREFIX_EDITOR_MIN_HEIGHT]: {
     match: 'prefix',
@@ -2249,15 +2259,6 @@ export async function localStorageLoad<T>(name: AsyncLocalKey): Promise<T | unde
   return structuredClone(row.v) as T
 }
 
-/**
- * Async families whose cross-tab caches need post-commit key-only invalidations.
- * Values never travel over BroadcastChannel; receivers only evict cached entries
- * and re-read from IndexedDB on demand.
- */
-function publishesAsyncInvalidation(name: AsyncLocalKey): boolean {
-  return name.startsWith(PREFIX_EDITOR_DRAFT) || name.startsWith(PREFIX_COMPOSER_SCHEDULE_DRAFT)
-}
-
 function publishAsyncInvalidationsAfterCommit(write: StorageWrite, storedKeys: readonly string[]): void {
   if (storedKeys.length === 0 || write.refused)
     return
@@ -2276,7 +2277,7 @@ export function localStorageStore(name: AsyncLocalKey, value: unknown): StorageW
   if (!snapshot.ok)
     return REFUSED_WRITE
   const write = enqueueKvPut({ k: key, v: snapshot.value, e: Date.now() + ttl }, { publish: false })
-  if (publishesAsyncInvalidation(name))
+  if (spec.access === 'async' && spec.publishInvalidation === true)
     publishAsyncInvalidationsAfterCommit(write, [key])
   return write
 }
@@ -2304,7 +2305,7 @@ export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): St
     if (!snapshot.ok)
       return REFUSED_WRITE
     rows.push({ key, ttl, value: snapshot.value })
-    if (publishesAsyncInvalidation(name))
+    if (spec.access === 'async' && spec.publishInvalidation === true)
       invalidationKeys.push(key)
   }
   if (storageAccount !== account)
@@ -2327,7 +2328,7 @@ export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
   if (isDeleted(key, spec))
     return REFUSED_WRITE
   const write = enqueueKvDelete(key, { publish: false })
-  if (publishesAsyncInvalidation(name))
+  if (spec.access === 'async' && spec.publishInvalidation === true)
     publishAsyncInvalidationsAfterCommit(write, [key])
   return write
 }
@@ -2339,12 +2340,23 @@ export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
  * before calling this function.
  */
 export async function localStorageDropPrefix(prefix: AsyncLocalKey): Promise<void> {
-  const { key } = resolveLocalKey(prefix, 'async')
+  const { key, spec } = resolveLocalKey(prefix, 'async')
   await flushKvWrites()
   const rows = await readKvPrefix(key)
-  for (const row of rows)
-    enqueueKvDelete(row.k, { publish: false })
+  const dropped = rows.map(row => ({
+    key: row.k,
+    write: enqueueKvDelete(row.k, { publish: false }),
+  }))
   await flushKvWrites()
+  if (spec.access === 'async' && spec.publishInvalidation === true && dropped.length > 0) {
+    const committed: string[] = []
+    for (const item of dropped) {
+      if (!item.write.refused && await item.write.durable)
+        committed.push(item.key)
+    }
+    if (committed.length > 0)
+      publishKvInvalidations(committed)
+  }
 }
 
 // ---------------------------------------------------------------------------

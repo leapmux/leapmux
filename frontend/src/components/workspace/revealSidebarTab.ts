@@ -2,13 +2,13 @@ import type { Accessor } from 'solid-js'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { SidebarTabRevealRequest, Tab } from '~/stores/tab.types'
-import { createEffect, onCleanup, untrack } from 'solid-js'
+import { createEffect, onCleanup } from 'solid-js'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { createRafCoalescer } from '~/lib/rafCoalesce'
 import { repoGitView } from '~/stores/repoGit'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
-import { centerUnlessVisible, expansionsAbove, sidebarTakeoverEvents } from './revealWorkspaceRow'
+import { createSidebarScrollReveal } from './revealWorkspaceRow'
 import { isPendingCandidateTab } from './workspaceTabTree.model'
 
 export interface SidebarTabPlacementState {
@@ -81,100 +81,45 @@ export function revealSidebarTab(options: SidebarTabRevealOptions): void {
     const request = options.request()
     const scroller = options.scroller()
     const list = options.list()
-    if (!request || !scroller || !list || !untrack(() => options.hasWorkspace(request.workspaceId)))
+    if (!request || !scroller || !list || !options.hasWorkspace(request.workspaceId))
       return
 
-    let disposed = false
-    let frame: number | undefined
-    let takeoverAttached = false
     let settling = true
-    let observer: ReturnType<typeof createRafResizeObserver>
-
-    const cancelFrame = () => {
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame)
-        frame = undefined
-      }
-    }
-    const finish = () => {
-      if (disposed)
-        return
-      disposed = true
-      cancelFrame()
-      observer?.disconnect()
-      if (takeoverAttached) {
-        takeoverAttached = false
-        for (const event of sidebarTakeoverEvents)
-          scroller.removeEventListener(event, finish, { capture: true })
-      }
-      options.onHandled(request.revision)
-    }
-
-    const runReveal = () => {
-      if (disposed)
-        return
-      if (!untrack(() => options.isCurrent(request))) {
-        finish()
-        return
-      }
-      // Attach takeover listeners on the first animation frame rather than
-      // synchronously during the request flush: closing an initiating modal
-      // dialog (such as Change Branch / Create Worktree) can restore focus to
-      // its sidebar trigger inside the same flush, which would emit `focusin`
-      // on `scroller` before the reveal runs.
-      if (!takeoverAttached) {
-        takeoverAttached = true
-        for (const event of sidebarTakeoverEvents)
-          scroller.addEventListener(event, finish, { capture: true, passive: true })
-      }
-      const row = untrack(options.currentRow)
-      if (row && scroller.clientHeight > 0) {
-        centerUnlessVisible(scroller, row)
-        const expansions = expansionsAbove(row)
-        if (expansions.length) {
-          void Promise.allSettled(expansions).then(runReveal)
-          return
-        }
-      }
-      if (!settling)
-        finish()
-    }
-
-    const scheduleReveal = () => {
-      if (disposed || frame !== undefined)
-        return
-      frame = requestAnimationFrame(() => {
-        frame = undefined
-        runReveal()
-      })
-    }
-
-    observer = createRafResizeObserver(runReveal)
-    observer?.observe(scroller)
-    observer?.observe(list)
+    let reveal: ReturnType<typeof createSidebarScrollReveal> | undefined
+    const revealFrame = createRafCoalescer<void>(() => reveal?.runReveal())
+    // Defer takeover listener attachment to the first reveal frame so closing an
+    // initiating modal dialog (such as Change Branch / Create Worktree) that
+    // restores focus to its sidebar trigger inside the same flush does not cancel
+    // the reveal before it runs.
+    reveal = createSidebarScrollReveal({
+      scroller,
+      list,
+      currentRow: options.currentRow,
+      shouldContinue: () => options.isCurrent(request),
+      isSettled: () => !settling,
+      deferTakeoverListeners: true,
+      onFinish: () => {
+        revealFrame.abort()
+        options.onHandled(request.revision)
+      },
+    })
 
     createEffect(() => {
-      if (disposed)
+      if (reveal.isDisposed())
         return
       if (!options.isCurrent(request)) {
-        finish()
+        reveal.finish()
         return
       }
       const state = options.placement(request)
       settling = state.settling
       void state.key
-      scheduleReveal()
+      revealFrame.push(undefined)
     })
 
     onCleanup(() => {
-      disposed = true
-      cancelFrame()
-      observer?.disconnect()
-      if (takeoverAttached) {
-        takeoverAttached = false
-        for (const event of sidebarTakeoverEvents)
-          scroller.removeEventListener(event, finish, { capture: true })
-      }
+      revealFrame.abort()
+      reveal.teardown()
     })
   })
 }

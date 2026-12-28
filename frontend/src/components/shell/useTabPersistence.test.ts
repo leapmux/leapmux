@@ -593,6 +593,71 @@ describe('useTabPersistence', () => {
       globalThis.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it('drops pending deferred writes when a workspace is removed on switch or loses readiness', async () => {
+    vi.useRealTimers()
+    const rafQueue: FrameRequestCallback[] = []
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    }
+    globalThis.cancelAnimationFrame = (id) => {
+      rafQueue[id - 1] = () => {}
+    }
+    const runAllRafs = () => {
+      while (rafQueue.length > 0) {
+        const cb = rafQueue.shift()!
+        cb(performance.now())
+      }
+    }
+
+    try {
+      await withTestLayoutBridge(async (harness) => {
+        const ws2Tile = seedWorkspace(harness, 'ws-2', 'ws-2-tile')
+        const [activeWs, setActiveWs] = createSignal<string>(WS)
+        const [bootstrapped, setBootstrapped] = createSignal(true)
+        const [wsExists, setWsExists] = createSignal(true)
+        await inRoot(async () => {
+          const stores = createTestTabStores(WS)
+          useTabPersistence({
+            selection: stores.selection,
+            layoutStore: stores.layoutStore,
+            floatingWindowStore: stores.floatingWindowStore,
+            getActiveWorkspaceId: activeWs,
+            hasWorkspace: id => id !== WS || wsExists(),
+            hasProjectedTree: () => true,
+            isBootstrapped: bootstrapped,
+            isSettled: () => true,
+          })
+          addTestTab({ type: TabType.AGENT, id: 'a1', tileId: harness.rootTileId, position: 'a' })
+          addTestTab({ type: TabType.AGENT, id: 'b1', tileId: ws2Tile, position: 'a' })
+
+          // Case 1: WS loses readiness before the deferred frame fires -> pending write must cancel.
+          stores.selection.setActiveById(TabType.AGENT, 'a1')
+          await flush()
+          setBootstrapped(false)
+          await flush()
+          runAllRafs()
+          expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
+
+          // Case 2: WS is removed right as active workspace switches to ws-2 -> removed WS must NOT flush.
+          setBootstrapped(true)
+          await flush()
+          setWsExists(false)
+          setActiveWs('ws-2')
+          await flush()
+          runAllRafs()
+          expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
+        })
+      }, { workspaceId: WS })
+    }
+    finally {
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
+  })
 })
 
 // The cache is a second record of what is stored, so it can disagree with the

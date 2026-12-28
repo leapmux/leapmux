@@ -1906,4 +1906,39 @@ describe('BrowserViewport', () => {
     }
     expect(getRect).toHaveBeenCalledTimes(0)
   })
+
+  it('clears picker hover state when streamPaused activates during picking', async () => {
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    const { draw, inputs, viewport } = renderViewport({
+      picking: true,
+      pickerActivationId: 'act-1',
+      get streamPaused() {
+        return streamPaused()
+      },
+    })
+    draw(frame(1n))
+    await flush()
+    await flush()
+    fireEvent.pointerMove(viewport, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      clientX: 320,
+      clientY: 400,
+    })
+    inputs.length = 0
+
+    // Pausing the stream must clear activePicker (and pickerHover), so a subsequent
+    // live frame + pointerLeave does not emit a stale hover-leave for the pre-pause hover.
+    setStreamPaused(true)
+    await flush()
+    setStreamPaused(false)
+    draw(frame(2n))
+    await flush()
+    await flush()
+    fireEvent.pointerLeave(viewport, {
+      pointerType: 'mouse',
+      pointerId: 1,
+    })
+    expect(inputs).toHaveLength(0)
+  })
 })

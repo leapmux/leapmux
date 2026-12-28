@@ -99,6 +99,8 @@ export interface BudgetedLru<K, V> {
    * never misses immediately after completion.
    */
   set: (key: K, value: V) => void
+  /** Remove `key` and subtract its cost from `totalCost`. Returns whether `key` existed. */
+  delete: (key: K) => boolean
   /** Drop every entry and reset `totalCost` to zero. */
   clear: () => void
   /** Current number of retained entries. */
@@ -149,6 +151,14 @@ export function createBudgetedLru<K, V>(opts: BudgetedLruOptions<K, V>): Budgete
         entries.delete(cachedKey)
         totalCost -= cachedEntry.cost
       }
+    },
+    delete(key: K): boolean {
+      const existing = entries.get(key)
+      if (existing === undefined)
+        return false
+      entries.delete(key)
+      totalCost -= existing.cost
+      return true
     },
     clear(): void {
       entries.clear()

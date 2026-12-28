@@ -14,6 +14,7 @@ import {
   sessionStorageClearForTests,
   sessionStorageGet,
   sessionStorageSet,
+  setStorageAccount,
   setStorageAccountForTests,
   storageAccountId,
   storedKeyFor,
@@ -4417,5 +4418,52 @@ describe('DirectoryTree directory reveal', () => {
     finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('refreshes tree state on same-account newSession and fences in-flight refetchChildren across cacheKey switches', async () => {
+    const staleChild = deferred<ReturnType<typeof oneListing>>()
+    let callCount = 0
+    listDirectory.mockImplementation(async (_workerId: string, req: { path: string, dirsOnly?: boolean }) => {
+      callCount++
+      if (req.path === '/repoA')
+        return oneListing([makeDirFixture('/repoA/src', 'src')])
+      if (req.path === '/repoA/src' && req.dirsOnly)
+        return staleChild.promise
+      if (req.path === '/repoA/src' && !req.dirsOnly)
+        return oneListing([makeDirFixture('/repoA/src/new-file', 'new-file')])
+      return oneListing([])
+    })
+    const [showFiles, setShowFiles] = createSignal(false)
+    render(() => (
+      <DirectoryTree
+        workerId="w1"
+        gitStatusStore={gitStatusStore}
+        rootPath="/repoA"
+        showFiles={showFiles()}
+        selectedPath=""
+        onSelect={() => {}}
+      />
+    ))
+    await waitFor(() => expect(rowFor('src')).toBeTruthy())
+
+    // Trigger refetchChildren for /repoA/src under showFiles=false (dirsOnly=true), then switch to showFiles=true before it resolves.
+    fireEvent.click(rowFor('src')!)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA/src', dirsOnly: true })))
+    setShowFiles(true)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA', dirsOnly: false })))
+    // Resolving the stale showFiles=false response must NOT write into the showFiles=true cache.
+    staleChild.resolve(oneListing([makeDirFixture('/repoA/src/stale-dir', 'stale-dir')]))
+    await settle()
+    expect(rowFor('stale-dir')).toBeUndefined()
+    fireEvent.click(rowFor('src')!)
+    await waitFor(() => expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: '/repoA/src', dirsOnly: false })))
+    expect(rowFor('stale-dir')).toBeUndefined()
+
+    // Same-account newSession must refresh tree state (drop prior session's cache and re-fetch).
+    const beforeCalls = callCount
+    const currentAccount = storageAccountId()!
+    sessionStorageClearForTests()
+    setStorageAccount(currentAccount, { newSession: true })
+    await waitFor(() => expect(callCount).toBeGreaterThan(beforeCalls))
   })
 })

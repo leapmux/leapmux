@@ -620,14 +620,63 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * fresh sort and two array copies six to eight times per section on every
    * tick of a global signal.
    */
+  const recentSortCache = new Map<string, {
+    direction: 'asc' | 'desc'
+    result: readonly Workspace[]
+  }>()
+
+  const sameWorkspaceSet = (a: readonly Workspace[], b: readonly Workspace[]): boolean => {
+    if (a.length !== b.length)
+      return false
+    const byId = new Map<string, Workspace>()
+    for (const w of a)
+      byId.set(w.id, w)
+    for (const w of b) {
+      if (byId.get(w.id) !== w)
+        return false
+    }
+    return true
+  }
+
+  const isStillOrderedByRecency = (ordered: readonly Workspace[], direction: 'asc' | 'desc'): boolean => {
+    if (ordered.length <= 1)
+      return true
+    let prev = workspaceRecency(ordered[0]!.id)
+    for (let i = 1; i < ordered.length; i++) {
+      const curr = workspaceRecency(ordered[i]!.id)
+      // Untouched workspaces (`undefined`) always trail touched ones in both directions;
+      // fall back to full `sortWorkspaces` when ties or undefined transitions occur.
+      if (prev === undefined || curr === undefined)
+        return false
+      if (direction === 'desc' ? prev <= curr : prev >= curr)
+        return false
+      prev = curr
+    }
+    return true
+  }
+
   const getWorkspacesForGroup = (sectionId: string, groups: SectionGroup[]): readonly Workspace[] => {
     const group = groups.find(g => g.section.id === sectionId)
     if (!group)
       return []
     const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '')
     const sortOrder = workspaceSortOrder()
-    if (sortOrder.key === 'recent')
+    if (sortOrder.key === 'recent') {
       props.getMruVersion()
+      const cached = recentSortCache.get(sectionId)
+      if (
+        cached
+        && cached.direction === sortOrder.direction
+        && sameWorkspaceSet(cached.result, filtered)
+        && isStillOrderedByRecency(cached.result, sortOrder.direction)
+      ) {
+        return cached.result
+      }
+      const sorted = sortWorkspaces(filtered, sortOrder, workspaceRecency)
+      recentSortCache.set(sectionId, { direction: sortOrder.direction, result: sorted })
+      return sorted
+    }
+    recentSortCache.delete(sectionId)
     return sortWorkspaces(filtered, sortOrder, workspaceRecency)
   }
 

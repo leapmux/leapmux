@@ -282,4 +282,24 @@ describe('useChatScroll tabActive suspension', () => {
     expect(h.div.scrollTopWrites()).toBe(writesBefore)
     h.dispose()
   })
+
+  it('skips restickIfAtBottom writes while tabActive is false and flushes on reveal', () => {
+    const [tabActive, setTabActive] = createSignal(true)
+    const h = mountScrollHarness({
+      messages: [{} as AgentChatMessage],
+      hookOptions: { tabActive },
+    })
+    expect(h.hook.isFollowing()).toBe(true)
+
+    setTabActive(false)
+    const writesBefore = h.div.scrollTopWrites()
+    h.div.setScrollHeight(5600)
+    h.hook.restickIfAtBottom()
+    expect(h.div.scrollTopWrites()).toBe(writesBefore)
+    expect(h.div.getScrollTop()).toBe(4500)
+
+    setTabActive(true)
+    expect(h.div.getScrollTop()).toBe(5100)
+    h.dispose()
+  })
 })

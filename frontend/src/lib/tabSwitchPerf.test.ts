@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage } from './tabSwitchPerf'
+import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage, runTabSwitchTrace } from './tabSwitchPerf'
 
 describe('tabSwitchPerf', () => {
   afterEach(() => {
@@ -16,7 +16,6 @@ describe('tabSwitchPerf', () => {
     const sample = beginTabSwitchTrace('tab', 'agent-1')
     markTabSwitchStage(sample, 'scrollCaptureEnd')
     markTabSwitchStage(sample, 'batchEnd')
-    markTabSwitchStage(sample, 'trimEnd')
     finishTabSwitchPaint(sample)
     markTabSwitchStage(sample, 'focusReady')
 
@@ -62,7 +61,6 @@ describe('tabSwitchPerf', () => {
     expect(sample).not.toBeNull()
     markTabSwitchStage(sample, 'scrollCaptureEnd')
     markTabSwitchStage(sample, 'batchEnd')
-    markTabSwitchStage(sample, 'trimEnd')
     finishTabSwitchPaint(sample)
     expect(sample?.firstPaint).toBeUndefined()
     expect(frames).toHaveLength(1)
@@ -76,9 +74,8 @@ describe('tabSwitchPerf', () => {
     expect(sample?.start).toBe(102.5)
     expect(sample?.scrollCaptureEnd).toBe(2.5)
     expect(sample?.batchEnd).toBe(5)
-    expect(sample?.trimEnd).toBe(7.5)
-    expect(sample?.firstPaint).toBe(10)
-    expect(sample?.focusReady).toBe(12.5)
+    expect(sample?.firstPaint).toBe(7.5)
+    expect(sample?.focusReady).toBe(10)
     expect(markSpy).toHaveBeenCalledWith(`leapmux:switch:${sample!.id}:start`)
     expect(markSpy).toHaveBeenCalledWith(`leapmux:switch:${sample!.id}:firstPaint`)
     expect(measureSpy).toHaveBeenCalledWith(
@@ -100,5 +97,24 @@ describe('tabSwitchPerf', () => {
     finishTabSwitchPaint(sample)
 
     expect(sample?.firstPaint).toBeGreaterThanOrEqual(0)
+  })
+
+  it('suppresses nested beginTabSwitchTrace calls inside runTabSwitchTrace', () => {
+    const fakeWindow: {
+      __LEAPMUX_PERF_TRACE__?: boolean
+      __leapmuxSwitchTraces?: unknown[]
+    } = { __LEAPMUX_PERF_TRACE__: true }
+    vi.stubGlobal('window', fakeWindow)
+    vi.stubGlobal('requestAnimationFrame', undefined)
+
+    let innerTrace: unknown = 'unset'
+    runTabSwitchTrace('reveal', 'agent-1', () => {
+      innerTrace = beginTabSwitchTrace('tab', 'agent-1')
+    })
+
+    expect(innerTrace).toBeNull()
+    expect(fakeWindow.__leapmuxSwitchTraces).toHaveLength(1)
+    expect((fakeWindow.__leapmuxSwitchTraces![0] as { kind: string, batchEnd?: number }).kind).toBe('reveal')
+    expect((fakeWindow.__leapmuxSwitchTraces![0] as { batchEnd?: number }).batchEnd).toBeGreaterThanOrEqual(0)
   })
 })

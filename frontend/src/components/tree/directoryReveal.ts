@@ -1,7 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { TreeNodeData } from './directoryTreeState'
 import type { PathFlavor } from '~/lib/paths'
-import { batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { relativeUnder } from '~/lib/paths'
 import { isDescendantPath, samePath } from './directoryTreeState'
 
@@ -384,21 +384,14 @@ export function createDirectoryReveal(deps: DirectoryRevealDeps): DirectoryRevea
     },
   )
 
-  // Track the last seen `[workerId, rootPath]` scope by value and sync it from
-  // both effects. SolidJS can reorder observers across re-runs (and synchronous
-  // animation frames in tests can update `rootPath` mid-batch), so relying on
-  // effect registration order alone can let `revealTrigger` start a new reveal
-  // before `revealScopeKey` cancels the old scope — cancelling the new reveal.
-  let lastRevealScopeKey = untrack(revealScopeKey)
-  const syncRevealScope = (nextScopeKey: string) => {
-    if (nextScopeKey === lastRevealScopeKey)
-      return
-    lastRevealScopeKey = nextScopeKey
-    cancel()
-  }
-  createEffect(on(
+  // Cancel any in-flight reveal whenever `[workerId, rootPath]` changes.
+  // `createComputed` runs before `createEffect`, so the old scope cancels
+  // ahead of `revealTrigger`'s effect starting a reveal for the new scope.
+  createComputed(on(
     revealScopeKey,
-    syncRevealScope,
+    () => {
+      cancel()
+    },
     { defer: true },
   ))
   onCleanup(cancel)
@@ -409,7 +402,6 @@ export function createDirectoryReveal(deps: DirectoryRevealDeps): DirectoryRevea
   createEffect(on(
     revealTrigger,
     ({ req, enabled }) => {
-      syncRevealScope(untrack(revealScopeKey))
       const version = ++revealVersion
 
       if (!req) {

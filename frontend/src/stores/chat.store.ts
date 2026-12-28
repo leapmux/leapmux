@@ -591,6 +591,39 @@ export function createChatStore(opts?: ChatStoreOptions) {
    * Install the retained rows after a trim.
    * Set the flag for the unloaded history on that side and rebuild the span index.
    */
+  /**
+   * Reset a background agent's message window back to cold state after full
+   * budget eviction. Aborts in-flight history fetches and catch-up loops and
+   * clears all window-derived per-agent state while preserving live non-window
+   * metadata (todos, background tasks, goal, landmarks).
+   */
+  function resetAgentWindowToCold(agentId: string) {
+    const dropped = loadedRows(agentId)
+    orderedPages.delete(agentId)
+    historyFetches.forget(agentId)
+    pendingLatestAnchors.remove(agentId)
+    catchUpAbort.get(agentId)?.abort()
+    catchUpAbort.delete(agentId)
+    batch(() => {
+      if (dropped.length > 0) {
+        notifyWindowObservers(agentId, { kind: 'eviction', dropped, kept: [] })
+        forgetContentVersions(dropped.map(message => message.id))
+      }
+      setState('messagesByAgent', agentId, [])
+      setState('initialLoadComplete', agentId, false)
+      setState('hasMoreOlder', agentId, false)
+      setState('hasMoreNewer', agentId, false)
+      setState('tailFillDeferred', agentId, false)
+      setState('catchingUp', agentId, false)
+      setState('fetchingOlder', agentId, false)
+      setState('fetchingNewer', agentId, false)
+      reindexSpans(agentId)
+      liveTail.forget(agentId)
+      viewportScroll.clear(agentId)
+      landingRefillPages.clear(agentId)
+    })
+  }
+
   function commitTrim(
     agentId: string,
     survivors: AgentChatMessage[],
@@ -1102,26 +1135,20 @@ export function createChatStore(opts?: ChatStoreOptions) {
       const seen = new Set<string>()
       let totalBackground = 0
 
-      for (const agentId of lruAgentIds) {
-        if (visibleAgentIds.has(agentId) || seen.has(agentId))
-          continue
-        const count = loadedRows(agentId).length
-        if (count > 0) {
-          seen.add(agentId)
-          backgroundIds.push(agentId)
-          totalBackground += count
+      const collectCandidates = (ids: readonly string[]) => {
+        for (const agentId of ids) {
+          if (visibleAgentIds.has(agentId) || seen.has(agentId))
+            continue
+          const count = loadedRows(agentId).length
+          if (count > 0) {
+            seen.add(agentId)
+            backgroundIds.push(agentId)
+            totalBackground += count
+          }
         }
       }
-      for (const agentId of Object.keys(state.messagesByAgent)) {
-        if (visibleAgentIds.has(agentId) || seen.has(agentId))
-          continue
-        const count = loadedRows(agentId).length
-        if (count > 0) {
-          seen.add(agentId)
-          backgroundIds.push(agentId)
-          totalBackground += count
-        }
-      }
+      collectCandidates(lruAgentIds)
+      collectCandidates(Object.keys(state.messagesByAgent))
 
       if (totalBackground <= budget)
         return
@@ -1144,17 +1171,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
           continue
         const target = Math.max(0, count - (totalBackground - budget))
         if (target === 0) {
-          // Reset a completely evicted agent back to cold state so returning
-          // to its tab reloads history instead of stranding an empty window.
-          batch(() => {
-            this.trimOldestEnd(agentId, 0)
-            setState('initialLoadComplete', agentId, false)
-            setState('hasMoreOlder', agentId, false)
-            setState('hasMoreNewer', agentId, false)
-            setState('tailFillDeferred', agentId, false)
-            liveTail.forget(agentId)
-            viewportScroll.clear(agentId)
-          })
+          resetAgentWindowToCold(agentId)
         }
         else {
           this.trimOldestEnd(agentId, target)
@@ -1278,7 +1295,6 @@ export function createChatStore(opts?: ChatStoreOptions) {
     setState,
     catchUpAbort,
     runHistoryFetch: historyFetches.runHistoryFetch,
-    hasLiveFetch: historyFetches.hasLiveFetch,
     duringHistoryRead: historyFetches.duringHistoryRead,
     reconcileLoadedPage,
     needsLatestAnchor: hasPendingLatestAnchor,

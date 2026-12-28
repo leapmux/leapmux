@@ -17,6 +17,7 @@ import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { accountStorageKey, flushStorageWrites, localStorageGet, localStorageSet, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
+import * as documentMarkdown from '~/lib/editor/documentMarkdown'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
@@ -3379,9 +3380,21 @@ describe('agent editor panel schedule send', () => {
     expect(screen.getByTestId('schedule-send-trigger')).toBeDisabled()
 
     // Switch to warm agent-b: draft and schedule apply synchronously, superseding agent-a's fetch.
-    setAgentId('agent-b')
-    expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled()
-    expect(screen.getByTestId('send-button')).toBeEnabled()
+    const serializeSpy = vi.spyOn(documentMarkdown, 'serializeEditorDocument')
+    try {
+      setAgentId('agent-b')
+      expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled()
+      expect(screen.getByTestId('send-button')).toBeEnabled()
+      // Switching back to warm agent-0 (already aligned) must not re-serialize the untouched cached draft.
+      serializeSpy.mockClear()
+      setAgentId('agent-0')
+      expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled()
+      expect(serializeSpy).not.toHaveBeenCalled()
+      setAgentId('agent-b')
+    }
+    finally {
+      serializeSpy.mockRestore()
+    }
 
     // Settling the superseded cold fetch for agent-a must not disrupt agent-b.
     coldReadA.resolve()
@@ -4765,5 +4778,41 @@ describe('agent editor panel queue edit drafts', () => {
     // The edit opens with its text when the request ends.
     controlStore.removeRequest('a1', 'r1', 'tok-r1')
     await waitFor(() => expect(editorText()).toBe('full queued text'))
+  })
+
+  it('drains pending queue-edit text on reactivation when beginEdit resolves while hidden', async () => {
+    vi.useRealTimers()
+    const [active, setActive] = createSignal(true)
+    const [queue, setQueue] = createSignal(queueOwnedBy(''))
+    const begin = deferred<{ snapshot: ReturnType<typeof queueOwnedBy>, attachments: [], text: string }>()
+    const onBeginQueueEdit = vi.fn<NonNullable<AgentEditorPanelProps['onBeginQueueEdit']>>(() => begin.promise)
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          active={active()}
+          agentId="a1"
+          agent={agent()}
+          queueClientId="client-a"
+          repoGitStore={createRepoGitStore()}
+          inputQueue={queue()}
+          onBeginQueueEdit={onBeginQueueEdit}
+          onSendMessage={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(onBeginQueueEdit).toHaveBeenCalledOnce())
+
+    // Hide the panel before beginEdit resolves, then resolve while hidden.
+    setActive(false)
+    const owned = queueOwnedBy('client-a')
+    setQueue(owned)
+    begin.resolve({ snapshot: owned, attachments: [], text: 'deferred queued text' })
+    await settle()
+
+    // Reactivating must drain the pending text into the composer.
+    setActive(true)
+    await waitFor(() => expect(editorText()).toBe('deferred queued text'))
   })
 })

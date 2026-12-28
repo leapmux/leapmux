@@ -109,7 +109,6 @@ function harness(init: {
     setState,
     catchUpAbort,
     runHistoryFetch: historyFetches.runHistoryFetch,
-    hasLiveFetch: historyFetches.hasLiveFetch,
     duringHistoryRead: historyFetches.duringHistoryRead,
     reconcileLoadedPage: vi.fn(),
     needsLatestAnchor: () => false,
@@ -1338,6 +1337,7 @@ describe('chatHistoryPaginator background-task snapshot', () => {
     // first RPC rejects/settles its `finally` block.
     firstController.abort()
     expect(firstSignal?.aborted).toBe(true)
+    expect(h.state.fetchingOlder.a).toBe(false)
 
     const secondController = new AbortController()
     const secondPromise = h.paginator.loadInitialMessages('w', 'a', secondController.signal)

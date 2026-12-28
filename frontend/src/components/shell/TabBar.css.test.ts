@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { closingTabSelectors } from '~/styles/tokens'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
 
 const source = readFileSync(
@@ -34,9 +35,10 @@ describe('TabBar.css', () => {
   })
 
   it('dims desktop tabs, mobile chips, and sheet rows when data-closing is true', () => {
+    expect(closingTabSelectors['&[data-closing="true"]']).toEqual({ opacity: 0.6 })
     for (const name of ['tab', 'tabChip', 'sheetRow']) {
       const block = extractStyleCallBlock(source, name)
-      expect(block).toMatch(/'&\[data-closing="true"\]':\s*\{\s*opacity:\s*0\.6,?\s*\}/)
+      expect(block).toContain('...closingTabSelectors')
     }
   })
 

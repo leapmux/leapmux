@@ -1,7 +1,6 @@
 import type { Accessor } from 'solid-js'
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
-import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { centerUnlessVisible, expansionsAbove, sidebarTakeoverEvents } from './revealWorkspaceRow'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createSidebarScrollReveal } from './revealWorkspaceRow'
 
 export interface CurrentTabRevealOptions {
   /** The box that scrolls the list. */
@@ -42,38 +41,16 @@ export function revealCurrentTabOnLoad(options: CurrentTabRevealOptions): void {
     const loaded = options.loaded()
     options.currentTabKey()
 
-    let disposed = false
-    const finish = () => setFinished(true)
-    const reveal = () => {
-      if (disposed)
-        return
-      const row = untrack(options.currentRow)
-      if (row) {
-        if (!scroller.clientHeight)
-          return
-        centerUnlessVisible(scroller, row)
-        const expansions = expansionsAbove(row)
-        if (expansions.length) {
-          void Promise.allSettled(expansions).then(reveal)
-          return
-        }
-      }
-      if (loaded)
-        finish()
-    }
-
     // An observer reports each element once at the start, so the first reveal
     // needs no other trigger.
-    const observer = createRafResizeObserver(reveal)
-    observer?.observe(scroller)
-    observer?.observe(list)
-    for (const event of sidebarTakeoverEvents)
-      scroller.addEventListener(event, finish, { capture: true, passive: true })
-    onCleanup(() => {
-      disposed = true
-      observer?.disconnect()
-      for (const event of sidebarTakeoverEvents)
-        scroller.removeEventListener(event, finish, { capture: true })
+    const reveal = createSidebarScrollReveal({
+      scroller,
+      list,
+      currentRow: options.currentRow,
+      isSettled: () => loaded,
+      waitWhenCollapsed: true,
+      onFinish: () => setFinished(true),
     })
+    onCleanup(reveal.teardown)
   })
 }

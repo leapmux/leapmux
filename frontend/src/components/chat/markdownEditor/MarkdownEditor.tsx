@@ -15,8 +15,8 @@ import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
 import { hasStorageAccount, onAsyncKeyInvalidated, onBeforeStorageFlush, onStorageAccountChange, onStorageChanged, PREFIX_EDITOR_DRAFT, storageAccountId } from '~/lib/browserStorage'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
-import { exportMarkdown } from '~/lib/editor/documentMarkdown'
-import { getCachedDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
+import { exportMarkdown, isBlankEditorDocument } from '~/lib/editor/documentMarkdown'
+import { getCachedDraft, loadDraft, onDraftCleared, saveDraft } from '~/lib/editor/draftPersistence'
 import { createLogger } from '~/lib/logger'
 import { dismissSoftKeyboard, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
@@ -503,20 +503,32 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       dismissSoftKeyboard()
   }
 
-  let dirtyForUnload = false
   let docDirty = false
-  let invalidatedWhileInactive = false
+  let invalidatedByPeer = false
+
+  const closePopovers = () => {
+    setLinkPopoverOpen(false)
+    setLinkRange(null)
+    setCodeLangPopoverOpen(false)
+    setCodeLangNodePos(-1)
+  }
 
   onCleanup(onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (logicalKey) => {
     const key = logicalKey.slice(PREFIX_EDITOR_DRAFT.length)
-    if (!untrack(isActive) && prevDraftKey === key) {
-      invalidatedWhileInactive = true
+    if (prevDraftKey === key && (!untrack(isActive) || !docDirty)) {
+      invalidatedByPeer = true
       draftSaveDebounce.current?.cancel()
     }
   }))
   onCleanup(onStorageChanged((storedKeys) => {
-    if (storedKeys === null && !untrack(isActive) && prevDraftKey) {
-      invalidatedWhileInactive = true
+    if (storedKeys === null && prevDraftKey && (!untrack(isActive) || !docDirty)) {
+      invalidatedByPeer = true
+      draftSaveDebounce.current?.cancel()
+    }
+  }))
+  onCleanup(onDraftCleared((key) => {
+    if (!untrack(isActive) && prevDraftKey === key) {
+      invalidatedByPeer = true
       draftSaveDebounce.current?.cancel()
     }
   }))
@@ -620,8 +632,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       const clearSubmittedContent = sentContentIsCurrent()
       if (clearSubmittedContent) {
         editorInstance.action(replaceAll(''))
-        dirtyForUnload = false
         docDirty = false
+        invalidatedByPeer = false
         draftSaveDebounce.current?.cancel()
         // The padding transition can reverse some of the height change before
         // ResizeObserver runs. Let the transcript record the clamp immediately.
@@ -705,27 +717,35 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     }
   }
 
-  const flushPendingDraftOnHide = () => {
-    if ((!dirtyForUnload && !docDirty) || !editorInstance || untrack(draftLoading))
+  const persistOutgoingDraft = (outgoingDirty: boolean, flushMarkdownFallback: boolean) => {
+    if (!editorInstance || untrack(draftLoading))
       return
-    const outgoingDirty = docDirty
-    dirtyForUnload = false
-    docDirty = false
-    draftSaveDebounce.current?.cancel()
     if (prevDraftKey) {
-      if (!canPersistForMountedAccount() || invalidatedWhileInactive)
+      if (!canPersistForMountedAccount() || invalidatedByPeer)
         return
       try {
         saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey), { dirty: outgoingDirty })
       }
       catch { /* editor may not be ready */ }
     }
-    else if (onMarkdownChangeRef) {
+    else if (flushMarkdownFallback && onMarkdownChangeRef) {
+      // Flush Milkdown's debounced markdown listener before destroying or hiding
+      // the editor so hosts without IndexedDB draft persistence (such as the
+      // launcher) do not lose edits typed right before an unmount or hide.
       try {
         onMarkdownChangeRef?.(editorInstance.action(exportMarkdown))
       }
       catch { /* editor may not be ready */ }
     }
+  }
+
+  const flushPendingDraftOnHide = () => {
+    if (!docDirty || !editorInstance || untrack(draftLoading))
+      return
+    const outgoingDirty = docDirty
+    docDirty = false
+    draftSaveDebounce.current?.cancel()
+    persistOutgoingDraft(outgoingDirty, true)
   }
   onCleanup(onBeforeStorageFlush(flushPendingDraftOnHide))
   /**
@@ -794,13 +814,13 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       },
       onDocument: (markdown) => {
         if (!prevDraftKey)
-          dirtyForUnload = false
+          docDirty = false
         emitDocument(markdown)
       },
       onDocTransaction: (stats) => {
         if (!untrack(draftLoading)) {
-          dirtyForUnload = true
           docDirty = true
+          invalidatedByPeer = false
         }
         layout.setDocStats(stats)
         onDocChangeRef?.(stats.multiLine || stats.text.trim().length > 0)
@@ -808,14 +828,13 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       // The key of the document on screen, which `prevDraftKey` states and the
       // key props do not: see `EditorSetupOptions.getDocumentDraftKey`.
       getDocumentDraftKey: () => (
-        canPersistForMountedAccount() && untrack(isActive) && !invalidatedWhileInactive
+        canPersistForMountedAccount() && untrack(isActive) && !invalidatedByPeer && !untrack(draftLoading)
           ? (prevDraftKey ?? undefined)
           : undefined
       ),
       getDraftMetadataRecords: key => metadataRecords(key) ?? [],
       draftSaveDebounce,
       onDraftSaved: () => {
-        dirtyForUnload = false
         docDirty = false
       },
       onImagesLeftOut: () => showWarnToast('The pasted content has embedded images, which were left out'),
@@ -853,7 +872,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           return
         readyDraft = draft
         editor.action(replaceAll(draft.content))
-        dirtyForUnload = false
         docDirty = false
         prevDraftKey = initialReadyDraftKey ?? null
         emitDocument(editor.action(exportMarkdown))
@@ -948,8 +966,11 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       }
       catch { /* editor may not be ready */ }
     }
-    dirtyForUnload = false
-    docDirty = false
+    // Keep `docDirty` true when `initialMarkdown` overrides a differing stored
+    // draft so clean unmounts/swaps serialize the seeded document instead of
+    // overwriting it with the stale cached draft.
+    docDirty = props.initialMarkdown != null && props.initialMarkdown !== initialDraft.content
+    invalidatedByPeer = false
 
     setupEditorRefHandlers({
       editor,
@@ -986,8 +1007,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     })
 
     props.imperative?.persistDraftRef?.((key, updateMetadata) => {
-      if (disposed || !editorInstance || prevDraftKey !== key)
+      if (disposed || !editorInstance || prevDraftKey !== key
+        || !canPersistForMountedAccount() || invalidatedByPeer) {
         return false
+      }
       let draft: Draft
       try {
         draft = readDraftFromEditor(editorInstance)
@@ -997,7 +1020,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       }
       updateMetadata?.()
       saveDraft(key, draft.content, draft.cursor, metadataRecords(key))
-      dirtyForUnload = false
       docDirty = false
       return true
     })
@@ -1083,28 +1105,12 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     disposed = true
     draftSaveDebounce.current?.cancel()
     // Save the document on screen under the key that owns it. `prevDraftKey`
-    // states that key. `getDraftKey()` does not: during disposal the reactive
-    // getters (props.draftKey) may already reflect the NEW focus (e.g. a switch to
-    // a non-agent tab unmounts FocusedAgentEditorPanel, and focusedAgentId() has
-    // already changed by cleanup time). A key change whose read has not landed also leaves the
-    // OUTGOING document on screen while the props name the incoming key.
-    if (editorInstance && prevDraftKey) {
-      if (canPersistForMountedAccount() && !invalidatedWhileInactive) {
-        try {
-          saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey), { dirty: docDirty })
-        }
-        catch { /* editor may not be ready */ }
-      }
-    }
-    else if (editorInstance && onMarkdownChangeRef && !untrack(draftLoading)) {
-      // Flush Milkdown's debounced markdown listener before destroying the editor
-      // so hosts without IndexedDB draft persistence (such as the launcher) do
-      // not lose edits typed right before an unmount or mode switch.
-      try {
-        onMarkdownChangeRef?.(editorInstance.action(exportMarkdown))
-      }
-      catch { /* editor may not be ready */ }
-    }
+    // states that key. `getDraftKey()` does not: during disposal (such as an
+    // account change, dialog close, or layout teardown) the reactive getters
+    // (`props.draftKey`) may already reflect a newer focus, and a key change
+    // whose read has not landed also leaves the OUTGOING document on screen
+    // while the props name the incoming key.
+    persistOutgoingDraft(docDirty, true)
     if (editorInstance) {
       void editorInstance.destroy()
     }
@@ -1115,24 +1121,16 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       return
     focusAfterDraftSwap = undefined
     const outgoingDirty = docDirty
-    dirtyForUnload = false
     docDirty = false
     draftSaveDebounce.current?.cancel()
-    if (saveOutgoing && prevDraftKey && canPersistForMountedAccount()) {
-      try {
-        saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey), { dirty: outgoingDirty })
-      }
-      catch { /* editor may not be ready */ }
-    }
+    if (saveOutgoing)
+      persistOutgoingDraft(outgoingDirty, false)
 
     // Close both popovers BEFORE the document is replaced. Each holds absolute
     // positions into the OUTGOING document, and this component is reused across
     // draft keys, so a popover left open would act on a document its positions
     // no longer describe -- writing an href onto unrelated text, or throwing.
-    setLinkPopoverOpen(false)
-    setLinkRange(null)
-    setCodeLangPopoverOpen(false)
-    setCodeLangNodePos(-1)
+    closePopovers()
 
     // Load the draft for the new key and replace the editor content.
     //
@@ -1142,41 +1140,57 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // key's prose. Moving the pointer up front made a second swap arriving
     // during this read save that outgoing prose under the incoming key, which
     // destroys the incoming key's saved draft.
+    //
+    // Capture `onDraftKeyChanged` and `onDocumentDraftReady` at swap start
+    // (their callbacks are tied to this swap's target), whereas `emitDocument`
+    // reads the live refs (`onContentChangeRef`/`onMarkdownChangeRef`).
     const swapTarget = editorInstance
     const notifyDraftKeyChanged = untrack(() => props.onDraftKeyChanged)
     const notifyDocumentDraftReady = untrack(() => props.onDocumentDraftReady)
-    const willApplySync = newDraftKey === null || tryReadDraftSync(newDraftKey) !== undefined
-    if (!willApplySync) {
-      setDraftLoading(true)
-      notifyDocumentDraftReady?.(null)
-    }
-    void swapDraft(newDraftKey, (draft) => {
-      if (disposed)
-        return
-      try {
-        swapTarget.action(replaceAll(draft.content))
-        dirtyForUnload = false
-        docDirty = false
-        restoreCursor(swapTarget, draft.cursor)
-        dirtyForUnload = false
-        docDirty = false
-        prevDraftKey = newDraftKey
-        notifyLayoutChange()
-        emitDocument(swapTarget.action(exportMarkdown))
-      }
-      catch {
-        setBuildFailed(true)
-        return
-      }
-      setBuildFailed(false)
-      setDraftLoading(false)
-      notifyDraftKeyChanged?.(newDraftKey)
-      notifyDocumentDraftReady?.(newDraftKey)
-      const requestedFocus = focusAfterDraftSwap
-      focusAfterDraftSwap = undefined
-      if (requestedFocus)
-        queueMicrotask(requestedFocus)
-    }).catch((error: unknown) => {
+    void swapDraft(
+      newDraftKey,
+      (draft) => {
+        // The component may have unmounted while the draft read was in flight.
+        // Continuing here would dispatch into a destroyed ProseMirror view,
+        // re-arm the save debounce, and hand a dead editor to `AgentEditorPanel`.
+        if (disposed)
+          return
+        try {
+          swapTarget.action(replaceAll(draft.content))
+          restoreCursor(swapTarget, draft.cursor)
+          docDirty = false
+          invalidatedByPeer = false
+          prevDraftKey = newDraftKey
+          notifyLayoutChange()
+          if (onMarkdownChangeRef) {
+            emitDocument(swapTarget.action(exportMarkdown))
+          }
+          else {
+            const hasContent = swapTarget.action((ctx: Ctx) => !isBlankEditorDocument(ctx.get(editorViewCtx).state.doc))
+            onContentChangeRef?.(hasContent)
+          }
+        }
+        catch {
+          setBuildFailed(true)
+          return
+        }
+        setBuildFailed(false)
+        setDraftLoading(false)
+        // `notifyDraftKeyChanged` MUST follow `replaceAll`: `AgentEditorPanel`
+        // uses it to inject pending queue-edit text into the editor, which an
+        // earlier call would have wiped immediately on `replaceAll`.
+        notifyDraftKeyChanged?.(newDraftKey)
+        notifyDocumentDraftReady?.(newDraftKey)
+        const requestedFocus = focusAfterDraftSwap
+        focusAfterDraftSwap = undefined
+        if (requestedFocus)
+          queueMicrotask(requestedFocus)
+      },
+      () => {
+        setDraftLoading(true)
+        notifyDocumentDraftReady?.(null)
+      },
+    ).catch((error: unknown) => {
       if (disposed || untrack(getDraftKey) !== newDraftKey)
         return
       focusAfterDraftSwap = undefined
@@ -1197,9 +1211,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         prevDraftKey = newDraftKey
         return
       }
-      const saveOutgoing = !invalidatedWhileInactive
-      invalidatedWhileInactive = false
-      runDraftSwap(newDraftKey, saveOutgoing)
+      runDraftSwap(newDraftKey, !invalidatedByPeer)
     },
   ))
 
@@ -1209,17 +1221,18 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     isActive,
     (active, wasActive) => {
       if (!active) {
-        setLinkPopoverOpen(false)
-        setLinkRange(null)
-        setCodeLangPopoverOpen(false)
-        setCodeLangNodePos(-1)
+        closePopovers()
         draftSaveDebounce.current?.cancel()
         flushPendingDraftOnHide()
         return
       }
-      if (wasActive === false && invalidatedWhileInactive && editorInstance && prevDraftKey !== undefined) {
-        invalidatedWhileInactive = false
-        runDraftSwap(prevDraftKey, false)
+      if (wasActive === false && invalidatedByPeer && editorInstance && prevDraftKey !== undefined) {
+        const targetKey = untrack(getDraftKey) ?? null
+        // When `active` and `draftKey` change in the same flush (e.g. hidden A
+        // directly to active B), leave `invalidatedByPeer` intact so `on(getDraftKey)`
+        // skips saving stale outgoing A and loads B instead of reloading A.
+        if (targetKey === prevDraftKey)
+          runDraftSwap(targetKey, false)
       }
     },
     { defer: true },

@@ -626,7 +626,7 @@ const TabLeaf: Component<{
       </Show>
       <TabRefIcons
         tab={props.tab}
-        working={props.isWorking && !props.isClosing}
+        working={props.isWorking}
         {...(props.isClosing !== undefined
           ? { closing: props.isClosing }
           : {})}

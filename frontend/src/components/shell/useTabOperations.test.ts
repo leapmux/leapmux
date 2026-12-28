@@ -2830,6 +2830,93 @@ describe('useTabOperations', () => {
     }
   })
 
+  it('does not steal focus back to a terminal on rAF after switching away or focusing an input', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    const searchInput = document.createElement('input')
+    element.appendChild(textarea)
+    document.body.append(element, searchInput)
+    const focus = vi.fn(() => textarea.focus())
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-stale-raf', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-stale-raf')!
+        const agentTab = view.getById(TabType.AGENT, 'agent-b')!
+
+        // Case 1: Select terminal, then switch to agent-b before rAF fires.
+        ops.handleTabSelect(termTab)
+        expect(focus).toHaveBeenCalledTimes(1)
+        ops.handleTabSelect(agentTab)
+        searchInput.focus()
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledTimes(1)
+        expect(document.activeElement).toBe(searchInput)
+
+        // Case 2: Select terminal, then focus a text input before rAF fires.
+        ops.handleTabSelect(termTab)
+        expect(focus).toHaveBeenCalledTimes(2)
+        searchInput.focus()
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledTimes(2)
+        expect(document.activeElement).toBe(searchInput)
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      vi.unstubAllGlobals()
+      element.remove()
+      searchInput.remove()
+    }
+  })
+
+  it('enforces the global background message budget on idle without waiting 30 s when total exceeds the ceiling', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const [activeWs, setActiveWs] = createSignal<string | undefined>('ws-test')
+        const { view, chatStore, ops, tileId, addAgent } = setup(DEFAULT_SCROLL_STATE, () => true, {
+          getActiveWorkspaceId: activeWs,
+        })
+        for (const id of ['agent-c', 'agent-d', 'agent-e'])
+          addAgent(id, tileId)
+        for (const id of ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']) {
+          chatStore.setMessages(id, Array.from({ length: 600 }, (_, i) =>
+            makeUserMessage(`${id}-${i + 1}`, BigInt(i + 1))))
+        }
+
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-c')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-d')!)
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-e')!)
+        setActiveWs('ws-other')
+
+        // Advance past idle fallback only (well under 30 s): global 2400 cap must already be enforced.
+        vi.advanceTimersByTime(2_500)
+        const total = ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e']
+          .reduce((sum, id) => sum + chatStore.getMessages(id).length, 0)
+        expect(total).toBeLessThanOrEqual(MAX_TOTAL_BACKGROUND_CHAT_MESSAGES)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('primes the soft-keyboard bridge when selecting an unmounted terminal tab on a coarse-pointer device', async () => {
     const frames = createManualFrames()
     vi.stubGlobal('requestAnimationFrame', frames.requestFrame)

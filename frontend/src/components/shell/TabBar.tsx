@@ -4,7 +4,6 @@ import type { TileActions } from './TileActionsMenu'
 import type { Launcher } from './useLauncher'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
 import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { StripItem } from '~/stores/draftStrip'
@@ -38,6 +37,7 @@ import { TabTooltip } from '~/components/common/TabTooltip'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
@@ -447,6 +447,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // now that the `<For>` keys on `ids()`, so every field has to be read through
   // it to stay live. Reading it once here would freeze the row at whatever the
   // tab looked like when it mounted.
+  const renderTabIcon = (tab: () => Tab, closing: () => boolean) => (
+    <span class={styles.tabIcon}>
+      <TabRefIcons
+        tab={tab()}
+        working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)}
+        closing={closing()}
+      />
+    </span>
+  )
+
   const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
@@ -527,11 +537,20 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-description={details().description}
               onMouseDown={(e) => {
                 // Prevent <button role="tab"> from stealing DOM focus away from
-                // xterm.textarea right after fine-pointer pointerdown focuses a
-                // warm Terminal tab. Keyboard Tab/Arrow roving focus never fires
-                // mousedown and stays intact.
-                if (surface.activateOnPointerDown && e.button === 0 && !renameSession.editingKey() && !isEmbeddedRowControl(e.target))
+                // xterm.textarea or the composer right after fine-pointer
+                // pointerdown activates an Agent or Terminal tab. Keep native
+                // focus on File/Browser/Artifact/Usage tabs so clicking them
+                // moves focus out of sidebar inputs and supports keyboard strip nav.
+                const t = tab().type
+                if (
+                  surface.activateOnPointerDown
+                  && e.button === 0
+                  && (t === TabType.AGENT || t === TabType.TERMINAL)
+                  && !renameSession.editingKey()
+                  && !isEmbeddedRowControl(e.target)
+                ) {
                   e.preventDefault()
+                }
               }}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
@@ -539,13 +558,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   void closeReal(event.currentTarget, tab())
               })}
             >
-              <span class={styles.tabIcon}>
-                <TabRefIcons
-                  tab={tab()}
-                  working={!props.archived && !isClosing() && isTabWorking(tab(), props.isWorkerStreamOnline)}
-                  closing={isClosing()}
-                />
-              </span>
+              {renderTabIcon(tab, isClosing)}
               <TabTooltip details={details()}>
                 <span
                   class={surface.layout === 'strip' ? styles.tabText : styles.sheetRowLabel}
@@ -1112,13 +1125,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       const isChipClosing = () => props.closingTabKeys?.has(tabKey(current().tab)) ?? false
                       return (
                         <>
-                          <span class={styles.tabIcon}>
-                            <TabRefIcons
-                              tab={current().tab}
-                              working={!props.archived && !isChipClosing() && isTabWorking(current().tab, props.isWorkerStreamOnline)}
-                              closing={isChipClosing()}
-                            />
-                          </span>
+                          {renderTabIcon(() => current().tab, isChipClosing)}
                           <TabTooltip details={current().details}>
                             <span class={styles.mobileClippedLabel}>{current().details.title}</span>
                           </TabTooltip>

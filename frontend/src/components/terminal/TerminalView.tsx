@@ -367,13 +367,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
   let fontRevision = 0
-  let lastFitKey: {
+  let lastFitCache: {
     width: number
     height: number
     dpr: number
     fontRevision: number
-    presenceActive: boolean
-    presenceEpoch: number
+    cols: number
+    rows: number
   } | undefined
 
   /** Whether this container shows the terminal, so that its size is the size of the terminal. */
@@ -398,40 +398,45 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       return undefined
 
     const rect = host.getBoundingClientRect()
-    const fitKey = {
-      width: rect.width,
-      height: rect.height,
-      dpr: typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1,
-      fontRevision,
-      presenceActive: props.presenceActive,
-      presenceEpoch: props.presenceEpoch,
-    }
+    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
+    let cols: number
+    let rows: number
     if (
-      fitKey.width > 0
-      && fitKey.height > 0
-      && lastFitKey !== undefined
-      && lastFitKey.width === fitKey.width
-      && lastFitKey.height === fitKey.height
-      && lastFitKey.dpr === fitKey.dpr
-      && lastFitKey.fontRevision === fitKey.fontRevision
-      && lastFitKey.presenceActive === fitKey.presenceActive
-      && lastFitKey.presenceEpoch === fitKey.presenceEpoch
+      rect.width > 0
+      && rect.height > 0
+      && lastFitCache !== undefined
+      && lastFitCache.width === rect.width
+      && lastFitCache.height === rect.height
+      && lastFitCache.dpr === dpr
+      && lastFitCache.fontRevision === fontRevision
     ) {
-      return undefined
+      cols = lastFitCache.cols
+      rows = lastFitCache.rows
     }
-
-    refreshTerminalFontMetrics(instance.terminal)
-    // The renderer can have no cell size yet. Then there is nothing to fit to.
-    const size = instance.fitAddon.proposeDimensions()
-    if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
-      return undefined
-    if (fitKey.width > 0 && fitKey.height > 0)
-      lastFitKey = fitKey
-    const { cols, rows } = size
+    else {
+      refreshTerminalFontMetrics(instance.terminal)
+      // The renderer can have no cell size yet. Then there is nothing to fit to.
+      const size = instance.fitAddon.proposeDimensions()
+      if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
+        return undefined
+      cols = size.cols
+      rows = size.rows
+      if (rect.width > 0 && rect.height > 0) {
+        lastFitCache = {
+          width: rect.width,
+          height: rect.height,
+          dpr,
+          fontRevision,
+          cols,
+          rows,
+        }
+      }
+    }
     // When another client holds user presence, keep the local xterm fitted to
     // this viewport without overwriting the active client's PTY dimensions.
     if (!props.presenceActive) {
-      instance.terminal.resize(cols, rows)
+      if (instance.terminal.cols !== cols || instance.terminal.rows !== rows)
+        instance.terminal.resize(cols, rows)
       return undefined
     }
     const needsPresenceSync = syncedPresenceEpoch.get(props.terminalId) !== props.presenceEpoch
@@ -614,7 +619,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     }))
 
     const resizeObserver = createRafResizeObserver(() => {
-      lastFitKey = undefined
+      lastFitCache = undefined
       syncTerminalSize(instance)
     })
     resizeObserver?.observe(ref)
@@ -732,9 +737,9 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   ))
 
   // Grant or relinquish a pooled WebGL context as this terminal moves on and
-  // off screen. Only the visible terminal in a tile (`active && visible`)
-  // competes for the bounded WebGL pool; hidden tabs and any overflow beyond
-  // the pool's capacity render via xterm's DOM renderer. `focused` is passed
+  // off screen. On-screen terminals (`active && visible`) strictly outrank
+  // warm background terminals (`MAX_BACKGROUND_WEBGL_CONTEXTS`); any overflow
+  // beyond the pool's capacity renders via xterm's DOM renderer. `focused` is passed
   // synchronously so the terminal the user is typing in always wins a slot,
   // even on an initial multi-tile render where mount order would otherwise
   // decide. Deliberately no `onCleanup(release)`: a cross-tile move unmounts

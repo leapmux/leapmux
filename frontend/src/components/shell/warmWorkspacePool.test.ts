@@ -20,16 +20,16 @@ describe('createWarmWorkspacePool', () => {
     expect(pool.visit('ws-4')).toEqual(['ws-1', 'ws-3', 'ws-4'])
   })
 
-  it('evicts archived or deleted workspaces via evict and prune', () => {
+  it('removes archived or deleted workspaces via prune while preserving reference on no-op', () => {
     const pool = createWarmWorkspacePool({ capacity: 3 })
     pool.visit('ws-1')
     pool.visit('ws-2')
     pool.visit('ws-3')
 
-    expect(pool.evict('ws-2')).toEqual(['ws-1', 'ws-3'])
     const unchanged = pool.ids()
-    expect(pool.evict('ws-missing')).toBe(unchanged)
+    expect(pool.prune(new Set(['ws-1', 'ws-2', 'ws-3']))).toBe(unchanged)
 
+    expect(pool.prune(new Set(['ws-1', 'ws-3']))).toEqual(['ws-1', 'ws-3'])
     expect(pool.prune(new Set(['ws-3']))).toEqual(['ws-3'])
   })
 

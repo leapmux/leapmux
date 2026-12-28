@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { hideNativeScrollbar } from '~/styles/scrollbar'
 import { clippedText } from '~/styles/shared.css'
 import { SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX, slideClosedTransform, slidePanelTransition } from '~/styles/slidePanel'
-import { bodyContentHeight, headerHeightPx } from '~/styles/tokens'
+import { bodyContentHeight, closingTabSelectors, closingTabTransition, headerHeightPx } from '~/styles/tokens'
 
 export const tooltipTrigger = style({
   display: 'inline-flex',
@@ -50,7 +50,7 @@ export const tab = style({
   'maxWidth': '200px',
   'boxSizing': 'border-box',
   'borderBottom': '2px solid transparent',
-  'transition': 'border-color 150ms ease, opacity 150ms ease',
+  'transition': `border-color 150ms ease, ${closingTabTransition}`,
   '@media': {
     '(hover: hover)': {
       ':hover': {
@@ -65,9 +65,7 @@ export const tab = style({
       borderBottomColor: 'var(--primary)',
       fontWeight: 'var(--font-medium)',
     },
-    '&[data-closing="true"]': {
-      opacity: 0.6,
-    },
+    ...closingTabSelectors,
   },
 })
 
@@ -580,7 +578,7 @@ export const tabChip = style({
   'borderRadius': 'var(--radius-small)',
   'color': 'var(--muted-foreground)',
   'cursor': 'pointer',
-  'transition': 'opacity 150ms ease',
+  'transition': closingTabTransition,
   '@media': {
     '(hover: hover)': {
       ':hover': {
@@ -590,9 +588,7 @@ export const tabChip = style({
     },
   },
   'selectors': {
-    '&[data-closing="true"]': {
-      opacity: 0.6,
-    },
+    ...closingTabSelectors,
   },
 })
 
@@ -739,7 +735,7 @@ export const sheetRow = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-7)',
   cursor: 'pointer',
-  transition: 'opacity 150ms ease',
+  transition: closingTabTransition,
   selectors: {
     '&[data-selected="true"]': {
       color: 'var(--foreground)',
@@ -755,9 +751,7 @@ export const sheetRow = style({
       backgroundColor: 'var(--sidebar-selected)',
       borderRadius: 'var(--radius-pill)',
     },
-    '&[data-closing="true"]': {
-      opacity: 0.6,
-    },
+    ...closingTabSelectors,
   },
 })
 

@@ -991,6 +991,27 @@ describe('async key invalidation broadcasts', () => {
     expect(publishSpy).not.toHaveBeenCalled()
   })
 
+  it('publishes post-commit invalidations when localStorageDropPrefix drops invalidating async keys', async () => {
+    const publishSpy = vi.spyOn(browserStorageDb, 'publishKvInvalidations')
+    try {
+      const k1 = `${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:q1` as const
+      const k2 = `${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:q2` as const
+      localStorageStore(k1, '2030-03-03T10:00')
+      localStorageStore(k2, '2030-03-04T10:00')
+      await flushStorageWrites()
+      publishSpy.mockClear()
+
+      await localStorageDropPrefix(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}retired-agent:`)
+      expect(publishSpy).toHaveBeenCalledWith(expect.arrayContaining([
+        accountStorageKey(ACCOUNT, k1),
+        accountStorageKey(ACCOUNT, k2),
+      ]))
+    }
+    finally {
+      publishSpy.mockRestore()
+    }
+  })
+
   it('delivers onAsyncKeyInvalidated only for the active account with stripped account prefix', async () => {
     const editorHits: string[] = []
     const scheduleHits: string[] = []

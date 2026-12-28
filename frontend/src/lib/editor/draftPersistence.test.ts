@@ -12,7 +12,7 @@ import {
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
-import { clearDraft, getCachedDraft, invalidateDraftCache, loadDraft, saveDraft, seedDraftCache } from './draftPersistence'
+import { clearDraft, getCachedDraft, invalidateDraftCache, loadDraft, saveDraft } from './draftPersistence'
 
 // Drafts are on the ASYNCHRONOUS storage tier -- they are arbitrary user prose,
 // so the family is unbounded and is deliberately not mirrored in memory. These
@@ -90,9 +90,9 @@ describe('draftPersistence', () => {
 
     invalidateDraftCache()
     const chunk = 'a'.repeat(1_100_000)
-    seedDraftCache('big-1', { content: chunk, cursor: 1 })
+    saveDraft('big-1', chunk, 1)
     expect(getCachedDraft('big-1')?.content.length).toBe(1_100_000)
-    seedDraftCache('big-2', { content: chunk, cursor: 2 })
+    saveDraft('big-2', chunk, 2)
     expect(getCachedDraft('big-1')).toBeUndefined()
     expect(getCachedDraft('big-2')?.content.length).toBe(1_100_000)
   })
@@ -100,29 +100,33 @@ describe('draftPersistence', () => {
   it('fences in-flight loadDraft against account switches, edits, and invalidations', async () => {
     const read1 = deferred<{ content: string, cursor: number } | undefined>()
     const spy = vi.spyOn(storage, 'localStorageLoad').mockReturnValueOnce(read1.promise)
-    const pending1 = loadDraft('raced-edit')
-    saveDraft('raced-edit', 'newer local text', 4)
-    read1.resolve({ content: 'stale disk text', cursor: 1 })
-    await pending1
-    expect(getCachedDraft('raced-edit')).toEqual({ content: 'newer local text', cursor: 4 })
+    try {
+      const pending1 = loadDraft('raced-edit')
+      saveDraft('raced-edit', 'newer local text', 4)
+      read1.resolve({ content: 'stale disk text', cursor: 1 })
+      await pending1
+      expect(getCachedDraft('raced-edit')).toEqual({ content: 'newer local text', cursor: 4 })
 
-    const read2 = deferred<{ content: string, cursor: number } | undefined>()
-    spy.mockReturnValueOnce(read2.promise)
-    const pending2 = loadDraft('raced-account')
-    setStorageAccountForTests('other-draft-account')
-    read2.resolve({ content: 'prior account text', cursor: 2 })
-    await pending2
-    expect(getCachedDraft('raced-account')).toBeUndefined()
+      const read2 = deferred<{ content: string, cursor: number } | undefined>()
+      spy.mockReturnValueOnce(read2.promise)
+      const pending2 = loadDraft('raced-account')
+      setStorageAccountForTests('other-draft-account')
+      read2.resolve({ content: 'prior account text', cursor: 2 })
+      await pending2
+      expect(getCachedDraft('raced-account')).toBeUndefined()
 
-    setStorageAccountForTests(TEST_USER_ID)
-    const read3 = deferred<{ content: string, cursor: number } | undefined>()
-    spy.mockReturnValueOnce(read3.promise)
-    const pending3 = loadDraft('raced-invalidated')
-    invalidateDraftCache('raced-invalidated')
-    read3.resolve({ content: 'stale invalidated text', cursor: 3 })
-    await pending3
-    expect(getCachedDraft('raced-invalidated')).toBeUndefined()
-    spy.mockRestore()
+      setStorageAccountForTests(TEST_USER_ID)
+      const read3 = deferred<{ content: string, cursor: number } | undefined>()
+      spy.mockReturnValueOnce(read3.promise)
+      const pending3 = loadDraft('raced-invalidated')
+      invalidateDraftCache('raced-invalidated')
+      read3.resolve({ content: 'stale invalidated text', cursor: 3 })
+      await pending3
+      expect(getCachedDraft('raced-invalidated')).toBeUndefined()
+    }
+    finally {
+      spy.mockRestore()
+    }
   })
 
   it('skips LRU updates on refused writes and clears on BroadcastChannel, storage wipe, account switch, and deleteAccountData', async () => {

@@ -2016,12 +2016,13 @@ describe('TerminalView focus while a tab is being renamed', () => {
     frames.runFrames()
     expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(2)
 
-    // Regaining presenceActive at unchanged presenceEpoch invalidates cache and calls onResize.
+    // Regaining presenceActive at unchanged geometry reuses cached dimensions
+    // (no extra proposeDimensions layout measurement) and still calls onResize.
     setPresenceActive(true)
     setActiveId(null)
     setActiveId('fit-cache-1')
     frames.runFrames()
-    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(3)
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(2)
     expect(onResize).toHaveBeenCalledWith('fit-cache-1', 90, 30)
   })
 

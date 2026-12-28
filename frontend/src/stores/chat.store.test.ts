@@ -4778,5 +4778,38 @@ describe('createChatStore', () => {
         dispose()
       })
     })
+
+    it('clears landingRefillPages and aborts in-flight fetches when trimBackgroundAgentsToBudget evicts an agent to zero', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const store = createChatStore()
+          store.setMessages('bg', [makeMessage('m1', 1n), makeMessage('m2', 2n)], true)
+          store.landingRefillPages.set('bg', 1)
+          let olderSignal: AbortSignal | undefined
+          const olderGate = deferred<{ messages: AgentChatMessage[], hasMore: boolean }>()
+          mockListAgentMessages.mockReset().mockImplementation((_w, _req, opts) => {
+            olderSignal = opts?.signal
+            return olderGate.promise
+          })
+          const olderPromise = store.loadOlderMessages('w1', 'bg')
+          expect(olderSignal?.aborted).toBe(false)
+          expect(store.isFetchingOlder('bg')).toBe(true)
+
+          store.trimBackgroundAgentsToBudget(new Set(), 0, ['bg'])
+
+          expect(store.getMessages('bg')).toEqual([])
+          expect(store.isInitialLoadComplete('bg')).toBe(false)
+          expect(store.landingRefillPages.get('bg')).toBeUndefined()
+          expect(olderSignal?.aborted).toBe(true)
+          expect(store.isFetchingOlder('bg')).toBe(false)
+
+          olderGate.reject(new DOMException('aborted', 'AbortError'))
+          await olderPromise.catch(() => {})
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
   })
 })

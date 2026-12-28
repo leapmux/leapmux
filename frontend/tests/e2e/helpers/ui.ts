@@ -2532,9 +2532,9 @@ export function selectedTabRow(page: Page, name?: string): Locator {
   })
 }
 
-/** Locate a tab by its hub-side `tab_id`. */
+/** Locate a visible tab in the active workspace by its hub-side `tab_id`. */
 export function tabById(page: Page, tabId: string): Locator {
-  return page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}`)
+  return page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}${VISIBLE}`)
 }
 
 /** Locate every visible agent tab of the active workspace's tab bars. */
@@ -2807,13 +2807,13 @@ export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher wo
   await fillWorkspaceTitle(page, title)
   await submitNewWorkspaceDialog(page, title)
   await expect(visibleLauncher(page)).toBeVisible()
-  await expect(page.getByTestId('tab')).toHaveCount(0)
+  await expect(page.locator(`[data-testid="tab"]${VISIBLE}`)).toHaveCount(0)
 }
 
 export async function reopenEmptyWorkspace(page: Page, workspaceId: string) {
   await reopenWorkspace(page, workspaceId)
   await expect(visibleLauncher(page)).toBeVisible()
-  await expect(page.getByTestId('tab')).toHaveCount(0)
+  await expect(page.locator(`[data-testid="tab"]${VISIBLE}`)).toHaveCount(0)
 }
 
 export async function createAndReopenEmptyWorkspace(page: Page, title: string) {

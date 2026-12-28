@@ -217,5 +217,14 @@ describe('schedule draft persistence', () => {
     await deleteAccountData(TEST_ACCOUNT)
     expect(isScheduleDraftReady('agent-ready')).toBe(false)
     expect(getScheduleDraft('agent-ready')).toBeUndefined()
+
+    // Refused writes after deleteAccountData must not repopulate memory or hydrated readiness.
+    setScheduleDraft('agent-ready', '2030-08-08T10:00')
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
+    expect(getScheduleDraft('agent-ready')).toBeUndefined()
+
+    clearScheduleDraft('agent-ready')
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
+    expect(getScheduleDraft('agent-ready')).toBeUndefined()
   })
 })

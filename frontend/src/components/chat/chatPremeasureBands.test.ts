@@ -252,6 +252,32 @@ describe('chatPremeasureBands', () => {
       h.dispose()
     })
 
+    it('suspends warmup and empties queued candidates when tabActive turns false', () => {
+      vi.useFakeTimers()
+      try {
+        const h = mountBands({ warmupEnabled: true, tabActive: true })
+        h.setRenderedRange({ start: 10, end: 15 })
+        // Let warmup run and stage rows while active.
+        vi.advanceTimersByTime(500)
+        expect(h.candidateIds().length).toBeGreaterThan(0)
+
+        // Hiding the tab must clear both priority and warmup/queued candidates.
+        h.setTabActive(false)
+        vi.advanceTimersByTime(500)
+        expect(h.priorityIds()).toEqual([])
+        expect(h.candidateIds()).toEqual([])
+
+        // Returning to the tab resumes staging.
+        h.setTabActive(true)
+        vi.advanceTimersByTime(500)
+        expect(h.candidateIds().length).toBeGreaterThan(0)
+        h.dispose()
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
     // ChatHiddenPremeasure's <For> keys its copies by object identity, so a new object for
     // an unchanged row mounts its whole hidden copy again.
     describe('the object of a loaded row', () => {

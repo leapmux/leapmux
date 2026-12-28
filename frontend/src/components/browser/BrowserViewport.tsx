@@ -6,7 +6,6 @@ import type { BrowserFrame, BrowserInputEvent, BrowserPage } from '~/generated/p
 import type { BrowserFrameInfo } from '~/stores/browser.store'
 import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
-import { onStorageAccountChange } from '~/lib/browserStorage'
 import { clamp } from '~/lib/clamp'
 import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -104,8 +103,8 @@ const TAP_ACTION_FINGER_PX = 48
  * at once: an unclosed bitmap holds its pixels until garbage collection, and a
  * frame arrives up to 60 times a second. Frames are drawn in the order they
  * arrive, one at a time; the Worker keeps at most two in flight. The last
- * frame's JPEG bytes stay, to draw it again after a resize, until the
- * viewport stops being active.
+ * frame's JPEG bytes stay as a read-only preview across hides and resizes until
+ * `previewKey` changes or the viewport unmounts.
  *
  * The element carries `data-browser-viewport`, which is what the shortcut
  * context `browserFocused` reads. Tests read `data-frame-seq` and
@@ -133,6 +132,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let keyboardCheck: TouchKeyboardCheck | undefined
 
   const inputBlockedByPreview = () => previewStale() || props.streamPaused
+  const canSendInput = () => props.inputEnabled && !inputBlockedByPreview()
 
   const cancelTouchKeyboard = () => {
     keyboardCheck = undefined
@@ -304,9 +304,9 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
 
   createEffect(on(() => props.fitToPane, redrawLastFrame, { defer: true }))
 
-  // Clear the retained preview whenever the session identity or account changes.
+  // Clear the retained preview whenever the session identity or account changes
+  // (`previewKey` encodes the account epoch as well as worker/tab/stream/restart).
   createRenderEffect(on(() => props.previewKey, clearRetainedPreview, { defer: true }))
-  onCleanup(onStorageAccountChange(clearRetainedPreview))
 
   // Mark the retained preview stale and invalidate in-flight decodes whenever
   // the stream pauses (off-screen or hidden document), decoupled from
@@ -438,7 +438,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
 
   const runTapAction = () => {
     const action = tapAction()
-    if (!action || inputBlockedByPreview() || !props.inputEnabled)
+    if (!action || !canSendInput())
       return
     setTapAction(undefined)
     if (action.kind === 'keyboard') {
@@ -494,12 +494,12 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     if (!hover || e.pointerType === 'touch' || e.pointerId !== hover.pointerId)
       return
     pickerHover = undefined
-    if (props.picking && props.active && props.inputEnabled && !inputBlockedByPreview() && props.pickerActivationId === hover.activationId)
+    if (props.picking && props.active && canSendInput() && props.pickerActivationId === hover.activationId)
       props.onInput(pickerPointerLeaveInput(hover.activationId))
   }
 
   const onPointerMove = (e: PointerEvent) => {
-    if (inputBlockedByPreview() || !props.inputEnabled)
+    if (!canSendInput())
       return
     if (e.pointerType === 'touch') {
       touch.move({
@@ -529,31 +529,27 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   const onPointerUp = (e: PointerEvent) => {
-    if (inputBlockedByPreview()) {
+    if (!canSendInput()) {
       pressed.delete(e.button)
       return
     }
     if (e.pointerType === 'touch') {
-      if (props.inputEnabled) {
-        // WebKit can report (0, 0) for a touch release without coordinates.
-        const release = e.clientX === 0 && e.clientY === 0
-          ? { pointerId: e.pointerId }
-          : {
-              pointerId: e.pointerId,
-              ...panePoint(e),
-            }
-        touch.up(release)
-      }
+      // WebKit can report (0, 0) for a touch release without coordinates.
+      const release = e.clientX === 0 && e.clientY === 0
+        ? { pointerId: e.pointerId }
+        : {
+            pointerId: e.pointerId,
+            ...panePoint(e),
+          }
+      touch.up(release)
       return
     }
     const press = pressed.get(e.button)
     if (!press || press.pointerId !== e.pointerId)
       return
     pressed.delete(e.button)
-    if (props.inputEnabled) {
-      const point = toPageClamped(panePoint(e)) ?? press.point
-      props.onInput(mouseInput(BrowserMouseAction.UP, point, e, press.count))
-    }
+    const point = toPageClamped(panePoint(e)) ?? press.point
+    props.onInput(mouseInput(BrowserMouseAction.UP, point, e, press.count))
   }
 
   const onPointerCancel = (e: PointerEvent) => {
@@ -568,7 +564,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       if (press.pointerId !== e.pointerId)
         continue
       pressed.delete(button)
-      if (props.inputEnabled && !inputBlockedByPreview()) {
+      if (canSendInput()) {
         const { altKey, ctrlKey, metaKey, shiftKey } = e
         props.onInput(mouseInput(BrowserMouseAction.UP, press.point, {
           altKey,
@@ -583,8 +579,9 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   createRenderEffect(() => {
-    if (!props.active || !props.inputEnabled || inputBlockedByPreview()) {
+    if (!props.active || !canSendInput()) {
       pressed.clear()
+      pickerHover = undefined
       touch.reset()
       cancelTouchKeyboard()
       textarea?.blur()
@@ -597,7 +594,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   })
 
   const onWheel = (e: WheelEvent) => {
-    if (inputBlockedByPreview() || !props.inputEnabled || !metrics)
+    if (!canSendInput() || !metrics)
       return
     e.preventDefault()
     const point = toPage(panePoint(e, true))
@@ -630,11 +627,11 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     const detachText = attachTextInput(textarea, {
       viewport: container,
       push: (event) => {
-        if (!inputBlockedByPreview() && props.inputEnabled)
+        if (canSendInput())
           props.onInput(event)
       },
       onCopy: () => {
-        if (!inputBlockedByPreview() && props.inputEnabled)
+        if (canSendInput())
           props.onCopy()
       },
       isMac,
@@ -677,7 +674,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       // Keep the focus that the pane chose and prevent host selection.
       onMouseDown={e => e.preventDefault()}
       onContextMenu={(e) => {
-        if (props.inputEnabled && !inputBlockedByPreview())
+        if (canSendInput())
           e.preventDefault()
       }}
     >
@@ -690,7 +687,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
         autocorrect="off"
         autocapitalize="off"
         spellcheck={false}
-        tabIndex={props.inputEnabled && !inputBlockedByPreview()
+        tabIndex={canSendInput()
           ? 0
           : -1}
         data-testid="browser-keyboard"

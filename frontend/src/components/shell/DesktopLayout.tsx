@@ -7,8 +7,9 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
+import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { useShortcutContext } from '~/hooks/useShortcutContext'
 import {
   hasStorageAccount,
@@ -562,8 +563,14 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
                 <For each={props.warmWorkspaceIds}>
                   {(wsId) => {
                     const isActive = () => wsId === props.activeWorkspaceId
+                    let layerEl: HTMLDivElement | undefined
+                    createEffect(on(isActive, (active) => {
+                      if (!active)
+                        dismissPopoversInSubtree(layerEl)
+                    }, { defer: true }))
                     return (
                       <div
+                        ref={layerEl}
                         class={styles.warmWorkspaceLayer}
                         classList={{ [styles.warmWorkspaceLayerHidden]: !isActive() }}
                         data-workspace-id={wsId}

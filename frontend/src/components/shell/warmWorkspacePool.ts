@@ -8,8 +8,6 @@ export interface WarmWorkspacePoolOptions {
 export interface WarmWorkspacePool {
   /** Mark `workspaceId` as active/most-recently-used and return mounted IDs in stable mount order. */
   visit: (workspaceId: string | null | undefined) => readonly string[]
-  /** Remove a specific workspace immediately (for example, on archive or deletion). */
-  evict: (workspaceId: string) => readonly string[]
   /** Remove any mounted workspace not present in `allowedIds`. */
   prune: (allowedIds: ReadonlySet<string>) => readonly string[]
   /** Clear all mounted workspaces immediately (for example, on account switch or sign-out). */
@@ -19,33 +17,22 @@ export interface WarmWorkspacePool {
 }
 
 /**
- * Maintains a bounded LRU set of desktop workspaces while returning their IDs
+ * Maintains a capped LRU set of desktop workspaces while returning their IDs
  * in stable mount order so `<For>` never detaches or reorders surviving
  * `<TilingLayout>` subtrees when switching between warm workspaces.
  */
 export function createWarmWorkspacePool(opts: WarmWorkspacePoolOptions = {}): WarmWorkspacePool {
   const capacity = Math.max(1, Math.floor(opts.capacity ?? DEFAULT_WARM_WORKSPACE_CAPACITY))
-  const mountOrder: string[] = []
-  const lruOrder: string[] = []
+  // Insertion order equals stable mount order; values hold monotonic recency ticks.
+  const entries = new Map<string, number>()
+  let recencyTick = 0
   let snapshot: readonly string[] = []
 
   const refreshSnapshot = (): readonly string[] => {
-    snapshot = mountOrder.length === 0
+    snapshot = entries.size === 0
       ? []
-      : [...mountOrder]
+      : [...entries.keys()]
     return snapshot
-  }
-
-  const removeId = (id: string): boolean => {
-    const mountIdx = mountOrder.indexOf(id)
-    const lruIdx = lruOrder.indexOf(id)
-    if (lruIdx !== -1)
-      lruOrder.splice(lruIdx, 1)
-    if (mountIdx !== -1) {
-      mountOrder.splice(mountIdx, 1)
-      return true
-    }
-    return false
   }
 
   return {
@@ -53,29 +40,25 @@ export function createWarmWorkspacePool(opts: WarmWorkspacePoolOptions = {}): Wa
       if (!workspaceId)
         return snapshot
 
-      const existingLru = lruOrder.indexOf(workspaceId)
-      if (existingLru !== -1)
-        lruOrder.splice(existingLru, 1)
-      lruOrder.push(workspaceId)
+      const existed = entries.has(workspaceId)
+      entries.set(workspaceId, ++recencyTick)
+      let changed = !existed
 
-      let changed = false
-      if (!mountOrder.includes(workspaceId)) {
-        mountOrder.push(workspaceId)
-        changed = true
-      }
-
-      while (mountOrder.length > capacity && lruOrder.length > 1) {
-        const victimIdx = lruOrder.findIndex(id => id !== workspaceId)
-        if (victimIdx === -1)
-          break
-        const [victim] = lruOrder.splice(victimIdx, 1)
-        if (victim !== undefined) {
-          const mountIdx = mountOrder.indexOf(victim)
-          if (mountIdx !== -1) {
-            mountOrder.splice(mountIdx, 1)
-            changed = true
+      while (entries.size > capacity) {
+        let victimId: string | undefined
+        let victimTick = Infinity
+        for (const [id, tick] of entries) {
+          if (id === workspaceId)
+            continue
+          if (tick < victimTick) {
+            victimTick = tick
+            victimId = id
           }
         }
+        if (victimId === undefined)
+          break
+        entries.delete(victimId)
+        changed = true
       }
 
       return changed
@@ -83,21 +66,11 @@ export function createWarmWorkspacePool(opts: WarmWorkspacePoolOptions = {}): Wa
         : snapshot
     },
 
-    evict(workspaceId) {
-      return removeId(workspaceId)
-        ? refreshSnapshot()
-        : snapshot
-    },
-
     prune(allowedIds) {
       let changed = false
-      for (let i = mountOrder.length - 1; i >= 0; i--) {
-        const id = mountOrder[i]!
+      for (const id of [...entries.keys()]) {
         if (!allowedIds.has(id)) {
-          mountOrder.splice(i, 1)
-          const lruIdx = lruOrder.indexOf(id)
-          if (lruIdx !== -1)
-            lruOrder.splice(lruIdx, 1)
+          entries.delete(id)
           changed = true
         }
       }
@@ -107,10 +80,9 @@ export function createWarmWorkspacePool(opts: WarmWorkspacePoolOptions = {}): Wa
     },
 
     reset() {
-      if (mountOrder.length === 0 && lruOrder.length === 0)
+      if (entries.size === 0)
         return snapshot
-      mountOrder.length = 0
-      lruOrder.length = 0
+      entries.clear()
       return refreshSnapshot()
     },
 

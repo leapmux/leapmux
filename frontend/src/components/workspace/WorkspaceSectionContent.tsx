@@ -12,7 +12,7 @@ import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { InlineRenameInput } from '~/components/common/InlineRenameInput'
@@ -24,6 +24,7 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
+import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
@@ -588,12 +589,16 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           ? props.displayedTabKey
                           : null}
                         onTabClick={(type, tabId) => {
-                          // Batch selection and cross-workspace switch so reactive
-                          // subscribers reconcile once instead of twice.
-                          batch(() => {
-                            props.onTabClick(type, tabId)
-                            if (id !== props.activeWorkspaceId)
-                              props.onSelect(id)
+                          // Batch selection and cross-workspace switch under one outer
+                          // trace so reactive subscribers reconcile once and inner traces
+                          // do not report `batchEnd` before the outer batch flushes.
+                          const onTabClick = props.onTabClick
+                          const onSelect = props.onSelect
+                          const switchWorkspace = id !== props.activeWorkspaceId
+                          runTabSwitchTrace('reveal', tabId, () => {
+                            onTabClick(type, tabId)
+                            if (switchWorkspace)
+                              onSelect(id)
                           })
                         }}
                         {...(props.tabItemOps !== undefined

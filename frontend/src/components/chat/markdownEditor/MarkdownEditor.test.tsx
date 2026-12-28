@@ -1,6 +1,6 @@
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './MarkdownEditor'
 import { render, waitFor } from '@solidjs/testing-library'
-import { createSignal, Show } from 'solid-js'
+import { batch, createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
 import { showWarnToast } from '~/components/common/Toast'
@@ -1093,7 +1093,7 @@ describe('MarkdownEditor draft key swaps', () => {
     const nearCapDraft = 'b'.repeat(2 * 1024 * 1024 - 16)
     saveDraft(KEY_A, 'hi', -1)
     gateDraftRead(KEY_B)
-    // Seed KEY_B back into the 2 MiB LRU while keeping loadDraft(KEY_B) gated on an LRU miss.
+    // Seed KEY_B back into the 2 MiB LRU while keeping loadDraft(KEY_B) blocked on an LRU miss.
     saveDraft(KEY_B, nearCapDraft, -1)
     await flushStorageWrites()
 
@@ -1156,6 +1156,206 @@ describe('MarkdownEditor draft key swaps', () => {
 
     expect((await loadDraft(KEY_A)).content).toBe('')
     setStorageAccountForTests(TEST_USER_ID)
+  })
+
+  it('does not overwrite a peer-invalidated draft when switching directly from hidden A to B in one batch', async () => {
+    saveDraft(KEY_A, 'local A draft', -1)
+    saveDraft(KEY_B, 'warm B draft', -1)
+    await flushStorageWrites()
+
+    const [active, setActive] = createSignal(true)
+    const [key, setKey] = createSignal(KEY_A)
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor surface="chat" active={active()} draftKey={key()} onSend={() => {}} />
+      </PreferencesProvider>
+    ))
+    const view = () => container.querySelector('.ProseMirror')
+    await waitFor(() => expect(view()).toHaveTextContent('local A draft'))
+
+    setActive(false)
+    // Peer tab writes newer draft for KEY_A and broadcasts invalidation while hidden.
+    localStorageStore(`${PREFIX_EDITOR_DRAFT}${KEY_A}`, { content: 'peer A draft', cursor: 4 })
+    await flushStorageWrites()
+    let delivered = false
+    const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+      if (k === `${PREFIX_EDITOR_DRAFT}${KEY_A}`)
+        delivered = true
+    })
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-hidden-a-to-b',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_EDITOR_DRAFT}${KEY_A}`), invalidate: true }],
+      })
+      await waitFor(() => expect(delivered).toBe(true))
+
+      // Switch directly from hidden KEY_A to active KEY_B in a single batch.
+      batch(() => {
+        setActive(true)
+        setKey(KEY_B)
+      })
+      await waitFor(() => expect(view()).toHaveTextContent('warm B draft'))
+      await flushStorageWrites()
+      expect((await loadDraft(KEY_A)).content).toBe('peer A draft')
+    }
+    finally {
+      stopProbe()
+      sender.close()
+      unmount()
+    }
+  })
+
+  it('does not overwrite a peer-invalidated draft if unmounted while reactivation reload is still pending', async () => {
+    saveDraft(KEY_A, 'stale local A', -1)
+    await flushStorageWrites()
+
+    const [active, setActive] = createSignal(true)
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor surface="chat" active={active()} draftKey={KEY_A} onSend={() => {}} />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(container.querySelector('.ProseMirror')).toHaveTextContent('stale local A'))
+
+    setActive(false)
+    localStorageStore(`${PREFIX_EDITOR_DRAFT}${KEY_A}`, { content: 'peer newer A', cursor: 5 })
+    await flushStorageWrites()
+    let delivered = false
+    const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+      if (k === `${PREFIX_EDITOR_DRAFT}${KEY_A}`)
+        delivered = true
+    })
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-unmount-during-reload',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_EDITOR_DRAFT}${KEY_A}`), invalidate: true }],
+      })
+      await waitFor(() => expect(delivered).toBe(true))
+
+      // Hold the async reload open, reactivate, and unmount before reload lands.
+      gateDraftRead(KEY_A)
+      setActive(true)
+      await waitFor(() => expect(gatedReadStarted()).toBe(true))
+      unmount()
+      releaseGatedDraft()
+      await flushStorageWrites()
+      expect((await loadDraft(KEY_A)).content).toBe('peer newer A')
+    }
+    finally {
+      stopProbe()
+      sender.close()
+      releaseGatedDraft()
+    }
+  })
+
+  it('refuses persistDraftRef while peer-invalidated and preserves peer drafts on active unedited switch', async () => {
+    saveDraft(KEY_A, 'original active A', -1)
+    saveDraft(KEY_B, 'target B', -1)
+    await flushStorageWrites()
+
+    const [key, setKey] = createSignal(KEY_A)
+    let persist: ((k: string) => boolean) | undefined
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={key()}
+          onSend={() => {}}
+          imperative={{ persistDraftRef: fn => persist = fn }}
+        />
+      </PreferencesProvider>
+    ))
+    const view = () => container.querySelector('.ProseMirror')
+    await waitFor(() => expect(view()).toHaveTextContent('original active A'))
+    await waitFor(() => expect(persist).toBeTypeOf('function'))
+
+    // Peer updates KEY_A while editor is active and unedited (evicting draftCache).
+    localStorageStore(`${PREFIX_EDITOR_DRAFT}${KEY_A}`, { content: 'peer edited active A', cursor: 6 })
+    await flushStorageWrites()
+    let delivered = false
+    const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+      if (k === `${PREFIX_EDITOR_DRAFT}${KEY_A}`)
+        delivered = true
+    })
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-active-unedited',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_EDITOR_DRAFT}${KEY_A}`), invalidate: true }],
+      })
+      await waitFor(() => expect(delivered).toBe(true))
+
+      expect(persist?.(KEY_A)).toBe(false)
+      setKey(KEY_B)
+      await waitFor(() => expect(view()).toHaveTextContent('target B'))
+      await flushStorageWrites()
+      expect((await loadDraft(KEY_A)).content).toBe('peer edited active A')
+    }
+    finally {
+      stopProbe()
+      sender.close()
+      unmount()
+    }
+  })
+
+  it('preserves initialMarkdown on clean unmount when draftKey is also supplied', async () => {
+    saveDraft(KEY_A, 'abandoned draft', -1)
+    await flushStorageWrites()
+
+    let ready = false
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={KEY_A}
+          initialMarkdown="seeded objective"
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+    expect(container.querySelector('.ProseMirror')).toHaveTextContent('seeded objective')
+
+    unmount()
+    await flushStorageWrites()
+    expect((await loadDraft(KEY_A)).content).toBe('seeded objective')
+  })
+
+  it('skips saveDraft and exportMarkdown on a clean warm swap off an empty draft when onMarkdownChange is absent', async () => {
+    await loadDraft(KEY_A)
+    saveDraft(KEY_B, 'warm target', -1)
+    await flushStorageWrites()
+
+    const [key, setKey] = createSignal(KEY_A)
+    let ready = false
+    const { container, unmount } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={key()}
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const serializeSpy = vi.spyOn(documentMarkdown, 'serializeEditorDocument')
+    const exportSpy = vi.spyOn(documentMarkdown, 'exportEditorDocument')
+    try {
+      setKey(KEY_B)
+      expect(container.querySelector('.ProseMirror')).toHaveTextContent('warm target')
+      expect(serializeSpy).not.toHaveBeenCalled()
+      expect(exportSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      serializeSpy.mockRestore()
+      exportSpy.mockRestore()
+      unmount()
+    }
   })
 })
 

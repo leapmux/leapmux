@@ -582,7 +582,7 @@ function sameMruMap(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, numbe
  * When the map becomes empty, removes `KEY_TAB_MRU` if present rather than
  * persisting an empty object.
  */
-function createMruPersister(readMap: () => ReadonlyMap<string, number>) {
+function createMruPersister(readMap: () => ReadonlyMap<string, number>, onFlushed?: () => void) {
   let lastSyncedAt = Date.now()
   let mirrorDirty = false
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
@@ -604,11 +604,13 @@ function createMruPersister(readMap: () => ReadonlyMap<string, number>) {
         localStorageRemove(KEY_TAB_MRU)
       lastSyncedAt = now
       mirrorDirty = false
+      onFlushed?.()
       return
     }
     localStorageSetIfChanged(KEY_TAB_MRU, mru, STORAGE_DEDUP_REFRESH_INTERVAL_MS, shallowEqual)
     lastSyncedAt = now
     mirrorDirty = false
+    onFlushed?.()
   }
 
   function schedulePersist(): void {
@@ -837,7 +839,9 @@ export function createTabMetadataStore() {
   const { stamps: seedStamps, max: seedMax } = loadMru()
   const mruByTabId = new Map<string, number>(Object.entries(seedStamps))
   const [mruVersion, setMruVersion] = createSignal(0)
-  let persistMru = createMruPersister(() => mruByTabId)
+  const dirtyMruTabIds = new Set<string>()
+  const clearDirtyMru = () => dirtyMruTabIds.clear()
+  let persistMru = createMruPersister(() => mruByTabId, clearDirtyMru)
 
   const [state, setState] = createStore<{
     userId: StorageAccount | null
@@ -926,38 +930,44 @@ export function createTabMetadataStore() {
   const syncMruFromPeer = () => {
     const { stamps: peerStamps, max: peerMax } = loadMru()
     const peerMap = new Map<string, number>(Object.entries(peerStamps))
-    if (persistMru.hasPendingPersist()) {
-      let localExceededPeer = false
-      for (const [tabId, localStamp] of mruByTabId) {
+    const hadPending = persistMru.hasPendingPersist()
+    let localExceededPeer = false
+    if (hadPending) {
+      // Merge only keys touched locally since the last flush so tabs deleted
+      // or swept by a peer are never resurrected.
+      for (const tabId of dirtyMruTabIds) {
+        const localStamp = mruByTabId.get(tabId)
+        if (localStamp === undefined)
+          continue
         const peerStamp = peerMap.get(tabId)
         if (peerStamp === undefined || localStamp > peerStamp) {
           peerMap.set(tabId, localStamp)
           localExceededPeer = true
         }
       }
-      const changed = replaceMruMap(peerMap)
-      mruCounter = Math.max(mruCounter, peerMax)
-      if (changed)
-        setMruVersion(v => v + 1)
-      if (localExceededPeer) {
-        persistMru.markDirty()
-        persistMru.flushNow()
-      }
-      else {
-        persistMru.cancelPending()
-        persistMru.markClean()
-      }
-      return
     }
     const changed = replaceMruMap(peerMap)
     mruCounter = Math.max(mruCounter, peerMax)
-    persistMru.markDirty()
     if (changed)
       setMruVersion(v => v + 1)
+    if (!hadPending) {
+      persistMru.markDirty()
+      return
+    }
+    if (localExceededPeer) {
+      persistMru.markDirty()
+      persistMru.flushNow()
+    }
+    else {
+      persistMru.cancelPending()
+      clearDirtyMru()
+      persistMru.markClean()
+    }
   }
 
   const unsubscribe = onStorageAccountChange(() => {
     persistMru.cancelPending()
+    clearDirtyMru()
     const { stamps, max } = loadMru()
     titleEpochs.clear()
     workerAgents.clear()
@@ -969,7 +979,7 @@ export function createTabMetadataStore() {
     for (const [id, mru] of Object.entries(stamps))
       mruByTabId.set(id, mru)
     mruCounter = max
-    persistMru = createMruPersister(() => mruByTabId)
+    persistMru = createMruPersister(() => mruByTabId, clearDirtyMru)
     for (const epochs of Object.values(liveEpochs))
       epochs.clear()
     batch(() => {
@@ -984,6 +994,10 @@ export function createTabMetadataStore() {
   })
   const unsubscribeChanges = onStorageChanged((keys) => {
     if (keys === null) {
+      // Authoritative full-storage reset (for example, deleteAccountData): cancel
+      // any pending local MRU debounce so wiped stamps are never written back.
+      persistMru.cancelPending()
+      clearDirtyMru()
       syncMruFromPeer()
       setCachedTitles(reconcile(loadStringRecord(KEY_TAB_TITLES)))
       return
@@ -1109,6 +1123,21 @@ export function createTabMetadataStore() {
       workerAttentionKeys.delete(workerId)
   }
 
+  const dropTabRecord = (tabId: string) => {
+    const removedMru = mruByTabId.delete(tabId)
+    dirtyMruTabIds.delete(tabId)
+    batch(() => {
+      if (removedMru)
+        setMruVersion(v => v + 1)
+      setState(produce((s) => {
+        delete s.byTabId[tabId]
+      }))
+      deleteCachedTitles([tabId])
+    })
+    forgetLiveEpochs(tabId)
+    persistMru.flushNow()
+  }
+
   const removeWorkerEntity = (
     index: Map<string, Set<string>>,
     workerId: string,
@@ -1120,18 +1149,8 @@ export function createTabMetadataStore() {
     dropWorkerAttentionKeysForTab(workerId, tabId)
     if (ownerWorkerByTabId.get(tabId) !== workerId)
       return
-    const removedMru = mruByTabId.delete(tabId)
-    batch(() => {
-      if (removedMru)
-        setMruVersion(v => v + 1)
-      setState(produce((s) => {
-        delete s.byTabId[tabId]
-      }))
-      deleteCachedTitles([tabId])
-    })
     ownerWorkerByTabId.delete(tabId)
-    forgetLiveEpochs(tabId)
-    persistMru.flushNow()
+    dropTabRecord(tabId)
   }
 
   /**
@@ -1426,17 +1445,7 @@ export function createTabMetadataStore() {
 
     remove(tabId: string) {
       clearWorkerTrackingForFlatRemoval([tabId])
-      const removedMru = mruByTabId.delete(tabId)
-      batch(() => {
-        if (removedMru)
-          setMruVersion(v => v + 1)
-        setState(produce((s) => {
-          delete s.byTabId[tabId]
-        }))
-        deleteCachedTitles([tabId])
-      })
-      forgetLiveEpochs(tabId)
-      persistMru.flushNow()
+      dropTabRecord(tabId)
     },
 
     /**
@@ -1521,6 +1530,7 @@ export function createTabMetadataStore() {
       }
       mruCounter += 1
       mruByTabId.set(tabId, mruCounter)
+      dirtyMruTabIds.add(tabId)
       setMruVersion(v => v + 1)
       persistMru.schedulePersist()
       return mruCounter

@@ -266,6 +266,23 @@ describe('revealSidebarTab', () => {
     expect(h.onHandled).not.toHaveBeenCalled()
   })
 
+  it('starts revealing once hasWorkspace flips true after the request arrives', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+
+    const h = mount({ top: 500, hasWorkspace: false })
+    h.setRequest({ workspaceId: 'ws-delayed', tabKey: '1:a1', revision: 8 })
+    frames.runFrames()
+    expect(h.scroller.scrollTop).toBe(0)
+    expect(h.onHandled).not.toHaveBeenCalled()
+
+    h.setHasWorkspace(true)
+    frames.runFrames()
+    expect(h.scroller.scrollTop).toBe(centered(500))
+    expect(h.onHandled).toHaveBeenCalledExactlyOnceWith(8)
+  })
+
   it('waits for an expanding ancestor transition before finishing', async () => {
     const frames = createManualFrames()
     vi.stubGlobal('requestAnimationFrame', frames.requestFrame)

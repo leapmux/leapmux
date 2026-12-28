@@ -4631,4 +4631,35 @@ describe('useWorkspaceConnection replay ownership', () => {
       setStorageAccountForTests(TEST_USER_ID)
     }
   })
+
+  it('does not spam cold-load retries after failure on unrelated workspace updates and aborts listLandmarks when switching away', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const landmarksGate = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
+    const landmarksSignals = new Map<string, AbortSignal | undefined>()
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockRejectedValue(new Error('backend unavailable'))
+    vi.mocked(workerAgent.listLandmarks).mockReset().mockImplementation((_workerId, req, opts) => {
+      landmarksSignals.set(req.agentId ?? '', opts?.signal)
+      return landmarksGate.promise
+    })
+
+    state.addAgent('cold-fail', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(false)
+
+    // An unrelated workspace tab update must not re-fire the failed cold load.
+    state.addAgent('inactive-sibling', { workerId: 'w1' }, { tileId: state.rootTileId, activate: false })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+
+    // Switching away from cold-fail must abort its in-flight listLandmarks signal.
+    state.selection.setActiveById(TabType.AGENT, 'inactive-sibling')
+    await flushStream()
+    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(true)
+
+    landmarksGate.reject(new DOMException('aborted', 'AbortError'))
+    await flushStream()
+  })
 })

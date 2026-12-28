@@ -1,7 +1,7 @@
 import type { Mock } from 'vitest'
 import type { TerminalInstance } from './terminal'
-import type { WebglTerminalPool } from './webglTerminalPool'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WebglTerminalPool, WebglTerminalPoolDeps } from './webglTerminalPool'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWebglTerminalPool, MAX_BACKGROUND_WEBGL_CONTEXTS, MAX_WEBGL_TERMINAL_CONTEXTS } from './webglTerminalPool'
 
 // Drain all pending microtasks (the pool coalesces reconcile onto a microtask,
@@ -36,9 +36,16 @@ describe('createWebglTerminalPool', () => {
   // lookup so tests can simulate context loss on specific active or hidden slots.
   let lastOnContextLoss: (() => void) | undefined
   let onContextLossByInstance: Map<TerminalInstance, () => void>
+  const createdPools: WebglTerminalPool[] = []
+
+  const createTrackedPool = (deps: WebglTerminalPoolDeps): WebglTerminalPool => {
+    const pool = createWebglTerminalPool(deps)
+    createdPools.push(pool)
+    return pool
+  }
 
   const makePool = (capacity: number): WebglTerminalPool =>
-    createWebglTerminalPool({ capacity, attach, detach })
+    createTrackedPool({ capacity, attach, detach })
 
   beforeEach(() => {
     lastOnContextLoss = undefined
@@ -49,6 +56,11 @@ describe('createWebglTerminalPool', () => {
       return true
     })
     detach = vi.fn<(instance: TerminalInstance) => void>()
+  })
+
+  afterEach(() => {
+    for (const pool of createdPools.splice(0))
+      pool.disposeAll()
   })
 
   it('attaches only up to capacity, keeping the hottest ids and dropping the coldest', async () => {
@@ -190,7 +202,7 @@ describe('createWebglTerminalPool', () => {
     // WebGL after transient GPU pressure eases -- otherwise its lifetime loss
     // count, which release would normally reset, pins it to DOM forever.
     let clock = 0
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 2,
       attach,
       detach,
@@ -230,7 +242,7 @@ describe('createWebglTerminalPool', () => {
     // The decay reset must not weaken the anti-thrash bound: losses that all
     // land inside the window keep accumulating and still exhaust the budget.
     let clock = 0
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 2,
       attach,
       detach,
@@ -409,7 +421,7 @@ describe('createWebglTerminalPool', () => {
   })
 
   it('retains recently hidden terminals up to maxBackground and evicts the coldest background slot first', async () => {
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 6,
       maxBackground: 2,
       attach,
@@ -457,7 +469,7 @@ describe('createWebglTerminalPool', () => {
   })
 
   it('prioritizes on-screen desired terminals over retained background terminals and detaches synchronously on dispose', async () => {
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 2,
       maxBackground: 2,
       attach,
@@ -494,7 +506,7 @@ describe('createWebglTerminalPool', () => {
       get: () => visState,
     })
     const removeSpy = vi.spyOn(fakeDoc, 'removeEventListener')
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 4,
       maxBackground: 2,
       attach,
@@ -533,7 +545,7 @@ describe('createWebglTerminalPool', () => {
   })
 
   it('drops all retained background slots without re-attaching hidden terminals when a hidden slot loses its context', async () => {
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: 4,
       maxBackground: 2,
       attach,
@@ -578,7 +590,7 @@ describe('createWebglTerminalPool', () => {
 
   it('retains up to the default background cap (MAX_BACKGROUND_WEBGL_CONTEXTS = 4) across 6 terminals and evicts the coldest', async () => {
     expect(MAX_BACKGROUND_WEBGL_CONTEXTS).toBe(4)
-    const pool = createWebglTerminalPool({
+    const pool = createTrackedPool({
       capacity: MAX_WEBGL_TERMINAL_CONTEXTS,
       attach,
       detach,

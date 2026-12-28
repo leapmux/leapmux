@@ -36,7 +36,7 @@ import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
-import { onStorageAccountChange, PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet, storageAccountId } from '~/lib/browserStorage'
+import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
@@ -526,11 +526,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const [savingArtifact, setSavingArtifact] = createSignal(false)
   const [revisionPickerOpen, setRevisionPickerOpen] = createSignal(false)
   const [artifactLookupTick, setArtifactLookupTick] = createSignal(0)
-  const [account, setAccount] = createSignal(storageAccountId())
-  onCleanup(onStorageAccountChange(() => setAccount(storageAccountId())))
 
   let lastCompletedLookupKey: string | undefined
-  createComputed(on([account, workerIdValue, filePathValue, isWorkingMode], () => {
+  createComputed(on([workerIdValue, filePathValue, isWorkingMode], () => {
     lastCompletedLookupKey = undefined
     setMatchedFamily(undefined)
   }))
@@ -553,7 +551,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   createEffect(() => {
-    const acct = account()
     const wId = workerIdValue()
     const path = filePathValue()
     const working = isWorkingMode()
@@ -569,7 +566,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     }
     if (!visible)
       return
-    const lookupKey = JSON.stringify([acct, wId, path, working, tick])
+    const lookupKey = JSON.stringify([wId, path, working, tick])
     if (lastCompletedLookupKey === lookupKey)
       return
     const controller = new AbortController()

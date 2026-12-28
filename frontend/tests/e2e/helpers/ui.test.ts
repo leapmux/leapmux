@@ -981,9 +981,9 @@ describe('chat and tab locators', () => {
   })
 
   it('selects a tab by its ID, and escapes the ID through cssAttributeValue', () => {
-    expect(tabById(selectorPage(), 'tab-1')).toBe('[data-testid="tab"][data-tab-id="tab-1"]')
+    expect(tabById(selectorPage(), 'tab-1')).toBe('[data-testid="tab"][data-tab-id="tab-1"]:visible')
     const tabId = 'tab"1\\\n'
-    expect(tabById(selectorPage(), tabId)).toBe(`[data-testid="tab"][data-tab-id="${cssAttributeValue(tabId)}"]`)
+    expect(tabById(selectorPage(), tabId)).toBe(`[data-testid="tab"][data-tab-id="${cssAttributeValue(tabId)}"]:visible`)
   })
 })
 

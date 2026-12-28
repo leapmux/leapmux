@@ -835,6 +835,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       for (const tab of view.forWorkspace(activeWorkspaceId)) {
         if (tab.type !== TabType.AGENT || !tab.workerId || !tab.tileId)
           continue
+        if (!params.workerOnline.isOnline(tab.workerId))
+          continue
         if (params.isTileCoveredByDraft?.(tab.tileId))
           continue
         if (!isTabOnScreen(tab, activeWorkspaceId, tileId => selection.activeKeyForTile(tileId)))
@@ -864,15 +866,16 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       const unlink = linkWatchSignal(controller, workerSignal)
       const entry = { workerId, workerSignal, controller, unlink }
       coldLoadControllers.set(agentId, entry)
-      chatStore.loadInitialMessages(workerId, agentId, controller.signal)
+      // Keep `entry` in `coldLoadControllers` until visibility, worker/signal,
+      // account, or unmount changes:
+      // - A failed load is not retried on every unrelated workspace update
+      //   (it retries when the tab is re-entered or the worker reconnects).
+      // - `listLandmarks` (including its delayed retry timers) shares
+      //   `controller.signal` and stays linked to `workerSignal` so leaving
+      //   the tab or losing the worker aborts both requests cleanly.
+      void chatStore.loadInitialMessages(workerId, agentId, controller.signal)
         .catch(warnChatHistoryLoadFailed)
-        .finally(() => {
-          if (coldLoadControllers.get(agentId) === entry) {
-            coldLoadControllers.delete(agentId)
-            unlink()
-          }
-        })
-      void chatStore.loadLandmarks(workerId, agentId, workerSignal)
+      void chatStore.loadLandmarks(workerId, agentId, controller.signal)
     }
   })
 

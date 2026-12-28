@@ -126,6 +126,13 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
    */
   const collisionDetector: CollisionDetector = (draggable, droppables, context) => {
     const dragId = String(draggable?.id ?? '')
+    const activeWsId = props.activeWorkspaceId()
+    // Ignore droppables belonging to hidden warm workspace layers uniformly across
+    // all drag kinds (section, workspace, and tab drags).
+    const visibleDroppables = droppables.filter((d) => {
+      const dropWsId = d.data?.workspaceId
+      return typeof dropWsId !== 'string' || dropWsId === activeWsId
+    })
 
     if (dragId.startsWith(SECTION_DRAG_PREFIX)) {
       // Prefer the actual cursor position. Fall back to element top-center
@@ -136,11 +143,11 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
             x: draggable.transformed.center.x,
             y: draggable.transformed.center.y - (draggable.layout.height / 2),
           }
-      return findClosestSectionDroppable(dragId, droppables, ref)
+      return findClosestSectionDroppable(dragId, visibleDroppables, ref)
     }
 
     if (dragId.startsWith('ws-')) {
-      const filtered = droppables.filter((d) => {
+      const filtered = visibleDroppables.filter((d) => {
         const id = String(d.id)
         return id.startsWith('ws-') || id.startsWith('section-')
       })
@@ -148,41 +155,33 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
 
     // Tab drags (tabKey format: "type:id") — filter to tab-related droppables
-    // only (other tabs, tab-bar zones, workspace drop targets), ignoring any
-    // tab bar or sortable belonging to a hidden warm workspace layer.
+    // only (other tabs, tab-bar zones, workspace drop targets).
     if (!dragId.startsWith(SECTION_DRAG_PREFIX) && !dragId.startsWith('ws-')) {
-      const activeWsId = props.activeWorkspaceId()
-      const isHiddenWorkspaceDroppable = (d: Droppable) => {
-        const dropWsId = d.data?.workspaceId
-        return typeof dropWsId === 'string' && dropWsId !== activeWsId
-      }
       const isParentZone = (id: string) => id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
       const x = lastPointerX
       const y = lastPointerY
       if (x !== null && y !== null) {
         const hits = ({ layout }: Droppable) =>
           x >= layout.left && x <= layout.right && y >= layout.top && y <= layout.bottom
-        const parent = droppables.find(drop => isParentZone(String(drop.id)) && hits(drop))
+        const parent = visibleDroppables.find(drop => isParentZone(String(drop.id)) && hits(drop))
         if (parent)
           return parent
         if (dragId.startsWith(SIDEBAR_TAB_PREFIX)) {
-          const tabBar = droppables.find(drop =>
+          const tabBar = visibleDroppables.find(drop =>
             String(drop.id).startsWith(TABBAR_ZONE_PREFIX)
-            && !isHiddenWorkspaceDroppable(drop)
             && hits(drop),
           )
           if (tabBar)
             return tabBar
         }
       }
-      const filtered = droppables.filter((d) => {
+      const filtered = visibleDroppables.filter((d) => {
         const id = String(d.id)
         return !id.startsWith(SECTION_DRAG_PREFIX)
           && !id.startsWith(SIDEBAR_ZONE_PREFIX)
           && !id.startsWith('ws-')
           && !id.startsWith('section-')
           && !isParentZone(id)
-          && !isHiddenWorkspaceDroppable(d)
       })
       const target = closestCenter(draggable, filtered, context)
       const { tileId, pinned } = draggable.data

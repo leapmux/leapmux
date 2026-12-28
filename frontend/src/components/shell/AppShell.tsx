@@ -109,7 +109,7 @@ import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accoun
 import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
-import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage } from '~/lib/tabSwitchPerf'
+import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { generateSlug } from '~/lib/wordSlugs'
@@ -785,6 +785,9 @@ export const AppShell: Component = () => {
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
   // agentActivityStore, controlStore, repoGitStore, tabStatuses, tabTunnels,
   // sshHosts, and cross-device notifications.
+  const isTileCoveredByDraft = (tileId: string) =>
+    drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
+
   const privateStreams = useWorkerPrivateStreams({
     workers: workerSection.workers,
     pins,
@@ -820,7 +823,7 @@ export const AppShell: Component = () => {
         metadata: tabMetadata,
         selection,
         getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-        isTileCoveredByDraft: (tileId: string) => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
+        isTileCoveredByDraft,
         view: tabView,
         isDetachedOnScreen: (terminalId: string) => {
           const entry = quakeStore.entryForTerminal(terminalId)
@@ -885,7 +888,7 @@ export const AppShell: Component = () => {
     workerOnline,
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-    isTileCoveredByDraft: tileId => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
+    isTileCoveredByDraft,
   })
 
   function wakeWorkerStreams(workerId: string): void {
@@ -1524,17 +1527,8 @@ export const AppShell: Component = () => {
     focusEditor,
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
-    getVisibleAgentIds: () => {
-      const activeWs = workspace.activeWorkspaceId()
-      const ids = new Set<string>()
-      if (!activeWs)
-        return ids
-      for (const tab of tabView.forWorkspace(activeWs)) {
-        if (tab.type === TabType.AGENT && isTabOnScreen(tab, activeWs, tileId => selection.activeKeyForTile(tileId)))
-          ids.add(tab.id)
-      }
-      return ids
-    },
+    isTileCoveredByDraft,
+    getMobileFocusedTileId: () => (isMobileLayout() ? layoutStore.focusedTileId() : null),
     diffView: preferences.diffView,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
@@ -2307,7 +2301,7 @@ export const AppShell: Component = () => {
       return false
     if (tab.tileId) {
       return isTabOnScreen(tab, activeWsId, tileId => (
-        drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
+        isTileCoveredByDraft(tileId)
           ? null
           : selection.activeKeyForTile(tileId)
       ))
@@ -2391,11 +2385,10 @@ export const AppShell: Component = () => {
 
   // Workspace selection switches in place — there is no per-workspace URL.
   function handleSelectWorkspace(id: string) {
-    const trace = beginTabSwitchTrace('workspace', id)
-    closeMobileOverlay()
-    switchWorkspace(id)
-    markTabSwitchStage(trace, 'batchEnd')
-    finishTabSwitchPaint(trace)
+    runTabSwitchTrace('workspace', id, () => {
+      closeMobileOverlay()
+      switchWorkspace(id)
+    })
   }
 
   /**
@@ -2406,16 +2399,13 @@ export const AppShell: Component = () => {
    * screen yet, and the switch then brings that workspace into view.
    */
   function revealTab(tab: Tab) {
-    const trace = beginTabSwitchTrace('reveal', tab.id)
-    batch(() => {
+    runTabSwitchTrace('reveal', tab.id, () => {
       if (isMobileLayout())
         closeMobileOverlay()
       tabOps.handleTabSelect(tab)
       if (tab.workspaceId !== workspace.activeWorkspaceId())
         handleSelectWorkspace(tab.workspaceId)
     })
-    markTabSwitchStage(trace, 'batchEnd')
-    finishTabSwitchPaint(trace)
   }
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
@@ -3173,8 +3163,6 @@ export const AppShell: Component = () => {
     onDirectInput: takeOverIfDelegated,
     queueClientId: browserTab.tabId,
     workspace: {
-      isActiveWorkspaceMutatable,
-      isActiveWorkspaceArchived,
       activeWorkspace,
       warmWorkspaceIds,
       isWorkspaceArchived,

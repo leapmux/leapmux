@@ -1051,7 +1051,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       setSelectionEndRows(null)
       return
     }
-    readSelectionEndRows()
+    untrack(readSelectionEndRows)
     document.addEventListener('selectionchange', readSelectionEndRows)
     onCleanup(() => document.removeEventListener('selectionchange', readSelectionEndRows))
   })

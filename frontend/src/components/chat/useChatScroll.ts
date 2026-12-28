@@ -561,9 +561,10 @@ export interface UseChatScrollOptions extends PaginationCallbacks {
   onMomentumScroll?: () => void
   /**
    * Whether the owning chat tab is currently on screen (visible to the user).
-   * Hidden panes keep `clientHeight > 0` under `visibility: hidden`, so gating
-   * streaming auto-scroll on `tabActive` avoids forcing layout on background
-   * streaming chats and flushes once synchronously when the tab returns.
+   * Hidden panes keep `clientHeight > 0` under `visibility: hidden`, so
+   * controlling streaming auto-scroll and layout reads on `tabActive` avoids
+   * forcing layout on background streaming chats and flushes once synchronously
+   * when the tab returns.
    */
   tabActive?: Accessor<boolean>
 }
@@ -903,15 +904,27 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   }
 
   /**
-   * The list element while it is attached and shown, else undefined. A hidden pane
-   * (`display: none`) reads clientHeight and scrollTop as 0, and no position read from it
-   * may become a recorded one.
+   * The list element while it is attached and has a layout box, even when the
+   * owning tab is hidden under `visibility: hidden`. Used by `captureScrollState`
+   * so unmounting a warm hidden pane still preserves its reading position.
    */
-  function visibleListEl(): HTMLDivElement | undefined {
+  function measuredListEl(): HTMLDivElement | undefined {
     const el = messageListRef
     return el !== undefined && el.clientHeight > 0
       ? el
       : undefined
+  }
+
+  /**
+   * The list element while it is attached, on screen (`tabActive !== false`),
+   * and laid out, else undefined. A `display: none` pane reads clientHeight and
+   * scrollTop as 0, and a `visibility: hidden` background tab must not force
+   * layout or write `scrollTop` while off screen.
+   */
+  function visibleListEl(): HTMLDivElement | undefined {
+    if (untrack(() => opts.tabActive?.()) === false)
+      return undefined
+    return measuredListEl()
   }
 
   /** Fresh DOM measurement — true when the view is within FOLLOW_TOLERANCE_PX of the bottom. */
@@ -1649,7 +1662,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     awaitingFirstView,
   }
 
-  const { stickToBottom, restickIfAtBottom } = createStickyBottom(scrollCtx)
+  let pendingShowFlush = false
+  const { stickToBottom, restickIfAtBottom: restickVisibleIfAtBottom } = createStickyBottom(scrollCtx)
+  const restickIfAtBottom = (): void => {
+    if (untrack(() => opts.tabActive?.()) === false) {
+      if (messageListRef !== undefined)
+        pendingShowFlush = true
+      return
+    }
+    restickVisibleIfAtBottom()
+  }
   stickToBottomNow = stickToBottom
 
   // ---- Pagination: maintain a VISIBLE-content buffer beyond the viewport ----
@@ -1969,7 +1991,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // the tail, not the position: a request that waits for its page is saved as at-bottom,
   // and a reader at the loaded bottom of a paged-away window is saved with an anchor.
   const captureScrollState = (hasMoreNewer: boolean, firstViewPending: boolean): ChatScrollState | undefined => {
-    const el = visibleListEl()
+    const el = measuredListEl()
     if (!el)
       return undefined
     // Save a new drag even if the pane disappears before its scroll or release
@@ -2106,7 +2128,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     })
   })
 
-  let pendingShowFlush = false
+  const syncTailPosition = (): void => {
+    if (!visibleListEl())
+      return
+    noteScrollRange()
+    if (untrack(isFollowing) && !isAtBottom())
+      stickToBottom()
+  }
 
   // Auto-scroll the message list to the bottom when new content arrives
   // and the reader follows the tail. Its CREATION run doubles as
@@ -2188,23 +2216,19 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     }
     // Follow the tail: stick when content (a new row, the thinking indicator, a banner)
     // left the view above the bottom. Skip a pane with no layout box (clientHeight 0) and
-    // skip inactive tabs (`visibility: hidden` keeps clientHeight > 0). Inactive followers
-    // record `pendingShowFlush` and perform one synchronous `noteScrollRange()` +
-    // `stickToBottom()` on reveal before paint.
-    if (visibleListEl()) {
-      if (untrack(() => opts.tabActive?.()) === false) {
-        if (untrack(isFollowing))
-          pendingShowFlush = true
-      }
-      else {
-        noteScrollRange()
-        if (untrack(isFollowing) && !isAtBottom())
-          stickToBottom()
-      }
+    // skip inactive tabs (`visibility: hidden` keeps clientHeight > 0). Any inactive
+    // update (whether following or scrolled up) records `pendingShowFlush` so reveal runs
+    // one synchronous `noteScrollRange()` (and `stickToBottom()` when following) before paint.
+    if (untrack(() => opts.tabActive?.()) === false) {
+      if (messageListRef !== undefined)
+        pendingShowFlush = true
+    }
+    else {
+      syncTailPosition()
     }
   })
 
-  // Flush deferred streaming auto-scroll once synchronously before paint when an
+  // Flush deferred streaming updates once synchronously before paint when an
   // inactive chat returns to screen. Ordered strictly BEFORE `createScrollBufferFiller`
   // so a returning follower lands at the bottom before the buffer filler inspects
   // `scrollTop` (preventing a spurious older-history fetch).
@@ -2212,11 +2236,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     if (!active || !pendingShowFlush)
       return
     pendingShowFlush = false
-    if (visibleListEl()) {
-      noteScrollRange()
-      if (untrack(isFollowing) && !isAtBottom())
-        stickToBottom()
-    }
+    syncTailPosition()
   }, { defer: true }))
 
   // Suppress the SPECULATIVE older-history pre-fetch while the view follows the live tail

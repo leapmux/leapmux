@@ -561,18 +561,12 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         } as any,
       },
       workspace: {
-        isActiveWorkspaceMutatable: options.isActiveWorkspaceMutatable ?? (() => true),
-        isActiveWorkspaceArchived: options.isActiveWorkspaceArchived ?? (() => false),
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
         ...(options.warmWorkspaceIds
           ? { warmWorkspaceIds: options.warmWorkspaceIds }
           : {}),
-        ...(options.isWorkspaceArchived
-          ? { isWorkspaceArchived: options.isWorkspaceArchived }
-          : {}),
-        ...(options.isWorkspaceMutatable
-          ? { isWorkspaceMutatable: options.isWorkspaceMutatable }
-          : {}),
+        isWorkspaceArchived: options.isWorkspaceArchived ?? (() => options.isActiveWorkspaceArchived?.() ?? false),
+        isWorkspaceMutatable: options.isWorkspaceMutatable ?? (() => options.isActiveWorkspaceMutatable?.() ?? true),
       },
       tab: {
         restart,
@@ -5768,5 +5762,35 @@ describe('TileRenderer warm workspace isolation', () => {
     // Switching back to ws2 preserves the floating tile's TabLauncher without teardown as well.
     setActiveWsId(ws2)
     expect(within(floatingTileEl).getByTestId('tab-launcher')).toBe(floatingLauncher)
+  })
+
+  it('unmounts retained MountedAgentEditorPanel when its closed agent disappears while inactive', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const [activeWsId, setActiveWsId] = createSignal(s.workspaceId)
+    addTestTab({ type: TabType.AGENT, id: 'a1', workspaceId: s.workspaceId, tileId, position: 'p1', workerId: 'worker-1' })
+    addTestTab({ type: TabType.TERMINAL, id: 't1', workspaceId: s.workspaceId, tileId, position: 'p2', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, tileId, {
+      activeWorkspace: () => ({ id: activeWsId() }),
+      onRenderer: (r) => { renderer = r },
+    })
+    render(() => <renderer.FocusedAgentEditorPanel containerHeight={600} />)
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-editor-panel"]')).not.toBeNull())
+
+    // Switch to terminal tab so the editor stays mounted inactive for a1.
+    s.selection.setActiveById(TabType.TERMINAL, 't1')
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-editor-panel"]')).toHaveAttribute('hidden'))
+
+    // Close a1 while inactive: retained panel must unmount rather than holding dead a1 armed.
+    s.harness.mutateConfirmed((state) => {
+      const { a1: _removed, ...tabs } = state.tabs
+      return { ...state, tabs }
+    })
+    s.metadata.remove('a1')
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-editor-panel"]')).toBeNull())
+    setActiveWsId(s.workspaceId)
   })
 })

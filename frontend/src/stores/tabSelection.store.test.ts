@@ -1,5 +1,5 @@
 /// <reference types="vitest/globals" />
-import { createRoot, createSignal } from 'solid-js'
+import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setLayoutBridge } from '~/lib/layout'
@@ -620,6 +620,18 @@ describe('claimTileIfUnclaimed', () => {
       add('a', rootTileId)
       selection.setActiveInTile(view.getById(TabType.AGENT, 'a')!, rootTileId)
       expect(onSelect).toHaveBeenCalledWith(rootTileId, key('a'))
+    })
+  })
+
+  it('re-evaluates mruHead fallback reactively when metadata MRU stamps change', () => {
+    withStores(({ selection, metadata, rootTileId }) => {
+      add('a', rootTileId)
+      add('b', rootTileId)
+      const activeKey = createMemo(() => selection.activeKeyForTile(rootTileId))
+      expect(activeKey()).toBe(key('a'))
+
+      metadata.touchMru('b')
+      expect(activeKey()).toBe(key('b'))
     })
   })
 })

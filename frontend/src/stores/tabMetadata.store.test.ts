@@ -1518,6 +1518,41 @@ describe('tabMetadata', () => {
       })
     })
 
+    it('merges only locally touched MRU keys on peer sync and cancels pending persist on null storage reset', () => {
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          localStorageSet(KEY_TAB_MRU, { stale: 4, keep: 2 })
+          const m = createTabMetadataStore()
+          expect(m.getMru('stale')).toBe(4)
+
+          // Local tab touches `live` (pending debounce); peer deletes `stale` and updates `keep`.
+          m.touchMru('live')
+          localStorageSet(KEY_TAB_MRU, { keep: 7 })
+          deliverStorageChangeForTests(new Set([
+            storedKeyFor(KEY_TAB_MRU)!,
+          ]))
+
+          // `live` (locally touched) survives, while `stale` (deleted by peer, untouched locally) is NOT resurrected.
+          expect(m.getMru('stale')).toBeUndefined()
+          expect(m.getMru('keep')).toBe(7)
+          expect(m.getMru('live')).toBe(5)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ keep: 7, live: 5 })
+
+          // On authoritative reset (`keys === null`), pending local MRU persist is cancelled instead of resurrected.
+          m.touchMru('live')
+          localStorageSet(KEY_TAB_MRU, {})
+          deliverStorageChangeForTests(null)
+          vi.advanceTimersByTime(500)
+          expect(m.getMru('live')).toBeUndefined()
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({})
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     it('cancels a pending MRU debounce timer on account switch so prior-account stamps never leak', () => {
       vi.useFakeTimers()
       const firstAccount = 'mru-account-a' as HubUserId

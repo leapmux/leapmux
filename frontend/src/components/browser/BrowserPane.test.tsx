@@ -3509,5 +3509,54 @@ describe('BrowserPane', () => {
       const err = toasts.showWarnToast.mock.calls[0]![1] as Error
       expect(err.message).not.toContain('archived')
     })
+
+    it('disposes BrowserInputQueue immediately when hiding during the stream grace window', async () => {
+      const firstSend = deferred<Record<string, never>>()
+      rpc.sendBrowserInput.mockReturnValueOnce(firstSend.promise)
+      const { setOnScreen } = await openedPane({ controller: BrowserController.USER })
+      channel.last().message(frameEvent(1n))
+      const viewport = screen.getByTestId('browser-viewport')
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+
+      // First batch enters flight; second event queues behind it in BrowserInputQueue.
+      fireEvent.pointerDown(viewport, {
+        pointerType: 'mouse',
+        pointerId: 1,
+        button: 0,
+        buttons: 1,
+        clientX: 320,
+        clientY: 400,
+      })
+      fireEvent.pointerUp(viewport, {
+        pointerType: 'mouse',
+        pointerId: 1,
+        button: 0,
+        buttons: 0,
+        clientX: 320,
+        clientY: 400,
+      })
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(1))
+
+      // Hiding the pane must dispose the input queue immediately (not wait for the 30s stream grace timer).
+      setOnScreen(false)
+      firstSend.resolve({})
+      await flush()
+      await flush()
+      expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(1)
+
+      // Returning during the grace window recreates the input queue and accepts input after a live frame.
+      setOnScreen(true)
+      channel.last().message(frameEvent(2n))
+      await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '2'))
+      fireEvent.pointerDown(viewport, {
+        pointerType: 'mouse',
+        pointerId: 2,
+        button: 0,
+        buttons: 1,
+        clientX: 320,
+        clientY: 400,
+      })
+      await waitFor(() => expect(rpc.sendBrowserInput).toHaveBeenCalledTimes(2))
+    })
   })
 })

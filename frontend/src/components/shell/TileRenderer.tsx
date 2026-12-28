@@ -47,7 +47,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab, UsageTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileDisplayMode, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -78,6 +78,7 @@ import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLab
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Dialog } from '~/components/common/Dialog'
+import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
@@ -93,9 +94,8 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
-import { onAccountDataDeleted, onStorageAccountChange } from '~/lib/browserStorage'
+import { onStorageAccountChange } from '~/lib/browserStorage'
 import { createImperativeRef } from '~/lib/imperativeRef'
-import { createStableKeys } from '~/lib/keyedRows'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -189,15 +189,13 @@ interface TileRendererOpts {
   queueClientId: () => string
   /** Workspace state and tab-context accessors. */
   workspace: {
-    isActiveWorkspaceMutatable: () => boolean
-    isActiveWorkspaceArchived: () => boolean
     activeWorkspace: () => { id: string } | null
     /** Desktop warm workspace LRU IDs kept mounted simultaneously. Defaults to `[activeWorkspace.id]`. */
     warmWorkspaceIds?: () => readonly string[]
     /** Per-workspace archived predicate for multi-workspace warm mounting. */
-    isWorkspaceArchived?: (workspaceId: string) => boolean
+    isWorkspaceArchived: (workspaceId: string) => boolean
     /** Per-workspace mutability predicate for multi-workspace warm mounting. */
-    isWorkspaceMutatable?: (workspaceId: string) => boolean
+    isWorkspaceMutatable: (workspaceId: string) => boolean
   }
   /** Workspace recency and tab activation for selection actions. */
   mruEditorDeps: ReturnType<typeof mruAgentEditorDeps>
@@ -377,11 +375,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // own -- a second copy of that rule is how the two answers drift apart.
     return t !== undefined && !isSteerableAgentTab(t)
   }
-  const {
-    isActiveWorkspaceMutatable,
-    isActiveWorkspaceArchived,
-    activeWorkspace,
-  } = opts.workspace
+  const { activeWorkspace } = opts.workspace
   const warmWorkspaceIds = createMemo<readonly string[]>(() => {
     if (opts.workspace.warmWorkspaceIds)
       return opts.workspace.warmWorkspaceIds()
@@ -391,13 +385,21 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : []
   })
   const isWorkspaceArchived = (workspaceId: string): boolean =>
-    opts.workspace.isWorkspaceArchived
-      ? opts.workspace.isWorkspaceArchived(workspaceId)
-      : isActiveWorkspaceArchived()
+    opts.workspace.isWorkspaceArchived(workspaceId)
   const isWorkspaceMutatable = (workspaceId: string): boolean =>
-    opts.workspace.isWorkspaceMutatable
-      ? opts.workspace.isWorkspaceMutatable(workspaceId)
-      : isActiveWorkspaceMutatable()
+    opts.workspace.isWorkspaceMutatable(workspaceId)
+  const isActiveWorkspaceArchived = (): boolean => {
+    const id = activeWorkspace()?.id
+    return id
+      ? isWorkspaceArchived(id)
+      : false
+  }
+  const isActiveWorkspaceMutatable = (): boolean => {
+    const id = activeWorkspace()?.id
+    return id
+      ? isWorkspaceMutatable(id)
+      : false
+  }
   const isWorkspaceOnScreen = (workspaceId: string): boolean =>
     Boolean(workspaceId && activeWorkspace()?.id === workspaceId)
   const actionableStartupPrompt = (tab: AgentTab | undefined) => {
@@ -1027,7 +1029,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // warm workspace plus one per floating window). Each root has its own memo so
   // mutating one (e.g. dragging window A or editing workspace B) doesn't
   // re-walk the others.
-  const activeMainPredicates = createMemo(() => buildTilePredicateMap(layoutStore.state.root, 'main'))
   const warmMainPredicateEntries = mapArray(
     warmWorkspaceIds,
     (wsId) => {
@@ -1057,8 +1058,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const windowPredicatesById = createMemo(() => new Map(windowPredicateEntries()))
   const lookupPredicates = (tileId: string, workspaceId: string): TilePredicates | undefined => {
     const windowId = getWindowIdForTile(tileId)
-    if (windowId === null)
-      return warmMainPredicatesById().get(workspaceId)?.().get(tileId) ?? activeMainPredicates().get(tileId)
+    if (windowId === null) {
+      const warmEntry = warmMainPredicatesById().get(workspaceId)
+      if (warmEntry)
+        return warmEntry().get(tileId)
+      return buildTilePredicateMap(layoutStore.state.root, 'main').get(tileId)
+    }
     return windowPredicatesById().get(windowId)?.().get(tileId)
   }
 
@@ -1353,8 +1358,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // changing.
     const workerId = () => getActiveTabForTile(tileId)?.workerId ?? ''
     const newTabProps = createMemo(() => buildNewTabProps(tileId, workerId(), workspaceId))
-    const fallbackActions = createMemo(() => buildTileActions(tileId, workspaceId))
-    const liveActions = actions ?? fallbackActions
+    let liveActions: () => TileActions
+    if (actions) {
+      liveActions = actions
+    }
+    else {
+      const fallbackActions = createMemo(() => buildTileActions(tileId, workspaceId))
+      liveActions = fallbackActions
+    }
     return (
       <TabBar
         workspaceId={workspaceId}
@@ -1618,59 +1629,63 @@ export function createTileRenderer(opts: TileRendererOpts) {
     onCleanup(() => {
       panePool.deleteTile(tileId)
     })
-    const paneTabs = createMemo<Tab[]>(() => {
-      panePoolVersion()
-      const allTabs = view.forTile(tileId)
-      const byKey = new Map(allTabs.map(t => [tabKey(t), t]))
+    const sameStringArray = (a: readonly string[], b: readonly string[]): boolean =>
+      a.length === b.length && a.every((v, i) => v === b[i])
+    const tileTabKeys = createMemo(
+      () => view.forTile(tileId).map(tabKey),
+      undefined,
+      { equals: sameStringArray },
+    )
+    const activePaneKey = createMemo(() => {
       const current = tab()
-      const activeKey = current
+      return current
         ? tabKey(current)
         : null
-      const mountedKeys = panePool.mountedIdsForTile(
-        tileId,
-        allTabs.map(tabKey),
-        activeKey,
-      )
-      const result: Tab[] = []
-      for (const key of mountedKeys) {
-        const entry = byKey.get(key)
-        if (entry)
-          result.push(entry)
-      }
-      return result
     })
-    // One pass over the tile's tabs produces buckets for the For loops below.
-    // The source `getTabsForTile` is itself memoised, so this memo only re-runs
-    // when something in the tile actually changed.
+    const mountedPaneKeys = createMemo(
+      () => {
+        panePoolVersion()
+        return panePool.mountedIdsForTile(tileId, tileTabKeys(), activePaneKey())
+      },
+      undefined,
+      { equals: sameStringArray },
+    )
+    // One pass over the LRU-capped `mountedPaneKeys` produces per-type ID
+    // buckets for the `<For>` loops below. Keying on `mountedPaneKeys` keeps
+    // title, badge, and status updates from re-running pool eviction or
+    // re-bucketing the tile's panes.
     const tabsByType = createMemo(() => {
-      const agent: AgentTab[] = []
-      const file: FileTab[] = []
-      const image: ImageTab[] = []
-      const artifact: ArtifactTab[] = []
-      const artifactGroup: ArtifactGroupTab[] = []
-      const artifacts: ArtifactsTab[] = []
-      const terminal: TerminalTab[] = []
-      const browser: BrowserTab[] = []
-      const usage: UsageTab[] = []
-      for (const t of paneTabs()) {
+      const agent: string[] = []
+      const file: string[] = []
+      const image: string[] = []
+      const artifact: string[] = []
+      const artifactGroup: string[] = []
+      const artifacts: string[] = []
+      const terminal: string[] = []
+      const browser: string[] = []
+      const usage: string[] = []
+      for (const key of mountedPaneKeys()) {
+        const t = untrack(() => view.get(key))
+        if (!t)
+          continue
         if (t.type === TabType.AGENT)
-          agent.push(t)
+          agent.push(t.id)
         else if (t.type === TabType.FILE)
-          file.push(t)
+          file.push(t.id)
         else if (t.type === TabType.IMAGE)
-          image.push(t)
+          image.push(t.id)
         else if (t.type === TabType.ARTIFACT)
-          artifact.push(t)
+          artifact.push(t.id)
         else if (t.type === TabType.ARTIFACT_GROUP)
-          artifactGroup.push(t)
+          artifactGroup.push(t.id)
         else if (t.type === TabType.ARTIFACTS)
-          artifacts.push(t)
+          artifacts.push(t.id)
         else if (t.type === TabType.TERMINAL)
-          terminal.push(t)
+          terminal.push(t.id)
         else if (t.type === TabType.BROWSER)
-          browser.push(t)
+          browser.push(t.id)
         else if (t.type === TabType.USAGE)
-          usage.push(t)
+          usage.push(t.id)
       }
       return {
         agent,
@@ -1687,38 +1702,56 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
     //
     // A `Tab` is a JOIN result (see tabView), rebuilt whenever ANY field it derives
-    // from `tabMetadata` changes -- the MRU stamp every click on a tile writes, a
-    // title rename, a git badge refresh, an agent status flip, a notification badge.
-    // `<For>` keys by item IDENTITY, so keying a pane on the object made each of
-    // those tear the whole pane down and rebuild it: the chat transcript's DOM went
-    // with it, taking the user's in-progress text selection, every lifted
-    // per-message expand/collapse choice, and the reading position. Clicking to
-    // select text was self-defeating -- the click's own MRU stamp destroyed the
-    // selection it had just made.
+    // from `tabMetadata` changes -- a title rename, a git badge refresh, an agent
+    // status flip, or a notification badge. `<For>` keys by item IDENTITY, so
+    // keying a pane on the object tore the whole pane down and rebuilt it on any
+    // such update, discarding the user's in-progress text selection, lifted
+    // per-message expand/collapse choices, and reading position.
     //
     // A pane's identity is its tab id and nothing else. Ids are strings, so the
-    // `shallowEqualArrays` guard means the `<For>` sees a change only when a tab is
-    // actually added, removed, or reordered; every other field is read reactively
-    // INSIDE the row, which is where a change should land.
-    const tileAgentTabIds = createStableKeys(() => tabsByType().agent, t => t.id)
-    const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
-    const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
-    const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
-    const tileArtifactGroupTabIds = createStableKeys(() => tabsByType().artifactGroup, t => t.id)
-    const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
-    const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
-    const tileUsageTabIds = createStableKeys(() => tabsByType().usage, t => t.id)
-    const tileTerminals = () => tabsByType().terminal
-    const hasTerminals = () => tileTerminals().length > 0
+    // array equality guard means each `<For>` sees a change only when a tab is
+    // actually added, removed, or evicted from the tile pool; every other field
+    // is read reactively INSIDE the row, which is where a change should land.
+    const tileAgentTabIds = createMemo(() => tabsByType().agent, undefined, { equals: sameStringArray })
+    const tileFileTabIds = createMemo(() => tabsByType().file, undefined, { equals: sameStringArray })
+    const tileImageTabIds = createMemo(() => tabsByType().image, undefined, { equals: sameStringArray })
+    const tileArtifactTabIds = createMemo(() => tabsByType().artifact, undefined, { equals: sameStringArray })
+    const tileArtifactGroupTabIds = createMemo(() => tabsByType().artifactGroup, undefined, { equals: sameStringArray })
+    const tileArtifactsTabIds = createMemo(() => tabsByType().artifacts, undefined, { equals: sameStringArray })
+    const tileBrowserTabIds = createMemo(() => tabsByType().browser, undefined, { equals: sameStringArray })
+    const tileUsageTabIds = createMemo(() => tabsByType().usage, undefined, { equals: sameStringArray })
+    const tileTerminalTabIds = createMemo(() => tabsByType().terminal, undefined, { equals: sameStringArray })
+    const tileTerminals = createMemo<TerminalTab[]>(() => {
+      const ids = tileTerminalTabIds()
+      if (ids.length === 0)
+        return []
+      const result: TerminalTab[] = []
+      for (const id of ids) {
+        const entry = view.getTerminalTab(id)
+        if (entry)
+          result.push(entry)
+      }
+      return result
+    })
+    const hasTerminals = () => tileTerminalTabIds().length > 0
     const inactiveDrafts = () => drafts?.stripForTile(tileId, view.forTile(tileId)).flatMap(item =>
       item.kind === 'draft' && item.draft.id !== draft()?.id
         ? [item.draft]
         : [],
     ) ?? []
 
+    let realPanelsEl: HTMLDivElement | undefined
+    createEffect(on(
+      () => [activePaneKey(), displayed()?.kind === 'draft'] as const,
+      () => {
+        dismissPopoversInSubtree(realPanelsEl)
+      },
+      { defer: true },
+    ))
+
     return (
       <>
-        <div class={styles.realPanels} hidden={displayed()?.kind === 'draft'} inert={displayed()?.kind === 'draft'}>
+        <div ref={realPanelsEl} class={styles.realPanels} hidden={displayed()?.kind === 'draft'} inert={displayed()?.kind === 'draft'}>
           <For each={tileAgentTabIds()}>
             {(agentId) => {
               // A trailing read report can run while Solid disposes the tab.
@@ -2717,19 +2750,31 @@ export function createTileRenderer(opts: TileRendererOpts) {
     })
     const agentId = () => props.agentId()
     const subagentReadOnly = () => isSubagentReadOnly(agentId())
+    const focusedAgentTab = () => (props.active()
+      ? view.getAgentTab(agentId())
+      : undefined)
     // The composer's WorkingTreeChip: one call answers both "can these actions
     // run?" and "what ref do the dialogs get?", so an enabled menu item can
     // never resolve to nothing. `buildRef` is lazy — the guard is read on
     // every reactive tick, and building the ref walks the whole workspace.
-    const branchAction = createMemo(() => focusedBranchAction({
-      tab: view.getAgentTab(agentId()),
-      workspaceId: activeWorkspace()?.id ?? '',
-      workspaceTabs: () => view.forWorkspace(activeWorkspace()?.id ?? ''),
-      repoGitStore,
-      ...(branchCallbacks?.isWorkerKnownOnline !== undefined
-        ? { isWorkerKnownOnline: branchCallbacks.isWorkerKnownOnline }
-        : {}),
-    }))
+    // Short-circuit while inactive so a hidden retained panel stops reacting to
+    // background store updates and never pairs a retained agent with another
+    // workspace's tab list.
+    const branchAction = createMemo(() => {
+      if (!props.active())
+        return { workerId: undefined, disabledReason: undefined, buildRef: undefined }
+      const tab = focusedAgentTab()
+      const wsId = tab?.workspaceId ?? ''
+      return focusedBranchAction({
+        tab,
+        workspaceId: wsId,
+        workspaceTabs: () => view.forWorkspace(wsId),
+        repoGitStore,
+        ...(branchCallbacks?.isWorkerKnownOnline !== undefined
+          ? { isWorkerKnownOnline: branchCallbacks.isWorkerKnownOnline }
+          : {}),
+      })
+    })
     const branchDisabledReason = () => branchAction().disabledReason
     // The menu takes its actions already bound to this branch. `buildRef` is
     // the lazy half of `branchAction`, so binding costs nothing until an item
@@ -2754,7 +2799,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
         }),
       }
     }
-    const focusedAgentTab = () => view.getAgentTab(agentId())
     const editorLocalLinkContext = buildLocalLinkContext({
       workerId: () => focusedAgentTab()?.workerId ?? '',
       baseDir: () => focusedAgentTab()?.workingDir ?? '',
@@ -2764,6 +2808,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // The panel's optional props take no explicit undefined, so each
     // maybe-undefined value omits its key instead.
     const editorOptionalProps = createMemo(() => {
+      if (!props.active())
+        return {}
       const tab = focusedAgentTab()
       const queue = agentInputQueueStore.get(agentId())
       const control = controlStore.getRequests(agentId())
@@ -2785,6 +2831,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {}),
       }
     })
+    const withActive = <Args extends unknown[], Result>(
+      handler: (...args: Args) => Result,
+    ): ((...args: Args) => Result) => (...args: Args) => {
+      if (!props.active())
+        return undefined as Result
+      return handler(...args)
+    }
     const withReaderInput = <Args extends unknown[], Result>(
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
@@ -2818,26 +2871,26 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onSendMessage={withReaderInput(queueOps.sendMessage)}
           onSendMessageNow={withReaderInput(queueOps.sendMessageNow)}
           onRetryPendingSend={withReaderInput(queueOps.retryPendingMessage)}
-          onBeginQueueEdit={queueOps.beginQueueEdit}
-          onUpdateQueueItem={queueOps.updateQueueItem}
-          onCancelQueueEdit={queueOps.cancelQueueEdit}
-          onDeleteQueueItem={queueOps.deleteQueueItem}
-          onMoveQueueItem={queueOps.moveQueueItem}
+          onBeginQueueEdit={withActive(queueOps.beginQueueEdit)}
+          onUpdateQueueItem={withActive(queueOps.updateQueueItem)}
+          onCancelQueueEdit={withActive(queueOps.cancelQueueEdit)}
+          onDeleteQueueItem={withActive(queueOps.deleteQueueItem)}
+          onMoveQueueItem={withActive(queueOps.moveQueueItem)}
           onRetryQueueItem={withReaderInput(queueOps.retryQueueItem)}
           onSteerQueueItem={withReaderInput(queueOps.steerQueueItem)}
           onPreemptQueueItem={withReaderInput(queueOps.preemptQueueItem)}
-          onSetQueuePaused={queueOps.setQueuePaused}
-          onRecoverInputProcess={recovery => requestInputRecovery(agentId(), recovery)}
+          onSetQueuePaused={withActive(queueOps.setQueuePaused)}
+          onRecoverInputProcess={withActive(recovery => requestInputRecovery(agentId(), recovery))}
           dropFilesRef={(fn) => { dropFilesRef.set(fn) }}
           onFileDropModeChange={setFileDropMode}
           focusRef={(fn) => { focusEditorRef.set(fn) }}
           onControlAnswer={withReaderInput(agentOps.handleControlAnswer)}
           onControlAnswerGroup={withReaderInput(agentOps.handleControlAnswerGroup)}
-          onQuestionsOpenChange={open => controlStore.setQuestionsOpen(agentId(), open)}
-          onSettingChange={change => agentOps.handleAgentSettingChange(agentId(), change)}
-          onInterrupt={() => agentOps.handleInterrupt(agentId())}
+          onQuestionsOpenChange={withActive(open => controlStore.setQuestionsOpen(agentId(), open))}
+          onSettingChange={withActive(change => agentOps.handleAgentSettingChange(agentId(), change))}
+          onInterrupt={withActive(() => agentOps.handleInterrupt(agentId()))}
           onRetryTurn={withReaderInput((turnId: string, model: string) => agentOps.handleRetryTurn(agentId(), turnId, model))}
-          onDismissPromptSuggestion={() => chatStore.clearPromptSuggestion(agentId())}
+          onDismissPromptSuggestion={withActive(() => chatStore.clearPromptSuggestion(agentId()))}
           canInterrupt={agentTabSupportsInterrupt(focusedAgentTab())}
           settingsLoading={settingsLoading.loading()}
           branchWorkerId={branchAction().workerId ?? ''}
@@ -2857,13 +2910,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
     const handleDeleted = () => {
       deleted = true
+      setRetainedAgentId('')
       setMountedEditorKey(null)
     }
 
+    // `onStorageAccountChange` also delivers `'deleted'` events; registering
+    // `onAccountDataDeleted` alongside it would invoke `handleDeleted` twice.
     onCleanup(onStorageAccountChange((change) => {
       if (change === 'adopted') {
         deleted = false
         batch(() => {
+          setRetainedAgentId('')
           setMountedEditorKey(null)
           setEditorAccountEpoch(value => value + 1)
         })
@@ -2872,7 +2929,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
         handleDeleted()
       }
     }))
-    onCleanup(onAccountDataDeleted(handleDeleted))
 
     const editorActive = () => Boolean(focusedAgentId()) && !isActiveWorkspaceArchived()
 
@@ -2882,6 +2938,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const focused = focusedAgentId()
       const archived = isActiveWorkspaceArchived()
       if (deleted || !account) {
+        setRetainedAgentId('')
         setMountedEditorKey(null)
         return
       }
@@ -2893,8 +2950,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       }
       else {
         const currentKey = untrack(mountedEditorKey)
-        if (currentKey !== null && currentKey !== nextKey)
+        const retained = untrack(retainedAgentId)
+        if ((currentKey !== null && currentKey !== nextKey) || (retained && !view.getAgentTab(retained))) {
+          setRetainedAgentId('')
           setMountedEditorKey(null)
+        }
       }
     })
 
@@ -2923,7 +2983,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const activeTab = createMemo(() => getActiveTabForTile(tileId))
     // A terminal in a floating window shows the workspace behind that window.
     // One in the main area shows what is behind the whole app, so the page
-    // background must open with the tile. Gate on `isWorkspaceOnScreen` so
+    // background must open with the tile. Restrict to `isWorkspaceOnScreen` so
     // terminals in hidden warm workspaces never keep the window transparent.
     const showsTerminal = createMemo(() => activeTab()?.type === TabType.TERMINAL)
     const seesThroughWindow = createMemo(() => isWorkspaceOnScreen(workspaceId)

@@ -10,6 +10,7 @@ import {
   onStorageAccountChange,
   onStorageChanged,
   PREFIX_COMPOSER_SCHEDULE_DRAFT,
+  storageAccountId,
 } from '~/lib/browserStorage'
 import { createLogger } from '~/lib/logger'
 import { registerTestResetHook } from '~/lib/testResetHooks'
@@ -82,7 +83,6 @@ export function getScheduleDraft(key: string): string | undefined {
  * or account change invalidates the read, so old data cannot replace a newer draft.
  */
 export function hydrateScheduleDraft(key: string): Promise<void> {
-  onStorageAccountChange(resetAccount)
   const pending = loading.get(key)
   if (pending)
     return pending
@@ -126,22 +126,32 @@ export function scheduleDraftMetadataRecords(key: string): readonly DraftMetadat
 
 /** Record and persist the schedule draft of one composer key. */
 export function setScheduleDraft(key: string, value: string): void {
-  onStorageAccountChange(resetAccount)
+  const write = localStorageStore(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`, value)
   versions.set(key, {})
   loading.delete(key)
-  hydrated.add(key)
-  setScheduleDrafts(key, value)
-  localStorageStore(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`, value)
+  if (storageAccountId() !== null && !write.refused) {
+    hydrated.add(key)
+    setScheduleDrafts(key, value)
+  }
+  else {
+    hydrated.delete(key)
+    setScheduleDrafts(key, undefined)
+  }
 }
 
 /** Remove the cached and durable override of one composer key. */
 export function clearScheduleDraft(key: string): void {
-  onStorageAccountChange(resetAccount)
+  const write = localStorageDrop(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`)
   versions.delete(key)
   loading.delete(key)
-  hydrated.add(key)
-  setScheduleDrafts(key, undefined)
-  localStorageDrop(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`)
+  if (storageAccountId() !== null && !write.refused) {
+    hydrated.add(key)
+    setScheduleDrafts(key, undefined)
+  }
+  else {
+    hydrated.delete(key)
+    setScheduleDrafts(key, undefined)
+  }
 }
 
 /** Remove every draft of a retired agent, including edits not hydrated yet. */

@@ -1,4 +1,5 @@
-import { onCleanup } from 'solid-js'
+import { onCleanup, untrack } from 'solid-js'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 
 /** The input that shows that the user now decides the position of the list. */
 export const sidebarTakeoverEvents = [
@@ -34,6 +35,105 @@ export function expansionsAbove(row: HTMLElement): Promise<Animation>[] {
     }
   }
   return transitions
+}
+
+export interface SidebarScrollRevealOptions {
+  scroller: HTMLElement
+  list: HTMLElement
+  currentRow: () => HTMLElement | undefined
+  /** Optional check before each attempt; returning false finishes immediately. */
+  shouldContinue?: () => boolean
+  /** Return true when the reveal has settled and may finish after centering. */
+  isSettled: () => boolean
+  /** Return true if a missing/collapsed scroller should wait rather than finish. */
+  waitWhenCollapsed?: boolean
+  /** Attach takeover listeners on the first reveal run instead of synchronously. */
+  deferTakeoverListeners?: boolean
+  /** Called once when the reveal completes or the user takes over scrolling. */
+  onFinish: () => void
+}
+
+export interface SidebarScrollRevealHandle {
+  runReveal: () => void
+  finish: () => void
+  teardown: () => void
+  isDisposed: () => boolean
+}
+
+/**
+ * Shared ResizeObserver + ancestor-expansion + user-takeover reveal controller
+ * used by both `revealCurrentTabOnLoad` and `revealSidebarTab`.
+ */
+export function createSidebarScrollReveal(options: SidebarScrollRevealOptions): SidebarScrollRevealHandle {
+  let disposed = false
+  let takeoverAttached = false
+  let observer: ReturnType<typeof createRafResizeObserver>
+
+  const attachTakeover = () => {
+    if (takeoverAttached || disposed)
+      return
+    takeoverAttached = true
+    for (const event of sidebarTakeoverEvents)
+      options.scroller.addEventListener(event, finish, { capture: true, passive: true })
+  }
+
+  const teardown = () => {
+    disposed = true
+    observer?.disconnect()
+    if (takeoverAttached) {
+      takeoverAttached = false
+      for (const event of sidebarTakeoverEvents)
+        options.scroller.removeEventListener(event, finish, { capture: true })
+    }
+  }
+
+  function finish(): void {
+    if (disposed)
+      return
+    teardown()
+    options.onFinish()
+  }
+
+  const runReveal = () => {
+    if (disposed)
+      return
+    if (options.shouldContinue && !untrack(options.shouldContinue)) {
+      finish()
+      return
+    }
+    if (options.deferTakeoverListeners)
+      attachTakeover()
+    const row = untrack(options.currentRow)
+    if (row) {
+      if (options.scroller.clientHeight <= 0) {
+        if (options.waitWhenCollapsed)
+          return
+      }
+      else {
+        centerUnlessVisible(options.scroller, row)
+        const expansions = expansionsAbove(row)
+        if (expansions.length) {
+          void Promise.allSettled(expansions).then(runReveal)
+          return
+        }
+      }
+    }
+    if (options.isSettled())
+      finish()
+  }
+
+  observer = createRafResizeObserver(runReveal)
+  observer?.observe(options.scroller)
+  observer?.observe(options.list)
+  if (!options.deferTakeoverListeners)
+    attachTakeover()
+
+  return {
+    runReveal,
+    finish,
+    teardown,
+    isDisposed: () => disposed,
+  }
 }
 
 /**
