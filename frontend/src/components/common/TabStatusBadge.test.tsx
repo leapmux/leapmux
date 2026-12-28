@@ -113,6 +113,23 @@ describe('TabStatusBadge', () => {
     expect(screen.queryByTestId('tab-status-text')).toBeNull()
   })
 
+  it('keeps an error status distinct from a paused terminal and clears only the terminal fill', () => {
+    const update = renderBadge({ text: 'Upload failed', progressPercent: undefined, tone: 'error' }, {
+      progressState: TerminalProgress_State.PAUSED,
+      progressPercent: 35,
+    })
+    const badge = screen.getByTestId('tab-status')
+    expect(badge).toHaveAttribute('data-tone', 'error')
+    expect(within(badge).getByRole('progressbar')).toHaveAttribute('data-tone', 'warning')
+    expect(tooltipText()).toBe('Upload failed, Paused (35%)')
+
+    update({ progressState: TerminalProgress_State.UNSPECIFIED })
+    expect(badge).toHaveAttribute('data-tone', 'error')
+    expect(badge).toHaveTextContent(/^Upload failed$/)
+    expect(within(badge).queryByRole('progressbar')).toBeNull()
+    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe('Upload failed')
+  })
+
   it('clears the previous percentage while progress is indeterminate and resumes with the new tone', () => {
     const update = renderBadge(undefined, { progressState: TerminalProgress_State.NORMAL, progressPercent: 10 })
     const bar = screen.getByRole('progressbar')

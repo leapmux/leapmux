@@ -11,12 +11,13 @@ import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { contrast } from '~/styles/colorMath'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { tabbarLabels } from './helpers/tabLabels'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { typeInTerminal } from './helpers/terminal'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
-import { openTerminalViaUI, sidebarLeafLabels, stableBox, tabById, terminalTabs, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
+import { openTerminalViaUI, sidebarLeafLabels, stableBox, tabById, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 
 /** The sidebar row of one tab, below the visible row of its workspace. */
@@ -110,13 +111,78 @@ test.describe('control CLI tab status', () => {
     await expectProgressRing(tab)
   })
 
+  test('distinguishes a text-only status from indeterminate terminal progress', async ({ page, leapmuxServer }) => {
+    const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab activity', {
+      agentTitles: ['Review', 'Build'],
+    })
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const review = tabById(page, agentIds[0]!)
+    await runCLI(cli, ['tab', 'status', 'set', agentIds[1]!, 'In progress'])
+    const terminalId = await openTerminalViaUI(page)
+    await typeInTerminal(page, 'printf "\\033]9;4;3\\a"')
+    await review.getByRole('tab').click()
+    await page.mouse.move(0, 0)
+
+    for (const row of [tabById(page, agentIds[1]!), sidebarLeaf(page, workspaceId, agentIds[1]!)]) {
+      const badge = row.getByTestId('tab-status')
+      await expect(badge.getByTestId('tab-status-text')).toBeVisible()
+      await expect(badge).toHaveText('In progress')
+      await expect(badge.locator('svg')).toBeVisible()
+      await expect(row.getByRole('progressbar')).toHaveCount(0)
+    }
+
+    const terminal = tabById(page, terminalId)
+    const leaf = sidebarLeaf(page, workspaceId, terminalId)
+    for (const row of [terminal, leaf]) {
+      const progress = row.getByRole('progressbar', { name: 'Terminal progress' })
+      await expect(progress).toHaveAttribute('aria-valuetext', 'In progress')
+      await expect(progress).not.toHaveAttribute('aria-valuenow')
+      await expect(row.locator('[data-working="true"]')).toBeVisible()
+    }
+    const value = leaf.getByTestId('tab-status-value')
+    await expect(value).toBeVisible()
+    await expect(value).toHaveText('In progress')
+    const badgeBox = await stableBox(leaf.getByTestId('tab-status'))
+    const valueBox = await stableBox(value)
+    expect(valueBox.x).toBeGreaterThanOrEqual(badgeBox.x)
+    expect(valueBox.x + valueBox.width).toBeLessThanOrEqual(badgeBox.x + badgeBox.width)
+    await expect(terminal.getByRole('tab')).toHaveAccessibleDescription('Terminal progress (In progress)')
+
+    const capture = async (state: string) => {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+        await test.info().attach(`${state}-strip-${colorScheme}`, { body: await page.getByTestId('tab-list').screenshot(), contentType: 'image/png' })
+        await test.info().attach(`${state}-sidebar-${colorScheme}`, { body: await workspaceChildren(page, workspaceId).screenshot(), contentType: 'image/png' })
+      }
+    }
+    await capture('activity')
+
+    await runCLI(cli, ['tab', 'rename', terminalId, 'CI'])
+    await expect(terminal.getByRole('tab')).toHaveAccessibleName('CI')
+    await runCLI(cli, ['tab', 'status', 'set', terminalId, 'Compiling'])
+    for (const row of [terminal, leaf]) {
+      const badge = row.getByTestId('tab-status')
+      const label = badge.getByTestId('tab-status-text')
+      await expect(label).toHaveText('Compiling')
+      await expect(label).toBeVisible()
+      await expect.poll(() => label.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      await expect(badge.getByTestId('tab-status-value')).toBeHidden()
+      await expect(badge.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
+      await expect(row.locator('[data-working="true"]')).toBeVisible()
+    }
+    await expect(terminal.getByRole('tab')).toHaveAccessibleDescription('Compiling, Terminal progress (In progress)')
+    await capture('combined')
+
+    await runCLI(cli, ['tab', 'status', 'clear', terminalId])
+    await expect(value).toBeVisible()
+    await expect(terminal.getByTestId('tab-status-text')).toHaveCount(0)
+  })
+
   test('shows terminal progress without a status and restores it after an explicit percentage clears', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
-    await openTerminalViaUI(page)
-    const tab = terminalTabs(page).first()
-    const id = await tab.getAttribute('data-tab-id')
-    if (!id)
-      throw new Error('The terminal tab has no ID.')
+    const id = await openTerminalViaUI(page)
+    const tab = tabById(page, id)
     const leaf = sidebarLeaf(page, authenticatedWorkspace.workspaceId, id)
     const title = await tab.getByRole('tab').getAttribute('aria-label')
     await typeInTerminal(page, 'printf "\\033]9;4;4;94\\a"')
@@ -143,9 +209,15 @@ test.describe('control CLI tab status', () => {
       const chip = page.getByTestId('tab-chip')
       await expectProgressRing(chip)
       await expect(chip).toHaveAccessibleDescription('Testing (60%)')
+      const idleId = await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, undefined, { title: 'Review' })
       await chip.tap()
       const row = page.getByTestId('tab-sheet-row').and(page.locator(tabIdSelector(authenticatedWorkspace.agentId)))
+      const idle = page.getByTestId('tab-sheet-row').and(page.locator(tabIdSelector(idleId)))
+      // The check sits beside the label. The tab type icon sits inside its own wrapper.
+      const check = (item: Locator) => item.getByRole('tab').locator(':scope > svg')
       await expect(row).toBeInViewport()
+      await expect(check(row)).toBeVisible()
+      await expect(check(idle)).toBeHidden()
       await expect(row.getByTestId('tab-status-text')).toBeVisible()
       await expectBadgeProgress(row, 60)
       await expect(row.getByRole('tab', { selected: true })).toHaveAccessibleDescription('Testing (60%)')
@@ -158,6 +230,17 @@ test.describe('control CLI tab status', () => {
       expect(highlight.color).not.toBe('rgba(0, 0, 0, 0)')
       expect(highlight.opacity).toBe('1')
       await test.info().attach('status-sheet', { body: await page.getByTestId('tab-sheet').screenshot(), contentType: 'image/png' })
+
+      await idle.getByRole('tab').tap()
+      await expect(chip).toContainText('Review')
+      await expect(chip).toHaveAccessibleDescription('')
+      await expect(chip.getByTestId('tab-status')).toHaveCount(0)
+      await chip.tap()
+      await expect(check(idle)).toBeVisible()
+      await expect(check(row)).toBeHidden()
+      await expect(row).toHaveAttribute('aria-selected', 'false')
+      await expectBadgeProgress(row, 60)
+      await expect(idle.getByTestId('tab-status')).toHaveCount(0)
     })
   })
 

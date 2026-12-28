@@ -77,8 +77,15 @@ globalStyle(`${status}[data-layout="sidebar"][data-percent] ${text}`, {
   },
 })
 
-// Only the working icon moves when the terminal reports no percentage.
-globalStyle(`${status}[data-indeterminate]:is([data-layout="strip"], [data-layout="chip"]):not(:has(${text}))`, {
+// Unlike a custom status, the fixed "In progress" label cannot shrink.
+// Let the tab title truncate before the badge clips the centered label.
+const activityOnly = `${status}[data-indeterminate]:not(:has(${text}))`
+globalStyle(activityOnly, {
+  minWidth: 'max-content',
+})
+
+// On the strip and chip the working icon already signals activity.
+globalStyle(`${activityOnly}:is([data-layout="strip"], [data-layout="chip"])`, {
   position: 'absolute',
   clipPath: 'inset(50%)',
 })
