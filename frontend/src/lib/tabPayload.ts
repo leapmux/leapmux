@@ -22,7 +22,7 @@ export type TabPayloadView
       agentId: string
       /** Per-agent message seq, the same addressing the scroll rail uses. */
       seq: bigint
-      /** Which image of that message, in `imagesForRow` order. */
+      /** Index in `imagesForRow` for a tool result or `mermaidDiagrams` for assistant text. */
       imageIndex: number
       /** Display name for the tab strip. */
       title: string

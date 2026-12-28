@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
@@ -25,14 +25,13 @@ import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
-import { Icon } from '~/components/common/Icon'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
-import { Tooltip } from '~/components/common/Tooltip'
+import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { usePreferences } from '~/context/PreferencesContext'
 import { ARTIFACT_KIND_BY_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
-import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -42,12 +41,9 @@ import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
-import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
-import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
 import { HexView } from './HexView'
@@ -162,6 +158,8 @@ function readScrollEntry(key: string): ViewerPosition | undefined {
 interface FileViewerProps {
   workerId: string
   filePath: string
+  /** An archived preview already shows the file name in its dialog header. */
+  headerNotice?: JSX.Element
   workerOnline?: boolean | undefined
   visible?: boolean
   displayMode?: string
@@ -245,7 +243,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   // Render/source/split mode for the markdown and SVG-image viewers,
   // lifted up here so the toggle row and the FileActionsMenu can share
-  // a single top-right floating slot. The tab store is the source of
+  // the file header. The tab store is the source of
   // truth — emit through `onDisplayModeChange` and read back from
   // `props.displayMode` on the next tick. Memoized like `fileViewModeValue`
   // above so unrelated tab metadata patches never re-notify child viewers.
@@ -497,13 +495,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   }
 
   const showToolbar = () => fileViewModeValue() !== undefined
-  const showFloatingActions = () => isWorkingMode()
+  const showFileActions = () => isWorkingMode()
     ? !loading() && !error()
     : !diffLoading() && !gitReadFailure()
-  const hasTopChrome = () => showToolbar() || showFloatingActions()
 
   // Markdown and SVG-image viewers expose a render/source/split toggle
-  // beside the FileActionsMenu in the top-right floating slot. Other
+  // beside the FileActionsMenu in the file header. Other
   // modes show just the actions menu.
   const showViewToggle = () =>
     !loading() && !error() && isWorkingMode()
@@ -828,166 +825,120 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     handleNavigationConsumed(target.nonce)
   })
 
-  const [topBarEl, setTopBarEl] = createSignal<HTMLDivElement | undefined>(undefined)
-  const [topBarClearancePx, setTopBarClearancePx] = createSignal<number>(floatingToolbarClearancePx)
-  const topBarClearanceGapPx = floatingToolbarClearancePx - DESIGN_TOKENS.richCard.floatingToolbarButtonPx
-  createEffect(() => {
-    if (!hasTopChrome()) {
-      setTopBarClearancePx(floatingToolbarClearancePx)
-      return
-    }
-    const el = topBarEl()
-    if (!el) {
-      setTopBarClearancePx(floatingToolbarClearancePx)
-      return
-    }
-    const measureTopBar = () => {
-      const height = el.offsetHeight > 0
-        ? el.offsetHeight
-        : el.getBoundingClientRect().height
-      const next = height > 0
-        ? Math.max(floatingToolbarClearancePx, Math.ceil(height + topBarClearanceGapPx))
-        : floatingToolbarClearancePx
-      setTopBarClearancePx(next)
-    }
-    measureTopBar()
-    const ro = createRafResizeObserver(measureTopBar)
-    ro?.observe(el)
-    onCleanup(() => ro?.disconnect())
-  })
-
   return (
-    <div
-      class={styles.container}
-      style={{ '--file-viewer-top-clearance': `${topBarClearancePx()}px` }}
-    >
-      <Show when={hasTopChrome()}>
-        <div
-          class={styles.floatingTopBar}
-          data-testid="file-viewer-top-bar"
-          ref={bindElementSignal(setTopBarEl)}
-        >
-          <Show when={showToolbar()}>
-            <DiffModeToolbar
-              mode={fileViewModeValue()!}
-              {...(props.fileDiffBase !== undefined
-                ? { diffBase: props.fileDiffBase }
-                : {})}
-              {...(props.hasStagedAndUnstaged !== undefined
-                ? { hasStagedAndUnstaged: props.hasStagedAndUnstaged }
-                : {})}
-              diffAvailable={diffAvailable()}
-              onModeChange={mode => props.onFileViewModeChange?.(mode)}
-              onDiffBaseChange={base => props.onFileDiffBaseChange?.(base)}
-            />
-          </Show>
-          <Show when={showFloatingActions()}>
-            <div class={styles.floatingTopRight}>
-              <Show when={showViewToggle()}>
-                <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
-              </Show>
-              <Show
-                when={!artifactDisabledReason()}
-                fallback={(
-                  <Tooltip text={artifactDisabledReason()!} ariaLabel="Save as Artifact">
-                    <button
-                      type="button"
-                      class={styles.artifactMenuTrigger}
-                      data-testid="file-save-artifact-trigger"
-                      disabled
-                    >
-                      <Icon icon={BookmarkPlus} size="sm" />
-                      <span class={styles.artifactMenuTriggerLabel}>Save as Artifact</span>
-                    </button>
-                  </Tooltip>
+    <div class={styles.container}>
+      <ViewerHeader
+        title={props.headerNotice === undefined ? basename(filePathValue(), flavor()) : undefined}
+        leading={props.headerNotice}
+        class={styles.fileHeader}
+        testId="file-viewer-top-bar"
+      >
+        <Show when={showToolbar()}>
+          <DiffModeToolbar
+            mode={fileViewModeValue()!}
+            {...(props.fileDiffBase !== undefined
+              ? { diffBase: props.fileDiffBase }
+              : {})}
+            {...(props.hasStagedAndUnstaged !== undefined
+              ? { hasStagedAndUnstaged: props.hasStagedAndUnstaged }
+              : {})}
+            diffAvailable={diffAvailable()}
+            onModeChange={mode => props.onFileViewModeChange?.(mode)}
+            onDiffBaseChange={base => props.onFileDiffBaseChange?.(base)}
+          />
+        </Show>
+        <Show when={showFileActions()}>
+          <div class={styles.fileActions}>
+            <Show when={showViewToggle()}>
+              <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
+            </Show>
+            <Show
+              when={!artifactDisabledReason()}
+              fallback={(
+                <IconButton
+                  icon={BookmarkPlus}
+                  size="lg"
+                  title={artifactDisabledReason()!}
+                  aria-label="Save as Artifact"
+                  data-testid="file-save-artifact-trigger"
+                  state={IconButtonState.Disabled}
+                />
+              )}
+            >
+              <DropdownMenu
+                trigger={triggerProps => (
+                  <IconButton
+                    {...triggerProps}
+                    icon={BookmarkPlus}
+                    size="lg"
+                    title="Save as Artifact"
+                    data-testid="file-save-artifact-trigger"
+                    state={savingArtifact() ? IconButtonState.Loading : IconButtonState.Enabled}
+                  />
                 )}
               >
-                <DropdownMenu
-                  trigger={triggerProps => (
-                    <Tooltip text="Save as Artifact" ariaLabel>
+                <Show when={matchingSameKindFamily()}>
+                  {(family) => {
+                    const rev = () => family().latest!.revision!
+                    const nextOrdinal = () => Number(rev().ordinal) + 1
+                    const familyTitle = () => rev().title || basename(filePathValue(), flavor())
+                    return (
                       <button
-                        ref={triggerProps.ref}
                         type="button"
-                        class={styles.artifactMenuTrigger}
-                        data-testid="file-save-artifact-trigger"
-                        aria-expanded={triggerProps['aria-expanded']}
-                        disabled={savingArtifact()}
-                        onPointerDown={triggerProps.onPointerDown}
-                        onClick={triggerProps.onClick}
+                        role="menuitem"
+                        onClick={() => {
+                          const ref = rev().ref
+                          if (!ref)
+                            return
+                          const base = libraryArtifactAddress(ref.artifactId, ref.revisionId)
+                          void runDirectArtifactSave({
+                            base,
+                            title: familyTitle(),
+                          })
+                        }}
                       >
-                        <Icon icon={BookmarkPlus} size="sm" />
-                        <span class={styles.artifactMenuTriggerLabel}>Save as Artifact</span>
+                        {`Save as v${nextOrdinal()} of "${familyTitle()}"`}
                       </button>
-                    </Tooltip>
-                  )}
+                    )
+                  }}
+                </Show>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { void runDirectArtifactSave({}) }}
                 >
-                  <Show when={matchingSameKindFamily()}>
-                    {(family) => {
-                      const rev = () => family().latest!.revision!
-                      const nextOrdinal = () => Number(rev().ordinal) + 1
-                      const familyTitle = () => rev().title || basename(filePathValue(), flavor())
-                      return (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            const ref = rev().ref
-                            if (!ref)
-                              return
-                            const base = libraryArtifactAddress(ref.artifactId, ref.revisionId)
-                            void runDirectArtifactSave({
-                              base,
-                              title: familyTitle(),
-                            })
-                          }}
-                        >
-                          {`Save as v${nextOrdinal()} of "${familyTitle()}"`}
-                        </button>
-                      )
-                    }}
-                  </Show>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => { void runDirectArtifactSave({}) }}
-                  >
-                    Save as New Artifact
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => setRevisionPickerOpen(true)}
-                  >
-                    Add as Version…
-                  </button>
-                </DropdownMenu>
-              </Show>
-              <FileActionsMenu
-                workerId={workerIdValue()}
-                path={filePathValue()}
-                flavor={flavor()}
-                {...(props.rootPath !== undefined
-                  ? { rootPath: props.rootPath }
-                  : {})}
-                {...(props.homeDir !== undefined
-                  ? { homeDir: props.homeDir }
-                  : {})}
-                {...fileMetadata()}
-                selectionCheckout={props.selectionCheckout}
-                allowMention={props.allowMention}
-                triggerClass={styles.viewToggleButton}
-                triggerTestId="file-actions-trigger"
-                actions={saveActions}
-              />
-            </div>
-          </Show>
-        </div>
-      </Show>
+                  Save as New Artifact
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setRevisionPickerOpen(true)}
+                >
+                  Add as Version…
+                </button>
+              </DropdownMenu>
+            </Show>
+            <FileActionsMenu
+              workerId={workerIdValue()}
+              path={filePathValue()}
+              flavor={flavor()}
+              {...(props.rootPath !== undefined
+                ? { rootPath: props.rootPath }
+                : {})}
+              {...(props.homeDir !== undefined
+                ? { homeDir: props.homeDir }
+                : {})}
+              {...fileMetadata()}
+              selectionCheckout={props.selectionCheckout}
+              allowMention={props.allowMention}
+              triggerTestId="file-actions-trigger"
+              actions={saveActions}
+            />
+          </div>
+        </Show>
+      </ViewerHeader>
       <div
         class={styles.content}
-        classList={{
-          [styles.hasFloatingToolbar]: hasTopChrome(),
-        }}
         data-testid="file-viewer-content"
         ref={contentRef}
       >
@@ -1023,7 +974,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                         filePath={filePathValue()}
                         totalSize={version().bytes.length}
                         visible={props.visible !== false}
-                        scrollClearancePx={topBarClearancePx()}
                         selectionDestination={props.selectionDestination}
                       />
                     )}
@@ -1042,7 +992,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                           onModeChange={setHtmlMode}
                           onOpenInOfflineBrowserTab={openHtmlOffline()}
                           readiness={viewerReadiness}
-                          topClearancePx={topBarClearancePx()}
                           selectionDestination={props.selectionDestination}
                         />
                       )}
@@ -1113,7 +1062,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                       totalSize={totalSize()}
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
-                      scrollClearancePx={topBarClearancePx()}
                       navigationTarget={pendingNavigationTarget()}
                       onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
@@ -1134,7 +1082,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                         onOpenInOfflineBrowserTab={openHtmlOffline()}
                         readiness={viewerReadiness}
                         isTruncated={isTruncated()}
-                        topClearancePx={topBarClearancePx()}
                         navigationTarget={pendingNavigationTarget()}
                         onNavigationConsumed={handleNavigationConsumed}
                         selectionDestination={props.selectionDestination}
@@ -1151,7 +1098,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                       mode={displayMode()}
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
-                      topClearancePx={topBarClearancePx()}
                       navigationTarget={pendingNavigationTarget()}
                       onRequestDisplayMode={props.onDisplayModeChange}
                       onNavigationConsumed={handleNavigationConsumed}
@@ -1187,9 +1133,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   position={position}
                   content={content()!}
                   totalSize={totalSize()}
-                  topOffset={hasTopChrome()
-                    ? topBarClearancePx()
-                    : 0}
                 />
               </Show>
             </Show>

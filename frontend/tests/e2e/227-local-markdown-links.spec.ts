@@ -13,6 +13,7 @@ import {
   selectedTabRow,
   sidebarSectionHeader,
   treeRow,
+  visibleOnly,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -110,6 +111,9 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     const icon = bubble.getByAltText('Icon')
     await icon.click()
     const dialog = page.getByRole('dialog', { name: 'Image', exact: true })
+    const header = dialog.locator('[data-viewer-header]')
+    await expect(header.getByRole('heading', { name: 'Image' })).toBeVisible()
+    await expect(header.getByRole('button', { name: 'Close' })).toBeVisible()
     const surface = dialog.locator('[data-panzoom-surface]')
     await expect(surface.getByAltText('Icon')).toHaveAttribute('src', await icon.getAttribute('src') ?? '')
     await expect(surface.locator('svg')).toHaveCount(0)
@@ -132,6 +136,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     await dialog.getByRole('button', { name: 'Open in Tab' }).click()
     await expect(dialog).toBeHidden()
     await expect(selectedTabRow(page)).toContainText('icon.svg')
+    const fileHeader = visibleOnly(page.getByTestId('file-viewer-top-bar'))
+    await expect(fileHeader.getByRole('heading', { name: 'icon.svg' })).toBeVisible()
+    await expect(fileHeader).toHaveCSS('height', '40px')
+    await expect(fileHeader.getByRole('heading')).toHaveCSS('font-size', '16px')
 
     await agentTabs(page).first().click()
     await bubble.getByAltText('Guide').click()

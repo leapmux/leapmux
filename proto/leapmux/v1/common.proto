@@ -9,9 +9,8 @@ enum TabType {
   TAB_TYPE_AGENT = 1;
   TAB_TYPE_TERMINAL = 2;
   TAB_TYPE_FILE = 3;
-  // A single image an agent returned inside a chat message, opened in its own
-  // tab. Holds no pixels: the tab addresses `(agent_id, seq, image_index)` and
-  // the client re-fetches the message. See ImageTabPayload.
+  // A tool image or Mermaid diagram from a chat message. The client reads
+  // the message at (agent_id, seq, image_index). See ImageTabPayload.
   TAB_TYPE_IMAGE = 4;
   TAB_TYPE_ARTIFACT = 5;
   TAB_TYPE_ARTIFACTS = 6;

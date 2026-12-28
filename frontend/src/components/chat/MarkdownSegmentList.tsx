@@ -62,7 +62,9 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
           nonInteractive={props.nonInteractive}
           defer={props.mermaidDefer}
           extraHeaderActions={artifactActions}
-          openInTab={props.context?.openMermaidInTab ?? openInTab()}
+          openInTab={openInTab() ?? (props.context?.openMermaidInTab
+            ? () => props.context?.openMermaidInTab?.(seg())
+            : undefined)}
         />
       )}
     />

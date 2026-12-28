@@ -26,21 +26,13 @@ describe('FileViewer.css', () => {
     expect(block).not.toMatch(/['"]var\(--danger\)['"]/)
   })
 
-  it('coordinates DiffModeToolbar and top-right actions inside a wrapping container-queried floatingTopBar', () => {
-    const topBarBlock = extractStyleCallBlock(source, 'floatingTopBar')
-    expect(topBarBlock).toContain(`position: 'absolute'`)
-    expect(topBarBlock).toContain(`flexWrap: 'wrap'`)
-    expect(topBarBlock).toContain(`containerType: 'inline-size'`)
-
-    const topRightBlock = extractStyleCallBlock(source, 'floatingTopRight')
-    expect(topRightBlock).not.toContain(`position: 'absolute'`)
-
-    const diffWrapperBlock = extractStyleCallBlock(diffToolbarSource, 'toolbarWrapper')
-    expect(diffWrapperBlock).not.toContain(`position: 'absolute'`)
-
-    const labelBlock = extractStyleCallBlock(source, 'artifactMenuTriggerLabel')
-    expect(labelBlock).toContain(`display: 'none'`)
-    expect(source).toMatch(/globalStyle\(`\$\{hasFloatingToolbar\} \$\{htmlControls\}`/u)
+  it('lets the version selector scroll while the file actions stay visible', () => {
+    const actions = extractStyleCallBlock(source, 'fileActions')
+    expect(actions).toContain('flexShrink: 0')
+    const toolbar = extractStyleCallBlock(diffToolbarSource, 'toolbar')
+    expect(toolbar).toContain('minWidth: 0')
+    expect(toolbar).toContain(`overflowX: 'auto'`)
+    expect(source).not.toContain('--file-viewer-top-clearance')
   })
 
   it('pins toggleViewContainer and splitPaneStage with hidden overflow and constrains splitPane height', () => {

@@ -668,7 +668,7 @@ describe('FileViewer HTML', () => {
     held.resolve(workingPreview('<h1 id="fresh">Title</h1>', 'after'))
     await vi.advanceTimersByTimeAsync(50)
     expect(consume).toHaveBeenCalledExactlyOnceWith(2)
-    expect(scrollToId).toHaveBeenCalledExactlyOnceWith('<h1 id="fresh">Title</h1>', 'fresh', expect.any(Number))
+    expect(scrollToId).toHaveBeenCalledExactlyOnceWith('<h1 id="fresh">Title</h1>', 'fresh', undefined)
   })
 
   it('preserves a line jump for fresh Source when a replacement retires the current bytes', async () => {

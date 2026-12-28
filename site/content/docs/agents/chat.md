@@ -78,7 +78,7 @@ To keep a tool result or a local image beside the chat, click **Open in Tab** in
 
 If an image in a tool result exceeds 5.25 MiB, LeapMux shows a placeholder. LeapMux does not load an image from a web address. It shows a link.
 
-On a Mermaid diagram, click **Expand Diagram**. Use **Copy Source** for the diagram text or **Download SVG** for the drawing. **Open in Tab** saves the diagram as an [artifact](/docs/workspace/artifacts/) the first time and opens the saved version after that.
+On a Mermaid diagram, click **Expand Diagram**. Use **Copy Source** for the diagram text or **Download SVG** for the drawing. **Open in Tab** opens the diagram from the conversation. To save a version, click **Turn into Artifact** in the chat. See [Artifacts](/docs/workspace/artifacts/) to manage saved versions.
 
 ## Follow goals, to-dos, and subagents
 

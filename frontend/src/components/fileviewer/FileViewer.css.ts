@@ -1,12 +1,11 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
+import * as viewer from '~/components/common/ViewerHeader.css'
 import { codeTypography } from '~/styles/codeBlock'
 import { controlReset } from '~/styles/shared.css'
-import { breakpoints, floatingToolbarButtonSize, floatingToolbarClearance, iconButtonHover } from '~/styles/tokens'
-
-const fileViewerTopBarContainer = 'file-viewer-top-bar'
-const topBarClearance = `var(--file-viewer-top-clearance, ${floatingToolbarClearance})`
+import { floatingToolbarButtonSize, iconButtonHover } from '~/styles/tokens'
+import * as diffMode from './DiffModeToolbar.css'
 
 export const container = style({
   display: 'flex',
@@ -34,24 +33,11 @@ export const htmlPreviewBody = style({
   padding: '0 var(--space-3) var(--space-3)',
 })
 
-// Marker class applied to `content` when an outer floating toolbar is visible.
-export const hasFloatingToolbar = style({})
-
-// Clear the floating top bar when HTML controls render inside FileViewer.
-globalStyle(`${hasFloatingToolbar} ${htmlControls}`, {
-  paddingTop: topBarClearance,
-})
-
 // Remove border/margin from diff views when used inside the file viewer.
 globalStyle(`${content} ${diffContainer}`, {
   border: 'none',
   borderRadius: 0,
   marginTop: 0,
-})
-
-// Add toolbar clearance to diff views when an outer toolbar is present.
-globalStyle(`${hasFloatingToolbar} ${diffContainer}`, {
-  paddingTop: topBarClearance,
 })
 
 export const statusBar = style({
@@ -196,12 +182,6 @@ export const textViewContainer = style({
   overflow: 'auto',
 })
 
-// Add toolbar clearance to code view when an outer toolbar is present
-// (direct child only — excludes text views nested inside toggleViewContainer).
-globalStyle(`${hasFloatingToolbar} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: topBarClearance,
-})
-
 // Container for views that have a render/source toggle (markdown, SVG)
 export const toggleViewContainer = style({
   position: 'relative',
@@ -209,49 +189,57 @@ export const toggleViewContainer = style({
   overflow: 'hidden',
 })
 
-// Single coordinated floating chrome bar at the top of the file viewer.
-// Hosting `DiffModeToolbar` and `floatingTopRight` inside one wrapping flex
-// container guarantees they never overlap at any pane width.
-export const floatingTopBar = style({
-  position: 'absolute',
-  top: 'var(--space-2)',
-  left: 'var(--space-3)',
-  right: 'var(--space-3)',
-  zIndex: 10,
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  justifyContent: 'flex-end',
-  gap: 'var(--space-2)',
-  pointerEvents: 'none',
+export const fileHeader = style({
   containerType: 'inline-size',
-  containerName: fileViewerTopBarContainer,
+  selectors: {
+    '&&': { flexWrap: 'wrap', rowGap: 'var(--space-1)' },
+  },
 })
 
-// Right-hand cluster inside `floatingTopBar` that hosts the optional view-mode
-// toggle row, the artifact promotion trigger, and the file-actions menu.
-export const floatingTopRight = style({
+// Allow the file actions to stay beside the title when the version
+// selector needs a row of its own.
+globalStyle(`.${fileHeader} .${viewer.controls}`, {
+  display: 'contents',
+})
+
+globalStyle(`.${fileHeader} .${viewer.leading}`, {
+  flexBasis: 'min(5rem, 25%)',
+})
+
+const secondRow = { order: 1, marginInline: 'auto' }
+
+globalStyle(`.${fileHeader} .${diffMode.toolbar}`, {
+  'maxWidth': '100%',
+  '@container': {
+    '(max-width: 22rem)': secondRow,
+  },
+})
+
+// The two extra comparison buttons need more room than the base selector.
+globalStyle(`.${fileHeader} .${diffMode.toolbar}:has(.${diffMode.separator})`, {
+  '@container': {
+    '(max-width: 34rem)': secondRow,
+  },
+})
+
+globalStyle(`.${fileHeader} .${diffMode.toolbarButton}`, {
+  '@container': {
+    '(max-width: 24rem)': { paddingInline: 'var(--space-1)' },
+  },
+})
+
+export const fileActions = style({
   display: 'flex',
   alignItems: 'center',
-  gap: 'var(--space-2)',
+  gap: 'var(--space-1)',
   flexShrink: 0,
-  maxWidth: '100%',
-  pointerEvents: 'auto',
 })
 
-// Segmented view-mode toggle row. Placement is owned by the parent
-// `floatingTopRight` slot; this style only handles the segmented-button
-// chrome.
 export const viewToggle = style({
-  'display': 'flex',
-  'borderRadius': 'var(--radius-small)',
-  'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--card)',
-  'opacity': 0.8,
-  'transition': 'opacity var(--transition)',
-  ':hover': {
-    opacity: 1,
-  },
+  display: 'flex',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
 })
 
 export const viewToggleButton = style([
@@ -284,60 +272,9 @@ export const viewToggleActive = style({
   'color': 'var(--foreground)',
 })
 
-export const artifactMenuTrigger = style([
-  controlReset,
-  {
-    'boxSizing': 'border-box',
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'justifyContent': 'center',
-    'gap': 'var(--space-1)',
-    'height': floatingToolbarButtonSize,
-    'paddingInline': 'var(--space-2)',
-    'borderRadius': 'var(--radius-small)',
-    'border': '1px solid var(--border)',
-    'backgroundColor': 'var(--card)',
-    'color': 'var(--muted-foreground)',
-    'fontSize': 'var(--text-8)',
-    'fontWeight': 500,
-    'whiteSpace': 'nowrap',
-    'cursor': 'pointer',
-    'opacity': 0.85,
-    'transition': 'opacity var(--transition), color 0.1s, background-color 0.1s',
-    ':hover': {
-      opacity: 1,
-      color: 'var(--foreground)',
-    },
-    ':disabled': {
-      opacity: 0.5,
-      cursor: 'not-allowed',
-    },
-    'selectors': {
-      '&:focus-visible': {
-        outline: '2px solid var(--ring, var(--foreground))',
-        outlineOffset: '2px',
-      },
-    },
-    '@container': {
-      [`${fileViewerTopBarContainer} (max-width: ${breakpoints.sm - 1}px)`]: {
-        width: floatingToolbarButtonSize,
-        paddingInline: 0,
-      },
-    },
-  },
-])
-
-export const artifactMenuTriggerLabel = style({
-  '@container': {
-    [`${fileViewerTopBarContainer} (max-width: ${breakpoints.sm - 1}px)`]: {
-      display: 'none',
-    },
-  },
-})
-
 export const markdownContainer = style({
   boxSizing: 'border-box',
-  padding: `${topBarClearance} var(--space-4) var(--space-4)`,
+  padding: 'var(--space-4)',
   overflow: 'auto',
   height: '100%',
   vars: {
@@ -398,17 +335,4 @@ globalStyle(`${textViewContainer} ${codeViewContainer}, ${splitPane} ${codeViewC
   borderRadius: 0,
   marginTop: 0,
   overflow: 'visible',
-})
-
-// Add toolbar clearance inside toggleViewContainer (ViewToggle always present).
-globalStyle(`${toggleViewContainer} ${splitPaneMarkdown}`, {
-  paddingTop: topBarClearance,
-})
-
-globalStyle(`${toggleViewContainer} ${splitPane} ${codeViewContainer}`, {
-  paddingTop: topBarClearance,
-})
-
-globalStyle(`${toggleViewContainer} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: topBarClearance,
 })

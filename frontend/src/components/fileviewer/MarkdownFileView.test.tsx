@@ -678,7 +678,7 @@ describe('MarkdownFileView floating table of contents', () => {
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Architecture')
 
-      // Re-expand and switch render -> split -> verify split pane keeps splitPaneMarkdown padding outside renderedContentEl and syncs source line with clearance.
+      // Re-expand and switch render -> split -> verify split pane keeps splitPaneMarkdown padding outside renderedContentEl and syncs the source line.
       fireEvent.click(view.getByTestId('markdown-toc-restore'))
       setMode('split')
       await settleWorkerReplies()
@@ -712,7 +712,7 @@ describe('MarkdownFileView floating table of contents', () => {
     }
   })
 
-  it('forwards custom topClearancePx to the synced split TextFileView scroll clearance', async () => {
+  it('aligns a source line with the start of the split pane after a table of contents jump', async () => {
     const originalResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const docText = ['# Top', '', 'Intro.', '', '## Target', '', 'Body.'].join('\n')
@@ -724,7 +724,6 @@ describe('MarkdownFileView floating table of contents', () => {
           filePath="GUIDE.md"
           totalSize={content.length}
           mode="split"
-          topClearancePx={104}
         />
       ))
       await settleWorkerReplies()
@@ -750,7 +749,7 @@ describe('MarkdownFileView floating table of contents', () => {
 
       fireEvent.click(view.getAllByTestId('markdown-toc-item')[1]!)
       await waitFor(() => {
-        expect(sourcePane.scrollTop).toBe(400)
+        expect(sourcePane.scrollTop).toBe(504)
       })
       styleSpy.mockRestore()
       view.unmount()

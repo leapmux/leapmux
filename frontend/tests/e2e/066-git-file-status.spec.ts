@@ -358,18 +358,12 @@ test.describe('Git File Status', () => {
     await expect(page.locator('[data-testid="diff-mode-toolbar"]')).toBeVisible()
   })
 
-  test('diff mode toolbar and top-right actions do not overlap in a split tile', async ({ page, authenticatedWorkspace }) => {
-    void authenticatedWorkspace
-
-    await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
-
-    // Open a changed file and wait for its diff viewer to settle, then split
-    // vertically so the viewer sits inside a ~450px tiled pane where
-    // independent absolute overlays collide.
+  test('shows every Git comparison and file action in a split tile', async ({ page, authenticatedWorkspace }) => {
+    const dir = authenticatedWorkspace.workingDir!
+    writeFileSync(join(dir, 'file_a.txt'), 'another working change\n')
+    await refreshFilesGitStatus(page)
     await page.locator('[data-testid="files-filter-changed"]').click()
-    const changedFile = treeRow(page, 'file_b.txt')
-    await expect(changedFile).toBeVisible()
-    await changedFile.click()
+    await treeRow(page, 'file_a.txt').click()
 
     const tile = page.locator('[data-testid="tile"]').first()
     const toolbar = tile.locator('[data-testid="diff-mode-toolbar"]:visible').first()
@@ -383,6 +377,12 @@ test.describe('Git File Status', () => {
     await expect(toolbar).toBeVisible()
     await expect(saveArtifact).toBeVisible()
     await expect(actionsTrigger).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: 'vs Staged' })).toBeVisible()
+    await expect(toolbar.getByRole('button')).toHaveCount(6)
+    expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    const header = visibleOnly(tile.getByTestId('file-viewer-top-bar'))
+    await expect(header.getByRole('heading')).toHaveText('file_a.txt')
+    expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
 
     const boxesOverlap = (
       a: { x: number, y: number, width: number, height: number },

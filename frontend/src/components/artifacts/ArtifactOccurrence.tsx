@@ -144,16 +144,14 @@ export function ArtifactOccurrence(props: {
       props.context?.open?.(nextAddress)
   }
 
-  const openInTab = () => {
+  const openSaved = () => {
     const current = address()
     if (current)
       props.context?.open?.(current)
-    else if (canSave() && !saving())
-      void turnIntoArtifact()
   }
 
-  const tabAction = () => !props.measure && props.context?.open && (address() || (canSave() && !saving()))
-    ? openInTab
+  const tabAction = () => !props.measure && props.context?.open && address()
+    ? openSaved
     : undefined
 
   const promotion = (): ArtifactPromotion | undefined => {

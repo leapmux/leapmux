@@ -23,7 +23,6 @@ import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Sw
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
-import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -31,6 +30,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -51,14 +51,10 @@ import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionOutline,
   artifactDocumentContent,
-  artifactHeaderControls,
   artifactHeaderDivider,
-  artifactHeaderLeading,
   artifactHeaderTextButton,
-  artifactHeaderTitle,
   artifactReader,
   artifactReaderBody,
-  artifactReaderHeader,
   artifactReaderPane,
   artifactReaderStage,
   artifactScroll,
@@ -658,92 +654,83 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           : undefined}
         data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
       >
-        <header class={artifactReaderHeader} data-testid="artifact-tab-header">
-          <div class={artifactHeaderLeading}>
-            <Switch fallback={versionMenu()}>
-              <Match when={!embedded()}>
-                <h2 class={artifactHeaderTitle}>
-                  <ClippedText text={title()} focusWhenClipped />
-                </h2>
-                {versionMenu()}
-              </Match>
-              <Match when={!compact()}>{props.embeddedBreadcrumb?.()}</Match>
-            </Switch>
-          </div>
-          <div class={artifactHeaderControls}>
-            <Show when={embedded() && !compact()}>
-              <Show when={props.embeddedStepping}>
-                {stepping => (
-                  <>
-                    <ArtifactSteppingControls stepping={stepping()} />
-                    <span class={artifactHeaderDivider} aria-hidden="true" />
-                  </>
-                )}
-              </Show>
-              {versionMenu()}
-            </Show>
-            <Show when={hasViewToggle()}>
-              <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
-            </Show>
-            <Show when={!compact() && hasViewToggle()}>
-              <span class={artifactHeaderDivider} aria-hidden="true" />
-            </Show>
-            <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
-              <IconButton
-                icon={Copy}
-                size="lg"
-                title="Copy Source"
-                state={body()?.representation === ArtifactRepresentation.SOURCE
-                  ? IconButtonState.Enabled
-                  : IconButtonState.Disabled}
-                onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
-              />
-            </Show>
-            <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
-              <ArtifactHeaderLinkButton
-                compact={compact()}
-                icon={Globe}
-                label="Browser"
-                tooltip={browserProvenance()?.sanitizedUrl
-                  ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
-                  : 'Open in Browser'}
-                testId="artifact-open-provenance-browser"
-                onClick={() => {
-                  const prov = browserProvenance()
-                  if (prov)
-                    props.onOpenProvenanceInBrowser?.(prov)
-                }}
-              />
-            </Show>
-            <Show when={origin()?.agentId && props.backToMessage}>
-              <ArtifactHeaderLinkButton
-                compact={compact()}
-                icon={CornerUpLeft}
-                label="Message"
-                tooltip="Back to Message"
-                onClick={() => void backToMessage()}
-              />
-            </Show>
-            {renderReaderActions(headerActions(), false)}
-            <Show when={menuActions().some(action => action.visible())}>
-              <DropdownMenu trigger={trigger => (
-                <IconButton
-                  {...trigger}
-                  ref={(element) => {
-                    trigger.ref(element)
-                    moreTrigger = element
-                  }}
-                  icon={Ellipsis}
-                  size="lg"
-                  title="More Artifact Actions"
-                />
+        <ViewerHeader
+          testId="artifact-tab-header"
+          title={embedded() ? undefined : title()}
+          leading={embedded() && !compact() ? props.embeddedBreadcrumb?.() : versionMenu()}
+        >
+          <Show when={embedded() && !compact()}>
+            <Show when={props.embeddedStepping}>
+              {stepping => (
+                <>
+                  <ArtifactSteppingControls stepping={stepping()} />
+                  <span class={artifactHeaderDivider} aria-hidden="true" />
+                </>
               )}
-              >
-                {renderReaderActions(menuActions(), true)}
-              </DropdownMenu>
             </Show>
-          </div>
-        </header>
+            {versionMenu()}
+          </Show>
+          <Show when={hasViewToggle()}>
+            <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
+          </Show>
+          <Show when={!compact() && hasViewToggle()}>
+            <span class={artifactHeaderDivider} aria-hidden="true" />
+          </Show>
+          <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
+            <IconButton
+              icon={Copy}
+              size="lg"
+              title="Copy Source"
+              state={body()?.representation === ArtifactRepresentation.SOURCE
+                ? IconButtonState.Enabled
+                : IconButtonState.Disabled}
+              onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
+            />
+          </Show>
+          <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
+            <ArtifactHeaderLinkButton
+              compact={compact()}
+              icon={Globe}
+              label="Browser"
+              tooltip={browserProvenance()?.sanitizedUrl
+                ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
+                : 'Open in Browser'}
+              testId="artifact-open-provenance-browser"
+              onClick={() => {
+                const prov = browserProvenance()
+                if (prov)
+                  props.onOpenProvenanceInBrowser?.(prov)
+              }}
+            />
+          </Show>
+          <Show when={origin()?.agentId && props.backToMessage}>
+            <ArtifactHeaderLinkButton
+              compact={compact()}
+              icon={CornerUpLeft}
+              label="Message"
+              tooltip="Back to Message"
+              onClick={() => void backToMessage()}
+            />
+          </Show>
+          {renderReaderActions(headerActions(), false)}
+          <Show when={menuActions().some(action => action.visible())}>
+            <DropdownMenu trigger={trigger => (
+              <IconButton
+                {...trigger}
+                ref={(element) => {
+                  trigger.ref(element)
+                  moreTrigger = element
+                }}
+                icon={Ellipsis}
+                size="lg"
+                title="More Artifact Actions"
+              />
+            )}
+            >
+              {renderReaderActions(menuActions(), true)}
+            </DropdownMenu>
+          </Show>
+        </ViewerHeader>
         <div class={artifactReaderStage}>
           <div
             ref={setBodyEl}

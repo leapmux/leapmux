@@ -16,7 +16,6 @@ import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { isCodeGutterEventPath } from './codeGutter'
 import * as styles from './FileViewer.css'
 
@@ -96,7 +95,6 @@ export function TextFileView(props: {
   selectionOrigin?: TextSelectionOrigin | undefined
   onSelectedLinesChange?: ((range: LineRange | null, origin: TextSelectionOrigin) => void) | undefined
   scrollToLine?: { line: number, nonce: number } | undefined
-  scrollClearancePx?: number | undefined
   onProgrammaticScroll?: (() => void) | undefined
   containerClass?: string | undefined
   containerRef?: ((el: HTMLDivElement) => void) | undefined
@@ -270,7 +268,6 @@ export function TextFileView(props: {
           selectableLines={true}
           onUserSelectLines={handleUserSelectLines}
           scrollToLine={effectiveScrollToLine()}
-          scrollClearancePx={props.scrollClearancePx ?? floatingToolbarClearancePx}
           onProgrammaticScroll={props.onProgrammaticScroll}
         />
       </SelectionQuotePopover>

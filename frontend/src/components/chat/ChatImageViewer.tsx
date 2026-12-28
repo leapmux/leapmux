@@ -5,11 +5,14 @@ import { createEffect, createMemo, createSignal, Match, on, onCleanup, Switch } 
 import { PanZoomImage } from '~/components/common/PanZoomImage'
 import * as styles from '~/components/fileviewer/FileViewer.css'
 import { decodeImageBytes } from '~/lib/imageBlocks'
+import { mermaidDiagrams } from '~/lib/markdownSegments'
+import { getCachedMarkdownDocument, requestMarkdownDocument } from '~/lib/renderMarkdown'
+import { requestMermaidSvg } from '~/lib/renderMermaid'
 import { resolveChatImage } from './chatImageResolve'
+import { MermaidViewport } from './MermaidBlock'
 
 /**
- * The body of an IMAGE tab: one image an agent returned, resolved from the
- * message it arrived in.
+ * An IMAGE tab resolves a tool image or Mermaid diagram from its message.
  *
  * The tab stores only `(agentId, seq, imageIndex)`, so this component does the
  * finding -- from the chat store's loaded window when the message is still
@@ -90,8 +93,38 @@ export function ChatImageViewer(props: {
       : undefined
   }
 
+  // Once the document is ready, stop tracking unrelated Markdown worker
+  // completions. A new message must not reset a diagram's zoom or pan.
+  const diagramSource = createMemo(() => {
+    const current = resolution()
+    if (current.status !== 'markdown')
+      return undefined
+    const options = { artifactBlocks: true }
+    const document = getCachedMarkdownDocument(current.text, options)
+      ?? requestMarkdownDocument(current.text, undefined, options)
+    if (!document)
+      return undefined
+    const segment = document.kind === 'rich' ? mermaidDiagrams(document.segments)[current.index] : undefined
+    return segment && !segment.open ? { source: segment.source, createdAt: current.createdAt } : null
+  })
+  const diagram = createMemo(() => {
+    const input = diagramSource()
+    if (!input)
+      return input
+    const result = requestMermaidSvg(input.source, { createdAt: input.createdAt })
+    if (!result)
+      return undefined
+    return result.ok ? { result, source: input.source } : null
+  })
+
   return (
     <Switch fallback={<div class={styles.loadingState}>Loading image…</div>}>
+      <Match when={diagram()}>
+        {shown => <MermaidViewport result={shown().result} source={shown().source} />}
+      </Match>
+      <Match when={diagram() === null}>
+        <div class={styles.errorState}>This diagram is unavailable.</div>
+      </Match>
       <Match when={bytes()}>
         {decoded => (
           <PanZoomImage

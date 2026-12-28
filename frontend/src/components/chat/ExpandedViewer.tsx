@@ -13,7 +13,7 @@ export function ExpandedViewer(props: {
 }) {
   return (
     <Portal>
-      <Dialog huge title={props.title} onClose={props.onClose} data-testid={props.testId}>
+      <Dialog huge viewer title={props.title} onClose={props.onClose} data-testid={props.testId}>
         <div class={expandedBody}>{props.children}</div>
       </Dialog>
     </Portal>

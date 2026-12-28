@@ -1,4 +1,5 @@
 import type { MessageContextResolver, ResolvedMessage } from './messageContextResolver'
+import type { ChatRow } from './model/row'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ImageResultSource } from '~/lib/imageBlocks'
 import { createLogger } from '~/lib/logger'
@@ -13,6 +14,7 @@ export type ChatImageResolution
   = | { status: 'pending' }
   /** The image is available. */
     | { status: 'ready', source: ImageResultSource }
+    | { status: 'markdown', text: string, createdAt: string, index: number }
   /**
    * The message resolved and holds no image at that index -- it was deleted,
    * the seqs moved under the tab, or the provider now walks the blocks
@@ -41,6 +43,10 @@ export interface ImageExtractionSources {
 }
 
 export function messageToolResultImages(message: AgentChatMessage, sources: ImageExtractionSources = {}): ImageResultSource[] {
+  return imagesForRow(messageImageRow(message, sources))
+}
+
+function messageImageRow(message: AgentChatMessage, sources: ImageExtractionSources): ChatRow | null {
   // The extraction guards the PLUGIN call, and two unguarded plugin calls run before
   // it: `resolveMessage` inside the supplemental merge, and `classify`. A frame that
   // makes either one throw used to degrade to no images; without this it reaches the
@@ -70,11 +76,11 @@ export function messageToolResultImages(message: AgentChatMessage, sources: Imag
         visibleRows: { request: false },
       },
     })
-    return imagesForRow(extractedRow(extraction))
+    return extractedRow(extraction)
   }
   catch (err) {
     logger.warn('image extraction failed', { id: message.id, err })
-    return []
+    return null
   }
 }
 
@@ -110,10 +116,15 @@ export async function resolveChatImage(
         }
       }
       const current = messages.resolvedMessage(resolved.message, resolved.original)
-      const source = messageToolResultImages(current.message, {
+      const row = messageImageRow(current.message, {
         resolved: current,
         request: messages.request(identity),
-      })[ref.imageIndex]
+      })
+      // Each message has one row kind. Tool rows address their result images,
+      // and assistant text rows address the diagrams in their Markdown.
+      if (row?.kind === 'assistant-text')
+        return { status: 'markdown', text: row.text, createdAt: current.message.createdAt, index: ref.imageIndex }
+      const source = imagesForRow(row)[ref.imageIndex]
       if (!source)
         return { status: 'gone' }
       if (!source.data && !source.url && source.filePath)

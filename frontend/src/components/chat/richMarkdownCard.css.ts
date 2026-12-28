@@ -46,7 +46,8 @@ export const headerRight = style({
 export const expandedBody = style({
   position: 'relative',
   width: '100%',
-  height: 'min(75vh, 720px)',
+  flex: 1,
+  minHeight: 0,
   overflow: 'hidden',
   backgroundColor: 'var(--pele-bg)',
   border: '1px solid var(--border)',

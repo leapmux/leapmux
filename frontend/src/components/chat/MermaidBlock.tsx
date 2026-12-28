@@ -303,7 +303,6 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
 
   let cardEl: HTMLDivElement | undefined
   let inlineSvgEl: SVGSVGElement | undefined
-  let dialogSvgEl: SVGSVGElement | undefined
 
   const selectedView = (): MermaidViewMode => {
     const stored = props.context?.getBlockUiState?.(props.blockKey)
@@ -389,7 +388,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
 
   const handleDownload = () => {
     downloadMermaidSvg({
-      svgEl: dialogSvgEl ?? inlineSvgEl,
+      svgEl: inlineSvgEl,
       svgMarkup: okResult()?.svg,
       hostParent: cardEl,
     })
@@ -520,32 +519,54 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
         {ok => (
           <ExpandedViewer title="Mermaid diagram" onClose={closeExpanded} testId="mermaid-expand-dialog">
             <MarkdownLocalLinkProvider value={dialogLocalLinks}>
-              <PanZoomViewport
-                allowTextSelection
-                contentSize={{ w: ok().width, h: ok().height }}
+              <MermaidViewport
+                result={ok()}
+                source={source()}
+                disableLinkTooltips={props.disableLinkTooltips}
                 extraActions={(
-                  <>
-                    <CopySourceButton copied={copied()} onClick={copy} />
-                    <DownloadSvgButton onClick={handleDownload} />
-                    <Show when={props.openInTab} keyed>
-                      {open => <OpenInTabButton close={closeExpanded} open={open} />}
-                    </Show>
-                  </>
+                  <Show when={props.openInTab} keyed>
+                    {open => <OpenInTabButton close={closeExpanded} open={open} />}
+                  </Show>
                 )}
-              >
-                <MermaidSvgStage
-                  svg={ok().svg}
-                  class={styles.expandedSvgStage}
-                  interactive
-                  disableLinkTooltips={props.disableLinkTooltips === true}
-                  naturalSize={{ w: ok().width, h: ok().height }}
-                  onSvgMount={(el) => { dialogSvgEl = el }}
-                />
-              </PanZoomViewport>
+              />
             </MarkdownLocalLinkProvider>
           </ExpandedViewer>
         )}
       </Show>
     </Show>
+  )
+}
+
+/** The same zoomable, interactive diagram in the expanded viewer and in a tab. */
+export function MermaidViewport(props: {
+  result: Extract<MermaidRenderResult, { ok: true }>
+  source: string
+  disableLinkTooltips?: boolean | undefined
+  extraActions?: JSX.Element
+}) {
+  let svgEl: SVGSVGElement | undefined
+  const { copied, copy } = useCopyButton(() => props.source)
+  const size = createMemo(() => ({ w: props.result.width, h: props.result.height }))
+  return (
+    <PanZoomViewport
+      allowTextSelection
+      contentSize={size()}
+      extraActions={(
+        <>
+          <CopySourceButton copied={copied()} onClick={copy} />
+          <DownloadSvgButton onClick={() => downloadMermaidSvg({ svgEl, svgMarkup: props.result.svg })} />
+          {props.extraActions}
+        </>
+      )}
+    >
+      <MermaidSvgStage
+        svg={props.result.svg}
+        class={styles.expandedSvgStage}
+        interactive
+        disableLinkTooltips={props.disableLinkTooltips === true}
+        naturalSize={size()}
+        onSvgMount={(el) => { svgEl = el }}
+      />
+    </PanZoomViewport>
   )
 }

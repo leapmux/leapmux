@@ -14,7 +14,6 @@ import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { TextFileView } from './TextFileView'
 
@@ -74,7 +73,6 @@ export function HtmlFileView(props: {
   onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
   readiness?: RenderReadiness | undefined
   isTruncated?: boolean | undefined
-  topClearancePx?: number | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
@@ -148,7 +146,7 @@ export function HtmlFileView(props: {
     const handle = anchorHandle()
     if (handle.status === 'loading')
       return
-    if (target.fragment && handle.status === 'ready' && handle.scrollToId(target.fragment, props.topClearancePx ?? floatingToolbarClearancePx)) {
+    if (target.fragment && handle.status === 'ready' && handle.scrollToId(target.fragment)) {
       lastHandledNonce = target.nonce
       props.onNavigationConsumed?.(target.nonce)
       return
@@ -223,7 +221,6 @@ export function HtmlFileView(props: {
             filePath={props.filePath}
             visible={props.visible}
             isTruncated={props.isTruncated}
-            scrollClearancePx={props.topClearancePx}
             navigationTarget={sourceNavigationTarget()}
             onNavigationConsumed={(nonce) => {
               lastHandledNonce = nonce

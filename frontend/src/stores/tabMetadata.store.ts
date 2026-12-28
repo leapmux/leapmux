@@ -271,7 +271,7 @@ export interface ImageMeta {
   imageAgentId?: string | undefined
   /** Per-agent message seq. */
   imageSeq?: bigint | undefined
-  /** Which image of that message, in `imagesForRow` order. */
+  /** Index in `imagesForRow` for a tool result or `mermaidDiagrams` for assistant text. */
   imageIndex?: number | undefined
 }
 

@@ -540,8 +540,8 @@ message FileTabPayload {
   string file_path = 1;
 }
 
-// ImageTabPayload addresses an image the agent returned inside one chat
-// message, so the tab can re-fetch it without ever storing the pixels.
+// ImageTabPayload identifies a tool image or a Mermaid diagram in one chat
+// message. The tab reads the message to recover the pixels or diagram source.
 //
 // Storing the base64 here would put a screenshot in the tab layer, and
 // re-fetching costs one GetAgentMessages lookup the landmark labels already
@@ -554,9 +554,8 @@ message ImageTabPayload {
   string agent_id = 1;
   // Per-agent message seq -- the same addressing the landmark labels use.
   int64 seq = 2;
-  // Which image of that message, as the browser's `imagesForIR` orders
-  // them. Both the row that rendered the image and this tab run that one
-  // function, so the index cannot mean two things.
+  // Zero-based index within the message. For a tool result the client uses
+  // imagesForRow order. For assistant text it uses mermaidDiagrams order.
   int32 image_index = 3;
   // Display name for the tab strip. Derived once at open time from whatever
   // the provider knew (a tool name, a file basename); there is nothing on the

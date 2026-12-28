@@ -13,6 +13,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
+import * as viewerStyles from '~/components/common/ViewerHeader.css'
 import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import { groupEntryName, isArtifactGroupFolder, isArtifactGroupLeaf } from './artifactGroupData'
 import * as styles from './artifactGroupTab.css'
@@ -25,7 +26,7 @@ import {
   selectionNodeKey,
 } from './artifactGroupTreeState'
 import { artifactKindIcon } from './artifactKind'
-import { artifactActionOutline, artifactGroupFolderIcon, artifactHeaderControls } from './artifacts.css'
+import { artifactActionOutline, artifactGroupFolderIcon } from './artifacts.css'
 
 export interface ArtifactGroupHeaderAction {
   label: string
@@ -141,7 +142,7 @@ export function ArtifactGroupMobileBar(props: ArtifactGroupMobileBarProps): JSX.
         <Show
           when={props.stepping}
           fallback={(
-            <span class={artifactHeaderControls}>
+            <span class={viewerStyles.controls}>
               <For each={props.actions}>
                 {action => (
                   <Show when={action.visible()}>
@@ -161,7 +162,7 @@ export function ArtifactGroupMobileBar(props: ArtifactGroupMobileBarProps): JSX.
           )}
         >
           {place => (
-            <span class={artifactHeaderControls}>
+            <span class={viewerStyles.controls}>
               <Tooltip text="Previous Item" ariaLabel>
                 <button type="button" class={artifactActionOutline} disabled={!place().hasPrev} onClick={() => props.onStep(-1)}>Prev</button>
               </Tooltip>
