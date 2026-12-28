@@ -83,8 +83,9 @@ test.describe('Worker visual identity and customization', () => {
             const frame = svg.viewBox.baseVal
             return { top: y, bottom: frame.height - y - height, left: x, right: frame.width - x - width }
           })
-          expect(Math.min(top, bottom, left, right), os).toBeGreaterThanOrEqual(2)
+          expect(Math.min(top, bottom), os).toBeGreaterThanOrEqual(2)
           expect(Math.max(top, bottom), os).toBeLessThanOrEqual(3)
+          expect(Math.min(left, right), os).toBeGreaterThanOrEqual(os === 'macos' ? 3.5 : 2)
           expect(Math.max(left, right), os).toBeLessThanOrEqual(os === 'macos' ? 4 : 3)
           expect(Math.abs(left - right), os).toBeLessThanOrEqual(0.5)
           expect(Math.abs(top - bottom), os).toBeLessThanOrEqual(0.5)
