@@ -179,9 +179,9 @@ Events do not state the present. For that, run `leapmux agent list --workspace s
 
 ### Tell the user something
 
+To show progress on your tab, follow [Tab status](tab-status.md) (`leapmux guide tab-status`). Send a notification only when the user needs a separate alert.
+
 ```sh
-leapmux tab status set self "Running the tests" --progress 40
-leapmux tab status clear self
 leapmux notify "Tests passed" --body "All checks pass"
 ```
 

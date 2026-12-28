@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "让编程智能体学会使用 LeapMux：将任务拆分给多个智能体、听取其他智能体的意见、移交工作，以及发布 artifact。本页还介绍技能的安装与更新。"
 type: docs
 weight: 7
-source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
+source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 ---
 
 借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含七个技能。
@@ -20,6 +20,8 @@ source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
 | 换用另一个智能体继续工作 | `/leapmux-handoff --provider codex Finish the tests` | 打开一个新的智能体，并附上工作摘要；您的智能体随即停止。 |
 | 保存计划、报告或界面原型 | `/leapmux-artifacts Write a migration plan` | 结果以带有版本记录的 [artifact](/docs/workspace/artifacts/) 形式打开。 |
 | 了解 LeapMux 的功能或修复问题 | `/leapmux-help Why is my machine offline?` | 您的智能体会阅读本文档，并进行不更改任何内容的检查。 |
+
+多个智能体协作时，每个智能体都可以在[自己的标签页标题旁显示状态](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，说明自己正在做什么。负责协调的智能体在标签页上显示的计数只反映当前阶段的进度。例如，`2/3 reviews` 表示三个审查智能体中已有两个提交了报告。负责协调的智能体还需要核实报告中指出的问题。
 
 第七个技能 `leapmux` 说明 `leapmux` 命令的用法。其他技能都会用到它。当您提出其他请求时，例如“打开终端并启动开发服务器”，智能体也会读取它。
 
@@ -83,7 +85,7 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 该技能的其他页面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [选择智能体](/skills/leapmux/references/choose-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [选择智能体](/skills/leapmux/references/choose-agents.md)、[标签页状态](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式与限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [审查的 schema](/skills/leapmux-review/references/review-schemas.md) |

@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、アーティファクトの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
 type: docs
 weight: 7
-source_blob: b596cb38be474309e920e2d816b5b6f4bb128f15
+source_blob: b422d525f97aea86513b8b70cb5d94eb8456137c
 ---
 
 Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージェントが実行できるようになります。エージェントは、ほかのエージェントを起動し、完了を待ち、質問に答え、それぞれの作業を統合します。スキルとは、コーディングエージェントが必要なときに読む、指示が書かれたテキストファイルです。LeapMuxには7つのスキルが含まれています。
@@ -20,6 +20,8 @@ Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージ
 | 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが起動し、依頼したエージェントは停止します。 |
 | 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[アーティファクト](/docs/workspace/artifacts/)として開きます。 |
 | LeapMuxについて調べる、または問題を解決する | `/leapmux-help Why is my machine offline?` | 依頼したエージェントがこのドキュメントを読み、何も変更せずに状況を確認します。 |
+
+複数のエージェントが連携する場合、各エージェントは[タブのタイトルの横に表示されるステータス](/docs/cli/inside-a-tab/#tell-the-user-what-happens)で作業内容を示せます。作業を取りまとめるエージェントのタブに表示される件数は、現在の工程だけを対象としています。たとえば、`2/3 reviews`は、3つのレビュアーのうち2つがレポートを提出したことを意味します。作業を取りまとめるエージェントは、このあと指摘内容を確認する必要があります。
 
 7つ目のスキル`leapmux`は、`leapmux`コマンドの使い方を説明します。ほかのスキルは、このスキルを使います。「ターミナルを開いて開発サーバーを起動してください」のように別のことを依頼した場合も、エージェントはこのスキルを読みます。
 
@@ -83,7 +85,7 @@ LeapMuxが起動時にホームフォルダーのスキルを更新するのは�
 
 | スキル | スキルの追加ページ |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [エージェントの選び方](/skills/leapmux/references/choose-agents.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [エージェントの選び方](/skills/leapmux/references/choose-agents.md)、[タブのステータス](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [形式と上限](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [レビューのスキーマ](/skills/leapmux-review/references/review-schemas.md) |
