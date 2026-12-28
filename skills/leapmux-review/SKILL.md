@@ -11,7 +11,7 @@ Open one or more agents to review a design, a plan, or a diff. They can create t
 
 Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
-Read `leapmux guide tab-status`. Use `--key leapmux-review` for status updates on your tab.
+Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `--key leapmux-review` for status updates on your tab.
 
 ## 1. Choose the reviewers
 

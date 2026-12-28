@@ -1,11 +1,11 @@
 ---
 name: leapmux
-description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Inside LeapMux, follow `leapmux guide tab-status` when a runbook or assignment gives tab milestones. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
 
-Use the `leapmux` CLI (short alias `lmx`) to control LeapMux: its workspaces, agents, terminals, browser tabs, Git worktrees, and files, on every Worker that the user connected. A Worker is the program that runs agents and terminals on one machine.
+Use the `leapmux` CLI (alias `lmx`) to control workspaces, agents, terminals, browser tabs, Git worktrees, and files on any connected Worker. A Worker runs agents and terminals on one machine.
 
 | You need | Run |
 |---|---|
@@ -27,6 +27,8 @@ leapmux agent providers --json            # the agents that this Worker can star
 - **No Hub answers:** stop, and tell the user. Do not guess an address.
 
 ## 2. Common operations
+
+Inside LeapMux, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`) when a runbook or assignment gives tab milestones. Only the agent running the assignment in its own tab reports progress.
 
 | Goal | Command |
 |---|---|
@@ -69,7 +71,7 @@ A=$(leapmux agent open --child \
 - **Worktree:** `--worktree <branch>` gives the agent its own checkout on a new branch. Use it when more than one agent edits files. A worktree separates files, but it is no sandbox. It also does not contain files that Git ignores, such as `.env` or `node_modules`.
 - **Place:** Tabs open at the top level. Pass `--child` to nest under you, or `--parent <tab>` (`id:<tab>` outside LeapMux). Use `tab set-parent <tab> [parent-tab]` or `--top-level` to reparent or detach.
 - **Supervision:** Child tabs default to `--attention delegated`, quieting UI alerts while `agent requests` and `tree --attention` still report them. Pass `--attention normal` or `muted`, or run `tab set-attention <tab> <mode>`. Detaching resets `delegated` to `normal`.
-- **Tab status:** When a skill asks for status updates, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Report your own phase and include the participant instructions in each brief.
+- **Tab status:** Include the [participant instructions](references/tab-status.md#participant-instructions) in each built-in coordinator brief.
 
 Closing a parent closes every tab below it. Detach a tab first when it must stay open.
 

@@ -24,7 +24,7 @@ Hand your task to an agent of another company with `/leapmux-handoff`. The new a
 | Keep a plan, a report, or a mockup | `/leapmux-artifacts Write a migration plan` | The result opens as an [artifact](/docs/workspace/artifacts/) with versions. |
 | Learn or repair something in LeapMux | `/leapmux-help Why is my machine offline?` | Your agent reads these docs and makes checks that change nothing. |
 
-When agents work together, each can show its activity in the [status beside its tab title](/docs/cli/inside-a-tab/#tell-the-user-what-happens). A count on the coordinating agent's tab covers only the current phase. For example, `2/3 reviews` means that two reviewers have submitted reports. The coordinating agent still needs to check the findings.
+When agents work together, each can show its activity in the [status beside its tab title](/docs/cli/inside-a-tab/#tell-the-user-what-happens). The built-in skills clear these temporary updates at the end of each turn. A count on the coordinating agent's tab covers only the current phase. For example, `2/3 reviews` means that two reviewers have submitted reports. The coordinating agent still needs to check the findings.
 
 The seventh skill, `leapmux`, explains the `leapmux` command. The others use it, and an agent also reads it when you ask for something else, such as "Open a terminal and start the dev server".
 
@@ -33,6 +33,20 @@ The seventh skill, `leapmux`, explains the `leapmux` command. The others use it,
 - The skills use the `leapmux` command. They do not work in the `.AppImage` of LeapMux Desktop, which does not contain it.
 
 [Run Agents in Parallel](/docs/guides/parallel-agents/) and [Get a Second Opinion](/docs/guides/second-opinion-review/) show complete examples.
+
+## Show milestones in your own skills
+
+Give your agent the milestones for the task. The [tab status guide](/skills/leapmux/references/tab-status.md) explains how to report them, including when a skill calls another skill or waits for approval. The CLI includes the guide even if you have never installed the skills.
+
+You can put this rule in your agent instructions, such as `AGENTS.md`.
+
+> When a runbook or assignment gives tab milestones and `LEAPMUX_CONTROL_SOCK` is set and nonempty, run `leapmux guide tab-status` and follow the milestone rules. Only the agent running the assignment in its own tab reports progress.
+
+Then give the agent milestones in a skill or a task description. This example covers a release.
+
+> Report as `release`. Show `Preparing` at 0%, `Verifying` from 20% to 80% by completed check, and `Publishing` at 80%. Show `Released` at 100% only after publication succeeds.
+
+The agent runs the status commands. The final result stays visible on the tab until someone replaces or clears the entry, the tab closes, or its Worker stops.
 
 ## Install the skills
 

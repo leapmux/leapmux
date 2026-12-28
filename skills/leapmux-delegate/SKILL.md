@@ -11,7 +11,7 @@ You are the coordinator. Split the task, give each part to an agent in its own G
 
 Read the **leapmux** skill first. It has the rules for targets, messages, waits, scratch files, permissions, and the removal of a worktree. This skill does not repeat them.
 
-Read `leapmux guide tab-status`. Use `--key leapmux-delegate` for status updates on your tab. Show `Splitting task` while you divide the work.
+Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `--key leapmux-delegate` for status updates on your tab. Show `Splitting task` while you divide the work.
 
 ## 1. Split the task
 
