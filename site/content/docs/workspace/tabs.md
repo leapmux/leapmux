@@ -35,7 +35,9 @@ The tab bar underlines the selected tab. A checkmark identifies the current tab 
 
 A dot on a tab marks something that you did not see yet. The dot disappears when you open the tab.
 
-A script or an agent can [show a status on its tab](/docs/cli/inside-a-tab/). When it reports a percentage, the badge fills as the work progresses. Hover over the badge to read the full status. On a phone, tap the tab name to see the percentage that the ring shows.
+A script or an agent can [show a status on its tab](/docs/cli/inside-a-tab/). When it reports a percentage, the badge fills as the work progresses. On a phone, tap the tab name to see the percentage that the ring shows.
+
+Hover over the tab title or the badge to see the full title, status, and progress together. The tooltip marks pinned tabs and counts direct child tabs across the workspace.
 
 ## Tab notifications
 

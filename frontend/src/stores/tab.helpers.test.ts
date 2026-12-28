@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, isTabWorking, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabProgressView, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, isTabWorking, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDetails, tabDisplayLabel, tabProgressView, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -89,31 +89,6 @@ describe('tabDisplayLabel', () => {
 
   it('prefers an explicit title over ptyTitle (user rename sticks across OSC)', () => {
     expect(tabDisplayLabel(terminal({ title: 'My Shell', ptyTitle: 'live' }))).toBe('My Shell')
-  })
-
-  it('prefers ptyTitle for terminals in tabTooltipText', () => {
-    expect(tabTooltipText(terminal({ title: 'My Shell', ptyTitle: 'live' }))).toBe('live')
-    expect(tabTooltipText(terminal({ title: 'My Shell', ptyTitle: '' }))).toBe('My Shell')
-    expect(tabTooltipText(agent({ title: 'Agent A' }))).toBe('Agent A')
-  })
-
-  /**
-   * `clipped` is for a tooltip that REPEATS its label; it also withholds the
-   * text from a screen reader. A terminal's live OSC title is text the label
-   * never shows, so gating it on the label happening to overflow hid it
-   * outright.
-   */
-  it('returns \'always\' from tabTooltipShowWhen only when the tooltip differs from the label', () => {
-    // A live PTY title behind a user rename: the tooltip carries text the
-    // label does not, so clip detection must not gate it.
-    expect(tabTooltipShowWhen(terminal({ title: 'My Shell', ptyTitle: 'vim src/app.ts' }))).toBe('always')
-    // No PTY title: the tooltip repeats the label, so `clipped` is correct.
-    expect(tabTooltipShowWhen(terminal({ title: 'My Shell', ptyTitle: '' }))).toBe('clipped')
-    // A PTY title that happens to equal the label repeats it too.
-    expect(tabTooltipShowWhen(terminal({ title: 'live', ptyTitle: 'live' }))).toBe('clipped')
-    // Non-terminal tabs never carry a second string.
-    expect(tabTooltipShowWhen(agent({ title: 'Agent A' }))).toBe('clipped')
-    expect(tabTooltipShowWhen(file({ title: 'Renamed', filePath: '/repo/notes.txt' }))).toBe('clipped')
   })
 
   it('treats an empty-string title as no title (falls through to fallbacks)', () => {
@@ -1114,6 +1089,43 @@ describe('openedTerminalMetadata', () => {
     expect('shellStartDir' in openedTerminalMetadata({ title: 't', workingDir: '/w' })).toBe(false)
     expect(openedTerminalMetadata({ title: 't', workingDir: '/w', shellStartDir: '' }).shellStartDir).toBe('/w')
     expect(openedTerminalMetadata({ title: 't', workingDir: '/w', shellStartDir: '/s' }).shellStartDir).toBe('/s')
+  })
+})
+
+describe('tabDetails', () => {
+  it('shows a distinct live terminal title alongside the display title', () => {
+    expect(tabDetails(terminal({ title: 'My Shell', ptyTitle: 'vim src/app.ts' }), 0)).toMatchObject({
+      title: 'My Shell',
+      terminalTitle: 'vim src/app.ts',
+    })
+  })
+
+  it('omits repeated or absent live titles and empty metadata', () => {
+    for (const tab of [
+      terminal({ title: 'Shell', ptyTitle: '' }),
+      terminal({ title: 'Shell', ptyTitle: 'Shell' }),
+      terminal({ ptyTitle: 'Shell' }),
+      agent({ title: 'Shell' }),
+      file({ title: 'Shell', filePath: '/repo/notes.txt' }),
+    ]) {
+      expect(tabDetails(tab, 0)).toEqual({
+        title: 'Shell',
+        terminalTitle: undefined,
+        metadata: '',
+        badge: undefined,
+        description: undefined,
+      })
+    }
+  })
+
+  it('combines pins, child counts and status without reporting a missing percentage as zero', () => {
+    const tab = agent({ pinned: true, tabStatus: { text: 'Working', tone: 'neutral', progressPercent: undefined } })
+    expect(tabDetails(tab, 1)).toMatchObject({
+      metadata: 'Pinned · 1 child tab',
+      description: 'Pinned, 1 child tab, Working',
+    })
+    expect(tabDetails(agent(), 2000).metadata).toBe('2000 child tabs')
+    expect(tabDetails(agent({ pinned: true }), 0).metadata).toBe('Pinned')
   })
 })
 

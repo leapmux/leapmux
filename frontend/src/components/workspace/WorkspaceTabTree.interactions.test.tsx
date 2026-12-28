@@ -2681,6 +2681,33 @@ describe('WorkspaceTabTree tab status', () => {
     expect(within(quiet).queryByRole('progressbar')).toBeNull()
   })
 
+  it('shows direct child counts and status on both hover targets even when collapsed', () => {
+    vi.useFakeTimers()
+    try {
+      renderTabs(() => [
+        { ...makeTab(TabType.AGENT, 'a1', 'Builder'), pinned: true, tabStatus: { text: 'Testing', tone: 'neutral', progressPercent: 42 } },
+        { ...makeTab(TabType.TERMINAL, 't1'), parentTabId: 'a1' },
+        { ...makeTab(TabType.AGENT, 'a2'), nativeRootAgentId: 'a1' },
+        { ...makeTab(TabType.AGENT, 'a3'), nativeRootAgentId: 'a1', parentAgentId: 'a2' },
+      ])
+      const parent = screen.getByRole('group', { name: 'Builder' })
+      const disclosure = within(parent).getByRole('button', { name: 'Child Tabs of Builder' })
+      fireEvent.click(disclosure)
+      expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+      const label = within(parent).getByTestId('sidebar-tab-label')
+      const tooltip = hoverForTooltip(label)
+      expect(tooltip).toHaveTextContent('Builder')
+      expect(tooltip).toHaveTextContent('Testing (42%)')
+      expect(tooltip).toHaveTextContent('Pinned')
+      expect(tooltip).toHaveTextContent('2 child tabs')
+      unhoverTooltip(label)
+      expect(hoverForTooltip(within(parent).getByTestId('tab-status'))?.textContent).toBe(tooltip?.textContent)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   // A status changes without changing the tree's structure, so the row must
   // follow it in place, the way it follows a title.
   it('follows a status that is set and cleared on a live row', () => {

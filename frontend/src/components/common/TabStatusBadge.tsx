@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { TabBadgeView } from '~/stores/tab.helpers'
+import type { TabDetails } from '~/stores/tab.helpers'
 import CircleCheck from 'lucide-solid/icons/circle-check'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
 import CirclePause from 'lucide-solid/icons/circle-pause'
@@ -7,8 +7,8 @@ import Info from 'lucide-solid/icons/info'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
-import { Tooltip } from '~/components/common/Tooltip'
 import * as styles from './TabStatusBadge.css'
+import { TabTooltip } from './TabTooltip'
 
 const tones = {
   neutral: { variant: 'secondary', icon: Info },
@@ -23,12 +23,12 @@ const tones = {
  * the status text, and the phone chip and icon-only tabs show a ring.
  */
 export const TabStatusBadge: Component<{
-  badge: TabBadgeView | undefined
+  details: TabDetails
   layout: 'strip' | 'sheet' | 'sidebar' | 'chip'
 }> = props => (
-  <Show when={props.badge}>
+  <Show when={props.details.badge}>
     {badge => (
-      <Tooltip text={badge().description}>
+      <TabTooltip details={props.details}>
         <span
           class={`badge compact ${styles.status}`}
           data-variant={tones[badge().tone].variant}
@@ -69,7 +69,7 @@ export const TabStatusBadge: Component<{
             {progress => <span class={styles.value} data-testid="tab-status-value" aria-hidden="true">{progress().valueText}</span>}
           </Show>
         </span>
-      </Tooltip>
+      </TabTooltip>
     )}
   </Show>
 )

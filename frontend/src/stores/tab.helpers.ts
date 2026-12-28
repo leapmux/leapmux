@@ -11,6 +11,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
+import { pluralize } from '~/lib/plural'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { tabStatusDescription } from '~/lib/tabStatus'
 import { browserUrlHost } from '~/lib/url'
@@ -820,34 +821,6 @@ export function tabDisplayLabel(tab: Tab): string {
 }
 
 /**
- * Tooltip text for a tab. Terminals prefer the live PTY title when present
- * (plan: render `ptyTitle` as the tooltip regardless of the strip label).
- */
-export function tabTooltipText(tab: Tab): string {
-  if (tab.type === TabType.TERMINAL && tab.ptyTitle)
-    return tab.ptyTitle
-  return tabDisplayLabel(tab)
-}
-
-/**
- * When a tab's tooltip may hide behind clip detection.
- *
- * `showWhen="clipped"` is for a tooltip that REPEATS its label -- that is the
- * mode's contract, and it also withholds the text from a screen reader. A
- * terminal's tooltip carries its live PTY title, which the label never shows
- * (the label is the worker-assigned name or a user rename), so gating that on
- * the label happening to overflow hides the OSC title outright.
- *
- * Every surface that pairs {@link tabTooltipText} with {@link tabDisplayLabel}
- * needs this, so the rule lives here rather than as a ternary at each one.
- */
-export function tabTooltipShowWhen(tab: Tab): 'always' | 'clipped' {
-  return tabTooltipText(tab) === tabDisplayLabel(tab)
-    ? 'clipped'
-    : 'always'
-}
-
-/**
  * Unified progress of a tab, shared by the tab bar and the workspaces sidebar.
  *
  * Merges the two progress sources into one model: explicit `tabStatus`
@@ -912,7 +885,7 @@ export function tabProgressView(tab: Tab): TabProgressView | undefined {
 }
 
 /** The badge and the focusable tab share the same full status description. */
-export function tabBadgeView(tab: Tab) {
+function tabBadgeView(tab: Tab) {
   const status = tab.tabStatus
   const progress = tabProgressView(tab)
   if (!status && !progress)
@@ -938,14 +911,29 @@ export function tabBadgeView(tab: Tab) {
   }
 }
 
-export type TabBadgeView = NonNullable<ReturnType<typeof tabBadgeView>>
+/** Shared by both hover targets and the tab's accessible description. */
+export function tabDetails(tab: Tab, childCount: number) {
+  const title = tabDisplayLabel(tab)
+  const terminalTitle = isTerminalTab(tab) && tab.ptyTitle && tab.ptyTitle !== title
+    ? tab.ptyTitle
+    : undefined
+  const badge = tabBadgeView(tab)
+  const metadata = []
+  if (tab.pinned)
+    metadata.push('Pinned')
+  if (childCount > 0)
+    metadata.push(pluralize(childCount, 'child tab'))
 
-/** Include the pin even when the tab also reports progress. */
-export function tabAriaDescription(pinned: boolean | undefined, badge: TabBadgeView | undefined): string | undefined {
-  if (!pinned)
-    return badge?.description
-  return badge ? `Pinned, ${badge.description}` : 'Pinned'
+  return {
+    title,
+    terminalTitle,
+    badge,
+    metadata: metadata.join(' · '),
+    description: [...metadata, badge?.description].filter(Boolean).join(', ') || undefined,
+  }
 }
+
+export type TabDetails = ReturnType<typeof tabDetails>
 
 /**
  * Inverse of `tabKey`. Returns null when the input is malformed (missing

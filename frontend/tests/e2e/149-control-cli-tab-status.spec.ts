@@ -53,6 +53,45 @@ async function expectProgressRing(row: Locator) {
 }
 
 test.describe('control CLI tab status', () => {
+  test('shows the same live tooltip on titles and badges across tiles', async ({ page, leapmuxServer }) => {
+    const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab details', {
+      agentTitles: ['Build', 'Review'],
+    })
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const parent = agentIds[0]!
+    const child = agentIds[1]!
+    const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+    const split = await runCLI(cli, ['tile', 'split', layout.root_node_id, '--direction', 'horizontal']) as { leaf_tile_with_empty_tabs_id: string }
+    await runCLI(cli, ['tab', 'move', child, '--tile', split.leaf_tile_with_empty_tabs_id])
+    await runCLI(cli, ['tab', 'set-parent', child, parent])
+    await runCLI(cli, ['tab', 'pin', parent])
+    await runCLI(cli, ['tab', 'status', 'set', parent, 'Running the integration tests', '--progress', '42'])
+
+    const tab = tabById(page, parent)
+    const leaf = sidebarLeaf(page, workspaceId, parent)
+    const tooltip = page.getByRole('tooltip')
+    const targets = [
+      tab.getByRole('tab').getByText('Build', { exact: true }),
+      tab.getByTestId('tab-status'),
+      leaf.getByTestId('sidebar-tab-label'),
+      leaf.getByTestId('tab-status'),
+    ]
+    await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Pinned, 1 child tab, Running the integration tests (42%)')
+    for (const target of targets) {
+      await page.mouse.move(0, 0)
+      await expect(tooltip).toHaveCount(0)
+      await target.hover()
+      await expect(tooltip).toBeVisible()
+      await expect(tooltip).toHaveText('Build\nRunning the integration tests (42%)\nPinned · 1 child tab', { useInnerText: true })
+    }
+    await test.info().attach('tab-details', { body: await tooltip.screenshot(), contentType: 'image/png' })
+    await runCLI(cli, ['tab', 'status', 'set', parent, 'Publishing', '--progress', '0'])
+    await expect(tooltip).toHaveText('Build\nPublishing (0%)\nPinned · 1 child tab', { useInnerText: true })
+    await runCLI(cli, ['tab', 'set-parent', child, '--top-level'])
+    await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Pinned, Publishing (0%)')
+    await expect(leaf).toHaveAccessibleDescription('Pinned, Publishing (0%)')
+  })
+
   test('keeps progress inside the badge beside a long title and clear of the close button', async ({ page, leapmuxServer }) => {
     const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
       agentTitles: [
