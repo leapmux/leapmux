@@ -3,7 +3,7 @@ title: "用量與限額"
 description: "在單一檢視中查看所有機器的用量：代理程式訂閱的剩餘額度、代理程式使用的 token 數量，以及依 API 價格計算的費用。"
 type: docs
 weight: 7
-source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
+source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
 ---
 
 **Usage** 檢視回答兩個問題：您的訂閱限額還剩多少，以及您的代理程式使用了多少 token。此檢視涵蓋與 LeapMux 連線的每台機器上的每個代理程式。
@@ -14,7 +14,7 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 ## 查看剩餘額度 {#see-how-much-is-left}
 
-左側邊欄的 **Usage** 區段一律會顯示您最快會達到的限額。按一下此區段，即可開啟 **Usage Limits** 摘要。當側邊欄收合時，帶有圖表圖示的按鈕會顯示最高的百分比。
+左側邊欄的 **Usage** 區段一律會顯示您最快會達到的限額。按一下此區段，即可開啟 **Usage Limits** 摘要。按一下區段標題旁的 **Refresh Limits**，不必開啟摘要就能更新限額。當側邊欄收合時，帶有圖表圖示的按鈕會顯示最高的百分比。
 
 {{< screenshot src="usage-quick-popover" alt="側邊欄 Usage 區段上方的 Usage Limits 摘要：3 個帳號及其百分比與重設時間、1 項點數餘額，以及 3 個目前正在使用 token 的代理程式" caption="摘要會列出每個帳號、其重設時間，以及目前正在使用 token 的代理程式。" >}}
 
@@ -27,6 +27,10 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 {{< screenshot src="usage-limits" alt="Limits 模式的 Usage 分頁：Claude Code、Codex 與 OpenCode 帳號的卡片及其 5 小時與 7 天週期，以及 Codex 點數餘額" caption="每個長條上的細標記顯示平均速度。長條超過標記時，表示限額消耗得太快。" >}}
 
+使用代理程式與 Worker 的篩選條件，選取要顯示的限額。每個選單都可以選取多個選項。例如，先選取 Claude Code 與 Codex，再選取 3 個 Worker，即可查看這兩種代理程式在對應機器上的限額。選取選單中的第一個選項即可清除對應的篩選條件。
+
+按一下分頁標題旁的 **Refresh Usage**，即可更新所選代理程式與 Worker 的資料。
+
 長條上的細標記表示以平均速度使用時，到目前為止應有的用量。長條下方的一行文字會說明結果：**Lasts to reset**（足以用到重設），或距離達到限額的時間。**Pace** 按鈕可以設定 LeapMux 要以一週的 5 個工作日還是全部 7 天來計算。
 
 只有在代理程式或其提供者回報限額時，LeapMux 才會顯示限額。以 API 金鑰使用的代理程式沒有方案限額。
@@ -37,7 +41,9 @@ source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 
 選擇 **Overview**。一開始會顯示過去 30 天。您可以使用 **Today**、**7d**、**30d** 或 **Custom…** 變更期間，並在 **Tokens** 與 **Est. cost** 之間切換。
 
-{{< screenshot src="usage-overview" alt="Overview 模式的 Usage 分頁：最接近的限額、token 總數與代理程式清單，以及每天一個堆疊長條的圖表" caption="按一下清單中的代理程式，即可篩選檢視。按一下圖表下方的名稱，即可在長條中隱藏該部分。" >}}
+{{< screenshot src="usage-overview" alt="Overview 模式的 Usage 分頁：最接近的限額、token 總數與代理程式清單，以及每天一個堆疊長條的圖表" caption="按一下某個代理程式，即可只顯示該代理程式。再按一下同一個代理程式，即可顯示所有代理程式。" >}}
+
+在 **Overview** 與 **Sessions** 中，也可以選取多個帳號、模型或專案資料夾。按一下 **Refresh Usage** 後，篩選條件維持不變。如果包含 LeapMux 以外的活動，所選的 Worker 會先讀取您允許存取的本機歷史記錄，再更新總計。
 
 圖表將 token 分為 5 個部分：
 
@@ -107,6 +113,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **卡片顯示「Stale」（過時）：**\ 該數字已超過 15 分鐘未更新。按一下 **Refresh**。LeapMux 最多每 5 分鐘向提供者請求一次；當提供者拒絕請求時，頻率會更低。
-- **機器離線：**\ LeapMux 會顯示該機器最後已知的數字。若要排除這些數字，請按一下篩選條件右側的機器名稱。
+- **卡片顯示「Stale」（過時）：**\ 該數字已超過 15 分鐘未更新。按一下 **Refresh Usage**。每個 Worker 向同一提供者傳送的兩次手動請求至少須間隔 1 分鐘。提供者可能要求更長的等候時間。
+- **機器離線：**\ 在 Worker 的篩選選單中查看連線狀態。只有在期間與篩選條件都相符時，**Overview** 才會計入已儲存的總計。若要排除已儲存的總計，請只選取在線上的 Worker。
 - **分頁無法開啟：**\ 至少必須有一台機器處於線上狀態，才能開啟新的 **Usage** 分頁。

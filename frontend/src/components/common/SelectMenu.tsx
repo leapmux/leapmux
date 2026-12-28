@@ -151,7 +151,8 @@ function sameOptionList(a: readonly SelectMenuOption[], b: readonly SelectMenuOp
 
 export interface SelectMenuPanelProps {
   options: readonly SelectMenuOption[]
-  value: string
+  /** An array enables independent checkboxes. The caller toggles the chosen value. */
+  value: string | readonly string[]
   onSelect: (value: string) => void
   ariaLabel: string
   loadingLabel?: string | undefined
@@ -230,7 +231,11 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     return props.options.filter(o => o.pinned === true || matchesWords(words, o.label, o.detail?.text(), o.searchText))
   })
 
-  const alwaysDrawn = (option: SelectMenuOption) => option.pinned === true || option.value === props.value
+  const isSelected = createSelector<string | readonly string[], string>(
+    () => props.value,
+    (key, value) => typeof value === 'string' ? value === key : value.includes(key),
+  )
+  const alwaysDrawn = (option: SelectMenuOption) => option.pinned === true || isSelected(option.value)
 
   const drawn = createMemo<{ options: readonly SelectMenuOption[], hidden: number }>(
     () => {
@@ -250,7 +255,6 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     },
   )
 
-  const isSelected = createSelector<string>(() => props.value)
   const isHighlighted = createSelector<number>(highlightedIndex)
 
   const rowDomId = (index: number) => `${listId}-opt-${index}`
@@ -345,7 +349,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
         needsResetOnOpen = false
       }
       const rows = drawn().options
-      const selected = rows.findIndex(o => o.value === props.value && !o.disabled)
+      const selected = rows.findIndex(o => isSelected(o.value) && !o.disabled)
       const firstEnabled = findFirstEnabledIndex(rows)
       const initialIdx = selected >= 0
         ? selected
@@ -491,7 +495,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
             const shouldRevealClipped = () => props.revealClippedLabel !== false && !tip()
             const rowButton = () => (
               <DropdownMenuCheckableItem
-                kind="radio"
+                kind={typeof props.value === 'string' ? 'radio' : 'checkbox'}
                 id={rowDomId(index())}
                 label={option.label}
                 tag={option.tag}
@@ -638,7 +642,7 @@ export interface SelectMenuCustomTriggerProps extends SelectMenuBaseProps {
 export type SelectMenuProps = SelectMenuBuiltInTriggerProps | SelectMenuCustomTriggerProps
 
 /**
- * Warm Precision one-of-N selection dropdown for LeapMux: full-bleed rows,
+ * Warm Precision selection dropdown with radio or checkbox rows,
  * trailing teal checkmark on selection, neutral `--muted` hover, uppercase
  * overline group headers, and a sticky top search/refresh header whenever the
  * list is searchable or refreshable.
@@ -668,7 +672,8 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
       popover.hidePopover()
   })
 
-  const selected = createMemo(() => props.options.find(o => o.value === props.value))
+  const firstValue = () => typeof props.value === 'string' ? props.value : props.value[0] ?? ''
+  const selected = createMemo(() => props.options.find(o => o.value === firstValue()))
 
   const triggerState = createMemo<{ label: string, leading?: () => JSX.Element, detail?: SelectMenuOptionDetail }>(() => {
     const loadingLabel = props.loadingLabel
@@ -688,9 +693,9 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
           : {}),
       }
     }
-    if (props.value === '')
+    if (firstValue() === '')
       return { label: props.placeholder ?? props.emptyLabel }
-    return { label: props.value }
+    return { label: firstValue() }
   })
 
   const closePopover = () => {
@@ -703,7 +708,8 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
     if (props.disabled || loading() || isEmpty())
       return
     props.onChange(value)
-    closePopover()
+    if (typeof props.value === 'string')
+      closePopover()
   }
 
   const renderBuiltInTrigger = (triggerProps: DropdownTriggerProps) => {
@@ -720,7 +726,7 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
           aria-invalid={props.ariaInvalid ? 'true' : undefined}
           aria-describedby={props.ariaDescribedBy}
           data-testid={trigTestId()}
-          data-value={props.value}
+          data-value={firstValue()}
           data-customized={props.customized === undefined
             ? undefined
             : (props.customized ? 'true' : 'false')}
@@ -761,7 +767,7 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
         aria-invalid={props.ariaInvalid ? 'true' : undefined}
         aria-describedby={props.ariaDescribedBy}
         data-testid={trigTestId()}
-        data-value={props.value}
+        data-value={firstValue()}
         disabled={disabled()}
       >
         <Show when={triggerState().leading}>

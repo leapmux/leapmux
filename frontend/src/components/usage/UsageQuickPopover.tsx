@@ -5,14 +5,11 @@ import type { DeduplicatedAccountQuota, DeduplicatedQuotaSnapshot } from '~/lib/
 import type { UsageViewMode } from '~/stores/tab.types'
 import type { UsageStore, UsageWorkerTarget } from '~/stores/usage.store'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
-import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { formatCreditQuotaReadout, isBalanceOnlyCreditQuota } from '~/lib/usageAggregation'
@@ -26,6 +23,7 @@ import {
   resolveQuotaMeterTone,
   UsageQuotaMeter,
 } from './UsageQuotaMeter'
+import { UsageRefreshButton } from './UsageRefreshButton'
 import * as styles from './UsageSidebarFooter.css'
 
 export interface UsageQuickPopoverProps {
@@ -105,7 +103,6 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
   const redactPii = () => prefs.usageRedactPii()
 
   const [isOpen, setIsOpen] = createSignal(false)
-  const [refreshing, setRefreshing] = createSignal(false)
   let popoverEl: HTMLElement | undefined
 
   const allWorkers = createMemo<UsageWorkerTarget[]>(() =>
@@ -187,23 +184,6 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
   const canOpenUsageTab = () =>
     Boolean(props.onOpenUsageTab) && (onlineWorkers().length > 0 || props.hasExistingUsageTab === true)
 
-  const handleRefresh = async () => {
-    if (refreshing() || onlineWorkers().length === 0)
-      return
-    setRefreshing(true)
-    try {
-      await store().refreshQuotas([], false, {
-        workers: allWorkers(),
-      })
-    }
-    catch (err) {
-      showWarnToast('Failed to refresh quotas', err)
-    }
-    finally {
-      setRefreshing(false)
-    }
-  }
-
   const handleOpenUsage = () => {
     if (!canOpenUsageTab())
       return
@@ -283,19 +263,11 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
                 </span>
               )}
             </Show>
-            <IconButton
-              icon={RefreshCw}
+            <UsageRefreshButton
+              store={store()}
+              workers={allWorkers()}
               size="sm"
-              title={onlineWorkers().length === 0
-                ? 'No online Workers to refresh'
-                : 'Refresh Limits'}
-              state={refreshing()
-                ? IconButtonState.Loading
-                : onlineWorkers().length === 0
-                  ? IconButtonState.Disabled
-                  : IconButtonState.Enabled}
-              onClick={() => void handleRefresh()}
-              data-testid="usage-popover-refresh"
+              testId="usage-popover-refresh"
             />
           </div>
         </div>

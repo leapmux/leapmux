@@ -3,7 +3,7 @@ title: "Uso y límites"
 description: "Consulte cuánto queda de sus suscripciones de agentes, cuántos tokens usaron sus agentes y cuánto costaron a precios de API, en todas sus máquinas a la vez."
 type: docs
 weight: 7
-source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
+source_blob: b74a2ea2006fc01b0c21c532b2c6147d993bfa31
 ---
 
 La vista **Usage** responde a dos preguntas: cuánto queda de los límites de su suscripción y cuántos tokens usaron sus agentes. Abarca todos los agentes de todas las máquinas conectadas a LeapMux.
@@ -14,7 +14,7 @@ Presione `⌘U` / `Ctrl+U` para abrirla como una pestaña. La pestaña tiene tre
 
 ## Consultar cuánto queda {#see-how-much-is-left}
 
-La sección **Usage** de la barra lateral izquierda siempre muestra los límites que alcanzará primero. Haga clic en ella para abrir el resumen **Usage Limits**. Cuando la barra lateral está contraída, el botón con el gráfico muestra el porcentaje más alto.
+La sección **Usage** de la barra lateral izquierda siempre muestra los límites que alcanzará primero. Haga clic en ella para abrir el resumen **Usage Limits**. Haga clic en **Refresh Limits** junto al encabezado de la sección para actualizar los límites sin abrir el resumen. Cuando la barra lateral está contraída, el botón con el gráfico muestra el porcentaje más alto.
 
 {{< screenshot src="usage-quick-popover" alt="El resumen Usage Limits encima de la sección Usage de la barra lateral: tres cuentas con sus porcentajes y sus horas de restablecimiento, un saldo de créditos y tres agentes que usan tokens en este momento" caption="El resumen muestra cada cuenta, la hora de su restablecimiento y los agentes que usan tokens en este momento." >}}
 
@@ -27,6 +27,10 @@ Para ver más detalles, haga clic en **Open Usage Tab**, o seleccione **Limits**
 
 {{< screenshot src="usage-limits" alt="La pestaña Usage en el modo Limits: tarjetas de una cuenta de Claude Code, una de Codex y una de OpenCode con sus ventanas de 5 horas y de 7 días, y un saldo de créditos de Codex" caption="La marca fina de cada barra muestra el ritmo uniforme. Una barra que sobrepasa la marca consume el límite demasiado rápido." >}}
 
+Use los filtros de agentes y Workers para elegir qué límites mostrar. Puede seleccionar varias entradas en cada menú. Por ejemplo, seleccione Claude Code y Codex y, a continuación, tres Workers para ver esos dos agentes en esas máquinas. Seleccione la primera entrada de un menú para quitar el filtro correspondiente.
+
+Haga clic en **Refresh Usage** junto al encabezado de la pestaña para actualizar los datos de los agentes y Workers seleccionados.
+
 La marca fina de una barra muestra cuánto habría usado hasta ahora a un ritmo uniforme. La línea situada debajo de la barra indica el resultado: **Lasts to reset** (dura hasta el restablecimiento), o el tiempo que falta para que alcance el límite. El botón **Pace** determina si LeapMux cuenta cinco días laborables o los siete días de la semana.
 
 LeapMux muestra un límite solo cuando el agente o su proveedor lo indica. Un agente que usted usa con una clave de API no tiene un límite de plan.
@@ -37,7 +41,9 @@ El lanzador también muestra el porcentaje en su lista de agentes, para que pued
 
 Seleccione **Overview**. Al principio muestra los últimos 30 días. Cambie el período con **Today**, **7d**, **30d** o **Custom…**, y alterne entre **Tokens** y **Est. cost**.
 
-{{< screenshot src="usage-overview" alt="La pestaña Usage en el modo Overview: los límites más próximos, el total de tokens con una lista de agentes y un gráfico con una barra apilada para cada día" caption="Haga clic en un agente de la lista para filtrar la vista. Haga clic en un nombre debajo del gráfico para ocultar su parte de las barras." >}}
+{{< screenshot src="usage-overview" alt="La pestaña Usage en el modo Overview: los límites más próximos, el total de tokens con una lista de agentes y un gráfico con una barra apilada para cada día" caption="Haga clic en un agente para ver solo ese agente. Vuelva a hacer clic en el mismo agente para verlos todos." >}}
+
+En **Overview** y **Sessions** también puede seleccionar varias cuentas, modelos o carpetas del proyecto. **Refresh Usage** mantiene los filtros. Si incluye actividad fuera de LeapMux, los Workers seleccionados leen primero los historiales locales a los que usted les ha dado acceso. A continuación, actualizan los totales.
 
 El gráfico divide los tokens en cinco partes:
 
@@ -107,6 +113,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **Una tarjeta indica “Stale”:** Los datos tienen más de 15 minutos de antigüedad. Haga clic en **Refresh**. LeapMux consulta a un proveedor como máximo una vez cada cinco minutos, y con menos frecuencia cuando el proveedor rechaza la solicitud.
-- **Una máquina está sin conexión:** LeapMux muestra los últimos datos conocidos de esa máquina. Haga clic en el nombre de la máquina, a la derecha de los filtros, para excluirlos.
+- **Una tarjeta indica “Stale”:** Los datos tienen más de 15 minutos de antigüedad. Haga clic en **Refresh Usage**. Cada Worker espera al menos un minuto entre solicitudes manuales al mismo proveedor. El proveedor puede exigir una espera más larga.
+- **Una máquina está sin conexión:** Consulte el estado de la conexión en el filtro de Workers. **Overview** incluye los totales guardados solo si coinciden el período y los filtros. Seleccione los Workers conectados para excluir los totales guardados.
 - **La pestaña no se abre:** Al menos una máquina debe estar en línea para abrir una pestaña **Usage** nueva.

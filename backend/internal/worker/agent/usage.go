@@ -33,6 +33,9 @@ type UsageRecord struct {
 	CreditsUnit              string
 	LatencyMS                int64
 	TTFTMS                   int64
+	// ResolveServingToken allows a history scan to replace a raw serving
+	// token stored as the model ID for the same response.
+	ResolveServingToken bool
 	// IsOverage marks a live turn that ran while the provider reported active
 	// overage / extra-usage consumption.
 	IsOverage bool

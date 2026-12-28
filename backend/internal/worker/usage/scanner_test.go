@@ -239,3 +239,70 @@ func TestHistoryScannerOptInResumeTruncationRetentionAndStop(t *testing.T) {
 	blockScanner.Stop(dl)
 	assert.False(t, blockScanner.TriggerAsync(nil))
 }
+
+func TestHistoryScannerKeepsCursorWhenBatchFails(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	st, _ := openTestUsageStore(t, clock)
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI
+	plugin := &stubUsageProvider{
+		scanFn: func(_ context.Context, _ agent.UsageScanQuery, emit func(agent.UsageRecord) error, _ func(agent.UsageAccountInfo) error) (agent.UsageScanResult, error) {
+			// The store rejects an empty deduplication key when the last batch flushes.
+			err := emit(agent.UsageRecord{})
+			return agent.UsageScanResult{UpdatedCursors: []agent.UsageScanCursor{{SourcePath: "conversation", LastRowID: 5}}}, err
+		},
+	}
+	reg, err := agent.NewRegistry(testStubRegistration(provider, plugin))
+	require.NoError(t, err)
+	scanner := NewHistoryScanner(HistoryScannerConfig{Store: st, Registry: reg, Clock: clock})
+	scanner.scanOneProvider(t.Context(), provider)
+	cursors, err := st.LoadScanCursors(t.Context(), provider)
+	require.NoError(t, err)
+	assert.Empty(t, cursors)
+}
+
+func TestRefreshQuotasWaitsForSelectedOptedInHistory(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	store, database := openTestUsageStore(t, clock)
+	const selected = leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI
+	const unselected = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	const declined = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	var reads atomic.Int32
+	plugin := &stubUsageProvider{
+		scanFn: func(_ context.Context, _ agent.UsageScanQuery, emit func(agent.UsageRecord) error, _ func(agent.UsageAccountInfo) error) (agent.UsageScanResult, error) {
+			reads.Add(1)
+			return agent.UsageScanResult{}, emit(agent.UsageRecord{
+				DedupKey: "new-response", AgentSessionID: "session", UncachedInputTokens: 125,
+			})
+		},
+	}
+	reg, err := agent.NewRegistry(testStubRegistration(selected, plugin), testStubRegistration(unselected, plugin), testStubRegistration(declined, plugin))
+	require.NoError(t, err)
+	engine, err := NewEngine(EngineConfig{SQLDB: database, Catalog: testCatalogSource(t), Registry: reg, Clock: clock})
+	require.NoError(t, err)
+	defer engine.Stop(nil)
+	_, err = store.UpdateConfig(t.Context(), &leapmuxv1.UpdateUsageConfigRequest{
+		ScanConsents: []*leapmuxv1.UsageProviderScanConsentUpdate{
+			{AgentProvider: selected, Consent: leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_OPTED_IN},
+			{AgentProvider: unselected, Consent: leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_OPTED_IN},
+			{AgentProvider: declined, Consent: leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_DECLINED},
+		},
+	}, nil)
+	require.NoError(t, err)
+	req := &leapmuxv1.RefreshUsageQuotasRequest{Providers: []leapmuxv1.AgentProvider{selected, declined}, Force: true}
+	_, err = engine.RefreshQuotas(t.Context(), req)
+	require.NoError(t, err)
+	require.Zero(t, reads.Load())
+
+	req.ScanHistory = true
+	_, err = engine.RefreshQuotas(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), reads.Load())
+	turns, err := engine.QuerySessionTurns(t.Context(), &leapmuxv1.QueryUsageSessionTurnsRequest{
+		AgentProvider: selected, AgentSessionId: "session",
+	})
+	require.NoError(t, err)
+	require.Len(t, turns.Turns, 1)
+	assert.Equal(t, int64(125), turns.Turns[0].Tokens.UncachedInputTokens)
+}

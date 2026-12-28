@@ -42,6 +42,31 @@ describe('SelectMenu', () => {
     expect(menuTriggerText(MENU)).toContain('Beta')
   })
 
+  it('keeps a checkbox menu open and updates every check from the selected values', () => {
+    const [selected, setSelected] = createSignal(['a'])
+    const onChange = vi.fn()
+    render(() => (
+      <SelectMenu
+        ariaLabel="Things"
+        value={selected()}
+        onChange={onChange}
+        emptyLabel="No things"
+        options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]}
+        data-testid={MENU}
+      />
+    ))
+    openMenu(MENU)
+    const items = within(screen.getByTestId(MENU)).getAllByRole('menuitemcheckbox', { hidden: true })
+    expect(items.map(el => el.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    fireEvent.click(items[1]!)
+    expect(onChange).toHaveBeenCalledWith('b')
+    expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'true')
+    setSelected(['a', 'b'])
+    expect(items.map(el => el.getAttribute('aria-checked'))).toEqual(['true', 'true'])
+    setSelected([])
+    expect(items.map(el => el.getAttribute('aria-checked'))).toEqual(['false', 'false'])
+  })
+
   it('follows the value across an option-list swap', () => {
     const { unmount } = renderMenu({ value: 'b', options: [] })
     expect(menuTriggerText(MENU)).toContain('No things')

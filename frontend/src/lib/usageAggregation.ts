@@ -216,10 +216,9 @@ export interface DeduplicateQuotasOptions {
   accountLinks?: UsageAccountLinkMap
   paceMode?: UsagePaceMode
   now?: Date | number
-  /** When set, restricts deduplication and provider pooling to snapshots from this Worker. */
-  workerId?: string
-  /** When set, restricts deduplication and provider pooling to snapshots for this provider. */
-  provider?: AgentProvider
+  /** Empty selections include every Worker and agent. Filter before pooling. */
+  workerIds?: readonly string[] | undefined
+  providers?: readonly AgentProvider[] | undefined
 }
 
 export interface DeduplicatedQuotaSnapshot {
@@ -1603,8 +1602,8 @@ export function deduplicateQuotas(
   const accountLinks = opts?.accountLinks
   const paceMode = opts?.paceMode ?? 'workday'
   const now = opts?.now
-  const filterWorkerId = opts?.workerId
-  const filterProvider = opts?.provider
+  const workers = new Set(opts?.workerIds)
+  const providers = new Set(opts?.providers)
 
   const mergedAccounts = new Map<string, MergedUsageAccount>()
   interface DedupCandidate {
@@ -1626,18 +1625,18 @@ export function deduplicateQuotas(
   const candidates = new Map<string, DedupCandidate>()
 
   for (const entry of entries) {
-    if (filterWorkerId !== undefined && entry.workerId !== filterWorkerId)
+    if (workers.size && !workers.has(entry.workerId))
       continue
     const accountById = new Map<string, UsageAccount>()
     for (const account of entry.accounts) {
-      if (filterProvider !== undefined && account.agentProvider !== filterProvider)
+      if (providers.size && !providers.has(account.agentProvider))
         continue
       accountById.set(account.id, account)
       mergeAccountInfo(mergedAccounts, account, entry.workerId, entry.workerName, accountLinks)
     }
 
     for (const snapshot of entry.snapshots) {
-      if (filterProvider !== undefined && snapshot.agentProvider !== filterProvider)
+      if (providers.size && !providers.has(snapshot.agentProvider))
         continue
       const account = snapshot.accountId
         ? accountById.get(snapshot.accountId)

@@ -1162,3 +1162,61 @@ func TestStorePricesEachTurnByItsDay(t *testing.T) {
 	assert.Equal(t, int64(750_000), turns.Turns[0].CostUsdMicros)
 	assert.Equal(t, int64(1_500_000), turns.Turns[1].CostUsdMicros)
 }
+
+func TestStoreRescanResolvesServingTokenWithoutDuplicatingUsage(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	st, _ := openTestUsageStore(t, clock)
+	ctx := t.Context()
+	now := clock.Now()
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI
+	input := RecordEventInput{
+		Provider: provider, SourceOrigin: leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN,
+		Record: agent.UsageRecord{
+			DedupKey: "first", AgentSessionID: "session", OccurredAt: now,
+			ModelID: "opaque", ServingModelID: "opaque", UncachedInputTokens: 120,
+		},
+	}
+	other := input
+	other.Record.DedupKey = "second"
+	other.Record.UncachedInputTokens = 30
+	known := input
+	known.Record.DedupKey = "third"
+	known.Record.ModelID = "model-high"
+	count, err := st.RecordUsageEventBatch(ctx, []RecordEventInput{input, other, known})
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+
+	input.Record.ResolveServingToken = true
+	other.Record.ResolveServingToken = true
+	known.Record.ResolveServingToken = true
+	input.Record.ModelID = "model-high"
+	input.Record.UncachedInputTokens = 999
+	other.Record.ModelID = ""
+	known.Record.ModelID = "different"
+	for range 2 {
+		_, err = st.RecordUsageEventBatch(ctx, []RecordEventInput{input, other, known})
+		require.NoError(t, err)
+	}
+	resp, err := st.QueryOverview(ctx, &leapmuxv1.QueryUsageOverviewRequest{Filter: &leapmuxv1.UsageFilter{
+		StartRfc3339: now.Add(-time.Hour).Format(time.RFC3339), EndRfc3339: now.Add(time.Hour).Format(time.RFC3339),
+	}})
+	require.NoError(t, err)
+	require.Len(t, resp.Buckets, 2)
+	for _, b := range resp.Buckets {
+		if b.ModelId == "model-high" {
+			assert.Equal(t, int64(2), b.TurnCount)
+			assert.Equal(t, int64(240), b.TotalTokens)
+		} else {
+			assert.Empty(t, b.ModelId)
+			assert.Equal(t, int64(30), b.TotalTokens)
+		}
+	}
+	turns, err := st.QuerySessionTurns(ctx, &leapmuxv1.QueryUsageSessionTurnsRequest{AgentProvider: provider, AgentSessionId: "session"})
+	require.NoError(t, err)
+	require.Len(t, turns.Turns, 3)
+	for _, turn := range turns.Turns {
+		assert.Equal(t, "opaque", turn.ServingModelId)
+		assert.Contains(t, []string{"", "model-high"}, turn.ModelId)
+	}
+}

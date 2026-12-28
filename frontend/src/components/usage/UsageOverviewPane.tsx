@@ -48,7 +48,7 @@ export interface UsageOverviewPaneProps {
   rangeDays: number
   /** Local `YYYY-MM-DD` start date of the queried overview window for Activity Calendar alignment. */
   rangeStartDayKey?: string | undefined
-  selectedProvider: AgentProvider | null
+  selectedProviders: readonly AgentProvider[]
   scopeLeapMuxOnly: boolean
   redactPii: boolean
   paceMode: UsagePaceMode
@@ -459,7 +459,9 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                   </div>
                 </Show>
 
-                <p class={styles.overline}>By agent · Click to filter</p>
+                <p class={styles.overline}>
+                  {props.selectedProviders.length === 1 ? 'By agent · Click to reset' : 'By agent · Click to filter'}
+                </p>
                 <div class={styles.providerRank} data-testid="usage-provider-rank">
                   <Show
                     when={ov().byProvider.length > 0}
@@ -470,7 +472,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                         const sharePct = () => ov().totalTokens > 0n
                           ? Math.round((Number(row.totalTokens) / Number(ov().totalTokens)) * 100)
                           : 0
-                        const isSelected = () => row.provider !== undefined && props.selectedProvider === row.provider
+                        const isSelected = () => row.provider !== undefined && props.selectedProviders.includes(row.provider)
                         const valText = () => props.metric === 'cost'
                           ? formatUsageCost(row, { unpricedLabel: 'Plan' })
                           : formatCompactTokens(row.totalTokens)
@@ -482,11 +484,12 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                               : styles.rankRow}
                             onClick={() => {
                               if (row.provider !== undefined) {
-                                props.onSelectProvider(isSelected()
+                                props.onSelectProvider(isSelected() && props.selectedProviders.length === 1
                                   ? null
                                   : row.provider)
                               }
                             }}
+                            aria-pressed={isSelected()}
                             data-provider-row={row.key}
                           >
                             <span

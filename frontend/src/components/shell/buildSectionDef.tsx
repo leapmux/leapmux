@@ -27,6 +27,7 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
+import { UsageRefreshButton } from '~/components/usage/UsageRefreshButton'
 import { UsageSidebarFooter, UsageSidebarRailTrigger } from '~/components/usage/UsageSidebarFooter'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
@@ -726,24 +727,25 @@ export function buildSectionDef(
         ? { defaultSize }
         : {}),
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
-      ...(ctx.onOpenUsageTab !== undefined
-        ? {
-            headerActions: () => (
-              <IconButton
-                icon={Maximize2}
-                iconSize="sm"
-                size="md"
-                title="Open Usage Tab"
-                data-testid="sidebar-open-usage-tab"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  e.preventDefault()
-                  ctx.onOpenUsageTab?.('overview')
-                }}
-              />
-            ),
-          }
-        : {}),
+      headerActions: () => (
+        <>
+          <UsageRefreshButton workers={usageWorkers()} testId="sidebar-refresh-usage" />
+          <Show when={ctx.onOpenUsageTab}>
+            <IconButton
+              icon={Maximize2}
+              iconSize="sm"
+              size="md"
+              title="Open Usage Tab"
+              data-testid="sidebar-open-usage-tab"
+              onClick={(e) => {
+                e.stopPropagation()
+                e.preventDefault()
+                ctx.onOpenUsageTab?.('overview')
+              }}
+            />
+          </Show>
+        </>
+      ),
       content: () => (
         <UsageSidebarFooter
           workers={usageWorkers()}

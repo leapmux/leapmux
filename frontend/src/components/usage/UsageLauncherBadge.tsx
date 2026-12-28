@@ -61,9 +61,9 @@ export function resolveProviderHeadroom(
     paceMode: opts?.paceMode ?? 'workday',
     now,
     ...(opts?.workerId !== undefined
-      ? { workerId: opts.workerId }
+      ? { workerIds: [opts.workerId] }
       : {}),
-    provider,
+    providers: [provider],
   })
   const matches = (s: DeduplicatedQuotaSnapshot) =>
     s.agentProvider === provider

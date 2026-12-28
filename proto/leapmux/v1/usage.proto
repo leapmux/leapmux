@@ -280,6 +280,8 @@ message RefreshUsageQuotasRequest {
   repeated AgentProvider providers = 1;
   // Bypass the 5-minute TTL cache when true (still honors provider retryAt).
   bool force = 2;
+  // Wait for a local history scan of the selected agents that have consent.
+  bool scan_history = 3;
 }
 
 message RefreshUsageQuotasResponse {

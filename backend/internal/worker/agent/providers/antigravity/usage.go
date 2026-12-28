@@ -3,6 +3,7 @@ package antigravity
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -31,6 +33,9 @@ import (
 var _ agent.LiveQuotaRefresher = (*Agent)(nil)
 
 const (
+	// Revisit completed steps once when the metadata used to identify models changes.
+	usageModelGuard = "executor-model-id"
+
 	antigravityCLITimeout  = 15 * time.Second
 	antigravityCLIMaxBytes = 1 << 20
 
@@ -826,6 +831,10 @@ func (antigravityProvider) ScanUsageHistory(
 			continue
 		}
 		prev, hasCursor := q.Cursors[dbPath]
+		if prev.GuardHash != usageModelGuard {
+			prev = agent.UsageScanCursor{}
+			hasCursor = false
+		}
 		if hasCursor && prev.FileMtimeNS == mtimeNS && prev.LastRowID > 0 {
 			continue
 		}
@@ -849,6 +858,7 @@ func (antigravityProvider) ScanUsageHistory(
 		if scanned && (!hasCursor || prev.LastRowID != nextStartIdx || prev.FileMtimeNS != mtimeNS) {
 			result.UpdatedCursors = append(result.UpdatedCursors, agent.UsageScanCursor{
 				SourcePath:  dbPath,
+				GuardHash:   usageModelGuard,
 				FileMtimeNS: mtimeNS,
 				LastRowID:   nextStartIdx,
 			})
@@ -901,6 +911,9 @@ func loadAntigravitySummaryMeta(ctx context.Context, summariesPath string) map[s
 			workingDir:           firstWorkspacePathFromURIs(workspaceURIs),
 			agentName:            strings.TrimSpace(agentName),
 		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Debug("Antigravity could not read all conversation summaries", "error", err)
 	}
 	return out
 }
@@ -966,6 +979,10 @@ func scanAntigravityConversationDB(
 		cascadeID = strings.TrimSpace(metaCascadeID)
 	}
 
+	models, err := conversationModels(ctx, db)
+	if err != nil {
+		return startIdx, false, err
+	}
 	meta := summaries[cascadeID]
 	rows, err := db.QueryContext(ctx, `SELECT idx, step_type, status, metadata FROM steps WHERE idx >= ? ORDER BY idx ASC`, startIdx)
 	if err != nil {
@@ -1006,7 +1023,7 @@ func scanAntigravityConversationDB(
 					meta.parentConversationID,
 					meta.agentName,
 					"",
-					servingModel,
+					models.resolve(servingModel),
 					servingModel,
 					meta.workingDir,
 					decoded.modelUsage,
@@ -1016,6 +1033,7 @@ func scanAntigravityConversationDB(
 					0,
 					leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED,
 				)
+				rec.ResolveServingToken = servingModel != "" && rec.ModelID != servingModel
 				if err := emit(rec); err != nil {
 					return nextStartIdx, false, &scanEmitError{err: err}
 				}
@@ -1029,6 +1047,79 @@ func scanAntigravityConversationDB(
 		return nextStartIdx, false, err
 	}
 	return nextStartIdx, true, nil
+}
+
+// The executor configuration pairs the model enum with the exact variant
+// requested in this conversation. A current catalog may offer different variants.
+type conversationModelIDs map[string]string
+
+func (ids conversationModelIDs) resolve(token string) string {
+	if id, found := ids[token]; found {
+		return id
+	}
+	if strings.HasPrefix(token, "MODEL_") {
+		return ""
+	}
+	return token
+}
+
+func conversationModels(ctx context.Context, db *sql.DB) (conversationModelIDs, error) {
+	rows, err := db.QueryContext(ctx, `SELECT data FROM executor_metadata`)
+	if err != nil {
+		// Some conversation databases contain steps without executor metadata.
+		var present bool
+		if checkErr := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'executor_metadata')`).Scan(&present); checkErr == nil && !present {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ids := make(conversationModelIDs)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		// Executor field 10 holds the planner config. Its first field
+		// pairs model (1) and modelId (28) in a single message.
+		variant := protoBytesField(protoBytesField(raw, 10), 1)
+		enum, n := protowire.ConsumeVarint(protoFieldValue(variant, 1, protowire.VarintType))
+		id := strings.TrimSpace(string(protoBytesField(variant, 28)))
+		if n < 0 || enum == 0 || id == "" || !utf8.ValidString(id) {
+			continue
+		}
+		token := formatAntigravityProtoModelEnum(enum)
+		if previous, found := ids[token]; found && previous != id {
+			// The step alone cannot distinguish two variants with the same token.
+			id = ""
+		}
+		ids[token] = id
+	}
+	return ids, rows.Err()
+}
+
+func protoBytesField(raw []byte, field protowire.Number) []byte {
+	value, _ := protowire.ConsumeBytes(protoFieldValue(raw, field, protowire.BytesType))
+	return value
+}
+
+func protoFieldValue(raw []byte, field protowire.Number, kind protowire.Type) []byte {
+	for len(raw) > 0 {
+		num, typ, n := protowire.ConsumeTag(raw)
+		if n < 0 {
+			return nil
+		}
+		raw = raw[n:]
+		if num == field && typ == kind {
+			return raw
+		}
+		n = protowire.ConsumeFieldValue(num, typ, raw)
+		if n < 0 {
+			return nil
+		}
+		raw = raw[n:]
+	}
+	return nil
 }
 
 type decodedStepMetadata struct {

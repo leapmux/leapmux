@@ -156,6 +156,43 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(usageView.getByTestId('usage-honest-note')).toContainText('API-equivalent estimate:')
     await expect(usageView.getByTestId('usage-breakdown-model')).toBeVisible()
 
+    // The chart sets the height of the two-column layout, even with just one agent.
+    await page.setViewportSize({ width: 1600, height: 900 })
+    const hero = usageView.getByTestId('usage-hero-card')
+    const chart = usageView.getByTestId('usage-stacked-chart')
+    await expect(chart.getByTestId('usage-chart-svg')).toBeVisible()
+    await expect.poll(async () => {
+      const [left, right] = await Promise.all([hero.boundingBox(), chart.boundingBox()])
+      return left && right && left.y === right.y && left.height === right.height
+    }).toBe(true)
+
+    await visibleOnly(page.getByTestId('sidebar-refresh-usage')).first().click()
+    await expect(stripTrigger).toBeVisible()
+    await expect(expandedPopover).toHaveCount(0)
+    const refresh = usageView.getByRole('button', { name: 'Refresh Usage' })
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
+
+    const agentFilter = usageView.getByTestId('usage-filter-provider')
+    await agentFilter.click()
+    const codex = page.getByRole('menuitemcheckbox', { name: 'Codex', exact: true })
+    await codex.click()
+    await expect(codex).toBeChecked()
+    const claude = page.getByRole('menuitemcheckbox', { name: 'Claude Code', exact: true })
+    await claude.focus()
+    await page.keyboard.press('Space')
+    await expect(claude).toBeChecked()
+    await expect(codex).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(agentFilter).toContainText('2 agents')
+    const rank = usageView.getByTestId('usage-provider-rank')
+    await rank.getByRole('button', { name: /Codex/ }).click()
+    await expect(usageView.getByText(/Click to reset/)).toBeVisible()
+    await rank.getByRole('button', { name: /Codex/ }).click()
+    await expect(agentFilter).toContainText('All agents')
+    await expect(usageView.getByText(/Click to filter/)).toBeVisible()
+    await expect(refresh).toBeEnabled()
+
     // Toggle Cache read legend chip and verify Y-axis rescales down, then restore.
     const yMaxEl = usageView.getByTestId('usage-chart-y-max')
     await expect(yMaxEl).toBeVisible()
@@ -209,6 +246,8 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     // 6. View 1: Sessions mode — inspect session list and expand turn breakdown.
     await modeGroup.getByRole('radio', { name: 'Sessions' }).click()
     await expect(usageView).toHaveAttribute('data-mode', 'sessions')
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
     const firstSessionCard = usageView.locator('[data-testid^="usage-session-card-"]').first()
     await expect(firstSessionCard).toBeVisible()
     await expect(firstSessionCard).toContainText('Live tab')

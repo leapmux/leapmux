@@ -17,7 +17,7 @@ Press `⌘U` / `Ctrl+U` to open it as a tab. The tab has three modes: **Overview
 Click the Usage section in the sidebar to see which limit you reach first, when it resets, and which agents use tokens now.
 {{< /tip-of-the-day >}}
 
-The **Usage** section of the left sidebar always shows the limits that you will reach first. Click it to open the **Usage Limits** summary. When the sidebar is collapsed, the button with the chart shows the highest percentage.
+The **Usage** section of the left sidebar always shows the limits that you will reach first. Click it to open the **Usage Limits** summary. Click **Refresh Limits** beside the section heading to update the limits without opening the summary. When the sidebar is collapsed, the button with the chart shows the highest percentage.
 
 {{< screenshot src="usage-quick-popover" alt="The Usage Limits summary above the Usage section of the sidebar: three accounts with their percentages and reset times, one credit balance, and three agents that use tokens now" caption="The summary lists each account, the time of its reset, and the agents that use tokens now." >}}
 
@@ -30,6 +30,10 @@ For more detail, click **Open Usage Tab**, or choose **Limits** in the tab. It s
 
 {{< screenshot src="usage-limits" alt="The Usage tab in Limits mode: cards for a Claude Code, a Codex, and an OpenCode account with their 5-hour and 7-day windows, and a Codex credit balance" caption="The thin mark on each bar shows the even pace. A bar beyond the mark uses the limit too fast." >}}
 
+Use the agent and Worker filters to choose which limits to show. You can select several entries in each menu. For example, select Claude Code and Codex, then select three Workers to see those two agents on those machines. Choose the first entry in a menu to clear that filter.
+
+Click **Refresh Usage** beside the tab heading to update the readings for the selected agents and Workers.
+
 The thin mark on a bar shows how much you would have used by now at an even pace. The line below the bar states the result: **Lasts to reset**, or the time until you reach the limit. The **Pace** button sets whether LeapMux counts five workdays or all seven days of a week.
 
 LeapMux shows a limit only when the agent or its provider reports one. An agent that you use with an API key has no plan limit.
@@ -40,7 +44,9 @@ The launcher also shows the percentage in its list of agents, so you can choose 
 
 Choose **Overview**. It shows the last 30 days at first. Change the period with **Today**, **7d**, **30d**, or **Custom…**, and switch between **Tokens** and **Est. cost**.
 
-{{< screenshot src="usage-overview" alt="The Usage tab in Overview mode: the nearest limits, the token total with a list of agents, and a chart with one stacked bar for each day" caption="Click an agent in the list to filter the view. Click a name below the chart to hide its part of the bars." >}}
+{{< screenshot src="usage-overview" alt="The Usage tab in Overview mode: the nearest limits, the token total with a list of agents, and a chart with one stacked bar for each day" caption="Click an agent to see only that agent. Click it again to show all agents." >}}
+
+In **Overview** and **Sessions**, you can also select several accounts, models, or project folders. **Refresh Usage** keeps your filters. When you include activity outside LeapMux, the selected Workers first read the local histories you gave them permission to read. They then update the totals.
 
 The chart splits the tokens into five parts:
 
@@ -110,6 +116,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## If something goes wrong
 
-- **A card says "Stale":** The number is older than 15 minutes. Click **Refresh**. LeapMux asks a provider at most once in five minutes, and less often when the provider refuses the request.
-- **A machine is offline:** LeapMux shows its last known numbers. Click the name of the machine at the right of the filters to leave them out.
+- **A card says "Stale":** The number is older than 15 minutes. Click **Refresh Usage**. Each Worker waits at least one minute between manual requests to the same provider. A provider can require a longer wait.
+- **A machine is offline:** Check the Worker filter for the connection status. **Overview** includes saved totals only when the period and filters match. Select the online Workers to leave out saved totals.
 - **The tab does not open:** At least one machine must be online to open a new **Usage** tab.

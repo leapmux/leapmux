@@ -98,9 +98,8 @@ func (s *Store) pricing(ctx context.Context) (*PricingResolver, error) {
 	return NewPricingResolver(s.catalog.Catalog(), s.modelSeller, overrides), nil
 }
 
-// RecordUsageEvent persists one deduplicated usage event and, when newly
-// inserted (or monotonically updated via UpdateIfHigher), updates the
-// corresponding UTC-hour rollup inside the same SQLite transaction.
+// RecordUsageEvent saves a deduplicated event and updates the affected
+// UTC-hour rollups in the same SQLite transaction.
 func (s *Store) RecordUsageEvent(ctx context.Context, in RecordEventInput) (bool, error) {
 	inserted, err := s.RecordUsageEventBatch(ctx, []RecordEventInput{in})
 	return inserted > 0, err
@@ -140,6 +139,11 @@ func (s *Store) RecordUsageEventBatch(ctx context.Context, inputs []RecordEventI
 	}
 	acctCache := make(map[acctCacheKey]string)
 
+	type scanHour struct {
+		provider leapmuxv1.AgentProvider
+		start    time.Time
+	}
+	rebuild := make(map[scanHour]struct{})
 	changedCount := 0
 	for _, in := range inputs {
 		dedupKey := strings.TrimSpace(in.Record.DedupKey)
@@ -186,13 +190,11 @@ func (s *Store) RecordUsageEventBatch(ctx context.Context, inputs []RecordEventI
 		}
 
 		var accountIDNull sql.NullString
-		var rollupAccountID string
 		identityKey := strings.TrimSpace(in.Record.AccountIdentityKey)
 		if identityKey != "" {
 			ck := acctCacheKey{provider: in.Provider, identityKey: identityKey}
 			if cachedID, ok := acctCache[ck]; ok {
 				accountIDNull = sql.NullString{String: cachedID, Valid: true}
-				rollupAccountID = cachedID
 			} else {
 				acct, aErr := s.ensureAccountTx(ctx, qtx, in.Provider, agent.UsageAccountInfo{
 					IdentityKey: identityKey,
@@ -202,11 +204,10 @@ func (s *Store) RecordUsageEventBatch(ctx context.Context, inputs []RecordEventI
 				}
 				acctCache[ck] = acct.ID
 				accountIDNull = sql.NullString{String: acct.ID, Valid: true}
-				rollupAccountID = acct.ID
 			}
 		}
 
-		rowsAffected, iErr := qtx.InsertUsageEvent(ctx, db.InsertUsageEventParams{
+		event := db.UsageEvent{
 			ID:                       id.Generate(),
 			AgentProvider:            in.Provider,
 			DedupKey:                 dedupKey,
@@ -233,52 +234,31 @@ func (s *Store) RecordUsageEventBatch(ctx context.Context, inputs []RecordEventI
 			LatencyMs:                latencyMS,
 			TtftMs:                   ttftMS,
 			IsOverage:                in.Record.IsOverage,
-		})
+		}
+		rowsAffected, iErr := qtx.InsertUsageEvent(ctx, db.InsertUsageEventParams(event))
 		if iErr != nil {
 			return 0, iErr
 		}
 
 		if rowsAffected == 1 {
-			totalTokens := agent.SaturatingAddInt64(uncachedInput, cacheRead, cacheWrite, nonReasoningOutput, reasoning)
-			var subagentTokens int64
-			if in.Record.ParentSessionID != "" {
-				subagentTokens = totalTokens
-			}
-			var overageTokens int64
-			if in.Record.IsOverage {
-				overageTokens = totalTokens
-			}
-			var zeroCacheTurns int64
-			if cacheRead == 0 && (uncachedInput > 0 || cacheWrite > 0) {
-				zeroCacheTurns = 1
-			}
-			utcHourBucket := occurredAt.UTC().Truncate(time.Hour).Format(time.RFC3339)
-			if uErr := qtx.UpsertUsageHourlyRollup(ctx, db.UpsertUsageHourlyRollupParams{
-				UtcHourBucket:            utcHourBucket,
-				AgentProvider:            in.Provider,
-				AccountID:                rollupAccountID,
-				ModelID:                  in.Record.ModelID,
-				ServingModelID:           in.Record.ServingModelID,
-				WorkingDir:               in.Record.WorkingDir,
-				WorkspaceHint:            in.WorkspaceHint,
-				SourceOrigin:             sourceOrigin,
-				CostSource:               costSource,
-				UncachedInputTokens:      uncachedInput,
-				CacheReadTokens:          cacheRead,
-				CacheWriteTokens:         cacheWrite,
-				NonReasoningOutputTokens: nonReasoningOutput,
-				ReasoningTokens:          reasoning,
-				CostUsdMicros:            costMicros,
-				TurnCount:                1,
-				SubagentTokens:           subagentTokens,
-				ZeroCacheTurns:           zeroCacheTurns,
-				CreditsAmountMicros:      creditsMicros,
-				CreditsUnit:              in.Record.CreditsUnit,
-				OverageTokens:            overageTokens,
-			}); uErr != nil {
-				return 0, uErr
+			if err := addUsageToHour(ctx, qtx, event); err != nil {
+				return 0, err
 			}
 			changedCount++
+			continue
+		}
+
+		if in.Record.ResolveServingToken && sourceOrigin == leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN {
+			when, err := qtx.ResolveUsageEventModel(ctx, db.ResolveUsageEventModelParams{
+				AgentProvider: in.Provider, DedupKey: dedupKey, SourceOrigin: sourceOrigin,
+				ServingModelID: event.ServingModelID, ModelID: event.ModelID,
+			})
+			if err == nil {
+				rebuild[scanHour{in.Provider, when.UTC().Truncate(time.Hour)}] = struct{}{}
+				changedCount++
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return 0, err
+			}
 			continue
 		}
 
@@ -373,10 +353,67 @@ func (s *Store) RecordUsageEventBatch(ctx context.Context, inputs []RecordEventI
 		}
 	}
 
+	// A model change moves a turn between rollups. Recompute only the
+	// affected scan hours from stored events, preserving the original counts.
+	for hour := range rebuild {
+		const origin = leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN
+		if err := qtx.DeleteUsageRollupsForHour(ctx, db.DeleteUsageRollupsForHourParams{
+			AgentProvider: hour.provider, SourceOrigin: origin, UtcHourBucket: hour.start.Format(time.RFC3339),
+		}); err != nil {
+			return 0, err
+		}
+		events, err := qtx.ListUsageEventsForHour(ctx, db.ListUsageEventsForHourParams{
+			AgentProvider: hour.provider, SourceOrigin: origin,
+			StartAt: sqltime.NewSQLiteTime(hour.start), EndAt: sqltime.NewSQLiteTime(hour.start.Add(time.Hour)),
+		})
+		if err != nil {
+			return 0, err
+		}
+		for _, event := range events {
+			if err := addUsageToHour(ctx, qtx, event); err != nil {
+				return 0, err
+			}
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return changedCount, nil
+}
+
+func addUsageToHour(ctx context.Context, q *db.Queries, event db.UsageEvent) error {
+	total := eventTokens(event).Total()
+	row := db.UpsertUsageHourlyRollupParams{
+		UtcHourBucket:            event.OccurredAt.UTC().Truncate(time.Hour).Format(time.RFC3339),
+		AgentProvider:            event.AgentProvider,
+		AccountID:                event.AccountID.String,
+		ModelID:                  event.ModelID,
+		ServingModelID:           event.ServingModelID,
+		WorkingDir:               event.WorkingDir,
+		WorkspaceHint:            event.WorkspaceHint,
+		SourceOrigin:             event.SourceOrigin,
+		CostSource:               event.CostSource,
+		UncachedInputTokens:      event.UncachedInputTokens,
+		CacheReadTokens:          event.CacheReadTokens,
+		CacheWriteTokens:         event.CacheWriteTokens,
+		NonReasoningOutputTokens: event.NonReasoningOutputTokens,
+		ReasoningTokens:          event.ReasoningTokens,
+		CostUsdMicros:            event.CostUsdMicros,
+		TurnCount:                1,
+		CreditsAmountMicros:      event.CreditsAmountMicros,
+		CreditsUnit:              event.CreditsUnit,
+	}
+	if event.ParentSessionID != "" {
+		row.SubagentTokens = total
+	}
+	if event.IsOverage {
+		row.OverageTokens = total
+	}
+	if event.CacheReadTokens == 0 && (event.UncachedInputTokens > 0 || event.CacheWriteTokens > 0) {
+		row.ZeroCacheTurns = 1
+	}
+	return q.UpsertUsageHourlyRollup(ctx, row)
 }
 
 // UpsertAccount persists canonical non-secret account metadata.

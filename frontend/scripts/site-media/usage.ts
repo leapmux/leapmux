@@ -109,6 +109,9 @@ export async function captureUsageViews(
   // 3. Overview mode (light & dark).
   for (const theme of ['light', 'dark'] as const) {
     await waitForTheme(page, theme)
+    const clipped = await usageView.getByTestId('usage-provider-rank').evaluate(list => list.scrollHeight - list.clientHeight)
+    if (clipped > 1)
+      throw new Error(`The Usage screenshot cuts off the agent list by ${clipped}px.`)
     await snap(page, 'usage-overview', theme, usageClip, recorded)
   }
 

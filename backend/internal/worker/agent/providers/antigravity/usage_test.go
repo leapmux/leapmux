@@ -727,7 +727,15 @@ INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_
 		// Step 3: still running (status=2) -> must not be emitted and must hold cursor before idx 3.
 		meta3Open := encodeTestStepMetadataProto(completed2.Add(time.Second), time.Time{}, 1532, 500, 50, 0, 0, "resp-open-3", 20, 30, "conv-child-1")
 
-		db := agenttest.NewFixtureDB(t, convPath, antigravityConversationDDL)
+		db := agenttest.NewFixtureDB(t, convPath, antigravityConversationDDL+`
+CREATE TABLE executor_metadata (idx integer PRIMARY KEY, data blob);`)
+		// Each executor stores the variant ID alongside the numeric model token.
+		variant := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 1532)
+		variant = protowire.AppendString(protowire.AppendTag(variant, 28, protowire.BytesType), "gemini-4-neon-high")
+		config := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), variant)
+		executor := protowire.AppendBytes(protowire.AppendTag(nil, 10, protowire.BytesType), config)
+		_, insertErr := db.Exec(`INSERT INTO executor_metadata VALUES (1, ?), (2, x'ff')`, executor)
+		require.NoError(t, insertErr)
 		_, err := db.Exec(`INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES ('traj-1', 'conv-child-1', 4, 17)`)
 		require.NoError(t, err)
 		_, err = db.Exec(`INSERT INTO steps (idx, step_type, status, metadata) VALUES (0, 101, 3, ?)`, []byte{})
@@ -755,7 +763,8 @@ INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_
 		assert.Equal(t, "conv-root-1", emitted[0].ParentSessionID)
 		assert.Equal(t, "Code Reviewer", emitted[0].SubagentRole)
 		assert.Equal(t, filepath.ToSlash(workingDir), filepath.ToSlash(emitted[0].WorkingDir))
-		assert.Equal(t, "MODEL_PLACEHOLDER_M532", emitted[0].ModelID)
+		assert.Equal(t, "gemini-4-neon-high", emitted[0].ModelID)
+		assert.Equal(t, "MODEL_PLACEHOLDER_M532", emitted[0].ServingModelID)
 		assert.Equal(t, int64(5825), emitted[0].UncachedInputTokens)
 		assert.Equal(t, int64(27155), emitted[0].CacheReadTokens)
 		assert.Equal(t, int64(3709), emitted[0].NonReasoningOutputTokens)
@@ -764,14 +773,26 @@ INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_
 		assert.Equal(t, completed1, emitted[0].OccurredAt)
 
 		assert.Equal(t, "conv-child-1:2", emitted[1].DedupKey)
-		assert.Equal(t, "MODEL_PLACEHOLDER_M525", emitted[1].ModelID)
+		assert.Empty(t, emitted[1].ModelID)
+		assert.Equal(t, "MODEL_PLACEHOLDER_M525", emitted[1].ServingModelID)
 		assert.Equal(t, int64(1200), emitted[1].UncachedInputTokens)
 		assert.Equal(t, int64(50), emitted[1].CacheWriteTokens)
 		assert.Equal(t, int64(10000), emitted[1].CacheReadTokens)
 		assert.Equal(t, int64(200), emitted[1].NonReasoningOutputTokens)
 		assert.Equal(t, int64(100), emitted[1].ReasoningTokens)
 
-		// Second scan with unchanged file mtime and saved cursor emits zero duplicates.
+		// A cursor that predates model resolution must revisit the same responses.
+		old := res1.UpdatedCursors[0]
+		old.GuardHash = ""
+		var replay []agent.UsageRecord
+		_, err = provider.ScanUsageHistory(t.Context(), agent.UsageScanQuery{HomeDir: home, Cursors: map[string]agent.UsageScanCursor{convPath: old}}, func(rec agent.UsageRecord) error {
+			replay = append(replay, rec)
+			return nil
+		}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, emitted, replay)
+
+		// An unchanged file with a current cursor emits zero duplicates.
 		cursors := map[string]agent.UsageScanCursor{convPath: res1.UpdatedCursors[0]}
 		emitted = nil
 		res2, err := provider.ScanUsageHistory(t.Context(), agent.UsageScanQuery{HomeDir: home, Cursors: cursors}, func(rec agent.UsageRecord) error {

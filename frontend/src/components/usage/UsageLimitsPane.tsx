@@ -3,16 +3,13 @@ import type { UsageBurningTab } from '~/generated/proto/leapmux/v1/usage_pb'
 import type { UsagePaceMode } from '~/lib/browserPreferences'
 import type { DeduplicatedAccountQuota, DeduplicatedQuotaResult, DeduplicatedQuotaSnapshot } from '~/lib/usageAggregation'
 import type { WorkerBurningTabItem, WorkerScheduledRetryItem } from '~/stores/usage.store'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import { createSignal, For, Show } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
 import { computePercentage } from '~/components/chat/widgets/ContextUsageGrid'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
-import { Icon } from '~/components/common/Icon'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { Tooltip } from '~/components/common/Tooltip'
 import { UsageQuotaProvenance } from '~/generated/proto/leapmux/v1/usage_pb'
 import { formatCreditQuotaReadout, isBalanceOnlyCreditQuota, stripRedundantProviderPrefix } from '~/lib/usageAggregation'
 import {
@@ -31,11 +28,8 @@ export interface UsageLimitsPaneProps {
   scheduledRetries: readonly WorkerScheduledRetryItem[]
   paceMode: UsagePaceMode
   redactPii: boolean
-  refreshing: boolean
-  refreshNotice?: string | undefined
   now?: Date | undefined
   onTogglePaceMode: () => void
-  onRefreshQuotas: () => Promise<void> | void
   onFocusTab?: ((tabId: string) => void) | undefined
   onInterruptAgent?: ((workerId: string, agentId: string) => Promise<void> | void) | undefined
   onCancelRetry?: ((workerId: string, agentId: string, inputId: string) => Promise<void>) | undefined
@@ -194,26 +188,8 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
               ? 'Workday (5d/wk)'
               : 'Continuous (24/7)'}
           </button>
-          <Tooltip text="Read the limits again on every online Worker. LeapMux asks a provider at most once in 5 minutes.">
-            <button
-              type="button"
-              class={styles.outlineToggle}
-              disabled={props.refreshing}
-              onClick={() => void props.onRefreshQuotas()}
-              data-testid="usage-refresh-quotas-btn"
-            >
-              <Icon icon={RefreshCw} size="xs" />
-              {props.refreshing ? 'Refreshing…' : 'Refresh'}
-            </button>
-          </Tooltip>
         </div>
       </div>
-
-      <Show when={props.refreshNotice}>
-        <div class={styles.inlineBanner} data-testid="usage-refresh-notice">
-          <span>{props.refreshNotice}</span>
-        </div>
-      </Show>
 
       {/* Multi-Account Pooled Provider Bars */}
       <Show when={multiAccountPools().length > 0}>

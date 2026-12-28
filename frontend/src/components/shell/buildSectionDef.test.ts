@@ -693,7 +693,7 @@ describe('artifacts section', () => {
     const onOpenUsageTab = vi.fn()
     const definition = buildSectionDef(
       sectionOf(SectionType.USAGE, 'Usage'),
-      context({ onOpenUsageTab }),
+      context({ onOpenUsageTab, workers: [] }),
     )
     expect(definition.defaultOpen).toBe(true)
     expect(definition.collapsible).toBe(true)
@@ -703,6 +703,7 @@ describe('artifacts section', () => {
     expect(definition.railElement).toBeTypeOf('function')
 
     const { getByTestId } = render(() => definition.headerActions?.())
+    expect(getByTestId('sidebar-refresh-usage')).toBeDisabled()
     getByTestId('sidebar-open-usage-tab').click()
     expect(onOpenUsageTab).toHaveBeenCalledWith('overview')
 
