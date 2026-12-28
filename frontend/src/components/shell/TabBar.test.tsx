@@ -1480,15 +1480,21 @@ describe('tabBar mobile variant', () => {
     }
   })
 
-  it('tapping a sheet row selects the tab and closes the sheet', () => {
-    const onSelect = vi.fn()
-    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+  it('tapping a sheet row closes the sheet before selecting the tab', () => {
+    let readOverlay: (() => MobileOverlay) | undefined
+    let overlayDuringSelect: MobileOverlay | undefined
+    const onSelect = vi.fn((_tab: Tab) => {
+      overlayDuringSelect = readOverlay?.()
+    })
+    const { overlay } = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+    readOverlay = overlay
 
     fireEvent.click(screen.getByTestId('tab-chip'))
     fireEvent.click(nthOf(screen.getAllByTestId('tab-sheet-row'), 1))
 
     expect(onSelect).toHaveBeenCalledOnce()
-    expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe('t1')
+    expect(overlayDuringSelect).toBe('none')
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
   })
 

@@ -263,6 +263,68 @@ describe('MobileLayout', () => {
       setOverlay('left')
       expect(document.activeElement).toBe(bgComposer)
     })
+
+    it('preserves non-editable focus on visibilitychange, preserves focus inside an opening drawer, and detaches listeners on unmount', () => {
+      const [overlay, setOverlay] = createSignal<MobileOverlay>('none')
+      const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+      try {
+        const view = render(() => (
+          <MobileLayout
+            overlay={overlay()}
+            tabBarHidden={false}
+            onCloseSheet={() => {}}
+            onSwipe={() => {}}
+            leftSidebarElement={(
+              <div>
+                <button type="button" data-testid="sidebar-btn">Action</button>
+                <input type="text" data-testid="sidebar-input" />
+              </div>
+            )}
+            rightSidebarElement={<div data-testid="sidebar-right">right</div>}
+            tabBarElement={<div data-testid="tab-bar">tab-bar</div>}
+            tileContent={<div data-testid="tile-content">tiles</div>}
+            editorPanel={<textarea data-testid="bg-composer" />}
+          />
+        ))
+
+        const sidebarBtn = screen.getByTestId('sidebar-btn')
+        const sidebarInput = screen.getByTestId('sidebar-input')
+        const bgComposer = screen.getByTestId('bg-composer')
+
+        // Focus already inside the left drawer is not blurred when opening the left drawer.
+        setSoftKeyboardVisible(false)
+        sidebarInput.focus()
+        setOverlay('left')
+        expect(document.activeElement).toBe(sidebarInput)
+
+        // Non-editable buttons inside the open drawer keep focus across visibilitychange.
+        sidebarBtn.focus()
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        expect(document.activeElement).toBe(sidebarBtn)
+
+        // Unmounting removes visibilitychange and pageshow listeners cleanly.
+        view.unmount()
+        const outsideInput = document.createElement('input')
+        document.body.appendChild(outsideInput)
+        try {
+          outsideInput.focus()
+          document.dispatchEvent(new Event('visibilitychange'))
+          window.dispatchEvent(new Event('pageshow'))
+          expect(document.activeElement).toBe(outsideInput)
+        }
+        finally {
+          outsideInput.remove()
+        }
+        expect(bgComposer.isConnected).toBe(false)
+      }
+      finally {
+        if (visibilityDescriptor)
+          Object.defineProperty(document, 'visibilityState', visibilityDescriptor)
+        else
+          Reflect.deleteProperty(document, 'visibilityState')
+      }
+    })
   })
 })
 

@@ -322,10 +322,15 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
   }
 })
 
+const terminalViewState = vi.hoisted(() => ({
+  props: undefined as { terminals: Array<{ id: string }>, tabEditing?: () => boolean } | undefined,
+}))
+
 vi.mock('~/components/terminal/TerminalView', () => ({
-  TerminalView: (props: { terminals: Array<{ id: string }> }) => {
+  TerminalView: (props: { terminals: Array<{ id: string }>, tabEditing?: () => boolean }) => {
     localLinkCaptures.terminalMounts += 1
     localLinkCaptures.terminal = useMarkdownLocalLinks()
+    terminalViewState.props = props
     return (
       <div data-testid="terminal-view">
         {props.terminals.map(t => t.id).join(',')}
@@ -4528,29 +4533,43 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('suppresses composer auto-focus while a mobile overlay is open', () => {
+  it('suppresses composer and terminal auto-focus while a mobile overlay is open on mobile layout only', () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.addTerminal('t1', tileId)
     s.layoutStore.setFocusedTile(tileId, s.workspaceId)
     s.selection.setActiveById(TabType.AGENT, 'a1')
     const mobileOverlay = createMobileOverlayState()
+    const [mobile, setMobile] = createSignal(true)
 
     renderRenderer(s, tileId, {
-      isMobileLayout: () => true,
+      isMobileLayout: mobile,
       mobileOverlay,
       withComposer: true,
     })
 
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
     mobileOverlay.openDrawer('left')
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
     mobileOverlay.openDrawer('right')
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
     mobileOverlay.toggleSheet()
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
+
+    // Desktop layout ignores stale mobile overlay state.
+    setMobile(false)
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
+
+    setMobile(true)
     mobileOverlay.closeAll()
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
   })
 })
 
