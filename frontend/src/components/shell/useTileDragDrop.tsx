@@ -39,8 +39,10 @@ export function useTileDragDrop(opts: UseTileDragDropOpts) {
     // panes and focus should follow — keeping focus on the source
     // tile after the move would leave the user clicking back to where
     // their tab no longer is. If the dragged tab was inactive in its
-    // source tile bar (user dragging tab Y while reading tab X), the
-    // user's attention is still on X — leave focus alone.
+    // source tile when the drag started (for example, a sidebar tab drag
+    // or a touch-grip drag while reading tab X; fine-pointer desktop strip
+    // drags activate on pointerdown), the user's attention is still on X —
+    // leave focus alone.
     const activeOnSource = selection.activeKeyForTile(fromTileId) === draggedTabKey
     const coveredByDraft = drafts
       ? drafts.displayedItem(fromTileId, selection.activeTabForTile(fromTileId), view.forTile(fromTileId))?.kind === 'draft'

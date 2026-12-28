@@ -41,10 +41,6 @@ export type Getterized<T> = {
  */
 export interface SidebarSharedRequiredProps {
   sectionStore: ReturnType<typeof createSectionStore>
-  /** Monotonic MRU activation counter lookup for a tab, or undefined when untouched. */
-  getTabMru: (tabId: string) => number | undefined
-  /** Reactive MRU version counter subscribed to only by recency-ordered views. */
-  getMruVersion: () => number
   activeWorkspaceId: string | null
   onSelectWorkspace: (id: string) => void
   /** Open the New Workspace dialog, into `sectionId` and from `startPoint`. */

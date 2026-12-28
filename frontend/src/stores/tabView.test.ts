@@ -2383,6 +2383,7 @@ describe('tabView', () => {
         expect(keyRuns).toBe(1)
         expect(mruRuns).toBe(1)
 
+        const initialMruVersion = view.mruVersion()
         metadata.touchMru('a2')
         metadata.touchMru('a1')
 
@@ -2391,9 +2392,13 @@ describe('tabView', () => {
         expect(workspaceRuns).toBe(1)
         expect(tileRuns).toBe(1)
         expect(keyRuns).toBe(1)
-        // Explicit mruOrder subscribers still track the new ordering.
+        // Explicit mruOrder and MRU version subscribers still track the new ordering.
         expect(mruRuns).toBe(3)
         expect(latestMruIds).toEqual(['a1', 'a2'])
+        expect(view.getMru('a1')).toBe(metadata.getMru('a1'))
+        expect(view.getMru('a2')).toBe(metadata.getMru('a2'))
+        expect(view.getMru('a1')).toBeGreaterThan(view.getMru('a2')!)
+        expect(view.mruVersion()).toBe(initialMruVersion + 2)
 
         dispose()
       })

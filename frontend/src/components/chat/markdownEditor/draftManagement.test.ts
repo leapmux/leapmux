@@ -3,11 +3,19 @@ import type { Ctx } from '@milkdown/ctx'
 import type { Draft } from '~/lib/editor/draftPersistence'
 import { editorViewCtx, serializerCtx } from '@milkdown/core'
 import { Schema } from '@milkdown/prose/model'
-import { describe, expect, it } from 'vitest'
-import { flushStorageWrites } from '~/lib/browserStorage'
-import { saveDraft } from '~/lib/editor/draftPersistence'
+import { batch, createRoot, createSignal } from 'solid-js'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  accountStorageKey,
+  flushStorageWrites,
+  onAsyncKeyInvalidated,
+  PREFIX_EDITOR_DRAFT,
+  setStorageAccountForTests,
+  storageAccountId,
+} from '~/lib/browserStorage'
+import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { createDraftSwapper, readDraftFromEditor } from './draftManagement'
+import { createDraftSession, createDraftSwapper, readDraftFromEditor } from './draftManagement'
 
 // Drafts are on the ASYNCHRONOUS storage tier -- arbitrary user prose, so the
 // family is unbounded and deliberately unmirrored. These swaps therefore reach
@@ -139,5 +147,278 @@ describe('readDraftFromEditor', () => {
       action: (run: (ctx: Ctx) => unknown) => run(ctx),
     } as unknown as Editor
     expect(readDraftFromEditor(editor)).toEqual({ content: '', cursor: 1 })
+  })
+})
+
+describe('createDraftSession', () => {
+  const fakeEditor = {} as Editor
+
+  it('persists dirty outgoing drafts on key swap and notifies ready callbacks', async () => {
+    saveDraft('agent-a', 'draft a', 2)
+    saveDraft('agent-b', 'draft b', 5)
+    await flushStorageWrites()
+
+    const applied: Array<{ key: string | null, draft: Draft }> = []
+    const saved: Array<{ key: string, dirty: boolean | undefined }> = []
+    const readyKeys: Array<string | null> = []
+    const changedKeys: Array<string | null> = []
+    let beforeSwapCount = 0
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        const [draftKey, setDraftKey] = createSignal<string | undefined>('agent-a')
+        const [active] = createSignal(true)
+        let editor: Editor | undefined = fakeEditor
+
+        const session = createDraftSession({
+          getEditor: () => editor,
+          getDraftKey: draftKey,
+          isActive: active,
+          getOnDraftKeyChanged: () => key => changedKeys.push(key),
+          getOnDocumentDraftReady: () => key => readyKeys.push(key),
+          onBeforeSwap: () => { beforeSwapCount++ },
+          applyDraftToEditor: (_ed, draft) => {
+            applied.push({ key: draftKey() ?? null, draft })
+          },
+          saveEditorDraft: (_ed, key, _meta, options) => {
+            saved.push({ key, dirty: options?.dirty })
+          },
+        })
+
+        void (async () => {
+          try {
+            const initial = await session.loadInitial('agent-a')
+            await session.bindInitialMount(fakeEditor, 'agent-a', initial)
+            session.finishInitialMount(false)
+            session.markUserEdit()
+            expect(session.getDocumentDraftKey()).toBe('agent-a')
+
+            setDraftKey('agent-b')
+            await Promise.resolve()
+
+            expect(beforeSwapCount).toBe(1)
+            expect(saved).toEqual([{ key: 'agent-a', dirty: true }])
+            expect(applied).toEqual([{ key: 'agent-b', draft: { content: 'draft b', cursor: 5 } }])
+            expect(session.currentKey()).toBe('agent-b')
+            expect(changedKeys).toEqual(['agent-b'])
+            expect(readyKeys).toEqual(['agent-b'])
+
+            editor = undefined
+            dispose()
+            resolve()
+          }
+          catch (error) {
+            dispose()
+            reject(error)
+          }
+        })()
+      })
+    })
+  })
+
+  it('reloads a hidden peer-invalidated key on reactivation without writing stale prose back', async () => {
+    saveDraft('agent-a', 'original', 1)
+    await flushStorageWrites()
+
+    const applied: Draft[] = []
+    const saveSpy = vi.fn()
+    const hideSpy = vi.fn()
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        const [draftKey] = createSignal<string | undefined>('agent-a')
+        const [active, setActive] = createSignal(true)
+        const session = createDraftSession({
+          getEditor: () => fakeEditor,
+          getDraftKey: draftKey,
+          isActive: active,
+          onHide: hideSpy,
+          applyDraftToEditor: (_ed, draft) => applied.push(draft),
+          saveEditorDraft: saveSpy,
+        })
+
+        void (async () => {
+          try {
+            const initial = await session.loadInitial('agent-a')
+            await session.bindInitialMount(fakeEditor, 'agent-a', initial)
+            session.finishInitialMount(false)
+
+            setActive(false)
+            expect(hideSpy).toHaveBeenCalledTimes(1)
+
+            // Peer updates and invalidates agent-a while this editor stays hidden.
+            saveDraft('agent-a', 'updated by peer', 6)
+            await flushStorageWrites()
+            const sender = new BroadcastChannel('leapmux:browser-storage')
+            let delivered = false
+            const stopProbe = onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (k) => {
+              if (k === `${PREFIX_EDITOR_DRAFT}agent-a`)
+                delivered = true
+            })
+            try {
+              sender.postMessage({
+                from: 'peer-tab-draft-session',
+                changes: [{ k: accountStorageKey(storageAccountId()!, `${PREFIX_EDITOR_DRAFT}agent-a`), invalidate: true }],
+              })
+              await vi.waitFor(() => expect(delivered).toBe(true))
+            }
+            finally {
+              stopProbe()
+              sender.close()
+            }
+
+            expect(session.getDocumentDraftKey()).toBeUndefined()
+            expect(session.persistForKey('agent-a')).toBe(false)
+
+            setActive(true)
+            await vi.waitFor(() => expect(applied).toEqual([{ content: 'updated by peer', cursor: 6 }]))
+
+            expect(saveSpy).not.toHaveBeenCalled()
+            expect(session.getDocumentDraftKey()).toBe('agent-a')
+            dispose()
+            resolve()
+          }
+          catch (error) {
+            dispose()
+            reject(error)
+          }
+        })()
+      })
+    })
+  })
+
+  it('skips saving stale key A and loads key B when reactivating and switching keys in one batch', async () => {
+    saveDraft('agent-a', 'draft a', 1)
+    saveDraft('agent-b', 'draft b', 2)
+    await flushStorageWrites()
+
+    const applied: string[] = []
+    const saveSpy = vi.fn()
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        const [draftKey, setDraftKey] = createSignal<string | undefined>('agent-a')
+        const [active, setActive] = createSignal(true)
+        const session = createDraftSession({
+          getEditor: () => fakeEditor,
+          getDraftKey: draftKey,
+          isActive: active,
+          applyDraftToEditor: (_ed, draft) => applied.push(draft.content),
+          saveEditorDraft: saveSpy,
+        })
+
+        void (async () => {
+          try {
+            const initial = await session.loadInitial('agent-a')
+            await session.bindInitialMount(fakeEditor, 'agent-a', initial)
+            session.finishInitialMount(false)
+
+            setActive(false)
+            clearDraft('agent-a')
+
+            batch(() => {
+              setActive(true)
+              setDraftKey('agent-b')
+            })
+            await Promise.resolve()
+
+            expect(saveSpy).not.toHaveBeenCalled()
+            expect(applied).toEqual(['draft b'])
+            expect(session.currentKey()).toBe('agent-b')
+            dispose()
+            resolve()
+          }
+          catch (error) {
+            dispose()
+            reject(error)
+          }
+        })()
+      })
+    })
+  })
+
+  it('blocks persistence after account change and flushes unscoped markdown on hide and dispose', async () => {
+    const flushed: string[] = []
+    const persistSpy = vi.fn()
+    const saveSpy = vi.fn()
+
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        const [draftKey] = createSignal<string | undefined>('agent-a')
+        const [active] = createSignal(true)
+        const session = createDraftSession({
+          getEditor: () => fakeEditor,
+          getDraftKey: draftKey,
+          isActive: active,
+          readEditorDraft: () => ({ content: 'local text', cursor: 10 }),
+          persistDraft: persistSpy,
+          saveEditorDraft: saveSpy,
+        })
+
+        void (async () => {
+          try {
+            await session.bindInitialMount(fakeEditor, 'agent-a', { content: '', cursor: -1 })
+            session.finishInitialMount(false)
+            session.markUserEdit()
+
+            expect(session.persistForKey('agent-other')).toBe(false)
+            expect(session.persistForKey('agent-a')).toBe(true)
+            expect(persistSpy).toHaveBeenCalledTimes(1)
+
+            // Switch storage account — subsequent persistence must be refused.
+            session.markUserEdit()
+            setStorageAccountForTests('other-account')
+            expect(session.getDocumentDraftKey()).toBeUndefined()
+            expect(session.persistForKey('agent-a')).toBe(false)
+
+            dispose()
+            expect(saveSpy).not.toHaveBeenCalled()
+            resolve()
+          }
+          catch (error) {
+            dispose()
+            reject(error)
+          }
+        })()
+      })
+    })
+
+    // Unscoped editor (no draftKey) flushes via flushMarkdownFallback on hide.
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        const [draftKey] = createSignal<string | undefined>(undefined)
+        const [active, setActive] = createSignal(true)
+        const session = createDraftSession({
+          getEditor: () => fakeEditor,
+          getDraftKey: draftKey,
+          isActive: active,
+          flushMarkdownFallback: () => flushed.push('flushed'),
+        })
+
+        void (async () => {
+          try {
+            await session.bindInitialMount(fakeEditor, undefined, { content: '', cursor: -1 })
+            session.finishInitialMount(false)
+            session.markUserEdit()
+
+            setActive(false)
+            expect(flushed).toEqual(['flushed'])
+
+            session.markUserEdit()
+            session.dispose()
+            expect(flushed).toEqual(['flushed', 'flushed'])
+            // Second dispose is a no-op.
+            session.dispose()
+            expect(flushed).toEqual(['flushed', 'flushed'])
+            dispose()
+            resolve()
+          }
+          catch (error) {
+            dispose()
+            reject(error)
+          }
+        })()
+      })
+    })
   })
 })

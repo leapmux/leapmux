@@ -463,8 +463,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const details = createMemo(() => tabDetails(tab(), props.childCount(tab())))
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
-    // Suppress the click that fires on pointerup after a drag: dropping a row
-    // back on itself must not also select it (and on the sheet, close it).
+    // Suppress the trailing click that fires on pointerup after a drag. On the
+    // mobile sheet and touch-grip drags this prevents selecting the dropped tab
+    // or closing the sheet; on desktop strips it avoids duplicate click handling
+    // after pointerdown activation.
     let wasDragging = false
     createEffect(() => {
       if (row?.isActiveDraggable)

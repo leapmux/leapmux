@@ -3134,9 +3134,7 @@ export const AppShell: Component = () => {
     if (activeId)
       liveNonArchivedIds.add(activeId)
     warmWorkspacePool.prune(liveNonArchivedIds)
-    if (activeId)
-      warmWorkspacePool.visit(activeId)
-    return warmWorkspacePool.ids()
+    return warmWorkspacePool.visit(activeId)
   }, [], { equals: shallowEqualArrays })
 
   const tileRenderer = createTileRenderer({
@@ -3425,8 +3423,6 @@ export const AppShell: Component = () => {
     get workspaces() { return workspaceStore.state.workspaces },
     get activeWorkspaceId() { return workspace.activeWorkspaceId() },
     sectionStore,
-    getTabMru: tabMetadata.getMru,
-    getMruVersion: tabMetadata.mruVersion,
     view: tabView,
     get displayedTabKey() { return activeTabIdentity() || null },
     loadSections,

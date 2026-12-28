@@ -393,14 +393,19 @@ describe('BrowserViewport', () => {
     expect(viewport).toHaveAttribute('data-frame-seq', '1')
     expect(canvas.width).toBeGreaterThan(0)
 
-    // Pausing keeps the canvas pixels as a read-only preview.
+    // Pausing keeps the canvas pixels as a read-only preview and suppresses
+    // onPressWhileLocked while streamPaused is true.
     setActive(false)
     setStreamPaused(true)
     expect(viewport).toHaveAttribute('data-frame-seq', '1')
     expect(canvas.width).toBeGreaterThan(0)
+    setInputEnabled(false)
+    fireEvent.pointerDown(viewport, { pointerId: 9, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(onPressWhileLocked).not.toHaveBeenCalled()
+    setInputEnabled(true)
 
-    // Reactivating before a live frame arrives keeps input locked (including
-    // suppressing onPressWhileLocked when inputEnabled is false).
+    // Reactivating before a live frame arrives keeps remote page input locked,
+    // while still allowing local onPressWhileLocked focus hints when inputEnabled is false.
     setActive(true)
     setStreamPaused(false)
     // Redrawing on resize must NOT clear previewStale.
@@ -434,7 +439,7 @@ describe('BrowserViewport', () => {
 
     setInputEnabled(false)
     fireEvent.pointerDown(viewport, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
-    expect(onPressWhileLocked).not.toHaveBeenCalled()
+    expect(onPressWhileLocked).toHaveBeenCalledTimes(1)
     setInputEnabled(true)
 
     // First live authoritative frame clears previewStale and restores input.

@@ -940,6 +940,14 @@ export function createTabView(opts: CreateTabViewOpts) {
         ...this.forWorkspace(workspaceId),
       ].sort((a, b) => (opts.metadata.getMru(b.id) ?? 0) - (opts.metadata.getMru(a.id) ?? 0))
     },
+    /** Monotonic MRU activation counter for `tabId`, or undefined when untouched. */
+    getMru(tabId: string): number | undefined {
+      return opts.metadata.getMru(tabId)
+    },
+    /** Reactive MRU version counter subscribed to only by recency-ordered views. */
+    mruVersion(): number {
+      return opts.metadata.mruVersion()
+    },
     /** Effective surface attention policy for `tab`, reusing this view's fail-open and control-request predicates. */
     attentionPolicyFor(tab: Tab): TabAttentionSurfacePolicy {
       return evaluateAttentionPolicy(

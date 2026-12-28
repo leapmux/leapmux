@@ -461,12 +461,14 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   const onPointerDown = (e: PointerEvent) => {
-    if (inputBlockedByPreview())
+    if (props.streamPaused)
       return
     if (!props.inputEnabled) {
       props.onPressWhileLocked()
       return
     }
+    if (previewStale())
+      return
     cancelTouchKeyboard()
     const at = panePoint(e, true)
     if (e.pointerType === 'touch') {

@@ -12,8 +12,6 @@ export interface WarmWorkspacePool {
   prune: (allowedIds: ReadonlySet<string>) => readonly string[]
   /** Clear all mounted workspaces immediately (for example, on account switch or sign-out). */
   reset: () => readonly string[]
-  /** Current mounted workspace IDs in stable mount order. */
-  ids: () => readonly string[]
 }
 
 /**
@@ -84,10 +82,6 @@ export function createWarmWorkspacePool(opts: WarmWorkspacePoolOptions = {}): Wa
         return snapshot
       entries.clear()
       return refreshSnapshot()
-    },
-
-    ids() {
-      return snapshot
     },
   }
 }
