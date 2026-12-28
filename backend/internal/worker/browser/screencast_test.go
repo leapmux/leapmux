@@ -387,15 +387,80 @@ func TestScreencastStopsWhenTheLastViewerLeaves(t *testing.T) {
 	a := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
 	b := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
 	eventually(t, "the screencast", func() bool { return casts.startCount() >= 1 })
+	// Settle both Watch updates before measuring leave stops; the second Watch
+	// requests a forced refresh so the joining viewer receives an authoritative frame.
+	s.updateScreencast()
+	stopsBefore := casts.stopCount()
 	a.Close()
 	// Close updates the screencast in a goroutine; an update here applies the
 	// same state, and returns only after it called the browser or chose not to.
 	s.updateScreencast()
-	assert.Zero(t, casts.stopCount(), "one viewer keeps it running")
+	assert.Equal(t, stopsBefore, casts.stopCount(), "one viewer keeps it running")
 	b.Close()
-	eventually(t, "the stop", func() bool { return casts.stopCount() == 1 })
+	eventually(t, "the stop", func() bool { return casts.stopCount() == stopsBefore+1 })
 	_, open := <-b.Frames()
 	assert.False(t, open, "a closed viewer's frames end")
+}
+
+func TestScreencastForceRefreshesOnQuickResumeFromEmptySize(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	casts := recordScreencast(f)
+	s := f.session("tab-quick-resume", "")
+	f.open(s)
+	v := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer v.Close()
+	eventually(t, "the initial start", func() bool { return casts.startCount() == 1 })
+
+	debounce := clock.Trap().AfterFunc("browser", "screencast")
+	defer debounce.Close()
+
+	// Hide (0x0) and resume (800x600) within the 200ms debounce window.
+	go v.Resize(ViewSize{})
+	debounce.MustWait(ctx).MustRelease(ctx)
+	v.Resize(ViewSize{Width: 800, Height: 600, DPR: 1})
+	assert.Equal(t, 1, casts.startCount(), "restart waits for debounce")
+
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	eventually(t, "the forced restart on resume", func() bool { return casts.startCount() == 2 })
+	assert.Equal(t, 1, casts.stopCount())
+}
+
+func TestScreencastForceRefreshesWhenResumingOrWatchingAlongsideAnotherConsumer(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	casts := recordScreencast(f)
+	s := f.session("tab-multi-resume", "")
+	f.open(s)
+
+	first := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer first.Close()
+	eventually(t, "the initial start", func() bool { return casts.startCount() == 1 })
+
+	// A second viewer joining at the same size forces a restart so a static page
+	// delivers an authoritative frame to the newly connected viewer.
+	second := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+	defer second.Close()
+	eventually(t, "the restart for the second viewer", func() bool { return casts.startCount() == 2 })
+
+	// Pausing the second viewer to 0x0 keeps the cast running for the first viewer;
+	// resuming the second viewer forces another restart despite want == have.
+	debounce := clock.Trap().AfterFunc("browser", "screencast")
+	defer debounce.Close()
+	go second.Resize(ViewSize{})
+	debounce.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	s.updateScreencast()
+	startsBeforeResume := casts.startCount()
+
+	go second.Resize(ViewSize{Width: 800, Height: 600, DPR: 1})
+	debounce.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(screencastDebounce).MustWait(ctx)
+	eventually(t, "the forced restart when second viewer resumes", func() bool { return casts.startCount() == startsBeforeResume+1 })
 }
 
 func TestScreencastViewersCloseWithTheSession(t *testing.T) {

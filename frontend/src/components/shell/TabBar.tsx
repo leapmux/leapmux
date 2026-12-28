@@ -44,7 +44,7 @@ import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
-import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
+import { bindTabRowTapHandlers, createTabTapController, isEmbeddedRowControl } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -116,6 +116,7 @@ interface TabBarMobileProps {
 
 interface TabBarProps {
   launcher?: Launcher | undefined
+  workspaceId: string
   tileId: string
   tabs: Tab[]
   childCount: (tab: Tab) => number
@@ -213,15 +214,12 @@ export const TabBar: Component<TabBarProps> = (props) => {
     registerEditing: fn => props.isEditingRef?.(fn),
   })
   const startEditing = (tab: Tab, startOpts?: StartInlineRenameOptions) => {
-    tapController.cancelPending()
     renameSession.startEditing(tab, startOpts)
   }
   createEffect(() => {
     const mobile = props.mobile
-    if (mobile && mobile.overlay() !== 'sheet') {
-      tapController.cancelPending()
+    if (mobile && mobile.overlay() !== 'sheet')
       renameSession.cancelEdit()
-    }
   })
   const items = createMemo<StripItem[]>(() => props.launcher?.drafts.stripForTile(props.tileId, props.tabs) ?? props.tabs.map(tab => ({ kind: 'crdt', tab })))
   const keyOf = (item: StripItem) => item.kind === 'draft'
@@ -338,7 +336,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
   let zoneDroppable: ReturnType<typeof createDroppable> | undefined
   try {
     // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
-    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`)
+    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`, {
+      get workspaceId() {
+        return props.workspaceId
+      },
+    })
   }
   catch { /* DragDropProvider context not available */ }
 
@@ -379,6 +381,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const row = createGuardedSortableRow(key, {
       get tileId() {
         return props.tileId
+      },
+      get workspaceId() {
+        return props.workspaceId
       },
       get pinned() {
         return Boolean(tabByKey().get(key)?.pinned)
@@ -432,8 +437,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
     menuTestId: string
     /** What a click or Enter does: select the tab, and on the sheet close it too. */
     activate: () => void
-    /** Defer pointer activation on renamable rows so a second tap lands before the sheet closes. */
-    deferSingleTap: boolean
+    /** Activate on primary-button fine-pointer `pointerdown` (desktop strip only). */
+    activateOnPointerDown: boolean
     /** Middle-click close on the desktop strip; the sheet has no middle-click. */
     onAuxClick?: (e: MouseEvent) => void
   }
@@ -446,23 +451,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
     const details = createMemo(() => tabDetails(tab(), props.childCount(tab())))
-    let rowDiv: HTMLDivElement | undefined
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
     // Suppress the click that fires on pointerup after a drag: dropping a row
     // back on itself must not also select it (and on the sheet, close it).
     let wasDragging = false
     createEffect(() => {
-      if (row?.isActiveDraggable) {
+      if (row?.isActiveDraggable)
         wasDragging = true
-        tapController.cancelPending()
-      }
     })
     const tapHandlers = bindTabRowTapHandlers(tapController, {
       key: () => tabKey(tab()),
       canRename,
-      deferSingleTap: () => surface.deferSingleTap,
-      rowEl: () => rowDiv,
+      activateOnPointerDown: () => surface.activateOnPointerDown && !renameSession.editingKey(),
       shouldSuppressClick: () => {
         if (!wasDragging)
           return false
@@ -475,7 +476,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return (
       <div
         ref={(el) => {
-          rowDiv = el
           dnd?.setRowEl(el)
           // Node registration only — activation is on the guarded body and
           // the grip above, never attached wholesale: a touch press on the
@@ -525,6 +525,14 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-controls={`panel-${tab().id}`}
               aria-label={details().title}
               aria-description={details().description}
+              onMouseDown={(e) => {
+                // Prevent <button role="tab"> from stealing DOM focus away from
+                // xterm.textarea right after fine-pointer pointerdown focuses a
+                // warm Terminal tab. Keyboard Tab/Arrow roving focus never fires
+                // mousedown and stays intact.
+                if (surface.activateOnPointerDown && e.button === 0 && !renameSession.editingKey() && !isEmbeddedRowControl(e.target))
+                  e.preventDefault()
+              }}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
                 if (canCloseTab(props.archived, tab()) && !isClosing())
@@ -640,7 +648,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     gripVisibility: 'auto',
     menuTestId: 'tab-bar-tab-menu',
     activate: () => handleTabChange(tabKey(tab())),
-    deferSingleTap: false,
+    activateOnPointerDown: true,
     onAuxClick: (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault()
@@ -663,7 +671,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       props.mobile?.onCloseSheet()
       handleTabChange(tabKey(tab()))
     },
-    deferSingleTap: true,
+    activateOnPointerDown: false,
   })
 
   const renderItem = (item: () => StripItem, axis: DragAxis, dnd?: TabRowDnd) => {

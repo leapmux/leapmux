@@ -141,16 +141,6 @@ export interface BaseTab {
   nativeRootAgentId?: string | undefined
   /** Per-tab notification policy (`NORMAL`, `DELEGATED`, `MUTED`). */
   attentionMode?: TabAttentionMode | undefined
-  /**
-   * Local-only monotonic activation counter. Higher = more recently
-   * activated. Stamped by `tabSelection.setActive`, which is the only
-   * writer. Used to derive global + per-tile MRU order without parallel
-   * registers.
-   *
-   * Never sent to the Hub. This browser persists it (`KEY_TAB_MRU`), so a reload
-   * restores the order.
-   */
-  mru?: number | undefined
   workingDir?: string | undefined
   createdAt?: string | undefined
   /**

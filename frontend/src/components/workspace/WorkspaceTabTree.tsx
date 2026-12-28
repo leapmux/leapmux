@@ -58,7 +58,6 @@ import { workingTreeKindLabel, WorkingTreeRows } from '~/components/common/Worki
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { TabType as CommonTabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { buildNoticeLabels } from '~/lib/buildComparison'
 import { createStableContext } from '~/lib/createStableContext'
 import { attachDragActivators } from '~/lib/dragActivators'
@@ -477,7 +476,6 @@ const TabLeaf: Component<{
   depth: number
   isActive: boolean
   containsCurrent: boolean
-  deferSingleTap: boolean
   childCount: number
   childContext?: ChildContext | undefined
   onJumpToSourceAgent?: (() => void) | undefined
@@ -522,16 +520,10 @@ const TabLeaf: Component<{
   )
   /* oxlint-enable solid/reactivity */
   attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
-  createEffect(() => {
-    if (dragRow.isActiveDraggable)
-      sel.tapController.cancelPending()
-  })
 
   const tapHandlers = bindTabRowTapHandlers(sel.tapController, {
     key: () => tabKey(props.tab),
     canRename,
-    deferSingleTap: () => props.deferSingleTap,
-    rowEl: () => rowEl(),
     shouldSuppressClick: () => dragRow.isActiveDraggable,
     activate: () => props.onClick(),
     onDoubleTap: () => edit.startEditing(props.tab, { focusSync: true }),
@@ -559,7 +551,6 @@ const TabLeaf: Component<{
       onKeyDown={(event) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault()
-          sel.tapController.cancelPending()
           props.onClick()
         }
       }}
@@ -748,7 +739,6 @@ interface RowSelectionContextValue {
   currentAncestor: Accessor<string | undefined>
   tabItemOps: Accessor<TabItemOps | undefined>
   onTabClick: (type: TabType, id: string) => void
-  deferSingleTap: Accessor<boolean>
   tapController: TabTapController
   isCollapsed: (key: string) => boolean
   toggleCollapsed: (key: string) => void
@@ -830,7 +820,6 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       depth={props.depth}
       isActive={tabKey(props.tab) === sel.activeTabKey()}
       containsCurrent={sel.currentAncestor() === `tab:${tabKey(props.tab)}`}
-      deferSingleTap={sel.deferSingleTap()}
       onClick={() => sel.onTabClick(props.tab.type, props.tab.id)}
       onToggleChildren={props.childNodes.length > 0
         ? () => sel.setCollapsedMany([`tab:${tabKey(props.tab)}`], !sel.isCollapsed(`tab:${tabKey(props.tab)}`))
@@ -1420,10 +1409,6 @@ function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[])
 }
 
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
-  const isMobileLayout = useIsMobileLayout()
-  const deferSingleTap = () => props.tabItemOps?.mobileDrawerOpen !== undefined
-    ? props.tabItemOps.mobileDrawerOpen
-    : isMobileLayout()
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
   const pins = useContext(CheckoutPinsContext)
@@ -1531,16 +1516,13 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   })
 
   const startEditing = (tab: Tab, startOpts?: StartInlineRenameOptions) => {
-    tapController.cancelPending()
     renameSession.startEditing(tab, startOpts)
   }
 
-  createEffect(() => {
-    if (!deferSingleTap()) {
-      tapController.cancelPending()
+  createEffect(on(() => Boolean(props.tabItemOps?.mobileDrawerOpen), (open, prevOpen) => {
+    if (prevOpen && !open)
       renameSession.cancelEdit()
-    }
-  })
+  }))
 
   const isCollapsed = (key: string) => isWorkspaceTreeRowCollapsed(props.workspaceId, key)
   const toggleCollapsed = (key: string) => toggleWorkspaceTreeRowCollapsed(props.workspaceId, key)
@@ -1675,7 +1657,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     currentAncestor,
     tabItemOps: () => props.tabItemOps,
     onTabClick: (type, id) => props.onTabClick(type, id),
-    deferSingleTap,
     tapController,
     isCollapsed,
     toggleCollapsed,

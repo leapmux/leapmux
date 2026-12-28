@@ -19,6 +19,7 @@ import {
 } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
 import { DirectoryTree } from './DirectoryTree'
 import { nodeRevealCue, REVEAL_CUE_DURATION_MS } from './DirectoryTree.css'
@@ -3354,10 +3355,9 @@ describe('DirectoryTree directory reveal', () => {
       setTreeRoot('/repoB')
       setReveal({ path: '/repoB', nonce: 1 })
     })
-    await settle()
+    await waitFor(() => expect(oldRoot.isConnected).toBe(false))
 
     // While /repoB is loading, oldRoot is detached and the reveal must NOT have been consumed yet.
-    expect(oldRoot.isConnected).toBe(false)
     expect(handled).toEqual([])
 
     repoBGate.resolve(oneListing([
@@ -4235,5 +4235,55 @@ describe('DirectoryTree directory reveal', () => {
 
     expect(handled).toEqual([1])
     expect(untrack(reveal)).toBeUndefined()
+  })
+
+  it('defers rootPath switches past first paint, cancels intermediate rapid switches, and snaps on account change', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    try {
+      listDirectory.mockImplementation(async (_workerId: string, req: { path: string }) => {
+        if (req.path === '/repoA')
+          return oneListing([makeDirFixture('/repoA/a', 'a')])
+        if (req.path === '/repoB')
+          return oneListing([makeDirFixture('/repoB/b', 'b')])
+        if (req.path === '/repoC')
+          return oneListing([makeDirFixture('/repoC/c', 'c')])
+        return oneListing([])
+      })
+      const [treeRoot, setTreeRoot] = createSignal('/repoA')
+      render(() => (
+        <DirectoryTree
+          workerId="w1"
+          gitStatusStore={gitStatusStore}
+          rootPath={treeRoot()}
+          selectedPath=""
+          onSelect={() => {}}
+        />
+      ))
+      await waitFor(() => expect(rowFor('a')).toBeTruthy())
+      listDirectory.mockClear()
+
+      // Switch A -> B -> C before the post-paint frame fires: B is skipped completely.
+      setTreeRoot('/repoB')
+      expect(listDirectory).not.toHaveBeenCalled()
+      setTreeRoot('/repoC')
+      expect(listDirectory).not.toHaveBeenCalled()
+
+      frames.runFrames()
+      await waitFor(() => expect(rowFor('c')).toBeTruthy())
+      expect(listDirectory.mock.calls.map(c => c[1].path)).toEqual(['/repoC'])
+
+      // Account switch snaps immediately and cancels any pending deferred target switch.
+      listDirectory.mockClear()
+      setTreeRoot('/repoB')
+      expect(listDirectory).not.toHaveBeenCalled()
+      setStorageAccountForTests('other-tree-user')
+      await waitFor(() => expect(rowFor('b')).toBeTruthy())
+      expect(listDirectory.mock.calls.map(c => c[1].path)).toEqual(['/repoB'])
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

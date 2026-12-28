@@ -23,12 +23,13 @@ import { addTerminalInstanceReadyListener, getTerminalInstance } from '~/compone
 import { AgentStatus, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { onStorageAccountChange } from '~/lib/browserStorage'
 import { parseMessageContent } from '~/lib/messageParser'
 import { sameKeys } from '~/lib/sameKeys'
 import { applyTerminalData, bufferHasVisibleContent } from '~/lib/terminal'
+import { linkWatchSignal } from '~/stores/chatHistoryPaginator'
 import { exceedsCatchUpGapLimit } from '~/stores/chatLiveTail'
 import { createPerAgentStore } from '~/stores/chatPerAgentStore'
-import { parseTabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import {
   clearPerTurnLiveState,
@@ -40,7 +41,7 @@ import {
   markTerminalExited,
 } from './terminalEvents'
 import { useWatchEventsStreams } from './useWatchEventsStreams'
-import { agentWatchEntry, buildWatchPlans } from './watchPlan'
+import { agentWatchEntry, buildWatchPlans, isTabOnScreen } from './watchPlan'
 
 function warnChatHistoryLoadFailed(err: unknown): void {
   showWarnToastUnlessDisconnected('Failed to load chat history', err)
@@ -801,22 +802,76 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     })
   })
 
-  // Load history when a newly selected agent tab did not load it through onPromoted.
+  // Load history in parallel for all visible cold agent tabs in the active
+  // workspace (focused tile, visible split tiles, and visible floating windows),
+  // with per-agent AbortControllers linked to the Worker stream signal so
+  // switching a sibling tile never aborts a still-visible agent.
+  const coldLoadControllers = new Map<string, {
+    workerId: string
+    workerSignal: AbortSignal | undefined
+    controller: AbortController
+    unlink: () => void
+  }>()
+  const abortColdLoad = (agentId: string) => {
+    const existing = coldLoadControllers.get(agentId)
+    if (!existing)
+      return
+    coldLoadControllers.delete(agentId)
+    existing.unlink()
+    existing.controller.abort()
+  }
+  const abortAllColdLoads = () => {
+    for (const agentId of [...coldLoadControllers.keys()])
+      abortColdLoad(agentId)
+  }
+  onCleanup(onStorageAccountChange(abortAllColdLoads))
+  onCleanup(abortAllColdLoads)
+
   createEffect(() => {
-    const activeKey = selection.activeKeyForWorkspace(params.getActiveWorkspaceId() ?? '')
-    if (!activeKey)
-      return
-    const parsed = parseTabKey(activeKey)
-    if (!parsed || parsed.type !== TabType.AGENT)
-      return
-    const tabId = parsed.id
-    if (chatStore.isInitialLoadComplete(tabId))
-      return
-    const agent = view.getAgentTab(tabId)
-    if (!agent || !agent.workerId)
-      return
-    chatStore.loadInitialMessages(agent.workerId, tabId).catch(warnChatHistoryLoadFailed)
-    void chatStore.loadLandmarks(agent.workerId, tabId, abortSignalFor(agent.workerId))
+    const activeWorkspaceId = params.getActiveWorkspaceId() ?? ''
+    const visibleColdAgents = new Map<string, { workerId: string, workerSignal: AbortSignal | undefined }>()
+    if (activeWorkspaceId) {
+      for (const tab of view.forWorkspace(activeWorkspaceId)) {
+        if (tab.type !== TabType.AGENT || !tab.workerId || !tab.tileId)
+          continue
+        if (params.isTileCoveredByDraft?.(tab.tileId))
+          continue
+        if (!isTabOnScreen(tab, activeWorkspaceId, tileId => selection.activeKeyForTile(tileId)))
+          continue
+        if (chatStore.isInitialLoadComplete(tab.id))
+          continue
+        visibleColdAgents.set(tab.id, {
+          workerId: tab.workerId,
+          workerSignal: abortSignalFor(tab.workerId),
+        })
+      }
+    }
+
+    for (const [agentId, entry] of [...coldLoadControllers.entries()]) {
+      const next = visibleColdAgents.get(agentId)
+      if (!next || next.workerId !== entry.workerId || next.workerSignal !== entry.workerSignal)
+        abortColdLoad(agentId)
+    }
+
+    for (const [agentId, { workerId, workerSignal }] of visibleColdAgents) {
+      const existing = coldLoadControllers.get(agentId)
+      if (existing && !existing.controller.signal.aborted)
+        continue
+      abortColdLoad(agentId)
+      const controller = new AbortController()
+      const unlink = linkWatchSignal(controller, workerSignal)
+      const entry = { workerId, workerSignal, controller, unlink }
+      coldLoadControllers.set(agentId, entry)
+      chatStore.loadInitialMessages(workerId, agentId, controller.signal)
+        .catch(warnChatHistoryLoadFailed)
+        .finally(() => {
+          if (coldLoadControllers.get(agentId) === entry) {
+            coldLoadControllers.delete(agentId)
+            unlink()
+          }
+        })
+      void chatStore.loadLandmarks(workerId, agentId, controller.signal)
+    }
   })
 
   createEffect(() => reconcileLaggingTails({

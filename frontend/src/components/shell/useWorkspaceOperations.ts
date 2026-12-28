@@ -49,6 +49,10 @@ export interface UseWorkspaceOperationsProps {
    * unranked, which sorts them by title instead.
    */
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
+  /** Monotonic MRU counter lookup for a tab, or undefined when untouched. */
+  getTabMru: (tabId: string) => number | undefined
+  /** Reactive MRU version counter; subscribed only when sort mode is `'recent'`. */
+  getMruVersion: () => number
   onPostArchiveWorkspace?: (workspaceId: string) => void
   onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
   onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
@@ -596,8 +600,9 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return undefined
     let best: number | undefined
     for (const tab of tabs) {
-      if (tab.mru !== undefined && (best === undefined || tab.mru > best))
-        best = tab.mru
+      const mru = props.getTabMru(tab.id)
+      if (mru !== undefined && (best === undefined || mru > best))
+        best = mru
     }
     return best
   }
@@ -620,7 +625,10 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     if (!group)
       return []
     const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '')
-    return sortWorkspaces(filtered, workspaceSortOrder(), workspaceRecency)
+    const sortOrder = workspaceSortOrder()
+    if (sortOrder.key === 'recent')
+      props.getMruVersion()
+    return sortWorkspaces(filtered, sortOrder, workspaceRecency)
   }
 
   return {

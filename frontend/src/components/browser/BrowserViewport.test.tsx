@@ -71,6 +71,8 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
   const inputs: BrowserInputEvent[] = []
   const defaults: BrowserViewportProps = {
     active: true,
+    previewKey: 'test-preview',
+    streamPaused: false,
     fitToPane: false,
     inputEnabled: true,
     picking: false,
@@ -350,14 +352,97 @@ describe('BrowserViewport', () => {
     expect(props.onFrameDone).toHaveBeenCalledWith(expect.objectContaining({ seq: 1n }), false)
   })
 
-  it('keeps no frame and no pixels once it stops being active', async () => {
+  it('retains a read-only preview while paused, blocks all input until a live frame paints, and clears on previewKey change', async () => {
     FakeResizeObserver.instances = []
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     const [active, setActive] = createSignal(true)
+    const [streamPaused, setStreamPaused] = createSignal(false)
+    const [previewKey, setPreviewKey] = createSignal('session-1')
+    const [inputEnabled, setInputEnabled] = createSignal(true)
     let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    const onPressWhileLocked = vi.fn()
+    const onCopy = vi.fn()
     render(() => (
       <BrowserViewport
         active={active()}
+        previewKey={previewKey()}
+        streamPaused={streamPaused()}
+        fitToPane={false}
+        inputEnabled={inputEnabled()}
+        picking={false}
+        frameRef={(fn) => {
+          draw = fn
+        }}
+        onFrameDone={() => {}}
+        onViewSize={() => {}}
+        onInput={event => inputs.push(event)}
+        page={testPage}
+        textInputAt={vi.fn().mockResolvedValue(false)}
+        onPressWhileLocked={onPressWhileLocked}
+        onCopy={onCopy}
+      />
+    ))
+    draw!(deliver(frame(1n)))
+    await flush()
+    await flush()
+    const viewport = screen.getByTestId('browser-viewport')
+    const keyboard = screen.getByTestId('browser-keyboard')
+    const canvas = viewport.querySelector('canvas')!
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+    expect(canvas.width).toBeGreaterThan(0)
+
+    // Pausing keeps the canvas pixels as a read-only preview.
+    setActive(false)
+    setStreamPaused(true)
+    expect(viewport).toHaveAttribute('data-frame-seq', '1')
+    expect(canvas.width).toBeGreaterThan(0)
+
+    // Reactivating before a live frame arrives keeps input locked (including
+    // suppressing onPressWhileLocked when inputEnabled is false).
+    setActive(true)
+    setStreamPaused(false)
+    // Redrawing on resize must NOT clear previewStale.
+    FakeResizeObserver.instances[0]!.fire()
+    await flush()
+    await flush()
+
+    fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    fireEvent.pointerMove(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 120, clientY: 260 })
+    fireEvent.pointerUp(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, clientX: 120, clientY: 260 })
+    fireEvent.wheel(viewport, { clientX: 100, clientY: 250, deltaY: 120 })
+    fireEvent.keyDown(keyboard, { key: 'a', code: 'KeyA' })
+    expect(inputs).toHaveLength(0)
+
+    setInputEnabled(false)
+    fireEvent.pointerDown(viewport, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(onPressWhileLocked).not.toHaveBeenCalled()
+    setInputEnabled(true)
+
+    // First live authoritative frame clears previewStale and restores input.
+    draw!(deliver(frame(2n)))
+    await flush()
+    await flush()
+    expect(viewport).toHaveAttribute('data-frame-seq', '2')
+    fireEvent.pointerDown(viewport, { pointerId: 3, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs.length).toBeGreaterThan(0)
+
+    // Changing previewKey clears the retained preview immediately.
+    setPreviewKey('session-2')
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
+  })
+
+  it('does not mark the preview stale when active toggles while streamPaused stays false (recording overlay)', async () => {
+    const [active, setActive] = createSignal(true)
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
+    const inputs: BrowserInputEvent[] = []
+    render(() => (
+      <BrowserViewport
+        active={active()}
+        previewKey="session-1"
+        streamPaused={false}
         fitToPane={false}
         inputEnabled
         picking={false}
@@ -366,7 +451,7 @@ describe('BrowserViewport', () => {
         }}
         onFrameDone={() => {}}
         onViewSize={() => {}}
-        onInput={() => {}}
+        onInput={event => inputs.push(event)}
         page={testPage}
         textInputAt={vi.fn().mockResolvedValue(false)}
         onPressWhileLocked={() => {}}
@@ -376,22 +461,12 @@ describe('BrowserViewport', () => {
     draw!(deliver(frame(1n)))
     await flush()
     await flush()
-    const viewport = screen.getByTestId('browser-viewport')
-    expect(viewport).toHaveAttribute('data-frame-seq', '1')
 
     setActive(false)
-    expect(viewport).not.toHaveAttribute('data-frame-seq')
-    const canvas = viewport.querySelector('canvas')!
-    expect(canvas.width).toBe(0)
-    expect(canvas.height).toBe(0)
-
-    // No bytes stayed to draw again: a resize after it shows again decodes nothing.
     setActive(true)
-    FakeResizeObserver.instances[0]!.fire()
-    await flush()
-    await flush()
-    expect(createImageBitmap).toHaveBeenCalledOnce()
-    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    const viewport = screen.getByTestId('browser-viewport')
+    fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 250 })
+    expect(inputs.length).toBeGreaterThan(0)
   })
 
   describe('the device pixel ratio', () => {
@@ -554,6 +629,8 @@ describe('BrowserViewport', () => {
     render(() => (
       <BrowserViewport
         active={active()}
+        previewKey="test-preview"
+        streamPaused={false}
         fitToPane={false}
         inputEnabled
         picking={false}
@@ -1340,6 +1417,8 @@ describe('BrowserViewport', () => {
       render(() => (
         <BrowserViewport
           active={active()}
+          previewKey="test-preview"
+          streamPaused={false}
           fitToPane={false}
           inputEnabled={inputEnabled()}
           picking={picking()}

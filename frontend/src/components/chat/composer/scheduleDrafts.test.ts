@@ -1,12 +1,12 @@
 import { createMemo, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as storage from '~/lib/browserStorage'
-import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
+import { accountStorageKey, deliverStorageChangeForTests, flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { TEST_USER_ID } from '~/test-support/testAccount'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { queueEditDraftKey } from './draftIdentity'
-import { clearScheduleDraft, forgetAgentScheduleDrafts, getScheduleDraft, hydrateScheduleDraft, scheduleDraftEpoch, setScheduleDraft } from './scheduleDrafts'
+import { clearScheduleDraft, forgetAgentScheduleDrafts, getScheduleDraft, hydrateScheduleDraft, isScheduleDraftReady, prepareScheduleDraft, scheduleDraftEpoch, setScheduleDraft } from './scheduleDrafts'
 
 useTestStorage()
 
@@ -146,5 +146,68 @@ describe('schedule draft persistence', () => {
     await forgetAgentScheduleDrafts('agent-1')
     await expect.poll(() => localStorageLoad(persisted(retired))).toBeUndefined()
     expect(await localStorageLoad(persisted(neighbor))).toBe('')
+  })
+
+  it('tracks readiness via settled hydration and reloads after BroadcastChannel invalidation or forgetAgentScheduleDrafts', async () => {
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
+    await hydrateScheduleDraft('agent-ready')
+    expect(isScheduleDraftReady('agent-ready')).toBe(true)
+
+    // Race an in-flight hydration against cross-tab BroadcastChannel invalidation.
+    const staleRead = deferred<unknown>()
+    const spy = vi.spyOn(storage, 'localStorageLoad').mockReturnValueOnce(staleRead.promise)
+    // Invalidate first so a fresh hydration starts.
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-schedule-invalidation',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, persisted('agent-ready')), invalidate: true }],
+      })
+      await vi.waitFor(() => expect(isScheduleDraftReady('agent-ready')).toBe(false))
+
+      const inflight = hydrateScheduleDraft('agent-ready')
+      expect(isScheduleDraftReady('agent-ready')).toBe(false)
+      let invalidationDelivered = false
+      const stopProbe = storage.onAsyncKeyInvalidated(PREFIX_COMPOSER_SCHEDULE_DRAFT, (k) => {
+        if (k === persisted('agent-ready'))
+          invalidationDelivered = true
+      })
+      try {
+        sender.postMessage({
+          from: 'peer-tab-schedule-invalidation-2',
+          changes: [{ k: accountStorageKey(TEST_ACCOUNT, persisted('agent-ready')), invalidate: true }],
+        })
+        await vi.waitFor(() => expect(invalidationDelivered).toBe(true))
+      }
+      finally {
+        stopProbe()
+      }
+      staleRead.resolve('2030-01-01T10:00')
+      await inflight
+      // Stale read must not populate hydrated or store.
+      expect(isScheduleDraftReady('agent-ready')).toBe(false)
+      expect(getScheduleDraft('agent-ready')).toBeUndefined()
+
+      spy.mockRestore()
+      localStorageStore(persisted('agent-ready'), '2030-05-05T10:00')
+      await flushStorageWrites()
+      await prepareScheduleDraft('agent-ready')
+      expect(isScheduleDraftReady('agent-ready')).toBe(true)
+      expect(getScheduleDraft('agent-ready')).toBe('2030-05-05T10:00')
+    }
+    finally {
+      spy.mockRestore()
+      sender.close()
+    }
+
+    // Whole-store invalidation (null) resets hydrated state.
+    deliverStorageChangeForTests(null)
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
+
+    // forgetAgentScheduleDrafts clears retired keys from hydrated.
+    setScheduleDraft('agent-ready', '2030-06-06T10:00')
+    expect(isScheduleDraftReady('agent-ready')).toBe(true)
+    await forgetAgentScheduleDrafts('agent-ready')
+    expect(isScheduleDraftReady('agent-ready')).toBe(false)
   })
 })

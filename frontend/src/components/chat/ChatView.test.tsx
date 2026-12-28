@@ -7169,6 +7169,37 @@ describe('chat view virtualized with stubbed deps', () => {
       await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
     })
 
+    it('runs no read-position visit while tabActive is false and starts once revealed', async () => {
+      const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
+      const advance = vi.fn(async () => {})
+      const [tabActive, setTabActive] = createSignal(false)
+      let api!: ChatScrollApi
+      render(() => (
+        <ChatView
+          tabActive={tabActive()}
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            loaded: true,
+            maxSeq: 2n,
+            readPosition: { get, advance, enabled: true },
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      api.noteReaderInput()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(get).not.toHaveBeenCalled()
+      expect(advance).not.toHaveBeenCalled()
+
+      setTabActive(true)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    })
+
     it('reports once on noteReaderInput and ignores arriving USER_MESSAGE landmarks without it', async () => {
       const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
       const advance = vi.fn(async () => {})
@@ -7586,6 +7617,42 @@ describe('chat view virtualized with stubbed deps', () => {
       await Promise.resolve()
       expect(queryByTestId('chat-outline')).toBeNull()
       expect(focusSpy).not.toHaveBeenCalled()
+    })
+
+    it('detaches the document selectionchange listener while tabActive is false and reattaches on reveal', async () => {
+      const [tabActive, setTabActive] = createSignal(true)
+      const addSpy = vi.spyOn(document, 'addEventListener')
+      const removeSpy = vi.spyOn(document, 'removeEventListener')
+      try {
+        render(() => (
+          <ChatView
+            tabActive={tabActive()}
+            messages={[message('m1', 1)]}
+          />
+        ))
+        admitRows()
+        await Promise.resolve()
+
+        const selectionAdds = () => addSpy.mock.calls.filter(c => c[0] === 'selectionchange').length
+        const selectionRemoves = () => removeSpy.mock.calls.filter(c => c[0] === 'selectionchange').length
+        const initialAdds = selectionAdds()
+        const initialRemoves = selectionRemoves()
+        expect(initialAdds).toBeGreaterThanOrEqual(1)
+
+        setTabActive(false)
+        await Promise.resolve()
+        expect(selectionRemoves()).toBeGreaterThan(initialRemoves)
+        const removesWhileHidden = selectionRemoves()
+
+        setTabActive(true)
+        await Promise.resolve()
+        expect(selectionAdds()).toBeGreaterThan(initialAdds)
+        expect(selectionRemoves()).toBe(removesWhileHidden)
+      }
+      finally {
+        addSpy.mockRestore()
+        removeSpy.mockRestore()
+      }
     })
 
     it('lands on the previous prompt via api.step("prompt", -1)', async () => {

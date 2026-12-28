@@ -602,8 +602,8 @@ describe('TerminalView', () => {
 
     expect(getTerminalInstance('dispose-test-A')).toBeUndefined()
     expect(instanceA.dispose).toHaveBeenCalledTimes(1)
-    // Disposal must also relinquish the pool's WebGL slot for that id.
-    expect(releaseSpy).toHaveBeenCalledWith('dispose-test-A')
+    // Disposal must also relinquish the pool's WebGL slot synchronously.
+    expect(releaseSpy).toHaveBeenCalledWith('dispose-test-A', { dispose: true })
     // B stays live — only the closed tab's instance should be disposed.
     expect(getTerminalInstance('dispose-test-B')).toBe(instanceB)
     expect(instanceB.dispose).not.toHaveBeenCalled()
@@ -1956,6 +1956,73 @@ describe('TerminalView focus while a tab is being renamed', () => {
 
     expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(fitsBeforeFrame + 1)
     expect(instance.terminal.focus).not.toHaveBeenCalled()
+  })
+
+  it('skips redundant proposeDimensions on reveal when container geometry, font, and presence are unchanged, and retries when undefined', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    let dims: { cols: number, rows: number } | undefined = undefined
+    vi.mocked(instance.fitAddon.proposeDimensions).mockImplementation(() => dims)
+    const [activeId, setActiveId] = createSignal<string | null>('fit-cache-1')
+    const [presenceActive, setPresenceActive] = createSignal(false)
+    const onResize = vi.fn(async () => {})
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'fit-cache-1',
+              type: TabType.TERMINAL,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId={activeId()}
+          visible
+          tileFocused
+          presenceActive={presenceActive()}
+          presenceEpoch={0}
+          onInput={vi.fn()}
+          onResize={onResize}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    const hostEl = container.querySelector('[data-terminal-id="fit-cache-1"] > div') as HTMLElement
+    vi.spyOn(hostEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400))
+    vi.mocked(instance.fitAddon.proposeDimensions).mockClear()
+
+    // Initial reveal returns undefined -> must NOT stamp the fit cache.
+    frames.runFrames()
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(1)
+
+    // Next reveal returns valid dimensions -> stamps cache.
+    dims = { cols: 90, rows: 30 }
+    setActiveId(null)
+    setActiveId('fit-cache-1')
+    frames.runFrames()
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(2)
+
+    // Hide and reveal at unchanged geometry/font/presence -> skips proposeDimensions.
+    setActiveId(null)
+    setActiveId('fit-cache-1')
+    frames.runFrames()
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(2)
+
+    // Regaining presenceActive at unchanged presenceEpoch invalidates cache and calls onResize.
+    setPresenceActive(true)
+    setActiveId(null)
+    setActiveId('fit-cache-1')
+    frames.runFrames()
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(3)
+    expect(onResize).toHaveBeenCalledWith('fit-cache-1', 90, 30)
   })
 
   it('does not take focus after the tile loses focus before the frame', () => {

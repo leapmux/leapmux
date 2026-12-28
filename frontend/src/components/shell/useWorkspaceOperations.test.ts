@@ -103,6 +103,8 @@ function harness(opts: HarnessOpts = {}) {
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: () => {},
       onDeleteWorkspace: opts.onDeleteWorkspace ?? (() => {}),
+      getTabMru: () => undefined,
+      getMruVersion: () => 0,
     }),
   }))
 }
@@ -330,6 +332,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
           onSelectWorkspace: () => {},
           onRefreshWorkspaces,
           onDeleteWorkspace,
+          getTabMru: () => undefined,
+          getMruVersion: () => 0,
         }),
       }
     })
@@ -373,6 +377,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
           onSelectWorkspace: () => {},
           onRefreshWorkspaces,
           onDeleteWorkspace,
+          getTabMru: () => undefined,
+          getMruVersion: () => 0,
         }),
       }
     })
@@ -421,6 +427,8 @@ function groupsFor(workspaces: Workspace[], sections: Section[], items: SectionI
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: () => {},
       onDeleteWorkspace: () => {},
+      getTabMru: () => undefined,
+      getMruVersion: () => 0,
     })
     const built = ops.buildSectionGroups(sections)
     dispose()
@@ -651,6 +659,8 @@ function bulkHarness(archivedIds: readonly string[], opts: {
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: opts.onRefreshWorkspaces ?? (() => {}),
       onDeleteWorkspace: () => {},
+      getTabMru: () => undefined,
+      getMruVersion: () => 0,
       // The optional callbacks stay omitted when the harness passed none.
       ...(opts.onConfirmDelete !== undefined
         ? { onConfirmDelete: opts.onConfirmDelete }
@@ -1401,6 +1411,8 @@ describe('useWorkspaceOperations emptyArchive', () => {
           onSelectWorkspace: () => {},
           onRefreshWorkspaces,
           onDeleteWorkspace,
+          getTabMru: () => undefined,
+          getMruVersion: () => 0,
         }),
       }
     })
@@ -1446,6 +1458,8 @@ describe('useWorkspaceOperations emptyArchive', () => {
           onSelectWorkspace: () => {},
           onRefreshWorkspaces: onRefreshAllFail,
           onDeleteWorkspace: onDeleteAllFail,
+          getTabMru: () => undefined,
+          getMruVersion: () => 0,
         }),
       }
     })
@@ -1494,9 +1508,14 @@ function viewOrder(
         return mru === undefined
           ? []
           : [
-              { mru } as Tab,
+              { id: `tab-${wsId}` } as Tab,
             ]
       },
+      getTabMru: (tabId: string) => {
+        const wsId = tabId.startsWith('tab-') ? tabId.slice(4) : tabId
+        return opts.mru?.[wsId]
+      },
+      getMruVersion: () => 0,
     })
     return {
       dispose,
@@ -1532,6 +1551,50 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
     setWorkspaceSortOrder({ key: 'recent', direction: 'desc' })
     expect(v.ids()).toEqual(['w1', 'w2', 'w0'])
     v.dispose()
+  })
+
+  it('subscribes to getMruVersion only when workspace sort mode is recent', () => {
+    const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
+    const workspaces = [ws('w0'), ws('w1')]
+    createRoot((dispose) => {
+      try {
+        const sectionStore = createSectionStore()
+        sectionStore.setSections([inProgress])
+        sectionStore.setItems([
+          item('w0', 's-progress', 'a'),
+          item('w1', 's-progress', 'b'),
+        ])
+        let mruVersionReads = 0
+        const ops = useWorkspaceOperations({
+          workspaces: () => workspaces,
+          activeWorkspaceId: () => null,
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces: () => {},
+          onDeleteWorkspace: () => {},
+          getTabsForWorkspace: wsId => [{ id: `tab-${wsId}` } as Tab],
+          getTabMru: tabId => (tabId === 'tab-w1' ? 5 : 1),
+          getMruVersion: () => {
+            mruVersionReads++
+            return 0
+          },
+        })
+        const groups = ops.buildSectionGroups([inProgress])
+
+        setWorkspaceSortOrder({ key: 'manual', direction: 'asc' })
+        ops.getWorkspacesForGroup('s-progress', groups)
+        expect(mruVersionReads).toBe(0)
+
+        setWorkspaceSortOrder({ key: 'recent', direction: 'desc' })
+        const sorted = ops.getWorkspacesForGroup('s-progress', groups)
+        expect(mruVersionReads).toBe(1)
+        expect(sorted.map(w => w.id)).toEqual(['w1', 'w0'])
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 
   it('applies the section filter', () => {
@@ -1638,6 +1701,8 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
         onSelectWorkspace: () => {},
         onRefreshWorkspaces: () => {},
         onDeleteWorkspace: () => {},
+        getTabMru: () => undefined,
+        getMruVersion: () => 0,
       })
       return { dispose, ops, sectionStore }
     })

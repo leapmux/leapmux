@@ -250,6 +250,17 @@ test.describe('mobile tab sheet (phone)', () => {
 
     // The hold did not also reorder anything.
     expect(await sheetOrder(rows)).toEqual(before)
+
+    // Inline rename stays reachable from the row context menu after removing the 250 ms tap delay.
+    // Re-key by data-tab-id because the text span is replaced by <input> during inline rename.
+    const alphaId = (await alphaRow.getAttribute('data-tab-id'))!
+    const alphaById = rows.and(page.locator(tabIdSelector(alphaId)))
+    await menu.getByRole('menuitem', { name: 'Rename' }).tap()
+    const renameInput = alphaById.getByTestId('tab-rename-input')
+    await expect(renameInput).toBeVisible()
+    await renameInput.fill('Alpha Renamed')
+    await renameInput.press('Enter')
+    await expect(alphaById).toContainText('Alpha Renamed')
   })
 
   async function heldMenu(page: Page, agentId: string) {
@@ -596,7 +607,8 @@ test.describe('mobile drawers (phone)', () => {
     const drawer = page.getByTestId('mobile-drawer-left')
     const firstAgent = drawer.locator('[data-testid="tab-tree-leaf"]').filter({ hasNotText: 'Alert shell' }).first()
     await expect(firstAgent).toBeInViewport()
-    const firstAgentBox = await stableBox(firstAgent)
+    const firstAgentLabel = firstAgent.getByTestId('sidebar-tab-label')
+    const firstAgentBox = await stableBox(firstAgentLabel)
     await touchTap(page, { x: firstAgentBox.x + firstAgentBox.width / 2, y: firstAgentBox.y + firstAgentBox.height / 2 })
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
 
@@ -1236,7 +1248,9 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toBeVisible()
 
     // Select Alpha explicitly so we know which tab is active and which is inactive.
-    await alphaTab.tap()
+    // Target the <button role="tab"> body rather than the outer group's center,
+    // which lands on the 24 px coarse-pointer DragHandle when inactive tabs shrink.
+    await alphaTab.getByRole('tab').tap()
     await expect(alphaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaTab).toHaveAttribute('aria-selected', 'false')
 
@@ -1250,7 +1264,7 @@ test.describe('tablet touch (desktop layout)', () => {
     expect(alphaCloseBox.height).toBeGreaterThanOrEqual(28)
 
     // Switching to Beta reveals Beta's close button and hides Alpha's.
-    await betaTab.tap()
+    await betaTab.getByRole('tab').tap()
     await expect(betaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaClose).toBeVisible()
     await expect(alphaClose).toBeHidden()

@@ -23,7 +23,6 @@ import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
-import { DOUBLE_TAP_DELAY_MS } from '~/lib/tabDoubleTap'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -49,8 +48,10 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
   const { vi } = await import('vitest')
   const { createSignal } = await import('solid-js')
   const createdSortables: Array<{ data: Record<string, unknown> | undefined, ref: ReturnType<typeof vi.fn>, onPointerdown: ReturnType<typeof vi.fn>, setIsActiveDraggable: (v: boolean) => void }> = []
+  const createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> = []
   return {
     createdSortables,
+    createdDroppables,
     createSortable: (_id: string, data?: Record<string, unknown>) => {
       const onPointerdown = vi.fn()
       const [isActiveDraggable, setIsActiveDraggable] = createSignal(false)
@@ -70,7 +71,10 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
       createdSortables.push(sortable)
       return sortable
     },
-    createDroppable: () => () => {},
+    createDroppable: (id: string, data?: Record<string, unknown>) => {
+      createdDroppables.push({ id, data })
+      return () => {}
+    },
     createDraggable: () => () => {},
     SortableProvider: (props: any) => <>{props.children}</>,
     // The real helper answers `{}` for a no-op transform and never undefined;
@@ -313,6 +317,7 @@ function nthOf<T>(list: T[], index: number): T {
 }
 
 const defaultProps = {
+  workspaceId: 'ws-1',
   childCount: () => 0,
   tileId: 'tile-1',
   tabs: [] as any[],
@@ -356,6 +361,10 @@ interface MockSortable {
 /** The sortable mocks the solid-dnd mock collected from the current render. */
 function createdSortables(): MockSortable[] {
   return (solidDnd as unknown as { createdSortables: MockSortable[] }).createdSortables
+}
+
+function createdDroppables(): Array<{ id: string, data: Record<string, unknown> | undefined }> {
+  return (solidDnd as unknown as { createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> }).createdDroppables
 }
 
 beforeEach(() => {
@@ -2053,7 +2062,7 @@ describe('tabBar mobile variant', () => {
     expect(within(row).getByTestId('tab-rename-input')).toBeInTheDocument()
   })
 
-  it('defers touch single-tap on renamable sheet rows and opens inline rename on double-tap without closing the sheet', () => {
+  it('activates mobile sheet rows immediately on single tap without a deferral timer', () => {
     vi.useFakeTimers()
     try {
       const onSelect = vi.fn()
@@ -2071,26 +2080,8 @@ describe('tabBar mobile variant', () => {
       const rows = screen.getAllByTestId('tab-sheet-row')
       const terminalRow = nthOf(rows, 1)
 
-      // Double-tap on a renamable row opens rename inside the open sheet without selecting.
+      // Single touch tap on a renamable row selects and closes immediately with zero timer.
       dispatchTouchTap(terminalRow, 1)
-      expect(onSelect).not.toHaveBeenCalled()
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-
-      vi.advanceTimersByTime(150)
-      dispatchTouchTap(terminalRow, 2)
-      expect(onSelect).not.toHaveBeenCalled()
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-
-      const input = within(terminalRow).getByTestId('tab-rename-input') as HTMLInputElement
-      fireEvent.input(input, { target: { value: 'Sheet Double-Tap' } })
-      fireEvent.keyDown(input, { key: 'Enter' })
-      expect(onRename).toHaveBeenCalledOnce()
-      expect(onRename.mock.calls[0]?.[1]).toBe('Sheet Double-Tap')
-
-      // Single touch tap on a renamable row selects and closes after DOUBLE_TAP_DELAY_MS.
-      dispatchTouchTap(terminalRow, 3)
-      expect(onSelect).not.toHaveBeenCalled()
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS)
       expect(onSelect).toHaveBeenCalledOnce()
       expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
@@ -2098,24 +2089,14 @@ describe('tabBar mobile variant', () => {
       // Reopen sheet: tapping a non-renamable file row selects and closes immediately.
       fireEvent.click(screen.getByTestId('tab-chip'))
       const fileRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 2)
-      dispatchTouchTap(fileRow, 4)
+      dispatchTouchTap(fileRow, 2)
       expect(onSelect).toHaveBeenCalledTimes(2)
       expect(onSelect.mock.calls[1]?.[0].id).toBe('f1')
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
 
-      // Reopen sheet: mouse double-click on a narrow viewport also renames inside the open sheet.
+      // Reopen sheet: keyboard activation (click with detail === 0) selects and closes immediately.
       fireEvent.click(screen.getByTestId('tab-chip'))
       const agentRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 0)
-      fireEvent.click(agentRow, { detail: 1 })
-      expect(onSelect).toHaveBeenCalledTimes(2)
-      fireEvent.click(agentRow, { detail: 2 })
-      fireEvent.dblClick(agentRow)
-      expect(onSelect).toHaveBeenCalledTimes(2)
-      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
-      expect(within(agentRow).getByTestId('tab-rename-input')).toBeInTheDocument()
-      fireEvent.keyDown(within(agentRow).getByTestId('tab-rename-input'), { key: 'Escape' })
-
-      // Keyboard activation (click with detail === 0) selects and closes immediately.
       fireEvent.click(agentRow, { detail: 0 })
       expect(onSelect).toHaveBeenCalledTimes(3)
       expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
@@ -2125,23 +2106,96 @@ describe('tabBar mobile variant', () => {
     }
   })
 
-  it('cancels a pending sheet tap when the sheet closes before DOUBLE_TAP_DELAY_MS', () => {
-    vi.useFakeTimers()
+  it('activates desktop strip tabs on fine-pointer pointerdown without stealing focus on mousedown', () => {
+    const terminalTextarea = document.createElement('textarea')
+    document.body.appendChild(terminalTextarea)
+    const onSelect = vi.fn((tab: Tab) => {
+      if (tab.type === TabType.TERMINAL)
+        terminalTextarea.focus()
+    })
+    const onRename = vi.fn()
     try {
-      const onSelect = vi.fn()
-      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+      render(() => (
+        <PreferencesProvider>
+          <TabBar
+            {...defaultProps}
+            tabs={twoTabs()}
+            activeTabKey={`${TabType.AGENT}:a1`}
+            onSelect={onSelect}
+            onRename={onRename}
+          />
+        </PreferencesProvider>
+      ))
 
-      fireEvent.click(screen.getByTestId('tab-chip'))
-      const terminalRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 1)
-      dispatchTouchTap(terminalRow, 1)
+      const tabs = screen.getAllByTestId('tab')
+      const terminalRow = nthOf(tabs, 1)
+      const terminalBtn = within(terminalRow).getByRole('tab')
 
-      // Close the sheet via Escape before the timer expires.
-      fireEvent.keyDown(screen.getByTestId('tab-sheet'), { key: 'Escape' })
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 100)
+      // Touch pointerdown in desktop strip must NOT activate before click.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 1,
+        pointerType: 'touch',
+      }))
       expect(onSelect).not.toHaveBeenCalled()
+
+      // Fine-pointer pointerdown activates immediately and focuses terminal textarea.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      expect(onSelect).toHaveBeenCalledOnce()
+      expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
+      expect(document.activeElement).toBe(terminalTextarea)
+
+      // Primary-button mousedown calls preventDefault() so <button role="tab"> does not steal focus.
+      const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+      terminalBtn.dispatchEvent(mouseDown)
+      expect(mouseDown.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(terminalTextarea)
+
+      // Trailing pointerup + click does not double-fire onSelect.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+      expect(onSelect).toHaveBeenCalledOnce()
+
+      // Second mouse press + dblclick still opens inline rename.
+      terminalBtn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+        pointerType: 'mouse',
+      }))
+      terminalBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }))
+      fireEvent.dblClick(terminalRow)
+      expect(within(terminalRow).getByTestId('tab-rename-input')).toBeInTheDocument()
     }
     finally {
-      vi.useRealTimers()
+      terminalTextarea.remove()
     }
   })
 
@@ -2182,26 +2236,19 @@ describe('tabBar mobile variant', () => {
   })
 
   it('ignores click and double-click on the mobile sheet DragHandle', () => {
-    vi.useFakeTimers()
-    try {
-      const onSelect = vi.fn()
-      const onRename = vi.fn()
-      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
+    const onSelect = vi.fn()
+    const onRename = vi.fn()
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
 
-      fireEvent.click(screen.getByTestId('tab-chip'))
-      const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
+    fireEvent.click(screen.getByTestId('tab-chip'))
+    const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
 
-      fireEvent.click(grip, { detail: 1 })
-      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 50)
-      expect(onSelect).not.toHaveBeenCalled()
+    fireEvent.click(grip, { detail: 1 })
+    expect(onSelect).not.toHaveBeenCalled()
 
-      fireEvent.dblClick(grip)
-      expect(screen.queryByTestId('tab-rename-input')).toBeNull()
-      expect(onRename).not.toHaveBeenCalled()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    fireEvent.dblClick(grip)
+    expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+    expect(onRename).not.toHaveBeenCalled()
   })
 })
 
@@ -2214,6 +2261,7 @@ describe('tabBar mobile variant', () => {
 describe('tabBar strip drag handles', () => {
   beforeEach(() => {
     createdSortables().length = 0
+    createdDroppables().length = 0
   })
 
   it('gives the drag the tile and the live pinned state of each row', () => {
@@ -2226,14 +2274,18 @@ describe('tabBar strip drag handles', () => {
         <TabBar {...defaultProps} tabs={tabs()} activeTabKey={`${TabType.AGENT}:a1`} />
       </PreferencesProvider>
     ))
+    expect(createdDroppables()).toContainEqual({
+      id: `tabbar-zone:${defaultProps.tileId}`,
+      data: { workspaceId: defaultProps.workspaceId },
+    })
     const [agent, terminal] = createdSortables()
-    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: false })
+    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: false })
 
     setTabs(prev => prev.map(tab => ({ ...tab, pinned: true })))
 
     expect(createdSortables(), 'the pin remounts no row').toHaveLength(2)
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
   })
 
   it('renders a grip on every desktop tab row', () => {

@@ -112,7 +112,7 @@ describe('chatPremeasureBands', () => {
      * the given indexes. `setEntries` and `setItems` replace the entries and the items of
      * the loaded rows, as the memos of ChatView do.
      */
-    function mountBands(options: { warmupEnabled?: boolean } = {}) {
+    function mountBands(options: { warmupEnabled?: boolean, tabActive?: boolean } = {}) {
       const ids = Array.from({ length: 30 }, (_, index) => `r${index}`)
       const [items, setItems] = createSignal<readonly ChatRowItem[]>(
         ids.map(id => ({ id, hasSpanLines: false, heightKey: `k-${id}` })),
@@ -126,6 +126,7 @@ describe('chatPremeasureBands', () => {
       const [renderedRange, setRenderedRange] = createSignal<ChatVirtualizerRange>({ start: 0, end: 0 })
       const [wantedRows, setWantedRows] = createSignal<readonly number[]>([])
       const [stagingEnabled, setStagingEnabled] = createSignal(true)
+      const [tabActive, setTabActive] = createSignal(options.tabActive ?? true)
       let dispose!: () => void
       const bands = createRoot((disposeRoot) => {
         dispose = disposeRoot
@@ -136,6 +137,7 @@ describe('chatPremeasureBands', () => {
           renderedRange,
           wantedRows,
           stagingEnabled,
+          tabActive,
           warmupEnabled: () => options.warmupEnabled ?? false,
         })
       })
@@ -146,6 +148,7 @@ describe('chatPremeasureBands', () => {
         setRenderedRange,
         setWantedRows,
         setStagingEnabled,
+        setTabActive,
         measure: (indexes: readonly number[]) => {
           for (const index of indexes) {
             const item = items()[index]!
@@ -230,6 +233,22 @@ describe('chatPremeasureBands', () => {
 
       // r3 is the target row, and r16 lies in the look-ahead band.
       expect(h.priorityIds()).toEqual(['r3', 'r16'])
+      h.dispose()
+    })
+
+    it('empties target and look-ahead candidates while tabActive is false and restores them on reveal', () => {
+      const h = mountBands({ tabActive: false })
+      h.setWantedRows([3])
+      h.setRenderedRange({ start: 10, end: 15 })
+      expect(h.priorityIds()).toEqual([])
+      expect(h.candidateIds()).toEqual([])
+
+      h.setTabActive(true)
+      expect(h.priorityIds()).toContain('r3')
+      expect(h.priorityIds()).toContain('r16')
+
+      h.setTabActive(false)
+      expect(h.priorityIds()).toEqual([])
       h.dispose()
     })
 

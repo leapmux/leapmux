@@ -1,8 +1,18 @@
 import type { DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import { batch, createSignal } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { localStorageDrop, localStorageDropPrefix, localStorageLoad, localStorageStore, onStorageAccountChange, PREFIX_COMPOSER_SCHEDULE_DRAFT } from '~/lib/browserStorage'
+import {
+  localStorageDrop,
+  localStorageDropPrefix,
+  localStorageLoad,
+  localStorageStore,
+  onAsyncKeyInvalidated,
+  onStorageAccountChange,
+  onStorageChanged,
+  PREFIX_COMPOSER_SCHEDULE_DRAFT,
+} from '~/lib/browserStorage'
 import { createLogger } from '~/lib/logger'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import { queueEditDraftKeyPrefix } from './draftIdentity'
 
 const log = createLogger('scheduleDrafts')
@@ -20,8 +30,10 @@ const [scheduleDrafts, setScheduleDrafts] = createStore<Record<string, string | 
 const [accountEpoch, setAccountEpoch] = createSignal(0)
 const versions = new Map<string, object>()
 const loading = new Map<string, Promise<void>>()
+const hydrated = new Set<string>()
 
 function resetAccount() {
+  hydrated.clear()
   versions.clear()
   loading.clear()
   batch(() => {
@@ -30,9 +42,34 @@ function resetAccount() {
   })
 }
 
+onStorageAccountChange(resetAccount)
+
+onAsyncKeyInvalidated(PREFIX_COMPOSER_SCHEDULE_DRAFT, (logicalKey) => {
+  const key = logicalKey.slice(PREFIX_COMPOSER_SCHEDULE_DRAFT.length)
+  hydrated.delete(key)
+  versions.delete(key)
+  loading.delete(key)
+  setScheduleDrafts(key, undefined)
+})
+
+onStorageChanged((storedKeys) => {
+  if (storedKeys === null)
+    resetAccount()
+})
+
+registerTestResetHook(() => {
+  resetAccount()
+  onStorageAccountChange(resetAccount)
+}, 'afterStorageAccount')
+
 /** The cache generation changes synchronously with its storage account. */
 export function scheduleDraftEpoch(): number {
   return accountEpoch()
+}
+
+/** Whether `key` has settled hydration and has no read in flight. */
+export function isScheduleDraftReady(key: string): boolean {
+  return hydrated.has(key) && !loading.has(key)
 }
 
 /** Read a cached schedule, or undefined when no override exists. */
@@ -41,8 +78,8 @@ export function getScheduleDraft(key: string): string | undefined {
 }
 
 /**
- * Load one draft before enabling its composer. A later edit, clear, or account
- * change invalidates the read, so old data cannot replace a newer draft.
+ * Load one draft before enabling its composer. A later edit, clear, invalidation,
+ * or account change invalidates the read, so old data cannot replace a newer draft.
  */
 export function hydrateScheduleDraft(key: string): Promise<void> {
   onStorageAccountChange(resetAccount)
@@ -57,6 +94,7 @@ export function hydrateScheduleDraft(key: string): Promise<void> {
       setScheduleDrafts(key, typeof value === 'string'
         ? value
         : undefined)
+      hydrated.add(key)
     }
   }).finally(() => {
     if (loading.get(key) === request)
@@ -71,7 +109,7 @@ export function prepareScheduleDraft(key: string): Promise<void> {
   const pending = loading.get(key)
   if (pending)
     return pending
-  return versions.has(key)
+  return hydrated.has(key)
     ? Promise.resolve()
     : hydrateScheduleDraft(key)
 }
@@ -90,13 +128,18 @@ export function scheduleDraftMetadataRecords(key: string): readonly DraftMetadat
 export function setScheduleDraft(key: string, value: string): void {
   onStorageAccountChange(resetAccount)
   versions.set(key, {})
+  loading.delete(key)
+  hydrated.add(key)
   setScheduleDrafts(key, value)
   localStorageStore(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`, value)
 }
 
 /** Remove the cached and durable override of one composer key. */
 export function clearScheduleDraft(key: string): void {
+  onStorageAccountChange(resetAccount)
   versions.delete(key)
+  loading.delete(key)
+  hydrated.add(key)
   setScheduleDrafts(key, undefined)
   localStorageDrop(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${key}`)
 }
@@ -108,12 +151,15 @@ export function forgetAgentScheduleDrafts(agentId: string): Promise<void> {
     ...Object.keys(scheduleDrafts),
     ...versions.keys(),
     ...loading.keys(),
+    ...hydrated.keys(),
   ])
   keys.add(agentId)
   batch(() => {
     for (const key of keys) {
-      if (key === agentId || key.startsWith(queuePrefix))
+      if (key === agentId || key.startsWith(queuePrefix)) {
         clearScheduleDraft(key)
+        hydrated.delete(key)
+      }
     }
   })
   return localStorageDropPrefix(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${queuePrefix}`).catch((error: unknown) => {

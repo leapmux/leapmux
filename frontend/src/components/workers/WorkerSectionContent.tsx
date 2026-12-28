@@ -415,10 +415,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
   createEffect(on(() => Boolean(props.mobileDrawerOpen), (open, prevOpen) => {
-    if (prevOpen && !open) {
-      tapController.cancelPending()
+    if (prevOpen && !open)
       renameSession.cancelEdit()
-    }
   }))
 
   function renderTitleOrRename(item: WorkerRenameItem, label: () => string, testId: string) {
@@ -937,8 +935,6 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const tapHandlers = bindTabRowTapHandlers(tapController, {
               key: () => renameRowKey,
               canRename,
-              deferSingleTap: () => false,
-              rowEl: () => rowEl(),
               shouldSuppressClick: () => isRenamingRow(renameRowKey),
               activate: () => toggleWorkerCollapsed(workerId),
               onDoubleTap: () => renameSession.startEditing(renameItem, { focusSync: true }),
@@ -1185,8 +1181,6 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const tapHandlers = bindTabRowTapHandlers(tapController, {
               key: () => renameRowKey,
               canRename,
-              deferSingleTap: () => false,
-              rowEl: () => rowEl(),
               shouldSuppressClick: () => isRenamingRow(renameRowKey),
               activate: handleRowClick,
               onDoubleTap: () => renameSession.startEditing(renameItem, { focusSync: true }),

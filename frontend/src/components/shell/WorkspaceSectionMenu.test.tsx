@@ -54,6 +54,7 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
     section: IN_PROGRESS,
     canCreate: true,
     getTabs: () => tabs,
+    getTabMru: () => undefined,
     getWorkspaceIds: () => ['ws-1'],
     repoGitStore: store,
     hasActiveWorkspace: () => false,

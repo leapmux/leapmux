@@ -107,6 +107,12 @@ export interface ChatPremeasureBandsDeps {
    */
   stagingEnabled: Accessor<boolean>
   /**
+   * Whether the owning chat tab is currently on screen. When false, the target
+   * and look-ahead bands stay empty so background streaming chats do not mount
+   * hidden premeasure rows.
+   */
+  tabActive?: Accessor<boolean>
+  /**
    * Whether the idle warm-up band may run: the pane is visible and quiet, and the first
    * view is shown (policy owned by ChatView). The bands add `stagingEnabled` to it.
    */
@@ -171,7 +177,7 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
   // Target band: the rows that the waiting target needs, in the order of its scan (see
   // rowsWantedForTarget).
   const targetCandidates = createMemo<ChatDomPremeasureCandidate[]>(() => {
-    if (!deps.stagingEnabled())
+    if (!deps.stagingEnabled() || deps.tabActive?.() === false)
       return NO_CANDIDATES
     const rows = loadedRows()
     const candidates: ChatDomPremeasureCandidate[] = []
@@ -207,7 +213,7 @@ export function createChatPremeasureBands(deps: ChatPremeasureBandsDeps): ChatPr
   // Look-ahead band: the unmeasured loaded rows just OUTSIDE the rendered range (within
   // LOOKAHEAD_PREMEASURE_ROWS each side).
   const lookAheadCandidates = createMemo<ChatDomPremeasureCandidate[]>(() => {
-    if (!deps.stagingEnabled())
+    if (!deps.stagingEnabled() || deps.tabActive?.() === false)
       return NO_CANDIDATES
     const { start, end, bandStart, bandEnd } = lookAheadBand()
     if (end <= start)

@@ -481,7 +481,6 @@ export function createTabView(opts: CreateTabViewOpts) {
       attentionKind,
       attentionExitCode,
       attentionOccurredAtMs,
-      mru: m.mru,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
       gitToplevel: m.checkoutRoot ?? m.gitToplevel,
@@ -927,7 +926,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         // REACH, not merely the most recent one -- and archiving a workspace
         // rooted at a checkout makes its tab the MRU winner immediately.
         if (best === undefined || (tabReachable && !bestReachable)
-          || (tabReachable === bestReachable && (tab.mru ?? 0) > (best.mru ?? 0))) {
+          || (tabReachable === bestReachable && (opts.metadata.getMru(tab.id) ?? 0) > (opts.metadata.getMru(best.id) ?? 0))) {
           best = tab
           bestReachable = tabReachable
         }
@@ -936,9 +935,10 @@ export function createTabView(opts: CreateTabViewOpts) {
     },
     /** Most-recently-used first, within one workspace. */
     mruOrder(workspaceId: string): Tab[] {
+      opts.metadata.mruVersion()
       return [
         ...this.forWorkspace(workspaceId),
-      ].sort((a, b) => (b.mru ?? 0) - (a.mru ?? 0))
+      ].sort((a, b) => (opts.metadata.getMru(b.id) ?? 0) - (opts.metadata.getMru(a.id) ?? 0))
     },
     /** Effective surface attention policy for `tab`, reusing this view's fail-open and control-request predicates. */
     attentionPolicyFor(tab: Tab): TabAttentionSurfacePolicy {

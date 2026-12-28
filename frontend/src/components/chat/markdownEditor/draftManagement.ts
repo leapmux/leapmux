@@ -4,7 +4,7 @@ import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import { editorViewCtx, serializerCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
 import { serializeEditorDocument } from '~/lib/editor/documentMarkdown'
-import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
+import { clearDraft, getCachedDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 
 /**
  * Restore a saved cursor position in a ProseMirror editor view.  If the saved
@@ -62,8 +62,43 @@ export function readDraftFromEditor(editor: Editor): Draft {
   })
 }
 
-/** Read the document of the editor with {@link readDraftFromEditor} and save it as a draft. */
-export function saveDraftFromEditor(editor: Editor, draftKey: string, metadata?: readonly DraftMetadataRecord[]): void {
+export interface SaveDraftFromEditorOptions {
+  /** False when no ProseMirror document edit occurred since the last load or save. */
+  dirty?: boolean
+  /** Verified text for `draftKey` when the document is clean. */
+  lastKnownContent?: string | undefined
+  /** Cursor corresponding to `lastKnownContent` when the document is clean. */
+  lastKnownCursor?: number | undefined
+}
+
+/**
+ * Read the document of the editor and save it as a draft.
+ *
+ * When `options.dirty === false` and verified cached or `lastKnownContent` text
+ * is available for `draftKey`, skip `serializeEditorDocument` and persist only
+ * when the cursor or metadata changed. When the cache evicted the key and no
+ * `lastKnownContent` is supplied, fall back to `serializeEditorDocument` so a
+ * non-empty editor is never saved as `''`.
+ */
+export function saveDraftFromEditor(
+  editor: Editor,
+  draftKey: string,
+  metadata?: readonly DraftMetadataRecord[],
+  options?: SaveDraftFromEditorOptions,
+): void {
+  if (options?.dirty === false) {
+    const cached = getCachedDraft(draftKey)
+    const knownContent = cached?.content ?? options.lastKnownContent
+    if (knownContent !== undefined) {
+      const cursor = editor.action((ctx: Ctx) => ctx.get(editorViewCtx).state.selection.from)
+      const knownCursor = cached?.cursor ?? options.lastKnownCursor
+      const hasMetadata = metadata !== undefined && metadata.length > 0
+      if (knownCursor === cursor && !hasMetadata)
+        return
+      saveDraft(draftKey, knownContent, cursor, metadata)
+      return
+    }
+  }
   const { content, cursor } = readDraftFromEditor(editor)
   saveDraft(draftKey, content, cursor, metadata)
 }
@@ -75,32 +110,46 @@ const EMPTY_DRAFT: Draft = { content: '', cursor: -1 }
  * Build the draft-key swapper for ONE editor.
  *
  * A swap reads the incoming key's draft and then replaces the document with it.
- * The read is ASYNCHRONOUS -- drafts are arbitrary user prose, so the family is
- * unbounded and lives on the unmirrored storage tier -- which opens a window
- * that a synchronous read did not have: a second swap can start while the first
- * is still reading, and the first read then lands last and installs an OLDER
- * key's prose over the document the user is looking at.
- *
- * The generation token closes it. It lives HERE rather than at the call site so
- * a caller cannot swap without it: every path to a document replacement goes
- * through `apply`, and `apply` runs only for the newest swap.
+ * When `tryReadSync` hits, the swap bumps the same generation token and applies
+ * synchronously, superseding any earlier in-flight async read.
  *
  * `apply` is per swap because it closes over the editor instance and the
  * content-change handler that were current when the swap STARTED. A null key
  * means "no draft to restore", which shows an empty document.
  */
-export function createDraftSwapper(read: (key: string) => Promise<Draft> = loadDraft): (draftKey: string | null, apply: (draft: Draft) => void) => Promise<void> {
+export function createDraftSwapper(
+  read: (key: string) => Promise<Draft> = loadDraft,
+  tryReadSync?: (key: string) => Draft | undefined,
+): (draftKey: string | null, apply: (draft: Draft) => void) => Promise<void> {
   let token = 0
-  return async (draftKey, apply) => {
+  return (draftKey, apply) => {
     const mine = ++token
-    const draft = draftKey
-      ? await read(draftKey)
-      : EMPTY_DRAFT
-    // A later swap won. Replacing the document now would install an older key's
-    // prose over the one the user is looking at.
-    if (mine !== token)
-      return
-    apply(draft)
+    if (draftKey === null) {
+      try {
+        apply(EMPTY_DRAFT)
+        return Promise.resolve()
+      }
+      catch (error) {
+        return Promise.reject(error)
+      }
+    }
+    const syncDraft = tryReadSync?.(draftKey)
+    if (syncDraft !== undefined) {
+      try {
+        apply(syncDraft)
+        return Promise.resolve()
+      }
+      catch (error) {
+        return Promise.reject(error)
+      }
+    }
+    return read(draftKey).then((draft) => {
+      // A later swap won. Replacing the document now would install an older key's
+      // prose over the one the user is looking at.
+      if (mine !== token)
+        return
+      apply(draft)
+    })
   }
 }
 

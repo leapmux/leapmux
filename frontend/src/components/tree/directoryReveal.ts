@@ -384,15 +384,21 @@ export function createDirectoryReveal(deps: DirectoryRevealDeps): DirectoryRevea
     },
   )
 
-  // Registered BEFORE the reveal trigger effect so a simultaneous
-  // `[workerId, rootPath()]` + `directoryReveal` update clears only the prior
-  // reveal without cancelling the new one, while an intra-workspace switch that
-  // interrupts an in-flight walk or `!enabled` hold clears the stale request.
+  // Track the last seen `[workerId, rootPath]` scope by value and sync it from
+  // both effects. SolidJS can reorder observers across re-runs (and synchronous
+  // animation frames in tests can update `rootPath` mid-batch), so relying on
+  // effect registration order alone can let `revealTrigger` start a new reveal
+  // before `revealScopeKey` cancels the old scope — cancelling the new reveal.
+  let lastRevealScopeKey = untrack(revealScopeKey)
+  const syncRevealScope = (nextScopeKey: string) => {
+    if (nextScopeKey === lastRevealScopeKey)
+      return
+    lastRevealScopeKey = nextScopeKey
+    cancel()
+  }
   createEffect(on(
     revealScopeKey,
-    () => {
-      cancel()
-    },
+    syncRevealScope,
     { defer: true },
   ))
   onCleanup(cancel)
@@ -403,6 +409,7 @@ export function createDirectoryReveal(deps: DirectoryRevealDeps): DirectoryRevea
   createEffect(on(
     revealTrigger,
     ({ req, enabled }) => {
+      syncRevealScope(untrack(revealScopeKey))
       const version = ++revealVersion
 
       if (!req) {

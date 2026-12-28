@@ -762,6 +762,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     /** Whether `workspaceId`'s main layout tree has arrived in the projection. */
     hasProjectedTreeFor,
 
+    /** Projected main layout root for `workspaceId`, or undefined before it arrives. */
+    rootForWorkspace(workspaceId: string): LayoutNodeLocal | undefined {
+      return localTreeFor(workspaceId)
+    },
+
     splitTile,
 
     makeGrid,

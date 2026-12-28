@@ -245,6 +245,7 @@ export function buildSectionDef(
             section={liveSection()}
             canCreate={ctx.wsOps.canAddToSection(section)}
             getTabs={sectionTabs}
+            getTabMru={ctx.getTabMru}
             getWorkspaceIds={workspaceIds}
             repoGitStore={ctx.gitStatusStore}
             workerInfoFn={ctx.workerInfoFn}
@@ -295,6 +296,7 @@ export function buildSectionDef(
           isArchived={ctx.wsOps.isWorkspaceArchived}
           isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
           getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
+          getTabMru={ctx.getTabMru}
           displayedTabKey={ctx.displayedTabKey ?? null}
           getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
           onTabClick={ctx.onTabClick ?? (() => {})}

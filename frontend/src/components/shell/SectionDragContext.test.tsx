@@ -1,14 +1,15 @@
 import type { JSX } from 'solid-js'
 import type { GuardedDragRow } from '~/lib/dragRow'
 import { render } from '@solidjs/testing-library'
-import { SortableProvider } from '@thisbeyond/solid-dnd'
-import { For } from 'solid-js'
+import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
+import { createSignal, For } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { flush } from '~/test-support/async'
 import { pointerEvent } from '~/test-support/pointer'
 import { SectionDragProvider } from './SectionDragContext'
+import { SIDEBAR_TAB_PREFIX, TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import { TabDragProvider } from './TabDragContext'
 
 const ROW_WIDTH_PX = 100
@@ -46,7 +47,7 @@ async function renderStrips(tiles: Record<string, { id: string, pinned: boolean 
   }
 
   render(() => (
-    <SectionDragProvider sections={() => []} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+    <SectionDragProvider sections={() => []} activeWorkspaceId={() => 'ws-1'} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
       <TabDragProvider
         onIntraTileReorder={onIntraTileReorder}
         onCrossTileMove={onCrossTileMove}
@@ -125,5 +126,134 @@ describe('tab drags over the other pin group', () => {
 
     drop()
     expect(strips.onIntraTileReorder).not.toHaveBeenCalled()
+  })
+
+  it('excludes hidden warm workspace tab bars and sortables from drag collision hit-testing', async () => {
+    const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>('ws-active')
+    const onIntraTileReorder = vi.fn()
+    const onCrossTileMove = vi.fn()
+    const tileOf = new Map<string, string>([
+      ['active-u1', 'tile-active'],
+      ['active-u2', 'tile-active'],
+      ['hidden-u1', 'tile-hidden'],
+      ['hidden-u2', 'tile-hidden'],
+    ])
+    const rows = new Map<string, HTMLElement>()
+
+    function OverlappingRow(props: { id: string, tileId: string, workspaceId: string, left: number }): JSX.Element {
+      /* oxlint-disable solid/reactivity -- test row identity and geometry are static */
+      const left = props.left
+      const row = createGuardedSortableRow(props.id, {
+        tileId: props.tileId,
+        workspaceId: props.workspaceId,
+        pinned: false,
+      }, 'x')
+      /* oxlint-enable solid/reactivity */
+      let rowEl!: HTMLDivElement
+      attachDragActivators(() => rowEl, row.bodyActivators, { touch: 'block' })
+      return (
+        <div
+          ref={(el) => {
+            rowEl = el
+            el.getBoundingClientRect = () => new DOMRect(left, 0, ROW_WIDTH_PX, 20)
+            row.ref(el)
+            rows.set(props.id, el)
+          }}
+        />
+      )
+    }
+
+    function TabBarZone(props: { tileId: string, workspaceId: string }): JSX.Element {
+      /* oxlint-disable solid/reactivity -- test zone identity is static */
+      const droppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`, {
+        workspaceId: props.workspaceId,
+      })
+      /* oxlint-enable solid/reactivity */
+      return (
+        <div
+          ref={(el) => {
+            el.getBoundingClientRect = () => new DOMRect(0, 0, ROW_WIDTH_PX * 2, 20)
+            droppable(el)
+          }}
+        />
+      )
+    }
+
+    function SidebarDragItem(props: { id: string, workspaceId: string }): JSX.Element {
+      // oxlint-disable-next-line solid/reactivity -- test item identity is static
+      const key = `${SIDEBAR_TAB_PREFIX}${props.workspaceId}:${props.id}`
+      const row = createGuardedSortableRow(key, {}, 'y')
+      let el!: HTMLDivElement
+      attachDragActivators(() => el, row.bodyActivators, { touch: 'block' })
+      return (
+        <div
+          ref={(node) => {
+            el = node
+            node.getBoundingClientRect = () => new DOMRect(0, 100, ROW_WIDTH_PX, 20)
+            row.ref(node)
+            rows.set(key, node)
+          }}
+        />
+      )
+    }
+
+    render(() => (
+      <SectionDragProvider sections={() => []} activeWorkspaceId={activeWorkspaceId} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+        <TabDragProvider
+          onIntraTileReorder={onIntraTileReorder}
+          onCrossTileMove={onCrossTileMove}
+          lookupTileIdForTab={id => tileOf.get(id)}
+          renderDragOverlay={() => <span />}
+        >
+          {/* Mount the hidden warm workspace FIRST so naive hit-testing would pick it before the active layer. */}
+          <TabBarZone tileId="tile-hidden" workspaceId="ws-hidden" />
+          <SortableProvider ids={['hidden-u1', 'hidden-u2']}>
+            <OverlappingRow id="hidden-u1" tileId="tile-hidden" workspaceId="ws-hidden" left={0} />
+            <OverlappingRow id="hidden-u2" tileId="tile-hidden" workspaceId="ws-hidden" left={ROW_WIDTH_PX} />
+          </SortableProvider>
+
+          <TabBarZone tileId="tile-active" workspaceId="ws-active" />
+          <SortableProvider ids={['active-u1', 'active-u2']}>
+            <OverlappingRow id="active-u1" tileId="tile-active" workspaceId="ws-active" left={0} />
+            <OverlappingRow id="active-u2" tileId="tile-active" workspaceId="ws-active" left={ROW_WIDTH_PX} />
+          </SortableProvider>
+
+          <SortableProvider ids={[`${SIDEBAR_TAB_PREFIX}ws-other:sidebar-tab`]}>
+            <SidebarDragItem id="sidebar-tab" workspaceId="ws-other" />
+          </SortableProvider>
+        </TabDragProvider>
+      </SectionDragProvider>
+    ))
+    await flush()
+
+    // Drag active-u1 onto x=150 (shared by hidden-u2 and active-u2): must reorder within tile-active, never cross-move to tile-hidden.
+    const activeU1 = rows.get('active-u1')!
+    activeU1.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 70, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 150, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointerup', { x: 150, y: 10, pointerType: 'mouse' }))
+
+    expect(onCrossTileMove).not.toHaveBeenCalled()
+    expect(onIntraTileReorder).toHaveBeenCalledExactlyOnceWith('tile-active', 'active-u1', 'active-u2')
+
+    // Drag a sidebar tab onto the overlapping tabbar zones (x=50, y=10): must hit tile-active, not tile-hidden.
+    tileOf.set('sidebar-tab', 'tile-other')
+    const sidebarEl = rows.get(`${SIDEBAR_TAB_PREFIX}ws-other:sidebar-tab`)!
+    sidebarEl.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 110, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 90, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointerup', { x: 50, y: 10, pointerType: 'mouse' }))
+
+    expect(onCrossTileMove).toHaveBeenCalledExactlyOnceWith('tile-other', 'tile-active', 'sidebar-tab', null)
+
+    // Flipping active workspace switches collision eligibility to ws-hidden.
+    setActiveWorkspaceId('ws-hidden')
+    onCrossTileMove.mockClear()
+    sidebarEl.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 110, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 90, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointerup', { x: 50, y: 10, pointerType: 'mouse' }))
+
+    expect(onCrossTileMove).toHaveBeenCalledExactlyOnceWith('tile-other', 'tile-hidden', 'sidebar-tab', null)
   })
 })

@@ -69,6 +69,7 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0
     sectionName: 'Workspaces',
     isArchived: false,
     getTabs: () => tabs,
+    getTabMru: () => undefined,
     repoGitStore: store,
     // Remote by default: the locality-dependent rows are the subject of a few
     // tests, and every other test should not have to think about them.

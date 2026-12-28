@@ -404,4 +404,128 @@ describe('createWebglTerminalPool', () => {
     expect(pool.has('a')).toBe(false)
     expect(detach).toHaveBeenCalledTimes(2)
   })
+
+  it('retains recently hidden terminals up to maxBackground and evicts the coldest background slot first', async () => {
+    const pool = createWebglTerminalPool({
+      capacity: 6,
+      maxBackground: 2,
+      attach,
+      detach,
+    })
+
+    const instA = fakeInstance()
+    const instB = fakeInstance()
+    const instC = fakeInstance()
+    const instD = fakeInstance()
+
+    // Show a, b one by one (hiding the previous). a stays warm in background (cap 2).
+    pool.acquire('a', instA, { focused: true })
+    await flush()
+    pool.release('a')
+    pool.acquire('b', instB, { focused: true })
+    await flush()
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(true)
+    expect(detach).not.toHaveBeenCalled()
+
+    // Returning to a is a warm hit with zero detach/re-attach.
+    pool.release('b')
+    pool.acquire('a', instA, { focused: true })
+    await flush()
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(true)
+    expect(attach).toHaveBeenCalledTimes(2)
+    expect(detach).not.toHaveBeenCalled()
+
+    // Open c and d: background holds [a, c] (cap 2); oldest background slot (b) is evicted.
+    pool.release('a')
+    pool.acquire('c', instC, { focused: true })
+    await flush()
+    pool.release('c')
+    pool.acquire('d', instD, { focused: true })
+    await flush()
+
+    expect(pool.has('d')).toBe(true)
+    expect(pool.has('c')).toBe(true)
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(false)
+    expect(pool.size()).toBe(3)
+    pool.disposeAll()
+  })
+
+  it('prioritizes on-screen desired terminals over retained background terminals and detaches synchronously on dispose', async () => {
+    const pool = createWebglTerminalPool({
+      capacity: 2,
+      maxBackground: 2,
+      attach,
+      detach,
+    })
+
+    pool.acquire('a', fakeInstance())
+    await flush()
+    pool.release('a')
+    pool.acquire('b', fakeInstance())
+    await flush()
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(true)
+
+    // Second visible terminal c evicts background a rather than visible b.
+    pool.acquire('c', fakeInstance())
+    await flush()
+    expect(pool.has('a')).toBe(false)
+    expect(pool.has('b')).toBe(true)
+    expect(pool.has('c')).toBe(true)
+
+    // Disposing b detaches synchronously even before microtask reconcile.
+    pool.release('b', { dispose: true })
+    expect(pool.has('b')).toBe(false)
+    expect(detach).toHaveBeenCalledTimes(2)
+    pool.disposeAll()
+  })
+
+  it('drops retained background contexts on context loss and on document visibility hidden, and removes listener on disposeAll', async () => {
+    const fakeDoc = new EventTarget() as Document
+    let visState: DocumentVisibilityState = 'visible'
+    Object.defineProperty(fakeDoc, 'visibilityState', {
+      configurable: true,
+      get: () => visState,
+    })
+    const removeSpy = vi.spyOn(fakeDoc, 'removeEventListener')
+    const pool = createWebglTerminalPool({
+      capacity: 4,
+      maxBackground: 2,
+      attach,
+      detach,
+      document: fakeDoc,
+    })
+
+    pool.acquire('a', fakeInstance())
+    await flush()
+    pool.release('a')
+    pool.acquire('b', fakeInstance())
+    await flush()
+    expect(pool.has('a')).toBe(true)
+    expect(pool.has('b')).toBe(true)
+
+    // Context loss on b drops all retained background slots (a) and re-attaches visible b.
+    lastOnContextLoss!()
+    await flush()
+    expect(pool.has('a')).toBe(false)
+    expect(pool.has('b')).toBe(true)
+
+    // Retain b and switch to c, then hide the browser document: background b drops immediately.
+    pool.release('b')
+    pool.acquire('c', fakeInstance())
+    await flush()
+    expect(pool.has('b')).toBe(true)
+    expect(pool.has('c')).toBe(true)
+
+    visState = 'hidden'
+    fakeDoc.dispatchEvent(new Event('visibilitychange'))
+    expect(pool.has('b')).toBe(false)
+    expect(pool.has('c')).toBe(true)
+
+    pool.disposeAll()
+    expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+  })
 })

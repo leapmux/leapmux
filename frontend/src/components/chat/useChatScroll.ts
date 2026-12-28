@@ -7,7 +7,7 @@ import type { SeekLanding, SeekOutcome } from './chatSeek'
 import type { UseChatVirtualizerResult, ViewportLead } from './useChatVirtualizer'
 import type { AgentChatMessage, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { HistoryPagePurpose, LandingRefillPages, SavedViewportScroll, ScrollAnchor, ViewportHistoryIntent } from '~/stores/chatTypes'
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, untrack } from 'solid-js'
 import { trailingDebounce } from '~/lib/debounce'
 import { monotonicNow } from '~/lib/monotonicNow'
 import { createRafCoalescer } from '~/lib/rafCoalesce'
@@ -559,6 +559,13 @@ export interface UseChatScrollOptions extends PaginationCallbacks {
    * coasts.
    */
   onMomentumScroll?: () => void
+  /**
+   * Whether the owning chat tab is currently on screen (visible to the user).
+   * Hidden panes keep `clientHeight > 0` under `visibility: hidden`, so gating
+   * streaming auto-scroll on `tabActive` avoids forcing layout on background
+   * streaming chats and flushes once synchronously when the tab returns.
+   */
+  tabActive?: Accessor<boolean>
 }
 
 export interface UseChatScrollResult {
@@ -2099,6 +2106,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     })
   })
 
+  let pendingShowFlush = false
+
   // Auto-scroll the message list to the bottom when new content arrives
   // and the reader follows the tail. Its CREATION run doubles as
   // mount placement part 3 of 3: over a window with no loaded row (only content
@@ -2178,20 +2187,37 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       opts.onTrimOldMessages?.(keepNewest)
     }
     // Follow the tail: stick when content (a new row, the thinking indicator, a banner)
-    // left the view above the bottom. Skip a pane with no layout box (clientHeight 0); the
-    // ResizeObserver sticks when the pane gets one. An inactive tab is no such pane: the
-    // shell keeps it laid out, so the stick runs there also. Stick
-    // synchronously (the DOM is already updated by SolidJS) so a deferral to rAF can't
-    // paint one frame scrolled up before snapping to bottom. A shrink that clamped the view
-    // to the bottom is recorded first, so it stays no move of the reader when the content
-    // grows again. While the browser moved the view up and the handler did not see that
-    // move yet, follow mode does not apply, and the event of the move ends the request.
+    // left the view above the bottom. Skip a pane with no layout box (clientHeight 0) and
+    // skip inactive tabs (`visibility: hidden` keeps clientHeight > 0). Inactive followers
+    // record `pendingShowFlush` and perform one synchronous `noteScrollRange()` +
+    // `stickToBottom()` on reveal before paint.
+    if (visibleListEl()) {
+      if (untrack(() => opts.tabActive?.()) === false) {
+        if (untrack(isFollowing))
+          pendingShowFlush = true
+      }
+      else {
+        noteScrollRange()
+        if (untrack(isFollowing) && !isAtBottom())
+          stickToBottom()
+      }
+    }
+  })
+
+  // Flush deferred streaming auto-scroll once synchronously before paint when an
+  // inactive chat returns to screen. Ordered strictly BEFORE `createScrollBufferFiller`
+  // so a returning follower lands at the bottom before the buffer filler inspects
+  // `scrollTop` (preventing a spurious older-history fetch).
+  createRenderEffect(on(() => opts.tabActive?.() ?? true, (active) => {
+    if (!active || !pendingShowFlush)
+      return
+    pendingShowFlush = false
     if (visibleListEl()) {
       noteScrollRange()
       if (untrack(isFollowing) && !isAtBottom())
         stickToBottom()
     }
-  })
+  }, { defer: true }))
 
   // Suppress the SPECULATIVE older-history pre-fetch while the view follows the live tail
   // (see suppressOlderPrefetchAtLiveTail): the older buffer only earns its keep once the

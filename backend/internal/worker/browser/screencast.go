@@ -111,6 +111,9 @@ func (s *Session) Watch(view ViewSize) *Viewer {
 		s.viewers = map[*Viewer]struct{}{}
 	}
 	s.viewers[v] = struct{}{}
+	if !v.view.empty() {
+		s.castForceRefresh = true
+	}
 	s.mu.Unlock()
 	// The first viewer starts the screencast at once; a later size change
 	// waits for the debounce.
@@ -142,6 +145,7 @@ func (v *Viewer) Resize(view ViewSize) {
 		return
 	}
 	changed := v.view != view
+	wasEmpty := v.view.empty()
 	v.view = view
 	if view.empty() {
 		v.pending = nil
@@ -149,6 +153,13 @@ func (v *Viewer) Resize(view ViewSize) {
 	}
 	v.mu.Unlock()
 	if changed {
+		if wasEmpty && !view.empty() {
+			v.s.mu.Lock()
+			if !v.s.closed {
+				v.s.castForceRefresh = true
+			}
+			v.s.mu.Unlock()
+		}
 		v.s.scheduleScreencast()
 	}
 }
@@ -256,12 +267,13 @@ func cloneFrame(f *leapmuxv1.BrowserFrame) *leapmuxv1.BrowserFrame {
 // change of the metrics: Chromium ends each capture with the metrics that the
 // page had when the capture started. Lock castMu after actionMu and before mu.
 type screencastState struct {
-	castMu          sync.Mutex
-	viewers         map[*Viewer]struct{}
-	cast            screencast
-	castScheduled   bool
-	castTimer       *quartz.Timer
-	windowFrameSeed *screencast
+	castMu           sync.Mutex
+	viewers          map[*Viewer]struct{}
+	cast             screencast
+	castForceRefresh bool
+	castScheduled    bool
+	castTimer        *quartz.Timer
+	windowFrameSeed  *screencast
 }
 
 // screencast is what the session asks Chromium to stream: a page, and the
@@ -365,7 +377,9 @@ func (s *Session) applyScreencastLocked(force bool) {
 	s.mu.Lock()
 	want := s.wantedScreencastLocked()
 	have := s.cast
-	if want == have && !force {
+	forceRefresh := force || s.castForceRefresh
+	s.castForceRefresh = false
+	if want == have && !forceRefresh {
 		s.mu.Unlock()
 		return
 	}
@@ -535,6 +549,7 @@ func (s *Session) closeViewers() {
 	timer := s.castTimer
 	s.castTimer = nil
 	s.castScheduled = false
+	s.castForceRefresh = false
 	s.mu.Unlock()
 	if timer != nil {
 		timer.Stop()

@@ -509,8 +509,8 @@ describe('tabSelection', () => {
         selection.setActiveById(TabType.AGENT, 'a')
         selection.setActiveById(TabType.AGENT, 'b')
 
-        const mruA = metadata.get('a')?.mru ?? 0
-        const mruB = metadata.get('b')?.mru ?? 0
+        const mruA = metadata.getMru('a') ?? 0
+        const mruB = metadata.getMru('b') ?? 0
         expect(mruB).toBeGreaterThan(mruA)
       })
     })

@@ -17,6 +17,7 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT_MAX_SIZE_PX, BROWSER_VIEWPORT_MIN_SIZE_PX } from '~/generated/contracts/browser-viewport'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { BrowserController, BrowserImageFormat, BrowserReadField, BrowserRecordOperation, BrowserSessionStatus, BrowserWindowOperation } from '~/generated/proto/leapmux/v1/browser_pb'
+import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
@@ -61,6 +62,9 @@ const BLANK_PAGE_URL = 'about:blank'
 
 /** Zero view sent while the browser tab/window is backgrounded so the Worker pauses screencast frames without closing the stream. */
 const HIDDEN_STREAM_VIEW: BrowserViewSize = { width: 0, height: 0, devicePixelRatio: 1 }
+
+/** How long a hidden Browser pane keeps its paused stream open before tearing it down. */
+const STREAM_HIDDEN_GRACE_MS = 30_000
 
 export interface BrowserPaneProps {
   tabId: string
@@ -178,6 +182,20 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const stableTabId = createMemo(() => props.tabId)
   const onScreen = createMemo(() => props.onScreen)
   const documentVisible = useDocumentVisibility()
+  const [accountId, setAccountId] = createSignal(storageAccountId())
+  const [accountEpoch, setAccountEpoch] = createSignal(0)
+  onCleanup(onStorageAccountChange(() => {
+    setAccountId(storageAccountId())
+    setAccountEpoch(n => n + 1)
+  }))
+  const previewKey = createMemo(() => JSON.stringify([
+    accountId(),
+    accountEpoch(),
+    stableWorkerId(),
+    stableTabId(),
+    streamGeneration(),
+    state()?.restartId ?? '',
+  ]))
 
   const picker = useBrowserPicker({
     workerId: stableWorkerId,
@@ -204,42 +222,90 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     onOpenArtifact: () => props.onOpenArtifact,
   })
 
+  let closeGraceTimer: ReturnType<typeof setTimeout> | undefined
+  let activeStreamKey: string | undefined
+
+  const clearCloseGraceTimer = () => {
+    if (closeGraceTimer !== undefined) {
+      clearTimeout(closeGraceTimer)
+      closeGraceTimer = undefined
+    }
+  }
+
+  const closeStream = () => {
+    clearCloseGraceTimer()
+    heldFrame = undefined
+    const currentStream = stream
+    const currentInput = input
+    stream = undefined
+    input = undefined
+    activeStreamKey = undefined
+    currentStream?.close()
+    currentInput?.dispose()
+  }
+
   createEffect(() => {
-    streamGeneration()
+    const gen = streamGeneration()
+    const epoch = accountEpoch()
     const workerId = stableWorkerId()
     const tabId = stableTabId()
-    if (!onScreen() || !workerId)
+    const visibleOnScreen = onScreen()
+    const nextKey = workerId
+      ? `${epoch}\0${gen}\0${workerId}\0${tabId}`
+      : undefined
+
+    if (activeStreamKey !== nextKey)
+      closeStream()
+
+    if (!nextKey)
       return
-    const queue = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
-    const handle = openBrowserStream(workerId, tabId, untrack(() => (documentVisible()
-      ? view()
-      : HIDDEN_STREAM_VIEW)), {
-      onFrame: (delivery) => {
-        if (untrack(playing))
-          heldFrame = delivery
-        else
-          showLiveFrame(delivery)
-      },
-      onPick: picker.showPick,
-      onReconnected: () => queue.streamReconnected(),
-    })
-    stream = handle
-    input = queue
-    onCleanup(() => {
-      heldFrame = undefined
-      handle.close()
-      queue.dispose()
-      if (stream === handle)
-        stream = undefined
-      if (input === queue)
-        input = undefined
-    })
+
+    if (visibleOnScreen) {
+      clearCloseGraceTimer()
+      if (stream) {
+        stream.resize(untrack(documentVisible)
+          ? untrack(view)
+          : HIDDEN_STREAM_VIEW)
+        return
+      }
+      const queue = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
+      const handle = openBrowserStream(workerId, tabId, untrack(() => (documentVisible()
+        ? view()
+        : HIDDEN_STREAM_VIEW)), {
+        onFrame: (delivery) => {
+          if (untrack(playing))
+            heldFrame = delivery
+          else
+            showLiveFrame(delivery)
+        },
+        onPick: picker.showPick,
+        onReconnected: () => queue.streamReconnected(),
+      })
+      stream = handle
+      input = queue
+      activeStreamKey = nextKey
+      return
+    }
+
+    // Off-screen: pause screencast delivery immediately via 0x0 view and close
+    // the stream only after the 30 s grace window elapses.
+    if (stream) {
+      stream.resize(HIDDEN_STREAM_VIEW)
+      if (closeGraceTimer === undefined) {
+        closeGraceTimer = setTimeout(() => {
+          closeGraceTimer = undefined
+          closeStream()
+        }, STREAM_HIDDEN_GRACE_MS)
+      }
+    }
   })
+  onCleanup(closeStream)
 
   // Pause screencast delivery while the outer browser tab or desktop window is
-  // hidden without tearing down the WatchBrowser state stream.
+  // hidden without tearing down the WatchBrowser state stream. Never unpause a
+  // stream whose pane is off-screen during the grace window.
   createEffect(on(documentVisible, (visible) => {
-    stream?.resize(visible
+    stream?.resize(untrack(onScreen) && visible
       ? untrack(view)
       : HIDDEN_STREAM_VIEW)
   }, { defer: true }))
@@ -486,7 +552,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
 
   const onViewSize = (next: BrowserViewSize) => {
     setView(next)
-    stream?.resize(documentVisible()
+    stream?.resize(untrack(onScreen) && untrack(documentVisible)
       ? next
       : HIDDEN_STREAM_VIEW)
   }
@@ -796,6 +862,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       <div class={styles.content}>
         <BrowserViewport
           active={onScreen() && playing() === undefined}
+          previewKey={previewKey()}
+          streamPaused={!onScreen() || !documentVisible()}
           fitToPane={fitToPane()}
           inputEnabled={onScreen() && userControls() && playing() === undefined}
           picking={picker.pickerActive()}

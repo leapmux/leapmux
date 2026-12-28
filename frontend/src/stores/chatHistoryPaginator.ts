@@ -240,8 +240,14 @@ export function createHistoryFetchRunner(deps: Pick<HistoryPaginatorDeps, 'setSt
     fetchWatchCleanup.delete(agentId)
   }
 
+  /** Whether `agentId` currently owns a non-aborted in-flight history fetch. */
+  function hasLiveFetch(agentId: string): boolean {
+    return fetchAbort.get(agentId)?.signal.aborted === false
+  }
+
   return {
     runHistoryFetch,
+    hasLiveFetch,
     duringHistoryRead,
     noteRetractions,
     noteReapedRange,
@@ -290,6 +296,7 @@ export interface HistoryPaginatorDeps {
     body: (signal: AbortSignal, survives: SurvivesHistoryRead) => Promise<T>,
     abortSignal?: AbortSignal,
   ) => Promise<T>
+  hasLiveFetch: (agentId: string) => boolean
   duringHistoryRead: <T>(agentId: string, read: (survives: SurvivesHistoryRead) => Promise<T>) => Promise<T>
   reconcileLoadedPage: (agentId: string, sequences: readonly bigint[], revisions: AgentChatMessage[], handle?: WatchEventsHandle) => void
   needsLatestAnchor: (agentId: string) => boolean
@@ -416,9 +423,11 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
   }
 
   /** Fetch the latest messages for an agent (initial page load). */
-  async function loadInitialMessages(workerId: string, agentId: string): Promise<void> {
-    if (untrack(() => state.initialLoadComplete[agentId] || state.fetchingOlder[agentId] || state.fetchingNewer[agentId]))
+  async function loadInitialMessages(workerId: string, agentId: string, abortSignal?: AbortSignal): Promise<void> {
+    if (untrack(() => state.initialLoadComplete[agentId]
+      || ((state.fetchingOlder[agentId] || state.fetchingNewer[agentId]) && deps.hasLiveFetch(agentId)))) {
       return
+    }
     // Route through the supersession machinery (not a bare fetchingOlder flag)
     // so a jump-to-latest fired mid-load aborts this one. Otherwise this fetch
     // could resolve last and clobber the jump's fresher window with the stale
@@ -446,7 +455,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
         // still fires. This records a fact; it does not handle the error.
         throw err
       }
-    })
+    }, abortSignal)
   }
 
   /**

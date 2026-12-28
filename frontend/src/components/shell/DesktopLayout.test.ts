@@ -1,5 +1,5 @@
 import type { AutoCollapseInput } from './DesktopLayout'
-import { createComponent, createRoot } from 'solid-js'
+import { createComponent, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   deliverStorageChangeForTests,
@@ -231,8 +231,10 @@ describe('DesktopLayout sidebar persistence', () => {
     let rightOpts: SidebarFactoryOpts | undefined
     const props = {
       activeWorkspaceId: null,
+      warmWorkspaceIds: [],
       layoutStore: {
         state: { root: null },
+        rootForWorkspace: () => undefined,
       },
       centerReady: true,
       centerNoWorkspace: false,
@@ -369,5 +371,94 @@ describe('DesktopLayout sidebar persistence', () => {
       leftOpenSections: { in_progress: true, archived: true },
       rightOpenSections: { files: true },
     })
+  })
+
+  it('keeps warm workspace layers mounted with inert and hidden styling on inactive layers', () => {
+    const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>('ws-1')
+    const [warmWorkspaceIds, setWarmWorkspaceIds] = createSignal<readonly string[]>(['ws-1', 'ws-2'])
+    const roots = new Map<string, { type: 'leaf', id: string }>([
+      ['ws-1', { type: 'leaf', id: 'tile-1' }],
+      ['ws-2', { type: 'leaf', id: 'tile-2' }],
+    ])
+    const renderCalls: Array<{ tileId: string, workspaceId: string }> = []
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+
+    let dispose!: () => void
+    try {
+      createRoot((d) => {
+        dispose = d
+        const node = createComponent(DesktopLayout, {
+          get activeWorkspaceId() { return activeWorkspaceId() },
+          get warmWorkspaceIds() { return warmWorkspaceIds() },
+          layoutStore: {
+            state: { root: roots.get('ws-1') },
+            rootForWorkspace: (wsId: string) => roots.get(wsId),
+          },
+          centerReady: true,
+          centerNoWorkspace: false,
+          bootstrapTimedOut: false,
+          launcher: {},
+          view: {},
+          repoGitStore: {},
+          activity: () => undefined,
+          getInProgressSectionId: () => null,
+          setCenterPanelHeight: () => {},
+          renderTile: (tileId: string, workspaceId: string) => {
+            renderCalls.push({ tileId, workspaceId })
+            const el = document.createElement('div')
+            el.dataset.renderedTile = `${workspaceId}:${tileId}`
+            return el
+          },
+          onRatioChange: () => {},
+          createLeftSidebar: () => document.createElement('div'),
+          createRightSidebar: () => document.createElement('div'),
+          editorPanel: false,
+          fileDropMode: 'refuse',
+        } as unknown as DesktopLayoutProps)
+        if (Array.isArray(node)) {
+          for (const child of node) {
+            if (child instanceof Node)
+              container.appendChild(child)
+          }
+        }
+        else if (node instanceof Node) {
+          container.appendChild(node)
+        }
+      })
+
+      expect(renderCalls).toEqual([
+        { tileId: 'tile-1', workspaceId: 'ws-1' },
+        { tileId: 'tile-2', workspaceId: 'ws-2' },
+      ])
+
+      const layer1 = container.querySelector<HTMLElement>('[data-workspace-id="ws-1"]')!
+      const layer2 = container.querySelector<HTMLElement>('[data-workspace-id="ws-2"]')!
+      expect(layer1.getAttribute('data-workspace-active')).toBe('true')
+      expect(layer1.hasAttribute('inert')).toBe(false)
+      expect(layer1.className).not.toMatch(/warmWorkspaceLayerHidden/)
+      expect(layer2.getAttribute('data-workspace-active')).toBe('false')
+      expect(layer2.hasAttribute('inert')).toBe(true)
+      expect(layer2.className).toMatch(/warmWorkspaceLayerHidden/)
+
+      // Flipping activeWorkspaceId between already-warm workspaces does not remount either tile.
+      setActiveWorkspaceId('ws-2')
+      expect(renderCalls).toHaveLength(2)
+      expect(layer1.getAttribute('data-workspace-active')).toBe('false')
+      expect(layer1.hasAttribute('inert')).toBe(true)
+      expect(layer1.className).toMatch(/warmWorkspaceLayerHidden/)
+      expect(layer2.getAttribute('data-workspace-active')).toBe('true')
+      expect(layer2.hasAttribute('inert')).toBe(false)
+      expect(layer2.className).not.toMatch(/warmWorkspaceLayerHidden/)
+
+      // Evicting ws-1 removes its layer while keeping ws-2 mounted.
+      setWarmWorkspaceIds(['ws-2'])
+      expect(container.querySelector('[data-workspace-id="ws-1"]')).toBeNull()
+      expect(container.querySelector('[data-workspace-id="ws-2"]')).toBe(layer2)
+    }
+    finally {
+      dispose?.()
+      container.remove()
+    }
   })
 })

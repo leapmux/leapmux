@@ -12,7 +12,7 @@ import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { InlineRenameInput } from '~/components/common/InlineRenameInput'
@@ -64,6 +64,8 @@ export interface WorkspaceSectionContentProps {
   isArchived: (workspaceId: string) => boolean
   isWorkspaceLoading: (id: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => Tab[]
+  /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
+  getTabMru: (tabId: string) => number | undefined
   displayedTabKey: string | null
   /**
    * Tile ids in their top-left-first traversal order for the given
@@ -228,10 +230,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
   createEffect(on(() => Boolean(props.tabItemOps?.mobileDrawerOpen), (open, prevOpen) => {
-    if (prevOpen && !open) {
-      tapController.cancelPending()
+    if (prevOpen && !open)
       renameSession.cancelEdit()
-    }
   }))
 
   /**
@@ -390,8 +390,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               const tapHandlers = bindTabRowTapHandlers(tapController, {
                 key: () => id,
                 canRename: () => renameSession.canRename(workspace()),
-                deferSingleTap: () => Boolean(props.tabItemOps?.mobileDrawerOpen),
-                rowEl: () => rowEl(),
                 shouldSuppressClick: () => {
                   if (!wasDragging)
                     return false
@@ -547,6 +545,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           sectionName={props.sectionName}
                           isArchived={props.isArchived(id)}
                           getTabs={tabs}
+                          getTabMru={props.getTabMru}
                           repoGitStore={props.repoGitStore}
                           {...(props.workerInfoFn !== undefined
                             ? { workerInfoFn: props.workerInfoFn }
@@ -589,16 +588,13 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           ? props.displayedTabKey
                           : null}
                         onTabClick={(type, tabId) => {
-                          // Select first, then switch. Both orders work now —
-                          // every workspace's tabs are in the projection, so the
-                          // clicked tab is selectable before its workspace is on
-                          // screen. This used to hand the choice off through
-                          // sessionStorage for the restore path to pick up,
-                          // because the tab did not exist in any live store
-                          // until the switch had finished loading it.
-                          props.onTabClick(type, tabId)
-                          if (id !== props.activeWorkspaceId)
-                            props.onSelect(id)
+                          // Batch selection and cross-workspace switch so reactive
+                          // subscribers reconcile once instead of twice.
+                          batch(() => {
+                            props.onTabClick(type, tabId)
+                            if (id !== props.activeWorkspaceId)
+                              props.onSelect(id)
+                          })
                         }}
                         {...(props.tabItemOps !== undefined
                           ? { tabItemOps: props.tabItemOps }

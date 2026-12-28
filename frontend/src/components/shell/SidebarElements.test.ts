@@ -46,6 +46,8 @@ function proxyOpts(opts: SidebarElementsOpts, touched: string[]): SidebarElement
  */
 const STATIC_PASSTHROUGHS = new Set([
   'sectionStore',
+  'getTabMru',
+  'getMruVersion',
   'view',
   'loadSections',
   'onSelectWorkspace',
@@ -102,6 +104,8 @@ function trackedOpts() {
       return 'ws-1'
     },
     sectionStore: {},
+    getTabMru: () => undefined,
+    getMruVersion: () => 0,
     view: {},
     get displayedTabKey() {
       reads.push('displayedTabKey')

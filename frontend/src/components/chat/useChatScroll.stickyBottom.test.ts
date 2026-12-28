@@ -229,3 +229,57 @@ describe('useChatScroll restickIfAtBottom', () => {
     h.dispose()
   })
 })
+
+describe('useChatScroll tabActive suspension', () => {
+  it('defers streaming auto-scroll while inactive and flushes synchronously on reveal without older-buffer fetch', () => {
+    const [tabActive, setTabActive] = createSignal(true)
+    const onLoadOlderMessages = vi.fn()
+    const h = mountScrollHarness({
+      messages: [{} as AgentChatMessage],
+      hookOptions: {
+        tabActive,
+        hasOlderMessages: () => true,
+        onLoadOlderMessages,
+      },
+    })
+    expect(h.hook.isFollowing()).toBe(true)
+
+    // Hide the tab (`visibility: hidden` keeps clientHeight > 0).
+    setTabActive(false)
+    const writesBeforeHiddenStream = h.div.scrollTopWrites()
+    h.div.setScrollHeight(6000)
+    h.setMessages([{} as AgentChatMessage, {} as AgentChatMessage])
+
+    // Zero scroll writes while inactive.
+    expect(h.div.scrollTopWrites()).toBe(writesBeforeHiddenStream)
+    expect(h.div.getScrollTop()).toBe(4500)
+
+    // Returning to the tab flushes synchronously to the bottom before older-buffer fill runs.
+    onLoadOlderMessages.mockClear()
+    setTabActive(true)
+    expect(h.div.getScrollTop()).toBe(5500)
+    expect(onLoadOlderMessages).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('preserves a scrolled-up reading position across hidden streaming updates and reveal', async () => {
+    const [tabActive, setTabActive] = createSignal(true)
+    const h = mountScrollHarness({
+      messages: [{} as AgentChatMessage],
+      hookOptions: { tabActive },
+    })
+    await h.anchoredAt(1200)
+    expect(h.hook.isFollowing()).toBe(false)
+
+    setTabActive(false)
+    const writesBefore = h.div.scrollTopWrites()
+    h.div.setScrollHeight(6000)
+    h.setMessages([{} as AgentChatMessage, {} as AgentChatMessage])
+    expect(h.div.scrollTopWrites()).toBe(writesBefore)
+
+    setTabActive(true)
+    expect(h.div.getScrollTop()).toBe(1200)
+    expect(h.div.scrollTopWrites()).toBe(writesBefore)
+    h.dispose()
+  })
+})

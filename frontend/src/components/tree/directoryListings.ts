@@ -294,13 +294,20 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
     return refetchChildren(path)
   }
 
-  // BEFORE the chain effect below, so on a cacheKey change this runs first and
-  // that effect reads a loader with nothing stale in it. Solid runs effects in
-  // creation order, so the position of this call is the guarantee.
-  createEffect(on(opts.cacheKey, () => {
+  // Guard cache-key resets by value rather than relying solely on effect
+  // registration order: SolidJS reorders signal observers on re-runs, so when
+  // `cacheKey` and `rootPath` change in the same update, the chain effect below
+  // can fire before this effect. Calling `syncCacheKey` from both ensures
+  // `clearInFlight()` and `lastChainKey = ''` happen once before the new load.
+  let activeCacheKey = ''
+  const syncCacheKey = (nextCacheKey: string) => {
+    if (nextCacheKey === activeCacheKey)
+      return
+    activeCacheKey = nextCacheKey
     clearInFlight()
     lastChainKey = ''
-  }))
+  }
+  createEffect(on(opts.cacheKey, syncCacheKey))
 
   /**
    * The chain, minus a target the tree already knows is a FILE.
@@ -333,6 +340,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
   // through the per-node cascade alone costs four SEQUENTIAL requests, because
   // each level can only ask once the previous level's listing mounted it.
   createEffect(() => {
+    syncCacheKey(opts.cacheKey())
     const workerId = opts.workerId()
     const root = opts.rootPath()
     const target = opts.revealTarget()

@@ -45,6 +45,8 @@ export interface WorkspaceSectionMenuProps {
   canCreate: boolean
   /** Every tab of every workspace this section holds. */
   getTabs: () => Tab[]
+  /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
+  getTabMru: (tabId: string) => number | undefined
   /** The workspaces this section holds, in the order the rows are drawn. */
   getWorkspaceIds: () => string[]
   repoGitStore: RepoGitStore
@@ -100,6 +102,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
     if (!menuOpen() || !props.canCreate)
       return []
     const rows = listRepoStartPoints(props.getTabs(), props.repoGitStore, {
+      getMru: props.getTabMru,
       // Omitted when absent: the option type takes no explicit undefined.
       ...(props.workerInfoFn === undefined
         ? {}

@@ -22,7 +22,7 @@ import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import Square from 'lucide-solid/icons/square'
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -59,7 +59,7 @@ import * as styles from './ChatView.css'
 import { ComposerPlusMenu } from './composer/ComposerPlusMenu'
 import { ComposerScheduleControl } from './composer/ComposerScheduleControl'
 import { ComposerStatusBar } from './composer/ComposerStatusBar'
-import { clearScheduleDraft, getScheduleDraft, hydrateScheduleDraft, prepareScheduleDraft, scheduleDraftEpoch, scheduleDraftMetadataRecords, setScheduleDraft as storeScheduleDraft } from './composer/scheduleDrafts'
+import { clearScheduleDraft, getScheduleDraft, hydrateScheduleDraft, isScheduleDraftReady, prepareScheduleDraft, scheduleDraftEpoch, scheduleDraftMetadataRecords, setScheduleDraft as storeScheduleDraft } from './composer/scheduleDrafts'
 import { checkSchedule, datetimeLocalOf, EMPTY_SCHEDULE, scheduleRefusalMessage } from './composer/scheduleSend'
 import { ControlRequestActions, ControlRequestContent } from './ControlRequestBanner'
 import { useControlResponseHandling } from './controlResponseHandling'
@@ -82,6 +82,8 @@ import { useEditorMinHeight } from './useEditorMinHeight'
 import { ContextUsageGrid } from './widgets/ContextUsageGrid'
 
 export interface AgentEditorPanelProps {
+  /** Whether the panel is currently shown and interactive (defaults to `true`). */
+  active?: boolean
   /** Runs when composer DOM mutations, draft swaps, or layout updates change panel height. */
   onLayoutChange?: () => void
   /** See `MarkdownEditorProps.suppressAutoFocus`. Forwarded unchanged. */
@@ -269,6 +271,7 @@ const AgentInputQueuePauseButton: Component<{
 
 export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   let panelRef: HTMLDivElement | undefined
+  const active = createMemo(() => props.active !== false)
   const [_editorContentHeight, setEditorContentHeight] = createSignal(0)
   const [hasContent, setHasContent] = createSignal(false)
   let fileInputRef: HTMLInputElement | undefined
@@ -391,7 +394,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     agentId: () => props.agentId,
     inputQueue: () => props.inputQueue,
     clientId: () => props.queueClientId,
-    onBeginQueueEdit: () => props.onBeginQueueEdit,
+    onBeginQueueEdit: () => active()
+      ? props.onBeginQueueEdit
+      : undefined,
   })
 
   /**
@@ -429,7 +434,42 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     applySuccess: (_result, identity) => setHydratedScheduleIdentity(identity),
     onError: (cause, identity) => setScheduleReadFailure({ identity, cause }),
   })
-  createEffect(on(scheduleIdentity, identity => void scheduleFetch.run(identity)))
+  createEffect(on(scheduleIdentity, (identity) => {
+    const [key] = identity
+    if (isScheduleDraftReady(key)) {
+      batch(() => {
+        setScheduleReadFailure(undefined)
+        setHydratedScheduleIdentity(identity)
+      })
+      void scheduleFetch.run(null)
+      return
+    }
+    void scheduleFetch.run(identity)
+  }))
+  createEffect(on(active, (isActive, wasActive) => {
+    if (!isActive) {
+      setUncertainRetry(undefined)
+      const focused = document.activeElement
+      if (panelRef && focused instanceof HTMLElement && panelRef.contains(focused))
+        focused.blur()
+      if (panelRef) {
+        for (const popover of panelRef.querySelectorAll<HTMLElement>('[popover]')) {
+          try {
+            popover.hidePopover()
+          }
+          catch { /* popover may already be closed or unsupported in tests */ }
+        }
+      }
+      return
+    }
+    if (wasActive === false) {
+      const identity = untrack(scheduleIdentity)
+      if (!isScheduleDraftReady(identity[0])) {
+        setHydratedScheduleIdentity(undefined)
+        void scheduleFetch.run(identity)
+      }
+    }
+  }))
   const scheduleHydrated = () => {
     const identity = scheduleIdentity()
     const failure = scheduleReadFailure()
@@ -702,7 +742,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       : 'attachOrSend'
   }
   createEffect(() => {
-    props.onFileDropModeChange?.(fileDropMode())
+    props.onFileDropModeChange?.(active()
+      ? fileDropMode()
+      : 'refuse')
   })
 
   /**
@@ -857,6 +899,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     selectedModelContextWindow(props.agent?.optionGroups, currentModel())?.tokens,
   )
   createEffect(() => {
+    if (!active())
+      return
     const agentId = props.agentId
     const draftKey = activeDraftKey()
     const content = editorContentRef
@@ -885,23 +929,23 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     onCleanup(release)
   })
 
-  // Registering the chat panel at mount keeps `chatInputEmpty` false until
-  // `editorContentRef` lands while `MarkdownEditor` builds asynchronously.
-  onMount(() => {
-    if (panelRef) {
-      registerChatPanel(panelRef, {
-        send: () => triggerSend?.(),
-        hasPendingInput,
-      })
-      const stopObservingLayout = observeComposerLayout(panelRef, () => {
-        props.onLayoutChange?.()
-      })
-      onCleanup(() => {
-        stopObservingLayout()
-        if (panelRef)
-          unregisterChatPanel(panelRef)
-      })
-    }
+  // Register the chat panel and layout observer only while active so a hidden
+  // kept-alive panel never intercepts shortcuts or triggers layout notifications.
+  createEffect(() => {
+    if (!active() || !panelRef)
+      return
+    const el = panelRef
+    registerChatPanel(el, {
+      send: () => triggerSend?.(),
+      hasPendingInput,
+    })
+    const stopObservingLayout = observeComposerLayout(el, () => {
+      props.onLayoutChange?.()
+    })
+    onCleanup(() => {
+      stopObservingLayout()
+      unregisterChatPanel(el)
+    })
   })
 
   // The body of the agent-info card. Rendered by the status bar's info popover
@@ -976,6 +1020,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       data-testid="agent-editor-panel"
       data-agent-id={props.agentId}
       data-chat-panel
+      hidden={!active()}
+      inert={!active() || undefined}
     >
       <div
         class={`${styles.editorResizeHandle} ${isDragging()
@@ -1073,19 +1119,24 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         />
         <MarkdownEditor
           surface="chat"
+          active={active()}
           prepareDraft={prepareScheduleDraft}
+          isDraftReadySync={isScheduleDraftReady}
           draftMetadataRecords={scheduleDraftMetadataRecords}
           onDocumentDraftReady={setDocumentDraftKey}
-          {...(props.suppressAutoFocus !== undefined
-            ? { suppressAutoFocus: props.suppressAutoFocus }
-            : {})}
+          suppressAutoFocus={() => !active() || props.suppressAutoFocus?.() === true}
           draftKey={activeDraftKey()}
           onSend={ctrl.activeControlRequest()
             ? ctrl.handleControlSend
             : ctrl.handleSend}
           onAfterSend={queueEdit.handleAfterSend}
-          onLayoutChange={() => props.onLayoutChange?.()}
+          onLayoutChange={() => {
+            if (active())
+              props.onLayoutChange?.()
+          }}
           onDraftKeyChanged={(key) => {
+            if (!active())
+              return
             const pending = queueEdit.takePendingText(key)
             if (pending !== undefined)
               editorContentRef?.set(pending)
@@ -1140,9 +1191,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             onReady: () => {
               // The key of the document that the editor just opened, which can be the
               // draft of a control request. `activeDraftKey` states what the panel wants.
-              const pending = queueEdit.takePendingText(documentDraftKey())
-              if (pending !== undefined)
-                editorContentRef?.set(pending)
+              if (active()) {
+                const pending = queueEdit.takePendingText(documentDraftKey())
+                if (pending !== undefined)
+                  editorContentRef?.set(pending)
+              }
               setEditorReady(true)
             },
           }}

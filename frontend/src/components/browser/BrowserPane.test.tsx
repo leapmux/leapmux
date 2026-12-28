@@ -341,22 +341,65 @@ describe('BrowserPane', () => {
     expect(channel.streams).toHaveLength(0)
   })
 
-  // A hidden pane costs no screencast and no decoded bitmap.
-  it('cancels its stream and drops its frame when hidden, and watches again when shown', async () => {
-    const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
-    channel.last().message(frameEvent(1n))
-    await waitFor(() => expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1'))
-    const first = channel.last()
+  // Hiding pauses screencast frames via 0x0 view while retaining the preview and
+  // keeping the stream warm for a 30 s grace window before closing.
+  it('pauses its stream with a 30 s grace window, retains its preview frame, and reopens after grace expiry', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'Date'],
+    })
+    FakeResizeObserver.instances = []
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    try {
+      const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
+      resizeViewport(800, 600)
+      await flush()
+      channel.last().message(frameEvent(1n))
+      await waitFor(() => expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1'))
+      const first = channel.last()
 
-    setOnScreen(false)
-    expect(first.cancel).toHaveBeenCalledOnce()
-    expect(screen.getByTestId('browser-viewport')).not.toHaveAttribute('data-frame-seq')
-    for (const bitmap of bitmaps)
-      expect(bitmap.close).toHaveBeenCalledOnce()
+      // Hiding pauses via 0x0 without closing immediately and retains the preview frame.
+      setOnScreen(false)
+      await flush()
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 0, height: 0 }),
+      }))
+      expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-seq', '1')
+      for (const bitmap of bitmaps)
+        expect(bitmap.close).toHaveBeenCalledOnce()
 
-    setOnScreen(true)
-    await waitFor(() => expect(channel.streams).toHaveLength(2))
-    expect(channel.at(1)).not.toBe(first)
+      // Resizing while off-screen during the grace window must NOT unpause the stream.
+      const sendCountWhileHidden = first.send.mock.calls.length
+      resizeViewport(900, 700)
+      await flush()
+      expect(first.send).toHaveBeenCalledTimes(sendCountWhileHidden)
+
+      // Returning within 30 s cancels the grace timer and resumes the same stream.
+      vi.advanceTimersByTime(15_000)
+      setOnScreen(true)
+      await flush()
+      expect(channel.streams).toHaveLength(1)
+      expect(first.cancel).not.toHaveBeenCalled()
+      expect(first.send).toHaveBeenLastCalledWith(expect.objectContaining({
+        view: expect.objectContaining({ width: 900, height: 700 }),
+      }))
+
+      // Hiding for the full 30 s grace window closes the stream; showing reopens a fresh one.
+      setOnScreen(false)
+      await flush()
+      vi.advanceTimersByTime(29_999)
+      expect(first.cancel).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(first.cancel).toHaveBeenCalledOnce()
+
+      setOnScreen(true)
+      await waitFor(() => expect(channel.streams).toHaveLength(2))
+      expect(channel.at(1)).not.toBe(first)
+    }
+    finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 
   it('pauses screencast frames with a 0x0 view when the document hides and restores on visible without closing the stream', async () => {
@@ -2515,16 +2558,13 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
       await openPlayer()
       const decoded = bitmaps.length
-      const canvas = viewport.querySelector('canvas')!
-      expect(canvas.width).toBe(0)
-      expect(canvas.height).toBe(0)
       resizeViewport(500, 700)
 
       channel.last().message(frameEvent(2n))
       channel.last().message(frameEvent(3n))
       await flush()
       await flush()
-      expect(viewport).not.toHaveAttribute('data-frame-seq')
+      expect(viewport).toHaveAttribute('data-frame-seq', '1')
       expect(bitmaps).toHaveLength(decoded)
       expect(acks()).not.toContain(2n)
       expect(acks()).not.toContain(3n)
@@ -3182,8 +3222,10 @@ describe('BrowserPane', () => {
       expect(toasts.showWarnToast).not.toHaveBeenCalled()
 
       // Part 2: stop RPC resolves before stream clears pickerActivationId while a restart was queued.
+      // Returning within the 30 s grace window reuses the existing stream.
       setOnScreen(true)
-      await waitFor(() => expect(channel.streams).toHaveLength(2))
+      await flush()
+      expect(channel.streams).toHaveLength(1)
       channel.last().message(stateEvent({
         controller: BrowserController.USER,
         pickerActivationId: 'act-1',

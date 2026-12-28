@@ -8,6 +8,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   deliverStorageChangeForTests,
   hydrateStorageAccount,
+  installStorageFlushListeners,
   KEY_TAB_MRU,
   localStorageGet,
   localStorageRemove,
@@ -46,9 +47,11 @@ interface WithPersistenceOpts {
   isSettled?: () => boolean
 }
 
+const flushAnimationFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
 /**
- * Mount the persistence writers over a real bridge, run `body`, then flush a
- * microtask so the effects have written before the assertions run.
+ * Mount the persistence writers over a real bridge, run `body`, then flush
+ * microtasks and the deferred post-paint frame so effects have written before assertions run.
  */
 async function withPersistence(
   body: (ctx: ReturnType<typeof createTestTabStores> & {
@@ -82,10 +85,12 @@ async function withPersistence(
           reject(err)
           return
         }
-        // Let the persistence effects run before we read IndexedDB mirror.
+        // Let the persistence effects and their deferred animation frame run.
         queueMicrotask(() => {
-          dispose()
-          resolve()
+          void flushAnimationFrame().then(() => {
+            dispose()
+            resolve()
+          })
         })
       })
     })
@@ -284,9 +289,10 @@ describe('useTabPersistence', () => {
         expect(localStorageGet<string>(tileActiveTabsKey(WS))).toBe(savedTileActives)
         expect(localStorageGet<string>(focusedTileKey(WS))).toBe('tile-2')
 
-        // Once settled flips true, persistence writes current state.
+        // Once settled flips true, persistence writes on the deferred post-paint frame.
         setSettled(true)
         await flush()
+        await flushAnimationFrame()
 
         expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:a1`)
         expect(JSON.parse(localStorageGet<string>(tileActiveTabsKey(WS))!))
@@ -508,6 +514,84 @@ describe('useTabPersistence', () => {
     })
     const parsed = JSON.parse(localStorageGet<string>(tileActiveTabsKey(WS))!)
     expect(parsed[windowTileId]).toBe(`${TabType.AGENT}:floating`)
+  })
+
+  it('defers storage writes until the post-paint frame, flushes outgoing workspace synchronously on rapid switch, flushes on pagehide, and cancels on account switch', async () => {
+    const rafCallbacks: FrameRequestCallback[] = []
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    let nextId = 1
+    const activeRafs = new Map<number, FrameRequestCallback>()
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextId++
+      activeRafs.set(id, cb)
+      rafCallbacks.push(cb)
+      return id
+    }
+    globalThis.cancelAnimationFrame = (id) => {
+      activeRafs.delete(id)
+    }
+    const runAllRafs = () => {
+      for (const [id, cb] of [...activeRafs]) {
+        activeRafs.delete(id)
+        cb(16)
+      }
+    }
+    const stopFlush = installStorageFlushListeners()
+    try {
+      await withTestLayoutBridge(async (harness) => {
+        const ws2Tile = seedWorkspace(harness, 'ws-2', 'ws-2-tile')
+        const [activeWs, setActiveWs] = createSignal<string>(WS)
+        const [ws2Settled, setWs2Settled] = createSignal(false)
+        await inRoot(async () => {
+          const stores = createTestTabStores(WS)
+          useTabPersistence({
+            selection: stores.selection,
+            layoutStore: stores.layoutStore,
+            floatingWindowStore: stores.floatingWindowStore,
+            getActiveWorkspaceId: activeWs,
+            hasWorkspace: () => true,
+            hasProjectedTree: () => true,
+            isBootstrapped: () => true,
+            isSettled: id => id === WS || ws2Settled(),
+          })
+          addTestTab({ type: TabType.AGENT, id: 'a1', tileId: harness.rootTileId, position: 'a' })
+          addTestTab({ type: TabType.AGENT, id: 'a2', tileId: harness.rootTileId, position: 'b' })
+          addTestTab({ type: TabType.AGENT, id: 'b1', tileId: ws2Tile, position: 'a' })
+          stores.selection.setActiveById(TabType.AGENT, 'a1')
+          await flush()
+          // Not written synchronously before the animation frame fires.
+          expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
+
+          // Rapidly switch to unsettled ws-2 before rAF fires: outgoing WS must flush synchronously!
+          stores.selection.setActiveById(TabType.AGENT, 'a2')
+          setActiveWs('ws-2')
+          await flush()
+          expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:a2`)
+
+          // Settle ws-2 and trigger pagehide before rAF fires: ws-2 flushes synchronously via onBeforeStorageFlush.
+          setWs2Settled(true)
+          stores.selection.setActiveById(TabType.AGENT, 'b1')
+          await flush()
+          expect(localStorageGet(activeTabKey('ws-2'))).toBeUndefined()
+          window.dispatchEvent(new Event('pagehide'))
+          expect(localStorageGet(activeTabKey('ws-2'))).toBe(`${TabType.AGENT}:b1`)
+
+          // Account switch cancels any pending deferred frame without writing into the incoming account.
+          setActiveWs(WS)
+          stores.selection.setActiveById(TabType.AGENT, 'a1')
+          await flush()
+          setStorageAccountForTests('other-persist-user')
+          runAllRafs()
+          expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
+        })
+      }, { workspaceId: WS })
+    }
+    finally {
+      stopFlush()
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
   })
 })
 

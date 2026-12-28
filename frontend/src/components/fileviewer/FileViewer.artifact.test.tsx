@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
+import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import {
@@ -12,6 +13,7 @@ import {
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { FileInfoSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import * as readGitBlobModule from '~/lib/readGitBlob'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
@@ -494,5 +496,66 @@ describe('FileViewer artifact promotion', () => {
     resolvePublish(makePublishResponse('fam-target', 'fam-target-r3', 3n, 'Architecture Spec'))
     await Promise.resolve()
     expect(onOpenArtifact).not.toHaveBeenCalled()
+  })
+
+  it('coalesces listArtifacts across clean hide/show and refreshes after hidden artifact events, mode toggles, offline recovery, or account switch', async () => {
+    setStorageAccountForTests('fv-user-1')
+    const [visible, setVisible] = createSignal(true)
+    const [workerOnline, setWorkerOnline] = createSignal(true)
+    const [fileViewMode, setFileViewMode] = createSignal<'working' | 'unified-diff'>('working')
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
+      artifacts: [
+        makeSummary('art-1', 'Design Doc', 2n, '/repo/docs/notes.md'),
+      ],
+      nextCursor: '',
+    }))
+
+    render(() => (
+      <FileViewer
+        workerId="w1"
+        workspaceId="ws1"
+        filePath="/repo/docs/notes.md"
+        rootPath="/repo"
+        visible={visible()}
+        workerOnline={workerOnline()}
+        fileViewMode={fileViewMode()}
+      />
+    ))
+
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1))
+
+    // Clean online hide -> show retains matchedFamily and skips redundant listArtifacts RPC.
+    setVisible(false)
+    await Promise.resolve()
+    setVisible(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1)
+
+    // Artifact history invalidation while hidden does not RPC while hidden, and refreshes on reveal.
+    setVisible(false)
+    await Promise.resolve()
+    invalidateArtifactHistory('w1')
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(1)
+    setVisible(true)
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(2))
+
+    // Working -> Diff -> Working clears and re-fetches.
+    setFileViewMode('unified-diff')
+    await Promise.resolve()
+    setFileViewMode('working')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(3))
+
+    // Online -> Offline -> Online skips while offline and re-fetches on recovery.
+    setWorkerOnline(false)
+    await Promise.resolve()
+    expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(3)
+    setWorkerOnline(true)
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(4))
+
+    // Account switch clears cached match and re-fetches under the new account.
+    setStorageAccountForTests('fv-user-2')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(5))
   })
 })

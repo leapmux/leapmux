@@ -2,7 +2,7 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { DirectoryListingData } from './directoryListings'
 import type { DirectoryRevealRequest } from './directoryReveal'
 import type { DirectoryTreeCacheJSON, PersistedTreeState, TreeNodeData } from './directoryTreeState'
-import type { SyncLocalKey } from '~/lib/browserStorage'
+import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
 import type { createRepoGitStore, DiffStats } from '~/stores/repoGit.store'
@@ -10,13 +10,14 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import File from 'lucide-solid/icons/file'
 import FolderClosed from 'lucide-solid/icons/folder-closed'
 import FolderOpen from 'lucide-solid/icons/folder-open'
-import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { workerFile } from '~/api/workerRpc'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { StartupSpinner } from '~/components/common/StartupPanel'
+import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import {
   localStorageGet,
   localStorageHas,
@@ -911,18 +912,108 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   const [refreshVersion, setRefreshVersion] = createSignal(0)
   const triggerRefresh = () => setRefreshVersion(v => v + 1)
 
+  interface DirectoryTreeTarget {
+    account: StorageAccount | null
+    workerId: string
+    rootPath: string
+    revealTarget: string
+  }
+
+  const readLiveTarget = (): DirectoryTreeTarget => ({
+    account: storageAccountId(),
+    workerId: props.workerId,
+    rootPath: props.rootPath,
+    revealTarget: props.selectedPath || props.revealPath || '',
+  })
+
+  // Defer target switches onto a post-paint frame so switching tabs paints
+  // first while keeping account, storageKey, origin, cache restore, listings,
+  // and the rendered root completely atomic. Initialized synchronously on mount
+  // and snapped synchronously on account changes.
+  const [committedTarget, setCommittedTarget] = createSignal<DirectoryTreeTarget>(readLiveTarget(), {
+    equals: (a, b) =>
+      a.account === b.account
+      && a.workerId === b.workerId
+      && a.rootPath === b.rootPath
+      && a.revealTarget === b.revealTarget,
+  })
+  let cancelTargetFrame: (() => void) | undefined
+  const commitTargetNow = (next: DirectoryTreeTarget) => {
+    cancelTargetFrame?.()
+    cancelTargetFrame = undefined
+    setCommittedTarget(next)
+  }
+  onCleanup(() => {
+    cancelTargetFrame?.()
+    cancelTargetFrame = undefined
+  })
+  onCleanup(onStorageAccountChange(() => {
+    commitTargetNow(untrack(readLiveTarget))
+  }))
+  createComputed(on(
+    () => [props.workerId, props.rootPath, props.selectedPath || props.revealPath || ''] as const,
+    ([workerId, rootPath, nextRevealTarget]) => {
+      const current = untrack(committedTarget)
+      const currentAccount = storageAccountId()
+      if (
+        current.account === currentAccount
+        && current.workerId === workerId
+        && current.rootPath === rootPath
+        && current.revealTarget === nextRevealTarget
+      ) {
+        cancelTargetFrame?.()
+        cancelTargetFrame = undefined
+        return
+      }
+      const next: DirectoryTreeTarget = {
+        account: currentAccount,
+        workerId,
+        rootPath,
+        revealTarget: nextRevealTarget,
+      }
+      // Same root/worker with no pending root switch: update revealTarget synchronously
+      // so clicking or revealing inside the current tree needs no extra frame.
+      if (
+        !cancelTargetFrame
+        && current.account === currentAccount
+        && current.workerId === workerId
+        && current.rootPath === rootPath
+      ) {
+        commitTargetNow(next)
+        return
+      }
+      cancelTargetFrame?.()
+      cancelTargetFrame = scheduleDeferredFrame(() => {
+        cancelTargetFrame = undefined
+        setCommittedTarget({
+          ...next,
+          account: storageAccountId(),
+        })
+      })
+    },
+    { defer: true },
+  ))
+
+  const account = createMemo(() => committedTarget().account)
+  const committedWorkerId = createMemo(() => committedTarget().workerId)
+  const rootPath = createMemo(() => committedTarget().rootPath)
+  const revealTarget = createMemo(() => committedTarget().revealTarget)
+  // Plain accessor (not a hoisted memo) so `revealScopeKey` subscribes to
+  // `rootPath` before `revealTrigger` reads this predicate.
+  const isTargetSwitchPending = () =>
+    props.workerId !== committedWorkerId() || props.rootPath !== rootPath()
+
   // The workerId is part of both keys because two workers routinely share a
   // root path -- every POSIX worker roots the picker at `/`. Without it the
   // restore below hydrates worker A's expansion or listing for worker B, and
   // the load effect then skips its fetch because the cache is populated, so
   // the picker shows the wrong machine's directories with no way to tell.
-  const treeKeySuffix = () => `${props.workerId}:${props.rootPath}:${props.showFiles ? 'files' : 'dirs'}`
+  const treeKeySuffix = () => `${committedWorkerId()}:${rootPath()}:${props.showFiles ? 'files' : 'dirs'}`
   const storageKey = () => `${PREFIX_DIRECTORY_TREE}${treeKeySuffix()}`
   const expandedStorageKey = (): SyncLocalKey => `${PREFIX_DIRECTORY_TREE_EXPANDED}${treeKeySuffix()}`
 
   const workerFlavor = createMemo<PathFlavor>(() =>
-    props.flavor ?? detectFlavor(props.homeDir || props.rootPath || ''))
-  const revealTarget = () => props.selectedPath || props.revealPath || ''
+    props.flavor ?? detectFlavor(props.homeDir || rootPath() || ''))
 
   // -------------------------------------------------------------------------
   // Persistence: at idle time, from the unwrapped state
@@ -938,12 +1029,6 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   // A listing write bumps this. The persist effect tracks it in place of each
   // entry of each listing.
   const [listingsRevision, setListingsRevision] = createSignal(0)
-
-  // The account whose namespace the storage calls use. The tree's state
-  // mirrors an account-scoped key, so the tree follows the account: a move
-  // restores the next account's state, as a change of the key does.
-  const [account, setAccount] = createSignal(storageAccountId())
-  onCleanup(onStorageAccountChange(() => setAccount(storageAccountId())))
 
   // Set by the restore effect, which runs before the persist effect, so it is
   // set before any write. The persist effect reads this and never
@@ -1018,11 +1103,11 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       restored = deserializeExpandedPaths(localStorageGet<unknown>(origin.expandedKey))
     }
     catch { /* ignore corrupt data */ }
-    const rootPath = untrack(() => props.rootPath)
+    const currentRoot = untrack(rootPath)
     setState('expandedPaths', reconcile(
       restored
-        ? { ...restored, [rootPath]: true }
-        : { [rootPath]: true },
+        ? { ...restored, [currentRoot]: true }
+        : { [currentRoot]: true },
     ))
   }))
 
@@ -1054,12 +1139,13 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       }
     }
     catch { /* ignore corrupt data or absent account */ }
+    const currentRoot = rootPath()
     setState('expandedPaths', reconcile(
       // The root row has no chevron and is always open, so keep it in
       // `expandedPaths` even if a restored payload omitted it.
       expandedPaths
-        ? { ...expandedPaths, [props.rootPath]: true }
-        : { [props.rootPath]: true },
+        ? { ...expandedPaths, [currentRoot]: true }
+        : { [currentRoot]: true },
     ))
     setState({
       childrenCache,
@@ -1113,7 +1199,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         delete s.expandedPaths[path]
       }
     }))
-    persistExpandedPaths(origin, props.rootPath)
+    persistExpandedPaths(origin, rootPath())
   }
 
   // Expose imperative handle via ref callback.
@@ -1124,7 +1210,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         cancelReveal?.()
         let changed = false
         setState(produce((s) => {
-          const rp = props.rootPath
+          const rp = rootPath()
           for (const key of Object.keys(s.expandedPaths)) {
             if (key !== rp) {
               delete s.expandedPaths[key]
@@ -1133,7 +1219,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
           }
         }))
         if (changed)
-          persistExpandedPaths(origin, props.rootPath)
+          persistExpandedPaths(origin, rootPath())
       },
       refresh: triggerRefresh,
       // An empty path names no node. Writing one would persist a key that
@@ -1219,12 +1305,11 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     })
   }
 
-  const rootPath = () => props.rootPath
   // Everything about WHEN to ask the worker, and for what, lives in the
   // loader. This component owns the store it writes into, and the rows.
   const listings = createDirectoryListings({
-    workerId: () => props.workerId,
-    rootPath: () => props.rootPath,
+    workerId: committedWorkerId,
+    rootPath,
     showFiles: () => props.showFiles ?? false,
     flavor: () => workerFlavor(),
     enabled: () => props.enabled !== false,
@@ -1345,11 +1430,13 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   // Directory reveal: expand, scroll into view, focus, and pulse visual cue
   // -------------------------------------------------------------------------
   const reveal = createDirectoryReveal({
-    workerId: () => props.workerId,
+    workerId: committedWorkerId,
     rootPath,
     flavor: workerFlavor,
-    enabled: () => props.enabled !== false,
-    request: () => props.directoryReveal,
+    enabled: () => props.enabled !== false && !isTargetSwitchPending(),
+    request: () => isTargetSwitchPending()
+      ? undefined
+      : props.directoryReveal,
     selectedPath: () => props.selectedPath,
     showHidden,
     isVisible: () => props.isVisible,
@@ -1500,7 +1587,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     // starts disabled and flips true once its directory exists, and the stat
     // has to run then rather than wait for a manual refresh.
     () => [
-      props.workerId,
+      committedWorkerId(),
       rootPath(),
       refreshVersion(),
       props.enabled !== false,
@@ -1518,7 +1605,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         return
       workerFile.statFile(workerId, { path: root })
         .then((resp) => {
-          if (version === statVersion && workerId === props.workerId && root === rootPath())
+          if (version === statVersion && workerId === committedWorkerId() && root === rootPath())
             setRootModTime(resp.info?.modTime ?? '')
         })
         .catch(() => { /* the menu simply omits the row */ })
@@ -1554,8 +1641,8 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
           delete u[path]
       }))
 
-      const workerId = props.workerId
-      const root = props.rootPath
+      const workerId = committedWorkerId()
+      const root = rootPath()
       if (!workerId)
         return
       // Same form as the per-node refresh above, and for the same two
@@ -1575,7 +1662,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   })
 
   const treeContextValue: TreeContextValue = {
-    get workerId() { return props.workerId },
+    get workerId() { return committedWorkerId() },
     get showFiles() { return props.showFiles ?? false },
     get rootPath() { return rootPath() },
     revealTarget,

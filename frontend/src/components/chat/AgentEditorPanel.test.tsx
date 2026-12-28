@@ -16,7 +16,7 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
-import { flushStorageWrites, localStorageGet, localStorageSet, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
+import { accountStorageKey, flushStorageWrites, localStorageGet, localStorageSet, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
@@ -33,7 +33,7 @@ import { ALLOW_DENY_OPTIONS, testControlRequest } from '~/test-support/controlRe
 import { holdFileReads } from '~/test-support/fileReads'
 import { pasteEvent } from '~/test-support/pasteEvent'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { TEST_USER_ID } from '~/test-support/testAccount'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { AgentEditorPanel } from './AgentEditorPanel'
@@ -3341,6 +3341,108 @@ describe('agent editor panel schedule send', () => {
     // The control-response action cluster carries no schedule trigger: a reply
     // the user owes NOW inherits no ordinary schedule.
     expect(screen.queryByTestId('schedule-send-trigger')).not.toBeInTheDocument()
+  })
+
+  it('keeps send and schedule enabled synchronously on warm switch and supersedes an in-flight cold fetch', async () => {
+    vi.useRealTimers()
+    // Pre-warm agent-0 and agent-b text drafts and schedule drafts.
+    saveDraft('agent-0', 'warm draft 0', -1)
+    saveDraft('agent-b', 'warm draft b', -1)
+    scheduleDrafts.setScheduleDraft('agent-0', '')
+    scheduleDrafts.setScheduleDraft('agent-b', futureField())
+    await flushStorageWrites()
+
+    const coldReadA = deferred<void>()
+    using hydrateSpy = vi.spyOn(scheduleDrafts, 'hydrateScheduleDraft').mockImplementation((key) => {
+      if (key === 'agent-a')
+        return coldReadA.promise
+      return Promise.resolve()
+    })
+
+    const [agentId, setAgentId] = createSignal('agent-0')
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId={agentId()}
+          agent={agent()}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    // Wait for the editor to finish mounting on warm agent-0.
+    await waitFor(() => expect(getEditorRef('agent-0')).toBeDefined())
+
+    // Switch to cold agent-a: schedule fetch starts and disables schedule trigger.
+    setAgentId('agent-a')
+    await waitFor(() => expect(hydrateSpy).toHaveBeenCalledWith('agent-a'))
+    expect(screen.getByTestId('schedule-send-trigger')).toBeDisabled()
+
+    // Switch to warm agent-b: draft and schedule apply synchronously, superseding agent-a's fetch.
+    setAgentId('agent-b')
+    expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled()
+    expect(screen.getByTestId('send-button')).toBeEnabled()
+
+    // Settling the superseded cold fetch for agent-a must not disrupt agent-b.
+    coldReadA.resolve()
+    await settle()
+    expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled()
+    expect(screen.getByTestId('schedule-send-trigger')).toHaveAttribute('data-scheduled', 'true')
+  })
+
+  it('hides with inert, unregisters refs, refuses drops, and reloads invalidated schedule on reactivation', async () => {
+    vi.useRealTimers()
+    const [active, setActive] = createSignal(true)
+    const dropModes: string[] = []
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          active={active()}
+          agentId="a1"
+          agent={agent()}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          onFileDropModeChange={mode => dropModes.push(mode)}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    const panel = screen.getByTestId('agent-editor-panel')
+    expect(getActiveChatPanel()).toBeDefined()
+    expect(dropModes.at(-1)).toBe('attachOrSend')
+
+    // Hide the panel: sets hidden & inert, unregisters refs, and emits refuse.
+    setActive(false)
+    expect(panel).toHaveAttribute('hidden')
+    expect(panel).toHaveAttribute('inert')
+    expect(getEditorRef('a1')).toBeUndefined()
+    expect(getActiveChatPanel()).toBeUndefined()
+    expect(dropModes.at(-1)).toBe('refuse')
+
+    // Another tab updates a1's schedule while hidden and broadcasts invalidation.
+    const nextSchedule = futureField()
+    localStorageStore(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}a1`, nextSchedule)
+    await flushStorageWrites()
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'peer-tab-panel-hidden-schedule',
+        changes: [{ k: accountStorageKey(TEST_ACCOUNT, `${PREFIX_COMPOSER_SCHEDULE_DRAFT}a1`), invalidate: true }],
+      })
+      await waitFor(() => expect(scheduleDrafts.isScheduleDraftReady('a1')).toBe(false))
+    }
+    finally {
+      sender.close()
+    }
+
+    // Reactivate: reloads the invalidated schedule draft and re-registers refs.
+    setActive(true)
+    expect(panel).not.toHaveAttribute('hidden')
+    expect(panel).not.toHaveAttribute('inert')
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toHaveAttribute('data-scheduled', 'true'))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    expect(getActiveChatPanel()).toBeDefined()
+    expect(dropModes.at(-1)).toBe('attachOrSend')
   })
 })
 

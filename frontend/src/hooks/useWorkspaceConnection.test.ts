@@ -4513,4 +4513,55 @@ describe('useWorkspaceConnection replay ownership', () => {
     state.emitMessage({ type: 'result', total_cost_usd: 2 }, { replay: true })
     expect(state.agentSessionStore.getInfo('a1').totalCostUsd).toBe(2)
   })
+
+  it('loads visible cold split-tile agents in parallel, preserves sibling loads on switch, and recovers on rapid bounce', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    const gates = new Map<string, Array<{ signal: AbortSignal | undefined, gate: ReturnType<typeof deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>> }>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation((_workerId, req, opts) => {
+      const gate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
+      const agentId = req.agentId ?? ''
+      const list = gates.get(agentId) ?? []
+      list.push({ signal: opts?.signal, gate })
+      gates.set(agentId, list)
+      return gate.promise
+    })
+
+    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
+    state.addAgent('cold-1', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    state.addAgent('cold-2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
+    state.addAgent('cold-3', { workerId: 'w1' }, { tileId: secondTile, activate: false })
+    await flushStream()
+
+    // Both visible cold split-tile agents start loading in parallel; hidden cold-3 does not.
+    expect(gates.get('cold-1')).toHaveLength(1)
+    expect(gates.get('cold-2')).toHaveLength(1)
+    expect(gates.get('cold-3')).toBeUndefined()
+    const cold1First = gates.get('cold-1')![0]!
+    const cold2First = gates.get('cold-2')![0]!
+    expect(cold1First.signal?.aborted).toBe(false)
+    expect(cold2First.signal?.aborted).toBe(false)
+
+    // Switching sibling tile 2 from cold-2 to cold-3 aborts cold-2 without aborting cold-1.
+    state.selection.setActiveById(TabType.AGENT, 'cold-3')
+    await flushStream()
+    expect(cold1First.signal?.aborted).toBe(false)
+    expect(cold2First.signal?.aborted).toBe(true)
+    expect(gates.get('cold-3')).toHaveLength(1)
+
+    // Bouncing back to cold-2 BEFORE its aborted RPC settles starts a fresh load instead of stranding cold-2.
+    state.selection.setActiveById(TabType.AGENT, 'cold-2')
+    await flushStream()
+    expect(gates.get('cold-2')).toHaveLength(2)
+    const cold2Second = gates.get('cold-2')![1]!
+    expect(cold2Second.signal?.aborted).toBe(false)
+
+    cold2First.gate.reject(new DOMException('aborted', 'AbortError'))
+    cold2Second.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    cold1First.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    await flushStream()
+    expect(state.chatStore.isInitialLoadComplete('cold-1')).toBe(true)
+    expect(state.chatStore.isInitialLoadComplete('cold-2')).toBe(true)
+  })
 })

@@ -1460,6 +1460,45 @@ describe('createChatStore', () => {
       })
     })
 
+    describe('trimBackgroundAgentsToBudget', () => {
+      it('trims background agents in LRU order while never trimming visible agents', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const [id, count] of [['vis', 1000], ['old', 700], ['mid', 700], ['recent', 700]] as const) {
+            store.setMessages(id, Array.from({ length: count }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+
+          // Total background = 2100, budget = 1500: trims 'old' (700 -> 50) -> total 1450 <= 1500.
+          store.trimBackgroundAgentsToBudget(new Set(['vis']), 1500, ['old', 'mid', 'recent'])
+
+          expect(store.getMessages('vis')).toHaveLength(1000)
+          expect(store.getMessages('old')).toHaveLength(50)
+          expect(store.getMessages('mid')).toHaveLength(700)
+          expect(store.getMessages('recent')).toHaveLength(700)
+          dispose()
+        })
+      })
+
+      it('enforces the global ceiling even when every background agent is already under the per-tab cap', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          for (const id of ['bg-1', 'bg-2', 'bg-3']) {
+            store.setMessages(id, Array.from({ length: 40 }, (_, i) =>
+              makeMessage(`${id}-${i}`, BigInt(i + 1))))
+          }
+
+          // Total = 120, budget = 70: trims bg-1 (40 -> 0) and bg-2 (40 -> 30) -> total 70.
+          store.trimBackgroundAgentsToBudget(new Set(), 70, ['bg-1', 'bg-2', 'bg-3'])
+
+          expect(store.getMessages('bg-1')).toHaveLength(0)
+          expect(store.getMessages('bg-2')).toHaveLength(30)
+          expect(store.getMessages('bg-3')).toHaveLength(40)
+          dispose()
+        })
+      })
+    })
+
     describe('trimOldestToViewport', () => {
       // A window well over the ceiling so each clamp boundary actually trims.
       const fill = (store: ReturnType<typeof createChatStore>, n: number) =>

@@ -256,14 +256,42 @@ test.describe('a Browser tab that the user drives', () => {
     expect(shot.width / shot.height, 'the page has the aspect of the phone viewport').toBeCloseTo(390 / 844, 2)
   })
 
-  test('resumes painting after another tab was in front', async ({ page, authenticatedWorkspace, testPages }) => {
+  test('resumes painting after another tab was in front', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
     const tabId = await openBrowserPageViaUI(page, testPages.url('form.html'))
     const viewport = browserPane(page, tabId).getByTestId('browser-viewport')
+    const canvas = viewport.locator('canvas')
+    const initialSeq = Number(await viewport.getAttribute('data-frame-seq'))
+    expect(initialSeq).toBeGreaterThan(0)
 
+    // Quick (< 200 ms) bounce away and back: retains non-blank preview, then receives a fresh live frame.
     await tabById(page, authenticatedWorkspace.agentId).click()
-    await expect(viewport, 'a hidden Browser tab draws no frame').not.toHaveAttribute('data-frame-seq', /./)
+    await expect(viewport, 'a hidden Browser tab retains its read-only preview frame').toHaveAttribute('data-frame-seq', /^\d+$/)
+    const hiddenSeq = Number(await viewport.getAttribute('data-frame-seq'))
+    expect(hiddenSeq).toBeGreaterThanOrEqual(initialSeq)
+    const hiddenSize = await canvas.evaluate(el => ({ width: (el as HTMLCanvasElement).width, height: (el as HTMLCanvasElement).height }))
+    expect(hiddenSize.width).toBeGreaterThan(0)
+    expect(hiddenSize.height).toBeGreaterThan(0)
+
     await tabById(page, tabId).click()
-    await waitForBrowserFrame(page, tabId, 0)
+    const quickResumeSeq = await waitForBrowserFrame(page, tabId, hiddenSeq)
+    expect(quickResumeSeq).toBeGreaterThan(hiddenSeq)
+
+    // Longer (> 250 ms) switch away and back: still retains preview and unlocks interaction once live frame paints.
+    await tabById(page, authenticatedWorkspace.agentId).click()
+    await page.waitForTimeout(350)
+    await expect(viewport).toHaveAttribute('data-frame-seq', /^\d+$/)
+    const hiddenSeqAfterPause = Number(await viewport.getAttribute('data-frame-seq'))
+    expect(hiddenSeqAfterPause).toBeGreaterThanOrEqual(quickResumeSeq)
+    await tabById(page, tabId).click()
+    const resumedSeq = await waitForBrowserFrame(page, tabId, hiddenSeqAfterPause)
+    expect(resumedSeq).toBeGreaterThan(hiddenSeqAfterPause)
+
+    // After the live frame arrives, input unlocks cleanly on the static page.
+    await clickPageElement(page, cli, tabId, 'css=#email')
+    await page.keyboard.type('resumed@example.com')
+    await clickPageElement(page, cli, tabId, 'css=button[type="submit"]')
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status'), { message: 'click reaches the page after live resume' }).toBe('Saved')
   })
 
   test('closes a recording Browser tab and removes it from the Worker', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {

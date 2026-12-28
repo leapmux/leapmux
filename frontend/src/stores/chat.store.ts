@@ -41,6 +41,9 @@ export type ChatWindowChange
 /** Max number of loaded messages to keep for hidden/background agent tabs. */
 export const MAX_BACKGROUND_CHAT_MESSAGES = 50
 
+/** Max total loaded messages retained across all background agent tabs combined. */
+export const MAX_TOTAL_BACKGROUND_CHAT_MESSAGES = 2400
+
 /**
  * Compare every serialized message field, including its content bytes.
  * An identical delivery requires no merge.
@@ -1083,6 +1086,69 @@ export function createChatStore(opts?: ChatStoreOptions) {
     },
 
     /**
+     * Enforce a global message ceiling across all background (non-visible)
+     * agents in LRU (oldest-first) order. Visible agents are never trimmed.
+     * Pass 1 trims over-cap background agents down to `MAX_BACKGROUND_CHAT_MESSAGES`;
+     * Pass 2 trims the oldest background agents further only when the combined
+     * count still exceeds `maxTotalMessages`.
+     */
+    trimBackgroundAgentsToBudget(
+      visibleAgentIds: ReadonlySet<string>,
+      maxTotalMessages: number,
+      lruAgentIds: readonly string[],
+    ) {
+      const budget = Math.max(0, maxTotalMessages)
+      const backgroundIds: string[] = []
+      const seen = new Set<string>()
+      let totalBackground = 0
+
+      for (const agentId of lruAgentIds) {
+        if (visibleAgentIds.has(agentId) || seen.has(agentId))
+          continue
+        const count = loadedRows(agentId).length
+        if (count > 0) {
+          seen.add(agentId)
+          backgroundIds.push(agentId)
+          totalBackground += count
+        }
+      }
+      for (const agentId of Object.keys(state.messagesByAgent)) {
+        if (visibleAgentIds.has(agentId) || seen.has(agentId))
+          continue
+        const count = loadedRows(agentId).length
+        if (count > 0) {
+          seen.add(agentId)
+          backgroundIds.push(agentId)
+          totalBackground += count
+        }
+      }
+
+      if (totalBackground <= budget)
+        return
+
+      for (const agentId of backgroundIds) {
+        if (totalBackground <= budget)
+          return
+        const count = loadedRows(agentId).length
+        if (count <= MAX_BACKGROUND_CHAT_MESSAGES)
+          continue
+        this.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
+        totalBackground -= count - loadedRows(agentId).length
+      }
+
+      for (const agentId of backgroundIds) {
+        if (totalBackground <= budget)
+          return
+        const count = loadedRows(agentId).length
+        if (count === 0)
+          continue
+        const target = Math.max(0, count - (totalBackground - budget))
+        this.trimOldestEnd(agentId, target)
+        totalBackground -= count - loadedRows(agentId).length
+      }
+    },
+
+    /**
      * Trim the oldest rows while protecting the reader's current viewport.
      * minKeepNewest counts the rows from the viewport's top anchor through the tail.
      * The scroll hook calculates it so a normal trim preserves visible rows.
@@ -1197,6 +1263,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
     setState,
     catchUpAbort,
     runHistoryFetch: historyFetches.runHistoryFetch,
+    hasLiveFetch: historyFetches.hasLiveFetch,
     duringHistoryRead: historyFetches.duringHistoryRead,
     reconcileLoadedPage,
     needsLatestAnchor: hasPendingLatestAnchor,

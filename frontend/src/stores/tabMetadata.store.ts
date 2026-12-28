@@ -10,7 +10,7 @@ import type { LayoutState } from '~/lib/layout'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentGoalSnapshotSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -18,12 +18,13 @@ import { TabType as TabTypeEnum } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
-import { KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageRemove, localStorageSetIfChanged, onStorageAccountChange, onStorageChanged, STORAGE_DEDUP_REFRESH_INTERVAL_MS, storageAccountId, storageAccountUserId, storedKeyFor } from '~/lib/browserStorage'
+import { KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageRemove, localStorageSetIfChanged, onBeforeStorageFlush, onStorageAccountChange, onStorageChanged, STORAGE_DEDUP_REFRESH_INTERVAL_MS, storageAccountId, storageAccountUserId, storedKeyFor } from '~/lib/browserStorage'
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { loadStringRecord, ownString, persistStringRecord, reactiveString } from '~/lib/persistedStringMap'
 import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqual, shallowEqualArrays } from '~/lib/shallowEqual'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import { browserUrlHost } from '~/lib/url'
 
 /**
@@ -83,21 +84,6 @@ export interface SharedMeta {
    * A local resize or partial status event also leaves it unset.
    */
   hydrated?: boolean | undefined
-  /**
-   * Monotonic activation counter. Higher = more recently activated. Never enters
-   * the CRDT (two devices should not fight over which tab was touched last) and
-   * never reaches the projection; it orders the MRU views within one client.
-   *
-   * Persisted to IndexedDB as `KEY_TAB_MRU` (`Record<tabId, number>`) so a
-   * reload restores the prior ordering instead of leaving every tab at zero. A
-   * zero score after reload used to make `mruHead` silently fall back to
-   * `tabs[0]` (position order), which corrupted close-promotion, `mruOrder`, and
-   * the `workingDir`/`homeDir` seed a new agent inherits from the MRU tab.
-   *
-   * Seeded eagerly in `createTabMetadataStore` (see `loadMru`) because `mruHead`
-   * is read during render before any CRDT-gated hook could rehydrate it.
-   */
-  mru?: number | undefined
   workingDir?: string | undefined
   createdAt?: string | undefined
   /** Repo toplevel linking this tab to the repo-keyed git store entry. */
@@ -558,35 +544,60 @@ function loadMru(): { stamps: Record<string, number>, max: number } {
   return { stamps, max }
 }
 
+const MRU_PERSIST_DEBOUNCE_MS = 500
+const activeMruCancelers = new Set<() => void>()
+registerTestResetHook(() => {
+  for (const cancel of activeMruCancelers)
+    cancel()
+  activeMruCancelers.clear()
+})
+
 /**
- * Derive the persisted MRU map from a `byTabId` snapshot: `{ tabId: mru }` for
- * every row carrying a stamp. Kept separate from the persister so the seed
- * (which builds the snapshot, not the store) and the dedupe cache (which holds
- * the last serialised value) can share one canonical projection.
+ * Copy a plain MRU map into a plain `Record<tabId, number>` for IndexedDB
+ * persistence. Reads the non-reactive map directly without walking store proxies.
  */
-function mruSnapshot(byTabId: Record<string, TabMetadata>): Record<string, number> {
+function mruSnapshot(mruByTabId: ReadonlyMap<string, number>): Record<string, number> {
   const mru: Record<string, number> = {}
-  for (const [tabId, meta] of Object.entries(byTabId)) {
-    if (meta.mru !== undefined)
-      mru[tabId] = meta.mru
-  }
+  for (const [tabId, stamp] of mruByTabId)
+    mru[tabId] = stamp
   return mru
+}
+
+/** Whether two plain MRU maps hold identical keys and monotonic stamps. */
+function sameMruMap(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size)
+    return false
+  for (const [tabId, stamp] of a) {
+    if (b.get(tabId) !== stamp)
+      return false
+  }
+  return true
 }
 
 /**
  * Write the MRU stamp map back to IndexedDB via {@link localStorageSetIfChanged}
- * so long-lived sessions refresh the 30-day TTL periodically without churning
- * storage on every click, while staying consistent with cross-tab broadcasts.
+ * on a 500 ms trailing debounce, flushed immediately on unload (`onBeforeStorageFlush`),
+ * `remove`, and `dropTabs`.
  *
  * When the map becomes empty, removes `KEY_TAB_MRU` if present rather than
  * persisting an empty object.
  */
-function createMruPersister() {
+function createMruPersister(readMap: () => ReadonlyMap<string, number>) {
   let lastSyncedAt = Date.now()
   let mirrorDirty = false
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
-  function persist(byTabId: Record<string, TabMetadata>): void {
-    const mru = mruSnapshot(byTabId)
+  function cancelPending(): void {
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer)
+      debounceTimer = undefined
+    }
+    activeMruCancelers.delete(cancelPending)
+  }
+
+  function flushNow(): void {
+    cancelPending()
+    const mru = mruSnapshot(readMap())
     const now = Date.now()
     if (Object.keys(mru).length === 0) {
       if (localStorageHas(KEY_TAB_MRU))
@@ -600,25 +611,48 @@ function createMruPersister() {
     mirrorDirty = false
   }
 
+  function schedulePersist(): void {
+    cancelPending()
+    const account = storageAccountId()
+    activeMruCancelers.add(cancelPending)
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined
+      activeMruCancelers.delete(cancelPending)
+      if (storageAccountId() !== account)
+        return
+      flushNow()
+    }, MRU_PERSIST_DEBOUNCE_MS)
+  }
+
   return {
-    persist,
+    flushNow,
+    schedulePersist,
+    cancelPending,
+    hasPendingPersist(): boolean {
+      return debounceTimer !== undefined
+    },
     /**
-     * O(1) guard for the `touchMru` head-hit fast path: avoids walking `byTabId`
+     * O(1) guard for the `touchMru` head-hit fast path: skips scheduling a write
      * on every focus click while no peer tab touched `KEY_TAB_MRU` and the TTL
      * refresh interval has not elapsed.
      */
-    refreshHeadIfDue(byTabId: Record<string, TabMetadata>): void {
+    refreshHeadIfDue(): void {
       if (
         !mirrorDirty
+        && debounceTimer === undefined
         && Date.now() - lastSyncedAt < STORAGE_DEDUP_REFRESH_INTERVAL_MS
         && localStorageHas(KEY_TAB_MRU)
       ) {
         return
       }
-      persist(byTabId)
+      schedulePersist()
     },
     markDirty(): void {
       mirrorDirty = true
+    },
+    markClean(): void {
+      lastSyncedAt = Date.now()
+      mirrorDirty = false
     },
   }
 }
@@ -796,20 +830,14 @@ export interface ReconcileWorkerSnapshotResult {
 }
 
 export function createTabMetadataStore() {
-  // Seed MRU eagerly, before any render can read `mruHead`. The bootstrap
-  // sequence (auth → WebSocket → projection fills) means `mruHead` is consulted
-  // during render before a layout-driven hook could rehydrate it, so a lazy/hook
-  // read-back would race render and lose. An empty seed (first run, or the
-  // IndexedDB key expired) leaves the counter at zero, matching the old
-  // behaviour. See the `mru` field doc for why this is persisted at all.
+  // Seed MRU eagerly into a dedicated plain Map, before any render can read
+  // `mruHead`. Keeping MRU out of `state.byTabId` keeps `tabView.assemble` and
+  // its downstream maps (`byWorkspace`, `byKey`, `byTile`) untouched on tab
+  // switches; only explicit MRU subscribers observe `mruVersion`.
   const { stamps: seedStamps, max: seedMax } = loadMru()
-  const seedByTabId: Record<string, TabMetadata> = Object.fromEntries(
-    Object.entries(seedStamps).map(([tabId, mru]) => [
-      tabId,
-      { mru },
-    ] satisfies [string, TabMetadata]),
-  )
-  let persistMru = createMruPersister()
+  const mruByTabId = new Map<string, number>(Object.entries(seedStamps))
+  const [mruVersion, setMruVersion] = createSignal(0)
+  let persistMru = createMruPersister(() => mruByTabId)
 
   const [state, setState] = createStore<{
     userId: StorageAccount | null
@@ -818,7 +846,7 @@ export function createTabMetadataStore() {
   }>({
     userId: storageAccountId(),
     accountGeneration: 0,
-    byTabId: seedByTabId,
+    byTabId: {},
   })
   // Account-scoped tab display title cache mirrored synchronously from
   // IndexedDB (`KEY_TAB_TITLES`). Kept in its own reactive store so
@@ -886,48 +914,97 @@ export function createTabMetadataStore() {
 
   const titleEpochs = new Map<string, number>()
 
+  const replaceMruMap = (next: ReadonlyMap<string, number>): boolean => {
+    if (sameMruMap(mruByTabId, next))
+      return false
+    mruByTabId.clear()
+    for (const [tabId, stamp] of next)
+      mruByTabId.set(tabId, stamp)
+    return true
+  }
+
+  const syncMruFromPeer = () => {
+    const { stamps: peerStamps, max: peerMax } = loadMru()
+    const peerMap = new Map<string, number>(Object.entries(peerStamps))
+    if (persistMru.hasPendingPersist()) {
+      let localExceededPeer = false
+      for (const [tabId, localStamp] of mruByTabId) {
+        const peerStamp = peerMap.get(tabId)
+        if (peerStamp === undefined || localStamp > peerStamp) {
+          peerMap.set(tabId, localStamp)
+          localExceededPeer = true
+        }
+      }
+      const changed = replaceMruMap(peerMap)
+      mruCounter = Math.max(mruCounter, peerMax)
+      if (changed)
+        setMruVersion(v => v + 1)
+      if (localExceededPeer) {
+        persistMru.markDirty()
+        persistMru.flushNow()
+      }
+      else {
+        persistMru.cancelPending()
+        persistMru.markClean()
+      }
+      return
+    }
+    const changed = replaceMruMap(peerMap)
+    mruCounter = Math.max(mruCounter, peerMax)
+    persistMru.markDirty()
+    if (changed)
+      setMruVersion(v => v + 1)
+  }
+
   const unsubscribe = onStorageAccountChange(() => {
+    persistMru.cancelPending()
     const { stamps, max } = loadMru()
-    const byTabId = Object.fromEntries(Object.entries(stamps).map(([id, mru]) => [
-      id,
-      { mru },
-    ]))
     titleEpochs.clear()
     workerAgents.clear()
     workerTerminals.clear()
     workerAttentionKeys.clear()
     ownerWorkerByTabId.clear()
     cachedTitlesDirty = false
+    mruByTabId.clear()
+    for (const [id, mru] of Object.entries(stamps))
+      mruByTabId.set(id, mru)
     mruCounter = max
-    persistMru = createMruPersister()
+    persistMru = createMruPersister(() => mruByTabId)
     for (const epochs of Object.values(liveEpochs))
       epochs.clear()
     batch(() => {
+      setMruVersion(v => v + 1)
       setState(reconcile({
         userId: storageAccountId(),
         accountGeneration: state.accountGeneration + 1,
-        byTabId,
+        byTabId: {},
       }))
       setCachedTitles(reconcile(loadStringRecord(KEY_TAB_TITLES)))
     })
   })
   const unsubscribeChanges = onStorageChanged((keys) => {
     if (keys === null) {
-      persistMru.markDirty()
+      syncMruFromPeer()
       setCachedTitles(reconcile(loadStringRecord(KEY_TAB_TITLES)))
       return
     }
     const storedKey = storedKeyFor(KEY_TAB_MRU)
     if (storedKey !== null && keys.has(storedKey))
-      persistMru.markDirty()
+      syncMruFromPeer()
     const titlesKey = storedKeyFor(KEY_TAB_TITLES)
     if (titlesKey !== null && keys.has(titlesKey))
       setCachedTitles(reconcile(loadStringRecord(KEY_TAB_TITLES)))
   })
+  const unsubscribeBeforeFlush = onBeforeStorageFlush(() => {
+    if (persistMru.hasPendingPersist())
+      persistMru.flushNow()
+  })
   if (getOwner()) {
     onCleanup(() => {
+      persistMru.cancelPending()
       unsubscribe()
       unsubscribeChanges()
+      unsubscribeBeforeFlush()
     })
   }
 
@@ -1043,7 +1120,10 @@ export function createTabMetadataStore() {
     dropWorkerAttentionKeysForTab(workerId, tabId)
     if (ownerWorkerByTabId.get(tabId) !== workerId)
       return
+    const removedMru = mruByTabId.delete(tabId)
     batch(() => {
+      if (removedMru)
+        setMruVersion(v => v + 1)
       setState(produce((s) => {
         delete s.byTabId[tabId]
       }))
@@ -1051,7 +1131,7 @@ export function createTabMetadataStore() {
     })
     ownerWorkerByTabId.delete(tabId)
     forgetLiveEpochs(tabId)
-    persistMru.persist(state.byTabId)
+    persistMru.flushNow()
   }
 
   /**
@@ -1237,6 +1317,19 @@ export function createTabMetadataStore() {
       return Object.keys(unwrap(cachedTitles))
     },
 
+    /** All tab IDs currently holding an MRU stamp, for retirement sweeping. */
+    mruTabIds(): string[] {
+      return [...mruByTabId.keys()]
+    },
+
+    /** Monotonic MRU counter for `tabId` (non-reactive map read). */
+    getMru(tabId: string): number | undefined {
+      return mruByTabId.get(tabId)
+    },
+
+    /** Reactive version bumped whenever any tab's MRU stamp changes. */
+    mruVersion,
+
     /**
      * Merge `fields` into a tab's metadata, creating the row if absent.
      * Undefined values are skipped rather than written, so a partial update from
@@ -1333,14 +1426,17 @@ export function createTabMetadataStore() {
 
     remove(tabId: string) {
       clearWorkerTrackingForFlatRemoval([tabId])
+      const removedMru = mruByTabId.delete(tabId)
       batch(() => {
+        if (removedMru)
+          setMruVersion(v => v + 1)
         setState(produce((s) => {
           delete s.byTabId[tabId]
         }))
         deleteCachedTitles([tabId])
       })
       forgetLiveEpochs(tabId)
-      persistMru.persist(state.byTabId)
+      persistMru.flushNow()
     },
 
     /**
@@ -1381,54 +1477,52 @@ export function createTabMetadataStore() {
         return
       const ended = endedTabs(retired)
       clearWorkerTrackingForFlatRemoval(ended)
+      let removedMru = false
+      for (const tabId of retired) {
+        if (mruByTabId.delete(tabId))
+          removedMru = true
+      }
       batch(() => {
+        if (removedMru)
+          setMruVersion(v => v + 1)
         setState(produce((s) => {
           for (const tabId of retired) {
             if (ended.has(tabId)) {
               delete s.byTabId[tabId]
               continue
             }
-            const row = s.byTabId[tabId]!
-            delete row.mru
-            delete row.attentionEvent
-            delete row.inspectedRoot
+            const row = s.byTabId[tabId]
+            if (row) {
+              delete row.attentionEvent
+              delete row.inspectedRoot
+            }
           }
         }))
         deleteCachedTitles(ended)
       })
       for (const tabId of ended)
         forgetLiveEpochs(tabId)
-      // The raw rows, for the reason `isOpenSubagent` states.
-      persistMru.persist(unwrap(state).byTabId)
+      persistMru.flushNow()
     },
 
     /**
      * Stamp a tab as most-recently-used and return the counter value used.
      *
-     * IDEMPOTENT AT THE HEAD. A tab already carrying the newest stamp is already
-     * the winner of every MRU comparison in the account, so re-stamping it changes
-     * no ordering anywhere -- it only bumps a field on the tab, and a `Tab` is a
-     * join result whose object identity every `<For>` keys its rows by (see
-     * tabView). A no-op stamp therefore tore down and rebuilt the tab strip, the
-     * sidebar tree, and the tile's whole pane for nothing.
-     *
-     * This is the common path, not an edge case: clicking anywhere inside a tile
-     * re-activates that tile's ALREADY-active tab (TileRenderer's `onFocus`), so
-     * every click paid a full rebuild -- including the click that ends a
-     * drag-select, which destroyed the selection the user had just made.
-     *
-     * Persisted (deduped) so a reload restores the ordering rather than leaving
-     * every tab at zero — see the `mru` field doc.
+     * Stored in a plain map outside `state.byTabId` so activating a tab never
+     * invalidates `tabView.assemble` or downstream tab maps. Persisted on a
+     * 500 ms trailing debounce (flushed immediately on `onBeforeStorageFlush`,
+     * `remove`, and `dropTabs`).
      */
     touchMru(tabId: string): number {
-      if (state.byTabId[tabId]?.mru === mruCounter) {
+      if (mruByTabId.get(tabId) === mruCounter) {
         if (mruCounter > 0)
-          persistMru.refreshHeadIfDue(state.byTabId)
+          persistMru.refreshHeadIfDue()
         return mruCounter
       }
       mruCounter += 1
-      this.patch(tabId, { mru: mruCounter })
-      persistMru.persist(state.byTabId)
+      mruByTabId.set(tabId, mruCounter)
+      setMruVersion(v => v + 1)
+      persistMru.schedulePersist()
       return mruCounter
     },
   }
@@ -1555,6 +1649,7 @@ export function useMetadataSweep(
   const seedSeen = () => new Set<string>([
     ...Object.keys(metadata.state.byTabId),
     ...metadata.cachedTitleIds(),
+    ...metadata.mruTabIds(),
   ])
   let seen = seedSeen()
   let owner = metadata.state.userId

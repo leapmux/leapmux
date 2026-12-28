@@ -30,6 +30,7 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
+import type { StorageAccount } from '~/lib/browserStorage'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { TabCloseTopology } from '~/lib/layout'
 import type { PathFlavor } from '~/lib/paths'
@@ -52,7 +53,7 @@ import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createComputed, createEffect, createMemo, createSignal, For, mapArray, on, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, For, mapArray, on, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
@@ -92,6 +93,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { onAccountDataDeleted, onStorageAccountChange } from '~/lib/browserStorage'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
@@ -104,7 +106,7 @@ import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
-import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
+import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds, hasMultipleLeaves } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -121,6 +123,7 @@ import { TabBar } from './TabBar'
 import { TabLauncher } from './TabLauncher'
 import { Tile } from './Tile'
 import { cleanupAfterWindowDisposal, focusTile as focusTileShared } from './tileLifecycle'
+import { createTilePanePool } from './tilePanePool'
 
 /**
  * Why a non-steerable subagent's composer is dead. The composer states it as the
@@ -152,6 +155,7 @@ function isSyntheticOfflineDocumentUrl(rawUrl: string): boolean {
  * keep the implementation working against familiar names.
  */
 interface TileRendererOpts {
+  storageAccount: Accessor<StorageAccount | null>
   agentComposerActionStates: AgentComposerActionStateStore
   /** Reactive shell stores; stable for the renderer's lifetime. */
   stores: {
@@ -183,11 +187,17 @@ interface TileRendererOpts {
   onDirectInput?: (tab: AgentTab) => void
   /** The identity that owns this browser tab's queue edit locks. It must survive a reload. */
   queueClientId: () => string
-  /** Active-workspace state and tab-context accessors. */
+  /** Workspace state and tab-context accessors. */
   workspace: {
     isActiveWorkspaceMutatable: () => boolean
     isActiveWorkspaceArchived: () => boolean
     activeWorkspace: () => { id: string } | null
+    /** Desktop warm workspace LRU IDs kept mounted simultaneously. Defaults to `[activeWorkspace.id]`. */
+    warmWorkspaceIds?: () => readonly string[]
+    /** Per-workspace archived predicate for multi-workspace warm mounting. */
+    isWorkspaceArchived?: (workspaceId: string) => boolean
+    /** Per-workspace mutability predicate for multi-workspace warm mounting. */
+    isWorkspaceMutatable?: (workspaceId: string) => boolean
   }
   /** Workspace recency and tab activation for selection actions. */
   mruEditorDeps: ReturnType<typeof mruAgentEditorDeps>
@@ -372,10 +382,28 @@ export function createTileRenderer(opts: TileRendererOpts) {
     isActiveWorkspaceArchived,
     activeWorkspace,
   } = opts.workspace
+  const warmWorkspaceIds = createMemo<readonly string[]>(() => {
+    if (opts.workspace.warmWorkspaceIds)
+      return opts.workspace.warmWorkspaceIds()
+    const activeId = activeWorkspace()?.id
+    return activeId
+      ? [activeId]
+      : []
+  })
+  const isWorkspaceArchived = (workspaceId: string): boolean =>
+    opts.workspace.isWorkspaceArchived
+      ? opts.workspace.isWorkspaceArchived(workspaceId)
+      : isActiveWorkspaceArchived()
+  const isWorkspaceMutatable = (workspaceId: string): boolean =>
+    opts.workspace.isWorkspaceMutatable
+      ? opts.workspace.isWorkspaceMutatable(workspaceId)
+      : isActiveWorkspaceMutatable()
+  const isWorkspaceOnScreen = (workspaceId: string): boolean =>
+    Boolean(workspaceId && activeWorkspace()?.id === workspaceId)
   const actionableStartupPrompt = (tab: AgentTab | undefined) => {
     if (
-      isActiveWorkspaceArchived()
-      || tab === undefined
+      tab === undefined
+      || isWorkspaceArchived(tab.workspaceId)
       || tab.agentStatus !== AgentStatus.STARTING
       || tab.startupPrompt == null
       || !workerOnline.isOnline(tab.workerId ?? '')
@@ -402,7 +430,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
 
-  const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi }>()
+  const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
   const displayedItemForTile = (tileId: string) => {
     const active = selection.activeTabForTile(tileId)
@@ -981,10 +1009,38 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : layoutStore.owner()
   }
 
-  // Per-root predicate memos: one batched DFS per layout root. Each root
-  // has its own memo so mutating one (e.g. dragging window A) doesn't
+  const panePool = createTilePanePool({
+    isPinnedVisible: (key) => {
+      const target = view.get(key)
+      if (!target?.tileId)
+        return false
+      return selection.activeKeyForTile(target.tileId) === key
+    },
+  })
+  const [panePoolVersion, setPanePoolVersion] = createSignal(0)
+  onCleanup(onStorageAccountChange(() => {
+    panePool.reset()
+    setPanePoolVersion(v => v + 1)
+  }))
+
+  // Per-root predicate memos: one batched DFS per mounted layout root (one per
+  // warm workspace plus one per floating window). Each root has its own memo so
+  // mutating one (e.g. dragging window A or editing workspace B) doesn't
   // re-walk the others.
-  const mainPredicates = createMemo(() => buildTilePredicateMap(layoutStore.state.root, 'main'))
+  const activeMainPredicates = createMemo(() => buildTilePredicateMap(layoutStore.state.root, 'main'))
+  const warmMainPredicateEntries = mapArray(
+    warmWorkspaceIds,
+    (wsId) => {
+      const memo = createMemo(() => {
+        const root = layoutStore.rootForWorkspace(wsId)
+        return root
+          ? buildTilePredicateMap(root, 'main')
+          : new Map<string, TilePredicates>()
+      })
+      return [wsId, memo] as const
+    },
+  )
+  const warmMainPredicatesById = createMemo(() => new Map(warmMainPredicateEntries()))
   // `mapArray` reuses entries by reference, so each per-window memo is
   // created exactly once per window instance and torn down on removal.
   // Emit `[id, memo]` tuples here so the consolidated index below can
@@ -999,10 +1055,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // Map<windowId, perWindowPredicateMemo> built in one pass; rebuilt only
   // when the window list reshapes (insert/remove/reorder).
   const windowPredicatesById = createMemo(() => new Map(windowPredicateEntries()))
-  const lookupPredicates = (tileId: string): TilePredicates | undefined => {
+  const lookupPredicates = (tileId: string, workspaceId: string): TilePredicates | undefined => {
     const windowId = getWindowIdForTile(tileId)
     if (windowId === null)
-      return mainPredicates().get(tileId)
+      return warmMainPredicatesById().get(workspaceId)?.().get(tileId) ?? activeMainPredicates().get(tileId)
     return windowPredicatesById().get(windowId)?.().get(tileId)
   }
 
@@ -1049,8 +1105,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     })
   }
 
-  const handleTileClose = (tileId: string) => {
-    const p = lookupPredicates(tileId)
+  const handleTileClose = (tileId: string, workspaceId: string) => {
+    const p = lookupPredicates(tileId, workspaceId)
     if (p?.closeMode.kind === 'grid')
       requestCloseGrid(p.closeMode.gridId, tileId)
     else
@@ -1061,8 +1117,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // in TabBar both consume the same shape (TileActionsMenu's TileActions);
   // construct once per tile so the two surfaces stay in sync. Reads
   // predicates once per call instead of three times.
-  const buildTileActions = (tileId: string): TileActions => {
-    const p = lookupPredicates(tileId)
+  const buildTileActions = (tileId: string, workspaceId: string): TileActions => {
+    const p = lookupPredicates(tileId, workspaceId)
     return {
       closeMode: p?.closeMode ?? CLOSE_MODE_NONE,
       canSplit: p?.canSplit ?? false,
@@ -1073,7 +1129,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       onMakeGrid: (rows, cols) => {
         makeGrid(tileId, rows, cols)
       },
-      onClose: () => handleTileClose(tileId),
+      onClose: () => handleTileClose(tileId, workspaceId),
     }
   }
 
@@ -1093,18 +1149,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const bgRootFor = taskScope.rootFor
   const bgTasksFor = taskScope.rootTasksFor
   const contextKey = (workerId: string, agentId: string) => JSON.stringify([workerId, agentId])
-  const contextKeys = createMemo(() => [
-    ...new Set(view.forWorkspace(activeWorkspace()?.id ?? '').flatMap(tab =>
-      tab.type === TabType.AGENT
-        ? [
-            contextKey(tab.workerId ?? '', tab.id),
-          ]
-        : tab.type === TabType.IMAGE && tab.imageAgentId
-          ? [
-              contextKey(tab.workerId ?? '', tab.imageAgentId),
-            ]
-          : [])),
-  ])
+  const contextKeys = createMemo(() => {
+    const keys = new Set<string>()
+    for (const wsId of warmWorkspaceIds()) {
+      for (const tab of view.forWorkspace(wsId)) {
+        if (tab.type === TabType.AGENT)
+          keys.add(contextKey(tab.workerId ?? '', tab.id))
+        else if (tab.type === TabType.IMAGE && tab.imageAgentId)
+          keys.add(contextKey(tab.workerId ?? '', tab.imageAgentId))
+      }
+    }
+    return [...keys]
+  })
   const contexts = createMemo(mapArray(contextKeys, (key) => {
     const [workerId, agentId] = JSON.parse(key) as [string, string]
     const backgroundRows = createMemo(() => new Map(bgTasksFor(agentId).map(row => [row.rowKey, row])))
@@ -1204,13 +1260,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
    * reactive. The optional fields are omitted while their loads answer
    * undefined: TabBar's prop types take no explicit undefined.
    */
-  const buildNewTabProps = (tileId: string, workerId: string) => {
+  const buildNewTabProps = (tileId: string, workerId: string, workspaceId: string) => {
     const providers = agentOps.providerStore.providers(workerId)
     const shells = termOps.availableShells()
     const defaultShell = termOps.defaultShell()
     const loadingProvider = newAgentLoadingProvider()
+    const mutatable = isWorkspaceMutatable(workspaceId)
     return {
-      showAddButton: isActiveWorkspaceMutatable(),
+      showAddButton: mutatable,
       onOpenMenu: () => activateTile(tileId),
       onNewAgent: (provider?: AgentProvider) => {
         activateTile(tileId)
@@ -1242,7 +1299,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         : {}),
       ...optionalProp(
         'browserInfo',
-        isActiveWorkspaceMutatable() && workerId && workerOnline.isOnline(workerId)
+        mutatable && workerId && workerOnline.isOnline(workerId)
           ? resolveBrowserMenuInfo(
               workerId,
               (opts.newTab.onlineWorkerIds?.() ?? []).filter(id => workerOnline.isOnline(id)),
@@ -1266,39 +1323,51 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
   }
 
-  // A child can live in another tile or a floating window. Share the
-  // workspace counts across all strips and the mobile sheet.
-  const childCounts = createMemo(
-    () => tabChildCounts(view.forWorkspace(activeWorkspace()?.id ?? '')),
-    {},
-    { equals: shallowEqual },
+  // A child can live in another tile or a floating window. Share each
+  // workspace's counts across all strips and the mobile sheet so background
+  // warm workspaces keep accurate counts without re-reading on switch.
+  const childCountEntries = mapArray(
+    warmWorkspaceIds,
+    (wsId) => {
+      const memo = createMemo(
+        () => tabChildCounts(view.forWorkspace(wsId)),
+        {},
+        { equals: shallowEqual },
+      )
+      return [wsId, memo] as const
+    },
   )
+  const childCountsByWorkspace = createMemo(() => new Map(childCountEntries()))
+  const childCountForWorkspace = (workspaceId: string, tab: Tab): number => {
+    const counts = childCountsByWorkspace().get(workspaceId)
+    if (counts)
+      return counts()[tabKey(tab)] ?? 0
+    return tabChildCounts(view.forWorkspace(workspaceId))[tabKey(tab)] ?? 0
+  }
 
-  const createTabBarForTile = (tileId: string, actions?: () => TileActions) => {
+  const createTabBarForTile = (tileId: string, workspaceId: string, actions?: () => TileActions) => {
     // Reactive accessor either way: callers from `renderTile` pass their
     // own memo (so predicate updates propagate to surviving leaves); the
     // fallback path (mobile layout's focused-tile bar) creates one here
-    // so it re-fires when `mainPredicates` updates without tileId
+    // so it re-fires when `warmMainPredicatesById` updates without tileId
     // changing.
     const workerId = () => getActiveTabForTile(tileId)?.workerId ?? ''
-    const newTabProps = createMemo(() => buildNewTabProps(tileId, workerId()))
-    const fallbackActions = createMemo(() => buildTileActions(tileId))
+    const newTabProps = createMemo(() => buildNewTabProps(tileId, workerId(), workspaceId))
+    const fallbackActions = createMemo(() => buildTileActions(tileId, workspaceId))
     const liveActions = actions ?? fallbackActions
     return (
       <TabBar
+        workspaceId={workspaceId}
         tileId={tileId}
         launcher={launcher}
         tabs={view.forTile(tileId)}
-        childCount={tab => childCounts()[tabKey(tab)] ?? 0}
+        childCount={tab => childCountForWorkspace(workspaceId, tab)}
         isWorkerStreamOnline={workerOnline.isOnline}
         activeTabKey={selection.activeKeyForTile(tileId)}
-        archived={isActiveWorkspaceArchived()}
+        archived={isWorkspaceArchived(workspaceId)}
         closingTabKeys={closingTabKeys()}
         isEditingRef={setIsTabEditing}
-        onSelect={(tab) => {
-          focusTile(tileId)
-          handleTabSelect(tab)
-        }}
+        onSelect={handleTabSelect}
         onClose={handleTabClose}
         focusedTileId={layoutStore.focusedTileId}
         onRename={(tab, title) => renameTab({ view, metadata }, tab, title)}
@@ -1320,7 +1389,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     )
   }
 
-  const tabBarElement = () => createTabBarForTile(layoutStore.focusedTileId())
+  const tabBarElement = () => createTabBarForTile(layoutStore.focusedTileId(), activeWorkspace()?.id ?? '')
 
   const TileTerminalPane: Component<{
     terminals: TerminalTab[]
@@ -1351,10 +1420,23 @@ export function createTileRenderer(opts: TileRendererOpts) {
     )
   }
 
-  const renderTileContent = (tileId: string) => {
+  const renderTileContent = (tileId: string, workspaceId: string) => {
+    const workspaceOnScreen = () => isWorkspaceOnScreen(workspaceId)
+    const workspaceArchived = () => isWorkspaceArchived(workspaceId)
     const displayed = createMemo(() => displayedItemForTile(tileId))
+    const workspaceFocusedTileId = () =>
+      layoutStore.focusedTileIdFor(workspaceId)
+      ?? layoutStore.firstLeafIdFor(workspaceId)
+      ?? ''
+    const isSoleMainTileForWorkspace = () => {
+      if (floatingWindowStore?.getWindowForTile(tileId))
+        return false
+      const root = layoutStore.rootForWorkspace(workspaceId)
+      return root
+        ? !hasMultipleLeaves(root)
+        : !layoutStore.hasMultipleTiles()
+    }
     const draft = createMemo(() => {
-      const workspaceId = activeWorkspace()?.id
       if (!workspaceId || !drafts || !launcher)
         return undefined
       const item = displayed()
@@ -1363,8 +1445,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           ? item.draft
           : undefined
       }
-      const isSoleMainTile = !floatingWindowStore?.getWindowForTile(tileId) && !layoutStore.hasMultipleTiles()
-      if (isActiveWorkspaceArchived() || (!isSoleMainTile && layoutStore.focusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
+      const isSoleMainTile = isSoleMainTileForWorkspace()
+      if (workspaceArchived() || (!isSoleMainTile && workspaceFocusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
         return undefined
       return untrack(() => drafts.empty({ workspaceId, tileId }))
     })
@@ -1377,6 +1459,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? item.tab
         : null
     })
+    const isPaneOnScreen = (type: TabType, id: string) => {
+      if (!workspaceOnScreen())
+        return false
+      const current = tab()
+      return current?.type === type && current.id === id
+    }
     const agentTab = () => {
       const t = tab()
       return t?.type === TabType.AGENT
@@ -1524,17 +1612,32 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? t
         : null
     }
-    // The panes keep the order in which they mounted, not the order of the strip.
-    // A `<For>` moves the DOM node of a row that changes its place, and the browser
-    // then drops the scroll position and the focus inside that node. Each pane
-    // covers the whole tile, so their DOM order is not visible. An order by ID is
-    // not enough: two tabs that open together on both sides of a pane make the
-    // `<For>` detach that pane.
-    const paneTabs = createMemo<Tab[]>((mounted) => {
-      const rank = new Map(mounted.map((t, index) => [tabKey(t), index]))
-      const rankOf = (t: Tab) => rank.get(tabKey(t)) ?? mounted.length
-      return view.forTile(tileId).toSorted((a, b) => rankOf(a) - rankOf(b))
-    }, [])
+    // Lazy-mount panes with a per-tile warm LRU pool (cap 6), preserving mount
+    // insertion order so `<For>` never moves DOM nodes (keeping scroll position
+    // and focus intact when tabs reorder or new tabs open beside them).
+    const paneTabs = createMemo<Tab[]>(() => {
+      panePoolVersion()
+      const allTabs = view.forTile(tileId)
+      if (allTabs.length === 0)
+        return []
+      const byKey = new Map(allTabs.map(t => [tabKey(t), t]))
+      const current = tab()
+      const activeKey = current
+        ? tabKey(current)
+        : null
+      const mountedKeys = panePool.mountedIdsForTile(
+        tileId,
+        allTabs.map(tabKey),
+        activeKey,
+      )
+      const result: Tab[] = []
+      for (const key of mountedKeys) {
+        const entry = byKey.get(key)
+        if (entry)
+          result.push(entry)
+      }
+      return result
+    })
     // One pass over the tile's tabs produces buckets for the For loops below.
     // The source `getTabsForTile` is itself memoised, so this memo only re-runs
     // when something in the tile actually changed.
@@ -1732,7 +1835,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   showWarnToast('Cannot save element crop. The originating browser tab is no longer open.')
                   return
                 }
-                const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
+                const cropWorkspaceId = agent()?.workspaceId ?? (workspaceId || existing.workspaceId || '')
                 await publishBrowserCaptureArtifact({
                   workerId: targetWorkerId,
                   tabId,
@@ -1891,7 +1994,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
               const timelineReadPosition = createMemo(() => ({
                 get: readPositionGet,
                 advance: readPositionAdvance,
-                enabled: !isActiveWorkspaceArchived(),
+                enabled: !workspaceArchived(),
                 synced: syncedReadPosition(),
               }))
               const timelineProps = createMemo<ChatTimelineProps>(() => ({
@@ -1931,13 +2034,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         agentId={agentId}
                         artifactWorkerId={agent()?.workerId}
                         artifactWorkspaceId={agent()?.workspaceId}
-                        artifactWorkspaceArchived={isActiveWorkspaceArchived()}
+                        artifactWorkspaceArchived={workspaceArchived()}
                         onOpenArtifact={(address, mode) => {
                           const origin = agent()
                           if (origin?.workerId)
                             opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, mode)
                         }}
-                        onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
+                        onOpenArtifactAsChild={!workspaceArchived() && opts.onOpenArtifactAsChild
                           ? (address, title, mode) => {
                               const origin = agent()
                               if (origin?.workerId)
@@ -1949,7 +2052,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           if (origin?.workerId)
                             opts.onOpenArtifactGroup?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, initialSelection)
                         }}
-                        onOpenArtifactGroupAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactGroupAsChild
+                        onOpenArtifactGroupAsChild={!workspaceArchived() && opts.onOpenArtifactGroupAsChild
                           ? (address, title) => {
                               const origin = agent()
                               if (origin?.workerId)
@@ -1959,7 +2062,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         isChildTranscript={isSubagentTab(agent())}
                         messages={chatStore.getMessages(agentId)}
                         messageVersion={chatStore.getMessageVersion(agentId)}
-                        tabActive={agentTab()?.id === agentId}
+                        tabActive={isPaneOnScreen(TabType.AGENT, agentId)}
                         workingDir={agent()?.workingDir}
                         homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
                         pagination={{
@@ -1992,7 +2095,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           releaseViewportReader?.()
                           releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
                           registeredApi = api
-                          chatHandlers.set(agentId, { tileId, api })
+                          chatHandlers.set(agentId, { tileId, api, isVisible: () => isPaneOnScreen(TabType.AGENT, agentId) })
                           setScrollApiVersion(value => value + 1)
                         }}
                         messageContext={messages()}
@@ -2005,7 +2108,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }
                           revealTab(existing)
                         }}
-                        onSavePickCrop={isActiveWorkspaceArchived()
+                        onSavePickCrop={workspaceArchived()
                           ? undefined
                           : savePickCrop}
                         selectionDestination={selectionDestination()}
@@ -2033,8 +2136,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 <TileTerminalPane
                   terminals={tileTerminals()}
                   activeTerminalId={terminalTab()?.id ?? null}
-                  visible={!!terminalTab()}
-                  tileFocused={layoutStore.focusedTileId() === tileId}
+                  visible={workspaceOnScreen() && !!terminalTab()}
+                  tileFocused={workspaceOnScreen() && layoutStore.focusedTileId() === tileId}
                 />
               </div>
             </MarkdownLocalLinkProvider>
@@ -2101,12 +2204,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       workerOnline={workerOnline.isOnline(ft()?.workerId ?? '') && (opts.branch?.isWorkerKnownOnline?.(ft()?.workerId ?? '') ?? true)}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
-                      visible={fileTab()?.id === fileTabId}
+                      visible={isPaneOnScreen(TabType.FILE, fileTabId)}
                       rootPath={fileRootPath()}
                       homeDir={fileHomeDir()}
                       workspaceId={ft()?.workspaceId ?? ''}
                       tileId={tileId}
-                      workspaceArchived={isActiveWorkspaceArchived()}
+                      workspaceArchived={workspaceArchived()}
                       onOpenInOfflineBrowserTab={openBrowserTab && (content => openBrowserTab({
                         hostWorkerId: ft()?.workerId ?? '',
                         workingDir: fileRootPath(),
@@ -2127,14 +2230,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       {...optionalProp('displayMode', ft()?.displayMode)}
                       onDisplayModeChange={(mode) => {
                         const nextMode = mode as FileDisplayMode
-                        if (isActiveWorkspaceArchived())
+                        if (workspaceArchived())
                           metadata.patch(fileTabId, { displayMode: nextMode })
                         else
                           emitSetTabPresentation(TabType.FILE, fileTabId, { displayMode: nextMode })
                       }}
                       selectionDestination={selectionDestination()}
                       selectionCheckout={selectionSource()?.gitToplevel}
-                      allowMention={!isActiveWorkspaceArchived()}
+                      allowMention={!workspaceArchived()}
                       {...optionalProp('fileViewMode', ft()?.fileViewMode)}
                       {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
                       {...optionalProp('gitFileStatus', gitEntry())}
@@ -2145,13 +2248,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       }}
                       hasStagedAndUnstaged={hasStagedAndUnstaged()}
                       onFileViewModeChange={(mode) => {
-                        if (isActiveWorkspaceArchived())
+                        if (workspaceArchived())
                           metadata.patch(fileTabId, { fileViewMode: mode })
                         else
                           emitSetTabPresentation(TabType.FILE, fileTabId, { fileViewMode: mode })
                       }}
                       onFileDiffBaseChange={(base) => {
-                        if (isActiveWorkspaceArchived())
+                        if (workspaceArchived())
                           metadata.patch(fileTabId, { fileDiffBase: base })
                         else
                           emitSetTabPresentation(TabType.FILE, fileTabId, { fileDiffBase: base })
@@ -2214,10 +2317,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
           <For each={tileArtifactTabIds()}>
             {(artifactTabId) => {
               const artifact = () => view.getArtifactTab(artifactTabId)
-              const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+              const selectedInTile = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+              const visible = () => isPaneOnScreen(TabType.ARTIFACT, artifactTabId)
               const host = createArtifactViewerHost(artifactTabId, artifact)
               return (
-                <div role="tabpanel" id={`panel-${artifactTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <div role="tabpanel" id={`panel-${artifactTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !selectedInTile() }}>
                   <Show
                     when={artifact()?.artifactAddress}
                     fallback={(
@@ -2233,12 +2337,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         <ArtifactTabView
                           workerId={artifact()?.workerId ?? ''}
                           workspaceId={artifact()?.workspaceId ?? ''}
-                          workspaceArchived={isActiveWorkspaceArchived()}
+                          workspaceArchived={workspaceArchived()}
                           address={address()}
                           visible={visible()}
                           viewMode={artifact()?.artifactViewMode}
                           onViewModeChange={(artifactViewMode) => {
-                            if (isActiveWorkspaceArchived())
+                            if (workspaceArchived())
                               metadata.patch(artifactTabId, { artifactViewMode })
                             else
                               emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
@@ -2276,10 +2380,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
           <For each={tileArtifactGroupTabIds()}>
             {(groupTabId) => {
               const groupTab = () => view.getArtifactGroupTab(groupTabId)
-              const visible = () => tab()?.type === TabType.ARTIFACT_GROUP && tab()?.id === groupTabId
+              const selectedInTile = () => tab()?.type === TabType.ARTIFACT_GROUP && tab()?.id === groupTabId
+              const visible = () => isPaneOnScreen(TabType.ARTIFACT_GROUP, groupTabId)
               const host = createArtifactViewerHost(groupTabId, groupTab)
               return (
-                <div role="tabpanel" id={`panel-${groupTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <div role="tabpanel" id={`panel-${groupTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !selectedInTile() }}>
                   <Show
                     when={groupTab()?.artifactGroupAddress}
                     fallback={(
@@ -2296,7 +2401,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           tabId={groupTabId}
                           workerId={groupTab()?.workerId ?? ''}
                           workspaceId={groupTab()?.workspaceId ?? ''}
-                          workspaceArchived={isActiveWorkspaceArchived()}
+                          workspaceArchived={workspaceArchived()}
                           address={address()}
                           visible={visible()}
                           leafTarget={metadata.get(groupTabId)?.artifactGroupLeafTarget}
@@ -2332,7 +2437,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           <For each={tileArtifactsTabIds()}>
             {(libraryTabId) => {
               const libraryTab = () => view.getArtifactsTab(libraryTabId)
-              const visible = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
+              const selectedInTile = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
+              const visible = () => isPaneOnScreen(TabType.ARTIFACTS, libraryTabId)
               const usesSharedArtifacts = () => opts.artifacts !== undefined && libraryTab()?.workspaceId === activeWorkspace()?.id
               const libraryWorkspaceTabs = () => {
                 if (usesSharedArtifacts())
@@ -2370,7 +2476,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 ? opts.artifacts!.openArtifacts()
                 : fallbackOpenArtifacts()
               return (
-                <div role="tabpanel" id={`panel-${libraryTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <div role="tabpanel" id={`panel-${libraryTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !selectedInTile() }}>
                   <ArtifactsLibraryTabView
                     takeFocus={() => {
                       if (pendingFocus?.tabId !== libraryTabId || pendingFocus.workspaceId !== libraryTab()?.workspaceId)
@@ -2381,7 +2487,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     }}
                     workers={libraryWorkers()}
                     workspaceId={libraryTab()?.workspaceId ?? ''}
-                    workspaceArchived={isActiveWorkspaceArchived()}
+                    workspaceArchived={workspaceArchived()}
                     visible={visible()}
                     openArtifacts={libraryOpenArtifacts()}
                     onOpenArtifact={(workerId, address, title) => {
@@ -2389,7 +2495,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       if (current?.workspaceId && workerId)
                         openTileArtifact(workerId, current.workspaceId, address, { title })
                     }}
-                    onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
+                    onOpenArtifactAsChild={!workspaceArchived() && opts.onOpenArtifactAsChild
                       ? (workerId, address, title) => {
                           const current = libraryTab()
                           if (current?.workspaceId && workerId)
@@ -2401,7 +2507,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       if (current?.workspaceId && workerId)
                         openTileArtifactGroup(workerId, current.workspaceId, address, title)
                     }}
-                    onOpenArtifactGroupAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactGroupAsChild
+                    onOpenArtifactGroupAsChild={!workspaceArchived() && opts.onOpenArtifactGroupAsChild
                       ? (workerId, address, title) => {
                           const current = libraryTab()
                           if (current?.workspaceId && workerId)
@@ -2436,7 +2542,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   return agentOps.handleOpenAgent(undefined, target, { select: false })
                 },
               }, bt)
-              const browserOnScreen = () => browserTab()?.id === browserTabId && bt()?.workspaceId === activeWorkspace()?.id
+              const browserOnScreen = () => isPaneOnScreen(TabType.BROWSER, browserTabId) && bt()?.workspaceId === workspaceId
               return (
                 <div role="tabpanel" id={`panel-${browserTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
                   <BrowserPane
@@ -2448,7 +2554,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     ownerTabId={bt()?.ownerTabId ?? ''}
                     boundAgentId={bt()?.boundAgentId ?? ''}
                     onScreen={browserOnScreen()}
-                    archived={isActiveWorkspaceArchived()}
+                    archived={workspaceArchived()}
                     offline={bt()?.offline ?? false}
                     resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
                     agents={agents}
@@ -2489,9 +2595,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
           <For each={tileUsageTabIds()}>
             {(usageTabId) => {
-              const visible = () => tab()?.type === TabType.USAGE && tab()?.id === usageTabId
+              const selectedInTile = () => tab()?.type === TabType.USAGE && tab()?.id === usageTabId
+              const visible = () => isPaneOnScreen(TabType.USAGE, usageTabId)
               return (
-                <div role="tabpanel" id={`panel-${usageTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                <div role="tabpanel" id={`panel-${usageTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !selectedInTile() }}>
                   <UsageTabView
                     tabId={usageTabId}
                     visible={visible()}
@@ -2521,8 +2628,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <For each={inactiveDrafts()}>
           {item => <div role="tabpanel" id={`launcher-${item.id}`} aria-label={draftTabLabel(item)} hidden />}
         </For>
-        <Show when={!tab() && activeWorkspace()}>
-          <EmptyTilePlaceholder archived={isActiveWorkspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || (!floatingWindowStore?.getWindowForTile(tileId) && !layoutStore.hasMultipleTiles()) || layoutStore.focusedTileId() === tileId}>
+        <Show when={!tab() && Boolean(workspaceId)}>
+          <EmptyTilePlaceholder archived={workspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || isSoleMainTileForWorkspace() || workspaceFocusedTileId() === tileId}>
             <Show when={draft()} keyed>
               {item => <TabLauncher draft={item} launcher={launcher!} repoGitStore={repoGitStore} view={view} activity={id => agentActivityStore.publishedStateIfKnown(id)} />}
             </Show>
@@ -2592,29 +2699,28 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // The drop handler of the mounted composer, for a drop beside its editor (`ChatDropZone`).
   const dropFilesRef = createImperativeRef<(dataTransfer: DataTransfer, shiftKey: boolean) => Promise<void>>()
 
-  // Clear the ref when no agent is focused to avoid a stale closure.
-  createEffect(() => {
-    if (!focusedAgentId())
-      dropFilesRef.set(undefined)
-  })
-
   const handleFileDrop = async (dataTransfer: DataTransfer, shiftKey: boolean) => {
+    if (!focusedAgentId() || isActiveWorkspaceArchived())
+      return
     await dropFilesRef()?.(dataTransfer, shiftKey)
   }
 
-  // The mounted composer states what a drop does. No composer is mounted for a tab that is
-  // no agent, and for an archived workspace, and then nothing accepts a file.
+  // The mounted composer states what a drop does. No composer is active for a tab that is
+  // no agent, or for an archived workspace, and then nothing accepts a file.
   const [fileDropMode, setFileDropMode] = createSignal<FileDropMode>('refuse')
 
-  const FocusedAgentEditorPanel: Component<{ containerHeight: number }> = (props) => {
-    onCleanup(() => setFileDropMode('refuse'))
-    const agentId = () => focusedAgentId()!
+  const MountedAgentEditorPanel: Component<{ containerHeight: number, active: () => boolean, agentId: () => string }> = (props) => {
+    onCleanup(() => {
+      dropFilesRef.set(undefined)
+      setFileDropMode('refuse')
+    })
+    const agentId = () => props.agentId()
     const subagentReadOnly = () => isSubagentReadOnly(agentId())
     // The composer's WorkingTreeChip: one call answers both "can these actions
     // run?" and "what ref do the dialogs get?", so an enabled menu item can
     // never resolve to nothing. `buildRef` is lazy — the guard is read on
     // every reactive tick, and building the ref walks the whole workspace.
-    const branchAction = () => focusedBranchAction({
+    const branchAction = createMemo(() => focusedBranchAction({
       tab: view.getAgentTab(agentId()),
       workspaceId: activeWorkspace()?.id ?? '',
       workspaceTabs: () => view.forWorkspace(activeWorkspace()?.id ?? ''),
@@ -2622,7 +2728,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       ...(branchCallbacks?.isWorkerKnownOnline !== undefined
         ? { isWorkerKnownOnline: branchCallbacks.isWorkerKnownOnline }
         : {}),
-    })
+    }))
     const branchDisabledReason = () => branchAction().disabledReason
     // The menu takes its actions already bound to this branch. `buildRef` is
     // the lazy half of `branchAction`, so binding costs nothing until an item
@@ -2656,7 +2762,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     })
     // The panel's optional props take no explicit undefined, so each
     // maybe-undefined value omits its key instead.
-    const editorOptionalProps = () => {
+    const editorOptionalProps = createMemo(() => {
       const tab = focusedAgentTab()
       const queue = agentInputQueueStore.get(agentId())
       const control = controlStore.getRequests(agentId())
@@ -2677,10 +2783,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
           ? { disabledReason: SUBAGENT_NO_MESSAGES_HINT }
           : {}),
       }
-    }
+    })
     const withReaderInput = <Args extends unknown[], Result>(
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
+      if (!props.active())
+        return undefined as Result
       chatHandlers.get(agentId())?.api.noteReaderInput()
       return handler(...args)
     }
@@ -2689,12 +2797,15 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <AgentEditorPanel
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
           suppressAutoFocus={() =>
-            isTabEditing()
+            !props.active()
+            || isTabEditing()
             || isMobileOverlayOpen()
             || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
           onLayoutChange={() => {
-            for (const entry of chatHandlers.values())
-              entry.api.noteScrollRange()
+            for (const entry of chatHandlers.values()) {
+              if (entry.isVisible())
+                entry.api.noteScrollRange()
+            }
           }}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
@@ -2730,27 +2841,90 @@ export function createTileRenderer(opts: TileRendererOpts) {
           settingsLoading={settingsLoading.loading()}
           branchWorkerId={branchAction().workerId ?? ''}
           {...optionalProp('branchDisabledReason', branchDisabledReason())}
+          active={props.active()}
           containerHeight={props.containerHeight}
         />
       </MarkdownLocalLinkProvider>
     )
   }
 
-  const renderTile = (tileId: string) => {
+  const FocusedAgentEditorPanel: Component<{ containerHeight: number }> = (props) => {
+    const [mountedEditorKey, setMountedEditorKey] = createSignal<string | null>(null)
+    const [editorAccountEpoch, setEditorAccountEpoch] = createSignal(0)
+    const [retainedAgentId, setRetainedAgentId] = createSignal('')
+    let deleted = false
+
+    const handleDeleted = () => {
+      deleted = true
+      setMountedEditorKey(null)
+    }
+
+    onCleanup(onStorageAccountChange((change) => {
+      if (change === 'adopted') {
+        deleted = false
+        batch(() => {
+          setMountedEditorKey(null)
+          setEditorAccountEpoch(value => value + 1)
+        })
+      }
+      else {
+        handleDeleted()
+      }
+    }))
+    onCleanup(onAccountDataDeleted(handleDeleted))
+
+    const editorActive = () => Boolean(focusedAgentId()) && !isActiveWorkspaceArchived()
+
+    createComputed(() => {
+      const account = opts.storageAccount()
+      const epoch = editorAccountEpoch()
+      const focused = focusedAgentId()
+      const archived = isActiveWorkspaceArchived()
+      if (deleted || !account) {
+        setMountedEditorKey(null)
+        return
+      }
+      const nextKey = `${account}:${epoch}`
+      if (focused && !archived) {
+        setRetainedAgentId(focused)
+        if (untrack(mountedEditorKey) !== nextKey)
+          setMountedEditorKey(nextKey)
+      }
+      else {
+        const currentKey = untrack(mountedEditorKey)
+        if (currentKey !== null && currentKey !== nextKey)
+          setMountedEditorKey(null)
+      }
+    })
+
+    return (
+      <Show when={mountedEditorKey()} keyed>
+        <MountedAgentEditorPanel
+          containerHeight={props.containerHeight}
+          active={editorActive}
+          agentId={() => focusedAgentId() ?? retainedAgentId()}
+        />
+      </Show>
+    )
+  }
+
+  const renderTile = (tileId: string, workspaceId: string) => {
     // Memoise the action bag so predicate updates after structural
     // mutations (e.g. a sibling closes, flipping closeMode for surviving
     // leaves) propagate without requiring renderTile to re-run. <Tile>
     // and the TabBar overflow menu read the bag through reactive prop
     // getters, so passing `actions()` here keeps both surfaces in sync.
-    const actions = createMemo(() => buildTileActions(tileId))
+    const actions = createMemo(() => buildTileActions(tileId, workspaceId))
     // Memoise the per-tile lookup so each prop re-evaluation reuses one cached
     // projection per tile.
     const activeTab = createMemo(() => getActiveTabForTile(tileId))
     // A terminal in a floating window shows the workspace behind that window.
     // One in the main area shows what is behind the whole app, so the page
-    // background must open with the tile.
+    // background must open with the tile. Gate on `isWorkspaceOnScreen` so
+    // terminals in hidden warm workspaces never keep the window transparent.
     const showsTerminal = createMemo(() => activeTab()?.type === TabType.TERMINAL)
-    const seesThroughWindow = createMemo(() => showsTerminal()
+    const seesThroughWindow = createMemo(() => isWorkspaceOnScreen(workspaceId)
+      && showsTerminal()
       && getWindowIdForTile(tileId) === null
       && canSeeThroughWindow()
       && preferences.terminalSeeThrough())
@@ -2780,18 +2954,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // `TabBar`'s OWN props stay reactive: every one of them compiles to a
     // getter, and the conditional mobile spread compiles to a thunk that
     // `mergeProps` calls on each read.
-    const tabBar = createTabBarForTile(tileId, actions)
+    const tabBar = createTabBarForTile(tileId, workspaceId, actions)
     return (
       <Tile
         tileId={tileId}
-        isFocused={layoutStore.focusedTileId() === tileId}
+        isFocused={isWorkspaceOnScreen(workspaceId) && layoutStore.focusedTileId() === tileId}
         actions={actions()}
         tabBar={tabBar}
         onFocus={() => activateTile(tileId)}
         pop={pop()}
         transparentContent={seesThroughWindow() || (showsTerminal() && getWindowIdForTile(tileId) !== null)}
       >
-        {renderTileContent(tileId)}
+        {renderTileContent(tileId, workspaceId)}
       </Tile>
     )
   }
@@ -2859,10 +3033,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
     startupBannerVisible(agentId: string) {
       scrollApiVersion()
       const chat = chatHandlers.get(agentId)
-      if (!chat)
+      if (!chat || !chat.isVisible())
         return false
-      const displayed = getActiveTabForTile(chat.tileId)
-      return displayed?.type === TabType.AGENT && displayed.id === agentId && chat.api.startupBannerVisible()
+      return chat.api.startupBannerVisible()
     },
     advanceFocusedInputQueue,
     splitFocusedTile(direction: SplitOrientation) {

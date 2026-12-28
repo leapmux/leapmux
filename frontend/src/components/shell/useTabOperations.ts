@@ -26,7 +26,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { equals } from '@bufbuild/protobuf'
-import { batch, createSignal } from 'solid-js'
+import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
 import { workerAgent, workerGit } from '~/api/workerRpc'
@@ -38,13 +38,18 @@ import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { InspectLastTabCloseResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
+import { isTabOnScreen } from '~/hooks/watchPlan'
+import { onStorageAccountChange } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
+import { cancelIdle, requestIdle } from '~/lib/idleCallback'
 import { getLayoutBridge, planTabClose } from '~/lib/layout'
 import { pinnedCloseBlockers } from '~/lib/layout/reducer'
 import { createLogger } from '~/lib/logger'
+import { sameKeys } from '~/lib/sameKeys'
 import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { browserTabPayload } from '~/lib/tabPayload'
-import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
+import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage } from '~/lib/tabSwitchPerf'
+import { MAX_BACKGROUND_CHAT_MESSAGES, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isArtifactViewerTab, isPayloadBackedTabType } from '~/stores/tab.types'
@@ -78,6 +83,12 @@ interface UseTabOperationsOpts {
    * Active workspace for layout reads and the destination captured by creation.
    */
   getActiveWorkspaceId: () => string | undefined
+  /**
+   * Agent IDs currently visible on screen across active split tiles and
+   * floating windows. Drives deferred background chat trimming uniformly
+   * across tab, split, floating-window, and workspace switches.
+   */
+  getVisibleAgentIds?: (() => ReadonlySet<string>) | undefined
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
   /**
@@ -140,6 +151,14 @@ export type BrowserOpen
   }
 
 const log = createLogger('useTabOperations')
+
+/**
+ * Grace period (ms) before trimming an outgoing agent tab's chat window in the
+ * background. Keeps rapid A -> B -> A bounces warm without synchronous
+ * virtualizer or span-index churn during the switch.
+ */
+export const BACKGROUND_CHAT_TRIM_GRACE_MS = 30_000
+const BACKGROUND_CHAT_TRIM_IDLE_TIMEOUT_MS = 2_000
 
 // A close can precede ListAgents hydration after a reload. The extra read
 // supplies only the retained path and must never affect permission to close.
@@ -212,7 +231,118 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       return next
     })
 
+  const visibleAgentIds = createMemo<ReadonlySet<string>>(() => {
+    if (opts.getVisibleAgentIds)
+      return opts.getVisibleAgentIds()
+    const activeWs = getActiveWorkspaceId() ?? null
+    const ids = new Set<string>()
+    if (!activeWs)
+      return ids
+    for (const tab of view.forWorkspace(activeWs)) {
+      if (tab.type === TabType.AGENT && isTabOnScreen(tab, activeWs, tileId => selection.activeKeyForTile(tileId)))
+        ids.add(tab.id)
+    }
+    return ids
+  }, new Set(), { equals: sameKeys })
+
+  interface PendingBackgroundTrim {
+    generation: number
+    timer: ReturnType<typeof setTimeout> | null
+    idleHandle: number | null
+  }
+  const pendingTrims = new Map<string, PendingBackgroundTrim>()
+  const trimGenerations = new Map<string, number>()
+  const backgroundLru: string[] = []
+  let prevVisibleAgentIds = new Set<string>()
+
+  const removeFromBackgroundLru = (agentId: string) => {
+    const idx = backgroundLru.indexOf(agentId)
+    if (idx !== -1)
+      backgroundLru.splice(idx, 1)
+  }
+
+  const cancelPendingTrim = (agentId: string) => {
+    const entry = pendingTrims.get(agentId)
+    if (entry) {
+      if (entry.timer !== null)
+        clearTimeout(entry.timer)
+      if (entry.idleHandle !== null)
+        cancelIdle(entry.idleHandle)
+      pendingTrims.delete(agentId)
+    }
+    trimGenerations.set(agentId, (trimGenerations.get(agentId) ?? 0) + 1)
+  }
+
+  const cancelAllPendingTrims = () => {
+    for (const entry of pendingTrims.values()) {
+      if (entry.timer !== null)
+        clearTimeout(entry.timer)
+      if (entry.idleHandle !== null)
+        cancelIdle(entry.idleHandle)
+    }
+    pendingTrims.clear()
+    trimGenerations.clear()
+    backgroundLru.length = 0
+    prevVisibleAgentIds = new Set()
+  }
+
+  const executeBackgroundTrim = (agentId: string, generation: number) => {
+    if (trimGenerations.get(agentId) !== generation)
+      return
+    pendingTrims.delete(agentId)
+    const currentVisible = untrack(visibleAgentIds)
+    if (currentVisible.has(agentId))
+      return
+    if (!view.getAgentTab(agentId)) {
+      removeFromBackgroundLru(agentId)
+      return
+    }
+    if (chatStore.getMessages(agentId).length > MAX_BACKGROUND_CHAT_MESSAGES)
+      chatStore.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
+    chatStore.trimBackgroundAgentsToBudget(currentVisible, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES, backgroundLru)
+  }
+
+  const scheduleBackgroundTrim = (agentId: string) => {
+    cancelPendingTrim(agentId)
+    const generation = (trimGenerations.get(agentId) ?? 0) + 1
+    trimGenerations.set(agentId, generation)
+    removeFromBackgroundLru(agentId)
+    backgroundLru.push(agentId)
+    const entry: PendingBackgroundTrim = {
+      generation,
+      timer: null,
+      idleHandle: null,
+    }
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      if (trimGenerations.get(agentId) !== generation)
+        return
+      entry.idleHandle = requestIdle(() => {
+        entry.idleHandle = null
+        executeBackgroundTrim(agentId, generation)
+      }, { timeout: BACKGROUND_CHAT_TRIM_IDLE_TIMEOUT_MS })
+    }, BACKGROUND_CHAT_TRIM_GRACE_MS)
+    pendingTrims.set(agentId, entry)
+  }
+
+  createComputed(() => {
+    const current = visibleAgentIds()
+    for (const id of current) {
+      if (pendingTrims.has(id))
+        cancelPendingTrim(id)
+      removeFromBackgroundLru(id)
+    }
+    for (const id of prevVisibleAgentIds) {
+      if (!current.has(id) && view.getAgentTab(id))
+        scheduleBackgroundTrim(id)
+    }
+    prevVisibleAgentIds = new Set(current)
+  })
+  onCleanup(cancelAllPendingTrims)
+  onCleanup(onStorageAccountChange(cancelAllPendingTrims))
+
   const handleTabSelect = (tab: Tab) => {
+    const trace = beginTabSwitchTrace('tab', tab.id)
     // Read scroll state before any store updates so the DOM measurement
     // happens while the previous tab is still visible. "Active agent"
     // is now derived: if the previously-active tab was an AGENT, use
@@ -224,6 +354,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const scrollState = prevAgentId
       ? getScrollState()
       : undefined
+    markTabSwitchStage(trace, 'scrollCaptureEnd')
 
     // Batch the scroll-save and tab-switch store updates so that
     // SolidJS defers effects until both are applied.  Without this,
@@ -258,26 +389,16 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       if (tab.tileId)
         focusTile(layoutStore, floatingWindowStore, tab.tileId, tab.workspaceId)
     })
-
-    // When switching tabs within the same tile, the previous agent becomes
-    // hidden immediately. Trim it now instead of waiting for future messages
-    // or for the visible ChatView's bottom-sticky path to run.
-    if (
-      prevAgentId
-      && prevTab?.type === TabType.AGENT
-      && prevTab.id !== tab.id
-      && prevTab.tileId
-      && prevTab.tileId === tab.tileId
-      && chatStore.getMessages(prevAgentId).length > MAX_BACKGROUND_CHAT_MESSAGES
-    ) {
-      chatStore.trimOldestEnd(prevAgentId, MAX_BACKGROUND_CHAT_MESSAGES)
-    }
+    markTabSwitchStage(trace, 'batchEnd')
+    markTabSwitchStage(trace, 'trimEnd')
+    finishTabSwitchPaint(trace)
 
     if (tab.type === TabType.AGENT) {
       requestAnimationFrame(() => {
         if (isTabEditing())
           return
         focusEditor()
+        markTabSwitchStage(trace, 'focusReady')
       })
     }
     else if (tab.type === TabType.TERMINAL) {
@@ -301,6 +422,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           }
           instance.terminal.focus()
           focusedSynchronously = true
+          markTabSwitchStage(trace, 'focusReady')
         }
         else {
           cancelSoftKeyboard = primeSoftKeyboardForFocusTransfer()
@@ -311,13 +433,20 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           cancelSoftKeyboard?.()
           return
         }
+        const instance = getTerminalInstance(tab.id)
         if (!focusedSynchronously) {
-          const instance = getTerminalInstance(tab.id)
           if (instance && !claimSoftKeyboardTransfer(() => instance.terminal.focus()))
             instance.terminal.focus()
+          markTabSwitchStage(trace, 'focusReady')
+        }
+        else if (instance && instance.terminal.textarea && document.activeElement !== instance.terminal.textarea) {
+          instance.terminal.focus()
         }
         cancelSoftKeyboard?.()
       })
+    }
+    else {
+      markTabSwitchStage(trace, 'focusReady')
     }
   }
 

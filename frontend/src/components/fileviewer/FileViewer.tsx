@@ -36,7 +36,7 @@ import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
-import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
+import { onStorageAccountChange, PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet, storageAccountId } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
@@ -526,8 +526,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const [savingArtifact, setSavingArtifact] = createSignal(false)
   const [revisionPickerOpen, setRevisionPickerOpen] = createSignal(false)
   const [artifactLookupTick, setArtifactLookupTick] = createSignal(0)
+  const [account, setAccount] = createSignal(storageAccountId())
+  onCleanup(onStorageAccountChange(() => setAccount(storageAccountId())))
 
-  createComputed(on([workerIdValue, filePathValue], () => setMatchedFamily(undefined)))
+  let lastCompletedLookupKey: string | undefined
+  createComputed(on([account, workerIdValue, filePathValue, isWorkingMode], () => {
+    lastCompletedLookupKey = undefined
+    setMatchedFamily(undefined)
+  }))
   let publishController: AbortController | undefined
   let viewerDisposed = false
   onCleanup(() => {
@@ -535,9 +541,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     publishController?.abort()
   })
 
+  // Stay subscribed while mounted so artifact updates occurring while the tab
+  // is hidden invalidate the cached lookup key and refresh on next reveal.
   createEffect(() => {
     const wId = workerIdValue()
-    if (!wId || !active())
+    if (!wId)
       return
     onCleanup(onArtifactHistoryChange(wId, undefined, () => {
       setArtifactLookupTick(n => n + 1)
@@ -545,18 +553,25 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   createEffect(() => {
+    const acct = account()
     const wId = workerIdValue()
     const path = filePathValue()
     const working = isWorkingMode()
+    const workerOnline = props.workerOnline !== false
     const visible = active()
-    artifactLookupTick()
-    if (!wId || !path || !working || !visible) {
+    const tick = artifactLookupTick()
+    if (!workerOnline)
+      lastCompletedLookupKey = undefined
+    if (!wId || !path || !working) {
+      lastCompletedLookupKey = undefined
       setMatchedFamily(undefined)
       return
     }
-    setMatchedFamily(prev => prev?.sourcePath === path
-      ? prev
-      : undefined)
+    if (!visible)
+      return
+    const lookupKey = JSON.stringify([acct, wId, path, working, tick])
+    if (lastCompletedLookupKey === lookupKey)
+      return
     const controller = new AbortController()
     let current = true
     onCleanup(() => {
@@ -570,6 +585,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           limit: 1,
         }, { signal: controller.signal })
         if (current) {
+          lastCompletedLookupKey = lookupKey
           const first = resp?.entries?.[0]?.item
           setMatchedFamily(first?.case === 'artifact'
             ? first.value
@@ -577,8 +593,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         }
       }
       catch {
-        if (current)
+        if (current) {
+          lastCompletedLookupKey = undefined
           setMatchedFamily(undefined)
+        }
       }
     })()
   })

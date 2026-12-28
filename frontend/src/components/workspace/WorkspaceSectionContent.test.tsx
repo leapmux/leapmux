@@ -6,7 +6,7 @@ import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store
 import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
-import { createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createRoot, createSignal, For, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -51,10 +51,27 @@ vi.mock('./WorkspaceContextMenu', () => ({
 
 vi.mock('./WorkspaceTabTree', () => ({
   RolledUpNotificationDot: () => null,
-  WorkspaceTabTree: (props: { activeTabKey: string | null }) => (
-    <Show when={props.activeTabKey}>
-      {key => <div data-tab-key={key()} aria-current="true" />}
-    </Show>
+  WorkspaceTabTree: (props: {
+    tabs?: readonly Tab[]
+    activeTabKey: string | null
+    onTabClick?: (type: TabType, id: string) => void
+  }) => (
+    <>
+      <Show when={props.activeTabKey}>
+        {key => <div data-tab-key={key()} aria-current="true" />}
+      </Show>
+      <For each={props.tabs ?? []}>
+        {tab => (
+          <button
+            type="button"
+            data-testid={`mock-tab-${tab.id}`}
+            onClick={() => props.onTabClick?.(tab.type, tab.id)}
+          >
+            {tab.id}
+          </button>
+        )}
+      </For>
+    </>
   ),
 }))
 
@@ -67,6 +84,7 @@ interface RenderOptions {
   pins?: CheckoutPinsStore
   isWorkspaceLoading?: () => boolean
   onSelect?: (workspaceId: string) => void
+  onTabClick?: (type: TabType, tabId: string) => void
   onRename?: (workspaceId: string, title: string) => void
   isArchived?: (workspaceId: string) => boolean
   tabItemOps?: TabItemOps
@@ -106,6 +124,7 @@ function renderContent(options: RenderOptions = {}) {
       isArchived={options.isArchived ?? (() => false)}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
+      getTabMru={() => undefined}
       displayedTabKey={typeof options.displayedTabKey === 'function'
         ? options.displayedTabKey()
         : options.displayedTabKey ?? null}
@@ -120,7 +139,7 @@ function renderContent(options: RenderOptions = {}) {
         ? { scroller: options.scroller }
         : {})}
       getTileOrderForWorkspace={() => []}
-      onTabClick={noop}
+      onTabClick={options.onTabClick ?? noop}
       isLocalWorkerFn={() => false}
       isWorkerStreamOnline={() => true}
       repoGitStore={options.repoGitStore ?? createRepoGitStore()}
@@ -385,38 +404,27 @@ describe('WorkspaceSectionContent', () => {
     expect(registeredCheck?.()).toBe(false)
   })
 
-  it('defers single tap in the mobile drawer so touch double-tap opens rename without selecting, and cancels on drawer close', () => {
-    vi.useFakeTimers()
+  it('activates workspace rows immediately on touch tap in the mobile drawer and cancels active rename on drawer close', () => {
     const onSelect = vi.fn()
     const [drawerOpen, setDrawerOpen] = createSignal(true)
     const tabItemOps = {
       get mobileDrawerOpen() { return drawerOpen() },
     } as unknown as TabItemOps
 
-    try {
-      renderContent({ onSelect, tabItemOps })
-      const row = screen.getByTestId('workspace-item-ws-1')
+    renderContent({ onSelect, tabItemOps })
+    const row = screen.getByTestId('workspace-item-ws-1')
 
-      const touchTap = () => {
-        row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
-        row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
-        fireEvent.click(row, { detail: 1, clientX: 20, clientY: 20 })
-      }
+    // Single touch tap selects synchronously without waiting on a timer.
+    row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+    row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+    fireEvent.click(row, { detail: 1, clientX: 20, clientY: 20 })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('ws-1')
 
-      touchTap()
-      expect(onSelect).not.toHaveBeenCalled()
-      vi.advanceTimersByTime(100)
-      touchTap()
-      expect(onSelect).not.toHaveBeenCalled()
-      expect(within(row).getByRole('textbox')).toBeInTheDocument()
-
-      // Closing the mobile drawer cancels inline rename.
-      setDrawerOpen(false)
-      expect(within(row).queryByRole('textbox')).toBeNull()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    // Closing the mobile drawer cancels an active inline rename.
+    fireEvent.dblClick(row)
+    expect(within(row).getByRole('textbox')).toBeInTheDocument()
+    setDrawerOpen(false)
+    expect(within(row).queryByRole('textbox')).toBeNull()
   })
 
   it('refuses inline rename for archived workspaces', () => {
@@ -850,5 +858,36 @@ describe('WorkspaceSectionContent created tab reveal', () => {
     frames.runFrames()
     expect(scroller.scrollTop).toBe(-10)
     expect(onHandled).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('batches cross-workspace tab selection and workspace switch into one reactive flush', () => {
+    const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>('ws-1')
+    const [selectedTab, setSelectedTab] = createSignal<string>('a-1')
+    const observerRuns = vi.fn()
+    const tabB = agentTab('b-1', 'ws-2')
+
+    renderContent({
+      workspaceIds: ['ws-1', 'ws-2'],
+      activeWorkspaceId,
+      getTabsForWorkspace: id => id === 'ws-2' ? [tabB] : [agentTab('a-1', 'ws-1')],
+      onSelect: (wsId) => { setActiveWorkspaceId(wsId) },
+      onTabClick: (_type, tabId) => { setSelectedTab(tabId) },
+    })
+
+    const dispose = createRoot((d) => {
+      createEffect(() => {
+        observerRuns(activeWorkspaceId(), selectedTab())
+      })
+      return d
+    })
+    try {
+      observerRuns.mockClear()
+      fireEvent.click(screen.getByTestId('mock-tab-b-1'))
+      expect(observerRuns).toHaveBeenCalledTimes(1)
+      expect(observerRuns).toHaveBeenLastCalledWith('ws-2', 'b-1')
+    }
+    finally {
+      dispose()
+    }
   })
 })
