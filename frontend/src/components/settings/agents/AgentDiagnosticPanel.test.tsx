@@ -254,12 +254,22 @@ describe('AgentDiagnosticPanel', () => {
     expect(within(claudeRow).getByText('Runs through')).toBeTruthy()
     expect(within(claudeRow).getByText('An alias or a function of the shell')).toBeTruthy()
     expect(within(claudeRow).getByText('Programs')).toBeTruthy()
-    expect(within(claudeRow).getByText('Used')).toBeTruthy()
+    const usedBadge = within(claudeRow).getByText('Used')
+    const claudeExecPath = within(claudeRow).getByText('/usr/local/bin/claude')
+    expect(claudeExecPath.classList.contains(styles.mono)).toBe(true)
+    expect(usedBadge.closest(`.${styles.mono}`)).toBeNull()
     expect(within(claudeRow).getByText('Signed in')).toBeTruthy()
     expect(within(claudeRow).getByText('Variables')).toBeTruthy()
-    expect(within(claudeRow).getByText('Set')).toBeTruthy()
-    expect(within(claudeRow).getByText('Not set')).toBeTruthy()
+    const setBadge = within(claudeRow).getByText('Set')
+    const notSetBadge = within(claudeRow).getByText('Not set')
+    expect(within(claudeRow).getByText('ANTHROPIC_API_KEY').classList.contains(styles.mono)).toBe(true)
+    expect(within(claudeRow).getByText('ANTHROPIC_AUTH_TOKEN').classList.contains(styles.mono)).toBe(true)
+    expect(setBadge.closest(`.${styles.mono}`)).toBeNull()
+    expect(notSetBadge.closest(`.${styles.mono}`)).toBeNull()
     expect(claudeRow.textContent).toContain('2 models. Default: opus')
+
+    const headerEl = screen.getByRole('heading', { name: 'secret-worker-name' }).parentElement
+    expect(headerEl?.className.split(/\s+/)).toEqual(expect.arrayContaining(styles.agentDetailHeader.split(/\s+/)))
 
     // Faulted OpenCode row auto-expands and shows empty/fallback values.
     const opencodeRow = screen.getByTestId(`agent-diagnostic-row-${AgentProvider.OPENCODE}`)

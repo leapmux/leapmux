@@ -82,15 +82,14 @@ const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
 interface StandalonePanelCaptureOptions {
   media: StandalonePanelMediaOptions
   viewport: { width: number, height: number }
-  outputName: string
   clipLabel: string
   waitUntilReady: (page: Page) => Promise<void>
+  // Keep each snap call at the caller with a string literal name;
+  // scripts/site-media-files.test.mjs extracts literal screenshot names statically.
+  onSnap: (page: Page, theme: 'light' | 'dark', clip: ClipRect) => Promise<void>
 }
 
-async function captureStandalonePanelViews(
-  recorded: Record<string, ClipRect>,
-  opts: StandalonePanelCaptureOptions,
-) {
+async function captureStandalonePanelViews(opts: StandalonePanelCaptureOptions) {
   const { startStandalonePanelMedia } = await import('./sitePanelMediaServer')
   const fixture = await startStandalonePanelMedia(opts.media)
   try {
@@ -103,7 +102,7 @@ async function captureStandalonePanelViews(
       for (const theme of ['light', 'dark'] as const) {
         await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
         await opts.waitUntilReady(page)
-        await snap(page, opts.outputName, theme, await requireBox(page.locator('main'), opts.clipLabel), recorded)
+        await opts.onSnap(page, theme, await requireBox(page.locator('main'), opts.clipLabel))
       }
     }
     finally {
@@ -116,7 +115,7 @@ async function captureStandalonePanelViews(
 }
 
 async function captureAgentsViews(recorded: Record<string, ClipRect>) {
-  await captureStandalonePanelViews(recorded, {
+  await captureStandalonePanelViews({
     media: {
       name: 'agents',
       fixtureFile: './siteAgentsFixture.ts',
@@ -131,17 +130,17 @@ async function captureAgentsViews(recorded: Record<string, ClipRect>) {
       routePath: '/agents-view',
     },
     viewport: { width: 820, height: 1120 },
-    outputName: 'preferences-agents',
     clipLabel: 'agents diagnostics status',
     waitUntilReady: async (page) => {
       await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
       await page.getByTestId('agent-diagnostic-panel').getByText('Not installed', { exact: true }).waitFor({ timeout: 90_000 })
     },
+    onSnap: (page, theme, clip) => snap(page, 'preferences-agents', theme, clip, recorded),
   })
 }
 
 async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
-  await captureStandalonePanelViews(recorded, {
+  await captureStandalonePanelViews({
     media: {
       name: 'devtools',
       fixtureFile: './siteDevtoolsFixture.ts',
@@ -154,11 +153,11 @@ async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
       routePath: '/setup-view',
     },
     viewport: { width: 760, height: 960 },
-    outputName: 'preferences-devtools',
     clipLabel: 'developer tools status',
     waitUntilReady: async (page) => {
       await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
     },
+    onSnap: (page, theme, clip) => snap(page, 'preferences-devtools', theme, clip, recorded),
   })
 }
 

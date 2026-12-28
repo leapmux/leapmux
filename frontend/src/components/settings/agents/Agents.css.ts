@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { compactFleetQuery, machineButton } from '../fleetTable.css'
+import { compactFleetQuery, detailHeader, machineButton } from '../fleetTable.css'
 
 export * from '../fleetTable.css'
 
@@ -21,6 +21,10 @@ export const checkingInline = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
 })
+
+export const agentDetailHeader = style([detailHeader, {
+  alignItems: 'center',
+}])
 
 export const detailActions = style({
   display: 'flex',
@@ -121,9 +125,6 @@ export const entryLine = style({
   alignItems: 'center',
   gap: 'var(--space-2)',
   flexWrap: 'wrap',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  overflowWrap: 'anywhere',
 })
 
 export const helpText = style({

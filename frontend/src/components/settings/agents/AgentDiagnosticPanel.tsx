@@ -117,7 +117,7 @@ function DiagnosticFieldTable(props: { diagnostic: AgentProviderDiagnostic }) {
             <For each={d().executables}>
               {exec => (
                 <div class={styles.entryLine}>
-                  <span>{exec.path}</span>
+                  <span class={styles.mono}>{exec.path}</span>
                   <Show when={exec.selected}>
                     <span class="badge compact" data-variant="secondary">Used</span>
                   </Show>
@@ -145,7 +145,7 @@ function DiagnosticFieldTable(props: { diagnostic: AgentProviderDiagnostic }) {
             <For each={d().variables}>
               {variable => (
                 <div class={styles.entryLine}>
-                  <span>{variable.name}</span>
+                  <span class={styles.mono}>{variable.name}</span>
                   <span class="badge compact" data-variant="secondary">
                     {variable.set
                       ? 'Set'
@@ -385,7 +385,7 @@ export function AgentDiagnosticPanel(props: AgentDiagnosticPanelProps) {
 
   return (
     <div class={styles.detailPanel} data-testid="agent-diagnostic-panel">
-      <div class={styles.detailHeader}>
+      <div class={styles.agentDetailHeader}>
         <h4 class={styles.detailTitle}>{props.workerName}</h4>
         <div class={styles.detailActions}>
           <button
