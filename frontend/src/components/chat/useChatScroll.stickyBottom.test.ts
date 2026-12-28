@@ -302,4 +302,20 @@ describe('useChatScroll tabActive suspension', () => {
     expect(h.div.getScrollTop()).toBe(5100)
     h.dispose()
   })
+
+  it('still captures scroll state while tabActive is false so unmounting a hidden warm pane preserves reading position', async () => {
+    const [tabActive, setTabActive] = createSignal(true)
+    const h = mountScrollHarness({
+      messages: [{} as AgentChatMessage],
+      hookOptions: { tabActive },
+    })
+    await h.anchoredAt(1200)
+    expect(h.hook.isFollowing()).toBe(false)
+
+    setTabActive(false)
+    const saved = h.hook.getScrollState()
+    expect(saved).toBeDefined()
+    expect(saved?.atBottom).toBe(false)
+    h.dispose()
+  })
 })

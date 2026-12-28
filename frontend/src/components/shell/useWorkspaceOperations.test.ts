@@ -3,7 +3,7 @@ import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspaceOperations } from '~/components/shell/useWorkspaceOperations'
 import {
@@ -1590,6 +1590,57 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
         const sorted = ops.getWorkspacesForGroup('s-progress', groups)
         expect(mruVersionReads).toBe(1)
         expect(sorted.map(w => w.id)).toEqual(['w1', 'w0'])
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('reuses the cached recent-sorted array when intra-workspace MRU updates keep workspace order unchanged', () => {
+    const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
+    const workspaces = [ws('w0'), ws('w1')]
+    createRoot((dispose) => {
+      try {
+        const sectionStore = createSectionStore()
+        sectionStore.setSections([inProgress])
+        sectionStore.setItems([
+          item('w0', 's-progress', 'a'),
+          item('w1', 's-progress', 'b'),
+        ])
+        let mruW0 = 1
+        let mruW1 = 5
+        const [mruVersion, setMruVersion] = createSignal(0)
+        const ops = useWorkspaceOperations({
+          workspaces: () => workspaces,
+          activeWorkspaceId: () => null,
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces: () => {},
+          onDeleteWorkspace: () => {},
+          getTabsForWorkspace: wsId => [{ id: `tab-${wsId}` } as Tab],
+          getTabMru: tabId => (tabId === 'tab-w1' ? mruW1 : mruW0),
+          getMruVersion: mruVersion,
+        })
+        const groups = ops.buildSectionGroups([inProgress])
+        setWorkspaceSortOrder({ key: 'recent', direction: 'desc' })
+
+        const first = ops.getWorkspacesForGroup('s-progress', groups)
+        expect(first.map(w => w.id)).toEqual(['w1', 'w0'])
+
+        // Touching a tab inside already-first w1 keeps array reference intact.
+        mruW1 = 9
+        setMruVersion(v => v + 1)
+        const second = ops.getWorkspacesForGroup('s-progress', groups)
+        expect(second).toBe(first)
+
+        // Touching w0 past w1 reorders and returns a new array.
+        mruW0 = 12
+        setMruVersion(v => v + 1)
+        const third = ops.getWorkspacesForGroup('s-progress', groups)
+        expect(third).not.toBe(first)
+        expect(third.map(w => w.id)).toEqual(['w0', 'w1'])
       }
       finally {
         dispose()

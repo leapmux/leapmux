@@ -50,7 +50,7 @@ export function browserPane(page: Page, tabId: string): Locator {
 export function browserPaneIds(page: Page): Promise<string[]> {
   return page.locator(BROWSER_PANE_SELECTOR).evaluateAll(panes =>
     panes
-      .filter(pane => !pane.closest('[data-workspace-active="false"]'))
+      .filter(pane => !pane.closest?.('[data-workspace-active="false"]'))
       .map(pane => pane.getAttribute('data-tab-id') ?? ''),
   )
 }

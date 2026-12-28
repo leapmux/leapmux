@@ -2524,8 +2524,9 @@ describe('useWorkspaceConnection replay ownership', () => {
         })
         return handle
       })
+      const workerOnline = createWorkerOnlineStore()
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline,
         chatStore,
         agentInputQueueStore,
         view: tabs.view,
@@ -2542,6 +2543,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       return {
         ...tabs,
+        workerOnline,
         addAgent(id: string, meta: Record<string, unknown> = {}, opts: { tileId?: string, activate?: boolean } = {}) {
           tabs.addAgent(id, meta, { ...opts, tileId: opts.tileId ?? primaryTile() })
         },
@@ -4661,5 +4663,29 @@ describe('useWorkspaceConnection replay ownership', () => {
 
     landmarksGate.reject(new DOMException('aborted', 'AbortError'))
     await flushStream()
+  })
+
+  it('defers cold-load RPCs while the worker is offline and starts them once the worker returns online', async () => {
+    const state = mountReplay()
+    await flushStream()
+
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockResolvedValue(
+      create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }),
+    )
+    vi.mocked(workerAgent.listLandmarks).mockReset().mockResolvedValue(
+      create(ListLandmarksResponseSchema, { landmarks: [] }),
+    )
+
+    state.workerOnline.setOnline('w1', false)
+    state.addAgent('cold-offline', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    await flushStream()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    state.workerOnline.setOnline('w1', true)
+    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
+    expect(workerAgent.listLandmarks).toHaveBeenCalledTimes(1)
+    expect(state.chatStore.isInitialLoadComplete('cold-offline')).toBe(true)
   })
 })

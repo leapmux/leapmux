@@ -7704,9 +7704,14 @@ describe('chat view virtualized with stubbed deps', () => {
         fireEvent.mouseUp(m4Bubble!)
         await flushAnimationFrame()
         expect(container.querySelector('[data-chat-row-id="m1"]')).toBeNull()
+        const addsAfterReveal = selectionAdds()
+        const removesAfterReveal = selectionRemoves()
         virtualizerState.setRange?.({ start: 0, end: 2 })
         await Promise.resolve()
         expect(container.querySelector('[data-chat-row-id="m4"]')).not.toBeNull()
+        // Virtualizer range/geometry changes while tabActive stays true must not churn selectionchange listeners.
+        expect(selectionAdds()).toBe(addsAfterReveal)
+        expect(selectionRemoves()).toBe(removesAfterReveal)
       }
       finally {
         window.getSelection()?.removeAllRanges()
