@@ -78,7 +78,11 @@ function reassignTabWorker(harness: ReturnType<typeof installTestLayoutBridge>, 
   })
 }
 
-function setup(pendingAxes: () => ReadonlySet<string> = () => new Set(), interactionRevision?: () => number) {
+function setup(
+  pendingAxes: () => ReadonlySet<string> = () => new Set(),
+  interactionRevision?: () => number,
+  onTabActivated?: (tab: import('~/stores/tab.types').Tab) => void,
+) {
   return createRoot((dispose) => {
     disposers.push(dispose)
     const harness = installTestLayoutBridge({ workspaceId: 'ws' })
@@ -102,6 +106,9 @@ function setup(pendingAxes: () => ReadonlySet<string> = () => new Set(), interac
       settingsPendingAxes: pendingAxes,
       selectWorkspace: setActiveWorkspaceId,
       focusEditor,
+      ...(onTabActivated
+        ? { onTabActivated }
+        : {}),
     })
     const onError = vi.fn()
     const origin = {
@@ -2005,5 +2012,20 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     })).toBe(true)
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     expect(sentAgent().title).toBe('second-attempt')
+  })
+
+  it('notifies onTabActivated only when a newly created tab activates', async () => {
+    const onTabActivated = vi.fn()
+    const s = setup(undefined, undefined, onTabActivated)
+
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, title: 'active-tab' } })).toBe(true)
+    expect(onTabActivated).toHaveBeenCalledTimes(1)
+    expect(onTabActivated.mock.calls[0]![0]).toMatchObject({ workspaceId: 'ws', title: 'active-tab' })
+
+    // Background opens (select: false) do not activate or request a reveal.
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, select: false, request: { ...s.request, title: 'bg-tab' } })).toBe(true)
+    expect(onTabActivated).toHaveBeenCalledTimes(1)
   })
 })

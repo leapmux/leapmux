@@ -8,14 +8,17 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_EXPANDED_WORKSPACES, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { deferred, settle } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import * as listStyles from './workspaceList.css'
@@ -71,9 +74,11 @@ interface RenderOptions {
   activeWorkspaceId?: () => string | null
   replaceOnAccountChange?: boolean
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
-  displayedTabKey?: string
+  displayedTabKey?: string | (() => string | null)
   isSynced?: () => boolean
   resolvePendingReason?: (workerId: string) => PendingReason
+  scroller?: () => HTMLElement | undefined
+  repoGitStore?: ReturnType<typeof createRepoGitStore>
 }
 
 function renderContent(options: RenderOptions = {}) {
@@ -101,7 +106,9 @@ function renderContent(options: RenderOptions = {}) {
       isArchived={options.isArchived ?? (() => false)}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
-      displayedTabKey={options.displayedTabKey ?? null}
+      displayedTabKey={typeof options.displayedTabKey === 'function'
+        ? options.displayedTabKey()
+        : options.displayedTabKey ?? null}
       isSynced={options.isSynced?.() ?? true}
       {...(options.tabItemOps !== undefined
         ? { tabItemOps: options.tabItemOps }
@@ -109,11 +116,14 @@ function renderContent(options: RenderOptions = {}) {
       {...(options.resolvePendingReason !== undefined
         ? { resolvePendingReason: options.resolvePendingReason }
         : {})}
+      {...(options.scroller !== undefined
+        ? { scroller: options.scroller }
+        : {})}
       getTileOrderForWorkspace={() => []}
       onTabClick={noop}
       isLocalWorkerFn={() => false}
       isWorkerStreamOnline={() => true}
-      repoGitStore={createRepoGitStore()}
+      repoGitStore={options.repoGitStore ?? createRepoGitStore()}
     />
   )
   render(() => {
@@ -764,5 +774,81 @@ describe('WorkspaceSectionContent current tab on load', () => {
     // Another section holds the active workspace.
     setActiveWorkspaceId('ws-archived')
     expect(options().currentRow()).toBeUndefined()
+  })
+})
+
+describe('WorkspaceSectionContent created tab reveal', () => {
+  beforeEach(() => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('u-1')
+    resetExpandedWorkspacesForTests()
+  })
+
+  afterEach(() => {
+    resetExpandedWorkspacesForTests()
+    vi.unstubAllGlobals()
+  })
+
+  it('scrolls the scroller to a newly created worktree tab and re-centers it when git metadata arrives', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+
+    const scroller = document.createElement('div')
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100)
+
+    const initialTab: Tab = {
+      type: TabType.AGENT,
+      id: 'wt-1',
+      workspaceId: 'ws-1',
+      title: 'Worktree Agent',
+      workerId: 'w1',
+      workingDir: '/repo-worktrees/alpha',
+      agentStatus: AgentStatus.STARTING,
+    }
+    const key = tabKey(initialTab)
+    const store = createTabStore({ 'ws-1': [initialTab] })
+    const [reveal, setReveal] = createSignal<TabItemOps['sidebarTabReveal']>()
+    const onHandled = vi.fn((revision: number) => {
+      setReveal(prev => (prev?.revision === revision
+        ? undefined
+        : prev))
+    })
+
+    renderContent({
+      workspaceIds: ['ws-1'],
+      activeWorkspaceId: () => 'ws-1',
+      displayedTabKey: () => key,
+      getTabsForWorkspace: store.getTabsForWorkspace,
+      resolvePendingReason: () => 'loading',
+      scroller: () => scroller,
+      tabItemOps: {
+        get sidebarTabReveal() { return reveal() },
+        onSidebarTabRevealHandled: onHandled,
+      },
+    })
+
+    const row = document.querySelector<HTMLElement>(`[data-tab-key="${key}"]`)!
+    let rowTop = 600
+    row.getBoundingClientRect = () => new DOMRect(0, rowTop - scroller.scrollTop, 200, 20)
+
+    setReveal({ workspaceId: 'ws-1', tabKey: key, revision: 1 })
+    frames.runFrames()
+    // Centered at initial DirectoryPlace position while worktree creation is still running.
+    expect(scroller.scrollTop).toBe(560)
+    expect(onHandled).not.toHaveBeenCalled()
+
+    // Git status arrives and moves the tab into its alphabetical CheckoutPlace near the top.
+    rowTop = 30
+    store.replace('ws-1', [
+      {
+        ...initialTab,
+        gitToplevel: '/repo-worktrees/alpha',
+      },
+    ])
+    frames.runFrames()
+    expect(scroller.scrollTop).toBe(-10)
+    expect(onHandled).toHaveBeenCalledExactlyOnceWith(1)
   })
 })

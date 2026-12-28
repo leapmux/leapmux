@@ -1,16 +1,7 @@
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { expansionsAbove } from './revealWorkspaceRow'
-
-/** The input that shows that the user now decides the position of the list. */
-const takeoverEvents = [
-  'wheel',
-  'touchstart',
-  'pointerdown',
-  'keydown',
-  'focusin',
-] as const
+import { centerUnlessVisible, expansionsAbove, sidebarTakeoverEvents } from './revealWorkspaceRow'
 
 export interface CurrentTabRevealOptions {
   /** The box that scrolls the list. */
@@ -76,24 +67,13 @@ export function revealCurrentTabOnLoad(options: CurrentTabRevealOptions): void {
     const observer = createRafResizeObserver(reveal)
     observer?.observe(scroller)
     observer?.observe(list)
-    for (const event of takeoverEvents)
+    for (const event of sidebarTakeoverEvents)
       scroller.addEventListener(event, finish, { capture: true, passive: true })
     onCleanup(() => {
       disposed = true
       observer?.disconnect()
-      for (const event of takeoverEvents)
+      for (const event of sidebarTakeoverEvents)
         scroller.removeEventListener(event, finish, { capture: true })
     })
   })
-}
-
-/**
- * Change only the position of `scroller`. `scrollIntoView` also scrolls the
- * boxes around it, and on a phone those hold the closed drawer.
- */
-function centerUnlessVisible(scroller: HTMLElement, row: HTMLElement): void {
-  const view = scroller.getBoundingClientRect()
-  const rect = row.getBoundingClientRect()
-  if (rect.top < view.top || rect.bottom > view.bottom)
-    scroller.scrollTop += rect.top - view.top - (view.height - rect.height) / 2
 }

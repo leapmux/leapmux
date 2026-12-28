@@ -50,7 +50,7 @@ export const tab = style({
   'maxWidth': '200px',
   'boxSizing': 'border-box',
   'borderBottom': '2px solid transparent',
-  'transition': 'border-color 150ms ease',
+  'transition': 'border-color 150ms ease, opacity 150ms ease',
   '@media': {
     '(hover: hover)': {
       ':hover': {
@@ -64,6 +64,9 @@ export const tab = style({
       color: 'var(--foreground)',
       borderBottomColor: 'var(--primary)',
       fontWeight: 'var(--font-medium)',
+    },
+    '&[data-closing="true"]': {
+      opacity: 0.6,
     },
   },
 })
@@ -160,8 +163,8 @@ globalStyle(`${tabTrailingSlot} ${tabClose}`, {
 
 // When a desktop strip tab carries a notification dot, center `tabClose` over
 // the dot and hide it at rest so the dot occupies the exact close-button slot
-// without changing tab width. Hovering, focusing `tabClose`, or closing swaps
-// them cleanly in place.
+// without changing tab width. Hovering or focusing `tabClose` swaps them
+// cleanly in place.
 globalStyle(`${tab} ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}`, {
   position: 'absolute',
   top: '50%',
@@ -191,12 +194,12 @@ globalStyle(`${tab}:hover ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClo
 })
 
 globalStyle(
-  `${tab} ${tabTrailingSlot}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingResting}`,
+  `${tab} ${tabTrailingSlot}:has(${tabClose}:focus-visible) ${tabTrailingResting}`,
   { opacity: 0 },
 )
 
 globalStyle(
-  `${tab} ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}:is(:focus-visible, [data-closing="true"])`,
+  `${tab} ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}:focus-visible`,
   {
     opacity: 1,
     pointerEvents: 'auto',
@@ -394,7 +397,7 @@ globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabTrailingSlot}`, {
   },
 })
 
-globalStyle(`[data-tile-size="compact"] ${tab}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingSlot}`, {
+globalStyle(`[data-tile-size="compact"] ${tab}:has(${tabClose}:focus-visible) ${tabTrailingSlot}`, {
   display: 'inline-flex',
 })
 
@@ -418,7 +421,7 @@ globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabClose}`, {
   },
 })
 
-globalStyle(`[data-tile-size="compact"] ${tab} ${tabClose}:is(:focus-visible, [data-closing="true"])`, {
+globalStyle(`[data-tile-size="compact"] ${tab} ${tabClose}:focus-visible`, {
   display: 'inline-flex',
 })
 
@@ -471,7 +474,7 @@ globalStyle(`[data-tile-size="minimal"] ${tab}:hover ${tabTrailingSlot}`, {
   },
 })
 
-globalStyle(`[data-tile-size="minimal"] ${tab}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingSlot}`, {
+globalStyle(`[data-tile-size="minimal"] ${tab}:has(${tabClose}:focus-visible) ${tabTrailingSlot}`, {
   display: 'inline-flex',
 })
 
@@ -487,7 +490,7 @@ globalStyle(`[data-tile-size="minimal"] ${tab}:hover ${tabClose}`, {
   },
 })
 
-globalStyle(`[data-tile-size="minimal"] ${tab} ${tabClose}:is(:focus-visible, [data-closing="true"])`, {
+globalStyle(`[data-tile-size="minimal"] ${tab} ${tabClose}:focus-visible`, {
   display: 'inline-flex',
 })
 
@@ -577,12 +580,18 @@ export const tabChip = style({
   'borderRadius': 'var(--radius-small)',
   'color': 'var(--muted-foreground)',
   'cursor': 'pointer',
+  'transition': 'opacity 150ms ease',
   '@media': {
     '(hover: hover)': {
       ':hover': {
         color: 'var(--faint-foreground)',
         backgroundColor: 'var(--lm-bg-translucent)',
       },
+    },
+  },
+  'selectors': {
+    '&[data-closing="true"]': {
+      opacity: 0.6,
     },
   },
 })
@@ -730,6 +739,7 @@ export const sheetRow = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-7)',
   cursor: 'pointer',
+  transition: 'opacity 150ms ease',
   selectors: {
     '&[data-selected="true"]': {
       color: 'var(--foreground)',
@@ -744,6 +754,9 @@ export const sheetRow = style({
       zIndex: -2,
       backgroundColor: 'var(--sidebar-selected)',
       borderRadius: 'var(--radius-pill)',
+    },
+    '&[data-closing="true"]': {
+      opacity: 0.6,
     },
   },
 })

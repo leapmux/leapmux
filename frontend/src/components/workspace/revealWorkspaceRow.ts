@@ -1,5 +1,25 @@
 import { onCleanup } from 'solid-js'
 
+/** The input that shows that the user now decides the position of the list. */
+export const sidebarTakeoverEvents = [
+  'wheel',
+  'touchstart',
+  'pointerdown',
+  'keydown',
+  'focusin',
+] as const
+
+/**
+ * Change only the position of `scroller`. `scrollIntoView` also scrolls the
+ * boxes around it, and on a phone those hold the closed drawer.
+ */
+export function centerUnlessVisible(scroller: HTMLElement, row: HTMLElement): void {
+  const view = scroller.getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  if (rect.top < view.top || rect.bottom > view.bottom)
+    scroller.scrollTop += rect.top - view.top - Math.max(0, (view.height - rect.height) / 2)
+}
+
 // Older DOM typings omit container. Browsers that support it keep the
 // surrounding drawer and document still when revealing a sidebar row.
 const scrollOptions = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const

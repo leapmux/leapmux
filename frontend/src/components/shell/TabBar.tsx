@@ -498,6 +498,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-pinned={tab().pinned
           ? 'true'
           : undefined}
+        data-closing={isClosing()
+          ? 'true'
+          : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
         onPointerDown={tapHandlers.onPointerDown}
         onPointerMove={tapHandlers.onPointerMove}
@@ -529,7 +532,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
               })}
             >
               <span class={styles.tabIcon}>
-                <TabRefIcons tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
+                <TabRefIcons
+                  tab={tab()}
+                  working={!props.archived && !isClosing() && isTabWorking(tab(), props.isWorkerStreamOnline)}
+                  closing={isClosing()}
+                />
               </span>
               <TabTooltip details={details()}>
                 <span
@@ -564,10 +571,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 icon={X}
                 class={styles.tabClose}
                 state={isClosing()
-                  ? IconButtonState.Loading
+                  ? IconButtonState.Disabled
                   : IconButtonState.Enabled}
                 data-testid="tab-close"
-                data-closing={isClosing() || undefined}
                 title="Close Tab"
                 onPointerDown={e => e.stopPropagation()}
                 onClick={(e) => {
@@ -1069,6 +1075,12 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   class={styles.tabChip}
                   data-testid="tab-chip"
                   aria-description={chip()?.details.description}
+                  data-closing={(() => {
+                    const tab = chip()?.tab
+                    return tab && props.closingTabKeys?.has(tabKey(tab))
+                      ? 'true'
+                      : undefined
+                  })()}
                   aria-haspopup="dialog"
                   aria-expanded={isSheetOpen()}
                   onClick={() => mobile().onToggleSheet()}
@@ -1088,23 +1100,30 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       </span>
                     )}
                   >
-                    {current => (
-                      <>
-                        <span class={styles.tabIcon}>
-                          <TabRefIcons tab={current().tab} working={!props.archived && isTabWorking(current().tab, props.isWorkerStreamOnline)} />
-                        </span>
-                        <TabTooltip details={current().details}>
-                          <span class={styles.mobileClippedLabel}>{current().details.title}</span>
-                        </TabTooltip>
-                        <TabStatusBadge details={current().details} layout="chip" />
-                        <Show when={current().tab.hasNotification}>
-                          <NotificationDot testId="tab-notification" />
-                        </Show>
-                        <Show when={current().tab.pinned}>
-                          <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
-                        </Show>
-                      </>
-                    )}
+                    {(current) => {
+                      const isChipClosing = () => props.closingTabKeys?.has(tabKey(current().tab)) ?? false
+                      return (
+                        <>
+                          <span class={styles.tabIcon}>
+                            <TabRefIcons
+                              tab={current().tab}
+                              working={!props.archived && !isChipClosing() && isTabWorking(current().tab, props.isWorkerStreamOnline)}
+                              closing={isChipClosing()}
+                            />
+                          </span>
+                          <TabTooltip details={current().details}>
+                            <span class={styles.mobileClippedLabel}>{current().details.title}</span>
+                          </TabTooltip>
+                          <TabStatusBadge details={current().details} layout="chip" />
+                          <Show when={current().tab.hasNotification}>
+                            <NotificationDot testId="tab-notification" />
+                          </Show>
+                          <Show when={current().tab.pinned}>
+                            <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
+                          </Show>
+                        </>
+                      )
+                    }}
                   </Show>
                   <span class="badge compact" data-variant="secondary" data-testid="tab-chip-count">{items().length}</span>
                   <ChevronDown size={14} class={styles.tabChipChevron} />

@@ -696,6 +696,10 @@ export const AppShell: Component = () => {
     })
   })
 
+  let sidebarTabRevealRevision = 0
+  const [sidebarTabReveal, setSidebarTabReveal] = createSignal<TabItemOps['sidebarTabReveal']>()
+  onCleanup(auth.onAccountEnd(() => setSidebarTabReveal(undefined)))
+
   const creation = useTabCreation({
     userId: hubUserId,
     state: layoutState,
@@ -710,6 +714,13 @@ export const AppShell: Component = () => {
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
     focusEditor,
+    onTabActivated: (tab) => {
+      setSidebarTabReveal({
+        workspaceId: tab.workspaceId,
+        tabKey: tabKey(tab),
+        revision: ++sidebarTabRevealRevision,
+      })
+    },
   })
 
   const sshGatewayWorkerIds = createMemo<Set<string>>(() => {
@@ -2814,6 +2825,7 @@ export const AppShell: Component = () => {
         if (focus === 'sidebar' && tab.tileId && tabKey(tab) === activeTabIdentity())
           drafts.revealSelectedTab(tab.tileId, tabKey(tab))
       }
+      setSidebarTabReveal(undefined)
       setSidebarFocusRequest({
         workspaceId: row.id,
         tabKey: tab
@@ -3502,6 +3514,12 @@ export const AppShell: Component = () => {
       },
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
+      get sidebarTabReveal() { return sidebarTabReveal() },
+      onSidebarTabRevealHandled: (revision) => {
+        setSidebarTabReveal(prev => (prev?.revision === revision
+          ? undefined
+          : prev))
+      },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       registerEditing: tabOps.setIsTabEditing,
       get mobileDrawerOpen() { return isMobileLayout() && (mobileOverlay() === 'left' || mobileOverlay() === 'right') },

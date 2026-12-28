@@ -441,6 +441,12 @@ export interface AgentRestartAction {
   run: () => void
 }
 
+export interface SidebarTabRevealRequest {
+  workspaceId: string
+  tabKey: string
+  revision: number
+}
+
 export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   onClose?: (tab: Tab) => void
@@ -470,5 +476,7 @@ export interface TabItemOps {
   onLocateTab?: (tab?: Tab) => void
   sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean } | undefined
   onSidebarRevealHandled?: () => void
+  sidebarTabReveal?: SidebarTabRevealRequest | undefined
+  onSidebarTabRevealHandled?: (revision: number) => void
   closingKeys?: Set<string>
 }

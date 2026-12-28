@@ -333,18 +333,22 @@ describe('WorkspaceTabTree interactions', () => {
     expect(screen.queryByTestId('workspace-tab-close')).not.toBeInTheDocument()
   })
 
-  it('disables the close control while a close is in flight', () => {
+  it('shows a leading closing spinner, marks the row closing, and disables close while a close is in flight', () => {
+    const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
     renderTree(() => (
       <WorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
-          makeTab(TabType.AGENT, 'a1', 'Agent 1'),
+          {
+            ...makeTab(TabType.AGENT, 'a1', 'Agent 1'),
+            agentStatus: AgentStatus.ACTIVE,
+          } as Tab,
         ]}
         activeTabKey={null}
         onTabClick={() => {}}
         tabItemOps={{
           onClose: () => {},
-          closingKeys: new Set([`${TabType.AGENT}:a1`]),
+          get closingKeys() { return closingKeys() },
         }}
         isLocalWorkerFn={() => false}
         isWorkerStreamOnline={() => true}
@@ -352,7 +356,18 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
 
-    expect(screen.getByTestId('workspace-tab-close')).toBeDisabled()
+    const leaf = screen.getByTestId('tab-tree-leaf')
+    const closeBtn = screen.getByTestId('workspace-tab-close')
+    expect(leaf).toHaveAttribute('data-closing', 'true')
+    expect(within(leaf).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(leaf.querySelector('[data-working]')).toBeNull()
+    expect(closeBtn).toBeDisabled()
+    expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
+
+    setClosingKeys(new Set<string>())
+    expect(leaf).not.toHaveAttribute('data-closing')
+    expect(within(leaf).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closeBtn).not.toBeDisabled()
   })
 
   it('renames non-file tabs when tabItemOps.onRename is provided', async () => {

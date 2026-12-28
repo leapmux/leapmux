@@ -661,21 +661,43 @@ describe('tabBar archived prop', () => {
     expect(closeButtons).toHaveLength(3)
   })
 
-  it('disables the close button while a persisted tab close is in flight', () => {
-    const tabs = [
-      makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
+  it('shows a leading closing spinner, marks the tab row closing, and disables close without a second spinner', () => {
+    const tabs: Tab[] = [
+      {
+        ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
+        agentStatus: AgentStatus.ACTIVE,
+      } as Tab,
     ]
+    const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
+    const onClose = vi.fn()
     render(() => (
       <PreferencesProvider>
         <TabBar
           {...defaultProps}
           tabs={tabs}
-          closingTabKeys={new Set([`${TabType.AGENT}:a1`])}
+          onClose={onClose}
+          closingTabKeys={closingKeys()}
           archived={false}
         />
       </PreferencesProvider>
     ))
-    expect(screen.getByTestId('tab-close')).toBeDisabled()
+    const row = screen.getByTestId('tab')
+    const closeBtn = screen.getByTestId('tab-close')
+    expect(row).toHaveAttribute('data-closing', 'true')
+    expect(within(row).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(row.querySelector('[data-working]')).toBeNull()
+    expect(closeBtn).toBeDisabled()
+    expect(closeBtn).not.toHaveAttribute('data-closing')
+    expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
+
+    fireEvent.click(closeBtn)
+    fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    setClosingKeys(new Set<string>())
+    expect(row).not.toHaveAttribute('data-closing')
+    expect(within(row).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closeBtn).not.toBeDisabled()
   })
 
   it('hides close buttons for all tab types when archived is true', () => {
@@ -1407,6 +1429,7 @@ describe('tabBar mobile variant', () => {
     showAddButton?: boolean
     archived?: boolean
     initialOverlay?: MobileOverlay
+    closingTabKeys?: () => Set<string>
   }
 
   /**
@@ -1430,6 +1453,9 @@ describe('tabBar mobile variant', () => {
           activeTabKey={activeTabKey}
           {...(opts.archived !== undefined
             ? { archived: opts.archived }
+            : {})}
+          {...(opts.closingTabKeys !== undefined
+            ? { closingTabKeys: opts.closingTabKeys() }
             : {})}
           onSelect={opts.onSelect ?? noop}
           onClose={opts.onClose ?? noop}
@@ -1484,6 +1510,40 @@ describe('tabBar mobile variant', () => {
     expect(chip).toHaveTextContent('Agent Olivia')
     expect(chip).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByTestId('tab-chip-count')).toHaveTextContent('2')
+  })
+
+  it('shows closing feedback on the mobile chip and sheet row without a second spinner on close', () => {
+    const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
+    const tabs: Tab[] = [
+      { ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'), agentStatus: AgentStatus.ACTIVE } as Tab,
+      makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
+    ]
+    renderMobileTabBar(tabs, `${TabType.AGENT}:a1`, {
+      initialOverlay: 'sheet',
+      closingTabKeys: closingKeys,
+    })
+
+    const chip = screen.getByTestId('tab-chip')
+    expect(chip).toHaveAttribute('data-closing', 'true')
+    expect(within(chip).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(chip.querySelector('[data-working]')).toBeNull()
+
+    const [closingRow, idleRow] = screen.getAllByTestId('tab-sheet-row')
+    expect(closingRow).toHaveAttribute('data-closing', 'true')
+    expect(within(closingRow!).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+    expect(closingRow!.querySelector('[data-working]')).toBeNull()
+    const closeBtn = within(closingRow!).getByTestId('tab-close')
+    expect(closeBtn).toBeDisabled()
+    expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
+    expect(idleRow).not.toHaveAttribute('data-closing')
+    expect(within(idleRow!).queryByTestId('tab-closing-spinner')).toBeNull()
+
+    setClosingKeys(new Set<string>())
+    expect(chip).not.toHaveAttribute('data-closing')
+    expect(within(chip).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closingRow).not.toHaveAttribute('data-closing')
+    expect(within(closingRow!).queryByTestId('tab-closing-spinner')).toBeNull()
+    expect(closeBtn).not.toBeDisabled()
   })
 
   it('keeps no sheet rows mounted while the sheet is closed, and none reachable by Tab', () => {
@@ -2814,14 +2874,21 @@ it('shares the trailing slot between NotificationDot and tab close button on des
   expect(slot).not.toBeNull()
   expect(closeBtn.closest(`.${tabBarStyles.tabTrailingSlot}`)).toBe(slot)
   expect(dot.className).toContain(tabBarStyles.tabTrailingResting)
+  expect(markedRow).not.toHaveAttribute('data-closing')
   expect(closeBtn).not.toHaveAttribute('data-closing')
 
-  // Closing marks the close button so CSS keeps the spinner visible over the dot.
+  // Closing marks the tab row and swaps the leading icon to a spinner without duplicating a spinner in close.
   setClosingKeys(new Set([
     tabKey(markedAgent),
   ]))
-  expect(closeBtn).toHaveAttribute('data-closing', 'true')
+  expect(markedRow).toHaveAttribute('data-closing', 'true')
+  expect(within(markedRow!).getByTestId('tab-closing-spinner')).toBeInTheDocument()
+  expect(closeBtn).toBeDisabled()
+  expect(closeBtn).not.toHaveAttribute('data-closing')
+  expect(closeBtn.querySelector('.lucide-loader-circle')).toBeNull()
   setClosingKeys(new Set<string>())
+  expect(markedRow).not.toHaveAttribute('data-closing')
+  expect(within(markedRow!).queryByTestId('tab-closing-spinner')).toBeNull()
 
   // Quiet tabs still place the close button in the same trailing slot.
   expect(within(quietRow!).queryByTestId('tab-notification')).toBeNull()

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { base as iconButtonBase } from '../common/IconButton.css'
 import { primaryAction } from '../tree/sidebarActions.css'
 import { leafNode } from './workspaceTabTree.css'
@@ -51,5 +52,10 @@ describe('workspaceTabTree.css.ts', () => {
     finally {
       row.remove()
     }
+  })
+
+  it('dims leafNode when data-closing is true', () => {
+    const block = extractStyleCallBlock(moduleSource, 'leafNode')
+    expect(block).toMatch(/'&\[data-closing="true"\]':\s*\{\s*opacity:\s*0\.6,?\s*\}/)
   })
 })

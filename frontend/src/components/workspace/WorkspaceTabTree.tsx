@@ -580,6 +580,9 @@ const TabLeaf: Component<{
       data-pinned={props.tab.pinned
         ? 'true'
         : undefined}
+      data-closing={props.isClosing
+        ? 'true'
+        : undefined}
       data-contains-current={props.containsCurrent || undefined}
       aria-current={props.isActive ? 'true' : undefined}
       data-active={props.isActive ? 'true' : 'false'}
@@ -630,7 +633,14 @@ const TabLeaf: Component<{
           {tabDisplayLabel(props.tab)}
         </span>
       </Show>
-      <TabRefIcons tab={props.tab} working={props.isWorking} typeIconClass={css.tabIcon} />
+      <TabRefIcons
+        tab={props.tab}
+        working={props.isWorking && !props.isClosing}
+        {...(props.isClosing !== undefined
+          ? { closing: props.isClosing }
+          : {})}
+        typeIconClass={css.tabIcon}
+      />
       <Show
         when={!isEditing()}
         fallback={(
@@ -679,7 +689,7 @@ const TabLeaf: Component<{
             size="md"
             class={primaryAction}
             title="Close Tab"
-            state={props.isClosing ? IconButtonState.Loading : IconButtonState.Enabled}
+            state={props.isClosing ? IconButtonState.Disabled : IconButtonState.Enabled}
             data-testid="workspace-tab-close"
             onPointerDown={e => e.stopPropagation()}
             onClick={(e) => {

@@ -120,6 +120,8 @@ export interface UseTabCreationOptions {
   settingsPendingAxes: (id: string) => ReadonlySet<string>
   selectWorkspace: (id: string) => void
   focusEditor: (isCurrent?: () => boolean) => void
+  /** Called after a newly created tab is observed and activated in the shell. */
+  onTabActivated?: (tab: Tab) => void
 }
 
 interface AccountLifetime {
@@ -593,6 +595,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             options.selection.setActive(tab)
             if (tab.tileId)
               focusTile(options.layoutStore, options.floatingWindowStore, tab.tileId, tab.workspaceId)
+            runLocalCallback(() => options.onTabActivated?.(tab))
           }
           runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)

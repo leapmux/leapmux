@@ -47,4 +47,12 @@ describe('spinner', () => {
     const tagged = container.querySelector('[data-testid="my-spinner"]')
     expect(tagged).not.toBeNull()
   })
+
+  it('appends a custom class alongside the shared spin class', () => {
+    const { container } = render(() => <Spinner class="extra-slot" />)
+    const svg = container.querySelector('svg')!
+    const className = svg.getAttribute('class') ?? ''
+    expect(className).toMatch(/\b\w*spinner\w*\b/)
+    expect(svg.classList.contains('extra-slot')).toBe(true)
+  })
 })

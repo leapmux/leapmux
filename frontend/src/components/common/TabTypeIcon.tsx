@@ -13,6 +13,7 @@ import Terminal from 'lucide-solid/icons/terminal'
 import { Match, Show, Switch } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
+import { Spinner } from '~/components/common/Spinner'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { isSubagentTab } from '~/stores/tab.helpers'
 import { isAgentTab } from '~/stores/tab.types'
@@ -25,6 +26,8 @@ export interface TabTypeIconProps {
   class?: string
   /** Applies the rotating comet-frame indicator on agent and terminal icons. */
   working?: boolean
+  /** Replaces the tab type icon with a spinner while a tab close is in flight. */
+  closing?: boolean
 }
 
 /**
@@ -49,92 +52,103 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
     ? { class: props.class }
     : {})
   return (
-    <Switch>
-      <Match when={isAgentTab(props.tab)
-        ? props.tab
-        : false}
-      >
-        {(tab) => {
-          // Spread-ready provider, as a GETTER like `classProps` below: the
-          // row updates in place (the tree's fingerprint skips provider
-          // changes), so the read must stay in the spread's reactive scope.
-          // One read per evaluation keeps presence and value decided
-          // together -- a second `tab().agentProvider` beside the first
-          // could not be narrowed.
-          const providerProps = () => {
-            const provider = tab().agentProvider
-            return provider !== undefined
-              ? { provider }
-              : {}
-          }
-          return (
-            <span
-              class={styles.wrapper}
-              classList={{ [styles.working]: props.working }}
-              data-working={props.working
-                ? 'true'
-                : undefined}
-            >
-              <Show when={props.working}>
-                <span
-                  class={styles.workingFrame}
-                  aria-hidden="true"
-                  onAnimationStart={syncWorkingAnimationPhase}
-                />
-              </Show>
-              <AgentProviderIcon
-                {...providerProps()}
-                size={iconSize[tokenSize()]}
-                {...classProps()}
-              />
-              <Show when={isSubagentTab(tab())}>
-                <span class={styles.subagentOverlay}>
-                  <CornerDownRight size={Math.round(iconSize[tokenSize()] * 0.6)} />
-                </span>
-              </Show>
-            </span>
-          )
-        }}
-      </Match>
-      <Match when={props.tab.type === TabType.FILE}>
-        <Icon icon={FileText} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.IMAGE}>
-        <Icon icon={ImageIcon} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.ARTIFACT}>
-        <Icon icon={FileChartColumn} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.ARTIFACT_GROUP}>
-        <Icon icon={Folder} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.ARTIFACTS}>
-        <Icon icon={Library} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.USAGE}>
-        <Icon icon={BarChart3} size={tokenSize()} {...classProps()} />
-      </Match>
-      <Match when={props.tab.type === TabType.TERMINAL}>
-        <span
-          class={styles.wrapper}
-          classList={{ [styles.working]: props.working }}
-          data-working={props.working
-            ? 'true'
-            : undefined}
+    <Show
+      when={!props.closing}
+      fallback={(
+        <Spinner
+          size={tokenSize()}
+          data-testid="tab-closing-spinner"
+          {...classProps()}
+        />
+      )}
+    >
+      <Switch>
+        <Match when={isAgentTab(props.tab)
+          ? props.tab
+          : false}
         >
-          <Show when={props.working}>
-            <span
-              class={styles.workingFrame}
-              aria-hidden="true"
-              onAnimationStart={syncWorkingAnimationPhase}
-            />
-          </Show>
-          <Icon icon={Terminal} size={tokenSize()} {...classProps()} />
-        </span>
-      </Match>
-      <Match when={props.tab.type === TabType.BROWSER}>
-        <Icon icon={Globe} size={tokenSize()} {...classProps()} />
-      </Match>
-    </Switch>
+          {(tab) => {
+            // Spread-ready provider, as a GETTER like `classProps` below: the
+            // row updates in place (the tree's fingerprint skips provider
+            // changes), so the read must stay in the spread's reactive scope.
+            // One read per evaluation keeps presence and value decided
+            // together -- a second `tab().agentProvider` beside the first
+            // could not be narrowed.
+            const providerProps = () => {
+              const provider = tab().agentProvider
+              return provider !== undefined
+                ? { provider }
+                : {}
+            }
+            return (
+              <span
+                class={styles.wrapper}
+                classList={{ [styles.working]: props.working }}
+                data-working={props.working
+                  ? 'true'
+                  : undefined}
+              >
+                <Show when={props.working}>
+                  <span
+                    class={styles.workingFrame}
+                    aria-hidden="true"
+                    onAnimationStart={syncWorkingAnimationPhase}
+                  />
+                </Show>
+                <AgentProviderIcon
+                  {...providerProps()}
+                  size={iconSize[tokenSize()]}
+                  {...classProps()}
+                />
+                <Show when={isSubagentTab(tab())}>
+                  <span class={styles.subagentOverlay}>
+                    <CornerDownRight size={Math.round(iconSize[tokenSize()] * 0.6)} />
+                  </span>
+                </Show>
+              </span>
+            )
+          }}
+        </Match>
+        <Match when={props.tab.type === TabType.FILE}>
+          <Icon icon={FileText} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.IMAGE}>
+          <Icon icon={ImageIcon} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.ARTIFACT}>
+          <Icon icon={FileChartColumn} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.ARTIFACT_GROUP}>
+          <Icon icon={Folder} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.ARTIFACTS}>
+          <Icon icon={Library} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.USAGE}>
+          <Icon icon={BarChart3} size={tokenSize()} {...classProps()} />
+        </Match>
+        <Match when={props.tab.type === TabType.TERMINAL}>
+          <span
+            class={styles.wrapper}
+            classList={{ [styles.working]: props.working }}
+            data-working={props.working
+              ? 'true'
+              : undefined}
+          >
+            <Show when={props.working}>
+              <span
+                class={styles.workingFrame}
+                aria-hidden="true"
+                onAnimationStart={syncWorkingAnimationPhase}
+              />
+            </Show>
+            <Icon icon={Terminal} size={tokenSize()} {...classProps()} />
+          </span>
+        </Match>
+        <Match when={props.tab.type === TabType.BROWSER}>
+          <Icon icon={Globe} size={tokenSize()} {...classProps()} />
+        </Match>
+      </Switch>
+    </Show>
   )
 }

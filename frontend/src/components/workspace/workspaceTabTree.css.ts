@@ -8,9 +8,15 @@ export const treeWrapper = style({
 
 export const leafNode = style({
   'containerType': 'inline-size',
+  'transition': 'opacity 150ms ease',
   ':focus-visible': {
     outline: '2px solid var(--sidebar-focus)',
     outlineOffset: '-2px',
+  },
+  'selectors': {
+    '&[data-closing="true"]': {
+      opacity: 0.6,
+    },
   },
 })
 
