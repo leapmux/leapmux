@@ -12,6 +12,7 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
+import { tabStatusDescription } from '~/lib/tabStatus'
 import { browserUrlHost } from '~/lib/url'
 import { repoKey, repoKeyFromTab, upsertRepoGitFromProtoStatus } from './repoGit'
 import { isAgentTab, isBrowserTab, isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
@@ -850,7 +851,7 @@ export function tabTooltipShowWhen(tab: Tab): 'always' | 'clipped' {
  * Unified progress of a tab, shared by the tab bar and the workspaces sidebar.
  *
  * Merges the two progress sources into one model: explicit `tabStatus`
- * (`leapmux control tab status set`) takes precedence when it reports a
+ * (`leapmux tab status set`) takes precedence when it reports a
  * percentage, falling back to terminal OSC 9;4 progress (`progressState` and
  * `progressPercent`).
  */
@@ -859,7 +860,7 @@ export interface TabProgressView {
   percent: number | undefined
   /** True when the reporter indicates ongoing work of no known percent. */
   indeterminate: boolean
-  /** Semantic tone that colors the translucent row wash. */
+  /** Tone of the progress fill. */
   tone: TabStatusToneName
   /** Accessible name for the progressbar (`tabStatus.text`, or `'Terminal progress'`). */
   label: string
@@ -879,7 +880,7 @@ function terminalProgressTone(state: TerminalProgress_State): TabStatusToneName 
 }
 
 /**
- * Derive the unified progress wash for `tab`, or `undefined` when neither
+ * Derive progress for `tab`, or `undefined` when neither
  * `tabStatus` nor terminal OSC 9;4 reports progress.
  */
 export function tabProgressView(tab: Tab): TabProgressView | undefined {
@@ -908,6 +909,42 @@ export function tabProgressView(tab: Tab): TabProgressView | undefined {
       ? 'In progress'
       : `${percent}%`,
   }
+}
+
+/** The badge and the focusable tab share the same full status description. */
+export function tabBadgeView(tab: Tab) {
+  const status = tab.tabStatus
+  const progress = tabProgressView(tab)
+  if (!status && !progress)
+    return undefined
+
+  // A text-only status can accompany independent terminal progress. Keep both
+  // descriptions and let the terminal supply the fill even when their tones differ.
+  const terminalProgress = status?.progressPercent === undefined ? progress : undefined
+  const paused = terminalProgress?.tone === 'warning'
+  const parts: string[] = []
+  if (status)
+    parts.push(tabStatusDescription(status))
+  if (terminalProgress) {
+    const label = paused ? 'Paused' : terminalProgress.tone === 'error' ? 'Error' : terminalProgress.label
+    parts.push(`${label} (${terminalProgress.valueText})`)
+  }
+  return {
+    text: status?.text,
+    tone: status && status.tone !== 'neutral' ? status.tone : progress?.tone ?? 'neutral',
+    paused,
+    progress,
+    description: parts.join(', '),
+  }
+}
+
+export type TabBadgeView = NonNullable<ReturnType<typeof tabBadgeView>>
+
+/** Include the pin even when the tab also reports progress. */
+export function tabAriaDescription(pinned: boolean | undefined, badge: TabBadgeView | undefined): string | undefined {
+  if (!pinned)
+    return badge?.description
+  return badge ? `Pinned, ${badge.description}` : 'Pinned'
 }
 
 /**

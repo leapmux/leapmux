@@ -2,15 +2,15 @@ import type { Page } from '@playwright/test'
 import { agentTabs, terminalTabs } from './ui'
 
 /**
- * The parts of a tab that are chrome, not label: the close button, the notification badge, the remote badge, and the
- * progress ring. A closed popover keeps its menu items in the tab, so every `[popover]` is chrome also.
+ * The parts of a tab that are chrome, not label: the close button, notifications, the remote badge and the status badge.
+ * A closed popover keeps its menu items in the tab, so every `[popover]` is chrome also.
  * One list serves every tab type, so a badge that one type gains cannot leak into the label of that type only.
  */
 export const TAB_CHROME_SELECTOR = [
   '[data-testid="tab-close"]',
   '[data-testid="tab-notification"]',
   '[data-testid="tab-remote-badge"]',
-  '[data-testid="tab-progress"]',
+  '[data-testid="tab-status"]',
   '[popover]',
 ].join(', ')
 

@@ -31,7 +31,11 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 
 When a tab bar has more tabs than fit, scroll it with the mouse wheel.
 
-A dot on a tab marks something that you did not see yet. The dot disappears when you open the tab. A script or an agent can also show a short status and its progress on a tab (see [Commands Inside a Tab](/docs/cli/inside-a-tab/)).
+The tab bar underlines the selected tab. A checkmark identifies the current tab in the sidebar and in the list on a phone.
+
+A dot on a tab marks something that you did not see yet. The dot disappears when you open the tab.
+
+A script or an agent can [show a status on its tab](/docs/cli/inside-a-tab/). When it reports a percentage, the badge fills as the work progresses. Hover over the badge to read the full status. On a phone, tap the tab name to see the percentage that the ring shows.
 
 ## Tab notifications
 

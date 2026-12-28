@@ -2641,7 +2641,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
   })
 })
 
-// The status a process reported (`leapmux control tab status set`), beside
+// The status a process reported (`leapmux tab status set`), beside
 // the tab's title in the sidebar, as in the tab strip.
 describe('WorkspaceTabTree tab status', () => {
   function renderTabs(tabs: () => Tab[]) {
@@ -2673,8 +2673,9 @@ describe('WorkspaceTabTree tab status', () => {
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'success')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Migrating rows')
-    const progress = within(builder).getByRole('progressbar', { name: 'Migrating rows' })
-    expect(progress, 'a progress of 0 still draws the wash').toHaveAttribute('aria-valuenow', '0')
+    const progress = within(status).getByRole('progressbar', { name: 'Migrating rows' })
+    expect(status).toHaveTextContent('0%')
+    expect(progress).toHaveAttribute('aria-valuenow', '0')
     expect(progress).toHaveAttribute('data-tone', 'success')
     expect(within(quiet).queryByTestId('tab-status')).toBeNull()
     expect(within(quiet).queryByRole('progressbar')).toBeNull()

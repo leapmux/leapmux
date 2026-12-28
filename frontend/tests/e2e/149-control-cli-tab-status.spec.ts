@@ -1,5 +1,5 @@
 /**
- * End-to-end coverage of `leapmux control tab status`.
+ * End-to-end coverage of `leapmux tab status`.
  *
  * Go tests cover the request, the validation and the Worker's store. This spec
  * runs the CLI against the real Hub and Worker, and observes the status beside
@@ -7,12 +7,16 @@
  * the Worker answers from its bootstrap replay, and after a clear.
  */
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { contrast } from '~/styles/colorMath'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { tabbarLabels } from './helpers/tabLabels'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { tabById, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
+import { typeInTerminal } from './helpers/terminal'
+import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { openTerminalViaUI, sidebarLeafLabels, stableBox, tabById, terminalTabs, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 
 /** The sidebar row of one tab, below the visible row of its workspace. */
@@ -20,9 +24,36 @@ function sidebarLeaf(page: Page, workspaceId: string, tabId: string) {
   return workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(tabId)}`)
 }
 
+/** Measure the painted fill as well as its track. Both must stay inside the badge. */
+async function expectBadgeProgress(row: Locator, percent: number) {
+  const badge = row.getByTestId('tab-status')
+  const track = badge.getByRole('progressbar')
+  await expect(track).toHaveAttribute('aria-valuenow', String(percent))
+  await expect(badge.getByTestId('tab-status-value')).toHaveText(`${percent}%`)
+  await expect(badge.getByTestId('tab-status-value')).toBeVisible()
+  const box = await stableBox(badge)
+  expect(await track.boundingBox()).toEqual(box)
+  expect(box.width).toBeLessThan((await stableBox(row)).width)
+  await expect.poll(() => track.evaluate(el => Number.parseFloat(getComputedStyle(el, '::before').width)))
+    .toBeCloseTo(box.width * percent / 100, 1)
+}
+
+async function expectProgressRing(row: Locator) {
+  const badge = row.getByTestId('tab-status')
+  const ring = badge.getByRole('progressbar')
+  await expect(ring).toHaveAttribute('aria-valuenow', '60')
+  await expect(ring).toHaveCSS('background-image', /conic-gradient.*60%/)
+  await expect(ring).toHaveCSS('mask-image', /radial-gradient/)
+  await expect(badge.getByTestId('tab-status-text')).toBeHidden()
+  await expect(badge.getByTestId('tab-status-value')).toBeHidden()
+  const box = await stableBox(ring)
+  expect(box.width).toBe(14)
+  expect(box.height).toBe(14)
+}
+
 test.describe('control CLI tab status', () => {
-  test('keeps the progress wash across the tab and the status badge beside a long title and the close button', async ({ page, leapmuxServer }) => {
-    const { agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
+  test('keeps progress inside the badge beside a long title and clear of the close button', async ({ page, leapmuxServer }) => {
+    const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
       agentTitles: [
         '#783 feat(agent): Restore the workspace after a long interruption',
         'CI Fix Loop',
@@ -45,23 +76,89 @@ test.describe('control CLI tab status', () => {
       '--progress',
       '60',
     ])
-    const wash = tab.getByRole('progressbar')
-    await expect(wash).toBeVisible()
-    await expect(wash).toHaveAttribute('aria-valuenow', '60')
+    await expectBadgeProgress(tab, 60)
+    await expect(tab.getByTestId('tab-status-text')).toBeHidden()
+    await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Running the tests (60%)')
     const row = page.getByTestId('tab-bar').filter({ has: tab }).locator('../..')
     for (const width of [1280, 1645]) {
       await page.setViewportSize({ width, height: 800 })
       await test.info().attach(`tab-strip-${width}`, { body: await row.screenshot(), contentType: 'image/png' })
-      const tabBox = await tab.boundingBox()
-      const badge = await tab.getByTestId('tab-status').boundingBox()
-      const progress = await wash.boundingBox()
-      const close = await tab.getByTestId('tab-close').boundingBox()
-      if (!tabBox || !badge || !progress || !close)
-        throw new Error('The tab must show its badge, progress and close button.')
-      expect(progress.x).toBeGreaterThanOrEqual(tabBox.x - 1)
-      expect(progress.x + progress.width).toBeLessThanOrEqual(tabBox.x + tabBox.width + 1)
+      const title = await stableBox(tab.getByRole('tab'))
+      const badge = await stableBox(tab.getByTestId('tab-status'))
+      const close = await stableBox(tab.getByTestId('tab-close'))
+      expect(title.width).toBeGreaterThan(50)
+      expect(title.x + title.width).toBeLessThan(badge.x)
       expect(badge.x + badge.width).toBeLessThan(close.x)
     }
+
+    await tabById(page, agentIds[1]!).click()
+    await expect(tab).toHaveAttribute('aria-selected', 'false')
+    await expectBadgeProgress(tab, 60)
+    const leaf = sidebarLeaf(page, workspaceId, agentId)
+    await expect(leaf).toHaveAttribute('data-active', 'false')
+    await expectBadgeProgress(leaf, 60)
+    await expect(leaf.getByTestId('tab-status-text')).toBeHidden()
+    await leaf.hover()
+    const hoveredBadge = await stableBox(leaf.getByTestId('tab-status'))
+    const close = await stableBox(leaf.getByTestId('workspace-tab-close'))
+    expect(hoveredBadge.x + hoveredBadge.width).toBeLessThanOrEqual(close.x)
+    await test.info().attach('inactive-sidebar', { body: await leaf.screenshot(), contentType: 'image/png' })
+
+    const { root_node_id: rootId } = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+    await runCLI(cli, ['tile', 'make-grid', rootId, '--rows', '1', '--cols', '3'])
+    await page.setViewportSize({ width: 1006, height: 800 })
+    await expectProgressRing(tab)
+  })
+
+  test('shows terminal progress without a status and restores it after an explicit percentage clears', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    await openTerminalViaUI(page)
+    const tab = terminalTabs(page).first()
+    const id = await tab.getAttribute('data-tab-id')
+    if (!id)
+      throw new Error('The terminal tab has no ID.')
+    const leaf = sidebarLeaf(page, authenticatedWorkspace.workspaceId, id)
+    const title = await tab.getByRole('tab').getAttribute('aria-label')
+    await typeInTerminal(page, 'printf "\\033]9;4;4;94\\a"')
+    await expectBadgeProgress(tab, 94)
+    await expectBadgeProgress(leaf, 94)
+    await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Paused (94%)')
+    expect(await tabbarLabels(page, 'terminal')).toEqual([title])
+
+    await runCLI(cli, ['tab', 'status', 'set', id, 'Restarting', '--progress', '0'])
+    await expectBadgeProgress(tab, 0)
+    await runCLI(cli, ['tab', 'status', 'clear', id])
+    await expectBadgeProgress(tab, 94)
+    await typeInTerminal(page, 'printf "\\033]9;4;0\\a"')
+    await expect(tab.getByTestId('tab-status')).toHaveCount(0)
+    await expect(leaf.getByTestId('tab-status')).toHaveCount(0)
+  })
+
+  test.describe('phone', () => {
+    test.use(COARSE_POINTER_METRICS)
+
+    test('shows a ring in the chip and the full badge in the tab sheet', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      await runCLI(cli, ['tab', 'status', 'set', authenticatedWorkspace.agentId, 'Testing', '--progress', '60'])
+      const chip = page.getByTestId('tab-chip')
+      await expectProgressRing(chip)
+      await expect(chip).toHaveAccessibleDescription('Testing (60%)')
+      await chip.tap()
+      const row = page.getByTestId('tab-sheet-row').and(page.locator(tabIdSelector(authenticatedWorkspace.agentId)))
+      await expect(row).toBeInViewport()
+      await expect(row.getByTestId('tab-status-text')).toBeVisible()
+      await expectBadgeProgress(row, 60)
+      await expect(row.getByRole('tab', { selected: true })).toHaveAccessibleDescription('Testing (60%)')
+      // The context menu reserves ::before for long-press feedback.
+      const highlight = await row.evaluate((el) => {
+        const style = getComputedStyle(el, '::after')
+        return { opacity: style.opacity, color: style.backgroundColor, content: style.content }
+      })
+      expect(highlight.content).not.toBe('none')
+      expect(highlight.color).not.toBe('rgba(0, 0, 0, 0)')
+      expect(highlight.opacity).toBe('1')
+      await test.info().attach('status-sheet', { body: await page.getByTestId('tab-sheet').screenshot(), contentType: 'image/png' })
+    })
   })
 
   test('shows the status and its progress on the tab, and clear removes it', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -91,10 +188,25 @@ test.describe('control CLI tab status', () => {
       await test.info().attach(row === tab
         ? 'status-tab'
         : 'status-leaf', { body: await row.screenshot(), contentType: 'image/png' })
-      const progress = row.getByRole('progressbar')
-      await expect(progress).toHaveAttribute('aria-valuenow', '40')
-      await expect(progress).toHaveAttribute('data-tone', 'warning')
+      await expectBadgeProgress(row, 40)
+      await expect(status.getByRole('progressbar')).toHaveAttribute('data-tone', 'warning')
     }
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+      const colors = await tab.getByTestId('tab-status').evaluate((el) => {
+        const style = getComputedStyle(el)
+        const fill = getComputedStyle(el.querySelector('[role="progressbar"]')!, '::before')
+        return { text: style.color, empty: style.backgroundColor, filled: fill.backgroundColor, duration: fill.transitionDuration }
+      })
+      // Oat sets every reduced-motion transition to 0.01ms. Chromium reports seconds.
+      expect(Number.parseFloat(colors.duration)).toBeLessThanOrEqual(0.00001)
+      expect(colors.filled).not.toBe(colors.empty)
+      expect(contrast(colors.text, colors.filled)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(colors.text, colors.empty)).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(await sidebarLeafLabels(page, workspaceId)).toEqual([await tab.getByRole('tab').getAttribute('aria-label')])
 
     // A window that opens later shows the status too: the Worker replays each
     // status that is set when the window subscribes.

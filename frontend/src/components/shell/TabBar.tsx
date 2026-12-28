@@ -11,6 +11,7 @@ import type { StripItem } from '~/stores/draftStrip'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
+import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import GitFork from 'lucide-solid/icons/git-fork'
@@ -32,7 +33,6 @@ import { NotificationDot } from '~/components/common/NotificationDot'
 import { PinnedMarker } from '~/components/common/PinnedMarker'
 import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
-import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -45,7 +45,7 @@ import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
-import { canCloseTab, canRenameTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
+import { canCloseTab, canRenameTab, isTabWorking, tabAriaDescription, tabBadgeView, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
@@ -58,6 +58,13 @@ import { terminalStatusClassList } from './terminalStatus'
 import { TileActionsMenu } from './TileActionsMenu'
 import { focusTabBarAfterClose } from './tileLifecycle'
 import { UserMenuItems } from './UserMenuItems'
+
+const SheetLabel: Component<{ label: string }> = props => (
+  <>
+    <span class={styles.sheetRowLabel}>{props.label}</span>
+    <Check size={14} class={styles.sheetCheck} aria-hidden="true" />
+  </>
+)
 
 const TabBarTooltip: Component<{ text: string, children: JSX.Element }> = tipProps => (
   <Tooltip text={tipProps.text}>
@@ -202,6 +209,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
       ? undefined
       : item?.tab ?? realSelection() ?? props.tabs[0]
   }
+  const chipBadge = createMemo(() => {
+    const tab = props.mobile && chipTab()
+    return tab && tabBadgeView(tab)
+  })
   const hasPending = () => (props.launcher?.drafts.pending().length ?? 0) > 0
 
   /**
@@ -432,6 +443,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   /** How one row differs between the desktop strip and the mobile sheet. */
   interface TabRowSurface {
+    layout: 'strip' | 'sheet'
     rowClass: string
     rowTestId: string
     gripTestId: string
@@ -455,6 +467,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
+    const badge = createMemo(() => tabBadgeView(tab()))
     let rowDiv: HTMLDivElement | undefined
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
@@ -530,8 +543,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-selected={selectedKey() === tabKey(tab())}
               aria-controls={`panel-${tab().id}`}
               aria-label={tabDisplayLabel(tab())}
-              // The marker is outside this button, so the focus alone does not reach it.
-              aria-description={tab().pinned ? 'Pinned' : undefined}
+              aria-description={tabAriaDescription(tab().pinned, badge())}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
                 if (canCloseTab(props.archived, tab()) && !isClosing())
@@ -548,12 +560,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           <InlineRenameInput session={renameSession} item={tab()} class={styles.tabEditInput} testId="tab-rename-input" />
         </Show>
         <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
-        <Show when={tab().tabStatus}>
-          {status => <TabStatusBadge status={status()} />}
-        </Show>
-        <Show when={tabProgressView(tab())}>
-          {progress => <TabProgressWash progress={progress()} />}
-        </Show>
+        <TabStatusBadge badge={badge()} layout={surface.layout} />
         <Show when={tab().hasNotification || tab().pinned || canCloseTab(props.archived, tab())}>
           <span class={styles.tabTrailingSlot}>
             <Show when={tab().hasNotification}>
@@ -632,6 +639,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   /** A row of the desktop strip. */
   const renderStripRow = (tab: () => Tab, dnd?: TabRowDnd) => renderTabRow(tab, dnd, {
+    layout: 'strip',
     rowClass: styles.tab,
     rowTestId: 'tab',
     gripTestId: 'tab-drag-handle',
@@ -659,12 +667,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   /** A row of the mobile tab sheet. */
   const renderSheetRow = (tab: () => Tab, dnd?: TabRowDnd) => renderTabRow(tab, dnd, {
+    layout: 'sheet',
     rowClass: styles.sheetRow,
     rowTestId: 'tab-sheet-row',
     gripTestId: 'tab-sheet-drag-handle',
     gripVisibility: 'always',
     menuTestId: 'tab-sheet-row-menu',
-    renderLabel: () => <span class={styles.sheetRowLabel}>{tabDisplayLabel(tab())}</span>,
+    renderLabel: () => <SheetLabel label={tabDisplayLabel(tab())} />,
     activate: () => {
       props.mobile?.onCloseSheet()
       handleTabChange(tabKey(tab()))
@@ -744,12 +753,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
           <Show when={isDraftDirty(d) && d.phase === 'editing'}>
             <span class={styles.draftDirtyDot} data-testid="draft-dirty-dot" aria-hidden="true" />
           </Show>
-          <span class={axis === 'x'
-            ? styles.tabText
-            : styles.sheetRowLabel}
-          >
-            {draftTabLabel(d)}
-          </span>
+          {axis === 'x'
+            ? <span class={styles.tabText}>{draftTabLabel(d)}</span>
+            : <SheetLabel label={draftTabLabel(d)} />}
         </button>
         <IconButton
           icon={X}
@@ -1078,6 +1084,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   type="button"
                   class={styles.tabChip}
                   data-testid="tab-chip"
+                  aria-description={chipBadge()?.description}
                   aria-haspopup="dialog"
                   aria-expanded={isSheetOpen()}
                   onClick={() => mobile().onToggleSheet()}
@@ -1099,13 +1106,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   >
                     {tab => (
                       <>
-                        <Show when={tabProgressView(tab())}>
-                          {progress => <TabProgressWash progress={progress()} />}
-                        </Show>
                         <span class={styles.tabIcon}>
                           <TabRefIcons tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
                         </span>
                         <span class={styles.mobileClippedLabel}>{tabDisplayLabel(tab())}</span>
+                        <TabStatusBadge badge={chipBadge()} layout="chip" />
                         <Show when={tab().hasNotification}>
                           <NotificationDot testId="tab-notification" />
                         </Show>

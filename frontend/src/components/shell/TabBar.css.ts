@@ -39,7 +39,6 @@ hideNativeScrollbar(tabList)
 export const tab = style({
   'all': 'unset',
   'position': 'relative',
-  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
   'gap': '6px',
@@ -64,6 +63,7 @@ export const tab = style({
     '&[data-selected="true"]': {
       color: 'var(--foreground)',
       borderBottomColor: 'var(--primary)',
+      fontWeight: 'var(--font-medium)',
     },
   },
 })
@@ -567,7 +567,6 @@ globalStyle(`[data-tile-height="short"] ${tab}`, {
 export const tabChip = style({
   'all': 'unset',
   'position': 'relative',
-  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-2)',
@@ -727,25 +726,38 @@ export const sheetRow = style({
   // A touch target, not a mouse row.
   minHeight: '44px',
   padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-small)',
+  borderRadius: 'var(--radius-pill)',
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-7)',
   cursor: 'pointer',
   selectors: {
     '&[data-selected="true"]': {
       color: 'var(--foreground)',
-      backgroundColor: 'var(--secondary)',
+      fontWeight: 'var(--font-medium)',
+    },
+    // The context menu animates ::before from zero opacity during a long press.
+    // Paint selection below it and keep the whole row tappable.
+    '&[data-selected="true"]::after': {
+      content: '""',
+      position: 'absolute',
+      inset: '0 var(--overlay-inset)',
+      zIndex: -2,
+      backgroundColor: 'var(--sidebar-selected)',
+      borderRadius: 'var(--radius-pill)',
     },
   },
 })
 
-/** The sheet row's label — fills the row so status badges and close align at the trailing edge. */
-export const sheetRowLabel = style([
-  clippedText,
-  {
-    flex: 1,
+export const sheetCheck = style({
+  color: 'var(--sidebar-icon)',
+  flexShrink: 0,
+  selectors: {
+    [`${sheetRow}:not([data-selected="true"]) &`]: { display: 'none' },
   },
-])
+})
+
+/** Keep the check beside the label. The select button fills the space before the badge. */
+export const sheetRowLabel = style([clippedText, {}])
 
 globalStyle(`${sheetRow} ${tabTrailingSlot}`, {
   width: 'auto',

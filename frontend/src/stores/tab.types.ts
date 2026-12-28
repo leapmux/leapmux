@@ -162,7 +162,7 @@ export interface BaseTab {
   gitToplevel?: string | undefined
   /**
    * The status that a process reported for this tab through
-   * `leapmux control tab status set`, which the tab shows beside its title.
+   * `leapmux tab status set`, which the tab shows beside its title.
    * `tabView` joins it from the tab status store; see `createTabStatusStore`.
    */
   tabStatus?: TabStatusView | undefined

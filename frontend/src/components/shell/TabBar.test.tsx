@@ -290,6 +290,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   sheetList: 'sheetList',
   sheetContent: 'sheetContent',
   sheetRow: 'sheetRow',
+  sheetCheck: 'sheetCheck',
   sheetRowLabel: 'sheetRowLabel',
   sheetEmpty: 'sheetEmpty',
   sheetGripSpacer: 'sheetGripSpacer',
@@ -1203,7 +1204,7 @@ describe('TabBar terminal status', () => {
   })
 })
 
-// The status a process reported (`leapmux control tab status set`), beside
+// The status a process reported (`leapmux tab status set`), beside
 // the tab's title.
 describe('TabBar tab status', () => {
   function renderTabs(tabs: () => Tab[]) {
@@ -1218,6 +1219,7 @@ describe('TabBar tab status', () => {
     renderTabs(() => [
       {
         ...makeTab(TabType.AGENT, 'a1', 'Builder'),
+        pinned: true,
         tabStatus: { text: 'Running the tests', progressPercent: 40, tone: 'warning' },
       } as Tab,
       makeTab(TabType.TERMINAL, 't1', 'Shell'),
@@ -1226,10 +1228,12 @@ describe('TabBar tab status', () => {
     const [builder, shell] = screen.getAllByTestId('tab')
     if (builder === undefined || shell === undefined)
       throw new Error('expected two tab rows')
+    expect(within(builder).getByRole('tab')).toHaveAttribute('aria-description', 'Pinned, Running the tests (40%)')
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'warning')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Running the tests')
-    const progress = within(builder).getByRole('progressbar', { name: 'Running the tests' })
+    const progress = within(status).getByRole('progressbar', { name: 'Running the tests' })
+    expect(status).toHaveTextContent('40%')
     expect(progress).toHaveAttribute('aria-valuenow', '40')
     expect(progress).toHaveAttribute('data-tone', 'warning')
     expect(within(shell).queryByTestId('tab-status')).toBeNull()
@@ -2640,7 +2644,7 @@ it('marks the active working tab icon in the mobile TabBar chip', () => {
   expect(chip.querySelector('[data-working="true"]')).not.toBeNull()
 })
 
-it('renders a single unified progress wash on TabBar tabs and mobile chip for OSC 9;4 and tabStatus', () => {
+it('shows one progress badge on the strip, mobile chip and sheet for OSC 9;4 and tabStatus', () => {
   const mobile = createMobileOverlayState()
   const oscTerminal: Tab = {
     type: TabType.TERMINAL,
@@ -2676,6 +2680,9 @@ it('renders a single unified progress wash on TabBar tabs and mobile chip for OS
 
   const [oscRow, bothRow] = screen.getAllByTestId('tab')
   const oscBar = within(oscRow!).getByRole('progressbar', { name: 'Terminal progress' })
+  const badge = within(oscRow!).getByTestId('tab-status')
+  expect(badge).toContainElement(oscBar)
+  expect(badge).toHaveTextContent('75%')
   expect(oscBar).toHaveAttribute('aria-valuenow', '75')
   expect(oscBar).toHaveAttribute('data-tone', 'warning')
 
@@ -2705,6 +2712,9 @@ it('renders a single unified progress wash on TabBar tabs and mobile chip for OS
   const chipBar = within(screen.getByTestId('tab-chip')).getByRole('progressbar')
   expect(chipBar).toHaveAttribute('aria-valuenow', '75')
   expect(chipBar).toHaveAttribute('data-tone', 'warning')
+  expect(within(screen.getByTestId('tab-chip')).getByTestId('tab-status')).toContainElement(chipBar)
+  mobile.toggleSheet()
+  expect(within(screen.getByTestId('tab-sheet-row')).getByTestId('tab-status')).toHaveTextContent('75%')
 })
 
 it('shares the trailing slot between NotificationDot and tab close button on desktop strip tabs', () => {
