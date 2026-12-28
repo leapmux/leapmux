@@ -1438,13 +1438,13 @@ func TestArtifactCatalogFiltersGroupsBySourcePath(t *testing.T) {
 func TestArtifactListCursorRefusesAnInvalidPosition(t *testing.T) {
 	t.Parallel()
 	at := sqltime.NewSQLiteTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	for _, rank := range []int{catalogRankArtifact, catalogRankGroup} {
+	for _, rank := range []int{artifact.CatalogRankArtifact, artifact.CatalogRankGroup} {
 		want := artifactListPosition{set: true, at: at, rank: rank, id: "x"}
-		got, err := decodeArtifactListCursor(encodeArtifactListCursor(want))
+		got, err := decodeArtifactListCursor(encodeArtifactListCursor(want), "worker")
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
-	start, err := decodeArtifactListCursor("")
+	start, err := decodeArtifactListCursor("", "worker")
 	require.NoError(t, err)
 	assert.False(t, start.set)
 	for name, text := range map[string]string{
@@ -1452,13 +1452,13 @@ func TestArtifactListCursorRefusesAnInvalidPosition(t *testing.T) {
 		"no time":        `{"id":"x"}`,
 		"no ID":          `{"t":"2026-01-02T03:04:05Z"}`,
 		"an invalid day": `{"t":"yesterday","id":"x"}`,
-		"a high rank":    fmt.Sprintf(`{"t":"2026-01-02T03:04:05Z","id":"x","k":%d}`, catalogRankGroup+1),
-		"a low rank":     fmt.Sprintf(`{"t":"2026-01-02T03:04:05Z","id":"x","k":%d}`, catalogRankArtifact-1),
+		"a high rank":    fmt.Sprintf(`{"t":"2026-01-02T03:04:05Z","id":"x","k":%d}`, artifact.CatalogRankGroup+1),
+		"a low rank":     fmt.Sprintf(`{"t":"2026-01-02T03:04:05Z","id":"x","k":%d}`, artifact.CatalogRankArtifact-1),
 	} {
-		_, err := decodeArtifactListCursor(base64.RawURLEncoding.EncodeToString([]byte(text)))
+		_, err := decodeArtifactListCursor(base64.RawURLEncoding.EncodeToString([]byte(text)), "worker")
 		assert.ErrorContains(t, err, "invalid artifact list cursor", name)
 	}
-	_, err = decodeArtifactListCursor("not base64!")
+	_, err = decodeArtifactListCursor("not base64!", "worker")
 	assert.ErrorContains(t, err, "invalid artifact list cursor")
 }
 
@@ -2122,5 +2122,25 @@ func TestQueryArtifactFamiliesRefusesUnmintedOwner(t *testing.T) {
 			require.ErrorIs(t, err, errArtifactAccess)
 			assert.Nil(t, rows)
 		})
+	}
+}
+
+// Two Workers can return the same timestamp, even for two copies of the same library.
+func TestArtifactCatalogCursorBreaksTiesByWorker(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	group := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Group", Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("a.md", "# A")},
+	}).GetGroup()
+	require.NotEmpty(t, f.svc.WorkerID)
+	for _, tc := range []struct {
+		worker string
+		count  int
+	}{
+		{"!", 1}, {f.svc.WorkerID, 0}, {"~", 0},
+	} {
+		cursor := artifact.CatalogCursor{CreatedAt: group.GetUpdatedAt(), ID: group.GetGroupId(), KindRank: artifact.CatalogRankGroup, WorkerID: tc.worker}
+		page := f.catalog(t, f.tabB, &leapmuxv1.ListArtifactsRequest{Cursor: cursor.Encode()})
+		assert.Len(t, page.GetEntries(), tc.count, tc.worker)
 	}
 }

@@ -3,7 +3,7 @@ title: "Référence de la CLI"
 description: "Les règles communes à toutes les commandes leapmux : noms courts, options globales, codes de sortie, choix du Hub, variables d’environnement et fichiers."
 type: docs
 weight: 1
-source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
+source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 ---
 
 Cette page rassemble les informations valables pour toutes les commandes `leapmux`. Pour les arguments et les options d’une commande précise, consultez la page [Référence des commandes](/docs/reference/commands/). Pour découvrir la commande, commencez par la page [Utiliser la ligne de commande](/docs/cli/cli-guide/).
@@ -103,7 +103,7 @@ Une commande utilise la première de ces sources qui existe :
 
 | Ordre | Source | Remarques |
 |---|---|---|
-| 1 | `--hub <url>` | Également dans un onglet. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` et `artifact group create` refusent cette option dans un onglet, et `admin` ne s’y exécute pas. |
+| 1 | `--hub <url>` | Également dans un onglet. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` avec des fichiers ou un manifeste et `artifact group create` refusent cette option dans un onglet, et `admin` ne s’y exécute pas. |
 | 2 | L’onglet | `LEAPMUX_CONTROL_SOCK` relie une commande exécutée dans un onglet à son Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | Le Hub enregistré | Vous l’enregistrez avec `leapmux context use --hub <url>` ou `leapmux auth use <url>`. |
@@ -124,7 +124,7 @@ Une commande qui s’exécute sur un seul Worker utilise le premier de ces élé
 4. La machine que vous avez enregistrée avec `leapmux context use --ssh <host>` ou `leapmux context use --worker <worker>`
 5. Votre seul Worker en ligne
 
-`file put` et `file get` nécessitent toujours `--worker` ou `--ssh`. `agent search` et `usage` interrogent tous vos Workers en ligne lorsque vous n’en indiquez aucun.
+`file put` et `file get` nécessitent toujours `--worker` ou `--ssh`. Sans ces options, `agent search`, `usage` et les [commandes de recherche d’artefacts ou de groupes](/docs/workspace/artifacts/#read-from-another-worker) interrogent tous vos Workers en ligne.
 
 ## Services locaux {#local-services}
 

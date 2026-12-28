@@ -33,14 +33,12 @@ import (
 const groupUploadChunkHeadroom = 1024
 
 func (svc *Service) stageArtifactGroupUpload(ctx context.Context, caller channel.Caller, req *leapmuxv1.StageArtifactGroupUploadRequest, sender channel.ResponseWriter) (*leapmuxv1.ArtifactGroupUploadProgress, error) {
-	launch, err := svc.authorizeArtifactGroupWrite(caller)
+	launch, err := svc.authorizeArtifactPublisher(caller)
 	if err != nil {
 		return nil, err
 	}
-	if !isDirectArtifactCaller(caller) {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, svc.Queries, launch); err != nil {
-			return nil, err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, svc.Queries, caller, launch); err != nil {
+		return nil, err
 	}
 	uploads := &svc.groupUploads
 	switch action := req.GetAction().(type) {
@@ -80,19 +78,6 @@ func maxGroupUploadChunk(sender channel.ResponseWriter) int64 {
 		}
 	}
 	return artifact.MaxGroupUploadChunkBytes
-}
-
-// authorizeArtifactGroupWrite admits the owner and the live launch of an agent or a
-// workspace terminal.
-func (svc *Service) authorizeArtifactGroupWrite(caller channel.Caller) (artifactLaunch, error) {
-	launch := svc.artifactLaunch(caller)
-	if _, err := svc.authorizeArtifactCallerIdentity(caller, launch); err != nil {
-		return artifactLaunch{}, err
-	}
-	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
-		return artifactLaunch{}, errArtifactAccess
-	}
-	return launch, nil
 }
 
 func (svc *Service) loadArtifactGroupBatch(caller channel.Caller, launch artifactLaunch, req *leapmuxv1.PublishArtifactGroupRequest) (*leapmuxv1.ArtifactGroupBatch, func(), error) {
@@ -340,7 +325,7 @@ type publishedArtifactGroup struct {
 }
 
 func (svc *Service) publishArtifactGroup(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactGroupRequest, sender channel.ResponseWriter) (*leapmuxv1.PublishArtifactGroupResponse, error) {
-	launch, err := svc.authorizeArtifactGroupWrite(caller)
+	launch, err := svc.authorizeArtifactPublisher(caller)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +415,7 @@ func (p *artifactGroupPublication) run(ctx context.Context, launch artifactLaunc
 	default:
 		return p.commit(ctx, artifactPersistMode{retainedInLibrary: 1}, nil, func(*db.Queries) (string, error) {
 			// The owner or the scopes can change after the admission.
-			_, err := svc.authorizeArtifactGroupWrite(caller)
+			_, err := svc.authorizeArtifactPublisher(caller)
 			return "", err
 		})
 	}

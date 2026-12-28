@@ -73,6 +73,8 @@ These options help in a script:
 - **No card in the chat:** Pass `--no-card`.
 - **ZIP file:** `leapmux artifact group get <group> --output <file>` downloads the group.
 
+You can [read a group on another Worker](/docs/workspace/artifacts/#read-from-another-worker) and change its title or summary with `leapmux artifact group revise <group> --worker <worker> --title "Final results"`. Publish files from a tab on the Worker that holds the group.
+
 The [artifact command reference](/docs/reference/commands/artifacts/) lists every flag, and the format of a manifest that gives each file its own title.
 
 ## Related

@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
+source_blob: 54ee6d73c0e2749b9bf3bc91c830a42dfda428c6
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -92,7 +92,7 @@ Der erste Befehl sorgt dafür, dass `sudo` ein zuvor eingegebenes Passwort vergi
 
 In einem Agent- oder Terminal-Tab benötigt der Befehl `leapmux` keine Anmeldung. Der Worker besitzt ein einziges Delegierungstoken für alle seine Tabs und verwendet es für diese Befehle. Dieses Token handelt für den Besitzer des Workers:
 
-- **Es erreicht** alle Workspaces des Besitzers sowie die Agents, Terminals, Dateien und Browser-Tabs auf **jedem** Worker des Besitzers.
+- **Es erreicht** alle Workspaces des Besitzers sowie die Agents, Terminals, Dateien und Browser-Tabs auf **jedem** Worker des Besitzers. Ein Tab kann auch [Artefakte auf einem anderen Worker lesen](/docs/workspace/artifacts/#read-from-another-worker), sie ausblenden und wieder einblenden sowie den Titel oder die Zusammenfassung einer Gruppe ändern.
 - **Es kann Folgendes nicht:** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen.
 - **Es erlaubt keinem Agent, über seine eigenen Berechtigungen zu entscheiden.** Ein Agent kann seine eigenen Anfragen nicht beantworten, seine Berechtigungen nicht ändern und sich selbst keinen Slash-Befehl senden, den sein Anbieter ausführt. Auch Terminals und Agents, die er geöffnet hat, können dies auf keinem Worker für ihn tun. Ein Agent kann jedoch für jeden Agent entscheiden, außer für die Agents, die ihn direkt oder über einen anderen Agent geöffnet haben: Er kann die Anfragen eines Agents beantworten, den er geöffnet hat, und dessen Berechtigungen ändern. Dasselbe kann er bei einem Agent tun, den Sie selbst geöffnet haben.
 - **Es erlaubt einem Agent, einen anderen Agent mit weiter reichenden Berechtigungen als seinen eigenen zu öffnen,** zum Beispiel mit **Bypass permissions**. Die Genehmigungsanfrage für den Befehl `leapmux` ist Ihre einzige Gelegenheit, dies abzulehnen. Wählen Sie deshalb keine Berechtigung aus, mit der jeder `leapmux`-Befehl ohne Rückfrage läuft.

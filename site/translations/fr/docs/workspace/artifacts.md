@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -139,12 +139,25 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
 Trois règles sont utiles dans un script :
 
 - **Titre :** une page HTML, une image ou un fichier binaire ne fournit pas de titre. Indiquez-en un avec `--title`, y compris pour chaque nouvelle version. Sinon, le titre est le nom du fichier.
-- **Un autre auteur :** chaque agent et chaque onglet de terminal de votre compte peut ajouter une version à un artefact, même lorsqu’un autre agent ou terminal l’a publié. Transmettez `--fork` pour conserver l’original tel quel. La commande crée alors un nouvel artefact avec la version 1.
+- **Un autre auteur :** sur le Worker qui héberge l’artefact, tout agent ou onglet de terminal peut ajouter une version, même si un autre onglet a publié l’artefact. Transmettez `--fork` pour conserver l’original tel quel. La commande crée alors un nouvel artefact avec la version 1.
 - **Deux auteurs simultanés :** transmettez `--base-revision` avec le `revisionId` de la dernière réponse. La commande échoue alors si quelqu’un d’autre a publié une version après la vôtre.
 
 Pour publier tout un dossier en une seule fois, consultez la section [Publier un dossier depuis une commande](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `--kind`. Pour obtenir les octets d’un artefact, exécutez `leapmux artifact get <artifact> --output <file>`. La [référence des commandes d’artefact](/docs/reference/commands/artifacts/) répertorie toutes les options.
+
+### Lire des artefacts sur un autre Worker {#read-from-another-worker}
+
+Les commandes `list`, `get` et `hide` recherchent les artefacts et les groupes sur tous les Workers en ligne, même depuis un onglet d’agent ou de terminal. La liste affiche les modifications les plus récentes en premier. Chaque ligne indique l’identifiant du Worker. Remplacez `<artifact>` par l’identifiant d’un artefact de la liste.
+
+```sh
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
+```
+
+La commande écrit `plan.md` sur la machine où vous l’exécutez. Un onglet ne peut pas lire une version provenant d’un espace de travail archivé. Un Worker peut [refuser les appels provenant d’une autre machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Utilisez `--worker <worker>` ou `--ssh <host>` pour limiter la recherche à un Worker. Si plusieurs Workers utilisent le même identifiant pour un artefact ou un groupe, sélectionnez l’un de ces Workers. Si un Worker ne répond pas, une commande de lecture peut tout de même renvoyer des résultats avec un avertissement. Dans ce cas, sélectionnez le Worker qui héberge l’élément avant de masquer ou de réafficher cet élément ou de modifier le titre ou le résumé d’un groupe.
 
 ## Limites {#limits}
 

@@ -3,7 +3,7 @@ title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
@@ -139,12 +139,25 @@ Un agente usa estos comandos durante su turno, y usted puede usarlos en una pest
 Tres reglas resultan útiles en un script:
 
 - **Título:** Una página HTML, una imagen o un archivo binario no proporciona ningún título. Indique uno con `--title`, también para cada versión nueva. Si no lo indica, el título es el nombre del archivo.
-- **Otro autor:** Cada agente y cada pestaña de terminal de su cuenta puede añadir una versión a un artefacto, incluso cuando lo publicó otro agente u otra terminal. Pase `--fork` para dejar el original tal como está. En ese caso, el comando crea un artefacto nuevo con la versión 1.
+- **Otro autor:** Cualquier pestaña de agente o de terminal del Worker donde se guarda el artefacto puede añadir una versión, incluso cuando otra pestaña publicó el artefacto. Pase `--fork` para dejar el original tal como está. En ese caso, el comando crea un artefacto nuevo con la versión 1.
 - **Dos autores:** Incluya `--base-revision` con el `revisionId` de la última respuesta. Así, el comando falla si alguien más publicó una versión posterior a la suya.
 
 Para publicar una carpeta completa de una vez, consulte [Publicar una carpeta desde un comando](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 Para leer de la entrada estándar, use `--input -` e indique el tipo con `--kind`. Para obtener los bytes de un artefacto, ejecute `leapmux artifact get <artifact> --output <file>`. La [referencia de comandos de artefactos](/docs/reference/commands/artifacts/) enumera todas las opciones.
+
+### Leer artefactos de otro Worker {#read-from-another-worker}
+
+Los comandos `list`, `get` y `hide` buscan artefactos y grupos en todos los Workers en línea, incluso si los ejecuta desde una pestaña de agente o de terminal. La lista muestra primero los cambios más recientes. Cada fila indica el ID del Worker. Reemplace `<artifact>` por el ID de un artefacto de la lista.
+
+```sh
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
+```
+
+El comando guarda `plan.md` en la máquina donde lo ejecuta. Una pestaña no puede leer una versión de un espacio de trabajo archivado. Un Worker puede [rechazar las llamadas procedentes de otra máquina](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Use `--worker <worker>` o `--ssh <host>` para buscar en un solo Worker. Si el mismo ID de artefacto o de grupo aparece en varios Workers, seleccione uno de ellos. Si un Worker no responde, un comando de lectura aún puede devolver resultados con una advertencia. En ese caso, seleccione el Worker que guarda el elemento antes de ocultarlo o restaurarlo, o de cambiar el título o el resumen de un grupo.
 
 ## Límites {#limits}
 

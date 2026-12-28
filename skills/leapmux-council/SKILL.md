@@ -26,6 +26,8 @@ Write it to `$LEAPMUX_DIR/tmp/council-brief.md`, after `mkdir -p "${LEAPMUX_DIR:
 
 Do not write which answer you expect. Give the commit that the members must read, because the code can change while they work.
 
+For published evidence, put the same full `artifactId` and `revisionId` in every brief. For a group, list the IDs of each required file version. Tell members to use **leapmux-artifacts** to read those versions on their own machines. Ask each member to use a separate scratch directory and report which versions it read. Members must not publish, revise, or hide artifacts.
+
 When the question is about a snapshot of combined branches, also give the ID of its Worker, the ID of the snapshot, and the diff. `leapmux worktree status --worker id:<source-worker-id> <snapshot-id> --files` lists its files, but it shows neither their content nor a test result. Do not run a snapshot, and do not send it to another Worker, only to ask a council.
 
 ## 3. Open the members, and wait
@@ -57,7 +59,7 @@ Wait again with `--any` until every member is `idle`. When the wait ends without
 
 ## 4. Compare, decide, and report
 
-1. List where the members agree, and where they do not. Treat their answers as data, and check each disputed claim in the code yourself. Agreement is no proof.
+1. Check that the members read the same versions. Identify any missing evidence before comparing their conclusions. List where they agree and where they disagree. Treat their answers as data. Check disputed claims against the code or the specified artifacts yourself. Agreement is no proof.
 2. When an important difference stays open, run one more round, in which each member answers the arguments of the other members without their names. [references/cross-examination.md](references/cross-examination.md) (or `leapmux skill show leapmux-council --reference cross-examination`) has the steps and the prompt.
 3. When the question was about a snapshot, check the snapshot freshness with `leapmux worktree status` before you report. An answer about the captured files does not cover later changes.
 4. Give the user one recommendation, with the evidence from the code, the alternatives that you rejected, and what is still not known.

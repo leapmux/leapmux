@@ -3,7 +3,7 @@ title: "Modelo de confianza"
 description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege de un Hub comprometido y a qué pueden acceder un agente, una pestaña y una máquina SSH."
 type: docs
 weight: 1
-source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
+source_blob: 54ee6d73c0e2749b9bf3bc91c830a42dfda428c6
 ---
 
 Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
@@ -92,7 +92,7 @@ El primer comando hace que `sudo` olvide una contraseña que usted haya escrito 
 
 En una pestaña de agente o de terminal, el comando `leapmux` no necesita iniciar sesión. El Worker tiene una sola credencial para todas sus pestañas, un token de delegación, y la usa para estos comandos. Este token actúa en nombre del propietario del Worker:
 
-- **Da acceso** a todos los espacios de trabajo del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario.
+- **Da acceso** a todos los espacios de trabajo del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario. Una pestaña también puede [leer artefactos en otro Worker](/docs/workspace/artifacts/#read-from-another-worker), ocultarlos, restaurarlos y cambiar el título o el resumen de un grupo.
 - **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un espacio de trabajo.
 - **No deja que un agente decida sobre sus propios permisos.** Un agente no puede responder a sus propias solicitudes, cambiar sus permisos ni enviarse a sí mismo un comando de barra (slash command) que ejecute su proveedor. Tampoco pueden hacerlo por él las terminales ni los agentes que ese agente haya abierto, en ningún Worker. En cambio, un agente sí puede decidir por cualquier otro agente, excepto los que lo abrieron, ya sea directamente o a través de otro agente: puede responder a las solicitudes y cambiar los permisos de un agente que él mismo haya abierto, y también de un agente que haya abierto usted.
 - **Deja que un agente abra otro agente con permisos más amplios que los propios,** como **Bypass permissions**. La solicitud de aprobación del comando `leapmux` es la única oportunidad que usted tiene de rechazarlo, así que no elija un permiso con el que se ejecuten todos los comandos `leapmux` sin una solicitud.

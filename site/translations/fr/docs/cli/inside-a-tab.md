@@ -3,7 +3,7 @@ title: "Commandes dans un onglet"
 description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
-source_blob: cfcbc2b6d9a6fb4390713a43dcdc36dc4c51d27a
+source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
 ---
 
 Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
@@ -32,7 +32,7 @@ Les identifiants des onglets autorisent moins d’actions que votre propre authe
 - **Administration :** `leapmux admin` ne s’exécute pas dans un onglet.
 - **Espaces de travail :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un espace de travail.
 - **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` et `leapmux worker email-instructions` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, il faut d’abord exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
-- **Un autre Hub :** `leapmux browser` et chaque commande qui publie un artefact refusent `--hub`, car elles agissent pour cet onglet. Il s’agit de `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` et `leapmux artifact group create`. Avec `--hub`, les autres commandes utilisent votre propre authentification.
+- **Un autre Hub :** `leapmux browser` et chaque commande qui publie un artefact refusent `--hub`, car elles agissent pour cet onglet. Il s’agit de `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` avec des fichiers ou un manifeste et `leapmux artifact group create`. Avec `--hub`, les autres commandes utilisent votre propre authentification.
 - **Machines SSH :** seules les commandes `leapmux ssh list` et `leapmux ssh get` fonctionnent. Une commande avec `--ssh` peut utiliser les machines qui sont déjà connectées.
 - **Ses propres autorisations :** un agent ne peut pas répondre à ses propres questions ni à ses propres demandes d’approbation. Il peut modifier son propre modèle et son propre niveau d’effort, mais pas ses autorisations. Il ne peut s’envoyer aucune commande slash, sauf `/clear` et `/compact`. Un terminal ou un agent qu’il a ouvert ne peut pas non plus contourner ces limites à sa place. En revanche, un agent peut faire tout cela pour un autre agent, sauf pour celui qui l’a ouvert.
 - **Lui-même :** un onglet ne peut se fermer ou redémarrer lui-même qu’avec `--allow-self`.

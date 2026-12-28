@@ -36,6 +36,8 @@ Agents on another Worker need `--worker <worker>` and the absolute path of the r
 
 ## 2. Write one brief for each agent
 
+Give agents who need the same published input the same `artifactId` and `revisionId`. Choose the version once, before you open the agents. For a group, specify the versions of the files each agent needs. See **leapmux-artifacts**.
+
 An agent knows only what its brief says. Write each brief under `$LEAPMUX_DIR/tmp/` from this template:
 
 ```markdown
@@ -49,6 +51,8 @@ An agent knows only what its brief says. Write each brief under `$LEAPMUX_DIR/tm
 ## Context
 - Base branch: `<branch>`
 - Read first: `<paths>`
+- Published input, if any: <purpose>, artifactId `<full ID>`, revisionId `<full ID>`
+- Use leapmux-artifacts to read that version in your own scratch directory. Report a missing version to the coordinator.
 - Decisions already made: `<constraints>`
 
 ## Verification Required Before Reporting Done
@@ -62,7 +66,8 @@ Commit your work on your branch.
 Report:
 1. The files that you changed, and why
 2. Each check that you ran, with its exact result
-3. Open problems and assumptions
+3. For each result you published, its artifactId and revisionId. For a group, include the groupId and the IDs of the required files.
+4. Open problems and assumptions
 
 ## Reaching the Coordinator
 - When a question blocks you, send it with `leapmux agent send parent "..." --steer`, and end your turn. The answer arrives as your next message.
@@ -127,7 +132,7 @@ Repeat with the other agents. Meanwhile:
 
 ## 5. Check the results
 
-Do not trust a report. Read each diff yourself, and compare it with the brief:
+Verify each report. Use **leapmux-artifacts** to check the versions the agents reported, including results on other Workers. Read each diff yourself and compare it with the brief:
 
 ```sh
 leapmux git status --worker "id:$W1" --dir "$CHECKOUT1"

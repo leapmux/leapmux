@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -100,7 +98,7 @@ func newArtifactReviseCommand() *cobra.Command {
 publish" runs, and give the source in the same way.
 
 The new revision becomes the next version of the same artifact, also when another
-tab published it. --fork creates a new artifact at version 1 instead, and the
+tab on this Worker published it. --fork creates a new artifact at version 1 instead, and the
 result states its ID. A revision from a tab in an archived workspace cannot be the
 base, with or without --fork. Run "leapmux artifact publish" in that case.
 
@@ -288,39 +286,28 @@ func artifactHintError(inv *cli.Invocation, err error) error {
 	}
 }
 
-func resolveArtifactHead(
-	ctx context.Context,
-	call func(ctx context.Context, method string, req, resp proto.Message) error,
-	artifactID string,
-	source *leapmuxv1.ArtifactSource,
-) (string, error) {
-	head, err := resolveArtifactHeadRevision(ctx, call, artifactID, source)
-	if err != nil {
-		return "", err
+func artifactLibraryAddress(id string) *leapmuxv1.ArtifactAddress {
+	return &leapmuxv1.ArtifactAddress{
+		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: id},
+		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
 	}
-	return head.GetRef().GetRevisionId(), nil
 }
 
-func resolveArtifactHeadRevision(
-	ctx context.Context,
-	call func(ctx context.Context, method string, req, resp proto.Message) error,
-	artifactID string,
-	source *leapmuxv1.ArtifactSource,
-) (*leapmuxv1.ArtifactRevision, error) {
+func resolveArtifactHeadRevision(call artifactCall, address *leapmuxv1.ArtifactAddress) (*leapmuxv1.ArtifactRevision, error) {
 	var resp leapmuxv1.ListArtifactRevisionsResponse
-	if err := call(ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
-		Address: &leapmuxv1.ArtifactAddress{
-			Ref:    &leapmuxv1.ArtifactRef{ArtifactId: artifactID},
-			Source: source,
-		},
-		Limit: 1,
+	if err := call(leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
+		Address: address, Limit: 1,
 	}, &resp); err != nil {
 		return nil, err
 	}
 	if len(resp.GetRevisions()) == 0 || resp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId() == "" {
 		return nil, connect.NewError(connect.CodeNotFound, "artifact has no revisions")
 	}
-	return resp.GetRevisions()[0].GetRevision(), nil
+	head := resp.GetRevisions()[0].GetRevision()
+	if head.GetRef().GetArtifactId() != address.GetRef().GetArtifactId() {
+		return nil, errors.New("the Worker returned a revision of another artifact")
+	}
+	return head, nil
 }
 
 const browserArtifactFlagGroup = "Artifact"
@@ -545,17 +532,14 @@ func publishBrowserCaptureOrInline(
 	var base *leapmuxv1.ArtifactAddress
 	title := opts.title
 	if opts.reviseID != "" {
-		src := &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
-		head, headErr := resolveArtifactHeadRevision(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+		base = artifactLibraryAddress(opts.reviseID)
+		head, headErr := resolveArtifactHeadRevision(func(method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
-		}, opts.reviseID, src)
+		}, base)
 		if headErr != nil {
 			return browserArtifactPublishResult{}, artifactHintError(inv, headErr)
 		}
-		base = &leapmuxv1.ArtifactAddress{
-			Ref:    &leapmuxv1.ArtifactRef{ArtifactId: opts.reviseID, RevisionId: head.GetRef().GetRevisionId()},
-			Source: src,
-		}
+		base.Ref.RevisionId = head.GetRef().GetRevisionId()
 		if title == "" {
 			title = head.GetTitle()
 		}
@@ -685,24 +669,6 @@ func publishBrowserCaptureOrInline(
 	return out, nil
 }
 
-func withArtifactWorker(inv *cli.Invocation, fn func(ctx context.Context, worker workerCall) error) error {
-	sess, err := openSession(inv)
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-	workerID, err := sess.resolveWorkerTarget(workerTargetScope)
-	if err != nil {
-		return err
-	}
-	if err := withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
-		return fn(sess.ctx, worker)
-	}); err != nil {
-		return artifactHintError(inv, err)
-	}
-	return sess.ctx.Err()
-}
-
 func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	input, err := resolveArtifactInputArg(inv)
 	if err != nil {
@@ -771,13 +737,13 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	ctx, cancel := rpcDeadline(inv.Context)
 	defer cancel()
 	if base != nil && base.GetRef().GetRevisionId() == "" {
-		headID, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+		head, headErr := resolveArtifactHeadRevision(func(method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
-		}, base.GetRef().GetArtifactId(), base.GetSource())
+		}, base)
 		if headErr != nil {
 			return nil, artifactHintError(inv, headErr)
 		}
-		base.Ref.RevisionId = headID
+		base.Ref.RevisionId = head.GetRef().GetRevisionId()
 	}
 	var result leapmuxv1.ArtifactRevisionView
 	if err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
@@ -852,7 +818,7 @@ func writeArtifactOutput(out io.Writer, destination string, data []byte) error {
 }
 
 func newArtifactGetCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
+	return cli.NewLeaf(cli.Leaf{
 		Use: "get <artifact>", Short: "Download the original bytes of an artifact revision",
 		Long: `Download the original bytes of an artifact, by default of its newest revision.
 
@@ -860,20 +826,21 @@ func newArtifactGetCommand() *cobra.Command {
 it, the command writes the raw bytes to standard output, also with --json. To
 see the details of an artifact, run "leapmux artifact list --json".
 
-The command finds the artifact in the Artifacts Library, unless
---source-message or --source-tab gives another place.`,
+The command searches all online Workers by default. It looks in the Artifacts
+Library unless --source-message or --source-tab gives another place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact get a1 --output report.md"},
+			{Command: "leapmux artifact get a1 --worker name:build-box --output report.md"},
 			{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("revision", "", "full ID of the revision (default: the newest one)")
 			fs.String("output", "-", "file to write, or \"-\" for standard output")
 			addArtifactSourceFlags(fs)
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactGet,
-	}), commandSshPolicy{ambientWorker: true})
+	})
 }
 
 func runArtifactGet(inv *cli.Invocation) (any, error) {
@@ -886,18 +853,18 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("--output must be a path or -")
 	}
 	var data []byte
-	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
+	if err := withArtifactWorker(inv, address, func(call artifactCall) error {
 		if address.GetRef().GetRevisionId() == "" {
-			headID, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
+			head, headErr := resolveArtifactHeadRevision(call, address)
 			if headErr != nil {
 				return headErr
 			}
-			address.Ref.RevisionId = headID
+			address.Ref.RevisionId = head.GetRef().GetRevisionId()
 		}
 		var readErr error
 		data, readErr = readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
 			var response leapmuxv1.GetArtifactResponse
-			err := worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, req, &response)
+			err := call(leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, req, &response)
 			return &response, err
 		})
 		return readErr
@@ -942,9 +909,9 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 }
 
 func newArtifactListCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
-		Use: "list", Short: "List artifacts in the Worker's Artifacts Library",
-		Long: `List the artifacts in the Artifacts Library of a Worker. An artifact group takes one
+	return cli.NewLeaf(cli.Leaf{
+		Use: "list", Short: "List artifacts across online Workers",
+		Long: `List artifacts from all online Workers, newest first. An artifact group takes one
 row, whose KIND states the number of artifacts in it. "leapmux artifact group get"
 shows its content. --flat lists every artifact instead, and no group.`,
 		Examples: []cli.Example{
@@ -959,15 +926,16 @@ shows its content. --flat lists every artifact instead, and no group.`,
 			fs.String("cursor", "", "pagination cursor from a previous list call")
 			fs.Bool("all", false, "also list the artifacts that \"leapmux artifact hide\" removed from the library")
 			fs.Bool("flat", false, "list each artifact of a group in a row of its own, and no groups")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactList,
-	}), commandSshPolicy{ambientWorker: true})
+	})
 }
 
 // artifactCLIListEntry is one row of the library: an artifact, or a group, which has
 // a GroupID instead of an artifact and a revision.
 type artifactCLIListEntry struct {
+	WorkerID      string `json:"workerId"`
 	ArtifactID    string `json:"artifactId,omitempty"`
 	RevisionID    string `json:"revisionId,omitempty"`
 	Revision      uint64 `json:"revision,omitempty"`
@@ -982,11 +950,34 @@ type artifactCLIListEntry struct {
 	UpdatedAt     string `json:"updatedAt"`
 	SourcePath    string `json:"sourcePath,omitempty"`
 	Hidden        bool   `json:"hidden,omitempty"`
+	workerHasMore bool
 }
 
-func listEntryOfArtifact(item *leapmuxv1.ArtifactSummary) artifactCLIListEntry {
+// A library entry and a child of a group both hold one artifact or one group.
+type artifactListItem interface {
+	GetGroup() *leapmuxv1.ArtifactGroupSummary
+	GetArtifact() *leapmuxv1.ArtifactSummary
+}
+
+func artifactListEntry(workerID string, entry artifactListItem) artifactCLIListEntry {
+	if group := entry.GetGroup(); group != nil {
+		return artifactCLIListEntry{
+			WorkerID:      workerID,
+			GroupID:       group.GetGroupId(),
+			ItemCount:     group.GetItemCount(),
+			SubgroupCount: group.GetSubgroupCount(),
+			Kind:          groupKindToken,
+			Title:         group.GetTitle(),
+			Summary:       group.GetSummary(),
+			SourceSize:    group.GetTotalSize(),
+			UpdatedAt:     group.GetUpdatedAt(),
+			Hidden:        group.GetHidden(),
+		}
+	}
+	item := entry.GetArtifact()
 	rev := item.GetLatest().GetRevision()
 	return artifactCLIListEntry{
+		WorkerID:      workerID,
 		ArtifactID:    rev.GetRef().GetArtifactId(),
 		RevisionID:    rev.GetRef().GetRevisionId(),
 		Revision:      rev.GetOrdinal(),
@@ -1001,20 +992,6 @@ func listEntryOfArtifact(item *leapmuxv1.ArtifactSummary) artifactCLIListEntry {
 	}
 }
 
-func listEntryOfGroup(group *leapmuxv1.ArtifactGroupSummary) artifactCLIListEntry {
-	return artifactCLIListEntry{
-		GroupID:       group.GetGroupId(),
-		ItemCount:     group.GetItemCount(),
-		SubgroupCount: group.GetSubgroupCount(),
-		Kind:          groupKindToken,
-		Title:         group.GetTitle(),
-		Summary:       group.GetSummary(),
-		SourceSize:    group.GetTotalSize(),
-		UpdatedAt:     group.GetUpdatedAt(),
-		Hidden:        group.GetHidden(),
-	}
-}
-
 func (e artifactCLIListEntry) id() string {
 	if e.GroupID != "" {
 		return e.GroupID
@@ -1025,17 +1002,17 @@ func (e artifactCLIListEntry) id() string {
 type artifactCLIListResult struct {
 	Artifacts  []artifactCLIListEntry `json:"artifacts"`
 	NextCursor string                 `json:"nextCursor,omitempty"`
-	// empty is the text for a list without rows. The default speaks of artifacts.
+	// empty is the text for a list without rows. Each list command supplies its own text.
 	empty string
 }
 
 func (r artifactCLIListResult) RenderText(w io.Writer) error {
 	if len(r.Artifacts) == 0 {
-		_, err := fmt.Fprintln(w, cmp.Or(r.empty, "No artifacts found."))
+		_, err := fmt.Fprintln(w, r.empty)
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tKIND\tVER\tSIZE\tTITLE"); err != nil {
+	if _, err := fmt.Fprintln(tw, "ID\tWORKER\tKIND\tVER\tSIZE\tTITLE"); err != nil {
 		return err
 	}
 	for _, item := range r.Artifacts {
@@ -1047,7 +1024,7 @@ func (r artifactCLIListResult) RenderText(w io.Writer) error {
 		if item.GroupID != "" {
 			kind, version = fmt.Sprintf("%s (%d)", item.Kind, item.ItemCount), "—"
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d B\t%s\n", item.id(), kind, version, item.SourceSize, title); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d B\t%s\n", item.id(), cli.ShortID(item.WorkerID), kind, version, item.SourceSize, title); err != nil {
 			return err
 		}
 	}
@@ -1096,28 +1073,12 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 		IncludeHidden: includeHidden,
 		Mode:          mode,
 	}
-	var resp leapmuxv1.ListArtifactsResponse
-	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
-		return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, req, &resp)
-	}); err != nil {
-		return nil, err
-	}
-	out := artifactCLIListResult{
-		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetEntries())),
-		NextCursor: resp.GetNextCursor(),
-	}
-	for _, entry := range resp.GetEntries() {
-		if group := entry.GetGroup(); group != nil {
-			out.Artifacts = append(out.Artifacts, listEntryOfGroup(group))
-			continue
-		}
-		out.Artifacts = append(out.Artifacts, listEntryOfArtifact(entry.GetArtifact()))
-	}
-	return out, nil
+	result, err := listArtifactCatalog(inv, req, "No artifacts found.")
+	return result, artifactHintError(inv, err)
 }
 
 func newArtifactHideCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
+	return cli.NewLeaf(cli.Leaf{
 		Use: "hide <artifact>", Short: "Take an artifact out of the Artifacts Library", Mutates: true,
 		Long: "Take an artifact out of the Artifacts Library. The cards in chats still open it. --undo puts it back into the library.",
 		Examples: []cli.Example{
@@ -1126,10 +1087,10 @@ func newArtifactHideCommand() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("undo", false, "restore a hidden artifact to the Artifacts Library")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactHide,
-	}), commandSshPolicy{ambientWorker: true})
+	})
 }
 
 type artifactCLIHideResult struct {
@@ -1157,15 +1118,16 @@ func runArtifactHide(inv *cli.Invocation) (any, error) {
 	if artifactID == "" {
 		return nil, cli.Usagef("specify an artifact ID")
 	}
+	address := artifactLibraryAddress(artifactID)
 	undo, _ := inv.Command.Flags().GetBool("undo")
-	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
+	if err := withArtifactWorker(inv, address, func(call artifactCall) error {
 		if undo {
 			var resp leapmuxv1.UnhideArtifactResponse
-			return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
+			return call(leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure,
 				&leapmuxv1.UnhideArtifactRequest{ArtifactId: artifactID}, &resp)
 		}
 		var resp leapmuxv1.HideArtifactResponse
-		return worker.Call(ctx, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
+		return call(leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
 			&leapmuxv1.HideArtifactRequest{ArtifactId: artifactID}, &resp)
 	}); err != nil {
 		return nil, err

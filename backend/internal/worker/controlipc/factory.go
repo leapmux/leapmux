@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -57,6 +58,8 @@ type Factory struct {
 	// hat. The router uses it to retire the event subscriptions a local-IPC
 	// dispatch leaves behind.
 	Streams LocalStreams
+	// ArtifactRelayRefusal verifies the tab on this Worker before a relay.
+	ArtifactRelayRefusal func(context.Context, channel.Caller) *channelwire.RPCError
 	// LocalTunnels is the worker service.Service wearing its DialLocalTunnel
 	// hat. The router dials a tunnel target of this Worker through it. nil
 	// answers Unimplemented for a tunnel to this Worker.
@@ -334,11 +337,12 @@ func (f *Factory) HoldDelegation(userID userid.UserID) func() {
 // newRouter builds a router scoped to userID.
 func (f *Factory) newRouter(userID userid.UserID) *Router {
 	r := &Router{
-		WorkerID:     f.WorkerID,
-		UserID:       userID,
-		HubStreams:   f.HubStreams,
-		Streams:      f.Streams,
-		LocalTunnels: f.LocalTunnels,
+		WorkerID:             f.WorkerID,
+		UserID:               userID,
+		HubStreams:           f.HubStreams,
+		Streams:              f.Streams,
+		ArtifactRelayRefusal: f.ArtifactRelayRefusal,
+		LocalTunnels:         f.LocalTunnels,
 	}
 	if f.Dispatcher != nil {
 		r.LocalDispatcher = dispatcherAdapter{f.Dispatcher}

@@ -58,7 +58,7 @@ leapmux browser report --publish --json                                   # cons
 
 The two sizes are only an example. Give `--viewports` the sizes that matter to the change.
 
-`leapmux browser screenshot --revise <artifact>` adds a new version to an image artifact, also when another agent or terminal published it. Add `--fork` to create a new artifact from it instead.
+`leapmux browser screenshot --revise <artifact>` adds a new version to an image artifact on the Worker of your tab, also when another agent or terminal published it. Add `--fork` to create a new artifact from it instead.
 
 `--group <group>` puts a new capture into an artifact group or subgroup, and `--group-path cart.png` sets its filename directly inside that group (no `/`). `--no-card` publishes without a card in the chat:
 

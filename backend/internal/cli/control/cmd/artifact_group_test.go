@@ -70,7 +70,7 @@ func startGroupIPC(t *testing.T) *fakeGroupWorker {
 		groupPublishRPC: answerRPC(w.publish),
 		groupStageRPC:   answerRPC(w.stage),
 	}}
-	startRPCIPC(t, &rpcHub{}, w)
+	startSingleArtifactWorker(t, w)
 	return w
 }
 
@@ -322,7 +322,7 @@ func TestArtifactCLIGroupPublishRefusesInvalidInputBeforeRPC(t *testing.T) {
 		})
 	}
 	t.Run("another Hub, machine, or Worker", func(t *testing.T) {
-		for _, command := range [][]string{{"publish", good}, {"revise", "g1", good}, {"revise", "g1", "--title", "T"}, {"create", "--title", "T"}} {
+		for _, command := range [][]string{{"publish", good}, {"revise", "g1", good}, {"create", "--title", "T"}} {
 			for _, flag := range []string{"--hub=https://example.invalid", "--ssh=other", "--via-worker=sibling"} {
 				result := runControlText(t, append(append([]string{"artifact", "group"}, command...), flag)...)
 				require.NotZero(t, result.Code, "%v %s", command, flag)
@@ -422,6 +422,28 @@ func TestStageArtifactGroupBatchChecksTheAnswersOfTheWorker(t *testing.T) {
 			assert.Equal(t, tc.cancelled, cancelled)
 		})
 	}
+}
+
+func TestArtifactCLIGroupReviseTargetsAnotherWorkerOnlyForMetadata(t *testing.T) {
+	local, remote := &fakeBrowserWorker{}, &fakeBrowserWorker{}
+	startArtifactWorkers(t, onlineWorkers("worker-A", "worker-B"), local, remote)
+	remote.setAnswer(groupUpdateRPC, answerRPC(func(req *leapmuxv1.UpdateArtifactGroupRequest) (proto.Message, error) {
+		return &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetGroupId(), Title: req.GetTitle()}, nil
+	}))
+	result := runControlText(t, "artifact", "group", "revise", "g1", "--worker", "worker-B", "--title", "Reviewed")
+	require.Zero(t, result.Code, result.Stderr)
+	calls := remote.recorded(groupUpdateRPC)
+	require.Len(t, calls, 1)
+	requireProtoEqual(t, &leapmuxv1.UpdateArtifactGroupRequest{GroupId: "g1", Title: new("Reviewed")},
+		decodeCall(t, calls[0], &leapmuxv1.UpdateArtifactGroupRequest{}))
+
+	for _, args := range [][]string{{"folder"}, {"--manifest", "manifest.json"}} {
+		result := runControlText(t, append([]string{"artifact", "group", "revise", "g1", "--worker", "worker-B"}, args...)...)
+		assert.Equal(t, int(cli.ExitUsage), result.Code)
+		assert.Contains(t, result.Stderr, "--worker")
+	}
+	assert.Empty(t, local.methods())
+	assert.Equal(t, []string{groupUpdateRPC}, remote.methods())
 }
 
 func TestArtifactCLIGroupReviseAndCreate(t *testing.T) {
@@ -675,7 +697,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 		return pages[req.GetCursor()], nil
 	}))
 
-	full := runControl(t, "artifact", "group", "list", "--limit", "2", "--query", "title", "--all").Data(t)
+	full := runControl(t, "artifact", "group", "list", "--worker", "self", "--limit", "2", "--query", "title", "--all").Data(t)
 	rows := full["artifacts"].([]any)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "g1", rows[0].(map[string]any)["groupId"])
@@ -686,7 +708,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	assert.Equal(t, "title", requests[0].GetQuery())
 	assert.Equal(t, uint32(2), requests[0].GetLimit())
 
-	last := runControlText(t, "artifact", "group", "list", "--cursor", "p2")
+	last := runControlText(t, "artifact", "group", "list", "--worker", "self", "--cursor", "p2")
 	assert.Equal(t, "No artifact groups found.\n", last.Stdout)
 	for _, limit := range []string{"0", "101"} {
 		assert.Equal(t, int(cli.ExitUsage), runControlText(t, "artifact", "group", "list", "--limit", limit).Code, limit)

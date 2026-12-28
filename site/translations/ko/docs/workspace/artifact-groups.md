@@ -3,7 +3,7 @@ title: "아티팩트 그룹"
 description: "에이전트가 만든 관련 스크린샷, 보고서, 표를 그룹 하나로 모아 관리합니다. 갤러리에서 차례대로 살펴보고, ZIP 파일로 다운로드하고, 폴더를 게시할 수 있습니다."
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 **아티팩트 그룹**은 한 번의 테스트 실행에서 나온 스크린샷과 보고서처럼 서로 관련된 [아티팩트](/docs/workspace/artifacts/)를 모아 둔 폴더입니다. 안에 하위 그룹을 둘 수 있으며, 그룹 안의 각 아티팩트는 자체 버전을 유지합니다.
@@ -69,6 +69,8 @@ source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
 - **파일 하나:** `leapmux artifact publish <file> --group <group>`은 그룹에 아티팩트 하나를 추가합니다.
 - **채팅 카드 생략:** `--no-card`를 지정하세요.
 - **ZIP 파일:** `leapmux artifact group get <group> --output <file>`로 그룹을 다운로드합니다.
+
+[다른 Worker에 있는 그룹의 내용도 확인](/docs/workspace/artifacts/#read-from-another-worker)할 수 있습니다. 그룹의 제목이나 요약은 `leapmux artifact group revise <group> --worker <worker> --title "Final results"`로 변경할 수 있습니다. 파일은 그룹이 저장된 Worker의 탭에서 게시하세요.
 
 [아티팩트 명령 참조](/docs/reference/commands/artifacts/)에 모든 플래그와, 각 파일에 별도의 제목을 지정하는 매니페스트 형식이 나와 있습니다.
 

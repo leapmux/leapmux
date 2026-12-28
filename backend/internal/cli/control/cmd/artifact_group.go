@@ -26,10 +26,6 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-// artifactCall sends one RPC with a deadline of its own, so that a transfer of many
-// calls is not limited by the deadline of one call.
-type artifactCall func(method string, req, resp proto.Message) error
-
 const groupArgumentHelp = `The full ID of an artifact group, as "leapmux artifact group list" prints it.`
 
 func newArtifactGroupCommand() *cobra.Command {
@@ -94,17 +90,20 @@ command removes it from the group. An open tab and a chat card can still show a
 removed artifact.
 
 Without paths and without --manifest, the command changes only the title or the
-summary of the group.`,
+summary of the group. It searches all online Workers for the group ID unless
+you specify --worker or --ssh.
+Publish files from a tab on the Worker that holds the group.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact group revise g1 ./results"},
 			{Command: "leapmux artifact group revise g1 ./results --prune --request-id run-2 --json"},
-			{Command: `leapmux artifact group revise g1 --title "Final results"`},
+			{Command: `leapmux artifact group revise g1 --title "Final results" --worker name:build-box`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addGroupInputFlags(fs)
 			fs.Bool("prune", false, "remove the artifacts and the subgroups that the input does not list")
 			cli.SetFlagGroup(fs, "prune", "Input")
 			addGroupPublicationFlags(fs, "new title of the group")
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactGroupRevise,
 	})
@@ -203,6 +202,9 @@ func runArtifactGroupRevise(inv *cli.Invocation) (any, error) {
 	if len(paths) == 0 && !inv.Changed("manifest") {
 		return updateArtifactGroupMetadata(inv, groupID)
 	}
+	if inv.Changed(workerFlag) {
+		return nil, cli.Usagef("use --worker only to change the group title or summary. Omit paths and --manifest")
+	}
 	input, err := collectGroupInput(inv, paths)
 	if err != nil {
 		return nil, err
@@ -223,11 +225,6 @@ func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, erro
 			return nil, cli.Usagef("--%s requires paths or --manifest", flag)
 		}
 	}
-	peer, err := openLocalArtifactPublisher(inv)
-	if err != nil {
-		return nil, err
-	}
-	call := localArtifactCall(inv, peer)
 	request := &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID}
 	if inv.Changed("title") {
 		request.Title = new(stringFlag(inv, "title"))
@@ -236,7 +233,9 @@ func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, erro
 		request.Summary = new(stringFlag(inv, "summary"))
 	}
 	var summary leapmuxv1.ArtifactGroupSummary
-	if err := call(leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, &summary); err != nil {
+	if err := withArtifactGroupWorker(inv, groupLookup(groupID), func(_ string, call artifactCall, _ *leapmuxv1.GetArtifactGroupTreeResponse) error {
+		return call(leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, &summary)
+	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
 	return groupReceiptOf(&leapmuxv1.PublishArtifactGroupResponse{Group: &summary})
@@ -426,7 +425,7 @@ func countNoun(count uint32, noun string) string {
 }
 
 func newArtifactGroupGetCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
+	return cli.NewLeaf(cli.Leaf{
 		Use: "get <group>", Short: "Show the content of an artifact group, or download it as a ZIP file",
 		Args: map[string]string{"group": groupArgumentHelp},
 		Long: `Show the artifacts and the subgroups of an artifact group.
@@ -436,8 +435,8 @@ holds the newest version of each artifact in the folders of the group. "-" write
 the ZIP file to standard output, also with --json. The command writes nothing
 until the download is complete.
 
-The command finds the group in the Artifacts Library, unless --source-message or
---source-tab gives another place.`,
+The command searches all online Workers by default. It looks in the Artifacts
+Library unless --source-message or --source-tab gives another place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact group get g1"},
 			{Command: "leapmux artifact group get g1 --output results.zip"},
@@ -448,34 +447,10 @@ The command finds the group in the Artifacts Library, unless --source-message or
 			fs.String("source-tab", "", "find the group in the artifact group tab with this full ID")
 			cli.SetFlagGroup(fs, "source-message", "Source")
 			cli.SetFlagGroup(fs, "source-tab", "Source")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactGroupGet,
-	}), commandSshPolicy{ambientWorker: true})
-}
-
-// withArtifactGroupWorker runs fn on one channel to the selected Worker. The session
-// has no deadline, because an archive takes many calls and each call has its own.
-func withArtifactGroupWorker(inv *cli.Invocation, fn func(call artifactCall) error) error {
-	sess, err := openStreamSession(inv)
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-	workerID, err := sess.workerScope()
-	if err != nil {
-		return err
-	}
-	if err := withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
-		return fn(func(method string, req, resp proto.Message) error {
-			ctx, cancel := rpcDeadline(sess.ctx)
-			defer cancel()
-			return worker.Call(ctx, method, req, resp)
-		})
-	}); err != nil {
-		return err
-	}
-	return sess.ctx.Err()
+	})
 }
 
 func artifactGroupCommandAddress(inv *cli.Invocation) (*leapmuxv1.ArtifactGroupAddress, error) {
@@ -508,9 +483,9 @@ func runArtifactGroupGet(inv *cli.Invocation) (any, error) {
 		return nil, downloadArtifactGroup(inv, address, output)
 	}
 	var tree artifactCLIGroupTree
-	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
+	if err := withArtifactGroupWorker(inv, &leapmuxv1.GetArtifactGroupTreeRequest{Address: address}, func(_ string, call artifactCall, root *leapmuxv1.GetArtifactGroupTreeResponse) error {
 		var err error
-		tree, err = readArtifactGroupTree(call, address)
+		tree, err = readArtifactGroupTree(call, address, root)
 		return err
 	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
@@ -530,7 +505,7 @@ func warnIfGroupTruncated(inv *cli.Invocation, truncated bool) error {
 
 func downloadArtifactGroup(inv *cli.Invocation, address *leapmuxv1.ArtifactGroupAddress, output string) error {
 	var archive []byte
-	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
+	if err := withArtifactGroupWorker(inv, &leapmuxv1.GetArtifactGroupTreeRequest{Address: address, MaxDepth: 1}, func(_ string, call artifactCall, _ *leapmuxv1.GetArtifactGroupTreeResponse) error {
 		fetch := func(req *leapmuxv1.GetArtifactGroupArchiveRequest) (*leapmuxv1.GetArtifactGroupArchiveResponse, error) {
 			var response leapmuxv1.GetArtifactGroupArchiveResponse
 			err := call(leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupArchiveProcedure, req, &response)
@@ -661,7 +636,7 @@ const maxTreeFetchConcurrency = 4
 
 // readArtifactGroupTree reads a complete tree. When the reply leaves out levels to
 // fit, it loads each subgroup without children in waves with capped concurrency.
-func readArtifactGroupTree(call artifactCall, address *leapmuxv1.ArtifactGroupAddress) (artifactCLIGroupTree, error) {
+func readArtifactGroupTree(call artifactCall, address *leapmuxv1.ArtifactGroupAddress, root *leapmuxv1.GetArtifactGroupTreeResponse) (artifactCLIGroupTree, error) {
 	fetch := func(groupID string, depth uint32) (*leapmuxv1.GetArtifactGroupTreeResponse, error) {
 		var response leapmuxv1.GetArtifactGroupTreeResponse
 		err := call(leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, &leapmuxv1.GetArtifactGroupTreeRequest{
@@ -670,9 +645,12 @@ func readArtifactGroupTree(call artifactCall, address *leapmuxv1.ArtifactGroupAd
 		}, &response)
 		return &response, err
 	}
-	root, err := fetch(address.GetRef().GetGroupId(), 0)
-	if err != nil {
-		return artifactCLIGroupTree{}, err
+	if root == nil {
+		var err error
+		root, err = fetch(address.GetRef().GetGroupId(), 0)
+		if err != nil {
+			return artifactCLIGroupTree{}, err
+		}
 	}
 	incomplete := root.GetDirectChildrenTruncated()
 	if root.GetTruncated() {
@@ -766,9 +744,9 @@ func groupNodesOf(nodes []*leapmuxv1.ArtifactGroupNode) []artifactCLIGroupNode {
 }
 
 func newArtifactGroupListCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
-		Use: "list", Short: "List the artifact groups in the Artifacts Library of a Worker",
-		Long: `List the artifact groups in the Artifacts Library of a Worker. To see standalone
+	return cli.NewLeaf(cli.Leaf{
+		Use: "list", Short: "List artifact groups across all online Workers",
+		Long: `List artifact groups across all online Workers. To see standalone
 artifacts too, run "leapmux artifact list".
 
 With --parent, the command lists what is directly inside one group: its artifacts
@@ -783,10 +761,10 @@ and its subgroups.`,
 			fs.Uint32("limit", 50, "maximum number of groups to return (1-100)")
 			fs.String("cursor", "", "pagination cursor from a previous list call")
 			fs.Bool("all", false, "also list what \"leapmux artifact group hide\" removed from the library")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactGroupList,
-	}), commandSshPolicy{ambientWorker: true})
+	})
 }
 
 func runArtifactGroupList(inv *cli.Invocation) (any, error) {
@@ -801,57 +779,44 @@ func runArtifactGroupList(inv *cli.Invocation) (any, error) {
 		return listArtifactGroupChildren(inv, parent, includeHidden)
 	}
 	limit, _ := inv.Command.Flags().GetUint32("limit")
-	if limit < 1 || limit > 100 {
-		return nil, cli.Usagef("--limit must be between 1 and 100")
+	result, err := listArtifactCatalog(inv, &leapmuxv1.ListArtifactsRequest{
+		Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
+		Cursor: stringFlag(inv, "cursor"), Limit: limit,
+	}, "No artifact groups found.")
+	return result, artifactGroupHintError(inv, err)
+}
+
+func groupLookup(groupID string) *leapmuxv1.GetArtifactGroupTreeRequest {
+	return &leapmuxv1.GetArtifactGroupTreeRequest{
+		Address:  &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: groupID}, Source: artifactGroupLibrarySource()},
+		MaxDepth: 1,
 	}
-	result := artifactCLIListResult{Artifacts: []artifactCLIListEntry{}, NextCursor: stringFlag(inv, "cursor"), empty: "No artifact groups found."}
-	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
-		var page leapmuxv1.ListArtifactsResponse
-		if err := call(leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
-			Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
-			Cursor: result.NextCursor, Limit: limit,
-		}, &page); err != nil {
-			return err
-		}
-		for _, entry := range page.GetEntries() {
-			if group := entry.GetGroup(); group != nil {
-				result.Artifacts = append(result.Artifacts, listEntryOfGroup(group))
-			}
-		}
-		result.NextCursor = page.GetNextCursor()
-		return nil
-	}); err != nil {
-		return nil, artifactGroupHintError(inv, err)
-	}
-	return result, nil
 }
 
 func listArtifactGroupChildren(inv *cli.Invocation, parent string, includeHidden bool) (any, error) {
-	var response leapmuxv1.GetArtifactGroupTreeResponse
-	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
-		return call(leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, &leapmuxv1.GetArtifactGroupTreeRequest{
-			Address:       &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: parent}, Source: artifactGroupLibrarySource()},
-			IncludeHidden: includeHidden, MaxDepth: 1,
-		}, &response)
-	}); err != nil {
-		return nil, artifactGroupHintError(inv, err)
-	}
-	if err := warnIfGroupTruncated(inv, response.GetDirectChildrenTruncated()); err != nil {
-		return nil, err
-	}
+	request := groupLookup(parent)
+	request.IncludeHidden = includeHidden
 	result := artifactCLIListResult{Artifacts: []artifactCLIListEntry{}, empty: "The group is empty."}
-	for _, node := range response.GetNodes() {
-		if group := node.GetGroup(); group != nil {
-			result.Artifacts = append(result.Artifacts, listEntryOfGroup(group))
-			continue
+	err := withArtifactGroupWorker(inv, request, func(workerID string, call artifactCall, response *leapmuxv1.GetArtifactGroupTreeResponse) error {
+		if response == nil {
+			response = new(leapmuxv1.GetArtifactGroupTreeResponse)
+			if err := call(leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, request, response); err != nil {
+				return err
+			}
 		}
-		result.Artifacts = append(result.Artifacts, listEntryOfArtifact(node.GetArtifact()))
-	}
-	return result, nil
+		if err := warnIfGroupTruncated(inv, response.GetDirectChildrenTruncated()); err != nil {
+			return err
+		}
+		for _, node := range response.GetNodes() {
+			result.Artifacts = append(result.Artifacts, artifactListEntry(workerID, node))
+		}
+		return nil
+	})
+	return result, artifactGroupHintError(inv, err)
 }
 
 func newArtifactGroupHideCommand() *cobra.Command {
-	return withSshPolicy(cli.NewLeaf(cli.Leaf{
+	return cli.NewLeaf(cli.Leaf{
 		Use: "hide <group>", Short: "Take an artifact group out of the Artifacts Library", Mutates: true,
 		Args: map[string]string{"group": groupArgumentHelp},
 		Long: "Take an artifact group, with everything in it, out of the Artifacts Library. The cards in chats still open it. --undo puts it back into the library.",
@@ -861,10 +826,10 @@ func newArtifactGroupHideCommand() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("undo", false, "restore a hidden group to the Artifacts Library")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 		},
 		Run: runArtifactGroupHide,
-	}), commandSshPolicy{ambientWorker: true})
+	})
 }
 
 type artifactCLIGroupHideResult struct {
@@ -880,7 +845,7 @@ func (r artifactCLIGroupHideResult) QuietLines() []string { return []string{r.Gr
 
 func runArtifactGroupHide(inv *cli.Invocation) (any, error) {
 	groupID, undo := strings.TrimSpace(inv.Arg("group")), boolFlag(inv, "undo")
-	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
+	if err := withArtifactGroupWorker(inv, groupLookup(groupID), func(_ string, call artifactCall, _ *leapmuxv1.GetArtifactGroupTreeResponse) error {
 		if undo {
 			return call(leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure,
 				&leapmuxv1.UnhideArtifactGroupRequest{GroupId: groupID}, &leapmuxv1.UnhideArtifactGroupResponse{})

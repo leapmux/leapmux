@@ -3,7 +3,7 @@ title: "Artefakt-Gruppen"
 description: "Bündeln Sie Screenshots, Berichte und Tabellen eines Agents in einer Gruppe: Galerie durchblättern, als ZIP-Datei herunterladen und Ordner veröffentlichen."
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/docs/workspace/artifacts/), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Sie kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen.
@@ -69,6 +69,8 @@ Diese Optionen sind in einem Skript hilfreich:
 - **Eine Datei:** `leapmux artifact publish <file> --group <group>` fügt der Gruppe ein Artefakt hinzu.
 - **Keine Karte im Chat:** Übergeben Sie `--no-card`.
 - **ZIP-Datei:** `leapmux artifact group get <group> --output <file>` lädt die Gruppe herunter.
+
+Sie können [eine Gruppe auf einem anderen Worker lesen](/docs/workspace/artifacts/#read-from-another-worker) und mit `leapmux artifact group revise <group> --worker <worker> --title "Final results"` ihren Titel oder ihre Zusammenfassung ändern. Veröffentlichen Sie Dateien über einen Tab auf dem Worker, auf dem die Gruppe gespeichert ist.
 
 Die [Befehlsreferenz für Artefakte](/docs/reference/commands/artifacts/) führt jede Option und das Format eines Manifests auf, das jeder Datei einen eigenen Titel gibt.
 

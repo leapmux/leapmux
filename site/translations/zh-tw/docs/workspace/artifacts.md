@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -139,12 +139,25 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 下列 3 項規則在指令碼中很有用：
 
 - **標題：**\ HTML 頁面、圖片或二進位檔案不提供標題。請使用 `--title` 指定標題，每個新版本也都要指定。若未指定，則以檔案名稱作為標題。
-- **其他寫入者：**\ 您帳號中的每個代理程式與終端機分頁都可以為 artifact 新增版本，即使該 artifact 是由其他代理程式或終端機發布的也一樣。傳入 `--fork` 即可保持原 artifact 不變，此時命令會建立新的 artifact，並從版本 1 開始。
+- **其他寫入者：**\ 在存放 artifact 的 Worker 上，任何代理程式或終端機分頁都可以為該 artifact 新增版本，即使原本是由其他分頁發布的也一樣。傳入 `--fork` 即可保持原 artifact 不變，此時命令會建立新的 artifact，並從版本 1 開始。
 - **兩個寫入者：**\ 傳入 `--base-revision`，並指定上一次回應中的 `revisionId`。如果有其他寫入者在您之後發布了版本，該命令就會失敗。
 
 若要一次發布整個資料夾，請參閱[使用命令發布資料夾](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command)。
 
 若要從標準輸入讀取，請使用 `--input -`，並以 `--kind` 指定類型。若要取得 artifact 的位元組內容，請執行 `leapmux artifact get <artifact> --output <file>`。如需所有旗標的清單，請參閱 [artifact 命令參考資料](/docs/reference/commands/artifacts/)。
+
+### 從其他 Worker 讀取 {#read-from-another-worker}
+
+`list`、`get` 與 `hide` 命令預設會在所有在線上的 Worker 中搜尋 artifact 與群組，即使從代理程式或終端機分頁執行也一樣。清單會將最近變更的項目排在最前面，每列都會顯示 Worker ID。將 `<artifact>` 替換為清單中的一個 artifact ID。
+
+```sh
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
+```
+
+第 2 個命令會在執行該命令的機器上寫入 `plan.md`。分頁無法讀取已封存工作空間中的版本。Worker 可以[拒絕來自其他機器的呼叫](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
+
+若要只搜尋一個 Worker，請使用 `--worker <worker>` 或 `--ssh <host>`。如果多個 Worker 上的 artifact 或群組有相同的 ID，請選取其中一個 Worker。若有 Worker 未回應，讀取命令仍可能傳回結果並顯示警告。遇到這種情況時，若要隱藏或恢復某個 artifact 或群組，或變更群組的標題或摘要，請先選取存放該項目的 Worker。
 
 ## 限制 {#limits}
 

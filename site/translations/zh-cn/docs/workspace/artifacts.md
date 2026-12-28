@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
-source_blob: 1a134cdd01450ac86eb3ed40e9ac5933c10d1677
+source_blob: 80c3dbbb20f57dbb86d9f6cb2e7d69b136117322
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。
@@ -139,12 +139,25 @@ HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** �
 在脚本中，以下三条规则很有用：
 
 - **标题：**\ HTML 页面、图片或二进制文件不提供标题。请使用 `--title` 指定标题，每个新版本也需要指定。如果不指定，则以文件名作为标题。
-- **其他写入方：**\ 您账户中的每个智能体和终端标签页都可以为 artifact 添加版本，即使该 artifact 是由其他智能体或终端发布的。传入 `--fork` 可保持原 artifact 不变，此时命令会创建一个版本为 1 的新 artifact。
+- **其他写入方：**\ 在存放 artifact 的 Worker 上，任何智能体或终端标签页都可以为该 artifact 添加版本，即使它是由其他标签页发布的。传入 `--fork` 可保持原 artifact 不变，此时命令会创建一个版本为 1 的新 artifact。
 - **两方同时写入：**\ 使用 `--base-revision` 传入上次返回结果中的 `revisionId`。这样，如果在您的版本之后有其他人发布了版本，命令就会失败。
 
 如需一次性发布整个文件夹，请参阅[通过命令发布文件夹](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command)。
 
 如需从标准输入读取内容，请使用 `--input -`，并通过 `--kind` 指定类型。如需获取 artifact 的字节内容，请运行 `leapmux artifact get <artifact> --output <file>`。[artifact 命令参考](/docs/reference/commands/artifacts/)列出了每个标志。
+
+### 从另一个 Worker 读取 {#read-from-another-worker}
+
+`list`、`get` 和 `hide` 命令默认会在所有在线的 Worker 上查找 artifact 和分组，即使在智能体或终端标签页中运行也是如此。列表按更改时间从新到旧排列，每行都显示 Worker ID。将 `<artifact>` 替换为列表中的一个 artifact ID。
+
+```sh
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
+```
+
+第二条命令将 `plan.md` 写入运行该命令的机器。标签页无法读取来自已归档工作空间的版本。Worker 可以[拒绝来自另一台机器的调用](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
+
+使用 `--worker <worker>` 或 `--ssh <host>` 可以只在一个 Worker 上查找。如果多个 Worker 上的 artifact 或分组具有相同的 ID，请选择其中一个 Worker。如果某个 Worker 未响应，读取命令仍可能返回结果，并显示警告。在这种情况下，要隐藏或恢复某个 artifact 或分组，或更改分组的标题或摘要，请先选择存放该 artifact 或分组的 Worker。
 
 ## 限制 {#limits}
 

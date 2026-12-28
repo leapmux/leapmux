@@ -13,14 +13,8 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/artifact"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-)
-
-// The library lists standalone artifacts and root groups in one sequence: the
-// newest change first, then the rank, then the ID from high to low.
-const (
-	catalogRankArtifact = 0
-	catalogRankGroup    = 1
 )
 
 // catalogScanBatch is the number of rows of one read when Go filters the rows.
@@ -136,7 +130,7 @@ func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserI
 			return rows, nil
 		}
 		last := batch[len(batch)-1]
-		cursor = artifactListPosition{set: true, at: artifactRowPositionTime(last, direct), rank: catalogRankArtifact, id: last.ArtifactFamily.ID}
+		cursor = artifactListPosition{set: true, at: artifactRowPositionTime(last, direct), rank: artifact.CatalogRankArtifact, id: last.ArtifactFamily.ID}
 	}
 }
 
@@ -160,7 +154,7 @@ func scanArtifactGroups(ctx context.Context, q *db.Queries, owner userid.UserID,
 		ArtifactIdsJson: filter.artifactIDsJSON, GroupIdsJson: filter.groupIDsJSON,
 		FilterKinds: filter.filterKinds, KindsJson: filter.kindsJSON,
 		SourcePath: filter.sourcePath, QueryLower: filter.sqlQueryLower,
-		HasCursor: position.hasCursor(), CursorUpdatedAt: position.at, CursorGroupID: position.idFor(catalogRankGroup),
+		HasCursor: position.hasCursor(), CursorUpdatedAt: position.at, CursorGroupID: position.idFor(artifact.CatalogRankGroup),
 		PageSize: int64(batchSize),
 	}
 	var rows []catalogRow
@@ -187,7 +181,7 @@ func scanArtifactGroups(ctx context.Context, q *db.Queries, owner userid.UserID,
 				continue
 			}
 			rows = append(rows, catalogRow{
-				position: artifactListPosition{set: true, at: group.UpdatedAt, rank: catalogRankGroup, id: group.ID},
+				position: artifactListPosition{set: true, at: group.UpdatedAt, rank: artifact.CatalogRankGroup, id: group.ID},
 				group:    node, matches: matches,
 			})
 			if len(rows) >= need {
@@ -294,7 +288,7 @@ func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owne
 	for i := range families {
 		family := families[i].ArtifactFamily
 		rows = append(rows, catalogRow{
-			position: artifactListPosition{set: true, at: artifactRowPositionTime(families[i], view.direct), rank: catalogRankArtifact, id: family.ID},
+			position: artifactListPosition{set: true, at: artifactRowPositionTime(families[i], view.direct), rank: artifact.CatalogRankArtifact, id: family.ID},
 			artifact: &families[i],
 		})
 	}

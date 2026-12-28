@@ -91,7 +91,7 @@ The first command makes `sudo` forget a password that you typed before. If the s
 
 In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worker holds one credential for all its tabs, a delegation token, and uses it for these commands. This token acts for the owner of the Worker:
 
-- **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner.
+- **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner. A tab can also [read artifacts on another Worker](/docs/workspace/artifacts/#read-from-another-worker), hide them, restore them, and change the title or summary of a group.
 - **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
 - **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal or an agent that it opened cannot do this for it either, on any Worker. But an agent can decide for every agent except the ones that opened it, directly or through another agent: it can answer the prompts and change the permissions of an agent that it opened, and also of an agent that you opened yourself.
 - **It lets an agent open another agent with wider permissions than its own,** such as **Bypass permissions**. The approval prompt of the `leapmux` command is your only chance to refuse this, so do not choose a permission that runs every `leapmux` command without a prompt.

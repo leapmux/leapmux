@@ -102,7 +102,7 @@ A command uses the first of these that exists:
 
 | Order | Source | Notes |
 |---|---|---|
-| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise`, and `artifact group create` refuse it there, and `admin` does not run in a tab. |
+| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise` with files or a manifest, and `artifact group create` refuse it there, and `admin` does not run in a tab. |
 | 2 | The tab | `LEAPMUX_CONTROL_SOCK` connects a command in a tab to its Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | The saved Hub | You save it with `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
@@ -123,7 +123,7 @@ A command that runs on one Worker uses the first of these:
 4. The machine that you saved with `leapmux context use --ssh <host>` or `leapmux context use --worker <worker>`
 5. Your only online Worker
 
-`file put` and `file get` always need `--worker` or `--ssh`. `agent search` and `usage` read all your online Workers when you give none.
+`file put` and `file get` always need `--worker` or `--ssh`. Without either flag, `agent search`, `usage`, and [commands that search for artifacts or groups](/docs/workspace/artifacts/#read-from-another-worker) search all your online Workers.
 
 ## Local services
 

@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Artifacts"
-  short_description: "Publish and revise documents, images, UI mockups, reports, and files"
-  default_prompt: "Use the leapmux-artifacts skill to choose the form, and to publish or revise the plan, document, image, mockup, report, or file."
+  short_description: "Find, download, publish, and revise LeapMux artifacts"
+  default_prompt: "Use the leapmux-artifacts skill to retrieve the requested artifact version or group, or to publish or revise a document, image, mockup, report, or file."

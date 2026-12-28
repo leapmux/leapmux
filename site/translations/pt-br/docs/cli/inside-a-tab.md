@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: cfcbc2b6d9a6fb4390713a43dcdc36dc4c51d27a
+source_blob: 12820a7b5ea25b4bd332bc03ccebeb9221d9975b
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -32,7 +32,7 @@ A credencial das abas permite menos do que o seu próprio login:
 - **Administração:** `leapmux admin` não roda em uma aba.
 - **Workspaces:** Uma aba não pode criar, renomear, arquivar nem excluir um workspace.
 - **A sua conta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` e `leapmux worker email-instructions` não usam a credencial das abas. Eles funcionam onde o LeapMux roda no modo Solo. Em outra máquina, precisam de um `leapmux auth login` nela. Depois disso, os agentes dessa máquina também podem usar esse login.
-- **Outro Hub:** `leapmux browser` e cada comando que publica um artefato recusam `--hub`, porque agem em nome desta aba. São eles: `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` e `leapmux artifact group create`. Outros comandos com `--hub` usam o seu próprio login.
+- **Outro Hub:** `leapmux browser` e cada comando que publica um artefato recusam `--hub`, porque agem em nome desta aba. São eles: `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` com arquivos ou um manifesto e `leapmux artifact group create`. Outros comandos com `--hub` usam o seu próprio login.
 - **Máquinas SSH:** Somente `leapmux ssh list` e `leapmux ssh get` funcionam. Um comando com `--ssh` pode usar as máquinas que já estão conectadas.
 - **As próprias permissões:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação. Ele pode alterar o próprio modelo e o próprio nível de esforço, mas não as próprias permissões. Também não pode enviar a si mesmo um comando de barra (slash command), exceto `/clear` e `/compact`. Um terminal ou um agente que ele abriu também não pode fazer nada disso por ele. Mas um agente pode fazer tudo isso por outro agente que não o tenha aberto.
 - **A própria aba:** Uma aba fecha ou reinicia a si mesma somente com `--allow-self`.

@@ -65,7 +65,7 @@ func loadArtifactGroup(ctx context.Context, q *db.Queries, owner userid.UserID, 
 }
 
 // loadWritableArtifactGroup returns a group that the caller can change. The
-// owner can change every group. A local-control caller needs one contributor
+// owner can change every group. A tab needs one contributor
 // that is not archived.
 func loadWritableArtifactGroup(ctx context.Context, q *db.Queries, caller channel.Caller, groupID string) (db.ArtifactGroup, error) {
 	group, err := loadArtifactGroup(ctx, q, caller.UserID, groupID)
@@ -230,10 +230,13 @@ func updateArtifactGroupMetadata(ctx context.Context, q *db.Queries, owner useri
 }
 
 // changeArtifactGroup runs one change of a group row for the owner or for a
-// local-control caller, and reports the change after the commit.
+// tab, and reports the change after the commit.
 func (svc *Service) changeArtifactGroup(ctx context.Context, caller channel.Caller, groupID string, change func(ctx context.Context, q *db.Queries, group db.ArtifactGroup) error) error {
-	launch, err := svc.authorizeArtifactGroupWrite(caller)
-	if err != nil {
+	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
+		return errArtifactAccess
+	}
+	launch := svc.artifactLaunch(caller)
+	if _, err := svc.authorizeArtifactCallerIdentity(caller, launch); err != nil {
 		return err
 	}
 	if strings.TrimSpace(groupID) == "" {
@@ -245,10 +248,8 @@ func (svc *Service) changeArtifactGroup(ctx context.Context, caller channel.Call
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
-	if !isDirectArtifactCaller(caller) {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, q, caller, launch); err != nil {
+		return err
 	}
 	group, err := loadWritableArtifactGroup(ctx, q, caller, groupID)
 	if err != nil {

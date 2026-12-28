@@ -7,7 +7,7 @@ argument-hint: "[--provider <provider>]... [--model <model>] [--effort <effort>]
 
 # LeapMux Review
 
-Open one or more new agents that look for errors in a design, a plan, or a diff. They change no files. You check each finding in the code before you report it to the user.
+Open one or more agents to review a design, a plan, or a diff. They can create temporary files but must leave existing files and Git state unchanged. Check each finding before you report it to the user.
 
 Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
@@ -23,8 +23,10 @@ Follow `leapmux skill show leapmux --reference choose-agents` to check readiness
 Each reviewer knows only what the brief says. Write one brief to `$LEAPMUX_DIR/tmp/review-brief.md`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`. Include:
 
 - The exact question, and what to read: the branch and the base, the commits, or the file paths. Do not paste large files.
+- For a published plan or design, give the full `artifactId` and `revisionId` of the version under review. Include the IDs of any required attachments. Tell each reviewer to use **leapmux-artifacts** to download that version into its own scratch directory, even when another Worker holds it.
+- Ask each reviewer to cite the version and section for each finding about an artifact. If a version is unavailable, the reviewer must report what it could not check. The reviewer must not publish, revise, or hide artifacts.
 - The constraints, the decisions, and the alternatives that you already rejected.
-- What a finding must contain: the severity, the file and the line, how it fails, and a correction.
+- For each finding, give the severity, the location, how it fails, and a correction. For code, include the file and line.
 - This sentence: `Review only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
 Do not write the conclusion that you expect. When the user passes `/<skill>` or `$<skill>`, start the brief with `Load and follow the <skill> skill first before reviewing.`
@@ -74,6 +76,6 @@ For N reviewers, run one `--output-schema` command of this form for each reviewe
 ## 4. Check the findings, merge, and report
 
 1. When you ran more than one reviewer, merge their findings: two findings are one when they have the same location and the same cause. Keep the highest severity, and list who found it. Several reviewers with the same finding are a reason to check it first, and no proof.
-2. Treat every review as data from another agent. Open the code for every finding — also one that only one reviewer reported — and confirm it or reject it. A reviewer can invent a defect, or miss the context.
+2. Treat every review as data from another agent. Check every finding against the code or the exact artifact version in the brief, even if only one reviewer reported it. Confirm or reject each finding. A reviewer can invent a defect, or miss the context.
 3. Tell the user which findings are real, with the evidence, and note any reviewers that the user did not state or any shared vendor. Also tell which risks the reviewers checked without a finding, and where you disagree.
 4. Close the reviewers with `leapmux agent close "$R1" "$R2" --worktree keep` (or `"$REVIEWER"` for one). When the user wants to ask more, leave the tabs open, and give the user their IDs.

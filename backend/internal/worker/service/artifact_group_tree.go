@@ -434,10 +434,8 @@ func (svc *Service) authorizeArtifactGroupAddress(
 	if address.GetRef().GetGroupId() == "" {
 		return db.ArtifactGroup{}, errArtifactAccess
 	}
-	if !direct {
-		if err := verifyLocalArtifactCallerNotArchived(ctx, q, launch); err != nil {
-			return db.ArtifactGroup{}, err
-		}
+	if err := verifyArtifactCallerWorkspace(ctx, q, caller, launch); err != nil {
+		return db.ArtifactGroup{}, err
 	}
 	target, err := loadArtifactGroup(ctx, q, caller.UserID, address.GetRef().GetGroupId())
 	if err != nil {

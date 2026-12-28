@@ -3,7 +3,7 @@ title: "CLI 參考資料"
 description: "查詢適用於所有 leapmux 命令的資訊：簡稱、全域旗標、結束代碼、尋找 Hub 的方式、環境變數，以及命令所使用的檔案。"
 type: docs
 weight: 1
-source_blob: 7af8a83a1206b24014c7abf0651af76e4f18becd
+source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 ---
 
 本頁列出適用於所有 `leapmux` 命令的資訊。如需單一命令的引數與旗標，請使用[命令參考資料](/docs/reference/commands/)。若要學習此命令的用法，請從[使用命令列](/docs/cli/cli-guide/)開始。
@@ -103,7 +103,7 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 
 | 順序 | 來源 | 備註 |
 |---|---|---|
-| 1 | `--hub <url>` | 在分頁中也適用。`browser`、`artifact publish`、`artifact revise`、`artifact group publish`、`artifact group revise` 與 `artifact group create` 在分頁中會拒絕此旗標，而 `admin` 無法在分頁中執行。 |
+| 1 | `--hub <url>` | 在分頁中也適用。`browser`、`artifact publish`、`artifact revise`、`artifact group publish`、指定檔案或資訊清單的 `artifact group revise` 與 `artifact group create` 在分頁中會拒絕此旗標，而 `admin` 無法在分頁中執行。 |
 | 2 | 分頁 | `LEAPMUX_CONTROL_SOCK` 會將分頁中的命令連線至該分頁的 Worker。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 已儲存的 Hub | 使用 `leapmux context use --hub <url>` 或 `leapmux auth use <url>` 儲存。 |
@@ -124,7 +124,7 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 4. 您使用 `leapmux context use --ssh <host>` 或 `leapmux context use --worker <worker>` 儲存的機器
 5. 您唯一在線上的 Worker
 
-`file put` 與 `file get` 一律需要 `--worker` 或 `--ssh`。如果未指定 Worker，`agent search` 與 `usage` 會讀取您所有在線上的 Worker。
+`file put` 與 `file get` 一律需要 `--worker` 或 `--ssh`。如果這兩個旗標都未指定，`agent search`、`usage` 與[搜尋 artifact 或群組的命令](/docs/workspace/artifacts/#read-from-another-worker)都會搜尋您所有在線上的 Worker。
 
 ## 本機服務 {#local-services}
 

@@ -3,7 +3,7 @@ title: "アーティファクトグループ"
 description: "エージェントが作成した関連するスクリーンショット、レポート、表を1つのグループにまとめます。ギャラリーを順に閲覧したり、ZIPファイルとしてダウンロードしたり、フォルダーを公開したりできます。"
 type: docs
 weight: 11
-source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
+source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 ---
 
 **アーティファクトグループ**は、1回のテスト実行のスクリーンショットとレポートなど、関連する[アーティファクト](/docs/workspace/artifacts/)をまとめたフォルダーです。サブグループを含めることができ、グループ内の各アーティファクトは独自のバージョンを保持します。
@@ -69,6 +69,8 @@ source_blob: 9e22f015beb7793cff66b4ae23b2fff278cfab5e
 - **1つのファイル:** `leapmux artifact publish <file> --group <group>`を実行すると、グループにアーティファクトを1つ追加できます。
 - **チャットにカードを表示しない:** `--no-card`を渡してください。
 - **ZIPファイル:** `leapmux artifact group get <group> --output <file>`を実行すると、グループをダウンロードできます。
+
+[別のWorkerにあるグループの内容を確認](/docs/workspace/artifacts/#read-from-another-worker)できます。タイトルや概要は、`leapmux artifact group revise <group> --worker <worker> --title "Final results"`で変更できます。ファイルは、そのグループを保存しているWorkerのタブから公開してください。
 
 すべてのフラグと、ファイルごとに独自のタイトルを指定するマニフェストの形式は、[アーティファクトコマンドのリファレンス](/docs/reference/commands/artifacts/)に記載されています。
 

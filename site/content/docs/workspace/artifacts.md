@@ -162,12 +162,25 @@ An agent uses these commands during its turn, and you can use them in a terminal
 Three rules are useful in a script:
 
 - **Title:** An HTML page, an image, or a binary file supplies no title. Give one with `--title`, also for each new version. Without it, the title is the name of the file.
-- **Another writer:** Each agent and each terminal tab of your account can add a version to an artifact, also when another one published it. Pass `--fork` to keep the original as it is. The command then creates a new artifact with version 1.
+- **Another writer:** Any agent or terminal tab on the Worker that holds the artifact can add a version, even when another tab published it. Pass `--fork` to keep the original as it is. The command then creates a new artifact with version 1.
 - **Two writers:** Pass `--base-revision` with the `revisionId` of the last answer. The command then fails when somebody else published a version after yours.
 
 To publish a whole folder at once, see [Publish a folder from a command](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 To read from standard input, use `--input -` and give the kind with `--kind`. To get the bytes of an artifact, run `leapmux artifact get <artifact> --output <file>`. The [artifact command reference](/docs/reference/commands/artifacts/) lists every flag.
+
+### Read from another Worker
+
+The commands `list`, `get`, and `hide` search all online Workers for artifacts and groups, even from an agent or terminal tab. The list shows the newest changes first. Each row gives the Worker ID. Replace `<artifact>` with an artifact ID from the list.
+
+```sh
+leapmux artifact list --json
+leapmux artifact get <artifact> --output plan.md
+```
+
+The command writes `plan.md` on the machine where you run it. A tab cannot read a version from an archived workspace. A Worker can [refuse calls from another machine](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
+
+Use `--worker <worker>` or `--ssh <host>` to search one Worker. If several Workers have the same ID for an artifact or group, select one Worker. If a Worker fails to answer, a read can still return results with a warning. In that case, select the Worker that holds the item before you hide or restore it, or change the title or summary of a group.
 
 ## Limits
 
