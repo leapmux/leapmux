@@ -499,12 +499,6 @@ export const sectionRowLocated = style({
   },
 })
 
-export const sectionRowWorkerBadge = style({
-  flexShrink: 1,
-  minWidth: 0,
-  maxWidth: '40%',
-})
-
 export const sectionRowMeta = style({
   fontSize: 'var(--text-8)',
   color: 'var(--sidebar-meta)',

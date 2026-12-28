@@ -612,6 +612,32 @@ describe('ArtifactsSection', () => {
     })
   }
 
+  it('shows each Worker icon only while the sidebar has multiple Workers', async () => {
+    const local = { workerId: 'local', workerName: 'Laptop' }
+    const [workers, setWorkers] = createSignal([local])
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => resultFor(`${id}.md`))
+    render(() => <ArtifactsSection workers={workers()} workspaceId="ws-icons" />)
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    await screen.findByText('local.md')
+    expect(screen.queryByTestId('worker-icon')).toBeNull()
+
+    setWorkers([local, { workerId: 'remote', workerName: '' }])
+    await screen.findByText('remote.md')
+    for (const [file, worker] of [['local.md', 'Laptop'], ['remote.md', 'remote']] as const) {
+      const button = screen.getByText(file).closest('button')!
+      expect(within(button).getByRole('img', { name: worker })).toBeVisible()
+      expect(within(button).queryByText(worker)).toBeNull()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Laptop' }))
+    expect(await screen.findByRole('img', { name: 'Laptop' })).toBeVisible()
+    expect(screen.queryByText('remote.md')).toBeNull()
+    setWorkers([local])
+    await screen.findByText('local.md')
+    expect(screen.queryByTestId('worker-icon')).toBeNull()
+  })
+
   function resultWithCursor(nextCursor: string, ...ids: string[]) {
     return {
       ...resultFor(...ids),

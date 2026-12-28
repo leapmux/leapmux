@@ -105,6 +105,8 @@ Click Expand to Tab in the Artifacts section to sort all artifacts, select sever
 
 The **Artifacts** section of the right sidebar lists what you kept in this workspace. Choose **All** to see the artifacts of every workspace. You can search and filter by kind and by machine.
 
+When the workspace uses more than one [Worker](/docs/machines/workers/), the icon before each artifact title identifies its Worker. Point at the icon to see the Worker name.
+
 Click **Expand to Tab** to open the **Artifacts Library** with a table that you can sort. Select rows there to hide several artifacts at once.
 
 ### Hide and delete

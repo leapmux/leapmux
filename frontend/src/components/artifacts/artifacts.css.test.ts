@@ -30,12 +30,7 @@ describe('artifacts.css', () => {
     expect(badge).toContain('whiteSpace: \'normal\'')
   })
 
-  it('limits the sidebar Worker badge while leaving clipping to ClippedText', () => {
-    const badge = extractStyleCallBlock(librarySource, 'sectionRowWorkerBadge')
-    expect(badge).toContain('maxWidth: \'40%\'')
-    expect(badge).toContain('flexShrink: 1')
-    expect(badge).not.toContain('textOverflow')
-
+  it('leaves clipping of sidebar titles and metadata to ClippedText', () => {
     const title = extractStyleCallBlock(librarySource, 'sectionRowTitle')
     expect(title).not.toContain('textOverflow')
     expect(title).not.toContain('whiteSpace')

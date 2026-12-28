@@ -518,7 +518,7 @@ test.describe('Library metadata', () => {
     }
   }
 
-  test('contains Worker labels and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  test('shows Worker icons in the sidebar and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
     await withNativeWorker(leapmuxServer, { dataDirPrefix: 'library-worker', workerName }, async ({ workerId, server }) => {
       await withTestWorkspace(server, 'Library metadata', async ({ workspaceId }) => {
         await writeFile(join(agentWorkingDir, title), '# Plan\n'.padEnd(1536, 'x'))
@@ -551,8 +551,15 @@ test.describe('Library metadata', () => {
         }
         const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
         const row = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${workerId}"]`)
-        const chip = row.getByText(workerName, { exact: true })
-        await expect(chip).toBeVisible()
+        const icon = row.getByRole('img', { name: workerName })
+        await expect(icon.getByTestId('worker-icon')).toBeVisible()
+        await expect(row.getByText(workerName, { exact: true })).toHaveCount(0)
+        const localRow = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${leapmuxServer.workerId}"]`)
+        await expect(localRow.getByRole('img', { name: 'Local' })).toBeVisible()
+        const iconBox = await icon.boundingBox()
+        const titleBox = await row.getByText(title, { exact: true }).boundingBox()
+        expect(iconBox!.x + iconBox!.width).toBeLessThanOrEqual(titleBox!.x)
+        expect(Math.abs(iconBox!.y + iconBox!.height / 2 - titleBox!.y - titleBox!.height / 2)).toBeLessThanOrEqual(1)
         await expect(row.getByRole('button', {
           name: new RegExp(workerName.replace('.', '\\.')),
         })).toContainText(title)
@@ -561,18 +568,13 @@ test.describe('Library metadata', () => {
         await expect(status).toHaveCSS('text-wrap-mode', 'nowrap')
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
         await capture(page, 'sidebar')
-        await chip.hover()
+        await icon.hover()
         await page.clock.fastForward(1000)
         const tooltip = visibleOnly(page.getByRole('tooltip'))
         await expect(tooltip).toHaveText(workerName)
         await page.mouse.move(0, 0)
         await expect(tooltip).toBeHidden()
-        await expect(chip).toHaveCSS('white-space', 'nowrap')
-        expect(await chip.evaluate((el) => {
-          const box = el.getBoundingClientRect()
-          const parent = el.closest('button')!.getBoundingClientRect()
-          return box.left >= parent.left && box.right <= parent.right + 1 && el.scrollHeight <= el.clientHeight + 1
-        })).toBe(true)
+        expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
         const desktop = await expectLibraryMetadata(page, workerId, false)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
@@ -622,6 +624,7 @@ test('manages artifacts via Right Sidebar, Expand to Tab, soft-hide, Undo restor
   await expect(sidebarSection).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Diagram/u })).toBeVisible()
   await expect(sidebarSection.getByRole('button', { name: /^Sidebar Notes/u })).toBeVisible()
+  await expect(sidebarSection.getByTestId('worker-icon')).toHaveCount(0)
 
   // Search and kind filter narrow the sidebar section.
   await sidebarSection.getByRole('searchbox', { name: 'Search artifacts' }).fill('Diagram')
