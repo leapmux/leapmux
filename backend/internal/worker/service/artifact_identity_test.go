@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -73,10 +74,37 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 		control func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error
 	}{
 		{
+			name:  "relay refusal",
+			owner: func(_ *testing.T, f artifactIdentityFixture) channel.Caller { return f.publisher },
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				refusal := f.svc.ArtifactRelayRefusal(t.Context(), caller)
+				if refusal == nil {
+					return nil
+				}
+				require.EqualValues(t, codes.PermissionDenied, refusal.Code)
+				require.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, refusal.Domain)
+				require.Equal(t, errArtifactAccess.Error(), refusal.Message)
+				return errArtifactAccess
+			},
+		},
+		{
 			name:  "caller identity",
 			owner: directArtifactOwner,
 			refuse: func(_ *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
 				_, err := f.svc.authorizeArtifactCallerIdentity(caller, artifactLaunch{})
+				return err
+			},
+		},
+		{
+			name:  "publisher authorization",
+			owner: func(_ *testing.T, f artifactIdentityFixture) channel.Caller { return f.publisher },
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				launch, err := f.svc.authorizeArtifactPublisher(caller)
+				if err == nil {
+					require.Equal(t, f.publisher.SourceTabID, launch.agentID)
+					return nil
+				}
+				require.Zero(t, launch)
 				return err
 			},
 		},

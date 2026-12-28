@@ -193,8 +193,9 @@ var identityComparisonSites = map[string]string{
 	// The artifact gates admit only the Worker owner, on top of the dispatcher's
 	// owner gate. The publication commits compare again because the owner can
 	// change between admission and commit. A zero id on either side refuses.
+	"internal/worker/service.(*Service).ArtifactRelayRefusal":            "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).authorizeArtifactCallerIdentity": "TestArtifactGatesRefuseZeroAndForeignIdentities",
-	"internal/worker/service.(*Service).publishArtifactRevision":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).authorizeArtifactPublisher":      "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).directArtifactPrincipal":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).runTerminalPublication":          "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).runAgentPublication":             "TestArtifactGatesRefuseZeroAndForeignIdentities",
