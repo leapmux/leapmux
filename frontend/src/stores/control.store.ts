@@ -588,6 +588,11 @@ export function createControlStore() {
       return shownControlRequest(state.pendingByAgent[agentId] ?? [], state.questionsOpenByAgent[agentId] ?? false)
     },
 
+    /** The grouped non-blocking questions the composer shows right now, if any. */
+    shownQuestionGroup(agentId: string): ControlRequest[] {
+      return shownQuestionGroup(state.pendingByAgent[agentId] ?? [], state.questionsOpenByAgent[agentId] ?? false)
+    },
+
     clearAgent(agentId: string) {
       retireRequests(agentId, () => setState(produce((s) => {
         delete s.pendingByAgent[agentId]

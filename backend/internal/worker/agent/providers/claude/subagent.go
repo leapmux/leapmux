@@ -341,10 +341,10 @@ func (a *Agent) handleClaudeTaskStarted(ev *claudeTaskEnvelope) {
 	// An early release permanently leaves tool_result's end connector without a preceding rail.
 	if !known.unreadable && !restart.restarted() &&
 		startedKind != bgtask.KindShell && ev.ToolUseID != "" {
-		// Close the span while the child continues, releasing only its display column.
-		// Downstream code treats the released span like any ended span.
+		// Release only the span's display column while the child continues so
+		// running_tool elapsed time survives until tool_result lands.
 		// Its recorded type remains available, so tool_result still persists the actual tool name.
-		a.sink.CloseSpan(ev.ToolUseID)
+		a.sink.ReleaseSpanRail(ev.ToolUseID)
 		a.openTools.markWorkflowSpanReleased(ev.ToolUseID)
 	}
 

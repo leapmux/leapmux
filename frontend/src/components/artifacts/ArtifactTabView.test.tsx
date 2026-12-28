@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
-import { workerArtifact } from '~/api/workerRpc'
+import { workerArtifact, workerFile } from '~/api/workerRpc'
 import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
@@ -19,6 +19,7 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import { parseArtifactHtml, toPreviewTreePayload } from '~/lib/artifactHtmlParser'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
@@ -26,12 +27,13 @@ import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
+import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import * as systemInfo from '~/lib/systemInfo'
 import { fakeArtifactGroupWorker } from '~/test-support/artifactGroupTree'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
-import { animatedPng } from '~/test-support/imageBytes'
+import { animatedPng, pngBytes } from '~/test-support/imageBytes'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { flushAnimationFrame, installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
@@ -541,6 +543,119 @@ describe('ArtifactTabView', () => {
     setAddress(revisionAddress('first'))
     await reopen()
     expect(secondSlide()).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('revalidates overwritten local images across carousel artifact revisions while preserving earlier cached snapshots', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = new Uint8Array(pngBytes(20, 10))
+    const bytesV2 = new Uint8Array(pngBytes(60, 30))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:artifact-carousel-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/slide.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) =>
+      create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'slide.png',
+          path: req.path ?? '/repo/slide.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/slide.png',
+      }),
+    )
+
+    const revisionAddress = (revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'img-deck', revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'slide-viewer' },
+      },
+    })
+    const [address, setAddress] = createSignal(revisionAddress('rev-1'))
+    const carouselBytes = new TextEncoder().encode('![Diagram](./slide.png)\n<!-- slide -->\nSecond slide')
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: request?.address?.ref,
+          title: 'Visual deck',
+          kind: ArtifactKind.CAROUSEL,
+          workingDir: '/repo',
+          ordinal: request?.address?.ref?.revisionId === 'rev-1'
+            ? 1n
+            : 2n,
+          sourceSize: BigInt(carouselBytes.length),
+        },
+        source: request?.address?.source,
+      },
+      chunk: carouselBytes,
+      totalSize: BigInt(carouselBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const localLinks = createMarkdownLocalLinkContext({
+      workerId: () => 'slide-worker',
+      baseDir: () => '/repo',
+      workingDir: () => '/repo',
+      homeDir: () => '/home/alice',
+      workerOs: () => 'linux',
+      getOnActivate: () => vi.fn(),
+    })
+
+    try {
+      const { container } = render(() => (
+        <MarkdownLocalLinkProvider value={localLinks}>
+          <ArtifactTabView
+            workerId="slide-worker"
+            workspaceId="workspace"
+            address={address()}
+            visible
+            onRevision={vi.fn()}
+            backToMessage={vi.fn()}
+          />
+        </MarkdownLocalLinkProvider>
+      ))
+
+      await screen.findByRole('heading', { name: 'Visual deck' })
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(container.querySelector('[data-carousel-slide="0"] img')?.getAttribute('src')).toBe('blob:artifact-carousel-1')
+      })
+
+      // Overwrite the image on disk and switch to revision 2: rev-2 revalidates and loads v2.
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:05:00.000000000Z',
+      }
+      setAddress(revisionAddress('rev-2'))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(container.querySelector('[data-carousel-slide="0"] img')?.getAttribute('src')).toBe('blob:artifact-carousel-2')
+      })
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+
+      // Switching back to rev-1 hits its cached v1 snapshot synchronously without extra RPCs.
+      setAddress(revisionAddress('rev-1'))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(container.querySelector('[data-carousel-slide="0"] img')?.getAttribute('src')).toBe('blob:artifact-carousel-1')
+      })
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      _resetLocalMarkdownImageCacheForTest()
+    }
   })
 
   it('switches a saved coordinate chart to its structured data', async () => {

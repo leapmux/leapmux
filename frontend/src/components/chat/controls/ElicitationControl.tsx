@@ -16,6 +16,7 @@ import { elicitationDecision } from './controlDecision'
 import { ControlDecisionFooter } from './ControlDecisionFooter'
 import { ControlJson } from './ControlJson'
 import { controlResponseErrorMessage, ReportedControlResponseError } from './controlResponseError'
+import { controlRequestImageScope } from './controlResponseState'
 import { createElicitationForm, ELICITATION_ACCEPT_CHOICE, elicitationAcceptChoiceKey, elicitationFieldKey, elicitationURL } from './elicitationForm'
 import { PermissionRequestContent } from './PermissionRequestContent'
 import { prepareSvgPicture, svgDataUrl, svgFigureColors } from './svgFigureTokens'
@@ -46,6 +47,12 @@ function setFieldValue(state: ControlAnswerState, field: ElicitationField, value
 }
 
 export const ElicitationContent: Component<ContentProps & { elicitation: ElicitationRequest }> = (props) => {
+  const fallbackScopeId = createUniqueId()
+  const markdownContext = {
+    get imageScope() {
+      return controlRequestImageScope(props.request, fallbackScopeId)
+    },
+  }
   const form = createMemo(() => createElicitationForm(props.elicitation.schema, props.elicitation.fieldRules))
   const values = createMemo(() => formValues(props.answerState, form().fields))
   const validation = createMemo(() => form().read(values()))
@@ -53,8 +60,8 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
   const description = () => (
     <>
       <Show when={props.elicitation.server}><div>{props.elicitation.server}</div></Show>
-      <MarkdownText text={props.elicitation.message} />
-      <Show when={props.elicitation.description}><MarkdownText text={props.elicitation.description!} /></Show>
+      <MarkdownText text={props.elicitation.message} context={markdownContext} />
+      <Show when={props.elicitation.description}><MarkdownText text={props.elicitation.description!} context={markdownContext} /></Show>
     </>
   )
   return (
@@ -113,7 +120,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                       <Show when={field.type === 'select'} fallback={<label for={id}>{label}</label>}>
                         <div>{label}</div>
                       </Show>
-                      <Show when={field.description}><MarkdownText text={field.description} /></Show>
+                      <Show when={field.description}><MarkdownText text={field.description} context={markdownContext} /></Show>
                       <For each={field.pictures}>
                         {(picture) => {
                           if (picture.kind === 'raster') {

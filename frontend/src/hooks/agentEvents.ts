@@ -157,7 +157,8 @@ function wireGenerationProgress(info: Record<string, unknown> | undefined): Live
  * wireSessionInfoToUpdates handles scalar AgentSessionInfo fields separately.
  *
  * The span ID and native session ID together identify the tool row.
- * Other fields can be absent because heartbeat and retry events report different facts.
+ * Other fields can be absent because Worker span-lifecycle elapsed_ms, retry,
+ * output-tail, and permission-check producers report different facts.
  * The retry field has three outcomes:
  * - An absent or unreadable value retains the current retry.
  * - An object supplies a retry update.
@@ -181,11 +182,11 @@ export function wireRunningToolToUpdate(value: unknown): ToolProgressUpdate | un
     spanId,
     agentSessionId: pickString(value, RUNNING_TOOL_FIELD.AgentSessionId),
   }
-  // Use a finite, non-negative elapsed time.
-  // A non-finite value produces an invalid duration label, and a negative value is not a duration.
-  const elapsed = pickCounter(value, RUNNING_TOOL_FIELD.ElapsedSeconds)
-  if (elapsed !== undefined)
-    update.elapsedSeconds = elapsed
+  // Use a finite, non-negative elapsed duration in milliseconds.
+  // A non-finite or negative value cannot anchor a valid start instant.
+  const elapsedMs = pickCounter(value, RUNNING_TOOL_FIELD.ElapsedMs)
+  if (elapsedMs !== undefined)
+    update.elapsedMs = elapsedMs
   if (RUNNING_TOOL_FIELD.Retry in value) {
     const retry = wireRunningToolRetry(value[RUNNING_TOOL_FIELD.Retry])
     // Omit an unreadable retry so the store retains its current value.
@@ -581,7 +582,8 @@ export function handleResultDivider(
 
 /**
  * Clear a tool's live progress when its result row arrives.
- * For example, Claude Code sends periodic heartbeats without a separate progress-clear event when the tool stops.
+ * Live updates (such as Worker span-lifecycle elapsed_ms, subagent retries, or
+ * output tails) do not emit a separate progress-clear event when the tool stops.
  * Use the provider plugin's spanRole hook to identify the result row.
  * This keeps provider parsing at the browser's extraction boundary.
  *

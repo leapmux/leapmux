@@ -47,6 +47,40 @@ async function requestFileStart(
   return response
 }
 
+export interface WorkerFileStat {
+  path: string
+  totalSize: bigint
+  modTime: string
+}
+
+/**
+ * Read metadata for a regular file without transferring its bytes.
+ * Rejects on directories, special files, missing paths, or invalid metadata.
+ */
+export async function statWorkerFile(options: {
+  workerId: string
+  path: string
+  signal?: AbortSignal
+}): Promise<WorkerFileStat> {
+  const { workerId, path, signal } = options
+  signal?.throwIfAborted()
+  const response = await workerFile.statFile(workerId, {
+    path,
+    requireRegularFile: true,
+  }, signal
+    ? { signal }
+    : undefined)
+  signal?.throwIfAborted()
+  const info = response.info
+  if (!info || info.isDir || info.size < 0n)
+    throw new Error('The file has an invalid size')
+  return {
+    path: info.path || path,
+    totalSize: info.size,
+    modTime: info.modTime,
+  }
+}
+
 /**
  * Read the first `bytes` of a file, in one request. The response holds at most
  * `bytes` of content, and the `totalSize` of the whole file. The content can be

@@ -7,18 +7,27 @@ import { imageHeaderBytesNeeded, sniffImageDimensionsFromBytes } from './imageDi
 import { resolveLocalLinkCandidates } from './localLinks'
 import { isLocalPathFallbackRpcError, localPathRpcErrorMessage } from './localPathRpc'
 import { lruGet, lruSet } from './mapLru'
-import { readWorkerFile, readWorkerFileHead } from './readWorkerFile'
+import { readWorkerFile, readWorkerFileHead, statWorkerFile } from './readWorkerFile'
 
 /** Maximum number of cached local Markdown image blob entries. */
 export const LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES = 64
 /** Maximum total decoded byte footprint across cached local Markdown image entries. */
 export const LOCAL_MARKDOWN_IMAGE_MAX_BYTES = 32 * 1024 * 1024
+/** Maximum number of per-scope lookup bindings kept in memory. */
+const LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES = 512
 /** Initial header read size used for MIME sniffing on non-image extensions and premeasure sizing. */
 const LOCAL_IMAGE_HEAD_BYTES = 4096
 
 export interface LocalMarkdownImageRequest extends LocalLinkResolveOptions {
   workerId: string
   rawSrc: string
+  /**
+   * Logical owner of this image reference (such as a chat message ID, artifact
+   * revision ID, or Markdown viewer snapshot). Requests in the same scope reuse
+   * their bound snapshot synchronously across remounts; a new scope validates
+   * file freshness against the worker before reusing a cached blob.
+   */
+  scope?: string | undefined
 }
 
 export type LocalMarkdownImageResult
@@ -39,14 +48,27 @@ export interface LocalMarkdownImageLease {
   release: () => void
 }
 
+interface FileStamp {
+  modTime: string
+  totalSize: bigint
+}
+
 interface CacheEntry {
-  key: string
+  id: string
   workerId: string
+  resolvedPath: string
+  stamp: FileStamp
   result: Extract<LocalMarkdownImageResult, { kind: 'ok' }>
   bytes: number
   refCount: number
   evicted: boolean
   revoked: boolean
+}
+
+interface ScopedDimensionEntry {
+  dims: ImageDimensions | null
+  resolvedPath?: string
+  stamp?: FileStamp
 }
 
 interface Waiter {
@@ -62,26 +84,34 @@ interface InFlightEntry {
 
 function noopRelease(): void {}
 
-const cache = new Map<string, CacheEntry>()
-const byResolvedPath = new Map<string, CacheEntry>()
-const refusalCache = new Map<string, Extract<LocalMarkdownImageResult, { kind: 'error' }>>()
-const dimensionCache = new Map<string, ImageDimensions | null>()
+const blobCache = new Map<string, CacheEntry>()
+const scopeImageCache = new Map<string, CacheEntry>()
+const scopeImageByPath = new Map<string, CacheEntry>()
+const scopeRefusalCache = new Map<string, Extract<LocalMarkdownImageResult, { kind: 'error' }>>()
+const scopeDimensionCache = new Map<string, ScopedDimensionEntry>()
 const inFlight = new Map<string, InFlightEntry>()
 let totalCachedBytes = 0
 let cacheEpoch = 0
+let nextUnstampedEntryId = 0
 
-function resolvedPathIndexKey(workerId: string, resolvedPath: string): string {
-  return `${workerId}\0${resolvedPath}`
+function scopePathIndexKey(scope: string, workerId: string, resolvedPath: string): string {
+  return JSON.stringify([scope, workerId, resolvedPath])
 }
 
-function cacheKeyFor(req: LocalMarkdownImageRequest): { key: string, candidates: string[] } | undefined {
+function versionBlobKey(workerId: string, resolvedPath: string, stamp: FileStamp): string {
+  return JSON.stringify([workerId, resolvedPath, stamp.modTime, stamp.totalSize.toString()])
+}
+
+function cacheKeyFor(req: LocalMarkdownImageRequest): { scope: string, scopeKey: string, candidates: string[] } | undefined {
   if (!req.workerId)
     return undefined
   const candidates = resolveLocalLinkCandidates(req.rawSrc, req)
   if (candidates.length === 0)
     return undefined
+  const scope = req.scope ?? ''
   return {
-    key: JSON.stringify([req.workerId, ...candidates]),
+    scope,
+    scopeKey: JSON.stringify([scope, req.workerId, ...candidates]),
     candidates,
   }
 }
@@ -109,53 +139,94 @@ function createLease(entry: CacheEntry): LocalMarkdownImageLease {
   }
 }
 
-function findCachedEntry(workerId: string, key: string, candidates: readonly string[]): CacheEntry | undefined {
-  const direct = lruGet(cache, key)
+function findVersionedBlob(workerId: string, resolvedPath: string, stamp: FileStamp): CacheEntry | undefined {
+  if (stamp.modTime === '')
+    return undefined
+  const entry = lruGet(blobCache, versionBlobKey(workerId, resolvedPath, stamp))
+  if (entry && !entry.evicted)
+    return entry
+  return undefined
+}
+
+function bindScopeEntry(scope: string, workerId: string, scopeKey: string, entry: CacheEntry): void {
+  scopeDimensionCache.delete(scopeKey)
+  lruSet(scopeImageCache, scopeKey, entry, LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES)
+  lruSet(scopeImageByPath, scopePathIndexKey(scope, workerId, entry.resolvedPath), entry, LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES)
+}
+
+function imageDimensionsOf(result: Extract<LocalMarkdownImageResult, { kind: 'ok' }>): ImageDimensions | undefined {
+  return result.width !== undefined && result.height !== undefined
+    ? { width: result.width, height: result.height }
+    : undefined
+}
+
+function takeLiveScopedEntry(cache: Map<string, CacheEntry>, key: string): CacheEntry | undefined {
+  const entry = lruGet(cache, key)
+  if (!entry)
+    return undefined
+  if (!entry.evicted) {
+    lruGet(blobCache, entry.id)
+    return entry
+  }
+  cache.delete(key)
+  return undefined
+}
+
+function findScopeEntry(
+  scope: string,
+  workerId: string,
+  scopeKey: string,
+  candidates: readonly string[],
+): CacheEntry | undefined {
+  const direct = takeLiveScopedEntry(scopeImageCache, scopeKey)
   if (direct)
     return direct
   for (const candidate of candidates) {
-    const aliased = byResolvedPath.get(resolvedPathIndexKey(workerId, candidate))
-    if (aliased && !aliased.evicted) {
-      lruGet(cache, aliased.key)
+    const aliased = takeLiveScopedEntry(scopeImageByPath, scopePathIndexKey(scope, workerId, candidate))
+    if (aliased)
       return aliased
-    }
   }
   return undefined
 }
 
+function hasStampedCachedCandidate(workerId: string, candidates: readonly string[]): boolean {
+  for (const entry of blobCache.values()) {
+    if (!entry.evicted && entry.workerId === workerId && entry.stamp.modTime !== '' && candidates.includes(entry.resolvedPath))
+      return true
+  }
+  return false
+}
+
 function evictEntry(entry: CacheEntry): void {
-  cache.delete(entry.key)
-  const aliasKey = resolvedPathIndexKey(entry.workerId, entry.result.resolvedPath)
-  if (byResolvedPath.get(aliasKey) === entry)
-    byResolvedPath.delete(aliasKey)
+  blobCache.delete(entry.id)
   totalCachedBytes -= entry.bytes
   entry.evicted = true
   if (entry.refCount === 0)
     revokeEntry(entry)
 }
 
-function evictIfNeeded(protectedKey: string): void {
+function evictIfNeeded(protectedId: string): void {
   const overCap = () =>
-    cache.size > LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES || totalCachedBytes > LOCAL_MARKDOWN_IMAGE_MAX_BYTES
+    blobCache.size > LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES || totalCachedBytes > LOCAL_MARKDOWN_IMAGE_MAX_BYTES
 
   if (!overCap())
     return
 
   // Pass 1: evict oldest unreferenced entries first so active leases stay cached when possible.
-  for (const [key, entry] of cache) {
+  for (const [id, entry] of blobCache) {
     if (!overCap())
       return
-    if (key === protectedKey || entry.refCount > 0)
+    if (id === protectedId || entry.refCount > 0)
       continue
     evictEntry(entry)
   }
 
   // Pass 2: if still over cap, evict oldest entries regardless of refCount;
   // active leases keep their blob URL alive until the last lease calls release().
-  for (const [key, entry] of cache) {
+  for (const [id, entry] of blobCache) {
     if (!overCap())
       return
-    if (key === protectedKey)
+    if (id === protectedId)
       continue
     evictEntry(entry)
   }
@@ -167,8 +238,14 @@ type ProbeOutcome
     bytes: Uint8Array
     mime: string
     resolvedPath: string
+    stamp: FileStamp
     width?: number
     height?: number
+  }
+  | {
+    kind: 'reuse'
+    entry: CacheEntry
+    lease: LocalMarkdownImageLease
   }
   | {
     kind: 'error'
@@ -176,17 +253,54 @@ type ProbeOutcome
     cacheable: boolean
   }
 
+function probeFallbackOutcome(lastError: unknown): Extract<ProbeOutcome, { kind: 'error' }> {
+  const rpcMsg = localPathRpcErrorMessage(lastError)
+  return { kind: 'error', reason: rpcMsg || 'Unable to load image', cacheable: false }
+}
+
+async function tryCandidates<T>(
+  candidates: readonly string[],
+  signal: AbortSignal | undefined,
+  attempt: (path: string, index: number) => Promise<T>,
+  onAborted: () => T,
+  onExhausted: (lastError: unknown) => T,
+): Promise<T> {
+  let lastError: unknown
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal?.aborted)
+      return onAborted()
+    try {
+      return await attempt(candidates[i]!, i)
+    }
+    catch (error) {
+      if (signal?.aborted)
+        return onAborted()
+      lastError = error
+      if (isLocalPathFallbackRpcError(error))
+        continue
+      break
+    }
+  }
+  return onExhausted(lastError)
+}
+
+function abortedOutcome(): Extract<ProbeOutcome, { kind: 'error' }> {
+  return {
+    kind: 'error',
+    reason: 'Image load aborted',
+    cacheable: false,
+  }
+}
+
 async function probeCandidates(
   workerId: string,
   candidates: readonly string[],
   signal: AbortSignal,
 ): Promise<ProbeOutcome> {
-  let lastError: unknown
-  for (const path of candidates) {
-    if (signal.aborted)
-      return { kind: 'error', reason: 'Image load aborted', cacheable: false }
-
-    try {
+  return tryCandidates(
+    candidates,
+    signal,
+    async (path): Promise<ProbeOutcome> => {
       // For files without a known renderable image extension, inspect the leading
       // header first so non-image payloads (e.g. multi-MiB PDFs or videos) are
       // refused without transferring up to MAX_FILE_IMAGE_BYTES.
@@ -203,23 +317,15 @@ async function probeCandidates(
         const headRefusal = fileImageRefusal(head.totalSize, headMime)
         if (headRefusal !== undefined)
           return { kind: 'error', reason: headRefusal, cacheable: true }
-        resp = BigInt(head.content.length) === head.totalSize
-          ? head
-          : await readWorkerFile({
-              workerId,
-              path,
-              maxBytes: MAX_FILE_IMAGE_BYTES,
-              signal,
-            })
+        if (BigInt(head.content.length) === head.totalSize)
+          resp = head
       }
-      else {
-        resp = await readWorkerFile({
-          workerId,
-          path,
-          maxBytes: MAX_FILE_IMAGE_BYTES,
-          signal,
-        })
-      }
+      resp ??= await readWorkerFile({
+        workerId,
+        path,
+        maxBytes: MAX_FILE_IMAGE_BYTES,
+        signal,
+      })
 
       const bytes = resp.content
       const resolvedPath = resp.path || path
@@ -233,40 +339,72 @@ async function probeCandidates(
         bytes,
         mime,
         resolvedPath,
+        stamp: { modTime: resp.modTime, totalSize: resp.totalSize },
         ...(dims
           ? { width: dims.width, height: dims.height }
           : {}),
       }
+    },
+    abortedOutcome,
+    probeFallbackOutcome,
+  )
+}
+
+async function resolveForFlight(
+  workerId: string,
+  scopeKey: string,
+  candidates: readonly string[],
+  epoch: number,
+  signal: AbortSignal,
+): Promise<ProbeOutcome> {
+  const probed = scopeDimensionCache.get(scopeKey)
+  if (probed?.resolvedPath && probed.stamp && probed.stamp.modTime !== '') {
+    if (epoch === cacheEpoch) {
+      const hit = findVersionedBlob(workerId, probed.resolvedPath, probed.stamp)
+      if (hit)
+        return { kind: 'reuse', entry: hit, lease: createLease(hit) }
     }
-    catch (error) {
-      if (signal.aborted)
-        return { kind: 'error', reason: 'Image load aborted', cacheable: false }
-      lastError = error
-      if (isLocalPathFallbackRpcError(error))
-        continue
-      break
-    }
+    // Premeasure already observed a stamp absent from blobCache; skip StatFile and read directly.
+    return probeCandidates(workerId, candidates, signal)
   }
 
-  const rpcMsg = localPathRpcErrorMessage(lastError)
-  if (rpcMsg)
-    return { kind: 'error', reason: rpcMsg, cacheable: false }
-  return { kind: 'error', reason: 'Unable to load image', cacheable: false }
+  if (!hasStampedCachedCandidate(workerId, candidates))
+    return probeCandidates(workerId, candidates, signal)
+
+  return tryCandidates(
+    candidates,
+    signal,
+    async (path, index): Promise<ProbeOutcome> => {
+      const stat = await statWorkerFile({ workerId, path, signal })
+      if (signal.aborted)
+        return abortedOutcome()
+      const stamp: FileStamp = { modTime: stat.modTime, totalSize: stat.totalSize }
+      if (epoch === cacheEpoch) {
+        const hit = findVersionedBlob(workerId, stat.path, stamp)
+        if (hit)
+          return { kind: 'reuse', entry: hit, lease: createLease(hit) }
+      }
+      // File changed (or metadata lacks a stamp); read starting at this resolved candidate.
+      return probeCandidates(workerId, candidates.slice(index), signal)
+    },
+    abortedOutcome,
+    probeFallbackOutcome,
+  )
 }
 
 /**
- * Synchronously acquire a lease from the LRU cache if the image (or a deterministic
- * content refusal) is already cached. Refreshes LRU recency on hit; returns
- * `undefined` on cache miss or invalid request.
+ * Synchronously acquire a lease from the LRU cache if this scope already holds a
+ * cached image (or a deterministic content refusal). Refreshes LRU recency on hit;
+ * returns `undefined` on cache miss or invalid request.
  */
 export function peekLocalMarkdownImage(req: LocalMarkdownImageRequest): LocalMarkdownImageLease | undefined {
   const resolved = cacheKeyFor(req)
   if (!resolved)
     return undefined
-  const entry = findCachedEntry(req.workerId, resolved.key, resolved.candidates)
+  const entry = findScopeEntry(resolved.scope, req.workerId, resolved.scopeKey, resolved.candidates)
   if (entry)
     return createLease(entry)
-  const refused = lruGet(refusalCache, resolved.key)
+  const refused = lruGet(scopeRefusalCache, resolved.scopeKey)
   if (refused)
     return { result: refused, release: noopRelease }
   return undefined
@@ -276,6 +414,10 @@ export function peekLocalMarkdownImage(req: LocalMarkdownImageRequest): LocalMar
  * Read only the leading header bytes of a local Markdown image to determine its
  * intrinsic dimensions for offscreen height premeasurement without transferring
  * multi-megabyte payloads or evicting visible `blob:` cache entries.
+ *
+ * When a new scope probes a file whose `(modTime, totalSize)` matches an already-cached
+ * blob, this binds the scope to that blob immediately so the visible mount hits
+ * `peekLocalMarkdownImage` synchronously without a second RPC.
  */
 export async function probeLocalMarkdownImageDimensions(
   req: LocalMarkdownImageRequest,
@@ -285,23 +427,20 @@ export async function probeLocalMarkdownImageDimensions(
   if (!resolved || signal?.aborted)
     return undefined
 
-  const cachedOk = findCachedEntry(req.workerId, resolved.key, resolved.candidates)
-  if (cachedOk) {
-    return cachedOk.result.width !== undefined && cachedOk.result.height !== undefined
-      ? { width: cachedOk.result.width, height: cachedOk.result.height }
-      : undefined
-  }
-  if (lruGet(refusalCache, resolved.key))
+  const cachedOk = findScopeEntry(resolved.scope, req.workerId, resolved.scopeKey, resolved.candidates)
+  if (cachedOk)
+    return imageDimensionsOf(cachedOk.result)
+  if (lruGet(scopeRefusalCache, resolved.scopeKey))
     return undefined
-  const cachedDims = lruGet(dimensionCache, resolved.key)
+  const cachedDims = lruGet(scopeDimensionCache, resolved.scopeKey)
   if (cachedDims !== undefined)
-    return cachedDims ?? undefined
+    return cachedDims.dims ?? undefined
 
   const epoch = cacheEpoch
-  for (const path of resolved.candidates) {
-    if (signal?.aborted)
-      return undefined
-    try {
+  return tryCandidates<ImageDimensions | undefined>(
+    resolved.candidates,
+    signal,
+    async (path) => {
       const head = await readWorkerFileHead({
         workerId: req.workerId,
         path,
@@ -313,11 +452,19 @@ export async function probeLocalMarkdownImageDimensions(
       if (signal?.aborted)
         return undefined
       const resolvedPath = head.path || path
+      const stamp: FileStamp = { modTime: head.modTime, totalSize: head.totalSize }
+      if (epoch === cacheEpoch) {
+        const existing = findVersionedBlob(req.workerId, resolvedPath, stamp)
+        if (existing) {
+          bindScopeEntry(resolved.scope, req.workerId, resolved.scopeKey, existing)
+          return imageDimensionsOf(existing.result)
+        }
+      }
       const mime = sniffImageMime(resolvedPath, head.content)
       const refusal = fileImageRefusal(head.totalSize, mime)
       if (refusal !== undefined) {
         if (epoch === cacheEpoch)
-          lruSet(refusalCache, resolved.key, { kind: 'error', reason: refusal }, LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES)
+          lruSet(scopeRefusalCache, resolved.scopeKey, { kind: 'error', reason: refusal }, LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES)
         return undefined
       }
       let dims = sniffImageDimensionsFromBytes(head.content)
@@ -338,18 +485,128 @@ export async function probeLocalMarkdownImageDimensions(
         }
       }
       if (epoch === cacheEpoch)
-        lruSet(dimensionCache, resolved.key, dims ?? null, LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES)
+        lruSet(scopeDimensionCache, resolved.scopeKey, { dims: dims ?? null, resolvedPath, stamp }, LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES)
       return dims ?? undefined
+    },
+    () => undefined,
+    () => undefined,
+  )
+}
+
+function settleFlight(
+  workerId: string,
+  resolved: { scope: string, scopeKey: string },
+  startedFlight: InFlightEntry,
+  outcome: ProbeOutcome,
+): void {
+  if (inFlight.get(resolved.scopeKey) === startedFlight)
+    inFlight.delete(resolved.scopeKey)
+
+  const liveWaiters = [...startedFlight.waiters]
+  startedFlight.waiters.clear()
+  for (const waiter of liveWaiters)
+    waiter.detach()
+
+  if (outcome.kind === 'error') {
+    const errorResult: Extract<LocalMarkdownImageResult, { kind: 'error' }> = {
+      kind: 'error',
+      reason: outcome.reason,
     }
-    catch (error) {
-      if (signal?.aborted)
-        return undefined
-      if (isLocalPathFallbackRpcError(error))
-        continue
-      return undefined
+    if (outcome.cacheable && startedFlight.epoch === cacheEpoch)
+      lruSet(scopeRefusalCache, resolved.scopeKey, errorResult, LOCAL_MARKDOWN_IMAGE_MAX_SCOPE_ENTRIES)
+    for (const waiter of liveWaiters)
+      waiter.resolve({ result: errorResult, release: noopRelease })
+    return
+  }
+
+  // All callers aborted before settlement: skip creating a blob URL and drop any temporary reuse lease.
+  if (liveWaiters.length === 0) {
+    if (outcome.kind === 'reuse')
+      outcome.lease.release()
+    return
+  }
+
+  let entry: CacheEntry
+  let reuseLease: LocalMarkdownImageLease | undefined
+  if (outcome.kind === 'reuse') {
+    entry = outcome.entry
+    reuseLease = outcome.lease
+    if (startedFlight.epoch === cacheEpoch && !entry.evicted)
+      bindScopeEntry(resolved.scope, workerId, resolved.scopeKey, entry)
+  }
+  else {
+    try {
+      const existingVersion = startedFlight.epoch === cacheEpoch
+        ? findVersionedBlob(workerId, outcome.resolvedPath, outcome.stamp)
+        : undefined
+      const existingSameScopeAlias = !existingVersion
+        && startedFlight.epoch === cacheEpoch
+        && outcome.stamp.modTime === ''
+        ? takeLiveScopedEntry(scopeImageByPath, scopePathIndexKey(resolved.scope, workerId, outcome.resolvedPath))
+        : undefined
+      const reused = existingVersion ?? existingSameScopeAlias
+
+      if (reused) {
+        lruGet(blobCache, reused.id)
+        entry = reused
+        bindScopeEntry(resolved.scope, workerId, resolved.scopeKey, entry)
+      }
+      else {
+        const blob = new Blob([outcome.bytes as BlobPart], { type: outcome.mime })
+        const url = URL.createObjectURL(blob)
+        const result: Extract<LocalMarkdownImageResult, { kind: 'ok' }> = {
+          kind: 'ok',
+          url,
+          resolvedPath: outcome.resolvedPath,
+          ...(outcome.width !== undefined && outcome.height !== undefined
+            ? { width: outcome.width, height: outcome.height }
+            : {}),
+        }
+        const id = outcome.stamp.modTime !== ''
+          ? versionBlobKey(workerId, outcome.resolvedPath, outcome.stamp)
+          : `${workerId}\0${outcome.resolvedPath}\0#${++nextUnstampedEntryId}`
+        entry = {
+          id,
+          workerId,
+          resolvedPath: outcome.resolvedPath,
+          stamp: outcome.stamp,
+          result,
+          bytes: outcome.bytes.byteLength,
+          refCount: 0,
+          evicted: false,
+          revoked: false,
+        }
+
+        if (startedFlight.epoch === cacheEpoch) {
+          blobCache.set(entry.id, entry)
+          totalCachedBytes += entry.bytes
+          evictIfNeeded(entry.id)
+          bindScopeEntry(resolved.scope, workerId, resolved.scopeKey, entry)
+        }
+        else {
+          // Cache was cleared while this probe was in flight: keep it out of the
+          // new epoch's cache and revoke as soon as all pre-clear waiters release.
+          entry.evicted = true
+        }
+      }
+    }
+    catch {
+      const fallback: Extract<LocalMarkdownImageResult, { kind: 'error' }> = {
+        kind: 'error',
+        reason: 'Unable to load image',
+      }
+      for (const waiter of liveWaiters)
+        waiter.resolve({ result: fallback, release: noopRelease })
+      return
     }
   }
-  return undefined
+
+  // Allocate all leases synchronously before releasing any temporary reuse lease or
+  // resolving promises so refCount never drops to 0 prematurely.
+  const leases = liveWaiters.map(() => createLease(entry))
+  reuseLease?.release()
+  for (let i = 0; i < liveWaiters.length; i++)
+    liveWaiters[i]!.resolve(leases[i]!)
 }
 
 /**
@@ -375,15 +632,15 @@ export function acquireLocalMarkdownImage(
     })
   }
 
-  const cached = findCachedEntry(req.workerId, resolved.key, resolved.candidates)
+  const cached = findScopeEntry(resolved.scope, req.workerId, resolved.scopeKey, resolved.candidates)
   if (cached)
     return Promise.resolve(createLease(cached))
 
-  const refused = lruGet(refusalCache, resolved.key)
+  const refused = lruGet(scopeRefusalCache, resolved.scopeKey)
   if (refused)
     return Promise.resolve({ result: refused, release: noopRelease })
 
-  let flight = inFlight.get(resolved.key)
+  let flight = inFlight.get(resolved.scopeKey)
   if (!flight) {
     const startedFlight: InFlightEntry = {
       epoch: cacheEpoch,
@@ -391,96 +648,15 @@ export function acquireLocalMarkdownImage(
       waiters: new Set(),
     }
     flight = startedFlight
-    inFlight.set(resolved.key, startedFlight)
+    inFlight.set(resolved.scopeKey, startedFlight)
 
-    void probeCandidates(req.workerId, resolved.candidates, startedFlight.controller.signal)
-      .then((outcome) => {
-        if (inFlight.get(resolved.key) === startedFlight)
-          inFlight.delete(resolved.key)
-
-        const liveWaiters = [...startedFlight.waiters]
-        startedFlight.waiters.clear()
-        for (const waiter of liveWaiters)
-          waiter.detach()
-
-        if (outcome.kind === 'error') {
-          const errorResult: Extract<LocalMarkdownImageResult, { kind: 'error' }> = {
-            kind: 'error',
-            reason: outcome.reason,
-          }
-          if (outcome.cacheable && startedFlight.epoch === cacheEpoch)
-            lruSet(refusalCache, resolved.key, errorResult, LOCAL_MARKDOWN_IMAGE_MAX_ENTRIES)
-          for (const waiter of liveWaiters)
-            waiter.resolve({ result: errorResult, release: noopRelease })
-          return
-        }
-
-        // All callers aborted before settlement: skip creating a blob URL altogether.
-        if (liveWaiters.length === 0)
-          return
-
-        let entry: CacheEntry
-        try {
-          // Another spelling may have already populated the cache by resolvedPath while
-          // this probe was in flight: reuse that entry instead of allocating a duplicate Blob.
-          const aliasKey = resolvedPathIndexKey(req.workerId, outcome.resolvedPath)
-          const existingAlias = startedFlight.epoch === cacheEpoch
-            ? byResolvedPath.get(aliasKey)
-            : undefined
-          if (existingAlias && !existingAlias.evicted) {
-            lruGet(cache, existingAlias.key)
-            entry = existingAlias
-          }
-          else {
-            const blob = new Blob([outcome.bytes as BlobPart], { type: outcome.mime })
-            const url = URL.createObjectURL(blob)
-            const result: Extract<LocalMarkdownImageResult, { kind: 'ok' }> = {
-              kind: 'ok',
-              url,
-              resolvedPath: outcome.resolvedPath,
-              ...(outcome.width !== undefined && outcome.height !== undefined
-                ? { width: outcome.width, height: outcome.height }
-                : {}),
-            }
-            entry = {
-              key: resolved.key,
-              workerId: req.workerId,
-              result,
-              bytes: outcome.bytes.byteLength,
-              refCount: 0,
-              evicted: false,
-              revoked: false,
-            }
-
-            if (startedFlight.epoch === cacheEpoch) {
-              cache.set(resolved.key, entry)
-              byResolvedPath.set(aliasKey, entry)
-              totalCachedBytes += entry.bytes
-              evictIfNeeded(resolved.key)
-            }
-            else {
-              // Cache was cleared while this probe was in flight: keep it out of the
-              // new epoch's cache and revoke as soon as all pre-clear waiters release.
-              entry.evicted = true
-            }
-          }
-        }
-        catch {
-          const fallback: Extract<LocalMarkdownImageResult, { kind: 'error' }> = {
-            kind: 'error',
-            reason: 'Unable to load image',
-          }
-          for (const waiter of liveWaiters)
-            waiter.resolve({ result: fallback, release: noopRelease })
-          return
-        }
-
-        // Allocate all leases synchronously before resolving promises so an immediate
-        // release by waiter 1 cannot drop refCount to 0 while waiter 2 is still pending.
-        const leases = liveWaiters.map(() => createLease(entry))
-        for (let i = 0; i < liveWaiters.length; i++)
-          liveWaiters[i]!.resolve(leases[i]!)
-      })
+    void resolveForFlight(
+      req.workerId,
+      resolved.scopeKey,
+      resolved.candidates,
+      startedFlight.epoch,
+      startedFlight.controller.signal,
+    ).then(outcome => settleFlight(req.workerId, resolved, startedFlight, outcome))
   }
 
   const activeFlight = flight
@@ -499,8 +675,8 @@ export function acquireLocalMarkdownImage(
         release: noopRelease,
       })
       if (activeFlight.waiters.size === 0) {
-        if (inFlight.get(resolved.key) === activeFlight)
-          inFlight.delete(resolved.key)
+        if (inFlight.get(resolved.scopeKey) === activeFlight)
+          inFlight.delete(resolved.scopeKey)
         activeFlight.controller.abort()
       }
     }
@@ -521,10 +697,11 @@ export function acquireLocalMarkdownImage(
 export function clearLocalMarkdownImageCache(): void {
   cacheEpoch++
   inFlight.clear()
-  byResolvedPath.clear()
-  refusalCache.clear()
-  dimensionCache.clear()
-  for (const entry of Array.from(cache.values()))
+  scopeImageCache.clear()
+  scopeImageByPath.clear()
+  scopeRefusalCache.clear()
+  scopeDimensionCache.clear()
+  for (const entry of Array.from(blobCache.values()))
     evictEntry(entry)
   totalCachedBytes = 0
 }

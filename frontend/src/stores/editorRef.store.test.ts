@@ -1,4 +1,5 @@
 import type { EditorRef } from './editorRef.store'
+import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { computeSeparator, getEditorRef, insertIntoAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
 
@@ -301,5 +302,39 @@ describe('writable is re-read on every write', () => {
     finally {
       unregisterEditorRef('flip')
     }
+  })
+
+  it('scopes getEditorRef reactivity per agentId so unrelated registrations do not fan out', () => {
+    const runsA = vi.fn()
+    const runsB = vi.fn()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      const memoA = createMemo(() => {
+        runsA()
+        return getEditorRef('agent-a')
+      })
+      const memoB = createMemo(() => {
+        runsB()
+        return getEditorRef('agent-b')
+      })
+      expect(memoA()).toBeUndefined()
+      expect(memoB()).toBeUndefined()
+      expect(runsA).toHaveBeenCalledTimes(1)
+      expect(runsB).toHaveBeenCalledTimes(1)
+
+      const releaseA = registerEditorRef('agent-a', writableRef())
+      expect(memoA()).toBeDefined()
+      expect(memoB()).toBeUndefined()
+      expect(runsA).toHaveBeenCalledTimes(2)
+      expect(runsB).toHaveBeenCalledTimes(1)
+
+      releaseA()
+      expect(memoA()).toBeUndefined()
+      expect(memoB()).toBeUndefined()
+      expect(runsA).toHaveBeenCalledTimes(3)
+      expect(runsB).toHaveBeenCalledTimes(1)
+    })
+    dispose()
   })
 })

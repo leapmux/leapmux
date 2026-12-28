@@ -3,14 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { MAX_CHUNK_SIZE } from '~/generated/contracts/wire'
-import { readWorkerFile, readWorkerFileHead } from './readWorkerFile'
+import { readWorkerFile, readWorkerFileHead, statWorkerFile } from './readWorkerFile'
 
 vi.mock('~/api/workerRpc', () => ({
   workerFile: {
     readFile: vi.fn(),
+    statFile: vi.fn(),
   },
 }))
 const read = vi.mocked(workerFile.readFile)
+const stat = vi.mocked(workerFile.statFile)
 
 /** The page size the reader asks for, and the window it keeps in flight. */
 const PAGE = FILE_READ_LIMIT_BYTES
@@ -50,6 +52,7 @@ function readAll(bytes: Uint8Array, signal?: AbortSignal) {
 
 beforeEach(() => {
   read.mockReset()
+  stat.mockReset()
 })
 
 describe('readWorkerFile', () => {
@@ -363,5 +366,81 @@ describe('readWorkerFileHead', () => {
     read.mockRejectedValue(new Error('the worker is unavailable'))
 
     await expect(readWorkerFileHead({ workerId: 'worker', path: '/file.bin', bytes: 16 })).rejects.toThrow('the worker is unavailable')
+  })
+})
+
+describe('statWorkerFile', () => {
+  function statResponse(overrides: { path?: string, size?: bigint, modTime?: string, isDir?: boolean } = {}) {
+    return {
+      $typeName: 'leapmux.v1.StatFileResponse' as const,
+      canonicalPath: overrides.path ?? '/file.png',
+      info: {
+        $typeName: 'leapmux.v1.FileInfo' as const,
+        name: 'file.png',
+        path: overrides.path ?? '/file.png',
+        isDir: overrides.isDir ?? false,
+        size: overrides.size ?? 128n,
+        modTime: overrides.modTime ?? MOD_TIME,
+        permissions: '-rw-r--r--',
+        hidden: false,
+      },
+    }
+  }
+
+  it('returns path, totalSize, and modTime for a regular file', async () => {
+    stat.mockResolvedValueOnce(statResponse({ path: '/resolved/file.png', size: 256n, modTime: MOD_TIME }))
+
+    const result = await statWorkerFile({ workerId: 'worker', path: '/file.png' })
+
+    expect(result).toEqual({
+      path: '/resolved/file.png',
+      totalSize: 256n,
+      modTime: MOD_TIME,
+    })
+    expect(stat).toHaveBeenCalledWith('worker', { path: '/file.png', requireRegularFile: true }, undefined)
+  })
+
+  it('falls back to the requested path when info.path is empty', async () => {
+    stat.mockResolvedValueOnce(statResponse({ path: '' }))
+
+    const result = await statWorkerFile({ workerId: 'worker', path: '/fallback.png' })
+
+    expect(result.path).toBe('/fallback.png')
+  })
+
+  it('passes its signal and rejects when aborted before or during stat', async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    await expect(statWorkerFile({ workerId: 'worker', path: '/file.png', signal: preAborted.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(stat).not.toHaveBeenCalled()
+
+    const during = new AbortController()
+    stat.mockImplementationOnce(async () => {
+      during.abort()
+      return statResponse()
+    })
+    await expect(statWorkerFile({ workerId: 'worker', path: '/file.png', signal: during.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(stat).toHaveBeenCalledWith('worker', { path: '/file.png', requireRegularFile: true }, { signal: during.signal })
+  })
+
+  it('rejects missing metadata, directories, and negative sizes, accepts empty files, and propagates errors', async () => {
+    stat.mockResolvedValueOnce({ $typeName: 'leapmux.v1.StatFileResponse', canonicalPath: '' })
+    await expect(statWorkerFile({ workerId: 'worker', path: '/file.png' })).rejects.toThrow('invalid size')
+
+    stat.mockResolvedValueOnce(statResponse({ isDir: true }))
+    await expect(statWorkerFile({ workerId: 'worker', path: '/dir' })).rejects.toThrow('invalid size')
+
+    stat.mockResolvedValueOnce(statResponse({ size: -1n }))
+    await expect(statWorkerFile({ workerId: 'worker', path: '/file.png' })).rejects.toThrow('invalid size')
+
+    stat.mockResolvedValueOnce(statResponse({ size: 0n }))
+    await expect(statWorkerFile({ workerId: 'worker', path: '/empty.png' })).resolves.toEqual({
+      path: '/file.png',
+      totalSize: 0n,
+      modTime: MOD_TIME,
+    })
+
+    stat.mockRejectedValueOnce(new Error('worker offline'))
+    await expect(statWorkerFile({ workerId: 'worker', path: '/file.png' })).rejects.toThrow('worker offline')
   })
 })

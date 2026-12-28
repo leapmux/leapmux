@@ -53,6 +53,7 @@ func (f *fakeToolLifecycleSink) CloseSpan(spanID string) {
 	f.closedSpans = append(f.closedSpans, spanID)
 	f.events = append(f.events, "close:"+spanID)
 }
+func (f *fakeToolLifecycleSink) ReleaseSpanRail(spanID string) { f.CloseSpan(spanID) }
 func (f *fakeToolLifecycleSink) ResetSpans() {
 	f.resetCount++
 	f.events = append(f.events, "reset_spans")

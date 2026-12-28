@@ -81,6 +81,13 @@ export interface MarkdownRenderContext {
   setBlockUiState?: ((blockKey: string, value: string) => void) | undefined
   /** Prefix prepended to per-block UI state keys across sibling Markdown bodies in one row. */
   blockKeyPrefix?: string | undefined
+  /**
+   * Logical scope for local Markdown image caching (such as a chat message ID,
+   * artifact revision ID, or Markdown viewer snapshot). Different scopes validate
+   * file freshness so overwritten image files load their new bytes while earlier
+   * scopes keep their cached snapshot in the current session.
+   */
+  imageScope?: string | undefined
   /** Invoked when a fragment link has no matching `data-md-anchor` inside the rendered document (already decoded without leading `#`). */
   onUnresolvedFragment?: ((fragment: string) => void) | undefined
   /** Invoked before scrolling when a fragment link jumps to a matching `data-md-anchor` inside the rendered document. */

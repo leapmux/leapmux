@@ -154,7 +154,7 @@ func TestPhase3A_AgentGoalTodosTasksUsageAndOps(t *testing.T) {
 				{Id: "bg-2", Kind: leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, Status: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED, Title: "go test"},
 			},
 		},
-		sessionInfoJSON: `{"total_cost_usd":0.42,"context_usage":{"usage_percent":33.5,"context_tokens":67000,"context_window":200000},"running_tool":{"span_id":"span-1","elapsed_seconds":12},"rate_limits":{"values":[{"rate_limit_type":"five_hour","status":"allowed","utilization":0.25}]},"turn_retry_offer":{"turn_id":"turn-9","model":"fast-1"}}`,
+		sessionInfoJSON: `{"total_cost_usd":0.42,"context_usage":{"usage_percent":33.5,"context_tokens":67000,"context_window":200000},"running_tool":{"span_id":"span-1","elapsed_ms":12000},"rate_limits":{"values":[{"rate_limit_type":"five_hour","status":"allowed","utilization":0.25}]},"turn_retry_offer":{"turn_id":"turn-9","model":"fast-1"}}`,
 		landmarks: []*leapmuxv1.Landmark{{
 			Seq:        1,
 			Kind:       leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END,

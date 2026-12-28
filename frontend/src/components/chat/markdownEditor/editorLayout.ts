@@ -1,5 +1,6 @@
 import type { DocStats } from './editorSetup'
-import { batch, createComputed, createMemo, createSignal, onCleanup } from 'solid-js'
+import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 
 /**
  * The right padding the collapsed layout falls back to before the action row is
@@ -34,6 +35,12 @@ export interface EditorLayoutRefs {
   row: () => HTMLElement | undefined
   /** The action-row slot. Its width and height size the collapsed padding and the reservation. */
   actionSlot: () => HTMLElement | undefined
+  /**
+   * Runs right after a post-mount ResizeObserver measurement forces layout and
+   * detects a changed dimension, before the reactive write updates composer
+   * height or padding. Lets the transcript record any in-flight clamp first.
+   */
+  onBeforeLayoutUpdate?: () => void
 }
 
 export interface EditorLayout {
@@ -109,6 +116,7 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       if (!root)
         return 0
       probeEl = document.createElement('span')
+      probeEl.setAttribute('data-layout-probe', '')
       probeEl.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;max-width:none;left:0;top:0;'
       // Inside the editor wrapper, so it inherits the same font stack.
       root.appendChild(probeEl)
@@ -184,6 +192,35 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
     setContentExpanded(prev => width > availWidth - (prev ? COLLAPSE_MARGIN_PX : EXPAND_MARGIN_PX))
   })
 
+  const observeDimensionPair = (
+    target: HTMLElement,
+    read: () => readonly [number, number],
+    current: () => readonly [number, number],
+    write: (first: number, second: number) => void,
+    extraCleanup?: () => void,
+  ) => {
+    const measure = (notify: boolean) => {
+      const [nextFirst, nextSecond] = read()
+      const [prevFirst, prevSecond] = untrack(current)
+      if (notify && (nextFirst !== prevFirst || nextSecond !== prevSecond))
+        refs.onBeforeLayoutUpdate?.()
+      // Batched: writing both dimensions together prevents an intermediate
+      // reactive pass from reading half-updated layout state.
+      batch(() => {
+        write(nextFirst, nextSecond)
+      })
+    }
+    measure(false)
+    // Coalesce ResizeObserver deliveries to one measurement per animation frame
+    // so transition frames do not run repeated style/layout reads.
+    const observer = createRafResizeObserver(() => measure(true))
+    observer?.observe(target)
+    onCleanup(() => {
+      observer?.disconnect()
+      extraCleanup?.()
+    })
+  }
+
   const observe = () => {
     const slot = refs.actionSlot()
     if (slot) {
@@ -191,30 +228,15 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       // disappearing (agent working/idle) and a control request swapping the
       // whole row in, so the padding and the reservation follow whatever
       // actually rendered rather than a hardcoded size.
-      const measureSlot = () => {
-        const right = Number.parseFloat(getComputedStyle(slot).right) || 0
-        // Batched: setRightPad feeds the expand decision, so an unbatched write
-        // re-enters that computed BETWEEN the two reads below and dirties layout
-        // in the middle of a read sequence.
-        batch(() => {
-          setRightPad(slot.offsetWidth + right)
-          setActionsHeight(slot.offsetHeight)
-        })
-      }
-      measureSlot()
-      // rAF-coalesced for the same reason the row's observer below is: a
-      // ResizeObserver fires on every frame of a transition, and each callback
-      // here does a getComputedStyle plus two offset reads.
-      let slotFrame = 0
-      const observer = new ResizeObserver(() => {
-        cancelAnimationFrame(slotFrame)
-        slotFrame = requestAnimationFrame(measureSlot)
-      })
-      observer.observe(slot)
-      onCleanup(() => {
-        cancelAnimationFrame(slotFrame)
-        observer.disconnect()
-      })
+      observeDimensionPair(
+        slot,
+        () => [slot.offsetWidth + (Number.parseFloat(getComputedStyle(slot).right) || 0), slot.offsetHeight] as const,
+        () => [rightPad(), actionsHeight()] as const,
+        (nextRightPad, nextActionsHeight) => {
+          setRightPad(nextRightPad)
+          setActionsHeight(nextActionsHeight)
+        },
+      )
     }
 
     const row = refs.row()
@@ -222,29 +244,19 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       // A throwaway probe resolves the CSS custom property to pixels, because an
       // unregistered custom property computes to its token stream, not a length.
       const padProbeEl = document.createElement('div')
+      padProbeEl.setAttribute('data-layout-probe', '')
       padProbeEl.style.cssText = 'position:absolute;visibility:hidden;width:100%;padding-left:var(--editor-left-pad);'
       row.appendChild(padProbeEl)
-      const measureRow = () => {
-        setRowWidth(row.clientWidth)
-        setCollapsedLeftPad(Number.parseFloat(getComputedStyle(padProbeEl).paddingLeft) || 0)
-      }
-      measureRow()
-      // Coalesce to one measurement per frame. The observed row carries the
-      // animated `padding-bottom` that the expand/collapse switch drives, and a
-      // ResizeObserver fires on every frame of that transition -- so an
-      // uncoalesced callback runs a `getComputedStyle` read dozens of times per
-      // flip, inside the busiest window the composer has.
-      let rafId = 0
-      const observer = new ResizeObserver(() => {
-        cancelAnimationFrame(rafId)
-        rafId = requestAnimationFrame(measureRow)
-      })
-      observer.observe(row)
-      onCleanup(() => {
-        cancelAnimationFrame(rafId)
-        observer.disconnect()
-        padProbeEl.remove()
-      })
+      observeDimensionPair(
+        row,
+        () => [row.clientWidth, Number.parseFloat(getComputedStyle(padProbeEl).paddingLeft) || 0] as const,
+        () => [rowWidth(), collapsedLeftPad()] as const,
+        (nextRowWidth, nextLeftPad) => {
+          setRowWidth(nextRowWidth)
+          setCollapsedLeftPad(nextLeftPad)
+        },
+        () => padProbeEl.remove(),
+      )
     }
 
     // Symmetric with padProbeEl. A full unmount takes the probe along with the

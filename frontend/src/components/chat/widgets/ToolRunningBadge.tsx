@@ -1,9 +1,22 @@
 import type { Component } from 'solid-js'
 import type { ToolProgressEntry, ToolProgressRetry } from '~/stores/chatToolProgress'
-import { createMemo, Show } from 'solid-js'
+import { createEffect, createMemo, onCleanup, Show } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createSharedTicker } from '~/lib/createSharedTicker'
 import { formatDuration, formatSecondsParts } from '../rendererUtils'
 import * as styles from './ToolRunningBadge.css'
+
+/** Cadence of the shared running-tool elapsed timer, in milliseconds. */
+export const TOOL_ELAPSED_TICK_MS = 5_000
+
+/**
+ * Minimum elapsed seconds before the badge renders an elapsed duration.
+ * Matching the 5-second cadence keeps short tool calls quiet and avoids DOM
+ * churn on fast file reads or searches.
+ */
+export const TOOL_ELAPSED_MIN_SECONDS = 5
+
+const elapsedTick = createSharedTicker(TOOL_ELAPSED_TICK_MS)
 
 /**
  * The agent's error-category token as words. The token is snake_case on the wire
@@ -55,25 +68,43 @@ interface BadgeView {
   permissionCheck?: BadgeText
 }
 
+function sameBadgeText(a: BadgeText | undefined, b: BadgeText | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && a.label === b.label && a.detail === b.detail)
+}
+
+function sameBadgeView(a: BadgeView | undefined, b: BadgeView | undefined): boolean {
+  return a === b || (
+    a !== undefined
+    && b !== undefined
+    && a.elapsedText === b.elapsedText
+    && sameBadgeText(a.retry, b.retry)
+    && sameBadgeText(a.permissionCheck, b.permissionCheck)
+  )
+}
+
 /**
  * Render one progress entry into the strings the badge shows, or undefined when
  * it shows nothing.
  *
  * The COPY is what makes the selection freeze below work at all. The store hands
- * back a live proxy, and a merge of a heartbeat into an entry does not change
- * that proxy's identity -- so a hold on the entry itself keeps a reference that
- * reports the newest value, and the freeze does nothing. The reads here are also
- * what subscribe the memo to those fields.
+ * back a live proxy, and a merge into an entry does not change that proxy's
+ * identity -- so a hold on the entry itself keeps a reference that reports the
+ * newest value, and the freeze does nothing. The reads here are also what
+ * subscribe the memo to those fields.
  */
-function badgeView(entry: ToolProgressEntry | undefined): BadgeView | undefined {
+function badgeView(entry: ToolProgressEntry | undefined, nowMs: number): BadgeView | undefined {
   if (!entry)
     return undefined
   const view: BadgeView = {}
-  const seconds = entry.elapsedSeconds
-  // 0 renders nothing: the agent reports a whole number of seconds, so a 0 means
-  // "not measured yet" rather than "instant".
-  if (seconds !== undefined && seconds > 0)
-    view.elapsedText = formatSecondsParts(seconds)
+  const startedAtMs = entry.startedAtMs
+  if (startedAtMs !== undefined) {
+    // Round to whole seconds so minor setInterval jitter (e.g. 4998ms on a 5s
+    // tick) crosses the 5-second threshold on the first beat instead of waiting
+    // an extra 5 seconds.
+    const seconds = Math.round(Math.max(0, nowMs - startedAtMs) / 1000)
+    if (seconds >= TOOL_ELAPSED_MIN_SECONDS)
+      view.elapsedText = formatSecondsParts(seconds)
+  }
   const retry = entry.retry
   if (retry) {
     view.retry = {
@@ -106,31 +137,36 @@ export interface ToolRunningBadgeProps {
    * collapses a selection that spans it.
    */
   textSelectionActive?: () => boolean
+  /**
+   * True inside a hidden premeasure pass. The badge still renders its current
+   * static value so wrapping-title height measurement matches the real row, but
+   * skips subscribing to the shared 5-second ticker.
+   */
+  premeasureMode?: boolean
 }
 
 /**
- * The "still running" badge on a tool card's header: an elapsed time, the
- * retry state of a Task subagent that backs off, or the notice that an
- * automatic reviewer holds the call before it runs.
+ * The "still running" badge on a tool card's header: total wall-clock elapsed
+ * time since the tool span opened (anchored from the Worker's `elapsed_ms` and
+ * advanced on one shared 5-second ticker), the retry state of a Task subagent
+ * that backs off, or the notice that an automatic reviewer holds the call
+ * before it runs.
  *
- * It writes at most one text node per update, and the agent updates the elapsed
- * time at most every 30 seconds (Claude Code's heartbeat interval), so this is
- * not a live clock and there is deliberately no timer here. Interpolation
- * between the ticks costs a DOM write per second per running tool, on a row
- * where the user may select text.
- *
- * The elapsed time therefore steps 30, 60, 90, and only Claude's MAIN agent
- * reports one at all. A tool inside a subagent, a tool under any other
- * provider, and a tool shorter than 30 seconds therefore show no elapsed time.
- * Such a tool still shows the other states that its provider reports, such as
- * a permission check. Deriving the elapsed time from the tool_use row's own
- * timestamp would close every one of those gaps and would reverse the no-timer
- * decision above: https://github.com/leapmux/leapmux/issues/439
+ * The ticker runs only while at least one non-premeasure running tool is
+ * mounted; while the user holds a text selection, the badge freezes its
+ * displayed view.
  */
 export const ToolRunningBadge: Component<ToolRunningBadgeProps> = (props) => {
+  const isTiming = createMemo(() => !props.premeasureMode && props.toolProgress?.()?.startedAtMs !== undefined)
+  createEffect(() => {
+    if (isTiming())
+      onCleanup(elapsedTick.acquire())
+  })
+
   // Read the live value FIRST, so this memo subscribes to every field badgeView
-  // touches: it then re-runs when one of them changes, and again when the
-  // selection ends -- at which point it returns the snapshot it held back.
+  // touches: it then re-runs when one of them changes, on each 5-second tick
+  // while timing a live tool, and again when the selection ends -- at which
+  // point it returns the snapshot it held back.
   // Returning `prev` while a selection is live is what makes the badge safe to
   // update under the user's cursor, and `prev` is a detached snapshot rather
   // than the store's own entry, so it cannot change while the memo holds it.
@@ -143,11 +179,14 @@ export const ToolRunningBadge: Component<ToolRunningBadgeProps> = (props) => {
   // safe for the reason the freeze exists: it INSERTS a node rather than
   // replacing one, so it disturbs no selection.
   const shown = createMemo<BadgeView | undefined>((prev) => {
-    const live = badgeView(props.toolProgress?.())
+    const entry = props.toolProgress?.()
+    if (!props.premeasureMode && entry?.startedAtMs !== undefined)
+      elapsedTick.tick()
+    const live = badgeView(entry, Date.now())
     return props.textSelectionActive?.() && prev !== undefined
       ? prev
       : live
-  })
+  }, undefined, { equals: sameBadgeView })
 
   // ONE span, and one Tooltip that is always mounted. The retry state changes
   // the span's variant and its text, never its identity -- a second <Show> branch

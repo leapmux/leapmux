@@ -7,13 +7,14 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import {
   activateMarkdownAnchorTarget,
@@ -183,9 +184,30 @@ export function MarkdownFileView(props: {
     appliedLineHighlight = { range, revision }
   }
 
+  const viewInstanceId = createUniqueId()
+  const pageVisible = useDocumentVisibility()
+  const isViewVisible = createMemo(() => props.visible !== false && pageVisible())
+  const [visibilityReentryGeneration, setVisibilityReentryGeneration] = createSignal(0)
+  // Bump the image cache scope when the tab or document becomes visible again so
+  // embedded local images revalidate silently in place even when `.md` bytes are
+  // unchanged; mode toggles keep `isViewVisible()` steady and issue zero RPCs.
+  createEffect(on(isViewVisible, (visible) => {
+    if (visible)
+      setVisibilityReentryGeneration(n => n + 1)
+  }, { defer: true }))
+  const contentGeneration = createMemo(
+    on(
+      [() => props.filePath, () => props.content, visibilityReentryGeneration],
+      (_inputs, _prevInputs, prev: number | undefined) => (prev ?? 0) + 1,
+    ),
+    0,
+  )
+  const imageScope = () => `file:${viewInstanceId}:${contentGeneration()}`
+
   const renderedContext: MarkdownRenderContext = {
     keepPreviousWhileRendering: true,
     get readiness() { return props.viewerReadiness },
+    get imageScope() { return imageScope() },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
     get anchorScrollClearancePx() { return topClearancePx() },

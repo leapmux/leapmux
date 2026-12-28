@@ -3693,9 +3693,10 @@ func TestClaudeLateToolProgressAfterForceCloseDoesNotBroadcast(t *testing.T) {
 		`]}}`))
 	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"wf-task","tool_use_id":"tool-wf","task_type":"local_workflow","workflow_name":"wf"}`))
 
-	// While tool-bash is open, its tool_progress heartbeat broadcasts normally.
+	// While tool-bash is open, a tool_progress heartbeat is ignored because the
+	// Worker tracks elapsed time uniformly for every open tool span.
 	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"tool-bash-heartbeat-0","tool_name":"Bash","parent_tool_use_id":"tool-bash","elapsed_time_seconds":30,"heartbeat":true}`))
-	require.Len(t, sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool), 1)
+	assert.Empty(t, sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool))
 
 	// Interrupt force-closes tool-bash, while tool-agent was never tracked in openTools and tool-wf was released.
 	a.noteInterruptRequested()
@@ -3703,14 +3704,14 @@ func TestClaudeLateToolProgressAfterForceCloseDoesNotBroadcast(t *testing.T) {
 	require.Contains(t, sink.ClosedSpans(), "tool-bash")
 
 	before := len(sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool))
-	// Late heartbeat for the force-closed tool-bash must be suppressed.
-	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"tool-bash-heartbeat-1","tool_name":"Bash","parent_tool_use_id":"tool-bash","elapsed_time_seconds":60,"heartbeat":true}`))
+	// Late subagent retry frame targeting the force-closed tool-bash must be suppressed.
+	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"agent_msg_closed","tool_name":"Bash","parent_tool_use_id":"tool-bash","elapsed_time_seconds":0,"subagent_type":"general-purpose","subagent_retry":{"attempt":1,"max_retries":3,"retry_delay_ms":1000}}`))
 	assert.Len(t, sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool), before,
 		"late tool_progress for a force-closed tool must not broadcast running_tool")
 
-	// Spawning Agent/Task tools and released workflow spans are not force-closed and keep broadcasting.
+	// Spawning Agent/Task tools and released workflow spans are not force-closed and keep broadcasting retry state.
 	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"agent_msg_1","tool_name":"Agent","parent_tool_use_id":"tool-agent","elapsed_time_seconds":0,"subagent_type":"general-purpose","subagent_retry":{"attempt":1,"max_retries":3,"retry_delay_ms":1000}}`))
-	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"tool-wf-heartbeat-0","tool_name":"Workflow","parent_tool_use_id":"tool-wf","elapsed_time_seconds":30,"heartbeat":true}`))
+	a.HandleOutput([]byte(`{"type":"tool_progress","tool_use_id":"agent_msg_2","tool_name":"Workflow","parent_tool_use_id":"tool-wf","elapsed_time_seconds":0,"subagent_type":"workflow","subagent_retry":{"attempt":1,"max_retries":3,"retry_delay_ms":1000}}`))
 	assert.Len(t, sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool), before+2)
 }
 
@@ -3998,7 +3999,7 @@ func TestClaudeSpanInfoForMixedSpawnAndMultiToolEnvelope(t *testing.T) {
 	mixed := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &mixedSpawnEnv, "parent-1")
 	assert.Equal(t, "spawn-1", mixed.SpanID)
 	assert.True(t, mixed.NoSpan)
-	assert.False(t, mixed.Opening)
+	assert.True(t, mixed.Opening)
 	assert.Zero(t, mixed.SpanColor)
 	assert.Equal(t, []agent.SpanOpen{{SpanID: "bash-1", ParentSpanID: "parent-1", SpanType: "Bash"}}, mixed.ExtraOpens)
 	assert.Empty(t, mixed.ExtraCloses)

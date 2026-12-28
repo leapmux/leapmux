@@ -34,18 +34,20 @@ func OpenToolSpan(sink ToolSpanServices, content agent.MessageContent, spanID, s
 
 // OpenToolSpanWithParent persists a tool call and opens its span under the supplied parent.
 // Reserve the color before persistence so the row receives the span's color without connecting to itself.
-// A subagent spawn or deferred card records its type but reserves no color and opens no span.
-// PersistMessage carries Opening: !noSpan so the sink commits the span atomically with the stored row
-// and never mutates SpanTracker on a duplicate IdempotencyKey or failed write.
+// A subagent spawn or deferred card records its type with Opening: true, NoSpan: true so the sink
+// tracks running_tool elapsed time without reserving a color or opening a rail in SpanTracker.
+// PersistMessage commits the span atomically with the stored row and never mutates SpanTracker on a
+// duplicate IdempotencyKey or failed write.
 // The provider decides whether a call needs a span and whether its parent is open.
 func OpenToolSpanWithParent(sink ToolSpanServices, content agent.MessageContent, spanID, spanType, parentSpanID string, noSpan bool) error {
 	var spanColor int32
 	if !noSpan {
 		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
 	}
-	err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
-		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, Opening: !noSpan, NoSpan: noSpan,
-	})
+	span := agent.SpanInfo{
+		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, Opening: true, NoSpan: noSpan,
+	}
+	err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
 	sink.SetSpanType(spanID, spanType)
 	return err
 }

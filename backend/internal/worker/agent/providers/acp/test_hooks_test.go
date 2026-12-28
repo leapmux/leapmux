@@ -33,6 +33,13 @@ func (sink *registryFlushSink) CloseSpan(spanID string) {
 	}
 }
 
+func (sink *registryFlushSink) ReleaseSpanRail(spanID string) {
+	sink.ProviderServices.ReleaseSpanRail(spanID)
+	if sink.onCloseSpan != nil {
+		sink.onCloseSpan()
+	}
+}
+
 func TestACPUpdateTestHookFlushesDeferredRegistryWrites(t *testing.T) {
 	for status, want := range map[string]bgtask.Status{
 		"completed": bgtask.StatusSucceeded,

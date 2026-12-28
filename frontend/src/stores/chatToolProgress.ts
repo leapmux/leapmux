@@ -29,11 +29,11 @@ import { messageSpanKey } from '~/lib/messageSpan'
 // driven from here -- see the drop/clear callers in hooks/agentEvents.ts.
 //
 // Each update is MERGED into the span's entry rather than replacing it, because
-// the two families the worker forwards report disjoint facts about the same
-// tool. A heartbeat carries the elapsed time and says nothing about a retry; a
-// subagent-retry frame carries the retry state and reports its elapsed time as
-// a hardcoded 0, which must not rewind the clock the heartbeats maintain. A
-// replace would let each family erase the other's field twice a minute.
+// the producers report disjoint facts about the same tool. The Worker's span
+// lifecycle sends `elapsed_ms` when a tool opens or replays, a subagent retry
+// frame carries retry state without touching `startedAtMs`, output tails carry
+// live stdout/stderr, and permission checks toggle `permissionCheck`. A replace
+// would let one producer erase another's field.
 // ---------------------------------------------------------------------------
 
 /** The retry state of a Task subagent that retries an API call. */
@@ -49,16 +49,11 @@ export interface ToolProgressRetry {
 /** What one still-running tool reports about itself. */
 export interface ToolProgressEntry {
   /**
-   * How long the tool ran, in seconds, as the AGENT last reported it. Absent
-   * until the first heartbeat. Claude Code ticks every 30 seconds, so this steps
-   * 30, 60, 90 -- it is not a live clock, and nothing here interpolates between
-   * the ticks.
-   *
-   * Only Claude reports it, and only for its main agent. Replacing it with a
-   * start timestamp the browser counts from would give every provider a badge:
-   * https://github.com/leapmux/leapmux/issues/439
+   * Local wall-clock anchor (`Date.now() - elapsedMs`) for when the tool span
+   * opened, derived from the Worker's monotonic `elapsed_ms` so remote-Worker
+   * clock skew never shifts the displayed elapsed time.
    */
-  elapsedSeconds?: number
+  startedAtMs?: number
   retry?: ToolProgressRetry
   /**
    * The LAST text the tool printed, as the worker last broadcast it.
@@ -84,19 +79,21 @@ export interface ToolProgressEntry {
  * optional because a family reports only what it knows.
  *
  * `retry` distinguishes three states on purpose: absent leaves the entry's
- * retry alone (a heartbeat), an object sets it, and `null` clears it (the CLI's
- * resolved-retry signal). `permissionCheck` uses the same three states: absent
- * leaves it, `true` sets it, and `null` clears it.
+ * retry alone (for example an elapsed_ms or output-tail update), an object sets
+ * it, and `null` clears it (the CLI's resolved-retry signal). `permissionCheck`
+ * uses the same three states: absent leaves it, `true` sets it, and `null`
+ * clears it.
  */
 export interface ToolProgressUpdate extends MessageSpanIdentity {
-  elapsedSeconds?: number
+  /** Monotonic elapsed duration reported by the Worker at emit or replay time. */
+  elapsedMs?: number
   retry?: ToolProgressRetry | null
   outputTail?: string
   outputTruncated?: boolean
   permissionCheck?: true | null
 }
 
-export function createToolProgressStore() {
+export function createToolProgressStore(now: () => number = () => Date.now()) {
   const [state, setState] = createStore<{
     byAgent: Record<string, Record<string, ToolProgressEntry>>
   }>({ byAgent: {} })
@@ -134,8 +131,8 @@ export function createToolProgressStore() {
       // to copy forward by hand.
       setState('byAgent', agentId, key, (): Partial<ToolProgressEntry> => {
         const next: Partial<ToolProgressEntry> = {}
-        if (update.elapsedSeconds !== undefined)
-          next.elapsedSeconds = update.elapsedSeconds
+        if (update.elapsedMs !== undefined)
+          next.startedAtMs = now() - update.elapsedMs
         if (update.retry != null)
           next.retry = update.retry
         // The tail replaces rather than appends: the worker sends the text it

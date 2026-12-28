@@ -16,10 +16,10 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
-import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
+import { flushStorageWrites, localStorageGet, localStorageSet, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
-import { createControlStore } from '~/stores/control.store'
+import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
@@ -897,12 +897,12 @@ describe('AgentEditorPanel', () => {
     // for it. The cleanup derives the page count from the request, so it must
     // leave this key alone rather than sweep a guessed range of page indices.
     saveDraft('a1-ctrl-plan-1-q-3', 'not a key this request can write', 0)
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:plan-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:plan-1`, {
       selections: {
         0: ['Postgres'],
       },
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:bash-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:bash-1`, {
       selections: {
         0: ['MySQL'],
       },
@@ -914,9 +914,9 @@ describe('AgentEditorPanel', () => {
 
     await vi.waitFor(async () => expect((await loadDraft('a1-ctrl-plan-1')).content).toBe(''))
     expect((await loadDraft('a1-ctrl-plan-1-q-3')).content).toBe('not a key this request can write')
-    expect(await localStorageLoad(`${PREFIX_CONTROL_STATE}a1:plan-1`)).toBeUndefined()
+    expect(localStorageGet(`${PREFIX_CONTROL_STATE}a1:plan-1`)).toBeUndefined()
     expect((await loadDraft('a1-ctrl-bash-1')).content).toBe('queued sibling reason')
-    expect(await localStorageLoad(`${PREFIX_CONTROL_STATE}a1:bash-1`)).toEqual({
+    expect(localStorageGet(`${PREFIX_CONTROL_STATE}a1:bash-1`)).toEqual({
       selections: {
         0: ['MySQL'],
       },
@@ -941,13 +941,14 @@ describe('AgentEditorPanel', () => {
     saveDraft('a1-ctrl-ask-1-q-0', 'note for the first question', 0)
     saveDraft('a1-ctrl-ask-1-q-1', 'note for the second question', 0)
     saveDraft('a1-ctrl-bash-1', 'queued sibling reason', 0)
-    expect(await localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1`, {
+    await flushStorageWrites()
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1`, {
       selections: {
         0: ['Postgres'],
         1: ['Bun'],
       },
       currentPage: 1,
-    }).durable).toBe(true)
+    })
     renderPanel({ controlStore, onControlAnswer })
 
     await waitForControlActionsReady()
@@ -1109,7 +1110,7 @@ describe('AgentEditorPanel', () => {
     await waitFor(() => expect(bypassRadio()).toBeChecked())
   })
 
-  it('blocks plan approval until the saved permission choice restores', async () => {
+  it('restores the saved permission choice synchronously so plan approval uses it immediately', async () => {
     const controlStore = createControlStore()
     const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
     addControlRequest(controlStore, {
@@ -1117,10 +1118,10 @@ describe('AgentEditorPanel', () => {
       ...planRequest(),
       claimToken: 'claim-1',
     })
-    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1`
-    expect(await localStorageStore(key, {
+    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1` as const
+    localStorageSet(key, {
       choices: { 'control-permissions-pill': 'bypass' },
-    }).durable).toBe(true)
+    })
 
     renderPanel({
       controlStore,
@@ -1132,11 +1133,7 @@ describe('AgentEditorPanel', () => {
     })
 
     const approve = screen.getByTestId('plan-approve-btn')
-    expect(approve).toBeDisabled()
-    fireEvent.click(approve)
-    expect(onControlAnswer).not.toHaveBeenCalled()
-
-    await waitFor(() => expect(within(screen.getByRole('radiogroup', { name: 'Permissions' })).getByRole('radio', { name: 'Bypass' })).toBeChecked())
+    expect(within(screen.getByRole('radiogroup', { name: 'Permissions' })).getByRole('radio', { name: 'Bypass' })).toBeChecked()
     expect(approve).not.toBeDisabled()
     fireEvent.click(approve)
 
@@ -1218,18 +1215,18 @@ describe('AgentEditorPanel', () => {
       claimToken: 'claim-1',
     })
     renderPanel({ controlStore, onControlAnswer })
-    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1`
+    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1` as const
 
     await waitForControlActionsReady()
     fireEvent.click(screen.getByTestId('plan-clear-context-checkbox').querySelector('input[type="checkbox"]')!)
-    await waitFor(async () => {
-      expect((await localStorageLoad<{ switches?: Record<string, boolean> }>(key))?.switches)
+    await waitFor(() => {
+      expect((localStorageGet<{ switches?: Record<string, boolean> }>(key))?.switches)
         .toEqual({ 'plan-clear-context-checkbox': true })
     })
 
     fireEvent.click(screen.getByTestId('plan-approve-btn'))
 
-    await vi.waitFor(async () => expect(await localStorageLoad(key)).toBeUndefined())
+    await vi.waitFor(() => expect(localStorageGet(key)).toBeUndefined())
     // The choice still reached the decision; only the saved copy is gone.
     const [, answer] = onControlAnswer.mock.calls[0] ?? []
     expect(submittedDecision(answer, 'plan')).toMatchObject({ approve: true, clearContext: true })
@@ -1288,13 +1285,13 @@ describe('AgentEditorPanel', () => {
       ...questionRequest(),
       claimToken: 'claim-1',
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-1`, {
       selections: {
         0: ['MySQL'],
       },
       currentPage: 1,
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-2`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-2`, {
       selections: {
         0: ['Postgres'],
       },
@@ -1889,6 +1886,116 @@ describe('agent editor panel', () => {
     expect(await loadDraft('a1')).toEqual(draft)
   })
 
+  it('marks the registered editor non-writable when the control request hides the input or is submitting', async () => {
+    const controlStore = createControlStore()
+    const hiddenReq = testControlRequest({
+      agentId: 'a1',
+      requestId: 'hidden-1',
+      claimToken: 'tok-hidden',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { title: 'Confirm', variant: 'confirm' } },
+    })
+    controlStore.addRequest('a1', hiddenReq)
+
+    const sendGate = deferred<boolean>()
+    renderPanel({
+      controlStore,
+      onControlAnswer: () => sendGate.promise,
+    })
+
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    expect(getEditorRef('a1')?.writable()).toBe(false)
+    expect(insertIntoAgentEditor('a1', '> Hidden quote')).toBe('refused')
+    expect(getEditorRef('a1')?.get()).toBe('')
+
+    // Switch to a writable feedback request, then hold submission in flight.
+    const feedbackReq = testControlRequest({
+      agentId: 'a1',
+      requestId: 'plan-1',
+      claimToken: 'tok-plan',
+      editorRole: 'feedback',
+      prompt: { kind: 'plan', text: 'Plan body' },
+    })
+    controlStore.removeRequest('a1', 'hidden-1', 'tok-hidden')
+    controlStore.addRequest('a1', feedbackReq)
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+
+    expect(insertIntoAgentEditor('a1', '> Plan feedback')).toBe('inserted')
+    expect(getEditorRef('a1')?.get()).toBe('> Plan feedback')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Send Feedback' }))
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(false))
+    expect(insertIntoAgentEditor('a1', '> While sending')).toBe('refused')
+    sendGate.resolve(false)
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+  })
+
+  it('flushes a queued quote into the restored question page instead of page 0', async () => {
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-pages',
+      claimToken: 'tok-pages',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Page 1?', options: [{ label: 'One' }] },
+          { question: 'Page 2?', options: [{ label: 'Two' }] },
+        ],
+      },
+    })
+    controlStore.addRequest('a1', request)
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:q-pages:tok-pages`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+    await saveDraft(controlDraftKey('a1', request, 0), 'Page 0 draft', 12)
+    await saveDraft(controlDraftKey('a1', request, 1), 'Page 1 draft', 12)
+
+    const onDropped = vi.fn()
+    expect(insertIntoAgentEditor('a1', '> Quoted for page 2', 'block', { onDropped })).toBe('queued')
+
+    renderPanel({ controlStore })
+
+    await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('Page 1 draft\n\n> Quoted for page 2'))
+    expect(onDropped).not.toHaveBeenCalled()
+    expect(await loadDraft(controlDraftKey('a1', request, 0))).toMatchObject({ content: 'Page 0 draft' })
+  })
+
+  it('drops a queued quote when the restored question page forbids custom text', async () => {
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-mixed',
+      claimToken: 'tok-mixed',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Page 1?', options: [{ label: 'One' }] },
+          { question: 'Page 2?', options: [{ label: 'Two' }], allowCustomText: false },
+        ],
+      },
+    })
+    controlStore.addRequest('a1', request)
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:q-mixed:tok-mixed`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+
+    const onDropped = vi.fn()
+    expect(insertIntoAgentEditor('a1', '> Should drop', 'block', { onDropped })).toBe('queued')
+
+    renderPanel({ controlStore })
+
+    await waitFor(() => expect(onDropped).toHaveBeenCalledWith('read-only'))
+    expect(getEditorRef('a1')?.writable()).toBe(false)
+    expect(getEditorRef('a1')?.get()).toBe('')
+  })
+
   it.each([false, true])('requests recovery for an empty unpaused queue without answering a control (blocking control=%s)', async (blockingControl) => {
     const recovery = create(AgentInputProcessRecoverySchema, {
       outputGeneration: 4n,
@@ -2246,11 +2353,12 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
-          onSubmittedDraftCleared={cleared}
+          onLayoutChange={cleared}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+    cleared.mockClear()
     fireEvent.click(screen.getByTestId('send-button'))
 
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith('', [attachment], ''))
@@ -2313,7 +2421,7 @@ describe('agent editor panel', () => {
   })
 
   it('clears only the submitted draft after an agent switch', async () => {
-    const onSubmittedDraftCleared = vi.fn()
+    const onLayoutChange = vi.fn()
     vi.useRealTimers()
     const [agentId, setAgentId] = createSignal('a1')
     const attachmentA = testAttachment({ filename: 'attachment-a.txt' })
@@ -2333,7 +2441,7 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
-          onSubmittedDraftCleared={onSubmittedDraftCleared}
+          onLayoutChange={onLayoutChange}
         />
       </PreferencesProvider>
     ))
@@ -2355,6 +2463,7 @@ describe('agent editor panel', () => {
 
     setAgentId('a2')
     await waitFor(() => expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('draft b'))
+    onLayoutChange.mockClear()
     finishEnqueue?.()
     // Wait on the draft that the send clears, not on the composer re-opening:
     // the attachment paths open one microtask before the editor clears its
@@ -2365,7 +2474,7 @@ describe('agent editor panel', () => {
     expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('draft b')
     expect((await loadDraft('a2')).content).toBe('draft b')
     expect(getAttachments('a1')).toEqual([])
-    expect(onSubmittedDraftCleared).not.toHaveBeenCalled()
+    expect(onLayoutChange).not.toHaveBeenCalled()
     expect(getAttachments('a2')).toEqual([attachmentB])
   })
 
@@ -3953,12 +4062,6 @@ describe('agent editor panel control request attachments', () => {
         await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
         fireEvent.click(screen.getByTestId('send-button'))
         await waitFor(() => expect(screen.getByTestId('file-input')).toBeDisabled())
-      },
-    },
-    {
-      reason: 'Loading your saved answer…',
-      refuse: async ({ controlStore }) => {
-        addControlRequest(controlStore, { requestId: 'r1', claimToken: 'tok-r1', editorRole: 'feedback', ...permissionRequest() })
       },
     },
     {

@@ -160,8 +160,13 @@ interface MarkdownEditorProps {
    */
   onSend: (markdown: string, chord: SendChord) => boolean | void | Promise<boolean | void>
   onAfterSend?: () => void
-  /** Runs synchronously after the editor replaces an accepted, unchanged draft. */
-  onSubmittedDraftCleared?: () => void
+  /**
+   * Runs synchronously after document replacements (draft clear, draft swap,
+   * programmatic content set) and before post-mount layout measurements write
+   * composer sizing signals, so a sibling transcript can record clamped scroll
+   * ranges before a transition or follow-up update reverses height.
+   */
+  onLayoutChange?: () => void
   onDraftKeyChanged?: (key: string | null) => void
   disabled?: boolean
   /** Hide the text input when the banner supplies the request's input controls. */
@@ -301,6 +306,15 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   const metadataRecords = (key: string) => untrack(() => props.draftMetadataRecords?.(key))
   const swapDraft = createDraftSwapper(loadPreparedDraft)
 
+  const notifyLayoutChange = () => {
+    try {
+      props.onLayoutChange?.()
+    }
+    catch (error) {
+      logger.warn('Failed to observe the editor layout change', error)
+    }
+  }
+
   /**
    * The box's expand/collapse decision and the three DOM measurements it needs.
    * Every probe, observer, and threshold lives in that one unit — see
@@ -311,6 +325,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     row: () => editorRowEl,
     actionSlot: () => footerSlotEl,
     firstBlock: () => editorRef?.querySelector('.ProseMirror > *'),
+    onBeforeLayoutUpdate: notifyLayoutChange,
   })
 
   // A full-width action row (a control request) forces the expanded layout, so
@@ -571,12 +586,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         draftSaveDebounce.current?.cancel()
         // The padding transition can reverse some of the height change before
         // ResizeObserver runs. Let the transcript record the clamp immediately.
-        try {
-          props.onSubmittedDraftCleared?.()
-        }
-        catch (error) {
-          logger.warn('Failed to observe the cleared draft', error)
-        }
+        notifyLayoutChange()
         emitDocument('')
       }
       if (initialDraftKey && (!sentDraftIsCurrent() || clearSubmittedContent))
@@ -892,6 +902,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     setupEditorRefHandlers({
       editor,
       onDocument: emitDocument,
+      onDocumentReplaced: notifyLayoutChange,
       ...(props.imperative?.sendRef === undefined
         ? {}
         : { sendRef: props.imperative.sendRef }),
@@ -1116,6 +1127,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           dirtyForUnload = false
           restoreCursor(swapTarget, draft.cursor)
           prevDraftKey = newDraftKey
+          notifyLayoutChange()
           emitDocument(swapTarget.action(exportMarkdown))
         }
         catch {

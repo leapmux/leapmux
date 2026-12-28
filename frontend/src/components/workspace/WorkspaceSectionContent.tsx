@@ -15,12 +15,15 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
+import { InlineRenameInput } from '~/components/common/InlineRenameInput'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WORKSPACE_DROP_PREFIX } from '~/components/shell/TabDragContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
+import { createInlineRenameSession } from '~/lib/inlineRenameSession'
+import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
@@ -52,16 +55,11 @@ export interface WorkspaceSectionContentProps {
   sectionName: string
   activeWorkspaceId: string | null
   onSelect: (id: string) => void
-  onRename: (workspace: Workspace) => void
+  onRename: (workspaceId: string, title: string) => void | Promise<void>
   onArchive: (workspaceId: string) => void
   onUnarchive: (workspaceId: string) => void
   onDelete: (workspaceId: string) => void
   isArchived: (workspaceId: string) => boolean
-  renamingWorkspaceId: string | null
-  renameValue: string
-  onRenameInput: (value: string) => void
-  onRenameCommit: () => void
-  onRenameCancel: () => void
   isWorkspaceLoading: (id: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => Tab[]
   displayedTabKey: string | null
@@ -194,6 +192,26 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     return map
   })
 
+  const renameSession = createInlineRenameSession<Workspace>({
+    keyOf: workspace => workspace.id,
+    labelOf: workspace => workspace.title || 'Untitled',
+    lookup: id => workspaceById().get(id),
+    canRename: workspace => !props.isArchived(workspace.id),
+    onCommit: (workspace, nextTitle) => {
+      void props.onRename(workspace.id, nextTitle)
+    },
+    registerEditing: isEditing => props.tabItemOps?.registerEditing?.(isEditing),
+  })
+
+  const tapController = createTabTapController()
+  onCleanup(() => tapController.dispose())
+  createEffect(on(() => Boolean(props.tabItemOps?.mobileDrawerOpen), (open, prevOpen) => {
+    if (prevOpen && !open) {
+      tapController.cancelPending()
+      renameSession.cancelEdit()
+    }
+  }))
+
   /**
    * Whether this section's rows may be dragged to a new position within it.
    *
@@ -276,7 +294,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               }, 'y')
               const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
               const isActive = () => id === props.activeWorkspaceId
-              const isRenaming = () => props.renamingWorkspaceId === id
+              const isRenaming = () => renameSession.editingKey() === id
               const isLoading = () => props.isWorkspaceLoading(id)
               const title = () => workspace().title || 'Untitled'
               const tabs = () => props.getTabsForWorkspace(id)
@@ -318,7 +336,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               })
               const navigate = (e: KeyboardEvent) => {
                 if (e.key === 'F2') {
-                  props.onRename(workspace())
+                  renameSession.startEditing(workspace(), { focusSync: true })
                 }
                 else if (e.key === ' ' && expandable()) {
                   if (!e.repeat)
@@ -347,6 +365,21 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               // raw handlers, so touch drags start there and nowhere else.
               attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
 
+              const tapHandlers = bindTabRowTapHandlers(tapController, {
+                key: () => id,
+                canRename: () => renameSession.canRename(workspace()),
+                deferSingleTap: () => Boolean(props.tabItemOps?.mobileDrawerOpen),
+                rowEl: () => rowEl(),
+                shouldSuppressClick: () => {
+                  if (!wasDragging)
+                    return false
+                  wasDragging = false
+                  return true
+                },
+                activate: () => props.onSelect(id),
+                onDoubleTap: () => renameSession.startEditing(workspace(), { focusSync: true }),
+              })
+
               return (
                 <>
                   <div
@@ -364,14 +397,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                       [styles.itemDropTarget]: wsDroppable.isActiveDroppable,
                     }}
                     style={dragRow.style()}
-                    onClick={() => {
-                      if (wasDragging) {
-                        wasDragging = false
-                        return
-                      }
-                      props.onSelect(id)
-                    }}
-                    onDblClick={() => props.onRename(workspace())}
+                    {...tapHandlers}
                     data-testid={`workspace-item-${id}`}
                     // Which workspace is active is no longer in the URL, so this
                     // row is the only place it is observable from outside. E2E
@@ -411,26 +437,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     <Show
                       when={!isRenaming()}
                       fallback={(
-                        <input
+                        <InlineRenameInput
+                          session={renameSession}
+                          item={workspace()}
                           class={styles.itemRenameInput}
-                          value={props.renameValue}
-                          onInput={e => props.onRenameInput(e.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              props.onRenameCommit()
-                            }
-                            if (e.key === 'Escape')
-                              props.onRenameCancel()
-                          }}
-                          onBlur={() => props.onRenameCommit()}
-                          onClick={e => e.stopPropagation()}
-                          ref={(el) => {
-                            requestAnimationFrame(() => {
-                              el.focus()
-                              el.select()
-                            })
-                          }}
                         />
                       )}
                     >
@@ -529,7 +539,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           {...(props.startActions !== undefined
                             ? { startActions: props.startActions }
                             : {})}
-                          onRename={() => props.onRename(workspace())}
+                          onRename={() => renameSession.startEditing(workspace())}
                           onArchive={() => props.onArchive(id)}
                           onUnarchive={() => props.onUnarchive(id)}
                           onDelete={() => props.onDelete(id)}

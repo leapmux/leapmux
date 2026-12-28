@@ -24,6 +24,7 @@ import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, A
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { localStorageSet, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { getLayoutBridge, planTabClose, setLayoutBridge } from '~/lib/layout'
@@ -33,8 +34,9 @@ import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
-import { createControlStore } from '~/stores/control.store'
+import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
+import { getEditorRef } from '~/stores/editorRef.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -320,10 +322,15 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
   }
 })
 
+const terminalViewState = vi.hoisted(() => ({
+  props: undefined as { terminals: Array<{ id: string }>, tabEditing?: () => boolean } | undefined,
+}))
+
 vi.mock('~/components/terminal/TerminalView', () => ({
-  TerminalView: (props: { terminals: Array<{ id: string }> }) => {
+  TerminalView: (props: { terminals: Array<{ id: string }>, tabEditing?: () => boolean }) => {
     localLinkCaptures.terminalMounts += 1
     localLinkCaptures.terminal = useMarkdownLocalLinks()
+    terminalViewState.props = props
     return (
       <div data-testid="terminal-view">
         {props.terminals.map(t => t.id).join(',')}
@@ -908,6 +915,224 @@ describe('TileRenderer selection destinations', () => {
     const viewer = await screen.findByTestId('file-viewer')
 
     expect(viewer.getAttribute('data-root')).toBe('/repo')
+  })
+
+  it('quotes from a file viewer into the expected agent\'s control request input instead of another agent', async () => {
+    const s = createSetup()
+    const agentTile = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const fileTile = s.layoutStore.owner().findHeirTile(agentTile)!
+    s.addAgent('matching', agentTile, 'Expected agent', 'worker-1')
+    s.metadata.patch('matching', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', fileTile, 'Other agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    s.addFile('f1', fileTile)
+    s.metadata.patch('f1', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.layoutStore.setFocusedTile(fileTile, s.workspaceId)
+
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-1',
+      claimToken: 'tok-q1',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Which approach?', options: [{ label: 'A' }, { label: 'B' }] }],
+      },
+    })
+    controlStore.addRequest('matching', request)
+    await saveDraft(controlDraftKey('matching', request, 0), 'Existing answer', 15)
+
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, fileTile, {
+      extraTileIds: [agentTile],
+      controlStore,
+      withComposer: true,
+      composerShown: () => Boolean(renderer?.focusedAgentId()),
+      onRenderer: (r) => { renderer = r },
+    })
+
+    const viewer = await screen.findByTestId('file-viewer')
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Expected agent')
+
+    expect(fileViewerState.props?.selectionDestination?.insert('> Quoted line')).toBe(true)
+    await waitFor(() => expect(renderer?.focusedAgentId()).toBe('matching'))
+    await waitFor(() => expect(getEditorRef('matching')?.get()).toBe('Existing answer\n\n> Quoted line'))
+  })
+
+  it('quotes from an artifact into its origin agent\'s control request input instead of another agent', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('origin', tileId, 'Origin agent', 'worker-1')
+    s.metadata.patch('origin', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', tileId, 'Other agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-1',
+      tileId,
+      position: 'c',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('art-1', {
+      hydrated: true,
+      workingDir: '/repo',
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a-1', revisionId: 'r-1' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      }),
+    })
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-1')
+
+    const controlStore = createControlStore()
+    controlStore.addRequest('origin', testControlRequest({
+      agentId: 'origin',
+      requestId: 'plan-1',
+      claimToken: 'tok-plan-1',
+      editorRole: 'feedback',
+      prompt: {
+        kind: 'plan',
+        text: 'Step 1',
+      },
+    }))
+
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, tileId, {
+      controlStore,
+      withComposer: true,
+      composerShown: () => Boolean(renderer?.focusedAgentId()),
+      onRenderer: (r) => { renderer = r },
+    })
+
+    await waitFor(() => expect(artifactViewState.props?.selectionDestination).toBeDefined())
+    const destination = artifactViewState.props!.selectionDestination!('origin')
+    expect(destination?.title).toBe('Origin agent')
+    expect(destination?.insert('> Quoted plan text')).toBe(true)
+
+    await waitFor(() => expect(renderer?.focusedAgentId()).toBe('origin'))
+    await waitFor(() => expect(getEditorRef('origin')?.get()).toBe('> Quoted plan text'))
+  })
+
+  it('skips an agent whose shown control request hides the composer input', async () => {
+    const s = createSetup()
+    const agentTile = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const fileTile = s.layoutStore.owner().findHeirTile(agentTile)!
+    s.addAgent('matching', agentTile, 'Blocked agent', 'worker-1')
+    s.metadata.patch('matching', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', fileTile, 'Fallback agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    s.addFile('f1', fileTile)
+    s.metadata.patch('f1', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.layoutStore.setFocusedTile(fileTile, s.workspaceId)
+
+    const controlStore = createControlStore()
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'dialog-1',
+      claimToken: 'tok-dialog-1',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { title: 'Confirm', variant: 'confirm' } },
+    }))
+
+    renderRenderer(s, fileTile, {
+      extraTileIds: [agentTile],
+      controlStore,
+    })
+
+    const viewer = await screen.findByTestId('file-viewer')
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A choices-only question with allowCustomText=false also hides the composer.
+    controlStore.removeRequest('matching', 'dialog-1', 'tok-dialog-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-no-text',
+      claimToken: 'tok-no-text',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Pick one', options: [{ label: 'Yes' }], allowCustomText: false }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A faulted or already-submitted control request hides the composer too.
+    controlStore.removeRequest('matching', 'q-no-text', 'tok-no-text')
+    controlStore.addRequest('matching', testFaultedControlRequest('malformed', {
+      agentId: 'matching',
+      requestId: 'fault-1',
+      claimToken: 'tok-fault-1',
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    controlStore.removeRequest('matching', 'fault-1', 'tok-fault-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'pending-1',
+      claimToken: 'tok-pending-1',
+      editorRole: 'feedback',
+      responseState: ControlResponseState.PENDING,
+      prompt: { kind: 'plan', text: 'Step 1' },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A non-blocking choices-only question blocks only while questions are open.
+    controlStore.removeRequest('matching', 'pending-1', 'tok-pending-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'nb-no-text',
+      claimToken: 'tok-nb-no-text',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Pick one', options: [{ label: 'Yes' }], allowCustomText: false }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Blocked agent')
+
+    controlStore.setQuestionsOpen('matching', true)
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // Adding a grouped non-blocking question that allows custom text restores eligibility.
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'nb-with-text',
+      claimToken: 'tok-nb-with-text',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Details?', options: [{ label: 'A' }] }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Blocked agent')
+
+    // An unmounted multi-page question whose persisted currentPage sits on a choices-only
+    // page is skipped immediately instead of activating the tab and dropping the quote.
+    controlStore.removeRequest('matching', 'nb-no-text', 'tok-nb-no-text')
+    controlStore.removeRequest('matching', 'nb-with-text', 'tok-nb-with-text')
+    localStorageSet(`${PREFIX_CONTROL_STATE}matching:q-mixed-saved:tok-mixed-saved`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-mixed-saved',
+      claimToken: 'tok-mixed-saved',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Explain?', options: [{ label: 'A' }] },
+          { question: 'Pick only', options: [{ label: 'B' }], allowCustomText: false },
+        ],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
   })
 })
 
@@ -2038,6 +2263,87 @@ describe('TileRenderer composer send', () => {
     await waitFor(() => expect(noteScrollRange).toHaveBeenCalledOnce())
     expect(noteScrollRange).toHaveReturnedWith('')
     expect(scrollToBottom).toHaveBeenCalledTimes(1)
+  })
+
+  it('notes scroll range on all visible chats when a control question banner closes', async () => {
+    const s = createSetup()
+    const initialTileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', initialTileId)
+    const secondTileId = s.layoutStore.splitTile(initialTileId, 'horizontal')!
+    s.addAgent('a2', secondTileId)
+    const firstTab = s.view.getAgentTab('a1')!
+    const firstTileId = firstTab.tileId!
+    s.layoutStore.setFocusedTile(firstTileId, s.workspaceId)
+    s.selection.setActive(firstTab)
+    const controlStore = createControlStore()
+    const [composerShown, setComposerShown] = createSignal(true)
+    const noteScrollRangeByAgent = new Map<string, ReturnType<typeof vi.fn>>()
+    chatViewState.onScrollApiReady = (api, props) => {
+      const currentAgentId = props.agentId!
+      const spy = vi.fn()
+      noteScrollRangeByAgent.set(currentAgentId, spy)
+      props.onScrollApiReady!({ ...api, noteScrollRange: spy })
+    }
+    try {
+      renderRenderer(s, firstTileId, {
+        controlStore,
+        withComposer: true,
+        composerShown,
+        extraTileIds: [secondTileId],
+      })
+    }
+    finally {
+      chatViewState.onScrollApiReady = undefined
+    }
+    const noteA1 = noteScrollRangeByAgent.get('a1')!
+    const noteA2 = noteScrollRangeByAgent.get('a2')!
+    expect(noteA1).toBeDefined()
+    expect(noteA2).toBeDefined()
+
+    const panel = await screen.findByTestId('agent-editor-panel')
+    let panelHeight = 80
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, 0, 800, panelHeight),
+    )
+
+    // A blocking question arrives and grows the composer panel, resizing both split tiles.
+    panelHeight = 300
+    controlStore.addRequest('a1', testControlRequest({
+      requestId: 'q-1',
+      agentId: 'a1',
+      claimToken: 'tok-1',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Pick a color', options: [{ label: 'Blue' }] },
+        ],
+      },
+    }))
+    await screen.findByTestId('control-banner')
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
+    noteA1.mockClear()
+    noteA2.mockClear()
+
+    // Dismissing the answered question shrinks the composer panel back to 80px.
+    panelHeight = 80
+    controlStore.removeRequest('a1', 'q-1', 'tok-1')
+    await waitFor(() => expect(screen.queryByTestId('control-banner')).toBeNull())
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
+    noteA1.mockClear()
+    noteA2.mockClear()
+
+    // Unmounting the composer (e.g. focusing a non-agent tile) also notifies visible chats.
+    setComposerShown(false)
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
   })
 })
 
@@ -4225,6 +4531,45 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     expect(mobileOverlay.overlay()).toBe('right')
     expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
     expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('suppresses composer and terminal auto-focus while a mobile overlay is open on mobile layout only', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.addTerminal('t1', tileId)
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    const mobileOverlay = createMobileOverlayState()
+    const [mobile, setMobile] = createSignal(true)
+
+    renderRenderer(s, tileId, {
+      isMobileLayout: mobile,
+      mobileOverlay,
+      withComposer: true,
+    })
+
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
+    mobileOverlay.openDrawer('left')
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
+    mobileOverlay.openDrawer('right')
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
+    mobileOverlay.toggleSheet()
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(terminalViewState.props!.tabEditing!()).toBe(true)
+
+    // Desktop layout ignores stale mobile overlay state.
+    setMobile(false)
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
+
+    setMobile(true)
+    mobileOverlay.closeAll()
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(terminalViewState.props!.tabEditing!()).toBe(false)
   })
 })
 

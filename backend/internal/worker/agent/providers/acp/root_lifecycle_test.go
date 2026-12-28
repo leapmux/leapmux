@@ -230,6 +230,7 @@ type noopSpanServices struct{}
 
 func (noopSpanServices) OpenSpan(string, string)               {}
 func (noopSpanServices) CloseSpan(string)                      {}
+func (noopSpanServices) ReleaseSpanRail(string)                {}
 func (noopSpanServices) ResetSpans()                           {}
 func (noopSpanServices) SetSpanType(string, string)            {}
 func (noopSpanServices) GetSpanType(string) string             { return "" }

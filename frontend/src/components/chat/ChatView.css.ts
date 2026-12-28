@@ -154,7 +154,23 @@ export const messageListContent = style({
   display: 'flex',
   flexDirection: 'column',
   flexShrink: 0,
-  gap: MESSAGE_LIST_ROW_GAP,
+})
+
+/**
+ * Wrapper for in-flow tail siblings below the virtual spacer (compaction,
+ * thinking indicator, retry, startup banner). Observing this element lets
+ * `ChatView` record every expand, collapse, and line-wrap frame without
+ * observing the virtual spacer. Per-child top margins match the row gap for
+ * visible siblings while keeping hidden (`display: none`) siblings at zero
+ * height and zero gap.
+ */
+export const tailSiblings = style({
+  display: 'flex',
+  flexDirection: 'column',
+})
+
+globalStyle(`${tailSiblings} > *`, {
+  marginTop: MESSAGE_LIST_ROW_GAP,
 })
 
 // ChatView reads the top padding and the row gap of this list as the inset of the virtual

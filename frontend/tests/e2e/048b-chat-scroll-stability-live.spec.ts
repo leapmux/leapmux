@@ -20,11 +20,12 @@ import {
   wheelChatUp,
 } from './helpers/chatScrollStability'
 import { finishCleanup, withCleanup } from './helpers/cleanup'
-import { readToolCall, updateTodosToolCall } from './helpers/providerToolCalls'
+import { pickQuestionOption } from './helpers/nativeQuestion'
+import { askUserQuestionToolCall, readToolCall, updateTodosToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { expectSteerAccepted, queuedInputRow } from './helpers/steer'
-import { assistantBubbles, chatScrollContainer, closeComposerMenus, enterMessageText, focusComposer, openPlusMenu, PLATFORM_MOD, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
+import { assistantBubbles, chatScrollContainer, closeComposerMenus, controlButton, enterMessageText, expectNoControlBanner, focusComposer, openPlusMenu, PLATFORM_MOD, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForAgentStarted, waitForControlBanner } from './helpers/ui'
 
 /**
  * The chat view keeps a reader who does not follow the tail in place while the agent's output arrives, and keeps a
@@ -345,6 +346,160 @@ test.describe('chat scroll stability while the agent works', () => {
 
     test('holds the row when the reader scrolls up after steering', async ({ page, authenticatedWorkspace, modelScript }) => {
       await withHeldMultilineSteer(page, modelScript, authenticatedWorkspace.workingDir!, short, true)
+    })
+  })
+
+  test.describe('native control questions', () => {
+    test.use({
+      deviceScaleFactor: 2,
+      reducedMotion: 'no-preference',
+    })
+
+    test('keeps bottom stickiness when a question arrives and after submitting the answer', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await seedEarlierAnswer(page, modelScript)
+      const beforeQuestionGate = 'chat-scroll-question-arrive'
+      const afterAnswerGate = 'chat-scroll-question-answer'
+      await withCleanup(async () => {
+        const start = await modelScript.queue(
+          {
+            toolCalls: [
+              askUserQuestionToolCall(AgentProvider.CLAUDE_CODE, 'scroll-question-1', [
+                {
+                  question: 'Which deployment lane should we use?',
+                  header: 'Lane',
+                  options: [
+                    { label: 'Canary', description: 'Roll out to canary first.' },
+                    { label: 'Staging', description: 'Verify in staging.' },
+                    { label: 'Production', description: 'Ship directly to production.' },
+                  ],
+                },
+              ]),
+            ],
+            gate: beforeQuestionGate,
+          },
+          {
+            text: TALL_ANSWER,
+            gate: afterAnswerGate,
+          },
+        )
+
+        await sendMessage(page, modelScript.prompt('Ask which lane to use, then write a long report.'))
+        await modelScript.waitForGate(beforeQuestionGate)
+        await waitForThinkingIndicator(page)
+        await expectAtBottom(page, 'while waiting for the question')
+
+        // Type a multiline chat draft while the agent works so question arrival
+        // swaps out a tall draft at the same time ThinkingIndicator collapses
+        // and the control banner mounts, and answer submission restores it.
+        const composer = visibleOnly(page.getByTestId('composer-box'))
+        const editor = await focusComposer(page)
+        await enterMessageText(page, 'Saved draft line 1\nSaved draft line 2\nSaved draft line 3', 'insert')
+        await expect(composer).toHaveAttribute('data-expanded')
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'with a multiline draft before the question arrives')
+
+        await modelScript.releaseGate(beforeQuestionGate)
+        await modelScript.waitForSteps(start + 1)
+        const banner = await waitForControlBanner(page)
+        await expect(banner).toContainText('Which deployment lane should we use?')
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'when the question arrives')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+
+        await pickQuestionOption(banner, 'Staging')
+        const submit = controlButton(page, 'submit')
+        await expect(submit).toBeEnabled()
+        await submit.click()
+        await expectNoControlBanner(page)
+        await expect(editor).toContainText('Saved draft line 3')
+        await modelScript.waitForGate(afterAnswerGate)
+        await waitForThinkingIndicator(page)
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'right after submitting the answer')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+
+        await modelScript.releaseGate(afterAnswerGate)
+        await modelScript.waitForSteps(start + 2)
+        await waitForAgentIdle(page)
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'after the post-answer tall response completes')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+        const finalParagraph = assistantBubbles(page).locator('p').filter({ hasText: /^T39: /u })
+        await expect(finalParagraph).toBeInViewport({ ratio: 1 })
+      }, () => finishCleanup([
+        modelScript.releaseGateIfHeld(beforeQuestionGate),
+        modelScript.releaseGateIfHeld(afterAnswerGate),
+      ]))
+    })
+
+    test('keeps bottom stickiness when submitting a custom multiline answer via keyboard and holds a scrolled-up reader', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await seedEarlierAnswer(page, modelScript)
+      const firstQuestionGate = 'chat-scroll-question-typed-1'
+      const afterTypedGate = 'chat-scroll-question-typed-after'
+      await withCleanup(async () => {
+        const start = await modelScript.queue(
+          {
+            toolCalls: [
+              askUserQuestionToolCall(AgentProvider.CLAUDE_CODE, 'scroll-question-typed', [
+                {
+                  question: 'Which custom target should we build?',
+                  header: 'Target',
+                  options: [
+                    { label: 'Debug', description: 'Build debug target.' },
+                    { label: 'Release', description: 'Build release target.' },
+                  ],
+                },
+              ]),
+            ],
+            gate: firstQuestionGate,
+          },
+          {
+            text: TALL_ANSWER,
+            gate: afterTypedGate,
+          },
+        )
+
+        await sendMessage(page, modelScript.prompt('Ask which target to build, then report results.'))
+        await modelScript.waitForGate(firstQuestionGate)
+        await waitForThinkingIndicator(page)
+        // Scroll up first to verify a question arriving does not yank a reader away from history.
+        await wheelChatUp(page, VIEWPORT.height * 1.5)
+        await expect(scrollToBottomButton(page)).toBeVisible()
+        const before = await requireTopRow(page)
+
+        await modelScript.releaseGate(firstQuestionGate)
+        await modelScript.waitForSteps(start + 1)
+        const banner = await waitForControlBanner(page)
+        await expect(banner).toContainText('Which custom target should we build?')
+        await waitForScrollRest(page)
+        await expectRowHeld(page, before, 'when a question arrives while scrolled up')
+        await expect(scrollToBottomButton(page)).toBeVisible()
+
+        // Return to the bottom, type a multiline custom answer, and submit via Enter.
+        await scrollToBottomButton(page).click()
+        await expectAtBottom(page, 'after returning to bottom before typing answer')
+        const editor = await focusComposer(page)
+        await enterMessageText(page, 'Custom line 1\nCustom line 2\nCustom line 3', 'insert')
+        await editor.press(`${PLATFORM_MOD}+Enter`)
+        await expectNoControlBanner(page)
+        await modelScript.waitForGate(afterTypedGate)
+        await waitForThinkingIndicator(page)
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'right after submitting the typed answer')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+
+        await modelScript.releaseGate(afterTypedGate)
+        await modelScript.waitForSteps(start + 2)
+        await waitForAgentIdle(page)
+        await waitForScrollRest(page)
+        await expectAtBottom(page, 'after the post-typed-answer tall response completes')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+        const finalParagraph = assistantBubbles(page).locator('p').filter({ hasText: /^T39: /u })
+        await expect(finalParagraph).toBeInViewport({ ratio: 1 })
+      }, () => finishCleanup([
+        modelScript.releaseGateIfHeld(firstQuestionGate),
+        modelScript.releaseGateIfHeld(afterTypedGate),
+      ]))
     })
   })
 

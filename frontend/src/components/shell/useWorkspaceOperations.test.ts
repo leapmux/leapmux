@@ -548,44 +548,38 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
 })
 
 /**
- * `commitRename` sends the CLEANED title, not the raw one.
+ * `renameWorkspace` sends the CLEANED title, not the raw one.
  *
  * The hub applies `validate.SanitizeName` to whatever arrives, so a raw send
  * left the sidebar showing one name while the hub stored another until the
  * next refresh overwrote it. The gap widened when the rule started to FOLD: a
  * plain double space is a far more common typo than a control character was.
  */
-describe('useWorkspaceOperations commitRename', () => {
+describe('useWorkspaceOperations renameWorkspace', () => {
   beforeEach(() => {
     mockRenameWorkspace.mockReset()
     mockRenameWorkspace.mockResolvedValue({})
     mockShowWarnToast.mockReset()
   })
 
-  it('submits once and keeps a later edit open when the first request finishes', async () => {
+  it('tracks loading per workspace while a rename request is in flight', async () => {
     const held = deferred<unknown>()
     mockRenameWorkspace.mockReturnValueOnce(held.promise)
     const h = harness()
-    h.ops.startRename(ws('a'))
-    h.ops.onRenameInput('First')
-    const pending = h.ops.commitRename()
-    await h.ops.commitRename()
-    h.ops.startRename(ws('b'))
-    h.ops.onRenameInput('Second')
+    const pending = h.ops.renameWorkspace('a', 'First')
+    expect(h.ops.isWorkspaceLoading('a')).toBe(true)
+    expect(h.ops.isWorkspaceLoading('b')).toBe(false)
     held.resolve({})
     await pending
     expect(mockRenameWorkspace).toHaveBeenCalledTimes(1)
-    expect(h.ops.renamingWorkspaceId()).toBe('b')
-    expect(h.ops.renameValue()).toBe('Second')
+    expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     h.dispose()
   })
 
   async function rename(typed: string) {
     const h = harness()
     try {
-      h.ops.startRename({ id: 'ws-1', title: 'Old' } as Workspace)
-      h.ops.onRenameInput(typed)
-      await h.ops.commitRename()
+      await h.ops.renameWorkspace('ws-1', typed)
     }
     finally {
       h.dispose()
@@ -1575,49 +1569,29 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
 // ----- Archived workspaces refuse a rename -----
 //
 // The hub answers `RenameWorkspace` on an archived workspace with
-// FailedPrecondition. The row menu hides its Rename item, but the row also
-// renames on DOUBLE-CLICK, which reaches `startRename` directly -- so the guard
-// belongs to the operation, not to the item.
+// FailedPrecondition, and a row can be dragged onto Archived while its inline
+// input is open -- so `renameWorkspace` enforces the guard before sending.
 
-describe('useWorkspaceOperations startRename', () => {
+describe('useWorkspaceOperations archived rename guard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRenameWorkspace.mockResolvedValue({})
   })
 
-  it('opens the input for a workspace that is not archived', () => {
+  it('renames a workspace that is not archived', async () => {
     const h = bulkHarness([])
     h.sectionStore.setItems([
       item('ws-live', 's-progress', 'p0'),
     ])
-    h.ops.startRename(ws('ws-live'))
-    expect(h.ops.renamingWorkspaceId()).toBe('ws-live')
+    await h.ops.renameWorkspace('ws-live', 'Live Renamed')
+    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-live', title: 'Live Renamed' }))
     h.dispose()
   })
 
-  it('refuses an archived workspace, so no input opens', () => {
+  it('sends no rename when the workspace is archived', async () => {
     const h = bulkHarness(['ws-archived'])
-    h.ops.startRename(ws('ws-archived'))
-    expect(h.ops.renamingWorkspaceId()).toBeNull()
-    h.dispose()
-  })
-
-  // The row's grip stays draggable while the input is open, so the workspace
-  // can be archived between opening the input and committing it.
-  it('sends no rename when the workspace was archived while the input was open', async () => {
-    const h = bulkHarness([])
-    h.sectionStore.setItems([
-      item('ws-1', 's-progress', 'p0'),
-    ])
-    h.ops.startRename(ws('ws-1'))
-    h.ops.onRenameInput('a new name')
-
-    h.sectionStore.setItems([
-      item('ws-1', 's-archived', 'p0'),
-    ])
-    await h.ops.commitRename()
-
+    await h.ops.renameWorkspace('ws-archived', 'a new name')
     expect(mockRenameWorkspace).not.toHaveBeenCalled()
-    expect(h.ops.renamingWorkspaceId()).toBeNull()
     h.dispose()
   })
 })
@@ -1902,9 +1876,7 @@ describe('useWorkspaceOperations sync client identity', () => {
 
     const h = bulkHarness([])
     try {
-      h.ops.startRename(ws('w1'))
-      h.ops.onRenameInput('Renamed')
-      await h.ops.commitRename()
+      await h.ops.renameWorkspace('w1', 'Renamed')
 
       await h.ops.archiveWorkspace('w1')
       await h.ops.deleteWorkspace('w1')

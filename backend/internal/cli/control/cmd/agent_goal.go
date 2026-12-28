@@ -372,10 +372,10 @@ func (v agentUsageView) RenderText(w io.Writer) error {
 	}
 	if toolMap, ok := v.RunningTool.(map[string]any); ok {
 		spanID, _ := toolMap[contracts.RunningToolFieldSpanId].(string)
-		elapsed, hasElapsed := asFloat64(toolMap[contracts.RunningToolFieldElapsedSeconds])
+		elapsedMs, hasElapsed := asFloat64(toolMap[contracts.RunningToolFieldElapsedMs])
 		if spanID != "" {
 			if hasElapsed {
-				if _, err := fmt.Fprintf(w, "tool:     span %s (%.0fs)\n", termsanitize.SingleLine(spanID), elapsed); err != nil {
+				if _, err := fmt.Fprintf(w, "tool:     span %s (%.0fs)\n", termsanitize.SingleLine(spanID), elapsedMs/1000); err != nil {
 					return err
 				}
 			} else {

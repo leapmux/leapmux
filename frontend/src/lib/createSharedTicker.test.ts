@@ -1,4 +1,4 @@
-import { createRoot } from 'solid-js'
+import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSharedTicker } from '~/lib/createSharedTicker'
 import { flush } from '~/test-support/async'
@@ -133,6 +133,68 @@ describe('createSharedTicker', () => {
       vi.advanceTimersByTime(1000)
       expect(ticker.tick()).toBe(before + 1)
       d()
+    })
+  })
+
+  describe('acquire', () => {
+    it('starts one interval per active lease set and makes release idempotent', () => {
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
+      const ticker = createSharedTicker(5000)
+
+      const releaseA = ticker.acquire()
+      const releaseB = ticker.acquire()
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+
+      const before = ticker.tick()
+      vi.advanceTimersByTime(5000)
+      expect(ticker.tick()).toBe(before + 1)
+
+      // Double-releasing A must not release B's lease.
+      releaseA()
+      releaseA()
+      expect(clearIntervalSpy).not.toHaveBeenCalled()
+
+      releaseB()
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+
+      // Acquiring again after draining restarts cleanly.
+      const releaseC = ticker.acquire()
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(5000)
+      expect(ticker.tick()).toBe(before + 2)
+      releaseC()
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it('pairs cleanly with createEffect and onCleanup for dormant subscribers', async () => {
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
+      const ticker = createSharedTicker(5000)
+
+      await createRoot(async (dispose) => {
+        const [active, setActive] = createSignal(false)
+        createEffect(() => {
+          if (active())
+            onCleanup(ticker.acquire())
+        })
+        await flush()
+        expect(setIntervalSpy).not.toHaveBeenCalled()
+
+        setActive(true)
+        await flush()
+        expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+
+        const before = ticker.tick()
+        vi.advanceTimersByTime(5000)
+        expect(ticker.tick()).toBe(before + 1)
+
+        setActive(false)
+        await flush()
+        expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+
+        dispose()
+      })
     })
   })
 })

@@ -68,6 +68,7 @@ import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
+import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -98,6 +99,7 @@ import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
+import { getEditorRef } from '~/stores/editorRef.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
@@ -190,7 +192,7 @@ interface TileRendererOpts {
     handleTabSelect: (tab: Tab) => void
     handleTabClose: (tab: Tab, opts?: { skipBusyConfirm?: boolean }) => Promise<boolean>
     closeTabTree: (tabs: readonly Tab[], structure: StructuralClose) => Promise<boolean>
-    setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
+    setIsTabEditing: (fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
     restart: AgentRestart
@@ -388,6 +390,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     openBrowser,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
+  const isMobileOverlayOpen = () => isMobileLayout() && mobileOverlay.overlay() !== 'none'
   const { focusEditorRef, getScrollStateRef, forceScrollToBottomRef } = opts.refs
   const branchCallbacks = opts.branch
   const { settingsLoading } = opts
@@ -610,7 +613,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ...mruEditorDeps,
     mruTabs: selectionTabs,
     isArchived: isActiveWorkspaceArchived,
-    acceptsChat: agentId => controlStore.shownRequest(agentId) === null,
+    acceptsComposerText: (agentId) => {
+      const request = controlStore.shownRequest(agentId)
+      const group = controlStore.shownQuestionGroup(agentId)
+      const currentPage = getEditorRef(agentId)
+        ? undefined
+        : savedControlCurrentPage(request, group)
+      return controlAcceptsComposerText(request, group, currentPage)
+    },
     visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
@@ -1271,7 +1281,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activeTabKey={selection.activeKeyForTile(tileId)}
         archived={isActiveWorkspaceArchived()}
         closingTabKeys={closingTabKeys()}
-        isEditingRef={fn => setIsTabEditing(tileId, fn)}
+        isEditingRef={setIsTabEditing}
         onSelect={(tab) => {
           focusTile(tileId)
           handleTabSelect(tab)
@@ -1317,7 +1327,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           activeTerminalId={props.activeTerminalId}
           visible={props.visible}
           tileFocused={props.tileFocused}
-          tabEditing={isTabEditing}
+          tabEditing={() => isTabEditing() || isMobileOverlayOpen()}
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
@@ -2649,8 +2659,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
-          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
-          onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.api.noteScrollRange()}
+          suppressAutoFocus={() =>
+            isTabEditing()
+            || isMobileOverlayOpen()
+            || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
+          onLayoutChange={() => {
+            for (const entry of chatHandlers.values())
+              entry.api.noteScrollRange()
+          }}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}

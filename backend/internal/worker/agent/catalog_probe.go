@@ -254,6 +254,7 @@ type probeTranscriptScope struct {
 
 func (*probeTranscriptScope) OpenSpan(string, string)               {}
 func (*probeTranscriptScope) CloseSpan(string)                      {}
+func (*probeTranscriptScope) ReleaseSpanRail(string)                {}
 func (*probeTranscriptScope) ResetSpans()                           {}
 func (*probeTranscriptScope) SetSpanType(string, string)            {}
 func (*probeTranscriptScope) GetSpanType(string) string             { return "" }

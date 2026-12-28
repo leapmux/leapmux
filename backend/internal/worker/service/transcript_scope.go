@@ -145,6 +145,16 @@ func (scope *capturedTranscriptScope) CloseSpan(id string) {
 	}
 }
 
+func (scope *capturedTranscriptScope) ReleaseSpanRail(id string) {
+	if scope.isCurrentLiveSink() {
+		scope.anchor.sink.releaseSpanRailOnTracker(scope.tracker, id)
+		return
+	}
+	if scope.canMutateRetiredTracker() {
+		scope.tracker.CloseSpan(id)
+	}
+}
+
 func (scope *capturedTranscriptScope) ResetSpans() {
 	if scope.isCurrentLiveSink() {
 		scope.anchor.sink.resetSpansOnTracker(scope.tracker)

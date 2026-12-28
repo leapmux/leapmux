@@ -3,23 +3,33 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 import { render } from '@solidjs/testing-library'
 import SquareTerminal from 'lucide-solid/icons/square-terminal'
 import { createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createToolProgressStore } from '~/stores/chatToolProgress'
+import { TOOL_ELAPSED_TICK_MS } from './ToolRunningBadge'
 import { ToolUseLayout } from './ToolUseLayout'
 
 /** The tool_use row the live-store case renders: one span of one provider session. */
 const SPAN = { spanId: 'toolu_A', agentSessionId: 'sess-1' }
 
+const BASE_NOW = 1_700_000_000_000
+
+function startedSecondsAgo(seconds: number): number {
+  return Date.now() - seconds * 1000
+}
+
 /**
  * Render a tool card over a live progress signal, the way a real row does: the
  * context hands the layout a THUNK, and only the badge inside calls it.
  */
-function renderCard(initial?: ToolProgressEntry) {
+function renderCard(initial?: ToolProgressEntry, opts?: { premeasureMode?: boolean }) {
   const [progress, setProgress] = createSignal<ToolProgressEntry | undefined>(initial)
   const [selecting, setSelecting] = createSignal(false)
   const context: ToolLayoutContext = {
     textSelectionActive: selecting,
     toolProgress: { liveTail: progress },
+    ...(opts?.premeasureMode !== undefined
+      ? { premeasureMode: opts.premeasureMode }
+      : {}),
   }
   const result = render(() => (
     <ToolUseLayout
@@ -34,14 +44,23 @@ function renderCard(initial?: ToolProgressEntry) {
 }
 
 describe('ToolUseLayout running-tool badge', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(BASE_NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('renders the elapsed time in the card header', () => {
-    const { container } = renderCard({ elapsedSeconds: 90 })
+    const { container } = renderCard({ startedAtMs: startedSecondsAgo(90) })
     expect(container.textContent).toContain('npm run build')
     expect(container.textContent).toContain('1m 30s')
   })
 
   it('renders the permission check in the card header while a reviewer holds the call', () => {
-    const { container } = renderCard({ elapsedSeconds: 90, permissionCheck: true })
+    const { container } = renderCard({ startedAtMs: startedSecondsAgo(90), permissionCheck: true })
     expect(container.textContent).toContain('npm run build')
     expect(container.textContent).toContain('Checking permission…')
     expect(container.textContent).not.toContain('1m 30s')
@@ -55,7 +74,7 @@ describe('ToolUseLayout running-tool badge', () => {
   })
 
   /**
-   * The property the whole design exists for. A progress update must replace the
+   * The property the whole design exists for. A 5-second tick must replace the
    * badge's text node and NOTHING else -- if it re-rendered the card, a text
    * selection the user holds across the title or the summary would collapse.
    *
@@ -63,14 +82,14 @@ describe('ToolUseLayout running-tool badge', () => {
    * because a re-render produces identical text in fresh nodes and would pass a
    * text-only assertion while breaking the selection.
    */
-  it('replaces no node outside the badge when the progress updates', () => {
-    const { container, getByText, getByTestId, setProgress } = renderCard({ elapsedSeconds: 30 })
+  it('replaces no node outside the badge when the elapsed time ticks', () => {
+    const { container, getByText, getByTestId } = renderCard({ startedAtMs: startedSecondsAgo(30) })
     const title = getByText('npm run build')
     const summary = getByTestId('summary')
     const icon = container.querySelector('svg')
     expect(container.textContent).toContain('30s')
 
-    setProgress({ elapsedSeconds: 60 })
+    vi.advanceTimersByTime(30_000)
 
     expect(container.textContent).toContain('1m')
     expect(getByText('npm run build')).toBe(title)
@@ -78,25 +97,34 @@ describe('ToolUseLayout running-tool badge', () => {
     expect(container.querySelector('svg')).toBe(icon)
   })
 
-  it('replaces no node outside the badge when a tool starts reporting mid-render', () => {
-    // The badge appears from nothing on the first heartbeat, 30 seconds into the
-    // tool call -- a moment the user is very likely to be reading the card.
+  it('replaces no node outside the badge when a tool crosses the 5-second threshold mid-render', () => {
     const { getByText, getByTestId, setProgress } = renderCard(undefined)
     const title = getByText('npm run build')
     const summary = getByTestId('summary')
 
-    setProgress({ elapsedSeconds: 30 })
+    setProgress({ startedAtMs: Date.now() })
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS)
 
+    expect(getByTestId('tool-running-badge').textContent).toBe('5s')
     expect(getByText('npm run build')).toBe(title)
     expect(getByTestId('summary')).toBe(summary)
   })
 
   it('writes nothing at all while a text selection is live', () => {
-    const { container, setProgress, setSelecting } = renderCard({ elapsedSeconds: 30 })
+    const { container, setSelecting } = renderCard({ startedAtMs: startedSecondsAgo(30) })
     setSelecting(true)
-    setProgress({ elapsedSeconds: 60 })
+    vi.advanceTimersByTime(30_000)
     expect(container.textContent).toContain('30s')
     expect(container.textContent).not.toContain('1m')
+  })
+
+  it('forwards premeasureMode so hidden measuring copies do not tick', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const { container } = renderCard({ startedAtMs: startedSecondsAgo(30) }, { premeasureMode: true })
+    expect(container.textContent).toContain('30s')
+    expect(setIntervalSpy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(30_000)
+    expect(container.textContent).toContain('30s')
   })
 
   /**
@@ -106,7 +134,7 @@ describe('ToolUseLayout running-tool badge', () => {
    */
   it('holds every node of the card and honours the selection over a live store', () => {
     const store = createToolProgressStore()
-    store.apply('a1', { ...SPAN, elapsedSeconds: 30 })
+    store.apply('a1', { ...SPAN, elapsedMs: 30_000 })
     const [selecting, setSelecting] = createSignal(false)
     const context: ToolLayoutContext = {
       textSelectionActive: selecting,
@@ -130,7 +158,7 @@ describe('ToolUseLayout running-tool badge', () => {
 
     const badgeTextNode = badge.firstChild
 
-    store.apply('a1', { ...SPAN, elapsedSeconds: 60 })
+    vi.advanceTimersByTime(30_000)
     expect(badge.textContent).toBe('1m')
     expect(getByText('npm run build')).toBe(title)
     expect(getByTestId('summary')).toBe(summary)
@@ -143,7 +171,7 @@ describe('ToolUseLayout running-tool badge', () => {
     expect(badge.firstChild).toBe(badgeTextNode)
 
     setSelecting(true)
-    store.apply('a1', { ...SPAN, elapsedSeconds: 90 })
+    vi.advanceTimersByTime(30_000)
     expect(badge.textContent).toBe('1m')
   })
 })

@@ -19,7 +19,7 @@ import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 
-import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { render } from 'solid-js/web'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { attachContextMenuGesture } from '~/components/common/contextMenuGesture'
@@ -307,6 +307,7 @@ interface MessageBubbleProps {
 
 export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   const prefs = usePreferences()
+  const fallbackScopeId = createUniqueId()
   let contentRef: HTMLDivElement | undefined
 
   // ChatView's own preparation when it supplied one, so the row the virtual list
@@ -651,6 +652,11 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
         : jsonCopied
     },
     get createdAt() { return props.message.createdAt },
+    get imageScope() {
+      return props.message.id
+        ? `message:${props.message.id}`
+        : `message-instance:${fallbackScopeId}`
+    },
     get expandAgentThoughts() { return prefs.expandAgentThoughts() },
     // Resolve the row's expand-toggle UI key ONCE here (kind + provider), so the
     // thinking-style renderers read the same key ChatView resolved -- see

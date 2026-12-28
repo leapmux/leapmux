@@ -1993,4 +1993,77 @@ describe('useChatScroll follow mode with staged rows', () => {
     expect(h.div.getScrollTop()).toBe(1500)
     h.dispose()
   })
+
+  it('keeps follow mode when a control answer closes the banner, rebounds height, and appends the response', () => {
+    // Question banner open: viewport is shrunk to 350px, stuck at bottom (4650).
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 350 })
+    expect(h.div.getScrollTop()).toBe(4650)
+    h.onMomentumScroll.mockClear()
+
+    // Submitting the answer unmounts the control banner: viewport peaks at 600px,
+    // clamping scrollTop to 4400. The composer layout observer notes that peak.
+    h.div.setClientHeight(600)
+    expect(h.div.getScrollTop()).toBe(4400)
+    h.hook.noteScrollRange()
+
+    // Before ResizeObserver or the delayed scroll event arrives, restoring a saved
+    // multiline chat draft (or a padding transition) rebounds the viewport to 540px
+    // while the persisted response row and ThinkingIndicator grow scrollHeight to 5080.
+    h.div.setClientHeight(540)
+    triggerResizeObserversSync()
+    h.div.setScrollHeight(5080)
+    h.hook.handlers.onScroll()
+
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+    expect(h.div.getScrollTop()).toBe(5080 - 540)
+    expect(h.onMomentumScroll).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('keeps follow mode when a new question collapses ThinkingIndicator or swaps a multiline draft before shrinking the viewport', async () => {
+    // Agent working at bottom with a multiline chat draft (500px viewport).
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 500 })
+    expect(h.div.getScrollTop()).toBe(4500)
+    h.onMomentumScroll.mockClear()
+
+    // WAITING_FOR_USER collapses ThinkingIndicator (-36px) and swapDraft clears the
+    // multiline chat draft (+80px viewport), clamping scrollTop twice; tail-sibling
+    // ResizeObserver and composer layout observer note each clamp.
+    h.div.setScrollHeight(4964)
+    h.hook.restickIfAtBottom()
+    h.div.setClientHeight(580)
+    expect(h.div.getScrollTop()).toBe(4964 - 580)
+    h.hook.noteScrollRange()
+
+    // ControlRequestContent then mounts and shrinks the viewport to 350px.
+    h.div.setClientHeight(350)
+    triggerResizeObserversSync()
+    await h.frame()
+    h.hook.handlers.onScroll()
+
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+    expect(h.div.getScrollTop()).toBe(4964 - 350)
+    expect(h.onMomentumScroll).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('still leaves follow mode on a real upward scroll right before a control banner closes and rebounds', () => {
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 350 })
+    expect(h.div.getScrollTop()).toBe(4650)
+
+    // Reader scrolls up 400px before the scroll event arrives.
+    h.div.setScrollTop(4250)
+    h.div.setClientHeight(600)
+    h.hook.noteScrollRange()
+    h.div.setClientHeight(540)
+    triggerResizeObserversSync()
+    h.div.setScrollHeight(5080)
+    h.hook.handlers.onScroll()
+
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.div.getScrollTop()).toBe(4250)
+    h.dispose()
+  })
 })

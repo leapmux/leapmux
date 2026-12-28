@@ -18,9 +18,11 @@ import {
 
 const readWorkerFileMock = vi.hoisted(() => vi.fn())
 const readWorkerFileHeadMock = vi.hoisted(() => vi.fn())
+const statWorkerFileMock = vi.hoisted(() => vi.fn())
 vi.mock('./readWorkerFile', () => ({
   readWorkerFile: readWorkerFileMock,
   readWorkerFileHead: readWorkerFileHeadMock,
+  statWorkerFile: statWorkerFileMock,
 }))
 
 /** Minimal valid PNG header padded to `totalLength` bytes. */
@@ -50,6 +52,7 @@ beforeEach(() => {
   nextBlobId = 0
   readWorkerFileMock.mockReset()
   readWorkerFileHeadMock.mockReset()
+  statWorkerFileMock.mockReset()
   createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test/${++nextBlobId}`)
   revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   _resetLocalMarkdownImageCacheForTest()
@@ -624,5 +627,429 @@ describe('probeLocalMarkdownImageDimensions', () => {
     const cached = await probeLocalMarkdownImageDimensions(makeReq({ rawSrc: './hero.png' }))
     expect(cached).toEqual({ width: 800, height: 600 })
     expect(readWorkerFileHeadMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('scoped freshness revalidation', () => {
+  const T1 = '2026-12-27T13:00:00.000000000Z'
+  const T2 = '2026-12-27T13:01:00.000000000Z'
+
+  it('reuses a cached blob across scopes via statWorkerFile when modTime and totalSize match', async () => {
+    const png = makePngBytes(32, 16, 64)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/shot.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m1' }))
+    expect(m1.result).toEqual({
+      kind: 'ok',
+      url: 'blob:test/1',
+      resolvedPath: '/repo/docs/shot.png',
+      width: 32,
+      height: 16,
+    })
+
+    // Second scope is unbound initially, so peek misses; acquire checks statWorkerFile and reuses v1.
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m2' }))).toBeUndefined()
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/shot.png',
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m2' }))
+    expect(m2.result).toEqual(m1.result)
+    expect(statWorkerFileMock).toHaveBeenCalledTimes(1)
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+
+    // Subsequent remounts of m2 hit synchronously with zero RPCs.
+    const m2Peek = peekLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m2' }))
+    expect(m2Peek?.result).toEqual(m1.result)
+    m2Peek?.release()
+    m1.release()
+    m2.release()
+  })
+
+  it('fetches overwritten bytes for a new scope while keeping the earlier scope snapshot cached', async () => {
+    const pngV1 = makePngBytes(32, 16, 64)
+    const pngV2 = makePngBytes(96, 48, 96)
+    readWorkerFileMock
+      .mockResolvedValueOnce({
+        path: '/repo/docs/shot.png',
+        content: pngV1,
+        totalSize: BigInt(pngV1.byteLength),
+        modTime: T1,
+      })
+      .mockResolvedValueOnce({
+        path: '/repo/docs/shot.png',
+        content: pngV2,
+        totalSize: BigInt(pngV2.byteLength),
+        modTime: T2,
+      })
+
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m1' }))
+    expect(m1.result).toMatchObject({ kind: 'ok', url: 'blob:test/1', width: 32, height: 16 })
+
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/shot.png',
+      totalSize: BigInt(pngV2.byteLength),
+      modTime: T2,
+    })
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m2' }))
+    expect(m2.result).toMatchObject({ kind: 'ok', url: 'blob:test/2', width: 96, height: 48 })
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(2)
+
+    // Scope m1 still peeks its v1 snapshot synchronously; m2 peeks v2 synchronously.
+    const m1Again = peekLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m1' }))
+    const m2Again = peekLocalMarkdownImage(makeReq({ rawSrc: './shot.png', scope: 'message:m2' }))
+    expect(m1Again?.result).toMatchObject({ kind: 'ok', url: 'blob:test/1', width: 32, height: 16 })
+    expect(m2Again?.result).toMatchObject({ kind: 'ok', url: 'blob:test/2', width: 96, height: 48 })
+
+    m1Again?.release()
+    m2Again?.release()
+    m1.release()
+    m2.release()
+  })
+
+  it('binds unchanged premeasure probes directly and skips statWorkerFile after overwritten premeasure probes', async () => {
+    const pngV1 = makePngBytes(40, 20, 64)
+    const pngV2 = makePngBytes(80, 60, 88)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/slide.png',
+      content: pngV1,
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './slide.png', scope: 'message:m1' }))
+    m1.release()
+
+    // Unchanged file: m2 premeasure matches v1 stamp and binds m2 immediately so visible peek hits with 0 extra RPCs.
+    readWorkerFileHeadMock.mockResolvedValueOnce({
+      path: '/repo/docs/slide.png',
+      content: pngV1,
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const dimsUnchanged = await probeLocalMarkdownImageDimensions(makeReq({ rawSrc: './slide.png', scope: 'message:m2' }))
+    expect(dimsUnchanged).toEqual({ width: 40, height: 20 })
+    const m2Peek = peekLocalMarkdownImage(makeReq({ rawSrc: './slide.png', scope: 'message:m2' }))
+    expect(m2Peek?.result).toMatchObject({ kind: 'ok', url: 'blob:test/1', width: 40, height: 20 })
+    m2Peek?.release()
+    expect(statWorkerFileMock).not.toHaveBeenCalled()
+
+    // Overwritten file: m3 premeasure sees v2 dimensions and stamp, so visible acquire reads v2 directly without statWorkerFile.
+    readWorkerFileHeadMock.mockResolvedValueOnce({
+      path: '/repo/docs/slide.png',
+      content: pngV2,
+      totalSize: BigInt(pngV2.byteLength),
+      modTime: T2,
+    })
+    const dimsChanged = await probeLocalMarkdownImageDimensions(makeReq({ rawSrc: './slide.png', scope: 'message:m3' }))
+    expect(dimsChanged).toEqual({ width: 80, height: 60 })
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './slide.png', scope: 'message:m3' }))).toBeUndefined()
+
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/slide.png',
+      content: pngV2,
+      totalSize: BigInt(pngV2.byteLength),
+      modTime: T2,
+    })
+    const m3 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './slide.png', scope: 'message:m3' }))
+    expect(m3.result).toMatchObject({ kind: 'ok', url: 'blob:test/2', width: 80, height: 60 })
+    expect(statWorkerFileMock).not.toHaveBeenCalled()
+    m3.release()
+  })
+
+  it('recovers in a new scope after an earlier scope cached an empty-file refusal', async () => {
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/out.png',
+      content: new Uint8Array(0),
+      totalSize: 0n,
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './out.png', scope: 'message:m1' }))
+    expect(m1.result).toEqual({ kind: 'error', reason: 'The image file is empty' })
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './out.png', scope: 'message:m1' }))?.result)
+      .toEqual({ kind: 'error', reason: 'The image file is empty' })
+
+    const pngV2 = makePngBytes(64, 64, 72)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/out.png',
+      content: pngV2,
+      totalSize: BigInt(pngV2.byteLength),
+      modTime: T2,
+    })
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './out.png', scope: 'message:m2' }))
+    expect(m2.result).toMatchObject({ kind: 'ok', url: 'blob:test/1', width: 64, height: 64 })
+    m2.release()
+  })
+
+  it('reports NotFound in a new scope when a previously cached file was deleted without re-reading', async () => {
+    const png = makePngBytes(24, 24, 64)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/temp.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './temp.png', scope: 'message:m1' }))
+    expect(m1.result.kind).toBe('ok')
+
+    statWorkerFileMock.mockRejectedValueOnce(new ChannelError('rpc', 'file not found', { code: Code.NotFound }))
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './temp.png', scope: 'message:m2' }))
+    expect(m2.result).toEqual({ kind: 'error', reason: 'file not found' })
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './temp.png', scope: 'message:m2' }))).toBeUndefined()
+    // Earlier scope still keeps its cached snapshot.
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './temp.png', scope: 'message:m1' }))?.result).toEqual(m1.result)
+    m1.release()
+  })
+
+  it('keeps revalidating against a live stamped blob even after an unstamped entry is cached for the same path', async () => {
+    const pngV1 = makePngBytes(40, 30, 64)
+    const pngUnstamped = makePngBytes(50, 30, 72)
+
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      content: pngV1,
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m1' }))
+    expect(m1.result).toMatchObject({ kind: 'ok', url: 'blob:test/1' })
+
+    // A second scope receives an unstamped response (modTime === '') for the same path.
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      totalSize: BigInt(pngUnstamped.byteLength),
+      modTime: '',
+    })
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      content: pngUnstamped,
+      totalSize: BigInt(pngUnstamped.byteLength),
+      modTime: '',
+    })
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m2' }))
+    expect(m2.result).toMatchObject({ kind: 'ok', url: 'blob:test/2' })
+
+    // A third scope must still stat-revalidate against the live stamped T1 entry in blobCache
+    // instead of skipping statWorkerFile and re-reading the whole file.
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/mixed.png',
+      totalSize: BigInt(pngV1.byteLength),
+      modTime: T1,
+    })
+    const m3 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './mixed.png', scope: 'message:m3' }))
+    expect(m3.result).toEqual(m1.result)
+    expect(statWorkerFileMock).toHaveBeenCalledTimes(2)
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(2)
+    m1.release()
+    m2.release()
+    m3.release()
+  })
+
+  it('falls back across candidate paths during statWorkerFile revalidation across scopes', async () => {
+    const png = makePngBytes(40, 20, 64)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/assets/arch.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: '../assets/arch.png', scope: 'message:m1' }))
+    expect(m1.result.kind).toBe('ok')
+
+    statWorkerFileMock
+      .mockRejectedValueOnce(new ChannelError('rpc', 'not found', { code: Code.NotFound }))
+      .mockResolvedValueOnce({
+        path: '/repo/assets/arch.png',
+        totalSize: BigInt(png.byteLength),
+        modTime: T1,
+      })
+
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: '/assets/arch.png', scope: 'message:m2' }))
+    expect(m2.result).toEqual(m1.result)
+    expect(statWorkerFileMock.mock.calls.map(c => c[0].path)).toEqual(['/assets/arch.png', '/repo/assets/arch.png'])
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+    m1.release()
+    m2.release()
+  })
+
+  it('releases temporary reuse leases cleanly when waiters abort or cache clears during statWorkerFile', async () => {
+    const png = makePngBytes(20, 20, 64)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/race.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './race.png', scope: 'message:m1' }))
+    const url1 = m1.result.kind === 'ok'
+      ? m1.result.url
+      : ''
+    m1.release()
+
+    const statGate = deferred<{ path: string, totalSize: bigint, modTime: string }>()
+    statWorkerFileMock.mockReturnValueOnce(statGate.promise)
+    const ac = new AbortController()
+    const pending = acquireLocalMarkdownImage(makeReq({ rawSrc: './race.png', scope: 'message:m2' }), ac.signal)
+    ac.abort()
+    const aborted = await pending
+    expect(aborted.result).toEqual({ kind: 'error', reason: 'Image load aborted' })
+    statGate.resolve({ path: '/repo/docs/race.png', totalSize: BigInt(png.byteLength), modTime: T1 })
+    await settle()
+
+    // Clearing the cache must revoke url1 immediately (no leaked refCount from the aborted reuse path).
+    clearLocalMarkdownImageCache()
+    expect(revokeObjectUrlSpy).toHaveBeenCalledExactlyOnceWith(url1)
+  })
+
+  it('re-reads when totalSize changes with identical modTime, and skips statWorkerFile for unstamped cache entries', async () => {
+    const pngSmall = makePngBytes(16, 16, 64)
+    const pngLarge = makePngBytes(32, 32, 96)
+    readWorkerFileMock
+      .mockResolvedValueOnce({
+        path: '/repo/docs/same-time.png',
+        content: pngSmall,
+        totalSize: BigInt(pngSmall.byteLength),
+        modTime: T1,
+      })
+      .mockResolvedValueOnce({
+        path: '/repo/docs/same-time.png',
+        content: pngLarge,
+        totalSize: BigInt(pngLarge.byteLength),
+        modTime: T1,
+      })
+
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './same-time.png', scope: 'message:m1' }))
+    statWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/same-time.png',
+      totalSize: BigInt(pngLarge.byteLength),
+      modTime: T1,
+    })
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './same-time.png', scope: 'message:m2' }))
+    expect(m1.result).toMatchObject({ kind: 'ok', url: 'blob:test/1', width: 16, height: 16 })
+    expect(m2.result).toMatchObject({ kind: 'ok', url: 'blob:test/2', width: 32, height: 32 })
+    m1.release()
+    m2.release()
+
+    // Unstamped entry (modTime === '') cannot prove freshness across scopes; m4 reads directly without statWorkerFile.
+    statWorkerFileMock.mockClear()
+    readWorkerFileMock
+      .mockResolvedValueOnce({
+        path: '/repo/docs/unstamped.png',
+        content: pngSmall,
+        totalSize: BigInt(pngSmall.byteLength),
+        modTime: '',
+      })
+      .mockResolvedValueOnce({
+        path: '/repo/docs/unstamped.png',
+        content: pngLarge,
+        totalSize: BigInt(pngLarge.byteLength),
+        modTime: '',
+      })
+    const m3 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './unstamped.png', scope: 'message:m3' }))
+    const m4 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './unstamped.png', scope: 'message:m4' }))
+    expect(statWorkerFileMock).not.toHaveBeenCalled()
+    expect(m3.result).toMatchObject({ kind: 'ok', url: 'blob:test/3', width: 16, height: 16 })
+    expect(m4.result).toMatchObject({ kind: 'ok', url: 'blob:test/4', width: 32, height: 32 })
+    m3.release()
+    m4.release()
+  })
+
+  it('reuses a blob populated after premeasure and deduplicates concurrent cross-scope reads of the same stamp', async () => {
+    const png = makePngBytes(48, 24, 64)
+    // m2 premeasures before m1 finishes loading the blob.
+    readWorkerFileHeadMock.mockResolvedValueOnce({
+      path: '/repo/docs/shared-stamp.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const dims = await probeLocalMarkdownImageDimensions(makeReq({ rawSrc: './shared-stamp.png', scope: 'message:m2' }))
+    expect(dims).toEqual({ width: 48, height: 24 })
+
+    // m1 loads the blob with the same stamp.
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/shared-stamp.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shared-stamp.png', scope: 'message:m1' }))
+    expect(m1.result).toMatchObject({ kind: 'ok', url: 'blob:test/1' })
+
+    // m2 now acquires: resolveForFlight matches its premeasured stamp against blobCache with 0 extra RPCs.
+    const m2 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './shared-stamp.png', scope: 'message:m2' }))
+    expect(m2.result).toEqual(m1.result)
+    expect(statWorkerFileMock).not.toHaveBeenCalled()
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+    m1.release()
+    m2.release()
+
+    // Concurrent reads across two fresh scopes for the same file version allocate only one blob URL.
+    const gateA = deferred<{ path: string, content: Uint8Array, totalSize: bigint, modTime: string }>()
+    const gateB = deferred<{ path: string, content: Uint8Array, totalSize: bigint, modTime: string }>()
+    readWorkerFileMock.mockReturnValueOnce(gateA.promise).mockReturnValueOnce(gateB.promise)
+    const pA = acquireLocalMarkdownImage(makeReq({ rawSrc: './concurrent.png', scope: 'message:a' }))
+    const pB = acquireLocalMarkdownImage(makeReq({ rawSrc: './concurrent.png', scope: 'message:b' }))
+    gateA.resolve({ path: '/repo/docs/concurrent.png', content: png, totalSize: BigInt(png.byteLength), modTime: T1 })
+    gateB.resolve({ path: '/repo/docs/concurrent.png', content: png, totalSize: BigInt(png.byteLength), modTime: T1 })
+    const [lA, lB] = await Promise.all([pA, pB])
+    expect(lA.result).toEqual(lB.result)
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2)
+    lA.release()
+    lB.release()
+  })
+
+  it('stops on non-fallback statWorkerFile errors and isolates live waiters when cache clears mid-stat', async () => {
+    const png = makePngBytes(20, 20, 64)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/err.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T1,
+    })
+    const m1 = await acquireLocalMarkdownImage(makeReq({ rawSrc: './err.png', scope: 'message:m1' }))
+    m1.release()
+
+    // Transport error during statWorkerFile stops without calling readWorkerFile.
+    statWorkerFileMock.mockRejectedValueOnce(new ChannelError('transport', 'disconnected'))
+    const transportErr = await acquireLocalMarkdownImage(makeReq({ rawSrc: './err.png', scope: 'message:m2' }))
+    expect(transportErr.result).toEqual({ kind: 'error', reason: 'Unable to load image' })
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+
+    // InvalidArgument (e.g. replaced by directory) stops and reports the RPC message.
+    statWorkerFileMock.mockRejectedValueOnce(new ChannelError('rpc', 'path is a directory', { code: Code.InvalidArgument }))
+    const dirErr = await acquireLocalMarkdownImage(makeReq({ rawSrc: './err.png', scope: 'message:m3' }))
+    expect(dirErr.result).toEqual({ kind: 'error', reason: 'path is a directory' })
+    expect(readWorkerFileMock).toHaveBeenCalledTimes(1)
+
+    // Cache clear while statWorkerFile is in flight for a live waiter: falls back to a fresh read
+    // that stays isolated from the new epoch and revokes on release.
+    const statGate = deferred<{ path: string, totalSize: bigint, modTime: string }>()
+    statWorkerFileMock.mockReturnValueOnce(statGate.promise)
+    readWorkerFileMock.mockResolvedValueOnce({
+      path: '/repo/docs/err.png',
+      content: png,
+      totalSize: BigInt(png.byteLength),
+      modTime: T2,
+    })
+    const livePromise = acquireLocalMarkdownImage(makeReq({ rawSrc: './err.png', scope: 'message:m4' }))
+    clearLocalMarkdownImageCache()
+    revokeObjectUrlSpy.mockClear()
+
+    statGate.resolve({ path: '/repo/docs/err.png', totalSize: BigInt(png.byteLength), modTime: T1 })
+    const liveLease = await livePromise
+    expect(liveLease.result).toMatchObject({ kind: 'ok', url: 'blob:test/2' })
+    expect(peekLocalMarkdownImage(makeReq({ rawSrc: './err.png', scope: 'message:m4' }))).toBeUndefined()
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalled()
+    liveLease.release()
+    expect(revokeObjectUrlSpy).toHaveBeenCalledExactlyOnceWith('blob:test/2')
   })
 })

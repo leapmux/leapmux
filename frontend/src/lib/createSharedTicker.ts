@@ -7,6 +7,12 @@ export interface SharedTicker {
    * the component body; it registers its own `onMount` / `onCleanup`.
    */
   subscribe: () => void
+  /**
+   * Acquire one ticker lease and return an idempotent release function. Pair
+   * with `createEffect` + `onCleanup` when dormant instances stay mounted (such
+   * as finished tool cards) so the interval runs only while active.
+   */
+  acquire: () => () => void
   /** Read inside a tracking scope to re-run on each tick. */
   tick: Accessor<number>
 }
@@ -19,10 +25,7 @@ export interface SharedTicker {
  * only multiplies the callbacks. A chat view renders a timestamp per message,
  * and the file tree keeps a three-dot menu mounted per row.
  *
- * The interval runs only while at least one subscriber is mounted. A subscriber
- * whose input is not yet displayable subscribes too: its prop is reactive and
- * can become valid later, and one shared timer costs far less than making the
- * subscription itself reactive.
+ * The interval runs only while at least one subscriber or lease is active.
  *
  * Each ticker owns an independent counter and timer, so two cadences never
  * share state.
@@ -32,30 +35,46 @@ export function createSharedTicker(intervalMs: number): SharedTicker {
   let timer: ReturnType<typeof setInterval> | undefined
   let subscribers = 0
 
+  const increment = (): void => {
+    subscribers++
+    if (subscribers === 1)
+      timer = setInterval(() => setTick(t => t + 1), intervalMs)
+  }
+
+  const decrement = (): void => {
+    subscribers--
+    if (subscribers === 0 && timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  const acquire = (): () => void => {
+    increment()
+    let released = false
+    return () => {
+      if (released)
+        return
+      released = true
+      decrement()
+    }
+  }
+
   const subscribe = (): void => {
-    // `subscribed` pairs the decrement to its own increment. Solid runs
+    // `release` pairs the decrement to its own increment. Solid runs
     // `onCleanup` whenever it disposes the owner — including before the effect
     // queue ever flushes `onMount` — and an unpaired decrement would drive this
     // counter negative, after which `=== 1` never matches again and no
     // subscriber gets a timer for the rest of the session.
-    let subscribed = false
+    let release: (() => void) | undefined
     onMount(() => {
-      subscribed = true
-      subscribers++
-      if (subscribers === 1)
-        timer = setInterval(() => setTick(t => t + 1), intervalMs)
+      release = acquire()
     })
     onCleanup(() => {
-      if (!subscribed)
-        return
-      subscribed = false
-      subscribers--
-      if (subscribers === 0 && timer !== undefined) {
-        clearInterval(timer)
-        timer = undefined
-      }
+      release?.()
+      release = undefined
     })
   }
 
-  return { subscribe, tick }
+  return { subscribe, acquire, tick }
 }

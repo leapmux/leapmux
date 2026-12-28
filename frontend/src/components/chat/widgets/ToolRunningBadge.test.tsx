@@ -2,10 +2,10 @@
 import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createToolProgressStore } from '~/stores/chatToolProgress'
 import { hoverForTooltip } from '~/test-support/clipStub'
-import { retryDetailText, ToolRunningBadge } from './ToolRunningBadge'
+import { retryDetailText, TOOL_ELAPSED_TICK_MS, ToolRunningBadge } from './ToolRunningBadge'
 
 const RETRY = {
   attempt: 2,
@@ -18,70 +18,140 @@ const RETRY = {
 /** The tool_use row the live-store cases render: one span of one provider session. */
 const SPAN = { spanId: 'toolu_A', agentSessionId: 'sess-1' }
 
+const BASE_NOW = 1_700_000_000_000
+
+/** Build a start anchor `seconds` before the current fake system time. */
+function startedSecondsAgo(seconds: number): number {
+  return Date.now() - seconds * 1000
+}
+
 /**
  * Render the badge over signals, so a test can change the live progress or the
  * selection state and observe what the badge did with it.
  */
-function renderBadge(initial?: ToolProgressEntry) {
+function renderBadge(initial?: ToolProgressEntry, opts?: { premeasureMode?: boolean }) {
   const [progress, setProgress] = createSignal<ToolProgressEntry | undefined>(initial)
   const [selecting, setSelecting] = createSignal(false)
   const result = render(() => (
-    <ToolRunningBadge toolProgress={progress} textSelectionActive={selecting} />
+    <ToolRunningBadge
+      toolProgress={progress}
+      textSelectionActive={selecting}
+      {...(opts?.premeasureMode !== undefined
+        ? { premeasureMode: opts.premeasureMode }
+        : {})}
+    />
   ))
   return { ...result, setProgress, setSelecting }
 }
 
 describe('ToolRunningBadge', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(BASE_NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('renders nothing when no tool is running', () => {
     const { container } = renderBadge(undefined)
     expect(container.textContent).toBe('')
   })
 
   it('renders nothing for an entry that reports neither an elapsed time nor a retry', () => {
-    // A provider that reports a running tool but measures nothing (ZCode today)
-    // must not produce an empty badge box. Text alone cannot see the box, so the
-    // element must be absent.
-    const { container, queryByTestId } = renderBadge({ })
+    // An entry with only an output tail or no fields must not produce an empty
+    // badge box. Text alone cannot see the box, so the element must be absent.
+    const { container, queryByTestId } = renderBadge({})
     expect(container.textContent).toBe('')
     expect(queryByTestId('tool-running-badge')).toBeNull()
   })
 
-  it('renders nothing for a zero elapsed time', () => {
-    // The agent reports whole seconds, so 0 means "not measured yet".
-    const { container, queryByTestId } = renderBadge({ elapsedSeconds: 0 })
-    expect(container.textContent).toBe('')
-    expect(queryByTestId('tool-running-badge')).toBeNull()
+  it('renders nothing below the 5-second display threshold and hides negative deltas', () => {
+    for (const msAgo of [-5000, 0, 1000, 4400]) {
+      const { container, queryByTestId, unmount } = renderBadge({ startedAtMs: Date.now() - msAgo })
+      expect(container.textContent).toBe('')
+      expect(queryByTestId('tool-running-badge')).toBeNull()
+      unmount()
+    }
   })
 
   it('formats the elapsed time the way the result divider formats a duration', () => {
     for (const [seconds, text] of [
+      [5, '5s'],
       [30, '30s'],
       [60, '1m'],
       [90, '1m 30s'],
       [3600, '1h'],
       [3690, '1h 1m 30s'],
     ] as const) {
-      const { container, unmount } = renderBadge({ elapsedSeconds: seconds })
+      const { container, unmount } = renderBadge({ startedAtMs: startedSecondsAgo(seconds) })
       expect(container.textContent).toBe(text)
       unmount()
     }
   })
 
-  it('steps the elapsed time as heartbeats arrive', () => {
-    const { container, setProgress } = renderBadge({ elapsedSeconds: 30 })
-    expect(container.textContent).toBe('30s')
-    setProgress({ elapsedSeconds: 60 })
+  it('advances on the shared 5-second cadence from start to multi-minute durations', () => {
+    const { container, queryByTestId } = renderBadge({ startedAtMs: Date.now() })
+    expect(queryByTestId('tool-running-badge')).toBeNull()
+
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS)
+    expect(container.textContent).toBe('5s')
+
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS)
+    expect(container.textContent).toBe('10s')
+
+    vi.advanceTimersByTime(50_000)
     expect(container.textContent).toBe('1m')
   })
 
+  it('shows a replayed elapsed anchor immediately and advances every 5 seconds', () => {
+    const { container } = renderBadge({ startedAtMs: startedSecondsAgo(23) })
+    expect(container.textContent).toBe('23s')
+
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS)
+    expect(container.textContent).toBe('28s')
+  })
+
+  it('rounds minor timer jitter on the first 5-second beat so 4.998s displays 5s', () => {
+    const { container } = renderBadge({ startedAtMs: Date.now() - 4998 })
+    expect(container.textContent).toBe('5s')
+  })
+
+  it('starts no interval for dormant cards and clears the interval when the last running tool finishes', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
+
+    const { setProgress, unmount } = renderBadge(undefined)
+    expect(setIntervalSpy).not.toHaveBeenCalled()
+
+    setProgress({ startedAtMs: Date.now() })
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+
+    setProgress(undefined)
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('renders a static badge in premeasureMode without subscribing to the 5-second ticker', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const { container } = renderBadge({ startedAtMs: startedSecondsAgo(30) }, { premeasureMode: true })
+
+    expect(container.textContent).toBe('30s')
+    expect(setIntervalSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS * 3)
+    expect(container.textContent).toBe('30s')
+  })
+
   it('shows the retry attempt instead of the elapsed time while a subagent retries', () => {
-    const { container } = renderBadge({ elapsedSeconds: 90, retry: RETRY })
+    const { container } = renderBadge({ startedAtMs: startedSecondsAgo(90), retry: RETRY })
     expect(container.textContent).toContain('Retrying 2/5')
     expect(container.textContent).not.toContain('1m 30s')
   })
 
   it('shows the permission check instead of the elapsed time while a reviewer holds the call', () => {
-    const { container } = renderBadge({ elapsedSeconds: 90, permissionCheck: true })
+    const { container } = renderBadge({ startedAtMs: startedSecondsAgo(90), permissionCheck: true })
     expect(container.textContent).toBe('Checking permission…')
     expect(container.textContent).not.toContain('1m 30s')
   })
@@ -89,50 +159,40 @@ describe('ToolRunningBadge', () => {
   // The check says what holds the call RIGHT NOW, so it wins over the retry of
   // a previous attempt and over the elapsed time.
   it('shows the permission check instead of a retry', () => {
-    const { container } = renderBadge({ elapsedSeconds: 90, retry: RETRY, permissionCheck: true })
+    const { container } = renderBadge({ startedAtMs: startedSecondsAgo(90), retry: RETRY, permissionCheck: true })
     expect(container.textContent).toBe('Checking permission…')
     expect(container.textContent).not.toContain('Retrying 2/5')
   })
 
   it('keeps the warning variant off while the permission check is the shown state', () => {
-    const { getByTestId } = renderBadge({ elapsedSeconds: 90, retry: RETRY, permissionCheck: true })
+    const { getByTestId } = renderBadge({ startedAtMs: startedSecondsAgo(90), retry: RETRY, permissionCheck: true })
     expect(getByTestId('tool-running-badge')).toHaveAttribute('data-variant', 'secondary')
-    const { getByTestId: retryBadge } = renderBadge({ elapsedSeconds: 90, retry: RETRY })
+    const { getByTestId: retryBadge } = renderBadge({ startedAtMs: startedSecondsAgo(90), retry: RETRY })
     expect(retryBadge('tool-running-badge')).toHaveAttribute('data-variant', 'warning')
   })
 
   it('states the permission check reason in the tooltip', () => {
-    vi.useFakeTimers()
-    try {
-      const { getByTestId } = renderBadge({ permissionCheck: true })
-      expect(hoverForTooltip(getByTestId('tool-running-badge'))?.textContent)
-        .toBe('An automatic reviewer checks this call before it runs.')
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const { getByTestId } = renderBadge({ permissionCheck: true })
+    expect(hoverForTooltip(getByTestId('tool-running-badge'))?.textContent)
+      .toBe('An automatic reviewer checks this call before it runs.')
   })
 
   // The tooltip must agree with the label. While the permission check is the
   // shown state, its reason is the one the tooltip states -- not the reason of
   // a retry that a previous attempt left on the entry.
   it('states the permission check reason in the tooltip instead of the retry reason', () => {
-    vi.useFakeTimers()
-    try {
-      const { getByTestId } = renderBadge({ retry: RETRY, permissionCheck: true })
-      expect(hoverForTooltip(getByTestId('tool-running-badge'))?.textContent)
-        .toBe('An automatic reviewer checks this call before it runs.')
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const { getByTestId } = renderBadge({ retry: RETRY, permissionCheck: true })
+    expect(hoverForTooltip(getByTestId('tool-running-badge'))?.textContent)
+      .toBe('An automatic reviewer checks this call before it runs.')
   })
 
-  it('falls back to the elapsed time once the retry resolves', () => {
-    const { container, setProgress } = renderBadge({ elapsedSeconds: 90, retry: RETRY })
+  it('falls back to total wall-clock elapsed time once the retry or permission check resolves', () => {
+    const startedAtMs = startedSecondsAgo(90)
+    const { container, setProgress } = renderBadge({ startedAtMs, retry: RETRY })
     expect(container.textContent).toContain('Retrying 2/5')
-    setProgress({ elapsedSeconds: 90 })
-    expect(container.textContent).toBe('1m 30s')
+    vi.advanceTimersByTime(15_000)
+    setProgress({ startedAtMs })
+    expect(container.textContent).toBe('1m 45s')
   })
 
   it('keeps the reason out of the badge itself -- only the attempt shows', () => {
@@ -143,32 +203,30 @@ describe('ToolRunningBadge', () => {
 
   // The selection guard. Replacing this text node while the user holds a
   // selection across it would collapse the selection.
-  it('freezes on its last value while a text selection is live', () => {
-    const { container, setProgress, setSelecting } = renderBadge({ elapsedSeconds: 30 })
+  it('freezes on its last value across 5-second ticks while a text selection is live', () => {
+    const { container, setSelecting } = renderBadge({ startedAtMs: startedSecondsAgo(30) })
     expect(container.textContent).toBe('30s')
 
     setSelecting(true)
-    setProgress({ elapsedSeconds: 60 })
-    expect(container.textContent).toBe('30s')
-    setProgress({ elapsedSeconds: 90 })
+    vi.advanceTimersByTime(TOOL_ELAPSED_TICK_MS * 3)
     expect(container.textContent).toBe('30s')
   })
 
-  it('flushes the latest value when the selection ends', () => {
-    const { container, setProgress, setSelecting } = renderBadge({ elapsedSeconds: 30 })
+  it('flushes the latest accumulated elapsed time when the selection ends', () => {
+    const { container, setSelecting } = renderBadge({ startedAtMs: startedSecondsAgo(30) })
     setSelecting(true)
-    setProgress({ elapsedSeconds: 90 })
+    vi.advanceTimersByTime(60_000)
     expect(container.textContent).toBe('30s')
 
     setSelecting(false)
     // The memo tracks the selection signal too, so ending the selection re-runs
-    // it and it returns the value it held back -- no separate flush.
+    // it and returns the accumulated elapsed time immediately.
     expect(container.textContent).toBe('1m 30s')
   })
 
   /**
    * The freeze must hold against the REAL store, which is what production wires
-   * in. `getToolProgress` hands back a live store proxy, and merging a heartbeat
+   * in. `getToolProgress` hands back a live store proxy, and merging updates
    * into an entry does NOT change that proxy's identity -- so a badge that held
    * the entry object itself would hold a reference that keeps reporting the
    * newest value. The freeze would then read as working against fresh object
@@ -176,7 +234,7 @@ describe('ToolRunningBadge', () => {
    */
   it('freezes against a live store entry, whose identity never changes', () => {
     const store = createToolProgressStore()
-    store.apply('a1', { ...SPAN, elapsedSeconds: 30 })
+    store.apply('a1', { ...SPAN, elapsedMs: 30_000 })
     const [selecting, setSelecting] = createSignal(false)
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={() => store.get('a1', SPAN)} textSelectionActive={selecting} />
@@ -184,7 +242,7 @@ describe('ToolRunningBadge', () => {
     expect(container.textContent).toBe('30s')
 
     setSelecting(true)
-    store.apply('a1', { ...SPAN, elapsedSeconds: 60 })
+    vi.advanceTimersByTime(30_000)
     expect(container.textContent).toBe('30s')
 
     setSelecting(false)
@@ -220,7 +278,7 @@ describe('ToolRunningBadge', () => {
    */
   it('disappears when the span is dropped, as it is when the result row lands', () => {
     const store = createToolProgressStore()
-    store.apply('a1', { ...SPAN, elapsedSeconds: 30 })
+    store.apply('a1', { ...SPAN, elapsedMs: 30_000 })
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={() => store.get('a1', SPAN)} />
     ))
@@ -231,7 +289,7 @@ describe('ToolRunningBadge', () => {
 
   it('disappears when the agent is cleared, as it is at every turn boundary', () => {
     const store = createToolProgressStore()
-    store.apply('a1', { ...SPAN, elapsedSeconds: 30 })
+    store.apply('a1', { ...SPAN, elapsedMs: 30_000 })
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={() => store.get('a1', SPAN)} />
     ))
@@ -244,18 +302,18 @@ describe('ToolRunningBadge', () => {
     // A second tool call can reuse a span id after a clear. The badge must come
     // back rather than stay dead because its subscription was torn down.
     const store = createToolProgressStore()
-    store.apply('a1', { ...SPAN, elapsedSeconds: 30 })
+    store.apply('a1', { ...SPAN, elapsedMs: 30_000 })
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={() => store.get('a1', SPAN)} />
     ))
     store.clearAgent('a1')
     expect(container.textContent).toBe('')
-    store.apply('a1', { ...SPAN, elapsedSeconds: 60 })
+    store.apply('a1', { ...SPAN, elapsedMs: 60_000 })
     expect(container.textContent).toBe('1m')
   })
 
   it('holds a badge that would have disappeared, until the selection ends', () => {
-    const { container, setProgress, setSelecting } = renderBadge({ elapsedSeconds: 30 })
+    const { container, setProgress, setSelecting } = renderBadge({ startedAtMs: startedSecondsAgo(30) })
     setSelecting(true)
     setProgress(undefined)
     expect(container.textContent).toBe('30s')
@@ -274,7 +332,7 @@ describe('ToolRunningBadge', () => {
    * freeze exists: it inserts a node rather than replacing one.
    */
   it('shows the live value when it mounts under a selection that is already live', () => {
-    const [progress] = createSignal<ToolProgressEntry | undefined>({ elapsedSeconds: 90 })
+    const [progress] = createSignal<ToolProgressEntry | undefined>({ startedAtMs: startedSecondsAgo(90) })
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={progress} textSelectionActive={() => true} />
     ))
@@ -289,13 +347,13 @@ describe('ToolRunningBadge', () => {
     expect(container.textContent).toBe('Retrying 2/5')
   })
 
-  it('still freezes every update AFTER the first, when it mounted under a selection', () => {
-    const [progress, setProgress] = createSignal<ToolProgressEntry | undefined>({ elapsedSeconds: 30 })
+  it('still freezes every tick AFTER the first, when it mounted under a selection', () => {
+    const [progress] = createSignal<ToolProgressEntry | undefined>({ startedAtMs: startedSecondsAgo(30) })
     const { container } = render(() => (
       <ToolRunningBadge toolProgress={progress} textSelectionActive={() => true} />
     ))
     expect(container.textContent).toBe('30s')
-    setProgress({ elapsedSeconds: 60 })
+    vi.advanceTimersByTime(30_000)
     expect(container.textContent).toBe('30s')
   })
 
@@ -304,59 +362,61 @@ describe('ToolRunningBadge', () => {
    *
    * A retry starting or resolving is a CONTENT change, not a structural one, so
    * it must not rebuild the node the user may be selecting across -- the same
-   * property the store-backed test in toolRenderers.toolProgress.test.tsx pins
-   * for a heartbeat. Two <Show> branches, one wrapped in a Tooltip and one not,
-   * would build a fresh span and a fresh text node at each transition.
+   * property the store-backed test in ToolUseLayout.toolProgress.test.tsx pins
+   * for a 5-second tick. Two <Show> branches, one wrapped in a Tooltip and one
+   * not, would build a fresh span and a fresh text node at each transition.
    */
   it('keeps its span and its text node when a retry starts and resolves', () => {
-    const { getByTestId, setProgress } = renderBadge({ elapsedSeconds: 90 })
+    const startedAtMs = startedSecondsAgo(90)
+    const { getByTestId, setProgress } = renderBadge({ startedAtMs })
     const badge = getByTestId('tool-running-badge')
     const textNode = badge.firstChild
     expect(badge.textContent).toBe('1m 30s')
 
-    setProgress({ elapsedSeconds: 90, retry: RETRY })
+    setProgress({ startedAtMs, retry: RETRY })
     expect(getByTestId('tool-running-badge')).toBe(badge)
     expect(badge.firstChild).toBe(textNode)
     expect(badge.textContent).toBe('Retrying 2/5')
 
-    setProgress({ elapsedSeconds: 120 })
+    vi.advanceTimersByTime(30_000)
+    setProgress({ startedAtMs })
     expect(getByTestId('tool-running-badge')).toBe(badge)
     expect(badge.firstChild).toBe(textNode)
     expect(badge.textContent).toBe('2m')
   })
 
   it('keeps its span and its text node when the permission check starts and ends', () => {
-    const { getByTestId, setProgress } = renderBadge({ elapsedSeconds: 90 })
+    const startedAtMs = startedSecondsAgo(90)
+    const { getByTestId, setProgress } = renderBadge({ startedAtMs })
     const badge = getByTestId('tool-running-badge')
     const textNode = badge.firstChild
     expect(badge.textContent).toBe('1m 30s')
 
-    setProgress({ elapsedSeconds: 90, permissionCheck: true })
+    setProgress({ startedAtMs, permissionCheck: true })
     expect(getByTestId('tool-running-badge')).toBe(badge)
     expect(badge.firstChild).toBe(textNode)
     expect(badge.textContent).toBe('Checking permission…')
 
-    setProgress({ elapsedSeconds: 120 })
+    vi.advanceTimersByTime(30_000)
+    setProgress({ startedAtMs })
     expect(getByTestId('tool-running-badge')).toBe(badge)
     expect(badge.firstChild).toBe(textNode)
     expect(badge.textContent).toBe('2m')
   })
 
   /**
-   * The agent reports whole seconds, so the badge must render whole seconds.
-   * formatDuration -- which every OTHER duration in the chat uses -- switches to
-   * one decimal below 10 seconds, and "5.0s" beside "30s" and "1m 30s" reads as
-   * a different unit. Latent for Claude, whose first heartbeat is at 30 s, and
-   * live for the first provider that reports a shorter one.
+   * The badge steps in whole seconds, so short durations must render whole
+   * seconds. formatDuration -- which every OTHER duration in the chat uses --
+   * switches to one decimal below 10 seconds, and "5.0s" beside "30s" and
+   * "1m 30s" reads as a different unit.
    */
   it('renders a short elapsed time in whole seconds, never as a decimal', () => {
     for (const [seconds, text] of [
-      [1, '1s'],
       [5, '5s'],
       [9, '9s'],
       [10, '10s'],
     ] as const) {
-      const { container, unmount } = renderBadge({ elapsedSeconds: seconds })
+      const { container, unmount } = renderBadge({ startedAtMs: startedSecondsAgo(seconds) })
       expect(container.textContent).toBe(text)
       unmount()
     }

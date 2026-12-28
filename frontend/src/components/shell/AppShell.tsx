@@ -1542,12 +1542,15 @@ export const AppShell: Component = () => {
   // Filled in once `tileRenderer` exists, matching `activeQuakeKeyIdRef` above.
   let isFocusedChatOutlineOpenRef: (() => boolean) | undefined
 
+  const isMobileOverlayOpen = () => isMobileLayout() && mobileOverlay() !== 'none'
+
   // Hoist this declaration so the hooks above can receive it during setup.
   // Callers invoke it after tabOps is initialized.
-  // Checking both tab rename and an open chat outline keeps automatic composer
-  // focus from stealing focus out of either surface.
+  // Checking tab rename, an open chat outline, and open mobile overlays keeps
+  // automatic composer focus from stealing focus or raising the soft keyboard
+  // behind an open sidebar or tab sheet.
   function focusEditor(isCurrent?: () => boolean): void {
-    if (tabOps.isTabEditing() || isFocusedChatOutlineOpenRef?.())
+    if (tabOps.isTabEditing() || isFocusedChatOutlineOpenRef?.() || isMobileOverlayOpen())
       return
     focusEditorRef()?.(isCurrent)
   }
@@ -2374,11 +2377,11 @@ export const AppShell: Component = () => {
    * screen yet, and the switch then brings that workspace into view.
    */
   function revealTab(tab: Tab) {
+    if (isMobileLayout())
+      closeMobileOverlay()
     tabOps.handleTabSelect(tab)
     if (tab.workspaceId !== workspace.activeWorkspaceId())
       handleSelectWorkspace(tab.workspaceId)
-    else if (isMobileLayout())
-      closeMobileOverlay()
   }
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
@@ -3482,9 +3485,9 @@ export const AppShell: Component = () => {
       // store, so a missing lookup means the tab raced a close — bail.
       const tab = tabView.get(tabKey({ type: type as TabType, id }))
       if (tab) {
-        tabOps.handleTabSelect(tab)
         if (isMobileLayout())
           closeMobileOverlay()
+        tabOps.handleTabSelect(tab)
       }
     },
     tabItemOps: {
@@ -3500,6 +3503,8 @@ export const AppShell: Component = () => {
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
+      registerEditing: tabOps.setIsTabEditing,
+      get mobileDrawerOpen() { return isMobileLayout() && (mobileOverlay() === 'left' || mobileOverlay() === 'right') },
       get closingKeys() { return tabOps.closingTabKeys() },
     },
     // Tile order for sidebar leaf ordering. No active/inactive fork: every
@@ -3564,7 +3569,7 @@ export const AppShell: Component = () => {
       onInput={termOps.handleTerminalInput}
       onResize={termOps.handleTerminalResize}
       onContentReady={id => tabMetadata.patch(id, { contentReady: true })}
-      tabEditing={() => tabOps.isTabEditing()}
+      tabEditing={() => tabOps.isTabEditing() || isMobileOverlayOpen()}
       isWorkerStreamOnline={workerOnline.isOnline}
       presenceActive={terminalPresence.active()}
       presenceEpoch={terminalPresence.epoch()}

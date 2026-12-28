@@ -23,6 +23,7 @@ import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { DOUBLE_TAP_DELAY_MS } from '~/lib/tabDoubleTap'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -106,6 +107,29 @@ vi.mock('~/components/shell/TabDragContext', () => ({
     throw new Error('not in provider')
   },
 }))
+
+function dispatchTouchTap(el: HTMLElement, pointerId: number, clientX = 60, clientY = 20) {
+  el.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true,
+    isPrimary: true,
+    button: 0,
+    pointerId,
+    pointerType: 'touch',
+    clientX,
+    clientY,
+  }))
+  vi.advanceTimersByTime(30)
+  el.dispatchEvent(new PointerEvent('pointerup', {
+    bubbles: true,
+    isPrimary: true,
+    button: 0,
+    pointerId,
+    pointerType: 'touch',
+    clientX,
+    clientY,
+  }))
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX, clientY }))
+}
 
 const menuScope = new AbortController()
 vi.mock('~/context/AuthContext', () => ({
@@ -1084,6 +1108,47 @@ describe('tabBar row identity', () => {
     fireEvent.dblClick(beta)
     expect(screen.queryByTestId('tab-rename-input')).toBeNull()
   })
+
+  it('opens inline rename on a touch double-tap in the desktop strip without triggering new tab', () => {
+    vi.useFakeTimers()
+    try {
+      const onSelect = vi.fn()
+      const onNewAgentAdvanced = vi.fn()
+      const tabs = [makeTab(TabType.AGENT, 'a1', 'Alpha')]
+      render(() => (
+        <PreferencesProvider>
+          <TabBar
+            {...defaultProps}
+            tabs={tabs}
+            activeTabKey={`${TabType.AGENT}:a1`}
+            onSelect={onSelect}
+            newTab={{ ...defaultProps.newTab, onNewAgentAdvanced }}
+          />
+        </PreferencesProvider>
+      ))
+
+      const row = screen.getByTestId('tab')
+      dispatchTouchTap(row, 1, 40, 16)
+      expect(onSelect).toHaveBeenCalledTimes(1)
+      expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+
+      vi.advanceTimersByTime(140)
+      dispatchTouchTap(row, 2, 40, 16)
+      expect(onSelect).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('tab-rename-input')).toBeInTheDocument()
+
+      // A trailing browser dblclick is absorbed by the row and never bubbles to the empty strip.
+      fireEvent.dblClick(row)
+      expect(onNewAgentAdvanced).not.toHaveBeenCalled()
+
+      // Double-clicking inside the rename input selects text without bubbling to the empty strip.
+      fireEvent.dblClick(screen.getByTestId('tab-rename-input'))
+      expect(onNewAgentAdvanced).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /**
@@ -1415,15 +1480,21 @@ describe('tabBar mobile variant', () => {
     }
   })
 
-  it('tapping a sheet row selects the tab and closes the sheet', () => {
-    const onSelect = vi.fn()
-    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+  it('tapping a sheet row closes the sheet before selecting the tab', () => {
+    let readOverlay: (() => MobileOverlay) | undefined
+    let overlayDuringSelect: MobileOverlay | undefined
+    const onSelect = vi.fn((_tab: Tab) => {
+      overlayDuringSelect = readOverlay?.()
+    })
+    const { overlay } = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+    readOverlay = overlay
 
     fireEvent.click(screen.getByTestId('tab-chip'))
     fireEvent.click(nthOf(screen.getAllByTestId('tab-sheet-row'), 1))
 
     expect(onSelect).toHaveBeenCalledOnce()
-    expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe('t1')
+    expect(overlayDuringSelect).toBe('none')
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
   })
 
@@ -1861,6 +1932,157 @@ describe('tabBar mobile variant', () => {
 
     expect(onRename).not.toHaveBeenCalled()
     expect(within(row).getByTestId('tab-rename-input')).toBeInTheDocument()
+  })
+
+  it('defers touch single-tap on renamable sheet rows and opens inline rename on double-tap without closing the sheet', () => {
+    vi.useFakeTimers()
+    try {
+      const onSelect = vi.fn()
+      const onRename = vi.fn()
+      renderMobileTabBar(
+        [
+          ...twoTabs(),
+          makeTab(TabType.FILE, 'f1', 'notes.md'),
+        ],
+        `${TabType.AGENT}:a1`,
+        { onSelect, onRename },
+      )
+
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const rows = screen.getAllByTestId('tab-sheet-row')
+      const terminalRow = nthOf(rows, 1)
+
+      // Double-tap on a renamable row opens rename inside the open sheet without selecting.
+      dispatchTouchTap(terminalRow, 1)
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
+
+      vi.advanceTimersByTime(150)
+      dispatchTouchTap(terminalRow, 2)
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
+
+      const input = within(terminalRow).getByTestId('tab-rename-input') as HTMLInputElement
+      fireEvent.input(input, { target: { value: 'Sheet Double-Tap' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(onRename).toHaveBeenCalledOnce()
+      expect(onRename.mock.calls[0]?.[1]).toBe('Sheet Double-Tap')
+
+      // Single touch tap on a renamable row selects and closes after DOUBLE_TAP_DELAY_MS.
+      dispatchTouchTap(terminalRow, 3)
+      expect(onSelect).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS)
+      expect(onSelect).toHaveBeenCalledOnce()
+      expect(onSelect.mock.calls[0]?.[0].id).toBe('t1')
+      expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
+
+      // Reopen sheet: tapping a non-renamable file row selects and closes immediately.
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const fileRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 2)
+      dispatchTouchTap(fileRow, 4)
+      expect(onSelect).toHaveBeenCalledTimes(2)
+      expect(onSelect.mock.calls[1]?.[0].id).toBe('f1')
+      expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
+
+      // Reopen sheet: mouse double-click on a narrow viewport also renames inside the open sheet.
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const agentRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 0)
+      fireEvent.click(agentRow, { detail: 1 })
+      expect(onSelect).toHaveBeenCalledTimes(2)
+      fireEvent.click(agentRow, { detail: 2 })
+      fireEvent.dblClick(agentRow)
+      expect(onSelect).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('tab-sheet')).toHaveClass('sheetPanelOpen')
+      expect(within(agentRow).getByTestId('tab-rename-input')).toBeInTheDocument()
+      fireEvent.keyDown(within(agentRow).getByTestId('tab-rename-input'), { key: 'Escape' })
+
+      // Keyboard activation (click with detail === 0) selects and closes immediately.
+      fireEvent.click(agentRow, { detail: 0 })
+      expect(onSelect).toHaveBeenCalledTimes(3)
+      expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels a pending sheet tap when the sheet closes before DOUBLE_TAP_DELAY_MS', () => {
+    vi.useFakeTimers()
+    try {
+      const onSelect = vi.fn()
+      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect })
+
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const terminalRow = nthOf(screen.getAllByTestId('tab-sheet-row'), 1)
+      dispatchTouchTap(terminalRow, 1)
+
+      // Close the sheet via Escape before the timer expires.
+      fireEvent.keyDown(screen.getByTestId('tab-sheet'), { key: 'Escape' })
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 100)
+      expect(onSelect).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels an active sheet rename and clears isEditingRef when the sheet closes programmatically', () => {
+    const onRename = vi.fn()
+    let isEditing: (() => boolean) | undefined
+    const [overlay, setOverlay] = createSignal<MobileOverlay>('sheet')
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={twoTabs()}
+          activeTabKey={`${TabType.AGENT}:a1`}
+          onRename={onRename}
+          isEditingRef={(fn) => {
+            isEditing = fn
+            return () => {}
+          }}
+          mobile={{
+            overlay,
+            onToggleDrawer: vi.fn(),
+            onToggleSheet: () => setOverlay(prev => prev === 'sheet' ? 'none' : 'sheet'),
+            onCloseSheet: () => setOverlay('none'),
+          }}
+        />
+      </PreferencesProvider>
+    ))
+
+    const rows = screen.getAllByTestId('tab-sheet-row')
+    fireEvent.dblClick(nthOf(rows, 1))
+    const input = screen.getByTestId('tab-rename-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'Unsaved Sheet Rename' } })
+    expect(isEditing?.()).toBe(true)
+
+    setOverlay('none')
+    expect(isEditing?.()).toBe(false)
+    expect(onRename).not.toHaveBeenCalled()
+  })
+
+  it('ignores click and double-click on the mobile sheet DragHandle', () => {
+    vi.useFakeTimers()
+    try {
+      const onSelect = vi.fn()
+      const onRename = vi.fn()
+      renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
+
+      fireEvent.click(screen.getByTestId('tab-chip'))
+      const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
+
+      fireEvent.click(grip, { detail: 1 })
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS + 50)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      fireEvent.dblClick(grip)
+      expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+      expect(onRename).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })
 

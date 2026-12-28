@@ -1,8 +1,9 @@
 import type { Component, JSX } from 'solid-js'
 import type { SwipeDirection } from '~/lib/horizontalSwipe'
-import { createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { assertNever } from '~/lib/assertNever'
 import { attachHorizontalSwipe } from '~/lib/horizontalSwipe'
+import { cancelSoftKeyboardTransfer, isSoftKeyboardTarget, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import * as styles from './AppShell.css'
 
 /**
@@ -132,6 +133,57 @@ interface MobileLayoutProps {
  * bar covers both.
  */
 export const MobileLayout: Component<MobileLayoutProps> = (props) => {
+  let bandEl: HTMLDivElement | undefined
+  let leftDrawerEl: HTMLDivElement | undefined
+  let rightDrawerEl: HTMLDivElement | undefined
+
+  /**
+   * Release soft-keyboard focus when the app backgrounds or returns while a
+   * mobile overlay (sidebar drawer or tab sheet) is open. Without this,
+   * Android Chrome and iOS Safari restore IME focus to whatever editable still
+   * held `document.activeElement` (typically the hidden composer or terminal
+   * behind the drawer) and raise the soft keyboard over the open sidebar.
+   */
+  const releaseFocusOnAppSwitch = () => {
+    if (props.overlay === 'none')
+      return
+    cancelSoftKeyboardTransfer()
+    const active = document.activeElement
+    if (active instanceof HTMLElement && isSoftKeyboardTarget(active))
+      active.blur()
+  }
+
+  onMount(() => {
+    document.addEventListener('visibilitychange', releaseFocusOnAppSwitch)
+    window.addEventListener('pageshow', releaseFocusOnAppSwitch)
+    onCleanup(() => {
+      document.removeEventListener('visibilitychange', releaseFocusOnAppSwitch)
+      window.removeEventListener('pageshow', releaseFocusOnAppSwitch)
+    })
+  })
+
+  // Opening a drawer or sheet when no soft keyboard is visible clears any
+  // invisible programmatic focus sitting on the covered composer or terminal
+  // underneath, while preserving focus for an in-app swipe-peek while the
+  // keyboard is already up.
+  createEffect(on(() => props.overlay, (overlay, prevOverlay) => {
+    if (overlay === 'none' || prevOverlay === overlay)
+      return
+    cancelSoftKeyboardTransfer()
+    if (isSoftKeyboardVisible())
+      return
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement
+      && isSoftKeyboardTarget(active)
+      && bandEl?.contains(active)
+      && !leftDrawerEl?.contains(active)
+      && !rightDrawerEl?.contains(active)
+    ) {
+      active.blur()
+    }
+  }))
+
   /**
    * Arm the swipe on the content region — the one band that holds the tiles AND
    * both drawers, so the same gesture opens a drawer over the tiles and closes
@@ -141,7 +193,8 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
    * NOT on the shell: the tab bar sits above this band and carries the drawer
    * toggles, the tab chip and its own strip. A swipe there belongs to the bar.
    */
-  function armSwipe(el: HTMLElement) {
+  function armSwipe(el: HTMLDivElement) {
+    bandEl = el
     onCleanup(attachHorizontalSwipe(el, {
       onSwipe: direction => props.onSwipe(direction),
     }))
@@ -173,6 +226,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
             cannot ask whether they are "visible" — a closed drawer is, off to
             the side. `toBeInViewport` against these two is the oracle. */}
         <div
+          ref={leftDrawerEl}
           class={styles.mobileSidebar}
           classList={{ [styles.mobileSidebarOpen]: props.overlay === 'left' }}
           data-testid="mobile-drawer-left"
@@ -181,6 +235,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
         </div>
 
         <div
+          ref={rightDrawerEl}
           class={`${styles.mobileSidebar} ${styles.mobileSidebarRight}`}
           classList={{ [styles.mobileSidebarOpen]: props.overlay === 'right' }}
           data-testid="mobile-drawer-right"

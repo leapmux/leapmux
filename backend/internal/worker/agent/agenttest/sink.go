@@ -1027,6 +1027,10 @@ func (s *Sink) CloseSpan(spanID string) {
 	s.tracker.CloseSpan(spanID)
 }
 
+func (s *Sink) ReleaseSpanRail(spanID string) {
+	s.CloseSpan(spanID)
+}
+
 // ResetSpans records its position in the turn lifecycle.
 // The provider must reset the finished turn's spans before it clears the active flag.
 // That clear releases the Worker input queue.

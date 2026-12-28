@@ -589,11 +589,14 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 7 * DAY_MS,
     access: 'async',
   },
+  // `sync`: read synchronously inside a `createMemo` for quote destination
+  // routing when an agent tab is unmounted, and avoids an async restore flash
+  // when `AgentEditorPanel` mounts.
   [PREFIX_CONTROL_STATE]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: 1 * DAY_MS,
-    access: 'async',
+    access: 'sync',
   },
   [PREFIX_WORKER_INFO]: {
     match: 'prefix',

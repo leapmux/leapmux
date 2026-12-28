@@ -3417,6 +3417,85 @@ describe('ChatView', () => {
     view.unmount()
   })
 
+  it('keeps bottom stickiness when a tail sibling collapses before a question banner shrinks the viewport', async () => {
+    const messages = [
+      {
+        ...makeMessage('assistant', 'Working on it', 'msg-1'),
+        seq: 1n,
+      },
+    ]
+
+    const view = render(() => (
+      <PreferencesProvider>
+        <ChatView
+          messages={messages}
+          agentLifecycle={{ agentWorking: true }}
+        />
+      </PreferencesProvider>
+    ))
+
+    const chatContainer = screen.getByTestId('chat-container')
+    const messageList = chatContainer.firstElementChild?.firstElementChild as HTMLDivElement
+
+    let clientHeight = 600
+    let scrollHeight = 5000
+    let scrollTop = 0
+    Object.defineProperty(messageList, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(value, scrollHeight - clientHeight))
+      },
+    })
+    Object.defineProperty(messageList, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeight,
+    })
+    Object.defineProperty(messageList, 'clientHeight', {
+      configurable: true,
+      get: () => clientHeight,
+    })
+    vi.spyOn(messageList, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, 0, 800, clientHeight),
+    )
+
+    await reportChatViewportSize(view, 800, clientHeight)
+    scrollTop = scrollHeight - clientHeight // 4400
+    fireEvent.scroll(messageList)
+    await flushAnimationFrame()
+
+    // ThinkingIndicator collapses by 36px on a CSS transition frame, clamping scrollTop to 4364.
+    const indicator = screen.getByTestId('thinking-indicator')
+    const tailContainer = indicator.parentElement as HTMLElement
+    scrollHeight = 4964
+    scrollTop = Math.min(scrollTop, scrollHeight - clientHeight) // 4364
+    await triggerResizeObserverFor(tailContainer)
+
+    // A control question banner then shrinks the chat viewport from 600 to 350 before the scroll event arrives.
+    clientHeight = 350
+    await triggerResizeObserverFor(messageList)
+    await flushAnimationFrame()
+    fireEvent.scroll(messageList)
+    await flushAnimationFrame()
+
+    expect(scrollTop).toBe(4964 - 350)
+    expect(screen.queryByRole('button', { name: 'Scroll to Bottom' })).toBeNull()
+
+    // Tail sibling growth (e.g. a wrapped status chip) re-sticks while following.
+    scrollHeight = 5020
+    await triggerResizeObserverFor(tailContainer)
+    expect(scrollTop).toBe(5020 - 350)
+
+    // Scrolling up into history stops tail-sibling ResizeObserver from yanking the view down.
+    scrollTop = 1200
+    fireEvent.scroll(messageList)
+    await flushAnimationFrame()
+    scrollHeight = 5080
+    await triggerResizeObserverFor(tailContainer)
+    expect(scrollTop).toBe(1200)
+    view.unmount()
+  })
+
   it('does not snap to bottom when a new message arrives before older-message anchoring finishes', async () => {
     const initialMessages = [
       makeMessage('assistant', 'Newest 1', 'msg-100'),

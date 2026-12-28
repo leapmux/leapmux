@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useControlResponseHandling } from '~/components/chat/controlResponseHandling'
 import { createControlAnswerState } from '~/components/chat/controls/types'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { accountStorageKey, flushStorageWrites, hydrateStorageAccount, localStorageLoad, PREFIX_CONTROL_STATE, resetBrowserStorageForTests, setStorageAccount, storageAccountFor } from '~/lib/browserStorage'
+import { accountStorageKey, flushStorageWrites, hydrateStorageAccount, localStorageGet, PREFIX_CONTROL_STATE, resetBrowserStorageForTests, setStorageAccount, storageAccountFor } from '~/lib/browserStorage'
 import { afterLineIndent } from '~/lib/regexp'
 import { requestInstanceId } from '~/stores/control.store'
 import { ControlRequestContent } from '~/test-support/controlRequestBanner'
@@ -292,11 +292,11 @@ describe('the saved answers of the probe form', () => {
     fillCount()
     chooseNo()
     await flushStorageWrites()
-    expect(mcpProbeFormDraftSaved(await localStorageLoad(answerKey))).toBe(false)
+    expect(mcpProbeFormDraftSaved(localStorageGet(answerKey))).toBe(false)
 
     chooseBlue()
     await flushStorageWrites()
-    expect(mcpProbeFormDraftSaved(await localStorageLoad(answerKey))).toBe(true)
+    expect(mcpProbeFormDraftSaved(localStorageGet(answerKey))).toBe(true)
   })
 
   it('restores every answer into a form that mounts after the reload', async () => {
@@ -339,7 +339,7 @@ describe('the saved answers of the probe form', () => {
     expect(screen.getByLabelText('Count *')).toHaveValue('0')
     expect(screen.getByRole('button', { name: 'Enabled *' })).toHaveTextContent('No')
     expect(screen.getByRole('button', { name: 'Color *' })).toHaveTextContent('Select an option')
-    expect(mcpProbeFormDraftSaved(await localStorageLoad(answerKey))).toBe(false)
+    expect(mcpProbeFormDraftSaved(localStorageGet(answerKey))).toBe(false)
   })
 })
 

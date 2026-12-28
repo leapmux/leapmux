@@ -448,6 +448,17 @@ export interface TabItemOps {
   onCloseTabs?: (tabs: readonly Tab[]) => void
   onTogglePin?: (tab: Tab) => void
   onRename?: (tab: Tab, title: string) => void
+  /**
+   * Register a tab-rename editing accessor with the shell so automatic
+   * composer and terminal focus yields while a sidebar rename input is open.
+   */
+  registerEditing?: (isEditing: () => boolean) => () => void
+  /**
+   * Whether the sidebar tab tree is inside an open mobile drawer that dismisses
+   * on tab selection. Drives single-tap deferral and cancels pending taps or
+   * active renames when the drawer closes.
+   */
+  mobileDrawerOpen?: boolean
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void
   onSetAttentionMode?: (tab: Tab, mode: TabAttentionMode) => void

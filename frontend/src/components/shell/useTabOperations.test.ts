@@ -2769,7 +2769,7 @@ describe('useTabOperations', () => {
     try {
       createRoot((dispose) => {
         const { view, ops, tileId } = setup()
-        ops.setIsTabEditing(tileId, () => true)
+        ops.setIsTabEditing(() => true)
         publisher.publish(TabType.TERMINAL, 'term-renaming', {
           workspaceId: 'ws-1',
           tileId,
@@ -5266,8 +5266,8 @@ describe('useTabOperations tab-rename state', () => {
       const [editingRight, setEditingRight] = createSignal(false)
       // Two tiles, registered in order. Under one shared accessor the second
       // would erase the first and this case would fail on the left tile.
-      ops.setIsTabEditing('tile-left', () => editingLeft())
-      ops.setIsTabEditing('tile-right', () => editingRight())
+      ops.setIsTabEditing(() => editingLeft())
+      ops.setIsTabEditing(() => editingRight())
 
       expect(ops.isTabEditing()).toBe(false)
       setEditingLeft(true)
@@ -5282,7 +5282,7 @@ describe('useTabOperations tab-rename state', () => {
   it('forgets a tile that deregistered, so a closed tile cannot report forever', () => {
     createRoot((dispose) => {
       const { ops } = setup()
-      const deregister = ops.setIsTabEditing('tile-left', () => true)
+      const deregister = ops.setIsTabEditing(() => true)
       expect(ops.isTabEditing()).toBe(true)
 
       // What `TabBar`'s onCleanup calls. Without it a tile closed mid-rename
@@ -5303,8 +5303,8 @@ describe('useTabOperations tab-rename state', () => {
   it('ignores a deregister from a registration a remount already replaced', () => {
     createRoot((dispose) => {
       const { ops } = setup()
-      const staleDeregister = ops.setIsTabEditing('tile-left', () => false)
-      ops.setIsTabEditing('tile-left', () => true)
+      const staleDeregister = ops.setIsTabEditing(() => false)
+      ops.setIsTabEditing(() => true)
 
       staleDeregister()
 

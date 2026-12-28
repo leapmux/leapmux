@@ -31,9 +31,16 @@ function span(spanId: string, agentSessionId: string = SESSION): MessageSpanIden
  * Solid holds the re-run of an effect until the body returns, so the count
  * cannot see a write there.
  */
+const NOW = 1_000_000
+const storeNow = () => NOW
+
+function createTestStore(now: () => number = storeNow) {
+  return createToolProgressStore(now)
+}
+
 function storeWithReadCount(read: (store: ReturnType<typeof createToolProgressStore>) => unknown) {
   return createRoot((dispose) => {
-    const store = createToolProgressStore()
+    const store = createTestStore()
     let runs = 0
     createRenderEffect(() => {
       read(store)
@@ -48,24 +55,24 @@ function storeWithReadCount(read: (store: ReturnType<typeof createToolProgressSt
 }
 
 describe('createToolProgressStore', () => {
-  it('records a heartbeat update and reads it back by span', () => {
+  it('anchors startedAtMs from elapsedMs and reads it back by span', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
-      expect(store.get('a1', span('toolu_A'))).toEqual({ elapsedSeconds: 30 })
+      expect(store.get('a1', span('toolu_A'))).toEqual({ startedAtMs: NOW - 30_000 })
       dispose()
     })
   })
 
   it('answers undefined for an unknown span or agent', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       expect(store.get('a1', span('toolu_MISSING'))).toBeUndefined()
       expect(store.get('other', span('toolu_A'))).toBeUndefined()
@@ -76,10 +83,10 @@ describe('createToolProgressStore', () => {
   // A row with no span id has no badge, even when its agent holds entries.
   it('answers undefined for an empty span id', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       expect(store.get('a1', span(''))).toBeUndefined()
       expect(store.get('a1', span('', ''))).toBeUndefined()
@@ -96,7 +103,7 @@ describe('createToolProgressStore', () => {
     try {
       store.apply('a1', {
         ...span(''),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
         permissionCheck: true,
       })
       store.apply('a1', {
@@ -108,7 +115,7 @@ describe('createToolProgressStore', () => {
       // A real update wakes the same reader, so the count above can see a write.
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       expect(runs()).toBeGreaterThan(1)
     }
@@ -122,20 +129,20 @@ describe('createToolProgressStore', () => {
   // same span id. Each must keep its own entry.
   it('keeps two provider sessions of one agent apart', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A', 'sess-1'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.apply('a1', {
         ...span('toolu_A', 'sess-2'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
       })
-      expect(store.get('a1', span('toolu_A', 'sess-1'))?.elapsedSeconds).toBe(30)
-      expect(store.get('a1', span('toolu_A', 'sess-2'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a1', span('toolu_A', 'sess-1'))?.startedAtMs).toBe(NOW - 30_000)
+      expect(store.get('a1', span('toolu_A', 'sess-2'))?.startedAtMs).toBe(NOW - 90_000)
       store.drop('a1', span('toolu_A', 'sess-1'))
       expect(store.get('a1', span('toolu_A', 'sess-1'))).toBeUndefined()
-      expect(store.get('a1', span('toolu_A', 'sess-2'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a1', span('toolu_A', 'sess-2'))?.startedAtMs).toBe(NOW - 90_000)
       dispose()
     })
   })
@@ -144,104 +151,107 @@ describe('createToolProgressStore', () => {
   // meet, because messageSpanKey reads an absent session as ''.
   it('reads a session-less update back through a session-less row', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A', ''),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
-      expect(store.get('a1', span('toolu_A', ''))?.elapsedSeconds).toBe(30)
+      expect(store.get('a1', span('toolu_A', ''))?.startedAtMs).toBe(NOW - 30_000)
       expect(store.get('a1', span('toolu_A', 'sess-1'))).toBeUndefined()
       dispose()
     })
   })
 
-  it('raises the elapsed time as heartbeats arrive', () => {
+  it('re-anchors startedAtMs when a replay supplies a newer elapsedMs', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      let current = NOW
+      const store = createTestStore(() => current)
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 0,
       })
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW)
+      current = NOW + 60_000
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 60,
+        elapsedMs: 65_000,
       })
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(60)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 5_000)
       dispose()
     })
   })
 
   it('keeps parallel spans independent', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.apply('a1', {
         ...span('toolu_B'),
-        elapsedSeconds: 60,
+        elapsedMs: 60_000,
       })
-      expect(store.get('a1', span('toolu_A'))).toEqual({ elapsedSeconds: 30 })
-      expect(store.get('a1', span('toolu_B'))).toEqual({ elapsedSeconds: 60 })
+      expect(store.get('a1', span('toolu_A'))).toEqual({ startedAtMs: NOW - 30_000 })
+      expect(store.get('a1', span('toolu_B'))).toEqual({ startedAtMs: NOW - 60_000 })
       store.drop('a1', span('toolu_A'))
-      expect(store.get('a1', span('toolu_B'))?.elapsedSeconds).toBe(60)
+      expect(store.get('a1', span('toolu_B'))?.startedAtMs).toBe(NOW - 60_000)
       dispose()
     })
   })
 
   it('keeps two agents apart', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.apply('a2', {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
       })
       store.clearAgent('a1')
       expect(store.get('a1', span('toolu_A'))).toBeUndefined()
-      expect(store.get('a2', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a2', span('toolu_A'))?.startedAtMs).toBe(NOW - 90_000)
       dispose()
     })
   })
 
-  // The merge rule this store exists for: a retry frame reports elapsed 0, so a
-  // REPLACE would rewind the clock the heartbeats maintain twice a minute.
-  it('merges a retry update without disturbing the elapsed time', () => {
+  // The merge rule this store exists for: a retry frame omits elapsedMs so it
+  // preserves the anchor recorded when the tool span opened.
+  it('merges a retry update without disturbing the start anchor', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
       })
       store.apply('a1', {
         ...span('toolu_A'),
         retry: RETRY,
       })
       expect(store.get('a1', span('toolu_A'))).toEqual({
-        elapsedSeconds: 90,
+        startedAtMs: NOW - 90_000,
         retry: RETRY,
       })
       dispose()
     })
   })
 
-  it('keeps the retry when a later heartbeat omits it', () => {
+  it('keeps the retry when a later elapsed update omits it', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
         retry: RETRY,
       })
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 120,
+        elapsedMs: 120_000,
       })
       expect(store.get('a1', span('toolu_A'))?.retry).toEqual(RETRY)
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(120)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 120_000)
       dispose()
     })
   })
@@ -249,10 +259,10 @@ describe('createToolProgressStore', () => {
   // An explicit null is the agent's only "the retry resolved" signal.
   it('clears the retry on an explicit null, keeping every other field', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
         retry: RETRY,
       })
       store.apply('a1', {
@@ -263,7 +273,7 @@ describe('createToolProgressStore', () => {
       // undefined as absent, so it would pass even if the clear did nothing but
       // leave the old object in place.
       expect(store.get('a1', span('toolu_A'))?.retry).toBeUndefined()
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 90_000)
       dispose()
     })
   })
@@ -273,7 +283,7 @@ describe('createToolProgressStore', () => {
   // session's entry.
   it('clears the retry of one session alone', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A', 'sess-1'),
         retry: RETRY,
@@ -296,10 +306,10 @@ describe('createToolProgressStore', () => {
   // it, `true` sets it, and an explicit null ends it.
   it('sets the permission check on an explicit true', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.apply('a1', {
         ...span('toolu_A'),
@@ -312,10 +322,10 @@ describe('createToolProgressStore', () => {
 
   it('clears the permission check on an explicit null, keeping every other field', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
         permissionCheck: true,
       })
       store.apply('a1', {
@@ -325,24 +335,24 @@ describe('createToolProgressStore', () => {
       // Asserted directly, not via toEqual: toEqual treats a key set to
       // undefined as absent, so it would pass even if the clear did nothing.
       expect(store.get('a1', span('toolu_A'))?.permissionCheck).toBeUndefined()
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 90_000)
       dispose()
     })
   })
 
   it('keeps the permission check when a later update omits it', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
         permissionCheck: true,
       })
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 120,
+        elapsedMs: 120_000,
       })
       expect(store.get('a1', span('toolu_A'))?.permissionCheck).toBe(true)
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(120)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 120_000)
       dispose()
     })
   })
@@ -353,7 +363,7 @@ describe('createToolProgressStore', () => {
   // text for a tool that produced no output.
   it('replaces the output tail instead of appending it', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
         outputTail: 'first\n',
@@ -376,7 +386,7 @@ describe('createToolProgressStore', () => {
   // keeps the live badge's window note, and an explicit false ends it.
   it('keeps and clears the output truncation flag on later updates', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
         outputTail: 'window',
@@ -384,7 +394,7 @@ describe('createToolProgressStore', () => {
       })
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 60,
+        elapsedMs: 60_000,
       })
       expect(store.get('a1', span('toolu_A'))?.outputTruncated).toBe(true)
       store.apply('a1', {
@@ -402,10 +412,10 @@ describe('createToolProgressStore', () => {
   // tail, no doubled retry count, no flipped flag.
   it('leaves the entry unchanged when the same update arrives twice', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       const update: ToolProgressUpdate = {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
         retry: RETRY,
         outputTail: 'building',
         outputTruncated: true,
@@ -414,7 +424,7 @@ describe('createToolProgressStore', () => {
       store.apply('a1', update)
       store.apply('a1', update)
       expect(store.get('a1', span('toolu_A'))).toEqual({
-        elapsedSeconds: 90,
+        startedAtMs: NOW - 90_000,
         retry: RETRY,
         outputTail: 'building',
         outputTruncated: true,
@@ -426,14 +436,14 @@ describe('createToolProgressStore', () => {
 
   it('drops one span and clears every span for an agent', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.apply('a1', {
         ...span('toolu_B'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.drop('a1', span('toolu_A'))
       expect(store.get('a1', span('toolu_A'))).toBeUndefined()
@@ -457,7 +467,7 @@ describe('createToolProgressStore', () => {
       // A real update wakes the same reader, so the count above can see a write.
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       expect(runs()).toBeGreaterThan(1)
     }
@@ -470,30 +480,30 @@ describe('createToolProgressStore', () => {
   // A drop that cleared the wrong record would blank a running tool's badge.
   it('leaves live entries alone when a drop or clear identifies something else', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.drop('a1', span('toolu_MISSING'))
       store.drop('a1', span(''))
       store.clearAgent('a2')
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 30_000)
       dispose()
     })
   })
 
-  // A heartbeat whose elapsed time the worker could not read omits the key, so
-  // the entry keeps the last good value rather than blanking the badge.
-  it('keeps the elapsed time when a later update omits it', () => {
+  // An update that omits elapsedMs keeps the existing start anchor rather than
+  // clearing it.
+  it('keeps the start anchor when a later update omits elapsedMs', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 90,
+        elapsedMs: 90_000,
       })
       store.apply('a1', span('toolu_A'))
-      expect(store.get('a1', span('toolu_A'))?.elapsedSeconds).toBe(90)
+      expect(store.get('a1', span('toolu_A'))?.startedAtMs).toBe(NOW - 90_000)
       dispose()
     })
   })
@@ -504,10 +514,10 @@ describe('createToolProgressStore', () => {
   // AND must not write to one.
   it('leaves an emptied agent record in place, and clears it only when it holds a span', () => {
     createRoot((dispose) => {
-      const store = createToolProgressStore()
+      const store = createTestStore()
       store.apply('a1', {
         ...span('toolu_A'),
-        elapsedSeconds: 30,
+        elapsedMs: 30_000,
       })
       store.drop('a1', span('toolu_A'))
       expect(store.get('a1', span('toolu_A'))).toBeUndefined()
@@ -515,9 +525,9 @@ describe('createToolProgressStore', () => {
       expect(() => store.clearAgent('a1')).not.toThrow()
       store.apply('a1', {
         ...span('toolu_B'),
-        elapsedSeconds: 60,
+        elapsedMs: 60_000,
       })
-      expect(store.get('a1', span('toolu_B'))?.elapsedSeconds).toBe(60)
+      expect(store.get('a1', span('toolu_B'))?.startedAtMs).toBe(NOW - 60_000)
       store.clearAgent('a1')
       expect(store.get('a1', span('toolu_B'))).toBeUndefined()
       dispose()

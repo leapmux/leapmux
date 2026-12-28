@@ -4104,7 +4104,7 @@ describe('checkSessionInfo', () => {
     for (const [name, token] of [
       ['SessionInfoKeyRunningTool', 'running_tool'],
       ['RunningToolFieldSpanId', 'span_id'],
-      ['RunningToolFieldElapsedSeconds', 'elapsed_seconds'],
+      ['RunningToolFieldElapsedMs', 'elapsed_ms'],
       ['RunningToolFieldRetry', 'retry'],
       ['RunningToolRetryFieldMaxRetries', 'max_retries'],
     ]) {

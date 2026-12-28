@@ -423,6 +423,10 @@ func (s *Transcript) CloseSpan(spanID string) {
 	s.orderedSpans.CloseSpan(spanID)
 }
 
+func (s *Transcript) ReleaseSpanRail(spanID string) {
+	s.orderedSpans.ReleaseSpanRail(spanID)
+}
+
 func (s *Transcript) ResetSpans() {
 	s.orderedSpans.ResetSpans()
 }

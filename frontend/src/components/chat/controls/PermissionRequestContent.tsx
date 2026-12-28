@@ -1,13 +1,13 @@
 import type { ParentComponent } from 'solid-js'
 import type { PermissionPrompt } from '../model/controlPrompt'
 import type { ControlRequest } from '~/stores/control.store'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, createUniqueId, Show } from 'solid-js'
 import { isObject } from '~/lib/jsonPick'
 import * as styles from '../ControlRequestBanner.css'
 import { MarkdownText } from '../MarkdownText'
 import { CollapsibleText } from './CollapsibleText'
 import { ControlJson } from './ControlJson'
-import { canAnswerControlRequest } from './controlResponseState'
+import { canAnswerControlRequest, controlRequestImageScope } from './controlResponseState'
 
 /**
  * The permission body: what the call is, why it needs approval, the text it asks the
@@ -22,6 +22,12 @@ export const PermissionRequestContent: ParentComponent<{
   request: ControlRequest
   source: Omit<PermissionPrompt, 'options'>
 }> = (props) => {
+  const fallbackScopeId = createUniqueId()
+  const markdownContext = {
+    get imageScope() {
+      return controlRequestImageScope(props.request, fallbackScopeId)
+    },
+  }
   const details = createMemo(() => {
     const { input, command } = props.source
     if (command === undefined || !isObject(input) || input.command !== command)
@@ -42,7 +48,7 @@ export const PermissionRequestContent: ParentComponent<{
         <div class={styles.bannerReason}>{props.source.reason}</div>
       </Show>
       <Show when={props.source.text}>
-        {text => <MarkdownText text={text()} />}
+        {text => <MarkdownText text={text()} context={markdownContext} />}
       </Show>
       {props.children}
       <Show when={props.source.command !== undefined}>
