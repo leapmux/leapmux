@@ -2,6 +2,7 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Tab } from '~/stores/tab.types'
 import { render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -86,16 +87,39 @@ describe('EntityRef components', () => {
     expect(tabSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:macos')
   })
 
-  it.each([TabType.USAGE, TabType.ARTIFACTS] as const)('omits the host Worker on a multi-Worker view of type %s', (type) => {
+  it.each([
+    [TabType.USAGE, 'lucide-chart-column'],
+    [TabType.ARTIFACTS, 'lucide-library'],
+  ] as const)('keeps only the view icon for tab type %s even with a Worker override', (type, glyph) => {
     const tab: Tab = { type, id: 'view', workspaceId: 'ws', workerId: 'w1' }
-    const { container } = render(() => (
+    const { getByTestId } = render(() => (
       <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
-        <TabRef tab={tab} />
-        <TabRef tab={tab} workerId="w2" showWorker />
+        <TabRef tab={tab} data-testid="default" />
+        <TabRef tab={tab} workerId="w2" showWorker data-testid="override" />
       </WorkerRegistryProvider>
     ))
-    expect(container.querySelector('[data-testid="worker-icon"]')).toBeNull()
-    expect(container.querySelectorAll('svg')).toHaveLength(2)
+    for (const row of [getByTestId('default'), getByTestId('override')]) {
+      expect(row.querySelectorAll('svg')).toHaveLength(1)
+      expect(row.querySelector('svg')).toHaveClass(glyph)
+    }
+  })
+
+  it('updates the Worker icon when a mounted reference switches between an artifact and the Library', () => {
+    const artifact: Tab = { type: TabType.ARTIFACT, id: 'item', workspaceId: 'ws' }
+    const [tab, setTab] = createSignal<Tab>(artifact)
+    const { getByTestId, queryByTestId } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <TabRef tab={tab()} />
+      </WorkerRegistryProvider>
+    ))
+
+    expect(queryByTestId('worker-icon')).toBeNull()
+    setTab({ ...artifact, workerId: 'w1' })
+    expect(getByTestId('worker-icon')).toHaveAttribute('data-worker-icon', 'os:linux')
+    setTab({ type: TabType.ARTIFACTS, id: 'library', workspaceId: 'ws', workerId: 'w1' })
+    expect(queryByTestId('worker-icon')).toBeNull()
+    setTab({ ...artifact, workerId: 'w2' })
+    expect(getByTestId('worker-icon')).toHaveAttribute('data-worker-icon', 'os:macos')
   })
 
   it.each([TabType.ARTIFACT, TabType.ARTIFACT_GROUP] as const)('keeps the source Worker on an artifact viewer of type %s', (type) => {
