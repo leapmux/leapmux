@@ -1327,6 +1327,16 @@ describe('TileRenderer pane order', () => {
     expect(removed).not.toContain(pane)
   })
 
+  it('resolves selection independently of the number of inactive panes', () => {
+    const s = createSetup()
+    const tile = s.harness.rootTileId
+    for (let i = 0; i < 100; i++)
+      s.addFile(`file-${i}`, tile)
+    const read = vi.spyOn(s.selection, 'activeKeyForTile')
+    renderRenderer(s, tile)
+    expect(read.mock.calls.length).toBeLessThan(100)
+  })
+
   it('lazy-mounts inactive tabs until visited and evicts coldest inactive panes past cap 6', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

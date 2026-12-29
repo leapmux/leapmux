@@ -716,6 +716,8 @@ export const sheetList = style({
   padding: '0 0 var(--space-2)',
 })
 
+export const sheetRowHeight = 44
+
 export const sheetRow = style({
   // `all: unset` first: the Oat design system styles every [role="tab"]
   // globally (inline-flex, centered content, its own padding and font) — the
@@ -729,7 +731,7 @@ export const sheetRow = style({
   boxSizing: 'border-box',
   width: '100%',
   // A touch target, not a mouse row.
-  minHeight: '44px',
+  minHeight: `${sheetRowHeight}px`,
   padding: 'var(--space-1) var(--space-2)',
   borderRadius: 'var(--radius-pill)',
   color: 'var(--muted-foreground)',

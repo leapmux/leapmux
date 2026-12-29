@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerLiveCommandSchema, WorkerPrivateEvent, WorkerStateUpdateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
+import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { QuakePanelAction, TabAttentionKind, TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -155,6 +156,60 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       throw new Error(`expected a fake stream at index ${index}`)
     return s
   }
+
+  it('updates reactive consumers once per bootstrap burst and delivers live changes immediately', async () => {
+    const [title, setTitle] = createSignal('')
+    const observed: string[] = []
+    const dispose = createRoot((dispose) => {
+      createMemo(() => observed.push(title()))
+      return dispose
+    })
+    const delivered: string[] = []
+    const subscription = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onAgentState: (evt) => {
+        delivered.push(evt.agentId)
+        setTitle(evt.title)
+      },
+      onBootstrapComplete: () => delivered.push('complete'),
+    })
+    try {
+      await tick(0)
+      const stream = streamAt(0)
+      for (let i = 0; i < 1000; i++)
+        stream.emitMessage(agentTitleEvent(String(i), String(i)))
+      stream.emitMessage(stateUpdateEvent({ case: 'bootstrapComplete', value: {} }))
+      expect(delivered).toEqual([...Array.from({ length: 1000 }, (_, i) => String(i)), 'complete'])
+      expect(observed).toEqual(['', '999'])
+      stream.emitMessage(agentTitleEvent('1', 'live'))
+      expect(observed.at(-1)).toBe('live')
+    }
+    finally {
+      subscription.close()
+      dispose()
+    }
+  })
+
+  it('shows partial snapshots, flushes before commands and discards queued events on teardown', async () => {
+    const seen: string[] = []
+    const subscription = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onAgentState: evt => seen.push(evt.agentId),
+      onTabRevealCommand: evt => seen.push(`reveal ${evt.tabId}`),
+    })
+    await tick(0)
+    const stream = streamAt(0)
+    stream.emitMessage(agentTitleEvent('one'))
+    await tick(50)
+    expect(seen).toEqual(['one'])
+    stream.emitMessage(agentTitleEvent('two'))
+    stream.emitMessage(liveCommandEvent({ case: 'tabRevealCommand', value: { tabId: 'two' } }))
+    expect(seen).toEqual(['one', 'two', 'reveal two'])
+    stream.emitMessage(agentTitleEvent('stale'))
+    subscription.close()
+    await tick(50)
+    expect(seen).toEqual(['one', 'two', 'reveal two'])
+  })
 
   // The stream travels under the generated descriptor and sends the caller's
   // lane-scoped `worker-meta` client ID for `acked_client_seq` echoes.
@@ -572,6 +627,11 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     await vi.advanceTimersByTimeAsync(0)
   }
 
+  async function completeBootstrap() {
+    await tick(0)
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'bootstrapComplete', value: {} }))
+  }
+
   it('surfaces a notification with the tab that sent it and handles notification clears', async () => {
     const onUserNotification = vi.fn()
     const onUserNotificationCleared = vi.fn()
@@ -580,7 +640,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       onUserNotification,
       onUserNotificationCleared,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(liveCommandEvent({
       case: 'userNotification',
@@ -617,7 +677,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
   it('hands over an artifact payload with the details that the Worker sent beside it', async () => {
     const onTabPayloadRegistered = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onTabPayloadRegistered })
-    await tick(0)
+    await completeBootstrap()
     const artifact = {
       ref: { artifactId: 'a1', revisionId: 'r1' },
       source: {
@@ -649,7 +709,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
   it('hands over an artifact group payload with its own details', async () => {
     const onTabPayloadRegistered = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onTabPayloadRegistered })
-    await tick(0)
+    await completeBootstrap()
     const group = {
       ref: { groupId: 'g1' },
       source: { reference: { case: 'tabId' as const, value: 'viewer' } },
@@ -691,7 +751,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       workerId: 'w',
       onTabStatusChanged,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabStatusChanged',
@@ -727,7 +787,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       workerId: 'w',
       onTabCloseFinished,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabCloseFinished',
@@ -762,7 +822,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       workerId: 'w',
       onTabTunnelsChanged,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabTunnelsChanged',
@@ -818,7 +878,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       workerId: 'w',
       onTabTunnelsChanged,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(stateUpdateEvent({ case: 'tabTunnelsChanged', value: {} }))
 
@@ -892,6 +952,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       },
     }))
 
+    await tick(50)
     expect(order).toEqual([
       'subscribed',
       'status a1',
@@ -927,7 +988,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       workerId: 'gw-1',
       onSshHostsChanged,
     })
-    await tick(0)
+    await completeBootstrap()
 
     streams[0]!.emitMessage(stateUpdateEvent({
       case: 'sshHostsChanged',

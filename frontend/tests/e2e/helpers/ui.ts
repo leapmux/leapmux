@@ -2431,7 +2431,9 @@ export function workspaceChildren(page: Page, workspaceId: string): Locator {
 /**
  * Locate tab leaves below the visible workspace row.
  * The other mounted sidebar copy can retain unhydrated labels, so a page query can read a permanent generic Agent label.
- * A collapsed workspace keeps its leaves in the DOM with `visibility: hidden`, so add `:visible` to count what a user sees.
+ * Small sections keep collapsed leaves in the DOM with `visibility: hidden`.
+ * Large sections mount only nearby leaves and rows needed for selection or interaction.
+ * Read the workspace count badge for the total number of tabs.
  */
 export function sidebarLeaves(page: Page, workspaceId: string): Locator {
   return workspaceChildren(page, workspaceId).locator('[data-testid="tab-tree-leaf"]')

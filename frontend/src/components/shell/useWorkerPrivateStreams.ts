@@ -829,8 +829,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               meta.ackedClientSeq,
             )
           }
-          const hasFullWatch = opts.hasFullTerminalWatch?.(level.terminalId) ?? false
-          const deferExitToFullStream = hasFullWatch && level.status === TerminalStatus.EXITED
+          const deferExitToFullStream = level.status === TerminalStatus.EXITED
+            && opts.hasFullTerminalWatch?.(level.terminalId) === true
           opts.metadata.applyTerminalStateLevel(workerId, level, {
             ...(deferExitToFullStream
               ? { skipStatus: true }
@@ -1120,7 +1120,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           // arrives ahead of the Hub layout delta. `WatchWorkerPrivateEvents` is
           // the sole payload source since `useTabHydrators` issues no `GetTabPayload`;
           // `onTabPayloadRevoked` reclaims any unpublished payload that is cancelled.
-          opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
+          opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload), {
+            deferTitlePersist: streamEntry.inSubscribedBootstrap,
+          })
         },
       })
     }

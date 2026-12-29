@@ -2075,6 +2075,22 @@ describe('tabPayloadMetadata', () => {
       expect(reloaded.getCachedTitle('agent-1')).toBe('Refactor auth')
     })
 
+    it('defers browser title clears with other snapshot changes and ignores stale revisions', () => {
+      const metadata = createTabMetadataStore()
+      metadata.patchPayload('b', { browserTitle: 'Docs', browserUrl: 'https://example.com', browserPayloadRevision: 1n })
+      metadata.patchPayload('b', {
+        browserTitle: '',
+        browserUrl: 'about:blank',
+        browserPayloadRevision: 2n,
+        hydrated: true,
+      }, { deferTitlePersist: true })
+      metadata.patchPayload('b', { browserUrl: 'https://stale.example.com', browserPayloadRevision: 1n })
+      expect(metadata.getCachedTitle('b')).toBeUndefined()
+      expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ b: 'Docs' })
+      metadata.flushCachedTitles()
+      expect(localStorageHas(KEY_TAB_TITLES)).toBe(false)
+    })
+
     it('clears cached title when a hydrated browser tab resets to about:blank and prunes on remove/dropTabs', () => {
       const m = createTabMetadataStore()
       m.patch('b1', { browserTitle: 'Docs', browserUrl: 'https://example.com', hydrated: true })

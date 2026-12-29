@@ -56,7 +56,7 @@ import {
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
-import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_TAB_TITLES, localStorageGet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { KeyPinRejectedError } from '~/lib/keyPinStore'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
@@ -594,6 +594,32 @@ describe('useWorkerPrivateStreams', () => {
       })
       expect(s.metadata.get('f1')?.hydrated, 'the event is a worker answer, so the hydrator has nothing left to ask').toBe(true)
       dispose()
+    })
+  })
+
+  it('persists the file titles together after the Worker snapshot and immediately on live changes', async () => {
+    setStorageAccountForTests(TEST_USER_ID)
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        addTestTab({ type: TabType.FILE, id: 'f1', tileId: s.harness.rootTileId, position: 'a', workerId: 'w1' })
+        s.run()
+        await flush()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        const publish = (filePath: string) => stream.onTabPayloadRegistered({
+          tabId: 'f1',
+          payload: { kind: 'file', filePath, workingDir: '/repo' },
+        })
+        publish('/repo/new.ts')
+        expect(s.metadata.getCachedTitle('f1')).toBe('new.ts')
+        expect(localStorageGet(KEY_TAB_TITLES)).toBeUndefined()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema))
+        expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ f1: 'new.ts' })
+        publish('/repo/updated.ts')
+        expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ f1: 'updated.ts' })
+      }
+      finally { dispose() }
     })
   })
 
@@ -2916,9 +2942,10 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           create(WorkerSchema, { id: 'w1', online: true }),
         ])
 
+        const hasFullTerminalWatch = vi.fn((id: string) => id === 't-full')
         useWorkerPrivateStreams({
           workers,
-          hasFullTerminalWatch: id => id === 't-full',
+          hasFullTerminalWatch,
           state: () => getLayoutBridge()?.speculativeState() ?? null,
           view: stores.view,
           metadata: stores.metadata,
@@ -2942,6 +2969,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           title: 'Background',
         }))
 
+        expect(hasFullTerminalWatch).not.toHaveBeenCalled()
         stream.onTerminalState(create(TerminalStateLevelSchema, {
           terminalId: 't-full',
           status: TerminalStatus.EXITED,

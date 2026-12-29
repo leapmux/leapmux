@@ -891,7 +891,7 @@ export function createTabMetadataStore() {
       index.delete(workerId)
   }
 
-  const deleteCachedTitles = (tabIds: Iterable<string>) => {
+  const deleteCachedTitles = (tabIds: Iterable<string>, defer = false) => {
     const raw = unwrap(cachedTitles)
     const toDelete: string[] = []
     for (const tabId of tabIds) {
@@ -904,7 +904,9 @@ export function createTabMetadataStore() {
       for (const tabId of toDelete)
         delete draft[tabId]
     }))
-    persistStringRecord(KEY_TAB_TITLES, unwrap(cachedTitles))
+    cachedTitlesDirty = true
+    if (!defer)
+      flushCachedTitles()
   }
 
   // How many live events of each kind every tab applied. Plain data, not store state:
@@ -1054,28 +1056,24 @@ export function createTabMetadataStore() {
         s.byTabId[tabId] = existing
       }))
       if (nextCachedTitle === null) {
-        deleteCachedTitles([tabId])
+        deleteCachedTitles([tabId], opts?.deferTitlePersist)
       }
       else if (nextCachedTitle !== undefined) {
         const prev = ownString(unwrap(cachedTitles), tabId)
         if (prev !== nextCachedTitle) {
           setCachedTitles(tabId, nextCachedTitle)
-          if (opts?.deferTitlePersist) {
-            cachedTitlesDirty = true
-          }
-          else {
-            cachedTitlesDirty = false
-            persistStringRecord(KEY_TAB_TITLES, unwrap(cachedTitles))
-          }
+          cachedTitlesDirty = true
+          if (!opts?.deferTitlePersist)
+            flushCachedTitles()
         }
       }
     })
   }
 
-  const patchPayload = (tabId: string, fields: TabMetadata) => {
+  const patchPayload = (tabId: string, fields: TabMetadata, opts?: { deferTitlePersist?: boolean }) => {
     if (fields.browserUrl !== undefined && (fields.browserPayloadRevision ?? 0n) < (state.byTabId[tabId]?.browserPayloadRevision ?? 0n))
       return
-    patch(tabId, fields)
+    patch(tabId, fields, opts)
   }
 
   const forgetLiveEpochs = (tabId: string) => {

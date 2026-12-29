@@ -154,6 +154,74 @@ function makeTab(type: TabType, id: string, title?: string): Tab {
 }
 
 describe('WorkspaceTabTree interactions', () => {
+  it('limits mounted rows across many folders and keeps the current and requested tabs reachable', () => {
+    const tabs = Array.from({ length: 1000 }, (_, i) => ({
+      ...makeTab(TabType.AGENT, String(i)),
+      workingDir: `/repo/${Math.floor(i / 2)}`,
+      workerId: 'w1',
+    }))
+    const [scroller, setScroller] = createSignal<HTMLDivElement>()
+    const [target, setTarget] = createSignal<string>()
+    renderTree(() => (
+      <div ref={setScroller}>
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={tabs}
+          scroller={scroller}
+          activeTabKey={tabKey(tabs[600]!)}
+          onTabClick={() => {}}
+          tabItemOps={{
+            get sidebarFocusRequest() {
+              const key = target()
+              return key ? { workspaceId: 'ws-1', tabKey: key, focus: true } : undefined
+            },
+          }}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workspaceId="ws-1"
+        />
+      </div>
+    ))
+    const tree = screen.getByTestId('workspace-tab-tree')
+    expect(tree.querySelectorAll('[data-tab-key], [data-place]').length).toBeLessThan(60)
+    expect(tree.querySelector('[aria-current="true"]')).toHaveAttribute('data-tab-id', '600')
+    setTarget(tabKey(tabs[999]!))
+    expect(tree.querySelector('[data-tab-id="999"]')).toBeInTheDocument()
+  })
+
+  it('renders only the rows at the new position when a workspace moves without resizing', () => {
+    const initialDraggables = draggableData.length
+    const tabs = Array.from({ length: 100 }, (_, i) => makeTab(TabType.AGENT, String(i)))
+    const scroller = document.createElement('div')
+    Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+    const [position, setPosition] = createSignal(0)
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={tabs}
+        scroller={() => scroller}
+        workspaceIndex={position()}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-moved"
+      />
+    ))
+    const tree = screen.getByTestId('workspace-tab-tree')
+    let top = 0
+    tree.getBoundingClientRect = () => new DOMRect(0, top, 320, 2828)
+    const mounted = screen.queryAllByTestId('tab-tree-leaf').length
+    expect(mounted).toBeGreaterThan(0)
+    expect(draggableData.length - initialDraggables).toBe(mounted)
+    top = 3000
+    setPosition(1)
+    expect(screen.queryAllByTestId('tab-tree-leaf')).toHaveLength(0)
+    top = 0
+    setPosition(0)
+    expect(screen.queryAllByTestId('tab-tree-leaf').length).toBeGreaterThan(0)
+  })
+
   it('locates the new row when a tab changes places during expansion', async () => {
     const tab = makeTab(TabType.AGENT, 'moving', 'Moving')
     const [tabs, setTabs] = createSignal([tab])
@@ -2853,6 +2921,35 @@ describe('WorkspaceTabTree activity marker', () => {
       expect(fireEvent.keyDown(toggle, { key: 'ArrowLeft', [modifier]: true })).toBe(true)
       expect(toggle).toHaveAttribute('aria-expanded', 'true')
     }
+  })
+
+  it('restores focus to the group before removing a focused row in a large tree', () => {
+    const tabs = Array.from({ length: 100 }, (_, i) => repoTab(`a${i}`))
+    const scroller = document.createElement('div')
+    Object.defineProperty(scroller, 'clientHeight', { value: 300 })
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={tabs}
+        scroller={() => scroller}
+        activeTabKey={tabKey(tabs[99]!)}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-large-focus"
+      />
+    ))
+    const group = branchRow()
+    const toggle = within(group).getByRole('button', { name: 'Toggle Group' })
+    const current = screen.getAllByTestId('tab-tree-leaf').find(row => row.dataset.tabId === 'a99')!
+    current.focus()
+    fireEvent.click(group)
+    expect(toggle).toHaveFocus()
+    expect(group).toHaveAttribute('data-contains-current', 'true')
+    expect(current).not.toBeInTheDocument()
+    fireEvent.keyDown(toggle, { key: 'ArrowRight' })
+    fireEvent.keyDown(toggle, { key: 'ArrowRight' })
+    expect(screen.getAllByTestId('tab-tree-leaf')[0]).toHaveFocus()
   })
 
   it('restores focus when the disclosure hides a focused leaf', () => {

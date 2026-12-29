@@ -3,7 +3,7 @@ import type { AgentInfo, AvailableOptionGroup, ListAgentsResponse } from '~/gene
 import type { HubUserId } from '~/lib/browserStorage'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { batch, createRoot, createSignal } from 'solid-js'
+import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, ListAgentsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -556,11 +556,35 @@ describe('useTabHydrators', () => {
       await settle()
 
       expect(mockReadFileCheckoutRoot).toHaveBeenCalledTimes(1)
+      const counts: number[] = []
+      const dispose = createRoot((dispose) => {
+        createMemo(() => counts.push(stores.view.all().filter(tab => tab.gitToplevel === '/repo').length))
+        return dispose
+      })
       pending.resolve('/repo')
       await settle()
+      dispose()
+      expect(counts).toEqual([0, 2])
 
       expect(stores.metadata.get('f1')?.checkoutRoot).toBe('/repo')
       expect(stores.metadata.get('f2')?.checkoutRoot).toBe('/repo')
+    })
+
+    it('discards a shared checkout result after the account changes', async () => {
+      const { harness, stores, setHubUserId } = mount()
+      const pending = deferred<string>()
+      mockReadFileCheckoutRoot.mockReturnValueOnce(pending.promise)
+      for (const id of ['f1', 'f2']) {
+        stores.metadata.patch(id, { hydrated: true, workingDir: '/repo/dir' })
+        addTestTab({ type: TabType.FILE, id, tileId: harness.rootTileId, workerId: 'w1' })
+      }
+      await settle()
+      expect(mockReadFileCheckoutRoot).toHaveBeenCalledTimes(1)
+      setHubUserId(undefined)
+      pending.resolve('/repo')
+      await settle()
+      expect(stores.metadata.get('f1')?.checkoutRoot).toBeUndefined()
+      expect(stores.metadata.get('f2')?.checkoutRoot).toBeUndefined()
     })
 
     it('re-arms an exhausted checkoutRoot retry when its worker comes back online', async () => {

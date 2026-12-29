@@ -272,6 +272,24 @@ describe('WorkspaceSectionContent', () => {
     expect(title).toHaveFocus()
   })
 
+  it('skips collapsed trees when many small workspaces share the section', () => {
+    const workspaceIds = Array.from({ length: 20 }, (_, i) => `ws-${i}`)
+    renderContent({
+      workspaceIds,
+      getTabsForWorkspace: id => Array.from({ length: 10 }, (_, i) => agentTab(`${id}-${i}`, id)),
+      activeWorkspaceId: () => 'ws-0',
+    })
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(10)
+    fireEvent.click(screen.getByTestId('workspace-chevron-ws-1'))
+    expect(screen.getByTestId('mock-tab-ws-1-9')).toBeInTheDocument()
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(20)
+    const toggle = screen.getByTestId('workspace-chevron-ws-1')
+    screen.getByTestId('mock-tab-ws-1-9').focus()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveFocus()
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(10)
+  })
+
   it('counts all tabs per workspace even when collapsed and clears the count on last close', () => {
     const parent = agentTab('parent', 'ws-1')
     const child = {

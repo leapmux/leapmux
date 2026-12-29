@@ -1011,14 +1011,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : layoutStore.owner()
   }
 
-  const panePool = createTilePanePool({
-    isPinnedVisible: (key) => {
-      const target = view.get(key)
-      if (!target?.tileId)
-        return false
-      return selection.activeKeyForTile(target.tileId) === key
-    },
-  })
+  const panePool = createTilePanePool()
   const [panePoolVersion, setPanePoolVersion] = createSignal(0)
   onCleanup(onStorageAccountChange(() => {
     panePool.reset()
@@ -1636,6 +1629,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       undefined,
       { equals: sameStringArray },
     )
+    const liveKeys = createMemo(() => new Set(tileTabKeys()))
+    // A draft may cover the selected tab or resolve to a newly published tab.
+    // Keep both panes warm. Every tab in this list belongs to this tile, so
+    // resolving its selection once also avoids an MRU scan per tab on reload.
+    const selectedPaneKey = createMemo(() => selection.activeKeyForTile(tileId))
     const activePaneKey = createMemo(() => {
       const current = tab()
       return current
@@ -1645,7 +1643,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const mountedPaneKeys = createMemo(
       () => {
         panePoolVersion()
-        return panePool.mountedIdsForTile(tileId, tileTabKeys(), activePaneKey())
+        const selected = selectedPaneKey()
+        return panePool.mountedIdsForTile(tileId, liveKeys(), activePaneKey(), selected ? [selected] : [])
       },
       undefined,
       { equals: sameStringArray },

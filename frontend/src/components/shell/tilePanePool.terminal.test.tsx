@@ -150,21 +150,14 @@ describe('createTilePanePool cross-tile terminal reparenting', () => {
     const [tile2Tabs, setTile2Tabs] = createSignal<TerminalTab[]>([term2Tile2])
     const [tile2ActiveId, setTile2ActiveId] = createSignal<string | null>('term-2')
 
-    const pool = createTilePanePool({
-      isPinnedVisible: (key) => {
-        const active1 = tile1ActiveId()
-        const active2 = tile2ActiveId()
-        return (active1 !== null && key === `${TabType.TERMINAL}:${active1}`)
-          || (active2 !== null && key === `${TabType.TERMINAL}:${active2}`)
-      },
-    })
+    const pool = createTilePanePool()
 
     const resolveMounted = (tileId: string, tabs: TerminalTab[], current: string | null) => {
       const byKey = new Map(tabs.map(t => [tabKey(t), t]))
       const activeKey = current !== null
         ? `${TabType.TERMINAL}:${current}`
         : null
-      return pool.mountedIdsForTile(tileId, tabs.map(tabKey), activeKey)
+      return pool.mountedIdsForTile(tileId, new Set(byKey.keys()), activeKey)
         .flatMap((key) => {
           const tab = byKey.get(key)
           return tab

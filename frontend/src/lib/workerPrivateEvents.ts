@@ -31,10 +31,12 @@ import type {
   TerminalStateRemoved,
   WorkerBootstrapComplete,
   WorkerIdentityState,
+  WorkerPrivateEvent,
 } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
+import { batch } from 'solid-js'
 import { channelManager } from '~/api/workerRpc'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -385,10 +387,24 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
 
         await new Promise<void>((resolve) => {
           let settled = false
+          // The Worker sends one state update per tab. Rebuilding the UI after
+          // each message makes a snapshot quadratic. Keep the stream order and
+          // publish partial results even when the snapshot or the page stalls.
+          let pending: WorkerPrivateEvent[] = []
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const flush = () => {
+            clearTimeout(timer)
+            timer = undefined
+            const events = pending
+            pending = []
+            if (events.length && !stopped)
+              invokeCallback('bootstrap batch', () => batch(() => events.forEach(dispatch)))
+          }
           const finish = () => {
             if (settled)
               return
             settled = true
+            flush()
             activeStalledCancel = null
             clearBootstrapTimer()
             resolve()
@@ -403,7 +419,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
           if (hasTimedOutBootstrap)
             activeStalledCancel = cancelActiveHandle
           wakeStream = finish
-          handle.onMessage((evt) => {
+          function dispatch(evt: WorkerPrivateEvent) {
             if (stopped || wakeStream !== finish)
               return
             // A frame that does not decode reaches onError below, so this try
@@ -573,6 +589,24 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             catch (err) {
               log.warn('a private event callback threw', { workerId: opts.workerId, err })
             }
+          }
+          handle.onMessage((evt) => {
+            if (stopped || settled)
+              return
+            if (bootstrapCompleted) {
+              dispatch(evt)
+              return
+            }
+            if (evt.payload.case !== 'stateUpdate') {
+              flush()
+              dispatch(evt)
+              return
+            }
+            pending.push(evt)
+            if (evt.payload.value.update.case === 'bootstrapComplete')
+              flush()
+            else
+              timer ??= setTimeout(flush, 32)
           })
           handle.onEnd(() => finish())
           handle.onError((err) => {

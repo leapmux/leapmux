@@ -47,20 +47,34 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     activeByTile: {},
   })
 
-  /** Highest-MRU tab in `tabs`, or null if empty. */
+  // Watch planning and hydration check visibility for each candidate. During
+  // restore they all need the same fallback. TabView replaces a list when
+  // its members or order change. Only a new MRU version can change the winner
+  // within that list. A weak key releases the result with the projection.
+  const heads = new WeakMap<readonly Tab[], { version: number, key: string }>()
   function mruHead(tabs: readonly Tab[]): string | null {
-    if (tabs.length === 0)
-      return null
-    if (tabs.length > 1)
-      metadata.mruVersion()
     let best = tabs[0]
-    if (best === undefined)
+    if (!best)
       return null
-    for (const t of tabs) {
-      if ((metadata.getMru(t.id) ?? 0) > (metadata.getMru(best.id) ?? 0))
-        best = t
+    if (tabs.length === 1)
+      return tabKey(best)
+    const version = metadata.mruVersion()
+    const cached = heads.get(tabs)
+    if (cached?.version === version)
+      return cached.key
+
+    let highest = metadata.getMru(best.id) ?? 0
+    for (let i = 1; i < tabs.length; i++) {
+      const tab = tabs[i]!
+      const stamp = metadata.getMru(tab.id) ?? 0
+      if (stamp > highest) {
+        highest = stamp
+        best = tab
+      }
     }
-    return tabKey(best)
+    const key = tabKey(best)
+    heads.set(tabs, { version, key })
+    return key
   }
 
   /**

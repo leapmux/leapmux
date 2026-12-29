@@ -2,7 +2,7 @@ import type { HubUserId } from '~/lib/browserStorage'
 import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
-import { createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resolveSettingsTabFields } from '~/hooks/agentEvents'
@@ -316,20 +316,23 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     }
   }
 
-  // Coalesce concurrent checkout-root lookups sharing (workerId, workingDir)
-  // so N FILE/BROWSER tabs in one repo send one RPC.
-  const fileCheckoutInFlight = new Map<string, Promise<string>>()
-  const readSharedFileCheckoutRoot = (workerId: string, workingDir: string): Promise<string> => {
-    const key = `${workerId}\0${workingDir}`
-    let pending = fileCheckoutInFlight.get(key)
-    if (!pending) {
-      pending = readFileCheckoutRoot(workerId, workingDir).finally(() => {
-        if (fileCheckoutInFlight.get(key) === pending)
-          fileCheckoutInFlight.delete(key)
-      })
-      fileCheckoutInFlight.set(key, pending)
+  // Share both the checkout lookup and its reactive update. Resolve all
+  // recipients before the first write. Reading the tab view between writes
+  // forces Solid to rebuild it even inside a batch.
+  const checkouts = new Map<string, { tabs: Tab[], done: Promise<void> }>()
+  async function hydrateCheckout(key: string, workerId: string, workingDir: string, tabs: Tab[]) {
+    let root: string
+    try {
+      root = await readFileCheckoutRoot(workerId, workingDir)
     }
-    return pending
+    finally {
+      checkouts.delete(key)
+    }
+    const current = tabs.filter(t => resolveTab(t)?.workingDir === workingDir)
+    batch(() => {
+      for (const t of current)
+        opts.metadata.patch(t.id, { checkoutRoot: root })
+    })
   }
 
   createTabHydration({
@@ -342,10 +345,16 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       const { workerId, workingDir } = tab
       if (!workerId || !workingDir)
         return
-      const root = await readSharedFileCheckoutRoot(workerId, workingDir)
-      const current = resolveTab(tab)
-      if (current?.workerId === workerId && current.workingDir === workingDir)
-        opts.metadata.patch(tab.id, { checkoutRoot: root })
+      const key = `${workerId}\0${workingDir}`
+      const pending = checkouts.get(key)
+      if (pending) {
+        pending.tabs.push(tab)
+        return pending.done
+      }
+      const tabs = [tab]
+      const done = hydrateCheckout(key, workerId, workingDir, tabs)
+      checkouts.set(key, { tabs, done })
+      return done
     },
   })
 

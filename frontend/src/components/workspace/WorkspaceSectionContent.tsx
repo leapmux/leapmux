@@ -12,7 +12,7 @@ import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { InlineRenameInput } from '~/components/common/InlineRenameInput'
@@ -23,6 +23,7 @@ import { WORKSPACE_DROP_PREFIX } from '~/components/shell/TabDragContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
+import { ROW_WINDOW_THRESHOLD } from '~/lib/rowWindow'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
@@ -190,6 +191,16 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       && !props.workspaces.some(w => isWorkspaceExpanded(w.id) && rowsLoading(w.id)),
   })
 
+  const largeSection = createMemo(() => {
+    let count = 0
+    for (const workspace of props.workspaces) {
+      count += props.getTabsForWorkspace(workspace.id).length
+      if (count > ROW_WINDOW_THRESHOLD)
+        return true
+    }
+    return false
+  })
+
   const workspaceIds = () => props.workspaces.map(w => w.id)
 
   const workspaceById = createMemo(() => {
@@ -308,7 +319,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           )}
         >
           <For each={workspaceIds()}>
-            {(id) => {
+            {(id, index) => {
               const workspace = () => workspaceById().get(id)!
 
               // The sidebar belongs to every workspace. Only drop targets inside
@@ -340,7 +351,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 if (request?.workspaceId === id && !request.tabKey)
                   revealWorkspaceRow(rowEl, request.focus, props.tabItemOps?.onSidebarRevealHandled)
               }))
-              createEffect(on(expanded, (open) => {
+              // Restore focus before a collapsed workspace drops its tree.
+              createComputed(on(expanded, (open) => {
                 const row = rowEl()
                 if (!open && row?.nextElementSibling?.contains(document.activeElement))
                   row.querySelector<HTMLElement>('[aria-expanded]')?.focus()
@@ -426,9 +438,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     data-active={isActive()
                       ? 'true'
                       : 'false'}
-                    // Collapsing only sets `visibility: hidden` on the children
-                    // wrapper, so the leaves stay in the DOM and counting them
-                    // cannot tell expanded from collapsed. Expose the bit.
+                    // A small tree stays mounted through the collapse animation.
                     data-expanded={expanded()
                       ? 'true'
                       : 'false'}
@@ -581,57 +591,62 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     data-testid={`workspace-children-${id}`}
                   >
                     <div class={shared.childrenInner}>
-                      <WorkspaceTabTree
-                        tabs={tabs()}
-                        tileOrder={props.getTileOrderForWorkspace(id)}
-                        activeTabKey={isActive() && expanded()
-                          ? props.displayedTabKey
-                          : null}
-                        onTabClick={(type, tabId) => {
-                          // Batch selection and cross-workspace switch under one outer
-                          // trace so reactive subscribers reconcile once and inner traces
-                          // do not report `batchEnd` before the outer batch flushes.
-                          const onTabClick = props.onTabClick
-                          const onSelect = props.onSelect
-                          const switchWorkspace = id !== props.activeWorkspaceId
-                          runTabSwitchTrace('reveal', tabId, () => {
-                            onTabClick(type, tabId)
-                            if (switchWorkspace)
-                              onSelect(id)
-                          })
-                        }}
-                        {...(props.tabItemOps !== undefined
-                          ? { tabItemOps: props.tabItemOps }
-                          : {})}
-                        // Per WORKSPACE, not per sidebar: this section lists
-                        // several, and only some of them are archived. The tab
-                        // bar derives its own copy the same way, from
-                        // `isActiveWorkspaceArchived`, and these are the same
-                        // tabs it renders.
-                        archived={props.isArchived(id)}
-                        workspaceId={id}
-                        {...(props.workerInfoFn !== undefined
-                          ? { workerInfoFn: props.workerInfoFn }
-                          : {})}
-                        {...(props.isWorkerKnownOnline !== undefined
-                          ? { isWorkerKnownOnline: props.isWorkerKnownOnline }
-                          : {})}
-                        {...(props.resolvePendingReason !== undefined
-                          ? { resolvePendingReason: props.resolvePendingReason }
-                          : {})}
-                        {...(props.pendingActions !== undefined
-                          ? { pendingActions: props.pendingActions }
-                          : {})}
-                        isLocalWorkerFn={props.isLocalWorkerFn}
-                        isWorkerStreamOnline={props.isWorkerStreamOnline}
-                        {...(props.branchActions !== undefined
-                          ? { branchActions: props.branchActions }
-                          : {})}
-                        {...(props.startActions !== undefined
-                          ? { startActions: props.startActions }
-                          : {})}
-                        repoGitStore={props.repoGitStore}
-                      />
+                      <Show when={expanded() || !largeSection()}>
+                        <WorkspaceTabTree
+                          tabs={tabs()}
+                          scroller={props.scroller}
+                          largeSection={largeSection()}
+                          workspaceIndex={index()}
+                          tileOrder={props.getTileOrderForWorkspace(id)}
+                          activeTabKey={isActive() && expanded()
+                            ? props.displayedTabKey
+                            : null}
+                          onTabClick={(type, tabId) => {
+                            // Batch selection and cross-workspace switch under one outer
+                            // trace so reactive subscribers reconcile once and inner traces
+                            // do not report `batchEnd` before the outer batch flushes.
+                            const onTabClick = props.onTabClick
+                            const onSelect = props.onSelect
+                            const switchWorkspace = id !== props.activeWorkspaceId
+                            runTabSwitchTrace('reveal', tabId, () => {
+                              onTabClick(type, tabId)
+                              if (switchWorkspace)
+                                onSelect(id)
+                            })
+                          }}
+                          {...(props.tabItemOps !== undefined
+                            ? { tabItemOps: props.tabItemOps }
+                            : {})}
+                          // Per WORKSPACE, not per sidebar: this section lists
+                          // several, and only some of them are archived. The tab
+                          // bar derives its own copy the same way, from
+                          // `isActiveWorkspaceArchived`, and these are the same
+                          // tabs it renders.
+                          archived={props.isArchived(id)}
+                          workspaceId={id}
+                          {...(props.workerInfoFn !== undefined
+                            ? { workerInfoFn: props.workerInfoFn }
+                            : {})}
+                          {...(props.isWorkerKnownOnline !== undefined
+                            ? { isWorkerKnownOnline: props.isWorkerKnownOnline }
+                            : {})}
+                          {...(props.resolvePendingReason !== undefined
+                            ? { resolvePendingReason: props.resolvePendingReason }
+                            : {})}
+                          {...(props.pendingActions !== undefined
+                            ? { pendingActions: props.pendingActions }
+                            : {})}
+                          isLocalWorkerFn={props.isLocalWorkerFn}
+                          isWorkerStreamOnline={props.isWorkerStreamOnline}
+                          {...(props.branchActions !== undefined
+                            ? { branchActions: props.branchActions }
+                            : {})}
+                          {...(props.startActions !== undefined
+                            ? { startActions: props.startActions }
+                            : {})}
+                          repoGitStore={props.repoGitStore}
+                        />
+                      </Show>
                     </div>
                   </div>
                 </>

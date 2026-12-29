@@ -295,6 +295,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   sheetList: 'sheetList',
   sheetContent: 'sheetContent',
   sheetRow: 'sheetRow',
+  sheetRowHeight: 44,
   sheetCheck: 'sheetCheck',
   sheetRowLabel: 'sheetRowLabel',
   sheetEmpty: 'sheetEmpty',
@@ -1497,6 +1498,52 @@ describe('tabBar mobile variant', () => {
     makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
     makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
   ]
+
+  it('mounts only nearby rows and keeps keyboard navigation across thousands of tabs', async () => {
+    const tabs = Array.from({ length: 2000 }, (_, i) => makeTab(TabType.AGENT, String(i), `Tab ${i}`))
+    const [current, setCurrent] = createSignal(tabs)
+    // oxlint-disable-next-line solid/reactivity -- renderMobileTabBar reads the accessor in the tabs prop.
+    renderMobileTabBar(current, tabKey(tabs[1000]!), { initialOverlay: 'sheet' })
+    expect(screen.getAllByTestId('tab-sheet-row').length).toBeLessThan(60)
+    const selected = screen.getByRole('tab', { name: 'Tab 1000' })
+    await waitFor(() => expect(selected).toHaveFocus())
+    expect(selected).toHaveAttribute('aria-setsize', '2000')
+    expect(selected).toHaveAttribute('aria-posinset', '1001')
+    fireEvent.keyDown(selected, { key: 'End' })
+    const last = screen.getByRole('tab', { name: 'Tab 1999' })
+    expect(last).toHaveFocus()
+    fireEvent.keyDown(last, { key: 'ArrowDown' })
+    expect(screen.getByRole('tab', { name: 'Tab 0' })).toHaveFocus()
+    setCurrent(tabs.slice(0, 2))
+    expect(screen.getAllByTestId('tab-sheet-row')).toHaveLength(2)
+  })
+
+  it('keeps a focused row and a pinned divider during a long scroll without losing scroll height', async () => {
+    const tabs = Array.from({ length: 300 }, (_, i) => ({
+      ...makeTab(TabType.AGENT, String(i), `Item ${i}`),
+      pinned: i < 20,
+    }))
+    renderMobileTabBar(tabs, tabKey(tabs[0]!), { initialOverlay: 'sheet' })
+    const first = screen.getByRole('tab', { name: 'Item 0' })
+    await waitFor(() => expect(first).toHaveFocus())
+    const list = screen.getByTestId('tab-sheet-list')
+    const scroller = list.parentElement!
+    Object.defineProperty(scroller, 'clientHeight', { value: 440 })
+    list.getBoundingClientRect = () => new DOMRect(0, -scroller.scrollTop, 320, 13200)
+    scroller.scrollTop = 44 * 150
+    fireEvent.scroll(scroller)
+    expect(first).toHaveFocus()
+    expect(screen.getByTestId('tab-sheet-pinned-divider').previousElementSibling).toHaveAttribute('data-tab-id', '19')
+    expect(screen.getByRole('tab', { name: 'Item 150' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Item 100' })).toBeNull()
+    const gaps = Array.from(list.querySelectorAll<HTMLElement>(':scope > [aria-hidden="true"]'))
+    const skipped = gaps.reduce((sum, gap) => sum + Number.parseFloat(gap.style.height || '0'), 0)
+    expect(skipped + screen.getAllByTestId('tab-sheet-row').length * 44).toBe(tabs.length * 44)
+    scroller.scrollTop = -10
+    fireEvent.scroll(scroller)
+    expect(screen.getByRole('tab', { name: 'Item 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Item 150' })).toBeNull()
+  })
 
   it('the sheet header counts tabs, with a singular form for one', () => {
     const two = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
