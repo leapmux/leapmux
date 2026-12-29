@@ -24,6 +24,7 @@ import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
@@ -53,6 +54,7 @@ test('confirms account-wide dismissal on mobile and restores setup reminders on 
   const dismiss = invitation.getByRole('button', { name: 'Dismiss' })
   await dismiss.click()
   const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  await expect(dialog).toContainText('devices that use the account default')
   await expect(dialog).toContainText('Preferences → Developer Tools → Show setup reminders')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(invitation).toBeVisible()
@@ -70,6 +72,36 @@ test('confirms account-wide dismissal on mobile and restores setup reminders on 
   await expect(toggle).toBeChecked()
   await page.keyboard.press('Escape')
   await expect(panel).toBeHidden()
+  await expect(invitation).toBeVisible()
+})
+
+test('keeps dismissal on this device until the user restores the account default', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  const chip = preferenceScopeChip(page, 'devtools.reminders')
+  await openDevtools(page)
+  await expect(chip).toHaveText(/Account default/)
+  await setPreferenceScope(page, 'devtools.reminders', 'device')
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  await expect(dialog).toContainText('only on this device')
+  await dialog.getByRole('button', { name: 'Turn Off' }).click()
+  await expect(invitation).toBeHidden()
+  await page.reload()
+
+  await openDevtools(page)
+  await expect(chip).toHaveText(/This device/)
+  await expect(toggle).not.toBeChecked()
+  await expect(invitation).toBeHidden()
+  await setPreferenceScope(page, 'devtools.reminders', 'account')
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
   await expect(invitation).toBeVisible()
 })
 

@@ -10,7 +10,6 @@ import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
-import { showWarnToast } from '~/components/common/Toast'
 import { CommandSnippet } from '~/components/settings/devtools/CommandSnippet'
 import { openDevtools } from '~/components/shell/UserMenuState'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -142,10 +141,7 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
     const [confirming, setConfirming] = createSignal(false)
     function disableReminders() {
       setConfirming(false)
-      void prefs.setShowDevtoolsReminders(false).catch((err: unknown) => {
-        if (!scopeSignal.aborted)
-          showWarnToast('Could not turn off setup reminders', err)
-      })
+      void prefs.setShowDevtoolsReminders(false)
     }
     return (
       <>
@@ -164,7 +160,10 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
             onConfirm={disableReminders}
             onCancel={() => { setConfirming(false) }}
           >
-            This turns off setup reminders on all devices for this account.
+            {prefs.dual.showDevtoolsReminders.browser() === null
+              ? 'This turns off setup reminders on devices that use the account default.'
+              : 'This turns off setup reminders only on this device.'}
+            {' '}
             To turn them back on, go to Preferences → Developer Tools → Show setup reminders.
           </ConfirmDialog>
         </Show>

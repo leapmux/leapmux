@@ -500,14 +500,9 @@ export const browserSettings: BrowserSettingDecl[] = [
     protoKey: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
     label: 'Show setup reminders',
     help: 'Show a banner when developer tools need setup or repair on a connected machine.',
-    scope: 'account',
+    scope: 'dual',
     sentinel: 'nullable',
-    bind: prefs => ({
-      value: prefs.showDevtoolsReminders,
-      set: v => prefs.setShowDevtoolsReminders(v as boolean),
-      customized: () => prefs.accountCustomized()[SETTING_KEY_SHOW_DEVTOOLS_REMINDERS] === true,
-      reset: () => prefs.resetUserSetting(SETTING_KEY_SHOW_DEVTOOLS_REMINDERS),
-    }),
+    bind: prefs => dualScalar(prefs.dual.showDevtoolsReminders),
   },
   {
     id: 'devtools.setup',

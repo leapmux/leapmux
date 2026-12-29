@@ -55,6 +55,7 @@ describe('browserPrefReset', () => {
     ctx.get().dual.expandAgentThoughts.setBrowser(false) // nullable dual toggle
     ctx.get().dual.showHiddenMessages.setBrowser(true) // nullable dual toggle
     ctx.get().dual.steerOnSend.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.showDevtoolsReminders.setBrowser(false)
     ctx.get().dual.showComposerStatusBar.setBrowser(false) // nullable dual toggle
     ctx.get().dual.directoryPickerShowHidden.setBrowser(false) // nullable dual toggle
     ctx.get().dual.confirmUntrustedLinks.setBrowser(false) // nullable dual toggle
@@ -88,6 +89,7 @@ describe('browserPrefReset', () => {
     expect('expandAgentThoughts' in loadBrowserPrefs()).toBe(false)
     expect('showHiddenMessages' in loadBrowserPrefs()).toBe(false)
     expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
+    expect(loadBrowserPrefs()).not.toHaveProperty('showDevtoolsReminders')
     expect('showComposerStatusBar' in loadBrowserPrefs()).toBe(false)
     expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
     expect('confirmUntrustedLinks' in loadBrowserPrefs()).toBe(false)
@@ -105,6 +107,7 @@ describe('browserPrefReset', () => {
     expect(ctx.get().expandAgentThoughts()).toBe(true)
     expect(ctx.get().showHiddenMessages()).toBe(false)
     expect(ctx.get().steerOnSend()).toBe(true)
+    expect(ctx.get().showDevtoolsReminders()).toBe(true)
     expect(ctx.get().showComposerStatusBar()).toBe(true)
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)
     expect(ctx.get().confirmUntrustedLinks()).toBe(true)

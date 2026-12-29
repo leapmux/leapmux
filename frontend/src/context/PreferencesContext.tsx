@@ -294,6 +294,7 @@ export interface PreferencesState {
     showHiddenMessages: DualPreference<boolean>
     steerOnSend: DualPreference<boolean>
     showComposerStatusBar: DualPreference<boolean>
+    showDevtoolsReminders: DualPreference<boolean>
     directoryPickerShowHidden: DualPreference<boolean>
     confirmUntrustedLinks: DualPreference<boolean>
     trustedLinkDomains: DualPreference<string[]>
@@ -1354,6 +1355,12 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
       parse: parseBoolean,
     }),
+    showDevtoolsReminders: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
+      browserPrefKey: 'showDevtoolsReminders',
+      fallback: SETTING_SHOW_DEVTOOLS_REMINDERS_DEFAULT,
+      parse: parseBoolean,
+    }),
     directoryPickerShowHidden: createDualSetting<boolean>({
       protoKey: SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
       browserPrefKey: 'directoryPickerShowHidden',
@@ -1394,6 +1401,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setShowHiddenMessages = (value: boolean) => writeActiveTier(dualSettings.showHiddenMessages, value)
   const setSteerOnSend = (value: boolean) => writeActiveTier(dualSettings.steerOnSend, value)
   const setShowComposerStatusBar = (value: boolean) => writeActiveTier(dualSettings.showComposerStatusBar, value)
+  const setShowDevtoolsReminders = (value: boolean) => writeActiveTier(dualSettings.showDevtoolsReminders, value)
   const setDirectoryPickerShowHidden = (value: boolean) => writeActiveTier(dualSettings.directoryPickerShowHidden, value)
   const setConfirmUntrustedLinks = (value: boolean) => writeActiveTier(dualSettings.confirmUntrustedLinks, value)
   const setTrustedLinkDomains = (value: string[]) => writeActiveTier(dualSettings.trustedLinkDomains, value)
@@ -1436,17 +1444,10 @@ export const PreferencesProvider: ParentComponent = (props) => {
       : []),
   })
 
-  const devtoolsReminders = createAccountSetting<boolean>({
-    protoKey: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
-    fallback: SETTING_SHOW_DEVTOOLS_REMINDERS_DEFAULT,
-    parse: parseBoolean,
-  })
-
   const settingsByProtoKey = new Map(
     [
       ...Object.values(dualSettings),
       keybindings,
-      devtoolsReminders,
     ].map(setting => [setting.protoKey, setting] as const),
   )
 
@@ -1623,8 +1624,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
       // tier this literal could forget to wire cannot exist.
       dual: dualSettings,
 
-      showDevtoolsReminders: devtoolsReminders.account,
-      setShowDevtoolsReminders: devtoolsReminders.setAccount,
       customKeybindings: keybindings.account,
       setCustomKeybindings: keybindings.setAccount,
 
@@ -1663,6 +1662,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setDataAtLogOut,
       showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
+      showDevtoolsReminders: dualSettings.showDevtoolsReminders.resolved,
+      setShowDevtoolsReminders,
       steerOnSend: dualSettings.steerOnSend.resolved,
       setSteerOnSend,
 

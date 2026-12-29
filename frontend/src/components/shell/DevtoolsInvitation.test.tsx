@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   workerGet: vi.fn(),
   save: vi.fn(),
   enabled: (): boolean => true,
-  toast: vi.fn(),
+  override: null as boolean | null,
   getDevtools: vi.fn(),
   setDevtools: vi.fn(),
   openDevtools: vi.fn(),
@@ -46,11 +46,11 @@ vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: {} }))
 vi.mock('~/context/PreferencesContext', () => ({
   usePreferences: () => ({
     accountCustomized: () => ({ show_devtools_reminders: false }),
+    dual: { showDevtoolsReminders: { browser: () => mocks.override } },
     showDevtoolsReminders: mocks.enabled,
     setShowDevtoolsReminders: mocks.save,
   }),
 }))
-vi.mock('~/components/common/Toast', () => ({ showWarnToast: mocks.toast }))
 
 vi.mock('~/components/shell/UserMenuState', () => ({
   openDevtools: (...args: unknown[]) => mocks.openDevtools(...args),
@@ -76,7 +76,7 @@ describe('DevtoolsInvitation', () => {
     mocks.workerGet.mockReset()
     mocks.enabled = () => true
     mocks.save.mockReset().mockResolvedValue(undefined)
-    mocks.toast.mockReset()
+    mocks.override = null
     mocks.getDevtools.mockReset().mockResolvedValue({
       status: setupHost('local', {
         terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
@@ -102,6 +102,7 @@ describe('DevtoolsInvitation', () => {
     renderDesktopInvitation()
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('devices that use the account default')
     expect(dialog).toHaveTextContent('Preferences → Developer Tools → Show setup reminders')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('button', { name: 'Set Up' })).toBeVisible()
@@ -315,19 +316,20 @@ describe('DevtoolsInvitation', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 
-  it('honors account changes and reports a failed dismissal', async () => {
+  it('honors preference changes and explains device-only dismissal', async () => {
     const [enabled, setEnabled] = createSignal(false)
     mocks.enabled = enabled
-    mocks.save.mockRejectedValueOnce(new Error('Offline'))
+    mocks.override = true
+    mocks.save.mockImplementation(async (value: boolean) => {
+      setEnabled(value)
+    })
     renderDesktopInvitation()
     expect(mocks.getDevtools).not.toHaveBeenCalled()
     setEnabled(true)
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('only on this device')
     fireEvent.click(await screen.findByRole('button', { name: 'Turn Off' }))
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledOnce())
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith(false)
-    expect(screen.getByRole('button', { name: 'Set Up' })).toBeVisible()
-    setEnabled(false)
     expect(screen.queryByRole('complementary')).toBeNull()
     setEnabled(true)
     await screen.findByRole('button', { name: 'Set Up' })

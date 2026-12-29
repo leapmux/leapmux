@@ -147,6 +147,7 @@ export interface BrowserPreferences {
    * toggled from the composer's `[+]` menu.
    */
   showComposerStatusBar?: boolean
+  showDevtoolsReminders?: boolean
   /**
    * Optional device override of the account `steer_on_send` tier.
    * Whether the composer's primary send chord also steers the message into a
