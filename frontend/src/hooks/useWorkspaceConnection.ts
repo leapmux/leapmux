@@ -1,6 +1,7 @@
 import type { CatchUpPhase } from './agentEvents'
 import type { WatchEventsHandle } from '~/api/workerRpc'
-import type { AgentEvent, TerminalEvent } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentEvent, TerminalEvent, WatchRejectionReason } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { TerminalDataPayload } from '~/lib/terminal'
 import type { TerminalSize } from '~/lib/terminalResizer'
@@ -8,26 +9,30 @@ import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
+import type { HistoryProjection } from '~/stores/chatHistoryPaginator'
 import type { createControlStore } from '~/stores/control.store'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
+import { create, mergeFromBinary } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { workerAgentInput } from '~/api/workerRpc'
 import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { addTerminalInstanceReadyListener, getTerminalInstance } from '~/components/terminal/TerminalView'
-import { AgentStatus, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
+import { AgentBackgroundTaskSnapshotSchema, AgentTodoSnapshotSchema, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { ReplayFailure_Part, ReplayFailureReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { createLogger } from '~/lib/logger'
 import { parseMessageContent } from '~/lib/messageParser'
 import { sameKeys } from '~/lib/sameKeys'
 import { applyTerminalData, bufferHasVisibleContent } from '~/lib/terminal'
-import { linkWatchSignal } from '~/stores/chatHistoryPaginator'
 import { exceedsCatchUpGapLimit } from '~/stores/chatLiveTail'
 import { createPerAgentStore } from '~/stores/chatPerAgentStore'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
@@ -38,10 +43,12 @@ import {
 } from './agentEvents'
 import {
   applyTerminalStatusChange,
-  markTerminalExited,
+  createTerminalWatchInterest,
 } from './terminalEvents'
 import { useWatchEventsStreams } from './useWatchEventsStreams'
 import { agentWatchEntry, buildWatchPlans, isTabOnScreen } from './watchPlan'
+
+const log = createLogger('useWorkspaceConnection')
 
 function warnChatHistoryLoadFailed(err: unknown): void {
   showWarnToastUnlessDisconnected('Failed to load chat history', err)
@@ -96,7 +103,7 @@ export const MAX_PENDING_TERMINAL_FRAMES = 256
  * Queue TerminalData until an xterm instance mounts. A snapshot removes the earlier deltas.
  * Return true when the frame limit removes the oldest frames.
  * The caller must then request a full snapshot because incremental catch-up cannot restore those bytes.
- * See TerminalMeta.needsResync.
+ * See TerminalMeta.resyncId.
  */
 export function enqueuePendingTerminalData(
   pending: Map<string, PendingTerminalDataFrame[]>,
@@ -152,8 +159,8 @@ export function clearOfflineAgentState(
   // Remove its stored activity level so the view removes the spinner and the unusable Interrupt button.
   stores.agentActivityStore?.forget(agentId)
   stores.chatStore.clearLiveCompaction(agentId)
-  // Progress revisions restart with the Worker. Discard the old watch and its watermark.
-  stores.agentSessionStore.forgetAgentWatch(agentId)
+  // The private stream can disconnect while a content replay still owns its page.
+  stores.agentSessionStore.clearLiveIndicators(agentId)
   clearPerTurnLiveState(agentId, stores)
 }
 
@@ -222,12 +229,19 @@ export function reconcileLaggingTails(deps: {
   }
 }
 
+export interface CatalogFallbackReceipt {
+  workerId: string
+  replayId: bigint
+}
+
 export interface WorkspaceConnectionParams {
+  setCatalogFallback?: (agentId: string, receipt: CatalogFallbackReceipt | undefined) => void
   chatStore: ReturnType<typeof createChatStore>
   agentInputQueueStore: ReturnType<typeof createAgentInputQueueStore>
   view: TabView
   metadata: TabMetadataStore
-  selection: TabSelectionStore
+  visibleKeyForTile: (tileId: string) => string | null
+  terminalWatch?: ReturnType<typeof createTerminalWatchInterest>
   controlStore: ReturnType<typeof createControlStore>
   agentSessionStore: ReturnType<typeof createAgentSessionStore>
   agentActivityStore: AgentActivityStore
@@ -247,22 +261,43 @@ export interface WorkspaceConnectionParams {
    * live indicators and guards `jumpToLatest` on `isOnline()`.
    */
   workerOnline: WorkerOnlineStore
-  /** True when a draft tab currently covers the tile's active real tab. */
-  isTileCoveredByDraft?: (tileId: string) => boolean
 }
 
-interface RequestedReplay {
+interface ProjectionRead {
   workerId: string
-  rootAgentId: string | undefined
   replayId: bigint
+  superseded: Set<string>
+}
+
+type ListEvent = Extract<AgentEvent['event'], { case: 'todosChanged' | 'backgroundTasksChanged' }>
+type ListPart = Extract<AgentEvent['event'], { case: 'todosPart' | 'backgroundTasksPart' }>
+
+interface RequestedReplay extends ProjectionRead {
+  partialLists?: Map<string, { event: ListEvent, bytes: number }>
+  lifetime: AbortSignal
+  initial: boolean
+  accepted: boolean
+  rejection?: WatchRejectionReason
+  pageReceived: boolean
+  pageLanded: boolean
+  catalogReceived: boolean
+  queueReceived: boolean
+  finished: boolean
+  rootAgentId: string | undefined
   cursorSeq: bigint
   observedThrough: bigint
-  replayCoveredThrough: bigint | undefined
 }
 
 export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
-  const { chatStore, agentInputQueueStore, view, metadata, selection, controlStore, agentSessionStore, agentActivityStore, settingsLoading, repoGitStore } = params
-  const pendingReanchors = new Map<string, { signal: AbortSignal | undefined, result: Promise<boolean> }>()
+  const { chatStore, agentInputQueueStore, view, metadata, visibleKeyForTile, controlStore, agentSessionStore, agentActivityStore, settingsLoading, repoGitStore } = params
+  // Retain each transmitted FULL receipt and its independent live topic claims.
+  const resumeTails = new Map<string, RequestedReplay>()
+  const pendingReanchors = new Map<string, {
+    signal: AbortSignal | undefined
+    controller: AbortController
+    projection: ProjectionRead
+    result: Promise<boolean>
+  }>()
   const replayPaging = createPerAgentStore<ReplayPaging | undefined>(undefined)
   let abortSignalFor: (workerId: string) => AbortSignal | undefined = () => undefined
   let agentReplaySignal: (workerId: string, agentId: string) => AbortSignal | undefined = () => undefined
@@ -273,7 +308,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   const mayReplaceHistory = (agentId: string): boolean =>
     !chatStore.viewportJumpPending(agentId) && (chatStore.getLastSeq(agentId) === 0n || !chatStore.keepsReadingPosition(agentId))
 
+  const isAgentVisible = (agentId: string) => isTabOnScreen(view.getAgentTab(agentId), params.getActiveWorkspaceId(), visibleKeyForTile)
+
   function reanchorHistory(workerId: string, agentId: string): void {
+    if (!isAgentVisible(agentId))
+      return
     const signal = recoverySignal(workerId, agentId)
     const deletion = chatStore.hasPendingLatestAnchor(agentId)
     if (deletion && !agentReplaySignal(workerId, agentId))
@@ -281,24 +320,37 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const pending = pendingReanchors.get(agentId)
     if (pending && pending.signal === signal)
       return
+    const receipt = resumeTails.get(agentId)
+    const currentReceipt = receipt?.workerId === workerId ? receipt : undefined
+    const projection: ProjectionRead = {
+      workerId,
+      replayId: currentReceipt?.replayId ?? 0n,
+      superseded: currentReceipt && !currentReceipt.finished
+        ? new Set(currentReceipt.superseded)
+        : new Set(),
+    }
+    const controller = new AbortController()
+    const readSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    pending?.controller.abort()
     const mayReplace = () => view.getAgentTab(agentId)?.workerId === workerId && mayReplaceHistory(agentId)
     const pageLimit = replayPaging.get(agentId)?.pageLimit
     function request() {
-      return chatStore.jumpToLatestMessages(workerId, agentId, signal, {
+      return chatStore.jumpToLatestMessages(workerId, agentId, readSignal, {
         mayReplace,
         pageLimit,
+        allowProjection: kind => claimProjection(workerId, agentId, kind, projection),
         reportForwardFillError: warnChatHistoryLoadFailed,
       })
     }
     const result = request().catch((error: unknown) => {
       // One retry can recover a transient failure without repeatedly retrying an empty window.
-      if (!deletion || signal?.aborted || signal !== agentReplaySignal(workerId, agentId)
+      if (!deletion || !isAgentVisible(agentId) || readSignal.aborted || signal !== agentReplaySignal(workerId, agentId)
         || view.getAgentTab(agentId)?.workerId !== workerId || !chatStore.hasPendingLatestAnchor(agentId)) {
         throw error
       }
       return request()
     })
-    const owner = { signal, result }
+    const owner = { signal, controller, projection, result }
     pendingReanchors.set(agentId, owner)
     void result.catch(warnChatHistoryLoadFailed).finally(() => {
       if (pendingReanchors.get(agentId) === owner)
@@ -306,10 +358,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     })
   }
 
-  // Retain each transmitted FULL receipt and its independent live topic claims.
-  const resumeTails = new Map<string, RequestedReplay>()
   // Retain TerminalData until the xterm instance mounts.
   // A snapshot removes earlier deltas that it replaces.
+  let nextResyncId = 0n
   const pendingTerminalData = new Map<string, PendingTerminalDataFrame[]>()
 
   function flushPendingTerminalData(terminalId: string): void {
@@ -329,8 +380,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           metadata.patch(terminalId, { contentReady: true })
       }
       lastOffset = applyTerminalData(instance, terminalDataPayload(frame, lastOffset, onParsed))
-      if (frame.isSnapshot)
-        metadata.patch(terminalId, { needsResync: false })
     }
     metadata.patch(terminalId, { lastOffset })
   }
@@ -389,13 +438,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     buildWatchPlans(
       params.view.all(),
       params.getActiveWorkspaceId(),
-      tileId => selection.activeKeyForTile(tileId),
+      visibleKeyForTile,
       {
         agentReplayIdentity: agentId => replayRootFor(agentId, view.getAgentTab(agentId)?.workerId ?? '') ?? '',
-        terminalAfterOffset: terminalId => untrack(() => metadata.get(terminalId)?.lastOffset ?? 0),
-        // Track the resync flag so each set or clear sends the updated plan.
-        // Do not track lastOffset, which changes for each pseudoterminal output chunk.
-        terminalNeedsResync: terminalId => metadata.get(terminalId)?.needsResync === true,
+        terminalResyncId: terminalId => metadata.get(terminalId)?.resyncId ?? 0n,
         // Subscribe only to the open quake panel that belongs to the focused tab.
         // Closed quake panels receive status and exit updates over Option 1b.
         detachedTerminals: params.quakeStore.liveEntries()
@@ -440,6 +486,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     return undefined
   }
 
+  function ownsRootList(origin: string, owner: string, receipt: RequestedReplay) {
+    return !!owner && owner === receipt.rootAgentId && replayRootFor(origin, receipt.workerId) === owner
+  }
+
   /** Validate the exact transmitted origin before any replay effect. */
   function activeReplayFor(agentEvent: AgentEvent, streamWorkerId: string): RequestedReplay | undefined {
     const origin = agentEvent.replay?.agentId ?? ''
@@ -458,13 +508,229 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     // The replay of a subagent also carries the state of its root that the sidebar of the subagent tab shows.
     if (agentEvent.agentId !== origin) {
       const kind = agentEvent.event.case
-      if (replayRootFor(origin, streamWorkerId) !== requested.rootAgentId
-        || (kind !== 'backgroundTasksChanged' && kind !== 'todosChanged')
-        || requested.rootAgentId === undefined || agentEvent.agentId !== requested.rootAgentId) {
+      if (!ownsRootList(origin, agentEvent.agentId, requested)
+        || (kind !== 'backgroundTasksChanged' && kind !== 'todosChanged' && kind !== 'todosPart' && kind !== 'backgroundTasksPart')) {
         return undefined
       }
     }
     return requested
+  }
+
+  interface StagedList {
+    owner: string
+    event: ListEvent
+    candidates: Map<string, bigint>
+  }
+  const staged = new Map<WatchEventsHandle, Map<string, StagedList>>()
+  const recoveries = new Map<string, { controller: AbortController, receipt: RequestedReplay, reading: boolean }>()
+  let disposed = false
+
+  function discardRecovery(agentId: string) {
+    const recovery = recoveries.get(agentId)
+    if (recovery) {
+      recovery.controller.abort()
+      agentSessionStore.finishInitialHistory(agentId, recovery.receipt.replayId)
+      recoveries.delete(agentId)
+    }
+  }
+
+  function resetReads() {
+    staged.clear()
+    for (const [id, receipt] of resumeTails) {
+      chatStore.cancelInitialReplay(id, receipt.lifetime)
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
+      params.setCatalogFallback?.(id, undefined)
+    }
+    resumeTails.clear()
+    for (const id of recoveries.keys())
+      discardRecovery(id)
+    for (const { controller } of pendingReanchors.values())
+      controller.abort()
+    pendingReanchors.clear()
+  }
+  onCleanup(onStorageAccountChange(resetReads))
+  onCleanup(() => {
+    disposed = true
+    resetReads()
+  })
+
+  function projectionKey(owner: string, kind: HistoryProjection) {
+    return `${kind}:${owner}`
+  }
+
+  // A live replacement wins over every overlapping snapshot. A newer
+  // snapshot supersedes only older receipts for this owner and projection.
+  function claimProjection(worker: string, owner: string, kind: HistoryProjection, source?: ProjectionRead) {
+    const key = projectionKey(owner, kind)
+    if (source?.superseded.has(key))
+      return false
+    const mark = (id: string, read: ProjectionRead, root?: string) => {
+      if (read.workerId === worker && (owner === id || owner === root)
+        && (!source || source.replayId > read.replayId)) {
+        read.superseded.add(key)
+      }
+    }
+    for (const [id, receipt] of resumeTails)
+      mark(id, receipt, receipt.rootAgentId)
+    for (const [id, { receipt, reading }] of recoveries) {
+      if (reading)
+        mark(id, receipt, receipt.rootAgentId)
+    }
+    for (const [id, { projection }] of pendingReanchors)
+      mark(id, projection)
+    return true
+  }
+
+  function applyList(worker: string, handle: WatchEventsHandle, owner: string, event: ListEvent, source?: RequestedReplay) {
+    const placed = view.getAgentTab(owner)
+    if (placed && placed.workerId !== worker)
+      return
+    const kind = event.case === 'todosChanged' ? 'todos' : 'tasks'
+    const key = projectionKey(owner, kind)
+    if (!source && !placed) {
+      const candidates = new Map<string, bigint>()
+      let confirmed = false
+      for (const [child, receipt] of resumeTails) {
+        if (receipt.workerId !== worker || receipt.rejection !== undefined || receipt.rootAgentId !== owner || replayRootFor(child, worker) !== owner)
+          continue
+        if (receipt.accepted) {
+          confirmed = true
+          break
+        }
+        candidates.set(child, receipt.replayId)
+      }
+      if (!confirmed) {
+        if (candidates.size) {
+          const pending = staged.get(handle) ?? new Map<string, StagedList>()
+          pending.set(key, { owner, event, candidates })
+          staged.set(handle, pending)
+        }
+        return
+      }
+    }
+    if (!claimProjection(worker, owner, kind, source))
+      return
+    if (!source)
+      staged.get(handle)?.delete(key)
+    if (event.case === 'todosChanged')
+      chatStore.todos.replace(owner, event.value.todos)
+    else
+      chatStore.backgroundTasks.replace(owner, event.value.tasks)
+  }
+
+  // Count complete encoded rows before decoding. The repeated watch
+  // envelope costs channel bytes but takes no space in the assembled list.
+  function receiveListPart(worker: string, handle: WatchEventsHandle, frame: AgentEvent, part: ListPart, receipt: RequestedReplay) {
+    const owner = frame.agentId
+    const key = projectionKey(owner, part.case === 'todosPart' ? 'todos' : 'tasks')
+    if (receipt.superseded.has(key))
+      return
+    const pending = receipt.partialLists?.get(key)
+    const bytes = (pending?.bytes ?? 0) + part.value.byteLength
+    if (bytes > MAX_CONFIGURABLE_MESSAGE_SIZE) {
+      receipt.partialLists?.delete(key)
+      receipt.superseded.add(key)
+      log.warn('The recovered list exceeds the message limit.', { owner })
+      return
+    }
+    let event: ListEvent
+    try {
+      if (part.case === 'todosPart') {
+        const target = pending?.event.case === 'todosChanged' ? pending.event.value : create(AgentTodoSnapshotSchema)
+        event = { case: 'todosChanged', value: mergeFromBinary(AgentTodoSnapshotSchema, target, part.value) }
+      }
+      else {
+        const target = pending?.event.case === 'backgroundTasksChanged' ? pending.event.value : create(AgentBackgroundTaskSnapshotSchema)
+        event = { case: 'backgroundTasksChanged', value: mergeFromBinary(AgentBackgroundTaskSnapshotSchema, target, part.value) }
+      }
+    }
+    catch (error) {
+      receipt.partialLists?.delete(key)
+      receipt.superseded.add(key)
+      log.warn('Could not decode a recovered list.', { owner, error })
+      return
+    }
+    if (frame.replay?.listContinues) {
+      receipt.partialLists ??= new Map()
+      receipt.partialLists.set(key, { event, bytes })
+      return
+    }
+    receipt.partialLists?.delete(key)
+    applyList(worker, handle, owner, event, receipt)
+  }
+
+  function confirmInterests(handle: WatchEventsHandle, actual: ReadonlyMap<string, bigint>, worker: string) {
+    chatStore.retainWatchRetractions(handle, actual)
+    for (const [id, receipt] of resumeTails) {
+      if (receipt.workerId === worker)
+        receipt.accepted = actual.get(id) === receipt.replayId
+    }
+    const pending = staged.get(handle)
+    staged.delete(handle)
+    for (const { owner, event, candidates } of pending?.values() ?? []) {
+      for (const [child, id] of candidates) {
+        const receipt = resumeTails.get(child)
+        if (receipt?.workerId === worker && receipt.accepted && receipt.replayId === id
+          && receipt.rootAgentId === owner && replayRootFor(child, worker) === owner) {
+          applyList(worker, handle, owner, event)
+          break
+        }
+      }
+    }
+  }
+
+  function retireControl(agentId: string, message: AgentChatMessage) {
+    if (message.landmarkKind !== LandmarkKind.CONTROL_RESPONSE)
+      return
+    const response = parsePersistedControlResponse(parseMessageContent(message))
+    if (response?.requestId)
+      controlStore.retireDeliveredRequest(agentId, response.requestId, response.claimToken || undefined)
+  }
+
+  const messageStores = { agentSessionStore, chatStore, view, metadata, visibleKeyForTile, getActiveWorkspaceId: params.getActiveWorkspaceId }
+  function pageEffects(id: string, receipt: RequestedReplay) {
+    return {
+      allowProjection: (kind: HistoryProjection) => claimProjection(receipt.workerId, id, kind, receipt),
+      onRow: (message: AgentChatMessage) => {
+        handleAgentMessage(id, message, messageStores, 'catchingUp', receipt.replayId, 'landed-page')
+        retireControl(id, message)
+      },
+    }
+  }
+
+  function recoverInitial(id: string, receipt: RequestedReplay) {
+    const { workerId } = receipt
+    if (recoveries.has(id))
+      return
+    // A replay failure on an open content watch proves the Worker can reply
+    // even if its independent private subscription is still reconnecting.
+    if (disposed || receipt.rejection !== undefined || !isAgentVisible(id)
+      || view.getAgentTab(id)?.workerId !== workerId || (receipt.lifetime.aborted && !params.workerOnline.isOnline(workerId))
+      || chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id)) {
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
+      return
+    }
+    const controller = new AbortController()
+    const recovery = { controller, receipt, reading: true }
+    recoveries.set(id, recovery)
+    const { signal } = controller
+    void chatStore.loadInitialMessages(workerId, id, signal, pageEffects(id, receipt)).then(() => {
+      if (!signal.aborted && chatStore.isInitialLoadComplete(id))
+        void chatStore.loadLandmarks(workerId, id, signal)
+    }).catch(warnChatHistoryLoadFailed).finally(() => {
+      recovery.reading = false
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
+    })
+  }
+
+  function recoverQueue(id: string, receipt: RequestedReplay) {
+    const { lifetime: signal, workerId } = receipt
+    void workerAgentInput.listAgentInputQueue(workerId, { agentId: id }, { retryUnavailable: false, signal }).then(({ snapshot }) => {
+      if (!signal.aborted && resumeTails.get(id) === receipt && view.getAgentTab(id)?.workerId === workerId)
+        agentInputQueueStore.apply(id, snapshot)
+    }).catch(() => {
+      // Keep the last queue until the next live revision.
+    })
   }
 
   const handleAgentEvent = (agentEvent: AgentEvent, streamWorkerId: string, handle: WatchEventsHandle) => {
@@ -489,39 +755,31 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'agentMessage': {
         if (!isReplay && view.getAgentTab(agentId)?.workerId !== streamWorkerId)
           break
-        // The Worker emits the result of one ordered AFTER query for this receipt.
-        const previousCoverage = requested?.replayCoveredThrough
-        const extendsCoverage = previousCoverage !== undefined && inner.value.seq > previousCoverage
-        if (requested && extendsCoverage)
-          requested.replayCoveredThrough = inner.value.seq
+        // The queried predecessor includes rows that failed delivery.
+        // The last received row alone cannot prove a sequence was deleted.
+        const previous = agentEvent.replay?.previousSeq
+        const coversGap = requested && requested.cursorSeq > 0n && previous !== undefined
+          && previous >= requested.cursorSeq && previous < inner.value.seq
         if (chatStore.isMessageRetracted(agentId, inner.value.seq, handle))
           break
         handleAgentMessage(
           agentId,
           inner.value,
-          {
-            agentSessionStore,
-            chatStore,
-            view,
-            metadata,
-            selection,
-            getActiveWorkspaceId: params.getActiveWorkspaceId,
-            ...(params.isTileCoveredByDraft
-              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
-              : {}),
-          },
+          messageStores,
           catchUpPhase,
           replayId,
           isReplay && !requested
             ? 'retain-transcript'
             : 'apply-current-state',
-          extendsCoverage ? previousCoverage : undefined,
+          coversGap ? previous : undefined,
         )
-        if (inner.value.landmarkKind === LandmarkKind.CONTROL_RESPONSE) {
-          const response = parsePersistedControlResponse(parseMessageContent(inner.value))
-          if (response?.requestId)
-            controlStore.retireDeliveredRequest(agentId, response.requestId, response.claimToken || undefined)
-        }
+        retireControl(agentId, inner.value)
+        break
+      }
+      case 'initialPage': {
+        if (!requested?.initial || requested.pageReceived || !isAgentVisible(agentId))
+          break
+        requested.pageReceived = chatStore.acceptInitialPage(agentId, requested.lifetime, inner.value)
         break
       }
       case 'messagesRetracted': {
@@ -533,23 +791,29 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'optionGroupsChanged': {
         if (!isReplay && view.getAgentTab(agentId)?.workerId !== streamWorkerId)
           break
+        const receipt = requested ?? resumeTails.get(agentId)
+        if (receipt?.workerId === streamWorkerId) {
+          receipt.catalogReceived = true
+          params.setCatalogFallback?.(agentId, undefined)
+        }
         handleAgentOptionGroupsChanged(agentId, inner.value, { view, metadata }, settingsLoading)
         break
       }
       case 'inputQueueChanged': {
+        if (requested && inner.value.snapshot)
+          requested.queueReceived = true
         agentInputQueueStore.apply(agentId, inner.value.snapshot)
         break
       }
-      case 'todosChanged': {
-        const tc = inner.value
-        chatStore.todos.replace(agentId, tc.todos)
+      case 'todosChanged':
+      case 'backgroundTasksChanged':
+        applyList(streamWorkerId, handle, agentId, inner, requested)
         break
-      }
-      case 'backgroundTasksChanged': {
-        const bc = inner.value
-        chatStore.backgroundTasks.replace(agentId, bc.tasks)
+      case 'todosPart':
+      case 'backgroundTasksPart':
+        if (requested?.initial && agentEvent.replay?.recoveryReason === ReplayFailureReason.DELIVERY_REJECTED)
+          receiveListPart(streamWorkerId, handle, agentEvent, inner, requested)
         break
-      }
       case 'catchUpStart': {
         const needsAnchor = batch(() => {
           if (requested) {
@@ -567,7 +831,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         }
         break
       }
+      case 'initialReplayFailed':
       case 'catchUpComplete': {
+        if (!requested || (inner.case === 'initialReplayFailed' && !requested.initial))
+          break
+        delete requested.partialLists
+        requested.finished = true
         agentSessionStore.retireReplay(agentId, replayId)
         batch(() => {
           chatStore.reconcileAuthoritativeTail(
@@ -579,9 +848,30 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             true,
             handle,
           )
+          if (!requested.catalogReceived)
+            params.setCatalogFallback?.(agentId, { workerId: streamWorkerId, replayId })
+          if (requested.initial && !requested.pageReceived) {
+            chatStore.cancelInitialReplay(agentId, requested.lifetime)
+            recoverInitial(agentId, requested)
+          }
+          else if (!requested.initial || requested.pageLanded) {
+            void chatStore.loadLandmarks(streamWorkerId, agentId, requested.lifetime)
+          }
+          if (inner.case === 'initialReplayFailed') {
+            const failures = inner.value.failedParts
+            if (!requested.queueReceived && failures.some(f => f.part === ReplayFailure_Part.INPUT_QUEUE && f.ownerId === agentId))
+              recoverQueue(agentId, requested)
+            for (const { ownerId, part, reason } of failures) {
+              if (ownerId !== agentId && !ownsRootList(agentId, ownerId, requested))
+                continue
+              if (part === ReplayFailure_Part.BACKGROUND_TASKS && !requested.superseded.has(projectionKey(ownerId, 'tasks')))
+                chatStore.backgroundTasks.markLoadFailed(ownerId)
+              if (part === ReplayFailure_Part.TODOS || part === ReplayFailure_Part.BACKGROUND_TASKS || part === ReplayFailure_Part.SESSION_INFO)
+                log.warn('The Worker could not recover an initial replay snapshot.', { ownerId, part, reason })
+            }
+          }
           chatStore.setCatchingUp(agentId, false)
         })
-        void chatStore.loadLandmarks(streamWorkerId, agentId, agentReplaySignal(streamWorkerId, agentId))
         break
       }
       case undefined:
@@ -589,27 +879,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     }
   }
 
-  /**
-   * The one client transition for a visible FULL shell that exited.
-   *
-   * A shell exit reaches this stream in two shapes:
-   * - A live `closed` event.
-   * - A replayed EXITED status, for a shell that exited before the watch began.
-   *
-   * Both stay in-band on the FULL terminal WatchEvents stream so trailing PTY
-   * bytes drain into xterm before teardown without a cross-stream timer.
-   * Background terminals (with no open FULL stream) apply TerminalStateLevel(EXITED)
-   * immediately via Option 1b.
-   */
-  const applyShellExit = (terminalId: string) => {
-    if (params.quakeStore.isQuakeTerminal(terminalId))
-      params.quakeStore.handleShellExit(terminalId)
-    else
-      markTerminalExited(metadata, terminalId)
-  }
+  const terminalWatch = params.terminalWatch ?? createTerminalWatchInterest(params)
 
   const handleTerminalEvent = (termEvent: TerminalEvent, streamWorkerId: string) => {
     const terminalId = termEvent.terminalId
+    if (view.getTerminalTab(terminalId)?.workerId !== streamWorkerId)
+      return
+    const applyShellExit = () => terminalWatch.onFullExit(streamWorkerId, terminalId, termEvent.shellInstanceId)
 
     switch (termEvent.event.case) {
       case 'data': {
@@ -621,9 +897,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           replayComplete,
           ptySize: { cols, rows },
         }
-        // Discard a frame of a terminal that left the view, because no instance can mount to read it.
-        if (!view.getTerminalTab(terminalId))
-          break
         const instance = getTerminalInstance(terminalId)
         if (!instance) {
           // Skip empty non-snapshot frames (such as caught-up replay-complete barriers);
@@ -635,8 +908,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           // An earlier advance would skip catch-up and leave a late instance blank.
           // Request a full snapshot if the frame limit removes bytes that incremental catch-up cannot restore.
           const evicted = enqueuePendingTerminalData(pendingTerminalData, terminalId, frame)
-          if (evicted)
-            metadata.patch(terminalId, { needsResync: true })
+          if (isSnapshot)
+            metadata.patch(terminalId, { resyncId: 0n })
+          else if (evicted && !metadata.get(terminalId)?.resyncId)
+            metadata.patch(terminalId, { resyncId: ++nextResyncId })
           break
         }
         const tab = view.getTerminalTab(terminalId)
@@ -654,7 +929,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         metadata.patch(terminalId, {
           lastOffset: newOffset,
           ...(isSnapshot
-            ? { needsResync: false }
+            ? { resyncId: 0n }
             : {}),
         })
         break
@@ -662,9 +937,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'closed':
         // A quake terminal closes, and its next open starts a fresh shell. A
         // terminal tab reads EXITED and offers a restart.
-        applyShellExit(terminalId)
+        applyShellExit()
         break
       case 'statusChange':
+        if (termEvent.event.value.status === TerminalStatus.STARTUP_FAILED)
+          terminalWatch.resetTerminal(streamWorkerId, terminalId)
         applyTerminalStatusChange(
           metadata,
           repoGitStore,
@@ -679,12 +956,21 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case undefined:
         break
     }
+    if (termEvent.event.case === 'data' && termEvent.event.value.replayComplete)
+      terminalWatch.onScreenReady(streamWorkerId, terminalId)
   }
 
   const streams = useWatchEventsStreams({
     view,
     plans: watchPlans,
+    onBeforeUnload: resetReads,
+    onTerminalInterestChanged: terminalWatch.onTerminalInterestChanged,
+    // Read output cursors at transmission. Ordinary PTY output must not
+    // rebuild the interest plan or leave a reconnect using its old offset.
+    readTerminalOffset: id => BigInt(metadata.get(id)?.lastOffset ?? 0),
     readAgentReplay: (agentId) => {
+      if (!chatStore.isInitialLoadComplete(agentId) && !chatStore.viewportJumpPending(agentId))
+        return { ...agentWatchEntry(agentId, 0n, 0n), replay: WatchReplayMode.INITIAL_PAGE }
       const loadedTail = chatStore.getLastSeq(agentId)
       // At the loaded tail, replay starts at the first missing row. The observed
       // sequence can lead the window if the append guard refused an arrival.
@@ -709,23 +995,61 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           break
       }
     },
-    onHandleRetired: chatStore.retireWatchHandle,
-    onAgentInterestApplied: chatStore.retainWatchRetractions,
-    onReplayRequested: (workerId, replayId, entries, identities) => {
+    onHandleRetired: (handle) => {
+      staged.delete(handle)
+      chatStore.retireWatchHandle(handle)
+    },
+    onAgentInterestApplied: confirmInterests,
+    onAgentReplayRejected: (worker, id, replayId, reason) => {
+      const receipt = resumeTails.get(id)
+      if (receipt?.workerId === worker && receipt.replayId === replayId) {
+        receipt.rejection = reason
+        discardRecovery(id)
+        params.setCatalogFallback?.(id, undefined)
+        if (receipt.finished)
+          resumeTails.delete(id)
+      }
+    },
+    onReplayRequested: (workerId, replayId, entries, identities, signals) => {
       batch(() => {
         for (const entry of entries) {
           replayPaging.clear(entry.agentId)
-          agentSessionStore.beginReplay(entry.agentId, replayId)
-          resumeTails.set(entry.agentId, {
+          discardRecovery(entry.agentId)
+          const initial = entry.replay === WatchReplayMode.INITIAL_PAGE
+          agentSessionStore.beginReplay(entry.agentId, replayId, initial)
+          params.setCatalogFallback?.(entry.agentId, undefined)
+          const receipt: RequestedReplay = {
+            lifetime: signals.get(entry.agentId)!,
+            initial,
+            catalogReceived: false,
+            queueReceived: false,
+            pageReceived: false,
+            pageLanded: false,
+            accepted: false,
+            finished: false,
+            superseded: new Set(),
             workerId,
             rootAgentId: identities.get(entry.agentId) || undefined,
             replayId,
             cursorSeq: entry.cursorSeq,
             observedThrough: chatStore.getResumeAfterSeq(entry.agentId),
-            replayCoveredThrough: entry.replay === WatchReplayMode.AFTER_CURSOR || entry.replay === WatchReplayMode.AFTER_CURSOR_OR_NONE
-              ? entry.cursorSeq
-              : undefined,
-          })
+          }
+          resumeTails.set(entry.agentId, receipt)
+          if (receipt.initial) {
+            const id = entry.agentId
+            const { lifetime } = receipt
+            const landed = () => {
+              receipt.pageLanded = true
+              if (receipt.finished && !lifetime.aborted && resumeTails.get(id) === receipt && isAgentVisible(id))
+                void chatStore.loadLandmarks(workerId, id, lifetime)
+            }
+            void chatStore.beginInitialReplay(workerId, id, lifetime, pageEffects(id, receipt), landed)
+              ?.catch(warnChatHistoryLoadFailed)
+              .finally(() => {
+                if (receipt.pageReceived && recoveries.get(id)?.receipt !== receipt)
+                  agentSessionStore.finishInitialHistory(id, replayId)
+              })
+          }
           chatStore.setCatchingUp(entry.agentId, true)
         }
       })
@@ -740,7 +1064,25 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             agentSessionStore.removeReplay(agentId, replayId)
           else
             agentSessionStore.retireReplay(agentId, replayId)
-          if (resumeTails.get(agentId)?.replayId === replayId) {
+          if (requested?.replayId === replayId) {
+            delete requested.partialLists
+            chatStore.cancelInitialReplay(agentId, requested.lifetime)
+            for (const pending of staged.values()) {
+              for (const [key, list] of pending) {
+                if (list.candidates.get(agentId) === replayId)
+                  list.candidates.delete(agentId)
+                if (!list.candidates.size)
+                  pending.delete(key)
+              }
+            }
+            const failed = (reason === 'closed' || reason === 'rejected') && requested.rejection === undefined
+            params.setCatalogFallback?.(agentId, failed && !requested.catalogReceived
+              ? { workerId, replayId }
+              : undefined)
+            if (failed && requested.initial && !requested.pageLanded)
+              recoverInitial(agentId, requested)
+            else
+              agentSessionStore.finishInitialHistory(agentId, replayId)
             resumeTails.delete(agentId)
             replayPaging.remove(agentId)
             chatStore.setCatchingUp(agentId, false)
@@ -751,14 +1093,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     onPromoted: (workerId, agentIds) => {
       for (const agentId of agentIds) {
         const signal = agentReplaySignal(workerId, agentId)
-        if (!signal || signal.aborted)
+        if (!signal || signal.aborted || !isAgentVisible(agentId))
           continue
         chatStore.notifyFullWatchPromotion(agentId, signal)
         // A buffered FULL acknowledgment can arrive before the Worker is marked online.
         if (chatStore.hasPendingLatestAnchor(agentId))
           reanchorHistory(workerId, agentId)
-        else if (!chatStore.isInitialLoadComplete(agentId))
-          void chatStore.loadInitialMessages(workerId, agentId).catch(warnChatHistoryLoadFailed)
       }
     },
   })
@@ -787,101 +1127,23 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       const agents = collectOfflineAgents(params.view.all(), offline)
       batch(() => {
         for (const tab of agents) {
-          // This direct status patch does not call handleAgentInactive.
-          // Clear the live indicators here before that patch.
           clearOfflineAgentState(tab.id, { chatStore, agentSessionStore, agentActivityStore })
-          const patch: Partial<AgentTab> = {}
-          if (tab.agentStatus === AgentStatus.ACTIVE)
-            patch.agentStatus = AgentStatus.INACTIVE
-          if (tab.startupPrompt != null)
-            patch.startupPrompt = null
-          if (Object.keys(patch).length > 0)
-            metadata.patch(tab.id, patch)
         }
       })
     })
   })
 
-  // Load history in parallel for all visible cold agent tabs in the active
-  // workspace (focused tile, visible split tiles, and visible floating windows),
-  // with per-agent AbortControllers linked to the Worker stream signal so
-  // switching a sibling tile never aborts a still-visible agent.
-  const coldLoadControllers = new Map<string, {
-    workerId: string
-    workerSignal: AbortSignal | undefined
-    controller: AbortController
-    unlink: () => void
-  }>()
-  const abortColdLoad = (agentId: string) => {
-    const existing = coldLoadControllers.get(agentId)
-    if (!existing)
-      return
-    coldLoadControllers.delete(agentId)
-    existing.unlink()
-    existing.controller.abort()
-  }
-  const abortAllColdLoads = () => {
-    for (const agentId of [...coldLoadControllers.keys()])
-      abortColdLoad(agentId)
-  }
-  onCleanup(onStorageAccountChange(abortAllColdLoads))
-  onCleanup(abortAllColdLoads)
-
   createEffect(() => {
-    const activeWorkspaceId = params.getActiveWorkspaceId() ?? ''
-    const visibleAgents = new Map<string, { workerId: string, workerSignal: AbortSignal | undefined }>()
-    const visibleColdAgents = new Map<string, { workerId: string, workerSignal: AbortSignal | undefined }>()
-    if (activeWorkspaceId) {
-      for (const tab of view.forWorkspace(activeWorkspaceId)) {
-        if (tab.type !== TabType.AGENT || !tab.workerId || !tab.tileId)
-          continue
-        if (!params.workerOnline.isOnline(tab.workerId))
-          continue
-        if (params.isTileCoveredByDraft?.(tab.tileId))
-          continue
-        if (!isTabOnScreen(tab, activeWorkspaceId, tileId => selection.activeKeyForTile(tileId)))
-          continue
-        const target = {
-          workerId: tab.workerId,
-          workerSignal: abortSignalFor(tab.workerId),
-        }
-        visibleAgents.set(tab.id, target)
-        if (!chatStore.isInitialLoadComplete(tab.id))
-          visibleColdAgents.set(tab.id, target)
-      }
-    }
-
-    for (const [agentId, entry] of [...coldLoadControllers.entries()]) {
-      const next = visibleAgents.get(agentId)
-      if (!next || next.workerId !== entry.workerId || next.workerSignal !== entry.workerSignal)
-        abortColdLoad(agentId)
-    }
-
-    for (const [agentId, { workerId, workerSignal }] of visibleColdAgents) {
-      const existing = coldLoadControllers.get(agentId)
-      if (existing && !existing.controller.signal.aborted)
-        continue
-      abortColdLoad(agentId)
-      const controller = new AbortController()
-      const unlink = linkWatchSignal(controller, workerSignal)
-      const entry = { workerId, workerSignal, controller, unlink }
-      coldLoadControllers.set(agentId, entry)
-      // Keep `entry` in `coldLoadControllers` until visibility, worker/signal,
-      // account, or unmount changes:
-      // - A failed load is not retried on every unrelated workspace update
-      //   (it retries when the tab is re-entered or the worker reconnects).
-      // - `listLandmarks` (including its delayed retry timers) shares
-      //   `controller.signal` and stays linked to `workerSignal` so leaving
-      //   the tab or losing the worker aborts both requests cleanly.
-      void chatStore.loadInitialMessages(workerId, agentId, controller.signal)
-        .catch(warnChatHistoryLoadFailed)
-      void chatStore.loadLandmarks(workerId, agentId, controller.signal)
+    const plans = watchPlans()
+    for (const [id, { receipt }] of recoveries) {
+      if (!plans.get(receipt.workerId)?.agents.some(a => a.agentId === id))
+        discardRecovery(id)
     }
   })
 
   createEffect(() => reconcileLaggingTails({
     agentTabs: () => params.view.all()
-      .filter(t => t.type === TabType.AGENT)
+      .filter(t => t.type === TabType.AGENT && isAgentVisible(t.id) && chatStore.isInitialLoadComplete(t.id))
       .map(t => ({ id: t.id, workerId: t.workerId ?? '' })),
     hasNewerMessages: id => chatStore.hasNewerMessages(id),
     hasPendingLatestAnchor: chatStore.hasPendingLatestAnchor,

@@ -5,7 +5,7 @@ import { onCleanup } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 import { workerTerminal } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
-import { disposeTerminalInstance } from '~/components/terminal/TerminalView'
+import { addTerminalDeactivatedListener, disposeTerminalInstance, getTerminalInstance } from '~/components/terminal/TerminalView'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { openedTerminalMetadata, terminalMetadata } from '~/stores/tab.helpers'
 
@@ -155,21 +155,11 @@ export interface QuakeTerminalDeps {
  * client-local.
  */
 export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
-  /**
-   * The retract timers still to fire, keyed by entry. Held so an unmount can
-   * cancel them -- see the note where one is armed.
-   */
-  const pendingExits = new Map<string, ReturnType<typeof setTimeout>>()
-  const clearPendingExit = (keyId: string) => {
-    const pending = pendingExits.get(keyId)
-    if (pending !== undefined) {
-      clearTimeout(pending)
-      pendingExits.delete(keyId)
-    }
-  }
+  /** Cancel the retract timer or the pending parser notification on teardown. */
+  const pendingExits = new Map<string, () => void>()
   onCleanup(() => {
     for (const pending of pendingExits.values())
-      clearTimeout(pending)
+      pending()
     pendingExits.clear()
   })
   const [entries, setEntries] = createStore<Record<string, QuakeEntry>>({})
@@ -258,8 +248,14 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
       return
     // `captureScreen: false` for the reason `handleTerminalClose` gives: the
     // terminal ends here, so a serialized buffer has no future reader.
-    if (entry.terminalId !== undefined)
+    if (entry.terminalId !== undefined) {
+      const pending = pendingExits.get(entry.terminalId)
+      if (pending !== undefined) {
+        pending()
+        pendingExits.delete(entry.terminalId)
+      }
       releaseTerminal(entry.terminalId)
+    }
     dropEntry(keyId)
   }
 
@@ -434,8 +430,8 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
     const entry = entries[keyId]
     releaseTerminal(deadTerminalId)
     if (!entry || entry.terminalId !== deadTerminalId) {
-      // Something already moved this key on -- its last tab closed, or a later
-      // exit overtook this timer. The dispose above is all that was left.
+      // The entry or its shell changed during the retract. Release only the
+      // exited shell in that case.
       return
     }
     if (!entry.open) {
@@ -471,6 +467,9 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
    * quake terminal the user ended should not leave a dead pane in front of them.
    */
   const handleShellExit = (terminalId: string) => {
+    // Duplicate exit reports must preserve a panel reopened during the retract.
+    if (pendingExits.has(terminalId))
+      return
     const entry = entryForTerminal(terminalId)
     if (entry === undefined)
       return
@@ -479,24 +478,38 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
     // restore it asks for first. `entryForTerminal` matched this entry on
     // `terminalId`, so `close` reports the identical shell.
     close(entry)
+    const finishAfterWrites = () => {
+      const instance = getTerminalInstance(terminalId)
+      if (!instance) {
+        pendingExits.delete(terminalId)
+        finishShellExit(keyId, terminalId)
+        return
+      }
+
+      // xterm parses queued writes asynchronously. Its disposal cancels
+      // pending callbacks, so also finish if the view releases this instance.
+      const unsubscribe = addTerminalDeactivatedListener((id) => {
+        if (id === terminalId && getTerminalInstance(id) !== instance)
+          queueMicrotask(finish)
+      })
+      function finish() {
+        if (pendingExits.get(terminalId) !== unsubscribe)
+          return
+        unsubscribe()
+        pendingExits.delete(terminalId)
+        finishShellExit(keyId, terminalId)
+      }
+      pendingExits.set(terminalId, unsubscribe)
+      instance.terminal.write('', () => queueMicrotask(finish))
+    }
     const wait = deps.closeDelayMs()
     if (wait <= 0) {
-      finishShellExit(keyId, terminalId)
-      return
+      finishAfterWrites()
     }
-    // The handle is KEPT, keyed by the entry it belongs to. AppShell really
-    // does unmount inside one page lifetime -- logging out navigates to /login
-    // and back through AuthGuard -- and a timer left running past that reaches
-    // `finishShellExit`, whose reopen-during-retract branch sends an
-    // openTerminal RPC and spawns a PTY for a shell nobody is watching.
-    //
-    // Replacing any timer already pending for this key also covers the case the
-    // reopen branch handles defensively: a later exit overtaking an earlier one.
-    clearPendingExit(keyId)
-    pendingExits.set(keyId, setTimeout(() => {
-      pendingExits.delete(keyId)
-      finishShellExit(keyId, terminalId)
-    }, wait))
+    else {
+      const timer = setTimeout(finishAfterWrites, wait)
+      pendingExits.set(terminalId, () => clearTimeout(timer))
+    }
   }
 
   /**

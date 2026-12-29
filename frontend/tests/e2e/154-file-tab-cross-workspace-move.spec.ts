@@ -68,7 +68,11 @@ test.describe('file-tab E2EE worker round-trip', () => {
     await expect(local).toHaveCount(1)
     await openWorkspace(page, destination)
     await expect(file).toBeVisible()
-    await expect(local).toHaveCount(0)
+    // The warm source workspace can keep the draft mounted off screen.
+    await expect(local).toBeHidden()
+    await openWorkspace(page, workspaceId)
+    await expect(local).toBeVisible()
+    await expect(file).toHaveCount(0)
 
     // Get by the same ID after the real file moves. The draft stays in the source workspace.
     const got = await channel.callWorker(

@@ -53,6 +53,7 @@ function storesForCapture(includeUsage = true) {
   const tabs = createTestTabStores('captured-transcript-workspace')
   const stores = {
     ...tabs,
+    visibleKeyForTile: () => null,
     agentSessionStore: createAgentSessionStore(),
     chatStore: createChatStore(),
     getActiveWorkspaceId: () => 'captured-transcript-workspace',

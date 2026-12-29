@@ -598,6 +598,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		// stranger. TestMachineScopedFamiliesAreOwnerOnly dispatches them with
 		// an EMPTY payload, which proves the gate refuses SOMETHING; these
 		// prove it refuses a request that would otherwise have work to do.
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceResolveCheckoutRootsProcedure, leapmuxv1connect.WorkerGitServiceResolveCheckoutRootsProcedure, func() proto.Message { return &leapmuxv1.ResolveCheckoutRootsRequest{WorkingDirs: []string{"/tmp"}} }},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, func() proto.Message {
 			return &leapmuxv1.GetGitInfoRequest{Path: "/tmp"}
 		}},

@@ -6,6 +6,7 @@
   "innerEnvelopeHeadroomBytes": 65536,
   "maxConfigurableMessageSizeBytes": 67108864,
   "maxIncompleteChunked": 4,
+  "maxCheckoutRootPaths": 64,
   "sessionKey": {
     "maxAgeMs": 3600000,
     "minRekeyIntervalMs": 3000000,
@@ -27,7 +28,8 @@
     },
     "queryParams": {
       "workspaceIds": "workspace_ids",
-      "clientId": "client_id"
+      "clientId": "client_id",
+      "layoutSync": "layout_sync"
     },
     "subprotocols": {
       "userEventsRelay": "userevents-relay",

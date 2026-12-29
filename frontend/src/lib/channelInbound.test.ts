@@ -1,13 +1,12 @@
 import type { InboundChannel } from './channelInbound'
-import { create, toBinary } from '@bufbuild/protobuf'
+import type { ChannelDelivery } from './channelSessionProtocol'
+import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ChannelMessageFlags,
   ChannelMessageSchema,
-  InnerMessageSchema,
   InnerRpcResponseSchema,
   InnerStreamMessageSchema,
-  RekeyAckSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
 import { ChannelInbound } from './channelInbound'
@@ -60,29 +59,15 @@ function frame(flags: ChannelMessageFlags, channelId = 'ch-1') {
   })
 }
 
-function responsePlaintext(): Uint8Array {
-  return toBinary(InnerMessageSchema, create(InnerMessageSchema, {
-    kind: {
-      case: 'response',
-      value: create(InnerRpcResponseSchema, {
-        result: {
-          case: 'payload',
-          value: new Uint8Array([7]),
-        },
-      }),
-    },
-  }))
+function responseDelivery(): ChannelDelivery {
+  return {
+    case: 'response',
+    value: create(InnerRpcResponseSchema, { result: { case: 'payload', value: new Uint8Array([7]) } }),
+  }
 }
 
-function streamPlaintext(): Uint8Array {
-  return toBinary(InnerMessageSchema, create(InnerMessageSchema, {
-    kind: {
-      case: 'stream',
-      value: create(InnerStreamMessageSchema, {
-        payload: new Uint8Array([8]),
-      }),
-    },
-  }))
+function streamDelivery(): ChannelDelivery {
+  return { case: 'stream', value: create(InnerStreamMessageSchema, { payload: new Uint8Array([8]) }) }
 }
 
 describe('ChannelInbound handleMessage', () => {
@@ -149,7 +134,7 @@ describe('ChannelInbound deliver', () => {
       reject: () => {},
     })
 
-    inbound.deliver('ch-1', 3, responsePlaintext())
+    inbound.deliver('ch-1', 3, responseDelivery())
 
     expect(resolve).toHaveBeenCalledExactlyOnceWith(new Uint8Array([7]))
     expect(ch.pendingRequests.has(3)).toBe(false)
@@ -165,7 +150,7 @@ describe('ChannelInbound deliver', () => {
       onError: () => {},
     })
 
-    inbound.deliver('ch-1', 5, streamPlaintext())
+    inbound.deliver('ch-1', 5, streamDelivery())
 
     expect(onMessage).toHaveBeenCalledOnce()
     expect(onMessage.mock.calls[0]![0].payload).toEqual(new Uint8Array([8]))
@@ -180,45 +165,11 @@ describe('ChannelInbound deliver', () => {
       reject: () => {},
     })
 
-    inbound.deliver('ch-1', 3, responsePlaintext())
-    inbound.deliver('missing', 3, responsePlaintext())
+    inbound.deliver('ch-1', 3, responseDelivery())
+    inbound.deliver('missing', 3, responseDelivery())
 
     expect(resolve).not.toHaveBeenCalled()
     expect(ch.pendingRequests.has(3)).toBe(true)
-  })
-
-  it('logs and drops an envelope that does not decode', () => {
-    const ch = makeChannel()
-    const { inbound } = makeInbound(ch)
-    const resolve = vi.fn()
-    ch.pendingRequests.set(3, {
-      resolve,
-      reject: () => {},
-    })
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    // A truncated varint, which no envelope decoder accepts.
-    inbound.deliver('ch-1', 3, Uint8Array.of(0x0A, 0xFF))
-
-    expect(errorSpy).toHaveBeenCalledWith('[channel]', 'Failed to deserialize InnerMessage', expect.anything())
-    expect(resolve).not.toHaveBeenCalled()
-    errorSpy.mockRestore()
-  })
-
-  it('warns about an envelope kind that the main thread does not route', () => {
-    const ch = makeChannel()
-    const { inbound } = makeInbound(ch)
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-    inbound.deliver('ch-1', 3, toBinary(InnerMessageSchema, create(InnerMessageSchema, {
-      kind: {
-        case: 'rekeyAck',
-        value: create(RekeyAckSchema, {}),
-      },
-    })))
-
-    expect(warnSpy).toHaveBeenCalledWith('[channel]', 'Unknown inner message type', 'rekeyAck')
-    warnSpy.mockRestore()
   })
 })
 

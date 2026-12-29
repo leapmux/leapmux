@@ -73,6 +73,31 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
     }
   })
 
+  it('keeps the hidden split unread through focus changes in an unfocused window', () => {
+    const ack = vi.fn()
+    const [focused, focus] = createSignal('left')
+    const tabs = ['left', 'right'].map(id => makeAgentTab(id, 'ws', id, 1n))
+    const dispose = createRoot((cleanup) => {
+      useVisibleFocusedAttentionAutoAck({
+        attentionAck: { ack, pendingAckSeq: () => 0 },
+        activeWorkspaceTabs: () => tabs,
+        isTabVisible: tab => tab.tileId === focused(),
+        isWorkspaceArchived: () => false,
+      })
+      return cleanup
+    })
+    try {
+      expect(ack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: 'left' }), 1)
+      vi.mocked(document.hasFocus).mockReturnValue(false)
+      window.dispatchEvent(new Event('blur'))
+      focus('right')
+      expect(ack).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('skips hidden tabs and archived workspaces even when the window is focused', () => {
     const ack = vi.fn()
     const visibleArchived = makeAgentTab('a-arch', 'ws-arch', 'tile-arch', 4n)

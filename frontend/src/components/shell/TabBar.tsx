@@ -43,6 +43,7 @@ import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
+import { createRowWindow, RowGap } from '~/lib/rowWindow'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
 import { bindTabRowTapHandlers, createTabTapController, isEmbeddedRowControl } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
@@ -183,7 +184,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
 
-  const realSelection = () => props.tabs.find(tab => tabKey(tab) === props.activeTabKey)
+  /**
+   * Rows keyed on TAB KEYS, not on the `Tab` objects -- see {@link createKeyedRows}.
+   *
+   * This strip is where that matters most: a row holds the inline rename
+   * `<input>`, so remounting it mid-rename destroys the element the user is
+   * typing into, and it holds `createSortable`'s drag handle.
+   */
+  const { keys: ids, byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
+
+  const realSelection = createMemo(() => {
+    const key = props.activeTabKey
+    return key ? tabByKey().get(key) : undefined
+  })
   const displayed = createMemo(() => props.launcher?.drafts.displayedItem(props.tileId, realSelection(), props.tabs))
   const chipTab = () => {
     const item = displayed()
@@ -196,15 +209,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return tab && { tab, details: tabDetails(tab, props.childCount(tab)) }
   })
   const hasPending = () => (props.launcher?.drafts.pending().length ?? 0) > 0
-
-  /**
-   * Rows keyed on TAB KEYS, not on the `Tab` objects -- see {@link createKeyedRows}.
-   *
-   * This strip is where that matters most: a row holds the inline rename
-   * `<input>`, so remounting it mid-rename destroys the element the user is
-   * typing into, and it holds `createSortable`'s drag handle.
-   */
-  const { keys: ids, byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
 
   const renameSession = createInlineRenameSession<Tab>({
     keyOf: tabKey,
@@ -235,12 +239,21 @@ export const TabBar: Component<TabBarProps> = (props) => {
       : keyOf(list[lastPinned]!)
   })
   const [roving, setRoving] = createSignal<string>()
-  const selectedKey = () => {
+  const selectedKey = createMemo(() => {
     const item = displayed()
     return item
       ? keyOf(item)
       : props.activeTabKey
-  }
+  })
+  const [sheetScroller, setSheetScroller] = createSignal<HTMLElement>()
+  const sheet = createRowWindow({
+    keys: () => sheetScroller() ? rows.keys() : [],
+    list: () => sheetScroller()?.firstElementChild ?? undefined,
+    scroller: sheetScroller,
+    rowHeight: styles.sheetRowHeight,
+    // Always include the pinned divider so its height stays in the document.
+    retain: () => [selectedKey(), roving(), lastPinnedKey(), renameSession.editingKey(), crossTileDrag?.draggedTabKey()],
+  })
   // Scroll only this tile. scrollIntoView on a tab can also move the
   // surrounding workspace or floating window.
   createEffect(() => {
@@ -306,13 +319,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
     }
     event.preventDefault()
     event.stopPropagation()
-    setRoving(order[next])
     const list = (event.currentTarget as HTMLElement).closest('[role="tablist"]')
-    list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+    const target = order[next]!
+    setRoving(target)
+    const position = props.mobile ? sheet.keys().indexOf(target) : next
+    list?.querySelectorAll<HTMLElement>('[role="tab"]')[position]?.focus()
   }
 
   const handleTabChange = (value: string) => {
-    const tab = props.tabs.find(t => tabKey(t) === value)
+    const tab = tabByKey().get(value)
     if (tab)
       props.onSelect(tab)
   }
@@ -539,6 +554,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
               class={styles.selectTab}
               tabIndex={tabStop(tabKey(tab()))}
               aria-selected={selectedKey() === tabKey(tab())}
+              aria-setsize={sheet.size()}
+              aria-posinset={sheet.position(tabKey(tab()))}
               aria-controls={`panel-${tab().id}`}
               aria-label={details().title}
               aria-description={details().description}
@@ -751,6 +768,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
           class={styles.selectTab}
           type="button"
           role="tab"
+          aria-setsize={sheet.size()}
+          aria-posinset={sheet.position(key)}
           aria-controls={`launcher-${d.id}`}
           aria-selected={selectedKey() === key}
           tabIndex={tabStop(key)}
@@ -790,6 +809,23 @@ export const TabBar: Component<TabBarProps> = (props) => {
       </div>
     )
   }
+
+  const SheetRows = () => (
+    <>
+      <KeyedFor each={sheet.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('y')}>
+        {(tab, key, dnd) => {
+          const row = renderItem(tab, 'y', dnd)
+          return (
+            <>
+              <RowGap height={sheet.before(key)} />
+              {row}
+            </>
+          )
+        }}
+      </KeyedFor>
+      <RowGap height={sheet.after()} />
+    </>
+  )
 
   const onNewTabMenuToggle = (open: boolean) => {
     if (open)
@@ -1186,26 +1222,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
             onClose={mobile().onCloseSheet}
             tileId={props.tileId}
             tabCount={() => items().length}
+            scrollerRef={setSheetScroller}
             recovery={props.launcher && <PendingLaunches launcher={props.launcher} />}
           >
             <Show
               when={items().length > 0}
               fallback={<div class={styles.sheetEmpty}>No tabs</div>}
             >
-              <ErrorBoundary fallback={(
-                <KeyedFor each={rows.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('y')}>
-                  {(tab, _key, dnd) => renderItem(tab, 'y', dnd)}
-                </KeyedFor>
-              )}
-              >
-                <SortableProvider ids={ids()}>
-                  <KeyedFor
-                    each={rows.keys()}
-                    lookup={key => rows.byKey().get(key)}
-                    rowSetup={setupTabRowDnd('y')}
-                  >
-                    {(tab, _key, dnd) => renderItem(tab, 'y', dnd)}
-                  </KeyedFor>
+              <ErrorBoundary fallback={<SheetRows />}>
+                <SortableProvider ids={sheet.keys().filter(key => !key.startsWith('draft:'))}>
+                  <SheetRows />
                 </SortableProvider>
               </ErrorBoundary>
             </Show>

@@ -11,7 +11,6 @@ import type { ToolProgressRetry, ToolProgressUpdate } from '~/stores/chatToolPro
 import type { createControlStore } from '~/stores/control.store'
 import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { classifyAgentMessage } from '~/components/chat/messageClassifier'
@@ -22,16 +21,16 @@ import { mergeStableOptionGroupRefs, OPTION_ID_MODEL, optionGroup } from '~/comp
 import { AUTO_COMPACT_FIELD, COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assignDefined, isObject, pickBoolean, pickCounter, pickNumber, pickString } from '~/lib/jsonPick'
 import { extractContextUsage, extractPlanFilePath, extractPlanUpdated, extractResultMetadata, extractSettingsChanges, getInnerMessage, normalizeContextUsage, parseMessageContent } from '~/lib/messageParser'
-import { messageSpanIdentity } from '~/lib/messageSpan'
+import { messageSpanIdentity, messageSpanKey } from '~/lib/messageSpan'
 import { parseCalendarResetDate } from '~/lib/rateLimitUtils'
 import { emitSettingsChanged } from '~/lib/settingsChangedEvent'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { compactionContextUsage } from '~/stores/agentSession.store'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
-import { deriveOptionGroupTabFields, tabKey } from '~/stores/tab.helpers'
+import { deriveOptionGroupTabFields } from '~/stores/tab.helpers'
+import { isTabOnScreen } from './watchPlan'
 
 /**
  * Translate the neutral snake_case rate-limit payload into camelCase RateLimitInfo values.
@@ -262,9 +261,8 @@ export interface AgentMessageStores {
   chatStore: ReturnType<typeof createChatStore>
   view: TabView
   metadata: TabMetadataStore
-  selection: TabSelectionStore
+  visibleKeyForTile: (tileId: string) => string | null
   getActiveWorkspaceId: () => string | null
-  isTileCoveredByDraft?: (tileId: string) => boolean
 }
 
 function isSafeRetryInteger(value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number {
@@ -298,6 +296,36 @@ function wireModelAPIRetry(value: unknown): LiveModelAPIRetry | undefined {
   return retry
 }
 
+// A tool sends elapsed time, output, retry and permission updates
+// independently. A live tail must not suppress a missing permission check.
+function applySessionTool(agentId: string, value: unknown, stores: Pick<AgentMessageStores, 'agentSessionStore' | 'chatStore'>, delivery: SessionMetadataDelivery) {
+  const { agentSessionStore, chatStore } = stores
+  const claim = agentSessionStore.claimEphemeralWrite
+  if (value === null) {
+    if (delivery.phase === 'live')
+      claim(agentId, 'toolsCleared', delivery)
+    if (claim(agentId, 'toolsChanged', delivery))
+      chatStore.clearToolProgress(agentId)
+    return
+  }
+  const tool = wireRunningToolToUpdate(value)
+  if (!tool)
+    return
+  const span = messageSpanKey(tool)
+  if (delivery.phase === 'live')
+    claim(agentId, 'toolsChanged', delivery)
+  else if (!claim(agentId, 'toolsCleared', delivery) || !claim(agentId, `tool:${span}:finished`, delivery))
+    return
+  for (const field of ['elapsedMs', 'outputTail', 'retry', 'permissionCheck'] as const) {
+    if (tool[field] !== undefined && !claim(agentId, `tool:${span}:${field}`, delivery)) {
+      delete tool[field]
+      if (field === 'outputTail')
+        delete tool.outputTruncated
+    }
+  }
+  chatStore.applyToolProgress(agentId, tool)
+}
+
 /**
  * Consume an ephemeral agent_session_info message that the worker does not persist.
  * Translate the neutral snake_case payload into the frontend stores' camelCase fields at this boundary.
@@ -314,7 +342,7 @@ export function handleAgentSessionInfo(
   if (!(parsed.topLevel !== null && !parsed.wrapper && parsed.topLevel.type === NOTIFICATION_TYPE.AgentSessionInfo))
     return false
   const { agentSessionStore, chatStore } = stores
-  if (transcriptOnly || (delivery.phase === 'replay' && !agentSessionStore.acceptsReplay(agentId, delivery.replayId ?? 0n)))
+  if (transcriptOnly || !agentSessionStore.acceptsMetadata(agentId, delivery))
     return true
   const info = isObject(parsed.topLevel.info)
     ? parsed.topLevel.info
@@ -328,18 +356,12 @@ export function handleAgentSessionInfo(
   // Explicit null clears all live per-span tool progress for the agent.
   // Keep it outside the scalar AgentSessionInfo translation.
   const runningToolWire = info?.[SESSION_INFO_KEY.RunningTool]
-  if (runningToolWire === null) {
-    chatStore.clearToolProgress(agentId)
-  }
-  else {
-    const runningTool = wireRunningToolToUpdate(runningToolWire)
-    if (runningTool)
-      chatStore.applyToolProgress(agentId, runningTool)
-  }
+  if (runningToolWire !== undefined)
+    applySessionTool(agentId, runningToolWire, stores, delivery)
   // A live turn-retry offer is per-turn state. A null withdraws it. An object
   // that gives a turn and a model sets it. This handler ignores every other
   // value, so a malformed frame leaves the live offer as it is.
-  if (info && SESSION_INFO_KEY.TurnRetryOffer in info) {
+  if (info && SESSION_INFO_KEY.TurnRetryOffer in info && agentSessionStore.claimEphemeralWrite(agentId, 'turnRetryOffer', delivery)) {
     const value = info[SESSION_INFO_KEY.TurnRetryOffer]
     if (value === null) {
       chatStore.clearTurnRetryOffer(agentId)
@@ -368,7 +390,7 @@ export function handleAgentSessionInfo(
     if (retry)
       agentSessionStore.setModelAPIRetry(agentId, retry, delivery)
   }
-  if (info && SESSION_INFO_KEY.Compaction in info) {
+  if (info && SESSION_INFO_KEY.Compaction in info && agentSessionStore.claimEphemeralWrite(agentId, 'compaction', delivery)) {
     const value = info[SESSION_INFO_KEY.Compaction]
     if (value === null) {
       chatStore.clearLiveCompaction(agentId)
@@ -380,7 +402,7 @@ export function handleAgentSessionInfo(
         : {})
     }
   }
-  if (info && SESSION_INFO_KEY.PromptSuggestion in info) {
+  if (info && SESSION_INFO_KEY.PromptSuggestion in info && agentSessionStore.claimEphemeralWrite(agentId, 'promptSuggestion', delivery)) {
     const value = info[SESSION_INFO_KEY.PromptSuggestion]
     if (value === null) {
       chatStore.clearPromptSuggestion(agentId)
@@ -440,11 +462,17 @@ function messageMetadataDelivery(msg: AgentChatMessage, phase: CatchUpPhase, rep
  * The compaction scan asks the row's provider for its boundary and returns undefined when none exists.
  * Usage extraction additionally requires an AGENT-source row.
  */
-export function applyNotificationMetadata(agentId: string, msg: AgentChatMessage, parsed: ParsedMessageContent, stores: AgentMessageStores, catchUpPhase: CatchUpPhase, replayId = 0n): void {
+export function applyNotificationMetadata(
+  agentId: string,
+  msg: AgentChatMessage,
+  parsed: ParsedMessageContent,
+  stores: AgentMessageStores,
+  catchUpPhase: CatchUpPhase,
+  delivery = messageMetadataDelivery(msg, catchUpPhase, 0n),
+): void {
   if (msg.transcriptOnly || parsed.topLevel === null)
     return
   const { agentSessionStore, chatStore, metadata } = stores
-  const delivery = messageMetadataDelivery(msg, catchUpPhase, replayId)
   const plugin = providerFor(msg.agentProvider)
   const innerMsg = getInnerMessage(parsed)
   const innerType = innerMsg?.type as string | undefined
@@ -455,6 +483,7 @@ export function applyNotificationMetadata(agentId: string, msg: AgentChatMessage
     // Replay restores scalar history through receipts and retains canonical to-dos.
     if (catchUpPhase === 'live') {
       chatStore.todos.clear(agentId)
+      agentSessionStore.claimEphemeralWrite(agentId, 'compaction', delivery)
       chatStore.clearLiveCompaction(agentId)
       clearPerTurnLiveState(agentId, stores)
     }
@@ -541,12 +570,11 @@ export function handleResultDivider(
   parsed: ParsedMessageContent,
   stores: AgentMessageStores,
   catchUpPhase: CatchUpPhase,
-  replayId = 0n,
+  delivery = messageMetadataDelivery(msg, catchUpPhase, 0n),
 ): void {
   if (msg.transcriptOnly)
     return
   const { agentSessionStore, view } = stores
-  const delivery = messageMetadataDelivery(msg, catchUpPhase, replayId)
   // A live divider clears only turn-scoped model state so cross-turn running
   // tools keep their live output tails, permission checks, and output bytes.
   // Worker ProgressReset, agent inactivity, context clear, and disconnect
@@ -598,13 +626,15 @@ export function dropFinishedToolProgress(
   agentId: string,
   msg: AgentChatMessage,
   parsed: ParsedMessageContent,
-  chatStore: AgentMessageStores['chatStore'],
+  stores: Pick<AgentMessageStores, 'agentSessionStore' | 'chatStore'>,
 ): void {
   if (!msg.spanId)
     return
   // Use both the native session ID and span ID, as the progress writer and reader do.
-  if (resolvedSpanRole(parsed, msg.agentProvider) === 'result')
-    chatStore.dropToolProgress(agentId, messageSpanIdentity(msg))
+  if (resolvedSpanRole(parsed, msg.agentProvider) === 'result') {
+    stores.agentSessionStore.claimEphemeralWrite(agentId, `tool:${messageSpanKey(msg)}:finished`, { phase: 'live' })
+    stores.chatStore.dropToolProgress(agentId, messageSpanIdentity(msg))
+  }
 }
 
 /**
@@ -615,6 +645,8 @@ function clearTurnModelState(
   agentId: string,
   stores: Pick<AgentMessageStores, 'agentSessionStore' | 'chatStore'>,
 ): void {
+  stores.agentSessionStore.claimEphemeralWrite(agentId, 'turnRetryOffer', { phase: 'live' })
+  stores.agentSessionStore.claimEphemeralWrite(agentId, 'promptSuggestion', { phase: 'live' })
   stores.agentSessionStore.clearModelProgress(agentId)
   stores.chatStore.clearTurnRetryOffer(agentId)
   stores.chatStore.clearPromptSuggestion(agentId)
@@ -632,6 +664,7 @@ export function clearPerTurnLiveState(
 ): void {
   clearTurnModelState(agentId, stores)
   stores.agentSessionStore.clearOutputBytes(agentId)
+  stores.agentSessionStore.claimEphemeralWrite(agentId, 'toolsCleared', { phase: 'live' })
   stores.chatStore.clearToolProgress(agentId)
 }
 
@@ -650,28 +683,33 @@ export function handleAgentMessage(
   agentId: string,
   msg: AgentChatMessage,
   stores: AgentMessageStores,
-  catchUpPhase: CatchUpPhase,
-  replayId = 0n,
-  effectMode: 'apply-current-state' | 'retain-transcript' = 'apply-current-state',
-  replayCoveredThrough?: bigint,
+  ...options:
+    | [phase: 'catchingUp', replayId: bigint, effectMode: 'landed-page']
+    | [phase: CatchUpPhase, replayId?: bigint, effectMode?: 'apply-current-state' | 'retain-transcript', replayCoveredThrough?: bigint | undefined]
 ): void {
-  const { chatStore, view, selection } = stores
-  const applyCurrentState = effectMode === 'apply-current-state' && !msg.transcriptOnly
+  const [catchUpPhase, replayId = 0n, effectMode = 'apply-current-state', replayCoveredThrough] = options
+  const { chatStore, view, visibleKeyForTile } = stores
+  const applyCurrentState = effectMode !== 'retain-transcript' && !msg.transcriptOnly
 
   // Parse the received bytes once and share the result across the message handlers.
   // A parse failure yields an empty parsed value, so handlers that require a JSON object do nothing.
   const parsed = parseMessageContent(msg)
 
+  const delivery: SessionMetadataDelivery = effectMode === 'landed-page'
+    ? { phase: 'initial-history', replayId, seq: msg.seq }
+    : messageMetadataDelivery(msg, catchUpPhase, replayId)
+
   // Consume ephemeral agent_session_info before the persisted-message path.
   // That payload creates no transcript row.
-  if (handleAgentSessionInfo(agentId, parsed, stores, messageMetadataDelivery(msg, catchUpPhase, replayId), !applyCurrentState))
+  if (handleAgentSessionInfo(agentId, parsed, stores, delivery, !applyCurrentState))
     return
 
   // Apply notification metadata independently of transcript storage and display.
   if (applyCurrentState)
-    applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, replayId)
+    applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, delivery)
 
-  chatStore.addMessage(agentId, msg, replayCoveredThrough)
+  if (effectMode !== 'landed-page')
+    chatStore.addMessage(agentId, msg, replayCoveredThrough)
   const artifactTab = view.getAgentTab(agentId)
   if (artifactTab?.workerId && artifactTab.workspaceId && (msg.artifactDiscoveryFingerprint.length === 32 || msg.source === MessageSource.LEAPMUX)) {
     const prepared = prepareMessage(msg, { original: parsed })
@@ -695,13 +733,10 @@ export function handleAgentMessage(
 
   // A tool's result row means that the tool stopped. Clear its live progress and badge.
   if (applyCurrentState && catchUpPhase === 'live')
-    dropFinishedToolProgress(agentId, msg, parsed, chatStore)
-  // Trim history only when this agent is not its tile's selected tab.
-  // Compare the selected key with this agent's exact key.
-  // A truthiness check would treat every tile with any selected tab as visible and disable the history limit.
+    dropFinishedToolProgress(agentId, msg, parsed, stores)
+  // A selected pane can be hidden by a draft or the mobile layout.
   if (
-    selection.activeKeyForTile(view.getAgentTab(agentId)?.tileId ?? '')
-    !== tabKey({ type: TabType.AGENT, id: agentId })
+    !isTabOnScreen(artifactTab, stores.getActiveWorkspaceId(), visibleKeyForTile)
     && chatStore.getMessages(agentId).length > MAX_BACKGROUND_CHAT_MESSAGES
   ) {
     chatStore.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)
@@ -716,7 +751,7 @@ export function handleAgentMessage(
   // The provider plugin supplies result_divider classification.
   // The worker's activity transition controls the alert and badge separately.
   if (category.kind === 'result_divider')
-    handleResultDivider(agentId, msg, parsed, stores, catchUpPhase, replayId)
+    handleResultDivider(agentId, msg, parsed, stores, catchUpPhase, delivery)
 }
 
 /**
@@ -834,6 +869,7 @@ export function handleAgentInactive(
   replayId = 0n,
 ): void {
   stores.controlStore.clearProviderRequests(agentId)
+  stores.agentSessionStore.claimEphemeralWrite(agentId, 'compaction', { phase: 'live' })
   stores.chatStore.clearLiveCompaction(agentId)
   stores.agentSessionStore.clearModelAPIRetry(agentId, statusMetadataDelivery(catchUpPhase, replayId))
   clearPerTurnLiveState(agentId, stores)

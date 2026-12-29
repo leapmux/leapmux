@@ -75,13 +75,18 @@ describe('channelRelay', () => {
 
     const a = relay.ensureWebSocket()
     const b = relay.ensureWebSocket()
-    expect(a).toBe(b)
+    expect(a.ready).toBe(b.ready)
     sock.open()
-    await a
+    await a.ready
+    expect(a.isCurrent()).toBe(true)
+    expect(b.isCurrent()).toBe(true)
     expect(relay.isOpen()).toBe(true)
 
     relay.send(new Uint8Array([1, 2, 3]))
     expect(sock.sent).toHaveLength(1)
+    sock.close()
+    expect(a.isCurrent()).toBe(false)
+    expect(b.isCurrent()).toBe(false)
   })
 
   it('send throws when websocket is not open', () => {
@@ -105,7 +110,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const p = relay.ensureWebSocket()
+    const p = relay.ensureWebSocket().ready
     vi.advanceTimersByTime(100)
     await expect(p).rejects.toThrow(/timed out/)
   })
@@ -121,7 +126,7 @@ describe('channelRelay', () => {
       onCloseDrain: () => {},
       onFatalClose,
     })
-    const opening = relay.ensureWebSocket()
+    const opening = relay.ensureWebSocket().ready
 
     sock.readyState = WebSocket.CLOSED
     sock.emit('close', { code: 1008, reason: 'too_many_connections' })
@@ -131,7 +136,7 @@ describe('channelRelay', () => {
       code: 1008,
       reason: 'too_many_connections',
     })
-    await expect(relay.ensureWebSocket()).rejects.toThrow(/too many places/i)
+    await expect(relay.ensureWebSocket().ready).rejects.toThrow(/too many places/i)
   })
 
   it('routes length-prefixed frames to onFrame', async () => {
@@ -144,7 +149,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     sock.open()
     await open
 
@@ -169,7 +174,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     sock.open()
     await open
 
@@ -195,7 +200,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain,
     })
-    const open1 = relay.ensureWebSocket()
+    const open1 = relay.ensureWebSocket().ready
     sock1.open()
     await open1
 
@@ -208,7 +213,7 @@ describe('channelRelay', () => {
     onCloseDrain.mockClear()
     const sock2 = new FakeSocket()
     sockets.push(sock2)
-    const open2 = relay.ensureWebSocket()
+    const open2 = relay.ensureWebSocket().ready
     sock2.open()
     await open2
     sock1.emit('close', {})
@@ -231,7 +236,7 @@ describe('channelRelay', () => {
       onChannelOverflow,
       onCloseDrain: () => {},
     })
-    const open1 = relay.ensureWebSocket()
+    const open1 = relay.ensureWebSocket().ready
     sock1.open()
     await open1
 
@@ -241,7 +246,7 @@ describe('channelRelay', () => {
     expect(relay.isOpen()).toBe(true)
 
     sock1.close()
-    const open2 = relay.ensureWebSocket()
+    const open2 = relay.ensureWebSocket().ready
     sock2.open()
     await open2
     sock1.emit(CHANNEL_OVERFLOW_EVENT, { channelId: 'ch-stale' })
@@ -261,13 +266,13 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain,
     })
-    const open1 = relay.ensureWebSocket()
+    const open1 = relay.ensureWebSocket().ready
     sock1.open()
     await open1
 
     // Prior leaves OPEN but its close event is still queued; successor dial owns wsPromise.
     sock1.readyState = 2 // CLOSING
-    const open2 = relay.ensureWebSocket()
+    const open2 = relay.ensureWebSocket().ready
     expect(createCount).toBe(2)
     expect(sock2.readyState).toBe(0) // CONNECTING
 
@@ -275,7 +280,7 @@ describe('channelRelay', () => {
     expect(onCloseDrain).toHaveBeenCalledWith(true, undefined)
 
     // Successor dial must still complete; a further ensure dedups onto it.
-    const open3 = relay.ensureWebSocket()
+    const open3 = relay.ensureWebSocket().ready
     expect(open3).toBe(open2)
     sock2.open()
     await open2
@@ -296,12 +301,12 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open1 = relay.ensureWebSocket()
+    const open1 = relay.ensureWebSocket().ready
     sock1.open()
     await open1
 
     sock1.readyState = 2 // CLOSING
-    const open2 = relay.ensureWebSocket()
+    const open2 = relay.ensureWebSocket().ready
     sock2.open()
     await open2
 
@@ -330,7 +335,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const p = relay.ensureWebSocket()
+    const p = relay.ensureWebSocket().ready
     sock.emit('error', new ErrorEvent('error', { message: 'dial failed' }))
     await expect(p).rejects.toMatchObject({ source: 'transport', message: 'dial failed' })
     expect(relay.isOpen()).toBe(false)
@@ -346,7 +351,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     sock.open()
     await open
 
@@ -371,7 +376,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     relay.closeWebSocket()
     sock.open()
     await expect(open).rejects.toBeInstanceOf(ChannelError)
@@ -388,7 +393,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     sock.open()
     await open
 
@@ -413,7 +418,7 @@ describe('channelRelay', () => {
       onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
-    const open = relay.ensureWebSocket()
+    const open = relay.ensureWebSocket().ready
     sock.open()
     await open
     relay.closeWebSocket()
@@ -452,7 +457,7 @@ describe('channelRelay', () => {
 
     it('latches on 1008, reports the reason, and refuses to redial', async () => {
       const { relay, sockets, onCloseDrain, onFatalClose } = latchedRelay()
-      const open = relay.ensureWebSocket()
+      const open = relay.ensureWebSocket().ready
       sockets[0]!.open()
       await open
 
@@ -466,13 +471,13 @@ describe('channelRelay', () => {
 
       // Redialing cannot change a refusal, and the loops above retry on any
       // error -- so a second dial must not even be attempted.
-      await expect(relay.ensureWebSocket()).rejects.toThrow(/too many places/i)
+      await expect(relay.ensureWebSocket().ready).rejects.toThrow(/too many places/i)
       expect(sockets).toHaveLength(1)
     })
 
     it('reports a fatal close once, however many sockets it closes', async () => {
       const { relay, sockets, onFatalClose } = latchedRelay()
-      const open = relay.ensureWebSocket()
+      const open = relay.ensureWebSocket().ready
       sockets[0]!.open()
       await open
 
@@ -485,7 +490,7 @@ describe('channelRelay', () => {
 
     it('leaves an ordinary close recoverable', async () => {
       const { relay, sockets, onCloseDrain, onFatalClose } = latchedRelay()
-      const open = relay.ensureWebSocket()
+      const open = relay.ensureWebSocket().ready
       sockets[0]!.open()
       await open
 
@@ -496,23 +501,23 @@ describe('channelRelay', () => {
       expect(onFatalClose).not.toHaveBeenCalled()
       expect(onCloseDrain).toHaveBeenCalledWith(false, undefined)
 
-      const redial = relay.ensureWebSocket()
+      const redial = relay.ensureWebSocket().ready
       sockets[1]!.open()
       await expect(redial).resolves.toBeUndefined()
     })
 
     it('clears the latch on an explicit teardown, so a new sign-in can dial', async () => {
       const { relay, sockets } = latchedRelay()
-      const open = relay.ensureWebSocket()
+      const open = relay.ensureWebSocket().ready
       sockets[0]!.open()
       await open
       sockets[0]!.readyState = 3
       sockets[0]!.emit('close', { code: 1008, reason: 'too_many_connections' })
-      await expect(relay.ensureWebSocket()).rejects.toThrow(ChannelError)
+      await expect(relay.ensureWebSocket().ready).rejects.toThrow(ChannelError)
 
       relay.closeWebSocket()
 
-      const redial = relay.ensureWebSocket()
+      const redial = relay.ensureWebSocket().ready
       sockets[sockets.length - 1]!.open()
       await expect(redial).resolves.toBeUndefined()
     })

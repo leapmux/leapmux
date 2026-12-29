@@ -65,6 +65,7 @@ function watchAgentState(entry: Pick<WatchAgentEntry, 'agentId' | 'replayId'>) {
 function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaChannel>[1]): FakeHandle {
   let requestId = initialId
   const requests = new Map<bigint, WatchEventsRequest>()
+  let terminalIds: string[] = []
   let registered = new Map<string, { agentId: string, replayId: bigint }>()
   if (opening)
     requests.set(initialId, create(WatchEventsRequestSchema, opening))
@@ -84,6 +85,10 @@ function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaCh
       if (resp.event.case === 'updateAck' && !Object.hasOwn(resp.event.value, 'agentStates')) {
         const ack = resp.event.value
         const applied = requests.get(ack.updateId)
+        if (applied && !ack.rejectedTerminals.some(entry => entry.reason === WatchRejectionReason.LOOKUP_FAILED)) {
+          const refused = new Set(ack.rejectedTerminals.map(entry => entry.entityId))
+          terminalIds = applied.terminals.map(entry => entry.terminalId).filter(id => !refused.has(id))
+        }
         // Model the Worker registry. A failed agent lookup keeps its prior state.
         if (applied && !ack.rejectedAgents.some(entry => entry.reason === WatchRejectionReason.LOOKUP_FAILED)) {
           const refused = new Set(ack.rejectedAgents.map(entry => entry.entityId))
@@ -100,6 +105,7 @@ function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaCh
             case: 'updateAck',
             value: {
               ...ack,
+              terminalIds,
               agentStates: [
                 ...registered.values(),
               ].map(watchAgentState),
@@ -153,30 +159,52 @@ describe('useWatchEventsStreams', () => {
     await Promise.resolve()
   }
 
-  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onHandleRetired' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
+  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onTerminalInterestChanged' | 'onHandleRetired' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
     return createRoot((dispose) => {
       disposeRoot = dispose
       const harness = installTestLayoutBridge({ workspaceId: WS })
       const stores = createTestTabStores(WS)
       const plans = createMemo(plansFn)
       const hook = useWatchEventsStreams({
+        ...opts,
         view: stores.view,
         plans,
         onEvent: opts.onEvent ?? (() => {}),
-        ...(opts.onHandleRetired
-          ? { onHandleRetired: opts.onHandleRetired }
-          : {}),
         onPromoted: opts.onPromoted ?? (() => {}),
-        ...(opts.onReplayRequested
-          ? { onReplayRequested: opts.onReplayRequested }
-          : {}),
-        ...(opts.onReplayRetired
-          ? { onReplayRetired: opts.onReplayRetired }
-          : {}),
       })
       return { harness, stores, dispose, hook }
     })
   }
+
+  it('retains possible terminals until the newest acknowledgment reports the actual set', async () => {
+    const [terminal, select] = createSignal('X')
+    let interest: string[] = []
+    mount(() => new Map([['w1', {
+      agents: [],
+      terminals: create(WatchEventsRequestSchema, { terminals: [{ terminalId: terminal() }] }).terminals,
+    }]]), { onTerminalInterestChanged: (_, ids) => { interest = [...ids] } })
+    await flush()
+    const h = handles[0]!
+    const ack = (updateId: bigint, terminalIds: string[], failed = false) => h._emit(create(WatchEventsResponseSchema, {
+      event: { case: 'updateAck', value: {
+        updateId,
+        terminalIds,
+        rejectedTerminals: failed ? [{ entityId: 'Z', reason: WatchRejectionReason.LOOKUP_FAILED }] : [],
+      } },
+    }))
+    ack(h._requestId(), ['X'])
+    select('Y')
+    await flush()
+    const y = h._requestId()
+    select('Z')
+    await flush()
+    ack(y, ['Y'])
+    expect(interest).toEqual(['X', 'Y', 'Z'])
+    ack(h._requestId(), ['Y'], true)
+    expect(interest).toEqual(['Y'])
+    h._end()
+    expect(interest).toEqual([])
+  })
 
   function identityPlans(identity: string, cursorSeq = 7n): Map<string, WatchPlan> {
     return new Map([
@@ -193,7 +221,6 @@ describe('useWatchEventsStreams', () => {
             create(WatchAgentEntrySchema, { agentId: 'sibling-1' }),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
           agentReplayIdentities: new Map([
             ['child-1', identity],
             ['sibling-1', 'sibling-root'],
@@ -509,7 +536,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
       [
@@ -519,7 +545,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -562,7 +587,6 @@ describe('useWatchEventsStreams', () => {
             } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested })
@@ -575,7 +599,7 @@ describe('useWatchEventsStreams', () => {
     expect(entry.cursorSeq).toBe(17n)
     expect(requested).toHaveBeenCalledWith('w1', request.updateId, [
       expect.objectContaining({ agentId: 'a1', cursorSeq: entry.cursorSeq, replay: WatchReplayMode.AFTER_CURSOR_OR_NONE }),
-    ], new Map())
+    ], new Map(), new Map([['a1', expect.any(AbortSignal)]]))
   })
 
   it('requests promotion replay before the update reaches the transport', async () => {
@@ -593,7 +617,6 @@ describe('useWatchEventsStreams', () => {
               ]
             : [],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), {
@@ -623,7 +646,6 @@ describe('useWatchEventsStreams', () => {
               : []),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested })
@@ -661,7 +683,6 @@ describe('useWatchEventsStreams', () => {
               : []),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested })
@@ -707,7 +728,6 @@ describe('useWatchEventsStreams', () => {
               ]
             : [],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -741,7 +761,6 @@ describe('useWatchEventsStreams', () => {
               : []),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRetired: retired })
@@ -773,6 +792,22 @@ describe('useWatchEventsStreams', () => {
     expect(retired).toHaveBeenCalledWith('w1', openingId, ['a1'], 'rejected')
   })
 
+  it('reads the current terminal cursor at each dial without restarting on output', async () => {
+    let cursor = 7n
+    const options = { readTerminalOffset: () => cursor, onEvent: vi.fn() }
+    mount(() => new Map([['w1', {
+      agents: [],
+      terminals: create(WatchEventsRequestSchema, { terminals: [{ terminalId: 't', afterOffset: cursor }] }).terminals,
+    }]]), options)
+    await flush()
+    cursor = 200000n
+    expect(handles[0]!.update).not.toHaveBeenCalled()
+    handles[0]!._end()
+    await vi.advanceTimersByTimeAsync(1000)
+    const calls = vi.mocked(watchEventsViaChannel).mock.calls
+    expect(calls.map(([, request]) => request.terminals?.[0]?.afterOffset)).toEqual([7n, cursor])
+  })
+
   it('opens a new replay receipt after reconnect and ignores old handle closure', async () => {
     const requested = vi.fn()
     const retired = vi.fn()
@@ -784,7 +819,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
@@ -819,7 +853,6 @@ describe('useWatchEventsStreams', () => {
               ]
             : [],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRetired: retired })
@@ -841,7 +874,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRetired: retired })
@@ -874,7 +906,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ])
@@ -899,7 +930,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onPromoted: promoted })
@@ -922,7 +952,6 @@ describe('useWatchEventsStreams', () => {
         {
           agents: [entry],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested })
@@ -949,7 +978,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
@@ -980,7 +1008,6 @@ describe('useWatchEventsStreams', () => {
               : []),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
@@ -1020,7 +1047,6 @@ describe('useWatchEventsStreams', () => {
                 { terminalId: 't1', afterOffset: 0n } as never,
               ]
             : [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired, onEvent })
@@ -1063,7 +1089,7 @@ describe('useWatchEventsStreams', () => {
     expect(requested).toHaveBeenCalledTimes(2)
     expect(requested).toHaveBeenLastCalledWith('w1', handles[0]!._requestId(), [
       expect.objectContaining({ agentId: 'a1' }),
-    ], new Map())
+    ], new Map(), new Map([['a1', expect.any(AbortSignal)]]))
   })
 
   it.each([
@@ -1106,7 +1132,6 @@ describe('useWatchEventsStreams', () => {
                 { terminalId: 't1', afterOffset: 0n } as never,
               ]
             : [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRetired: retired })
@@ -1168,7 +1193,6 @@ describe('useWatchEventsStreams', () => {
               : []),
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
@@ -1182,13 +1206,13 @@ describe('useWatchEventsStreams', () => {
         'w1',
         requested.mock.calls[0]?.[1],
         ['a1'],
-        'closed',
+        'shutdown',
       ],
       [
         'w1',
         requested.mock.calls[1]?.[1],
         ['a2'],
-        'closed',
+        'shutdown',
       ],
     ])
     expect(handles[0]!.close).toHaveBeenCalledOnce()
@@ -1205,7 +1229,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a3' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
@@ -1216,7 +1239,7 @@ describe('useWatchEventsStreams', () => {
     const lateHandle = makeHandle()
     resolveOpen(lateHandle)
     await flush()
-    expect(retired).toHaveBeenLastCalledWith('w1', lastRequestId, ['a3'], 'closed')
+    expect(retired).toHaveBeenLastCalledWith('w1', lastRequestId, ['a3'], 'shutdown')
     expect(lateHandle.close).toHaveBeenCalledOnce()
   })
 
@@ -1232,7 +1255,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ])
@@ -1260,7 +1282,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ])
@@ -1288,7 +1309,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -1337,7 +1357,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]), { onEvent, onHandleRetired })
@@ -1397,7 +1416,6 @@ describe('useWatchEventsStreams', () => {
                 : []),
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]))
@@ -1428,7 +1446,6 @@ describe('useWatchEventsStreams', () => {
               ]
             : [],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -1460,7 +1477,6 @@ describe('useWatchEventsStreams', () => {
               ]
             : [],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -1534,7 +1550,6 @@ describe('useWatchEventsStreams', () => {
       plans.set('w2', {
         agents: [],
         terminals: [],
-        terminalResync: new Set(),
       })
       return plans
     })
@@ -1625,7 +1640,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -1656,7 +1670,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -1689,7 +1702,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -1726,7 +1738,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -1780,7 +1791,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ]),
@@ -1831,7 +1841,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ]),
@@ -1865,7 +1874,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -1899,7 +1907,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
       [
@@ -1909,7 +1916,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -1949,7 +1955,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
       [
@@ -1959,7 +1964,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -2012,7 +2016,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2075,7 +2078,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2116,7 +2118,6 @@ describe('useWatchEventsStreams', () => {
                 { agentId: 'a1' } as never,
               ],
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ]),
@@ -2219,7 +2220,6 @@ describe('useWatchEventsStreams', () => {
             {
               agents: agents().map(agentId => ({ agentId }) as never),
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ]),
@@ -2256,7 +2256,6 @@ describe('useWatchEventsStreams', () => {
             {
               agents: agents().map(agentId => ({ agentId }) as never),
               terminals: [],
-              terminalResync: new Set<string>(),
             },
           ],
         ]),
@@ -2320,7 +2319,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2356,7 +2354,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2402,7 +2399,6 @@ describe('useWatchEventsStreams', () => {
                 ]
               : [],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]))
@@ -2448,7 +2444,6 @@ describe('useWatchEventsStreams', () => {
                 ]
               : [],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]))
@@ -2496,7 +2491,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
       [
@@ -2506,7 +2500,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -2529,7 +2522,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -2548,7 +2540,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2589,7 +2580,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2630,7 +2620,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2665,7 +2654,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2738,7 +2726,6 @@ describe('useWatchEventsStreams', () => {
                 ]
               : [],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]))
@@ -2783,7 +2770,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2842,7 +2828,6 @@ describe('useWatchEventsStreams', () => {
               { agentId: 'a1' } as never,
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2884,7 +2869,6 @@ describe('useWatchEventsStreams', () => {
                 : []),
             ],
             terminals: [],
-            terminalResync: new Set<string>(),
           },
         ],
       ]),
@@ -2978,7 +2962,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
       [
@@ -2988,7 +2971,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a2' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))
@@ -3016,7 +2998,6 @@ describe('useWatchEventsStreams', () => {
             { agentId: 'a1' } as never,
           ],
           terminals: [],
-          terminalResync: new Set<string>(),
         },
       ],
     ]))

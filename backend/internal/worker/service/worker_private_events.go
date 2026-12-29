@@ -9,9 +9,12 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/coder/quartz"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 const (
@@ -91,19 +94,31 @@ func (l *clientAckLRU) get(clientID string) uint64 {
 
 // PrivateSubscribeOptions configures one WatchWorkerPrivateEvents subscription.
 type PrivateSubscribeOptions struct {
-	ClientID    string
-	Domains     map[leapmuxv1.WorkerStateDomain]bool
-	AgentIDs    map[string]bool
-	TerminalIDs map[string]bool
-	Visible     func(*leapmuxv1.WorkerPrivateEvent) bool
+	caller           channel.Caller
+	BatchSnapshot    bool
+	PriorityTabID    string
+	ReadPriority     func(context.Context) *leapmuxv1.WorkerStateUpdate
+	MaxPayloadBudget int
+	CheckpointID     string
+	WorkerBootID     string
+	presets          map[leapmuxv1.AgentProvider][]*leapmuxv1.PermissionPreset
+	ClientID         string
+	Domains          map[leapmuxv1.WorkerStateDomain]bool
+	AgentIDs         map[string]bool
+	TerminalIDs      map[string]bool
+	Visible          func(*leapmuxv1.WorkerPrivateEvent) bool
 }
 
 // PrivateSnapshotResult carries the state updates produced by a snapshot pass
 // together with the per-entity version map captured immediately before each
 // domain's read.
 type PrivateSnapshotResult struct {
-	Updates  []*leapmuxv1.WorkerStateUpdate
-	Versions map[privateStateKey]uint64
+	activityIncomplete     bool
+	payloadsIncomplete     bool
+	priorityPayloadPresent bool
+	payloadCaptureRev      uint64
+	Updates                []*leapmuxv1.WorkerStateUpdate
+	Versions               map[privateStateKey]uint64
 }
 
 // PrivateEventsBus is the worker-local coalescing pub/sub for E2EE-only
@@ -115,6 +130,7 @@ type PrivateSnapshotResult struct {
 // oldest non-critical notifications first and cancels with
 // errPrivateEventOverflow only on extreme critical command floods.
 type PrivateEventsBus struct {
+	checkpoints    privateCheckpoints
 	workerBootID   string
 	publishStripes [64]sync.Mutex
 
@@ -128,6 +144,7 @@ type PrivateEventsBus struct {
 }
 
 type privateEventSubscriber struct {
+	owner       userid.UserID
 	clientID    string
 	domains     map[leapmuxv1.WorkerStateDomain]bool
 	agentIDs    map[string]bool
@@ -150,6 +167,7 @@ var errPrivateEventOverflow = errors.New("the private event subscription fell be
 func NewPrivateEventsBus() *PrivateEventsBus {
 	return &PrivateEventsBus{
 		workerBootID:   id.Generate(),
+		checkpoints:    privateCheckpoints{clock: quartz.NewReal(), entries: make(map[string]*privateCheckpoint)},
 		subscribers:    make(map[string]map[string]*privateEventSubscriber),
 		entityVersions: make(map[leapmuxv1.WorkerStateDomain]map[string]uint64),
 		clientAcks:     make(map[string]*clientAckLRU),
@@ -184,17 +202,22 @@ func (b *PrivateEventsBus) LockEntityPublish(domain leapmuxv1.WorkerStateDomain,
 // under b.mu.RLock(). Call immediately BEFORE reading domain's backing store
 // during a bootstrap snapshot.
 func (b *PrivateEventsBus) SnapshotDomainVersions(domain leapmuxv1.WorkerStateDomain) map[privateStateKey]uint64 {
+	versions, _ := b.captureDomainVersions(domain)
+	return versions
+}
+
+func (b *PrivateEventsBus) captureDomainVersions(domain leapmuxv1.WorkerStateDomain) (map[privateStateKey]uint64, uint64) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	domMap := b.entityVersions[domain]
 	if len(domMap) == 0 {
-		return nil
+		return nil, b.rev
 	}
 	out := make(map[privateStateKey]uint64, len(domMap))
 	for entityKey, v := range domMap {
 		out[privateStateKey{domain: domain, entityKey: entityKey}] = v
 	}
-	return out
+	return out, b.rev
 }
 
 // ClientAck returns the highest acknowledged client sequence for (owner, clientID).
@@ -235,6 +258,7 @@ func (b *PrivateEventsBus) Stop() {
 		return
 	}
 	b.closed = true
+	b.checkpoints.stop()
 	for _, subscribers := range b.subscribers {
 		for _, sub := range subscribers {
 			sub.cancel(nil)
@@ -702,10 +726,10 @@ func (b *PrivateEventsBus) PublishTerminalState(owner userid.UserID, level *leap
 	}, clientID, clientSeq)
 }
 
-func (b *PrivateEventsBus) PublishTerminalRemoved(owner userid.UserID, terminalID string, isQuake bool) {
+func (b *PrivateEventsBus) PublishTerminalRemoved(owner userid.UserID, removed *leapmuxv1.TerminalStateRemoved) {
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TerminalRemoved{
-			TerminalRemoved: &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID, IsQuake: isQuake},
+			TerminalRemoved: removed,
 		},
 	})
 }
@@ -930,6 +954,7 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	sub := &privateEventSubscriber{
+		owner:        owner,
 		clientID:     opts.ClientID,
 		domains:      opts.Domains,
 		agentIDs:     opts.AgentIDs,
@@ -968,34 +993,43 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 		b.mu.Unlock()
 	}()
 
+	read := func() (PrivateSnapshotResult, error) {
+		if snapshotFn == nil {
+			return PrivateSnapshotResult{}, nil
+		}
+		return snapshotFn(ctx, owner)
+	}
 	var snap PrivateSnapshotResult
-	if snapshotFn != nil {
-		var err error
-		snap, err = snapshotFn(ctx, owner)
-		if err != nil {
-			return err
+	var err error
+	var token string
+	var completed bool
+	defer func() { b.checkpoints.retire(token, completed) }()
+	if opts.BatchSnapshot {
+		sender := &privateBatchSender{ctx: ctx, send: sendFn, rev: snapshotRev, ack: snapshotAckedSeq, budget: opts.MaxPayloadBudget}
+		base := b.checkpoints.claim(owner, b.workerBootID, opts)
+		snap, err = sub.sendPrivateSnapshot(sender, opts, read, base)
+		if err == nil && ctx.Err() == nil {
+			token = b.checkpoints.admit(sender.checkpoint)
+		}
+	} else {
+		snap, err = read()
+		if err == nil {
+			for _, update := range snap.Updates {
+				if ctx.Err() != nil {
+					break
+				}
+				if !sub.authorized(update) {
+					continue
+				}
+				evt := &leapmuxv1.WorkerPrivateEvent{Rev: snapshotRev, AckedClientSeq: snapshotAckedSeq, Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: update}}
+				if err = sendFn(ctx, evt); err != nil {
+					break
+				}
+			}
 		}
 	}
-
-	for _, update := range snap.Updates {
-		if ctx.Err() != nil {
-			break
-		}
-		key, ok := classifyWorkerStateUpdate(update)
-		if !ok {
-			continue
-		}
-		if !sub.matchesStateUpdate(key.domain, update) {
-			continue
-		}
-		evt := &leapmuxv1.WorkerPrivateEvent{
-			Rev:            snapshotRev,
-			AckedClientSeq: snapshotAckedSeq,
-			Payload:        &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: update},
-		}
-		if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
-			return err
-		}
+	if err != nil && ctx.Err() == nil {
+		return err
 	}
 
 	if ctx.Err() == nil {
@@ -1006,14 +1040,20 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 				StateUpdate: &leapmuxv1.WorkerStateUpdate{
 					Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{
 						BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{
-							WorkerBootId: b.workerBootID,
+							WorkerBootId:       b.workerBootID,
+							CheckpointId:       token,
+							PayloadsIncomplete: snap.payloadsIncomplete,
 						},
 					},
 				},
 			},
 		}
-		if err := sendFn(ctx, bootEvt); err != nil && ctx.Err() == nil {
-			return err
+		if err := sendFn(ctx, bootEvt); err != nil {
+			if ctx.Err() == nil {
+				return err
+			}
+		} else {
+			completed = true
 		}
 	}
 
@@ -1022,6 +1062,11 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	// bootstrap frame reported.
 	sub.mu.Lock()
 	for key, entry := range sub.pendingState {
+		// Revocation deletes the payload version. A later registration can
+		// reuse it, so only a publication before capture can be redundant.
+		if key.domain == leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS && entry.rev > snap.payloadCaptureRev {
+			continue
+		}
 		snapVer := snap.Versions[key]
 		if entry.entityVer != 0 && entry.entityVer <= snapVer && entry.ackedSeq <= snapshotAckedSeq {
 			delete(sub.pendingState, key)
@@ -1090,6 +1135,7 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 				if ctx.Err() != nil {
 					break
 				}
+				b.checkpoints.markDirty(token, entry.update)
 				evt := &leapmuxv1.WorkerPrivateEvent{
 					Rev:            entry.rev,
 					AckedClientSeq: frameAcks[i],

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -15,19 +16,15 @@ import (
 // replaySink sends catch-up events to one subscriber and stops as soon
 // as the transport underneath it dies.
 //
-// The catch-up burst is the largest group that the worker sends. The worker sends
-// a CatchUpStart and up to contracts.MessagePageLimit messages for each agent.
-// It then sends a to-do refresh, a status, each pending control request, and a
-// CatchUpComplete. Each terminal gets a screen snapshot and a status. Each send used to
-// discard its error, so a client that dropped at the start of a page
-// refresh had the worker marshal, encrypt and hand every remaining event
-// to a transport that was already gone, and only the next LIVE broadcast
-// noticed.
+// The Worker sends a CatchUpStart, the requested page or rows, then
+// independent state snapshots. A transport failure stops the whole burst.
+// An oversized event skips only that event on a row-by-row replay. For an
+// initial page, the sink reports a scoped failure in place of completion.
+// A failure to send even that refusal ends the stream.
 //
-// Latching the first transport failure is what makes the rest of the
-// burst free. A per-message rejection (channel.ErrMessageRejected) does
-// NOT latch: the channel is healthy and the next event may well fit, so
-// treating it as fatal would abandon a replay over one oversized message.
+// Each terminal gets a screen snapshot and a status. Before the transport
+// check, a disconnect during a burst left the Worker preparing every
+// remaining event for a client that had already gone.
 //
 // The watch session owns the sink, but a replayed terminal status is sent by
 // whichever goroutine drains that terminal's status queue (see
@@ -36,7 +33,10 @@ import (
 type replaySink struct {
 	sender   channel.ResponseWriter
 	replayID uint64
-	onRetire func()
+	// Each initial replay owns these fields on its own goroutine.
+	initial     bool
+	failedParts []*leapmuxv1.ReplayFailure
+	onRetire    func()
 	// current reports whether the session that the replay serves still serves
 	// its stream. A nil current serves no session.
 	current func() bool
@@ -58,8 +58,18 @@ func (s *replaySink) send(resp *leapmuxv1.WatchEventsResponse) {
 	if !s.alive() {
 		return
 	}
+	if s.initial {
+		s.sendInitial(resp)
+		return
+	}
 	err := broadcastWatchEvent(s.sender, resp)
 	if err == nil {
+		return
+	}
+	// A subscriber waiting for the screen before applying an exit cannot
+	// recover from a missing completion marker on the same stream.
+	if resp.GetTerminalEvent().GetData().GetReplayComplete() {
+		s.retire(err)
 		return
 	}
 	// Match live broadcast: keep replaying after a per-message size reject,
@@ -74,8 +84,45 @@ func (s *replaySink) send(resp *leapmuxv1.WatchEventsResponse) {
 	}
 }
 
-// fail reports a replay preparation error and stops this exact stream.
-// Fix the failure before delivery so synchronous reentry cannot continue the burst.
+// Keep the newest contiguous rows. The size includes the replay origin and
+// both enclosing messages, whose length prefixes change as the page shrinks.
+func fitInitialPage(resp *leapmuxv1.WatchEventsResponse, budget int) bool {
+	if budget <= 0 || proto.Size(resp) <= budget {
+		return true
+	}
+	page := resp.GetAgentEvent().GetInitialPage()
+	if page == nil {
+		return false
+	}
+	// The replay reads these lists again after the transcript. Leave
+	// them off the page when they would displace its newest message.
+	rows, hasMore := page.Messages, page.HasMore
+	if len(rows) > 1 {
+		page.Messages = rows[len(rows)-1:]
+		page.HasMore = true
+	}
+	detachLists := proto.Size(resp) > budget
+	page.Messages, page.HasMore = rows, hasMore
+	if detachLists {
+		page.Todos = nil
+		page.BackgroundTasks = nil
+		if proto.Size(resp) <= budget {
+			return true
+		}
+	}
+	if len(rows) < 2 {
+		return false
+	}
+	page.HasMore = true
+	skip := sort.Search(len(rows), func(i int) bool {
+		page.Messages = rows[i:]
+		return proto.Size(resp) <= budget
+	})
+	page.Messages = rows[skip:]
+	return skip < len(rows)
+}
+
+// A failed row-by-row replay must stop before the next row.
 func (s *replaySink) fail(err error) {
 	if s.retire(err) {
 		sendInternalError(s.sender, "failed to prepare transcript replay")
@@ -208,7 +255,22 @@ func (svc *Service) replayTerminalCatchUp(
 	// cold-subscribing. Every WatchEvents catch-up frame sets
 	// replay_complete=true even when data is empty so subscribers can order
 	// catch-up before live chunks.
+	send := func(screen *leapmuxv1.TerminalData) {
+		screen.ReplayComplete = true
+		sink.send(&leapmuxv1.WatchEventsResponse{
+			Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
+				TerminalEvent: &leapmuxv1.TerminalEvent{
+					TerminalId: termID,
+					Event:      &leapmuxv1.TerminalEvent_Data{Data: screen},
+				},
+			},
+		})
+	}
 	var screen *leapmuxv1.TerminalData
+	source := row.watchScreen
+	if source == nil {
+		source = svc.Terminals.ScreenSource(termID)
+	}
 	if interest.GetScreenGeometry() {
 		if replay, ok := svc.Terminals.ScreenReplaySince(
 			termID,
@@ -223,14 +285,14 @@ func (svc *Service) replayTerminalCatchUp(
 				ScreenTimeline: terminalScreenTimelineProto(&replay.Timeline),
 			}
 		}
-	} else if data, endOffset, isSnapshot, ok := svc.Terminals.ScreenSnapshotSince(termID, interest.GetAfterOffset()); ok {
-		screen = &leapmuxv1.TerminalData{
-			Data:       data,
-			EndOffset:  endOffset,
-			IsSnapshot: isSnapshot,
-		}
 	}
-	if screen == nil {
+	if !interest.GetScreenGeometry() && source != nil {
+		source.DeliverSnapshot(interest.GetAfterOffset(), interest.GetResyncId() != 0, func(data []byte, end int64, snapshot bool) {
+			send(&leapmuxv1.TerminalData{Data: data, EndOffset: end, IsSnapshot: snapshot})
+		})
+	} else if screen != nil {
+		send(screen)
+	} else {
 		screen = &leapmuxv1.TerminalData{}
 		afterOffset := interest.GetAfterOffset()
 		if afterOffset <= 0 && len(row.Screen) > 0 {
@@ -248,16 +310,8 @@ func (svc *Service) replayTerminalCatchUp(
 			// carries no native geometry cursor.
 			screen.ScreenTimeline = &leapmuxv1.TerminalScreenTimeline{}
 		}
+		send(screen)
 	}
-	screen.ReplayComplete = true
-	sink.send(&leapmuxv1.WatchEventsResponse{
-		Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
-			TerminalEvent: &leapmuxv1.TerminalEvent{
-				TerminalId: termID,
-				Event:      &leapmuxv1.TerminalEvent_Data{Data: screen},
-			},
-		},
-	})
 
 	// Replay current startup status so a subscriber that joins after
 	// READY / STARTUP_FAILED was broadcast still converges (the prior
@@ -272,7 +326,11 @@ func (svc *Service) replayTerminalCatchUp(
 	// EXITED over a restarted shell, or a spinner after a failed startup. The
 	// derive runs inside the queue's lock for the same reason. The screen data
 	// above stays outside, because the client orders it by offset.
-	svc.Watchers.ReplayTerminalStatus(termID, sink, func() *leapmuxv1.TerminalEvent {
-		return svc.derivedTerminalStatusEvent(&row, interest.GetScreenGeometry())
+	svc.Watchers.ReplayTerminalStatus(termID, sink, func() terminalStatusFrame {
+		item := svc.derivedTerminalStatusEvent(&row, interest.GetScreenGeometry())
+		if row.IsQuake && source != nil && item.event.GetShellInstanceId() == "" {
+			item.event.ShellInstanceId = source.ShellID
+		}
+		return item
 	})
 }

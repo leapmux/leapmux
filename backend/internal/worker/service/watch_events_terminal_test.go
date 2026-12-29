@@ -407,7 +407,7 @@ func TestReplayTerminalCatchUpStatesTheDerivedStatus(t *testing.T) {
 			rec := terminalRecordFromDB(row)
 
 			// Verify derived status and PrivateEvents TerminalStateLevel for all 5 states.
-			derived := svc.derivedTerminalStatusEvent(&rec, false)
+			derived := svc.derivedTerminalStatusEvent(&rec, false).event
 			require.NotNil(t, derived.GetStatusChange())
 			assert.Equal(t, tc.wantStatus.String(), derived.GetStatusChange().GetStatus().String())
 			assert.Equal(t, tc.wantError, derived.GetStatusChange().GetStartupError())

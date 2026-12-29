@@ -1,16 +1,20 @@
+import type { LayoutRuntime } from './useLayoutRuntime'
 import type {
   AccountStateChanged,
   UserSyncBootstrap,
   UserSyncDelta,
   WatchUserEvent,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { ActiveClientStore } from '~/lib/presence/activeClient'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { fromBinary } from '@bufbuild/protobuf'
 import { batch, createEffect, createSignal, on, onCleanup } from 'solid-js'
 import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import {
+  DEFAULT_MAX_MESSAGE_SIZE,
   WS_PARAM_CLIENT_ID,
+  WS_PARAM_LAYOUT_SYNC,
   WS_PARAM_WORKSPACE_IDS,
   WS_SUBPROTOCOL_USER_EVENTS_RELAY,
   WS_USER_EVENTS_ROUTE,
@@ -18,6 +22,7 @@ import {
 import { WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { KEY_USER_EVENTS_RELAY_SEQ } from '~/lib/browserStorage'
 import { unframeBytes } from '~/lib/channelFraming'
+import { applyLayoutRecords, decodeLayoutRecords } from '~/lib/layout/layoutSync'
 import { createLogger } from '~/lib/logger'
 import { createPersistedSeq } from '~/lib/persistedSeq'
 import { createExponentialBackoff } from '~/lib/retry'
@@ -57,11 +62,12 @@ export interface UseUserEventsOpts {
   /** Optional readiness gate before opening the WebSocket. */
   ready?: () => boolean
   /** Optional override for the WebSocket URL builder (tests). */
-  buildWsUrl?: (workspaceIds: string[], clientId: string) => string
+  buildWsUrl?: (workspaceIds: string[], clientId: string, layoutSync: string) => string
+  layoutStream?: LayoutRuntime['layoutStream']
   /** Called when the Hub pushes the initial authoritative sync bootstrap. */
-  onSyncBootstrap?: (bootstrap: UserSyncBootstrap) => void
+  onSyncBootstrap?: (bootstrap: UserSyncBootstrap, next?: LayoutBaseline) => void
   /** Called when the Hub pushes a coalesced sync delta. */
-  onSyncDelta?: (delta: UserSyncDelta) => void
+  onSyncDelta?: (delta: UserSyncDelta, next?: LayoutBaseline) => void
   /** Called when the Hub notifies that a secondary account-state domain changed. */
   onAccountStateChanged?: (changed: AccountStateChanged) => void
   /** Called whenever bootstrap carries `subscriber_client_id`. */
@@ -141,7 +147,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     closeActiveTransport()
   }
 
-  const dispatchEvent = (evt: WatchUserEvent): 'ok' | 'stale-bootstrap' => {
+  const dispatchEvent = (evt: WatchUserEvent, current: () => boolean, next?: LayoutBaseline): 'ok' | 'stale-bootstrap' => {
     const e = evt.event
     switch (e.case) {
       case 'bootstrap': {
@@ -154,28 +160,41 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
           })
           return 'stale-bootstrap'
         }
-        lastObservedRev = e.value.rev
-        reconnectBackoff.reset(RECONNECT_KEY)
         batch(() => {
-          if (e.value.subscriberClientId)
+          if (e.value.subscriberClientId) {
             safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
+            if (!current())
+              return
+          }
           opts.activeClient.update(e.value.activeClientId)
-          safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
+          opts.onSyncBootstrap?.(e.value, next)
+          if (!current())
+            return
+          if (next)
+            opts.layoutStream?.accept(next)
+          lastObservedRev = e.value.rev
+          reconnectBackoff.reset(RECONNECT_KEY)
           setBootstrapped(true)
         })
         return 'ok'
       }
       case 'delta': {
         if (lastObservedRev !== null && e.value.rev < lastObservedRev) {
+          if (next)
+            return 'stale-bootstrap'
           log.warn('dropping regressive sync delta rev', {
             expectedAtLeast: lastObservedRev.toString(),
             got: e.value.rev.toString(),
           })
           return 'ok'
         }
-        lastObservedRev = e.value.rev
         batch(() => {
-          safeCallListener('delta', () => opts.onSyncDelta?.(e.value))
+          opts.onSyncDelta?.(e.value, next)
+          if (!current())
+            return
+          if (next)
+            opts.layoutStream?.accept(next)
+          lastObservedRev = e.value.rev
         })
         return 'ok'
       }
@@ -214,16 +233,21 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
       ? (opts.accountKey() ?? '')
       : uid
   }
+  const filterKey = () => JSON.stringify([...new Set(opts.allowedWorkspaceIds?.())].sort())
   createEffect(on([
     opts.userId,
     accountScope,
     reconnectKey,
     readyGate,
-  ], ([userId, scope]) => {
+    filterKey,
+  ], ([userId, scope, , , filter]) => {
     tearDown()
-    if (!userId || !scope || scope !== activeScope) {
+    const subscription = JSON.stringify([userId, scope, filter])
+    if (!userId || !scope || subscription !== activeScope) {
+      if (activeScope)
+        opts.layoutStream?.discard('scope')
       lastObservedRev = null
-      activeScope = userId ? scope : ''
+      activeScope = userId && scope ? subscription : ''
     }
     if (!userId || !scope || !readyGate())
       return
@@ -231,29 +255,122 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     const workspaceIds = opts.allowedWorkspaceIds?.() ?? []
     const clientId = getTabInstanceId()
 
-    const handleFrame = (raw: Uint8Array) => {
-      const evt = decodeFrame(raw)
-      if (!evt)
+    const layoutAttempt = opts.layoutStream?.beginAttempt()
+    const isLayoutAttemptValid = layoutAttempt?.isValid
+    let standaloneBaseline: LayoutBaseline | undefined
+    const layoutSync = layoutAttempt?.baseline?.id ?? 'full'
+    let pendingBytes = 0
+    let pending: Promise<void> | undefined
+    let pendingClose: FatalCloseInfo | undefined
+    let closed = false
+    const current = () => !disposed && !closed && generation === connectionGeneration
+      && opts.userId() === userId && accountScope() === scope && filterKey() === filter
+    const currentLayout = () => current() && (isLayoutAttemptValid?.() ?? true)
+
+    function fail() {
+      if (!current())
         return
-      if (dispatchEvent(evt) === 'stale-bootstrap') {
-        if (disposed || generation !== connectionGeneration || opts.userId() !== userId)
+      if (pendingClose && isFinalCloseCode(pendingClose.code)) {
+        finishClose(pendingClose)
+        return
+      }
+      closed = true
+      opts.layoutStream?.discard('invalid')
+      closeActiveTransport()
+      scheduleReconnect(userId, generation)
+    }
+
+    function deliver(raw: Uint8Array): void | Promise<void> {
+      if (!current())
+        return
+      const evt = decodeFrame(raw)
+      if (!evt) {
+        fail()
+        return
+      }
+      const event = evt.event
+      if (event.case === 'bootstrap' || event.case === 'delta') {
+        const message = event.value
+        const sync = message.layoutSync
+        if (opts.layoutStream && (message.layout || (event.case === 'bootstrap' && (!sync || event.value.userId !== userId))
+          || (event.case === 'delta' && !bootstrapped()))) {
+          fail()
           return
-        closeActiveTransport()
-        scheduleReconnect(userId, generation)
+        }
+        if (sync) {
+          return decodeLayoutRecords(sync).then((records) => {
+            if (!currentLayout()) {
+              fail()
+              return
+            }
+            const next = applyLayoutRecords(sync, records, userId, layoutAttempt?.baseline ?? standaloneBaseline)
+            if (dispatchEvent(evt, currentLayout, next) !== 'ok' || !currentLayout()) {
+              fail()
+              return
+            }
+            if (!layoutAttempt)
+              standaloneBaseline = next
+          })
+        }
+      }
+      if (dispatchEvent(evt, current) !== 'ok')
+        fail()
+    }
+
+    // A compressed graph can yield to the browser. Later frames and a
+    // transport close must wait until this graph has been accepted or refused.
+    const handleFrame = (raw: Uint8Array) => {
+      if (!current() || pendingClose)
+        return
+      pendingBytes += raw.byteLength
+      if (pendingBytes > DEFAULT_MAX_MESSAGE_SIZE) {
+        fail()
+        return
+      }
+      try {
+        const job = pending ? pending.then(() => deliver(raw)) : deliver(raw)
+        if (!job) {
+          pendingBytes -= raw.byteLength
+          return
+        }
+        const tail = job.catch(fail).finally(() => {
+          pendingBytes -= raw.byteLength
+          if (pending === tail)
+            pending = undefined
+        })
+        pending = tail
+      }
+      catch {
+        fail()
       }
     }
 
-    const handleClose = (code: number, reason: string) => {
+    function finishClose(info: FatalCloseInfo) {
+      if (!current())
+        return
+      closed = true
       setBootstrapped(false)
       opts.activeClient.clear()
-      if (isFinalCloseCode(code)) {
+      if (isFinalCloseCode(info.code)) {
+        opts.layoutStream?.discard('invalid')
         lastObservedRev = null
         activeScope = ''
         tearDown()
-        opts.onFatalClose?.({ code, reason })
+        opts.onFatalClose?.(info)
         return
       }
       scheduleReconnect(userId, generation)
+    }
+
+    const handleClose = (code: number, reason: string) => {
+      if (!current() || pendingClose)
+        return
+      const info = { code, reason }
+      pendingClose = info
+      if (pending)
+        void pending.then(() => finishClose(info))
+      else
+        finishClose(info)
     }
 
     if (isTauriApp() && !opts.buildWsUrl) {
@@ -270,7 +387,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
           else
             handleClose(message.code, message.reason)
         },
-      }, workspaceIds, { clientId }).catch(() => {
+      }, workspaceIds, { clientId, layoutSync }).catch(() => {
         scheduleReconnect(userId, generation)
       })
       bridgeCleanup = () => {
@@ -281,7 +398,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     }
 
     const builder = opts.buildWsUrl ?? defaultBuildWsUrl
-    const url = builder(workspaceIds, clientId)
+    const url = builder(workspaceIds, clientId, layoutSync)
     let ws: WebSocket
     try {
       ws = new WebSocket(url, [WS_SUBPROTOCOL_USER_EVENTS_RELAY])
@@ -299,21 +416,12 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         return
       handleFrame(new Uint8Array(ev.data))
     })
+    // The browser follows a socket error with close. The close code controls retries.
     ws.addEventListener('close', (ev) => {
       if (socket !== ws || generation !== connectionGeneration)
         return
       socket = undefined
       handleClose(ev.code, ev.reason)
-    })
-    ws.addEventListener('error', () => {
-      if (socket !== ws || generation !== connectionGeneration)
-        return
-      setBootstrapped(false)
-      scheduleReconnect(userId, generation)
-      try {
-        ws.close()
-      }
-      catch {}
     })
   }))
 
@@ -337,9 +445,10 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
   }
 }
 
-function defaultBuildWsUrl(workspaceIds: string[], clientId: string): string {
+function defaultBuildWsUrl(workspaceIds: string[], clientId: string, layoutSync: string): string {
   const base = window.location.origin.replace(/^http/, 'ws')
   const params = new URLSearchParams()
+  params.set(WS_PARAM_LAYOUT_SYNC, layoutSync)
   if (workspaceIds.length > 0)
     params.set(WS_PARAM_WORKSPACE_IDS, workspaceIds.join(','))
   if (clientId)

@@ -626,11 +626,21 @@ func TestInstallTerminal_ExitHandlerWaitsForTheReaderToDrain(t *testing.T) {
 	// No PTY: only the channels installTerminal orders against.
 	term := newDrainTestTerminal(id, h.clock)
 	ran := make(chan struct{})
-	h.manager.installTerminal(id, term, func(string, int) { close(ran) },
+	h.manager.installTerminal(id, term, func(string, int) {
+		shell := h.manager.ShellStatus(id)
+		assert.NotEmpty(t, shell.InstanceID)
+		assert.False(t, shell.OutputSettled)
+		h.manager.MarkExitOutputSettled(id, "other")
+		assert.False(t, h.manager.ShellStatus(id).OutputSettled)
+		h.manager.MarkExitOutputSettled(id, shell.InstanceID)
+		assert.True(t, h.manager.ShellStatus(id).OutputSettled)
+		close(ran)
+	},
 		func(TerminalMeta) TerminalMeta { return TerminalMeta{} })
 
 	// waitForExit reaps the child. The handler first waits for the child side to close.
 	close(term.exitCh)
+	assert.False(t, h.manager.ShellStatus(id).OutputSettled)
 	call := h.childTimer.MustWait(h.ctx)
 	assert.Equal(t, defaultReadDrainGrace, call.Duration)
 	call.MustRelease(h.ctx)
@@ -674,11 +684,21 @@ func TestInstallTerminal_ExitHandlerGivesUpOnAReaderThatNeverDrains(t *testing.T
 
 	term := newDrainTestTerminal(id, h.clock)
 	ran := make(chan struct{})
-	h.manager.installTerminal(id, term, func(string, int) { close(ran) },
+	h.manager.installTerminal(id, term, func(string, int) {
+		shell := h.manager.ShellStatus(id)
+		assert.NotEmpty(t, shell.InstanceID)
+		assert.False(t, shell.OutputSettled)
+		h.manager.MarkExitOutputSettled(id, "other")
+		assert.False(t, h.manager.ShellStatus(id).OutputSettled)
+		h.manager.MarkExitOutputSettled(id, shell.InstanceID)
+		assert.True(t, h.manager.ShellStatus(id).OutputSettled)
+		close(ran)
+	},
 		func(TerminalMeta) TerminalMeta { return TerminalMeta{} })
 
 	// waitForExit reaps the child, the child side closes, and the reader never finishes.
 	close(term.exitCh)
+	assert.False(t, h.manager.ShellStatus(id).OutputSettled)
 	call := h.childTimer.MustWait(h.ctx)
 	assert.Equal(t, defaultReadDrainGrace, call.Duration)
 	call.MustRelease(h.ctx)
@@ -697,6 +717,22 @@ func TestInstallTerminal_ExitHandlerGivesUpOnAReaderThatNeverDrains(t *testing.T
 	}
 	h.manager.WaitForExit(id)
 	h.assertStagesArmed(t, 1, 1, "the expired drain timer must leave no event")
+}
+
+func TestInstallTerminal_ExitHandlerAbsent(t *testing.T) {
+	t.Parallel()
+	m := NewManager()
+	term := newDrainTestTerminal("no-handler", testutil.NewQuartzMock(t))
+	m.installTerminal(term.id, term, nil, func(TerminalMeta) TerminalMeta { return TerminalMeta{} })
+	id := m.ShellStatus(term.id).InstanceID
+	m.MarkExitOutputSettled(term.id, id)
+	assert.False(t, m.ShellStatus(term.id).OutputSettled)
+	close(term.exitCh)
+	close(term.childSideClosedCh)
+	close(term.readDoneCh)
+	m.WaitForExit(term.id)
+	assert.True(t, m.ShellStatus(term.id).OutputSettled)
+	assert.Equal(t, id, m.ShellStatus(term.id).InstanceID)
 }
 
 // TestInstallTerminal_TheGraceStartsAtTheChildSideClose pins WHERE the drain
@@ -2103,4 +2139,16 @@ func TestManagerRootPIDs(t *testing.T) {
 	require.NoError(t, m.WaitForExitContext(testutil.DeadlineContext(t), id))
 	assert.True(t, m.HasTerminal(id), "the exited terminal stays registered")
 	assert.Empty(t, m.RootPIDs(), "an exited shell's PID can belong to another process")
+}
+
+func TestRemovedTerminalExitStillBlocksRestart(t *testing.T) {
+	t.Parallel()
+	m := NewManager()
+	done := make(chan struct{})
+	// A failed close has removed the current shell but left its tab open.
+	m.draining[&terminalRegistration{id: "tab", done: done}] = struct{}{}
+	assert.False(t, m.ExitHandlerFinished("tab"))
+	assert.True(t, m.ExitHandlerFinished("other"))
+	close(done)
+	assert.True(t, m.ExitHandlerFinished("tab"))
 }

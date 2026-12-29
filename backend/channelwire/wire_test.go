@@ -824,11 +824,12 @@ func widestInnerRpcEnvelope(t *testing.T, payloadSize int) []byte {
 func TestUserEventsURL_RoundTripsThroughTheHubReader(t *testing.T) {
 	raw, err := UserEventsURL("https://hub", UserEventsOptions{
 		WorkspaceIDs: []string{"w1", "w2"},
-		ClientID:     "tab-inst-1",
+		ClientID:     "tab-inst-1", LayoutSync: "full",
 	})
 	require.NoError(t, err)
 	u, err := url.Parse(raw)
 	require.NoError(t, err)
+	assert.Equal(t, "full", u.Query().Get(contracts.WSParamLayoutSync))
 	assert.Equal(t, "w1,w2", u.Query().Get(contracts.WSParamWorkspaceIDs))
 	clientID, err := ParseUserEventsClientIDFromQuery(u.Query())
 	require.NoError(t, err)

@@ -571,12 +571,21 @@ describe('ChannelManager webSocket connection failure', () => {
   beforeEach(() => h.setup())
   afterEach(() => h.teardown())
 
-  it('should reject openChannel if WebSocket fails to connect', async () => {
+  it('rolls back a failed dial and verifies a fresh channel on retry', async () => {
+    const close = vi.spyOn(h.transport, 'closeChannel')
+    const dial = vi.spyOn(h.transport, 'createWebSocket')
     const openPromise = h.mgr.openChannel('w1')
-    await h.mockWs.waitForOpenListener()
     await h.mockWs.waitForOpenListener()
     h.mockWs.simulateError()
     await expect(openPromise).rejects.toThrow('WebSocket connection failed')
+    expect(close).toHaveBeenCalledOnce()
+    h.mockWs = new MockWebSocket()
+    dial.mockReturnValueOnce(h.mockWs)
+    const retry = await h.openTestChannel('w1')
+    expect(dial).toHaveBeenCalledTimes(2)
+    expect(retry).not.toBe(close.mock.calls[0]![0])
+    expect(h.mgr.isOpen(retry)).toBe(true)
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it('should reject openChannel if WebSocket times out', async () => {

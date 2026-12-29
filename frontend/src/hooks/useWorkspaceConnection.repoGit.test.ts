@@ -14,7 +14,6 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 
@@ -81,7 +80,7 @@ let nextPosition = 0
  */
 function mountConnection() {
   const harness = installTestLayoutBridge({ workspaceId: WS })
-  const { view, metadata, selection } = createTestTabStores(WS)
+  const { view, metadata, selection, workerOnline } = createTestTabStores(WS)
   const repoGitStore = createRepoGitStore()
   const chatStore = createChatStore()
 
@@ -110,7 +109,6 @@ function mountConnection() {
     gitStatusSeen: true,
   })
 
-  const workerOnline = createWorkerOnlineStore()
   let dispose!: () => void
   createRoot((d) => {
     dispose = d
@@ -120,7 +118,7 @@ function mountConnection() {
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       quakeStore: createTestQuakeStore(),
       getActiveQuakeKeyId: () => null,
@@ -222,11 +220,15 @@ describe('useWorkspaceConnection worker-offline sweep', () => {
     }
   })
 
-  it('still drops its ACTIVE agents to INACTIVE', () => {
-    const { dispose, view, workerOnline } = mountConnection()
+  it('shows background agents as inactive offline and retains the last reported status', () => {
+    const { dispose, view, metadata, workerOnline } = mountConnection()
     try {
+      expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
       workerOnline.setOnline(WORKER, false)
       expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
+      expect(metadata.get('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
+      workerOnline.setOnline(WORKER, true)
+      expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
     }
     finally {
       dispose()

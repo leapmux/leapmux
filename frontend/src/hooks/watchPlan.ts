@@ -3,7 +3,11 @@ import type {
   WatchRejection,
   WatchTerminalEntry,
 } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { Tab } from '~/stores/tab.types'
+import type { TabSelectionStore } from '~/stores/tabSelection.store'
+import type { TabView } from '~/stores/tabView'
+import { createMemo } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
@@ -16,14 +20,47 @@ import { isPayloadBackedTabType } from '~/stores/tab.types'
 export interface WatchPlan {
   agents: WatchAgentEntry[]
   terminals: WatchTerminalEntry[]
-  /**
-   * Terminals that need a full snapshot because incremental catch-up cannot restore missing bytes.
-   * Keep this local set outside the entries that the request serializes.
-   * watchPlanKey includes this set so a resync change sends a new request.
-   */
-  terminalResync: Set<string>
   /** Local context that requires a new FULL replay when it changes. Never sent on the wire. */
   agentReplayIdentities?: ReadonlyMap<string, string>
+}
+
+interface TileDisplay {
+  drafts?: Pick<DraftTabStore, 'displayedItem'> | undefined
+  selection: Pick<TabSelectionStore, 'activeTabForTile'>
+  view: Pick<TabView, 'forTile'>
+}
+
+export function resolveDisplayedTileItem(tileId: string, { selection, drafts, view }: TileDisplay) {
+  const active = selection.activeTabForTile(tileId)
+  return drafts?.displayedItem(tileId, active, view.forTile(tileId))
+    ?? (active ? { kind: 'crdt' as const, tab: active } : undefined)
+}
+
+export function createVisibleTileSelection(opts: TileDisplay & {
+  isMobileLayout: () => boolean
+  layoutStore: { focusedTileId: () => string, getAllTileIds: () => readonly string[] }
+  floatingTileIds: () => readonly string[]
+}) {
+  const visible = createMemo(() => {
+    const tiles = opts.isMobileLayout()
+      ? [opts.layoutStore.focusedTileId()]
+      : [...opts.layoutStore.getAllTileIds(), ...opts.floatingTileIds()]
+    const keys = new Map<string, string>()
+    const agentIds = new Set<string>()
+    for (const tileId of tiles) {
+      const item = resolveDisplayedTileItem(tileId, opts)
+      if (item?.kind !== 'crdt')
+        continue
+      keys.set(tileId, `${item.tab.type}:${item.tab.id}`)
+      if (item.tab.type === TabType.AGENT)
+        agentIds.add(item.tab.id)
+    }
+    return { keys, agentIds }
+  })
+  return {
+    visibleKeyForTile: (tileId: string) => visible().keys.get(tileId) ?? null,
+    visibleAgentIds: (): ReadonlySet<string> => visible().agentIds,
+  }
 }
 
 /**
@@ -36,13 +73,13 @@ export interface WatchPlan {
 export function isTabOnScreen(
   tab: { tileId?: string | undefined, workspaceId?: string | undefined, type: TabType, id: string } | undefined,
   activeWorkspaceId: string | null,
-  activeKeyForTile: (tileId: string) => string | null,
+  visibleKeyForTile: (tileId: string) => string | null,
 ): boolean {
   if (!tab || !tab.tileId)
     return false
   if (!activeWorkspaceId || tab.workspaceId !== activeWorkspaceId)
     return false
-  return activeKeyForTile(tab.tileId) === `${tab.type}:${tab.id}`
+  return visibleKeyForTile(tab.tileId) === `${tab.type}:${tab.id}`
 }
 
 /**
@@ -93,7 +130,7 @@ export interface BuildWatchPlansOpts {
   /** Capture the authority needed by each FULL replay. Empty means unresolved. */
   agentReplayIdentity?: (agentId: string) => string
   terminalAfterOffset?: (terminalId: string) => bigint | number
-  terminalNeedsResync?: (terminalId: string) => boolean
+  terminalResyncId?: (terminalId: string) => bigint
   /**
    * Include active terminals with no tab placement, such as an open quake shell in the focused panel.
    * Without these entries, the worker sends no output and the panel stays blank while the shell runs.
@@ -104,7 +141,7 @@ export interface BuildWatchPlansOpts {
 export function buildWatchPlans(
   tabs: readonly Tab[],
   activeWorkspaceId: string | null,
-  activeKeyForTile: (tileId: string) => string | null,
+  visibleKeyForTile: (tileId: string) => string | null,
   opts: BuildWatchPlansOpts = {},
 ): Map<string, WatchPlan> {
   const {
@@ -112,7 +149,7 @@ export function buildWatchPlans(
     agentWindowTailSeq = () => 0n,
     agentReplayIdentity,
     terminalAfterOffset = () => 0,
-    terminalNeedsResync = () => false,
+    terminalResyncId = () => 0n,
     detachedTerminals = [],
   } = opts
   const plans = new Map<string, WatchPlan>()
@@ -123,7 +160,7 @@ export function buildWatchPlans(
       continue
     if (!tab.workerId || !tab.tileId)
       continue
-    if (!isTabOnScreen(tab, activeWorkspaceId, activeKeyForTile))
+    if (!isTabOnScreen(tab, activeWorkspaceId, visibleKeyForTile))
       continue
     const workerId = tab.workerId
     let plan = plans.get(workerId)
@@ -131,7 +168,6 @@ export function buildWatchPlans(
       plan = {
         agents: [],
         terminals: [],
-        terminalResync: new Set(),
       }
       plans.set(workerId, plan)
     }
@@ -164,7 +200,6 @@ export function buildWatchPlans(
       plan = {
         agents: [],
         terminals: [],
-        terminalResync: new Set(),
       }
       plans.set(detached.workerId, plan)
     }
@@ -190,14 +225,13 @@ export function buildWatchPlans(
    * A separate rule for detached terminals could make a quake shell and a placed terminal recover differently.
    */
   function pushTerminal(plan: WatchPlan, terminalId: string): void {
-    const resync = terminalNeedsResync(terminalId)
-    const after = resync
+    const resyncId = terminalResyncId(terminalId)
+    const after = resyncId
       ? 0
       : terminalAfterOffset(terminalId)
-    if (resync)
-      plan.terminalResync.add(terminalId)
     plan.terminals.push({
       terminalId,
+      resyncId,
       afterOffset: typeof after === 'bigint'
         ? after
         : BigInt(after),
@@ -225,9 +259,7 @@ export function watchPlanKey(plan: WatchPlan): string {
     .toSorted()
     .join(',')
   const terminals = plan.terminals
-    .map(t => `${t.terminalId}${plan.terminalResync.has(t.terminalId)
-      ? ':r'
-      : ''}`)
+    .map(t => t.resyncId ? `${t.terminalId}:r${t.resyncId}` : t.terminalId)
     .toSorted()
     .join(',')
   return `a:${agents}|t:${terminals}`

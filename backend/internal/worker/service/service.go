@@ -219,7 +219,8 @@ type Service struct {
 	// GitRepos maintains a deduped per-git_toplevel async git-status cache so
 	// WatchWorkerPrivateEvents snapshots serve git metadata in O(1) without
 	// spawning git subprocesses on the subscribe path. Always non-nil after New.
-	GitRepos *gitRepoCache
+	GitRepos      *gitRepoCache
+	checkoutRoots *checkoutRootPool
 	// closeOutcomes keeps the outcome of each close that a client requested
 	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
 	// New.
@@ -925,6 +926,7 @@ func New(cfg Config) *Service {
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
 		Config:          cfg,
+		checkoutRoots:   newCheckoutRootPool(),
 		displayName:     cfg.Name,
 		icon:            cfg.Icon,
 		color:           cfg.Color,
@@ -1296,6 +1298,9 @@ type terminalLauncher func(context.Context, terminal.Options, terminal.OutputHan
 // admission serializes this preparation with archive and explicit restart.
 func (svc *Service) terminalProcessLauncher(ctx context.Context, terminalID string) (terminalLauncher, error) {
 	if !svc.Terminals.HasTerminal(terminalID) {
+		if err := svc.Terminals.WaitForTabPublishers(ctx, terminalID); err != nil {
+			return nil, err
+		}
 		return svc.Terminals.StartTerminal, nil
 	}
 	if svc.Terminals.IsRunning(terminalID) {
@@ -1570,6 +1575,7 @@ func (svc *Service) Shutdown() {
 	// Every accepted cleanup increment precedes this latch. Later callers
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
+	svc.checkoutRoots.cancel()
 	svc.lifecycleMu.Unlock()
 	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()

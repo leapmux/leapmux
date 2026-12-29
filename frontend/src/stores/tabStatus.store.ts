@@ -19,9 +19,8 @@ interface TabStatusStoreState {
  * copy that flows one way, from the stream, and every rule below rebuilds it
  * from that source:
  *
- * - A new stream to a Worker drops that Worker's statuses first
- *   (`forgetWorker`), because its bootstrap replays every status that is still
- *   set. A status cleared while the stream was down would otherwise stay.
+ * - A full snapshot clears this Worker's previous statuses first. A resumed
+ *   snapshot sends explicit clears for statuses that disappeared.
  * - A closed stream drops its Worker's statuses: nothing reports their changes
  *   any more. An account switch closes every stream, and so drops every status.
  * - A closed tab drops its status (`dropTabs`, from the metadata sweep), and so
@@ -66,7 +65,7 @@ export function createTabStatusStore() {
      */
     apply(workerId: string, tabId: string, status: TabStatusView | undefined) {
       if (status === undefined) {
-        if (unwrap(state).byTabId[tabId] !== undefined) {
+        if (unwrap(state).byTabId[tabId]?.workerId === workerId) {
           setState(produce((s) => {
             delete s.byTabId[tabId]
           }))

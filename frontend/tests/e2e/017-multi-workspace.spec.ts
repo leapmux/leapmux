@@ -5,6 +5,7 @@ import { contrast, cssColor4ToSrgb } from '../../src/styles/colorMath'
 import { test } from './fixtures'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { readEntry, webStorageKeys } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
@@ -210,7 +211,7 @@ test.describe('Multi-Workspace', () => {
     await expect(check).toBeHidden()
   })
 
-  test('cross-workspace drag: tabbar tab to sidebar workspace', async ({ page, leapmuxServer }) => {
+  test('moves a tab to the workspace under the pointer when the setup banner appears during a drag', setupFixtureRequired, async ({ page, leapmuxServer }) => {
     // A second agent in ws1, so the source keeps a tab.
     const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Drag Source WS', { agentCount: 2 })
     const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Drag Target WS')
@@ -221,17 +222,29 @@ test.describe('Multi-Workspace', () => {
     // ws1 should have 2 agent tabs
     await expectAgentTabCount(page, 2)
 
-    // Set up layout save listener before the drag
-    const saved = waitForLayoutSave(page)
-
-    // Drag the first agent tab from the tabbar to ws2 in the sidebar
-    await dragFirstAgentTabOnto(page, ws2)
+    // Control when the banner takes space without relying on the speed of the Worker check.
+    const banner = page.locator('aside[aria-label="Developer tools invitation"]')
+    await expect(banner).toBeVisible()
+    await banner.evaluate((el) => {
+      el.style.display = 'none'
+    })
+    const target = workspaceRow(page, ws2)
+    const from = await boxCenter(agentTabs(page).first())
+    await Promise.all([
+      waitForLayoutSave(page),
+      mouseDragOnto(page, {
+        from,
+        to: target,
+        whileLifted: async () => {
+          await banner.evaluate(el => el.style.removeProperty('display'))
+          await expect(banner).toBeVisible()
+        },
+        beforeRelease: () => expect(target).toHaveClass(/itemDropTarget/),
+      }),
+    ])
 
     // ws1 should now have 1 agent tab
     await expectAgentTabCount(page, 1)
-
-    // Wait for persistence
-    await saved
 
     // Switch to ws2 and verify the moved tab is there
     await workspaceRowTitle(page, ws2).click()
@@ -319,9 +332,13 @@ test.describe('Multi-Workspace', () => {
     await expandWorkspaceRow(page, ws2)
     await expect(sidebarLeaves(page, ws2)).toBeVisible()
 
-    // Collapse the group inside active ws1's tab tree.
-    const ws1GroupToggle = workspaceChildren(page, ws1).locator('button[aria-label="Toggle Group"]:visible').first()
+    // The temporary group before Worker hydration has a different storage key.
+    const groupToggle = (target: Page) => workspaceChildren(target, ws1)
+      .locator('[data-place]:not([data-testid="tab-tree-pending-group"]) button[aria-label="Toggle Group"]:visible')
+      .first()
+    const ws1GroupToggle = groupToggle(page)
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'true')
+    const place = await ws1GroupToggle.evaluate(el => el.closest<HTMLElement>('[data-place]')!.dataset.place!)
     await ws1GroupToggle.click()
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'false')
 
@@ -358,7 +375,7 @@ test.describe('Multi-Workspace', () => {
         : {}
       return expandedIds.includes(ws1)
         && expandedIds.includes(ws2)
-        && Object.values(tabTreeMap).includes(true)
+        && tabTreeMap[place] === true
         && sidebarState.leftOpenSections?.[archivedSectionId] === true
     }, 'IndexedDB keys must commit before reloading').toBe(true)
 
@@ -375,7 +392,7 @@ test.describe('Multi-Workspace', () => {
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-active', 'false')
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-expanded', 'true')
       await expect(sidebarLeaves(target, ws2)).toBeVisible()
-      await expect(workspaceChildren(target, ws1).locator('button[aria-label="Toggle Group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+      await expect(groupToggle(target)).toHaveAttribute('aria-expanded', 'false')
       await expect(target.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
     }
 

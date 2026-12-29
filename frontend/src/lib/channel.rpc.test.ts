@@ -38,6 +38,11 @@ import {
 import { ChannelError } from './channelError'
 import { readWorkerKeyPin } from './keyPinStore'
 
+vi.mock('@bufbuild/protobuf', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@bufbuild/protobuf')>()
+  return { ...actual, fromBinary: vi.fn(actual.fromBinary) }
+})
+
 function sealWorker(session: Session, channelId: string, correlationId: bigint, flags: number, plaintext: Uint8Array): Uint8Array {
   return sealFrame(session.send, channelId, correlationId, flags, plaintext)
 }
@@ -586,6 +591,36 @@ describe('ChannelManager stream', () => {
     await h.sendStreamMessageFromWorker(channelId, handle.requestId, watchAckFrame(2n))
 
     expect(updateIds).toEqual([1n, 2n])
+  })
+
+  it('decodes the inner envelope once across the session and the live stream listener', async () => {
+    const channelId = await h.openTestChannel()
+    const ids: bigint[] = []
+    const handle = h.mgr.stream(channelId, WorkerWatchService.method.watchEvents, {})
+    handle.onMessage(message => ids.push(ackedUpdateId(message)))
+    await readOpeningRequest(channelId)
+    const decode = vi.mocked(fromBinary)
+    decode.mockClear()
+    await h.sendStreamMessageFromWorker(channelId, handle.requestId, watchAckFrame(5n))
+    expect(ids).toEqual([5n])
+    expect(decode.mock.calls.filter(([schema]) => schema === InnerMessageSchema)).toHaveLength(1)
+  })
+
+  it('delivers a live stream in order across a rekey acknowledgment', async () => {
+    const channelId = await h.openTestChannel()
+    const ids: bigint[] = []
+    const handle = h.mgr.stream(channelId, WorkerWatchService.method.watchEvents, {})
+    handle.onMessage(message => ids.push(ackedUpdateId(message)))
+    await readOpeningRequest(channelId)
+    agePastMaxAge(sessionStateOf(channelId))
+    h.mgr.checkChannelsAfterWake()
+    await h.settle()
+    expect(sessionStateOf(channelId).rekeyWait).not.toBeNull()
+    await h.sendStreamMessageFromWorker(channelId, handle.requestId, watchAckFrame(1n))
+    expect(ids).toEqual([1n])
+    await h.simulateRekeyAck()
+    await h.sendStreamMessageFromWorker(channelId, handle.requestId, watchAckFrame(2n))
+    expect(ids).toEqual([1n, 2n])
   })
 
   // A 64-bit id takes the whole path from init shape to the worker's decode.

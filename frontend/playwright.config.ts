@@ -69,6 +69,16 @@ export default defineConfig({
       expect: { timeout: 30_000 },
       use: { ...devices['Desktop Chrome'], actionTimeout: 15_000 },
     },
+    ...(process.env.LEAPMUX_PROTOCOL_WEBKIT === '1'
+      ? [{
+          name: 'protocol-webkit',
+          testMatch: '**/mobile-protocol.spec.ts',
+          grep: /compact layout/u,
+          timeout: 120_000,
+          expect: { timeout: 30_000 },
+          use: { ...devices['Desktop Safari'], permissions: [], actionTimeout: 15_000 },
+        }]
+      : []),
     ...(process.env.LEAPMUX_ARTIFACT_ENGINES === '1'
       ? [
           {

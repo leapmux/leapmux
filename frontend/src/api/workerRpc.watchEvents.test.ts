@@ -30,7 +30,7 @@ vi.mock('~/lib/channel', async (importOriginal) => {
 })
 
 vi.mock('~/api/transport', () => ({
-  transport: {},
+  channelTransport: {},
   apiLoadingTimeoutMs: () => 30_000,
 }))
 
@@ -120,6 +120,7 @@ describe('watchEventsViaChannel', () => {
         case: 'updateAck',
         value: {
           updateId: 12n,
+          terminalIds: ['t1', 't2'],
           agentStates: [
             { agentId: 'agent-1', replayId: 11n },
           ],
@@ -139,6 +140,7 @@ describe('watchEventsViaChannel', () => {
         }),
       },
     }))
+    expect(received.mock.calls[0]?.[0].event.value.terminalIds).toEqual(['t1', 't2'])
     expect(received.mock.calls[0]?.[0].event.value.agentStates).toEqual([
       expect.objectContaining({ agentId: 'agent-1', replayId: 11n }),
     ])

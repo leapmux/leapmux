@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 
 // The caches in memory that hold text of the account outlive a session on purpose.
@@ -14,7 +15,8 @@ const caches: Record<string, Cache> = {
   'the rendered Markdown': async () => {
     const { prefetchMarkdownDocument, _getMarkdownCacheSize } = await import('~/lib/renderMarkdown')
     prefetchMarkdownDocument('# Secret plan')
-    await vi.waitFor(() => expect(_getMarkdownCacheSize()).toBeGreaterThan(0))
+    await settleWorkerReplies()
+    expect(_getMarkdownCacheSize()).toBeGreaterThan(0)
     return {
       holdsText: () => _getMarkdownCacheSize() > 0,
     }

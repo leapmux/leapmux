@@ -35,10 +35,17 @@ describe('lexorank', () => {
       }
     })
 
-    it('adds a letter only when the last one cannot advance', () => {
-      expect(['', 'n', 'nn', 'y', 'z', 'nz'].map(after)).toEqual(['n', 'o', 'no', 'z', 'zn', 'nzn'])
-      const last = Array.from({ length: 1000 }).reduce<string>(rank => after(rank), '')
-      expect(last).toHaveLength(77)
+    it('carries through trailing z and leaves insertion space', () => {
+      expect(['', 'n', 'nn', 'y', 'z', 'zz', 'nz', 'naz', 'yzz', 'zaazz'].map(after))
+        .toEqual(['n', 'o', 'no', 'z', 'zaaab', 'zzaaab', 'ob', 'nbb', 'zab', 'zabab'])
+      let rank = ''
+      for (let i = 0; i < 10_000; i++) {
+        const next = after(rank)
+        const between = mid(rank, next)
+        expect(isValidRank(next) && next.length <= 5).toBe(true)
+        expect(isValidRank(between) && rank < between && between < next).toBe(true)
+        rank = next
+      }
     })
   })
 

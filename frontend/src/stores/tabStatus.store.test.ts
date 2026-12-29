@@ -48,6 +48,7 @@ describe('createTabStatusStore', () => {
     const store = createTabStatusStore()
     store.apply('w1', 'a1', running)
     store.apply('w2', 'a1', done)
+    store.apply('w1', 'a1', undefined)
 
     store.forgetWorker('w1')
     expect(store.get('a1')).toEqual(done)

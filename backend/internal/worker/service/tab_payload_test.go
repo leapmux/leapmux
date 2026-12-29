@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -630,4 +631,69 @@ func TestTabPayload_ArtifactLibraryPreservesBlobWorkingDirWithoutSQLWorkingDir(t
 	require.NoError(t, err)
 	assert.NotNil(t, got.GetArtifactLibrary())
 	assert.Equal(t, wantDir, got.GetWorkingDir(), "protobuf payload blob must retain working_dir for workspace context")
+}
+
+func putBrokenPayload(t *testing.T, q *db.Queries, id string, kind leapmuxv1.TabType, data []byte) {
+	t.Helper()
+	require.NoError(t, q.UpsertWorkerTabPayload(t.Context(), db.UpsertWorkerTabPayloadParams{UserID: "user-1", TabID: id, TabType: int64(kind), Payload: data}))
+}
+
+func TestTabPayload_Priority(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"removed", "corrupt", "empty path"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
+			store, bus, q := newTabPayloadTestStore(t)
+			svc := &Service{Queries: q, TabPayloads: store, PrivateEvents: bus}
+			owner := userid.MustNew("user-1")
+			caller := channel.NewCaller(owner, mustScopes("worker:read file:read"))
+			for _, id := range []string{"A", "valid"} {
+				require.NoError(t, store.Register(t.Context(), RegisterTabPayloadParams{UserID: owner.String(), TabID: id, Payload: filePayloadFor("/repo/" + id)}))
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			const domain = leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS
+			opts := PrivateSubscribeOptions{BatchSnapshot: true, PriorityTabID: "A", ClientID: "reader", Domains: map[leapmuxv1.WorkerStateDomain]bool{domain: true}}
+			opts.ReadPriority = func(ctx context.Context) *leapmuxv1.WorkerStateUpdate {
+				return svc.readPrivatePriority(ctx, caller, opts)
+			}
+			var registered, revoked []string
+			err := bus.SnapshotAndSubscribe(ctx, owner, opts, func(ctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
+				require.Equal(t, []string{"A"}, registered)
+				const file = leapmuxv1.TabType_TAB_TYPE_FILE
+				switch failure {
+				case "removed":
+					require.NoError(t, store.RevokeRow(ctx, owner.String(), "A"))
+					putBrokenPayload(t, q, "B", file, []byte{0xff})
+				case "corrupt":
+					putBrokenPayload(t, q, "A", file, []byte{0xff})
+				case "empty path":
+					putBrokenPayload(t, q, "A", file, mustMarshalFilePayload("", ""))
+				}
+				return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
+			}, func(_ context.Context, e *leapmuxv1.WorkerPrivateEvent) error {
+				for _, u := range e.GetStateBatch().GetUpdates() {
+					if r := u.GetTabPayloadRegistered(); r != nil {
+						registered = append(registered, r.TabId)
+					}
+					if r := u.GetTabPayloadRevoked(); r != nil {
+						revoked = append(revoked, r.TabId)
+					}
+				}
+				if end := e.GetStateUpdate().GetBootstrapComplete(); end != nil {
+					assert.True(t, end.PayloadsIncomplete)
+					assert.Empty(t, end.CheckpointId)
+					cancel()
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"A", "valid"}, registered)
+			if failure == "removed" {
+				assert.Equal(t, []string{"A"}, revoked)
+			} else {
+				assert.Empty(t, revoked)
+			}
+		})
+	}
 }

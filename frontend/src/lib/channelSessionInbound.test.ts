@@ -1,5 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { SessionChannel } from './channelSession'
+import type { ChannelDelivery } from './channelSessionProtocol'
 import type { Session } from './noise'
 import type { LoggerCapture } from '~/test-support/loggerCapture'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -44,7 +45,7 @@ function makeChannel(overrides?: Partial<SessionChannel>): SessionChannel {
 
 /** A ChannelSessionInbound whose deps record each delivery, each reassembly failure and each session end. */
 function makeInbound() {
-  const delivered: Array<{ correlationId: number, plaintext: Uint8Array }> = []
+  const delivered: Array<{ correlationId: number, delivery: ChannelDelivery }> = []
   const failed: Array<{ correlationId: number, message: string }> = []
   const ended: ChannelError[] = []
   const session = new ChannelSession({
@@ -59,7 +60,7 @@ function makeInbound() {
   }
   const inbound = new ChannelSessionInbound({
     session,
-    postDeliver: (_ch, correlationId, plaintext) => delivered.push({ correlationId, plaintext }),
+    postDeliver: (_ch, correlationId, delivery) => delivered.push({ correlationId, delivery }),
     postReassemblyFailed: (_ch, correlationId, message) => failed.push({ correlationId, message }),
     endSession,
   })
@@ -279,7 +280,7 @@ describe('ChannelSessionInbound handleInbound', () => {
     expect(wait).toHaveBeenCalledExactlyOnceWith(false, 0)
   })
 
-  it('posts deliver for a response and for a stream message, with the whole envelope', () => {
+  it('posts deliver for a response and for a stream message, after decoding the envelope', () => {
     const ch = makeChannel()
     ch.liveIds.add(3)
     ch.liveIds.add(4)
@@ -290,8 +291,8 @@ describe('ChannelSessionInbound handleInbound', () => {
     receive(inbound, ch, 4n, ChannelMessageFlags.UNSPECIFIED, streamPlaintext())
 
     expect(delivered.map(entry => entry.correlationId)).toEqual([3, 4])
-    expect(fromBinary(InnerMessageSchema, delivered[0]!.plaintext).kind.case).toBe('response')
-    expect(fromBinary(InnerMessageSchema, delivered[1]!.plaintext).kind.case).toBe('stream')
+    expect(delivered[0]!.delivery.case).toBe('response')
+    expect(delivered[1]!.delivery.case).toBe('stream')
   })
 
   it('never posts deliver for a rekey kind, or for an envelope that does not decode', () => {
@@ -320,6 +321,7 @@ describe('ChannelSessionInbound handleInbound', () => {
 
     expect(delivered).toEqual([])
     expect(ended).toEqual([])
+    expect(warnSpy).toHaveBeenCalledWith('[channel]', 'ignored unexpected rekey request from peer', { channel_id: ch.channelId })
     expect(errorSpy).toHaveBeenCalledWith('[channel]', 'Failed to deserialize InnerMessage', expect.anything())
     errorSpy.mockRestore()
     warnSpy.mockRestore()
@@ -381,7 +383,7 @@ describe('ChannelSessionInbound handleInbound', () => {
     receive(inbound, ch, 2n, ChannelMessageFlags.LAST, whole.slice(3))
 
     expect(delivered).toHaveLength(1)
-    expect([...delivered[0]!.plaintext]).toEqual([...whole])
+    expect(delivered[0]!.delivery).toEqual(fromBinary(InnerMessageSchema, whole).kind)
   })
 })
 

@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -38,7 +39,8 @@ type marshaledUserEvent struct {
 
 func deltaDomainsOf(evt *leapmuxv1.WatchUserEvent) syncbus.DomainMask {
 	d := evt.GetDelta()
-	if d == nil {
+	// Every compact frame establishes the base of a later patch, even in a mixed delta.
+	if d == nil || d.LayoutSync != nil {
 		return 0
 	}
 	var mask syncbus.DomainMask
@@ -89,7 +91,7 @@ func (m *marshaledUserEvent) Bytes() ([]byte, error) {
 
 func (m *marshaledUserEvent) WireSize() int64 {
 	m.marshal()
-	return int64(len(m.bytes))
+	return int64(contracts.LengthPrefixBytes + len(m.bytes))
 }
 
 func (m *marshaledUserEvent) Size() int64 {

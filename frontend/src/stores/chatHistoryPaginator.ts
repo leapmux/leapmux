@@ -84,6 +84,13 @@ export function linkWatchSignal(controller: AbortController, watchSignal?: Abort
   return cleanup
 }
 
+export type HistoryProjection = 'todos' | 'tasks'
+
+interface InitialPageEffects {
+  allowProjection: (kind: HistoryProjection) => boolean
+  onRow?: (message: AgentChatMessage) => void
+}
+
 type SurvivesHistoryRead = (message: Pick<AgentChatMessage, 'seq'>) => boolean
 
 interface PendingHistoryRead {
@@ -402,6 +409,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
     survives: SurvivesHistoryRead,
     previous?: ReadonlyMap<string, bigint>,
     applyMetadata = true,
+    effects?: InitialPageEffects,
   ): void {
     const messages = resp.messages.filter(survives)
     // A cold load or deletion re-anchor can run while the watch adds rows.
@@ -414,12 +422,20 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
     deps.applyMessages(agentId, mergeWindow(messages, arrivals, 'newer'), resp.hasMore)
     if (!applyMetadata)
       return
-    if (resp.todos)
+    const onRow = effects?.onRow
+    if (onRow) {
+      for (const message of messages)
+        onRow(message)
+    }
+    if (resp.todos && effects?.allowProjection('todos') !== false)
       deps.replaceTodos(agentId, resp.todos.todos)
-    if (resp.backgroundTasks)
-      deps.replaceBackgroundTasks(agentId, resp.backgroundTasks.tasks)
-    else
+    if (resp.backgroundTasks) {
+      if (effects?.allowProjection('tasks') !== false)
+        deps.replaceBackgroundTasks(agentId, resp.backgroundTasks.tasks)
+    }
+    else {
       deps.markBackgroundTasksLoadFailed(agentId)
+    }
     // Only on a successful read. A CHILD agent answers a present snapshot with
     // an ABSENT goal -- a subagent never owns one -- so this write is what
     // clears a goal a tab inherited from a previous root, and skipping it on a
@@ -428,8 +444,96 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
       deps.replaceGoal(agentId, resp.goal.goal, resp.goal.supportedActions, resp.goal.goalUpdatedAt)
   }
 
+  const initialReads = new Map<string, {
+    lifetime: AbortSignal
+    cancel: () => void
+    accept: (page: ListAgentMessagesResponse) => boolean
+  }>()
+
+  // A watch read starts before transmission, so retractions and explicit
+  // jumps have exactly the same authority as during a unary history read.
+  function beginInitialReplay(
+    workerId: string,
+    agentId: string,
+    lifetime: AbortSignal,
+    effects: InitialPageEffects,
+    onLanded?: () => void,
+  ) {
+    if (lifetime.aborted || state.fetchingOlder[agentId] || state.fetchingNewer[agentId])
+      return
+    const controller = new AbortController()
+    const unlink = linkWatchSignal(controller, lifetime)
+    return deps.runHistoryFetch(agentId, 'fetchingOlder', (signal, survives) => {
+      const previous = snapshotLoadedIdentities(agentId)
+      return new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          signal.removeEventListener('abort', finish)
+          if (initialReads.get(agentId)?.lifetime === lifetime)
+            initialReads.delete(agentId)
+        }
+        function finish() {
+          cleanup()
+          resolve()
+        }
+        function fail(error: unknown) {
+          cleanup()
+          reject(error)
+        }
+        if (signal.aborted) {
+          finish()
+          return
+        }
+        signal.addEventListener('abort', finish, { once: true })
+        const apply = (page: ListAgentMessagesResponse) => batch(() => {
+          applyLatestPage(agentId, page, survives, previous, true, effects)
+          if (import.meta.env.LEAPMUX_TEST_HOOKS) {
+            const hooks = window as Window & { __leapmuxObserveInitialChatWindow?: (id: string, ids: readonly string[]) => void }
+            hooks.__leapmuxObserveInitialChatWindow?.(agentId, (state.messagesByAgent[agentId] ?? []).map(row => row.id))
+          }
+          onLanded?.()
+        })
+        let accepted = false
+        initialReads.set(agentId, {
+          lifetime,
+          cancel: () => controller.abort(),
+          accept: (page) => {
+            if (accepted)
+              return false
+            accepted = true
+            if (page.hasMore && !page.messages.some(survives)) {
+              void landLatestPage(workerId, agentId, { limit: MESSAGE_PAGE_LIMIT, signal, survives }, apply).then(finish, fail)
+            }
+            else {
+              try {
+                apply(page)
+                finish()
+              }
+              catch (err) {
+                fail(err)
+              }
+            }
+            return true
+          },
+        })
+      })
+    }, controller.signal).finally(unlink)
+  }
+
+  function acceptInitialPage(agentId: string, lifetime: AbortSignal, page: ListAgentMessagesResponse) {
+    const read = initialReads.get(agentId)
+    if (!read || read.lifetime !== lifetime || lifetime.aborted)
+      return false
+    return read.accept(page)
+  }
+
+  function cancelInitialReplay(agentId: string, lifetime: AbortSignal) {
+    const read = initialReads.get(agentId)
+    if (read?.lifetime === lifetime)
+      read.cancel()
+  }
+
   /** Fetch the latest messages for an agent (initial page load). */
-  async function loadInitialMessages(workerId: string, agentId: string, abortSignal?: AbortSignal): Promise<void> {
+  async function loadInitialMessages(workerId: string, agentId: string, abortSignal?: AbortSignal, effects?: InitialPageEffects): Promise<void> {
     if (untrack(() => state.initialLoadComplete[agentId]
       || state.fetchingOlder[agentId]
       || state.fetchingNewer[agentId])) {
@@ -444,7 +548,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
       try {
         // The cold LATEST page also hydrates metadata that the transcript rows omit.
         await landLatestPage(workerId, agentId, { limit: MESSAGE_PAGE_LIMIT, signal, survives }, page =>
-          applyLatestPage(agentId, page, survives, previous))
+          applyLatestPage(agentId, page, survives, previous, true, effects))
       }
       catch (err) {
         // A REJECTED cold start is the other way the registry cannot be read,
@@ -973,6 +1077,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
     recovery?: {
       mayReplace: () => boolean
       pageLimit?: number | undefined
+      allowProjection?: InitialPageEffects['allowProjection']
       reportForwardFillError: (error: unknown) => void
     },
   ): Promise<boolean> {
@@ -1013,7 +1118,9 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
         const reanchor = deps.needsLatestAnchor(agentId)
         applyLatestPage(agentId, { ...latest, messages, hasMore: latestSeq !== 0n && latest.hasMore }, survives, reanchor
           ? previous
-          : undefined, !reanchor)
+          : undefined, !reanchor, recovery?.allowProjection
+          ? { allowProjection: recovery.allowProjection }
+          : undefined)
         const caughtUp = deps.caughtUpToLiveTail(agentId)
         setState('hasMoreNewer', agentId, !caughtUp)
         const remainingPages = caughtUp
@@ -1150,6 +1257,9 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
   }
 
   return {
+    beginInitialReplay,
+    acceptInitialPage,
+    cancelInitialReplay,
     loadInitialMessages,
     refreshLoadedMessages,
     loadOlderMessages,

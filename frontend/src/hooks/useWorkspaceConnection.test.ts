@@ -7,26 +7,32 @@ import type {
   WatchEventsRequest,
   WatchEventsResponse,
 } from '~/generated/proto/leapmux/v1/watch_pb'
-import type { PendingTerminalDataFrame } from '~/hooks/useWorkspaceConnection'
+import type { CatalogFallbackReceipt, PendingTerminalDataFrame } from '~/hooks/useWorkspaceConnection'
 import type { AgentTab, FileTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
-import { createRoot } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
+import { createRoot, createSignal } from 'solid-js'
+import { createStore } from 'solid-js/store'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { watchEventsViaChannel, workerAgent, workerAgentInput } from '~/api/workerRpc'
+import { useTabHydrators } from '~/components/shell/useTabHydrators'
 import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentActivityState, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, LandmarkKind, LandmarkSchema, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentBackgroundTaskSnapshotSchema, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, LandmarkKind, LandmarkSchema, ListAgentInputQueueResponseSchema, ListAgentMessagesResponseSchema, ListAgentsResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
   AgentEventSchema,
+  ReplayFailure_Part,
+  ReplayFailureReason,
   WatchEventsRequestSchema,
   WatchEventsResponseSchema,
   WatchRejectionReason,
+  WatchReplayMode,
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import { applyNotificationMetadata, applyPendingAxisSuppression, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleResultDivider, resolveSettingsTabFields, wireRateLimitUpdateFromSessionInfo, wireSessionInfoToUpdates } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { applyTerminalStatusChange, markTerminalExited } from '~/hooks/terminalEvents'
 import { clearOfflineAgentState, collectOfflineAgents, enqueuePendingTerminalData, MAX_PENDING_TERMINAL_FRAMES, reconcileLaggingTails, useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
+import { createVisibleTileSelection, isTabOnScreen } from '~/hooks/watchPlan'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
 import { parseMessageContent } from '~/lib/messageParser'
@@ -35,12 +41,12 @@ import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_LIVE_STATUS_FIELDS } from '~/stores/tab.helpers'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
 import { emitRemoveTab } from '~/stores/tabOps'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
@@ -48,11 +54,21 @@ import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 
+const recoveryBudget = vi.hoisted(() => ({ bytes: undefined as number | undefined }))
+vi.mock('~/generated/contracts/wire', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/generated/contracts/wire')>()
+  return {
+    ...actual,
+    get MAX_CONFIGURABLE_MESSAGE_SIZE() { return recoveryBudget.bytes ?? actual.MAX_CONFIGURABLE_MESSAGE_SIZE },
+  }
+})
+
 vi.mock('~/api/workerRpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/workerRpc')>()
   return {
     ...actual,
     watchEventsViaChannel: vi.fn(),
+    workerAgentInput: { listAgentInputQueue: vi.fn() },
     workerAgent: {
       ...actual.workerAgent,
       // The active agent triggers a history request. Stub that request so each test controls its
@@ -181,6 +197,7 @@ type TabStores = ReturnType<typeof makeTabStores>
 function handlerStores(tabs: TabStores, agentSessionStore = createAgentSessionStore()) {
   return {
     ...tabs,
+    visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
     agentSessionStore,
     chatStore: createChatStore(),
     controlStore: createControlStore(),
@@ -214,7 +231,7 @@ describe('background agent history trimming', () => {
         chatStore: createChatStore(),
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
         getActiveWorkspaceId: () => WS,
       },
       tabs,
@@ -245,6 +262,16 @@ describe('background agent history trimming', () => {
       makeUserMessage(`m${i + 1}`, BigInt(i + 1))))
     handleAgentMessage(agentId, makeUserMessage(`m${cap + 1}`, BigInt(cap + 1)) as never, stores as never, 'live')
   }
+
+  it('trims the selected agent when the phone hides its tile', () => {
+    createRoot((dispose) => {
+      const { stores, tabs } = makeTrimStores()
+      tabs.addAgent('covered')
+      overflowThroughHandler({ ...stores, visibleKeyForTile: () => null }, 'covered', MAX_BACKGROUND_CHAT_MESSAGES)
+      expect(stores.chatStore.getMessages('covered')).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
+      dispose()
+    })
+  })
 
   it('trims an agent the user is not looking at', () => {
     createRoot((dispose) => {
@@ -420,7 +447,7 @@ describe('applyNotificationMetadata usage folding', () => {
       chatStore: createChatStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       getActiveWorkspaceId: () => WS,
     }
   }
@@ -790,7 +817,7 @@ describe('handleAgentInactive', () => {
       chatStore: createChatStore(),
       view: tabs.view,
       metadata: tabs.metadata,
-      selection: tabs.selection,
+      visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
       getActiveWorkspaceId: () => WS,
       tabs,
     }
@@ -1444,7 +1471,7 @@ describe('agentMessage sub-handlers', () => {
         chatStore: createChatStore(),
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
         getActiveWorkspaceId: () => WS,
       }
       const msg = agentMessage({ type: 'result', subtype: 'success', total_cost_usd: 0.25 })
@@ -2212,7 +2239,7 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       title: 'Allow macOS Keychain access',
     })
     const tabs = makeTabStores()
-    const workerOnline = createWorkerOnlineStore()
+    const { workerOnline } = tabs
     tabs.addAgent('offline-agent', {
       workerId: 'w-offline',
       agentStatus: AgentStatus.STARTING,
@@ -2233,7 +2260,7 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
         controlStore: createControlStore(),
         quakeStore: createTestQuakeStore(),
         getActiveQuakeKeyId: () => null,
@@ -2249,6 +2276,8 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       workerOnline.setOnline('w-offline', false)
       expect(tabs.view.getAgentTab('offline-agent')?.startupPrompt).toBeNull()
       expect(tabs.view.getAgentTab('online-agent')?.startupPrompt).toEqual(prompt)
+      workerOnline.setOnline('w-offline', true)
+      expect(tabs.view.getAgentTab('offline-agent')?.startupPrompt).toEqual(prompt)
     }
     finally {
       dispose()
@@ -2262,23 +2291,23 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
  */
 describe('useWorkspaceConnection chat history load', () => {
   /**
-   * Mount one active agent whose initial history load is incomplete. The hook's lazy-load effect
-   * then requests its history.
+   * A failed watch opening leaves the active agent with one unary recovery read.
    */
   function mountWithActiveAgent(listAgentMessagesRejectsWith: unknown) {
-    vi.mocked(workerAgent.listAgentMessages).mockRejectedValue(listAgentMessagesRejectsWith)
+    vi.mocked(watchEventsViaChannel).mockRejectedValueOnce(channelNotOpenError())
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockRejectedValue(listAgentMessagesRejectsWith)
     const tabs = makeTabStores()
     tabs.addAgent('a1', { workerId: 'w1' })
     let dispose!: () => void
     createRoot((d) => {
       dispose = d
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline: tabs.workerOnline,
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
         controlStore: createControlStore(),
         quakeStore: createTestQuakeStore(),
         getActiveQuakeKeyId: () => null,
@@ -2356,12 +2385,12 @@ describe('useWorkspaceConnection chat history load', () => {
       ])
       chatStore.liveTail.bump('a1', 10n + CATCH_UP_GAP_LIMIT + 1n)
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline: tabs.workerOnline,
         chatStore,
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
         controlStore: createControlStore(),
         quakeStore: createTestQuakeStore(),
         getActiveQuakeKeyId: () => null,
@@ -2391,7 +2420,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0.5)
     vi.mocked(watchEventsViaChannel).mockReset()
-    vi.mocked(workerAgent.listAgentMessages).mockResolvedValue(create(ListAgentMessagesResponseSchema))
+    vi.mocked(workerAgentInput.listAgentInputQueue).mockReset().mockResolvedValue(create(ListAgentInputQueueResponseSchema))
+    vi.mocked(workerAgent.listAgentMessages).mockReset().mockResolvedValue(create(ListAgentMessagesResponseSchema))
     restoreMarks = vi.spyOn(workerAgent, 'listLandmarks').mockResolvedValue(create(ListLandmarksResponseSchema, { minSeq: 0n, maxSeq: 0n })).mockRestore
   })
 
@@ -2410,7 +2440,9 @@ describe('useWorkspaceConnection replay ownership', () => {
   }
 
   function mountReplay(initial: {
+    mobile?: () => boolean
     cold?: boolean
+    hydrateCatalog?: boolean
     viewportHeight?: number
     observedTail?: bigint
     cost?: number
@@ -2424,6 +2456,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     relatedAgents?: Array<{ id: string, parentAgentId?: string, rootAgentId?: string, workerId?: string, workspaceId?: string, visible?: boolean, hydrated?: boolean }>
   } = {}) {
     const agentId = initial.agentId ?? 'a1'
+    const catalog = vi.fn()
     const handles: Array<{ workerId: string, handle: WatchEventsHandle, emit: (event: AgentEvent) => void, end: () => void, requestId: () => bigint }> = []
     const transmitted: WatchEventsRequest[] = []
     const requests: Array<{ workerId: string, request: WatchEventsRequest }> = []
@@ -2524,14 +2557,33 @@ describe('useWorkspaceConnection replay ownership', () => {
         })
         return handle
       })
-      const workerOnline = createWorkerOnlineStore()
+      const { workerOnline } = tabs
+      const { visibleKeyForTile } = createVisibleTileSelection({
+        ...tabs,
+        isMobileLayout: initial.mobile ?? (() => false),
+        floatingTileIds: () => [],
+      })
+      const [missingCatalogs, setMissingCatalogs] = createStore<Record<string, CatalogFallbackReceipt | undefined>>({})
+      if (initial.hydrateCatalog) {
+        useTabHydrators({
+          hubUserId: () => TEST_USER_ID,
+          catalogFallbackReplayId: (id, workerId) => {
+            const receipt = missingCatalogs[id]
+            return receipt?.workerId === workerId ? receipt.replayId : undefined
+          },
+          view: tabs.view,
+          metadata: tabs.metadata,
+          isAgentOnScreen: tab => isTabOnScreen(tab, WS, visibleKeyForTile),
+        })
+      }
       useWorkspaceConnection({
         workerOnline,
         chatStore,
         agentInputQueueStore,
         view: tabs.view,
         metadata: tabs.metadata,
-        selection: tabs.selection,
+        setCatalogFallback: initial.hydrateCatalog ? setMissingCatalogs : catalog,
+        visibleKeyForTile,
         controlStore,
         quakeStore: createTestQuakeStore(),
         getActiveQuakeKeyId: () => null,
@@ -2543,7 +2595,6 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       return {
         ...tabs,
-        workerOnline,
         addAgent(id: string, meta: Record<string, unknown> = {}, opts: { tileId?: string, activate?: boolean } = {}) {
           tabs.addAgent(id, meta, { ...opts, tileId: opts.tileId ?? primaryTile() })
         },
@@ -2555,7 +2606,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         controlStore,
       }
     })
-    const emitMessage = (content: unknown, options: { seq?: bigint, replay?: boolean, replayId?: bigint, transcriptOnly?: boolean, origin?: string } = {}) => {
+    const emitMessage = (content: unknown, options: { seq?: bigint, replay?: boolean, replayId?: bigint, transcriptOnly?: boolean, origin?: string, previousSeq?: bigint } = {}) => {
       const current = handles.at(-1)
       if (!current)
         throw new Error('The test requires an open watch stream.')
@@ -2582,6 +2633,8 @@ describe('useWorkspaceConnection replay ownership', () => {
           }),
         },
       }, options.origin ?? (options.replay ? agentId : ''))
+      if (frame.replay && options.previousSeq !== undefined)
+        frame.replay.previousSeq = options.previousSeq
       current.emit(frame)
       if (frame.event.case !== 'agentMessage')
         throw new Error('The fixture requires a message frame.')
@@ -2590,6 +2643,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     return {
       ...stores,
       handles,
+      catalog,
       transmitted,
       requests,
       ownershipAtTransport,
@@ -2797,6 +2851,31 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(workerAgent.reconcileAgentMessages).not.toHaveBeenCalled()
   })
 
+  it('preserves live to-dos and tasks while recovering a large gap', async () => {
+    const s = mountReplay({ agentId: 'root-1', seq: 7n, viewportHeight: 384 })
+    await flushStream()
+    acknowledgeReplay(s)
+    const pending = deferred<ReturnType<typeof pageReply>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(pending.promise)
+
+    emitCatchUpStart(s, 24n, { replayPageLimit: 8, messageReplaySkipped: true })
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    const h = s.handles[0]!
+    h.emit(rootTodosPublication(s.agentId, 'live'))
+    h.emit(rootTasksPublication({ replay: false, value: 'live' }))
+    pending.resolve(create(ListAgentMessagesResponseSchema, {
+      messages: pageReply(24n).messages,
+      latestSeq: 24n,
+      todos: { todos: [create(TodoItemSchema, { id: 'stale', content: 'stale', status: TodoStatus.PENDING })] },
+      backgroundTasks: { tasks: [create(BackgroundTaskItemSchema, { id: 'stale-task', status: BackgroundTaskStatus.RUNNING, kind: BackgroundTaskKind.SHELL })] },
+    }))
+    await flushStream()
+
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(24n)
+    expect(s.chatStore.todos.get(s.agentId).map(todo => todo.id)).toEqual(['live'])
+    expect(s.chatStore.backgroundTasks.get(s.agentId).map(task => task.rowKey)).toEqual(['live-task'])
+  })
+
   it('keeps a committed latest page when its forward fill fails', async () => {
     const state = mountReplay({ seq: 7n, viewportHeight: 384 })
     await flushStream()
@@ -2883,6 +2962,20 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(7n)
   })
 
+  it.each([10n, 11n])('checks the queried predecessor %s before jumping a sequence gap', async (previousSeq) => {
+    const s = mountReplay({ seq: 10n })
+    await flushStream()
+    acknowledgeReplay(s)
+    const entry = requestedEntry(s)
+    const replay = { agentId: s.agentId, replayId: entry.replayId, previousSeq }
+    s.handles[0]!.emit(create(AgentEventSchema, {
+      agentId: s.agentId,
+      replay,
+      event: { case: 'agentMessage', value: { id: '12', seq: 12n, source: MessageSource.USER } },
+    }))
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(previousSeq === 10n ? 12n : 10n)
+  })
+
   it('extends contiguous replay with one negotiated page at the gap limit', async () => {
     const state = mountReplay({ seq: 7n, viewportHeight: 384 })
     await flushStream()
@@ -2934,41 +3027,391 @@ describe('useWorkspaceConnection replay ownership', () => {
     )
   })
 
-  it('keeps a single initial history request across selection and the full watch acknowledgement', async () => {
-    const first = deferred<ReturnType<typeof pageReply>>()
-    const listMessages = vi.mocked(workerAgent.listAgentMessages)
-    listMessages.mockClear().mockReturnValue(first.promise)
-    const state = mountReplay({ cold: true })
-    await flushStream()
+  function replayFrame(s: ReturnType<typeof mountReplay>, event: NonNullable<FrameInit['event']>, agentId = s.agentId, replayId = requestedEntry(s, agentId).replayId) {
+    s.handles.at(-1)!.emit(receivedEvent({ agentId, replay: true, replayId, event }))
+  }
 
-    acknowledgeReplay(state)
+  it('lands a single page across selection and acknowledgment', async () => {
+    const s = mountReplay({ cold: true })
     await flushStream()
-    expect(listMessages).toHaveBeenCalledTimes(1)
-    expect(listMessages.mock.calls[0]![2]?.signal?.aborted).toBe(false)
-    first.resolve(pageReply(1n))
+    expect(requestedEntry(s).replay).toBe(WatchReplayMode.INITIAL_PAGE)
+    acknowledgeReplay(s)
+    emitCatchUpStart(s, 1n)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    replayFrame(s, { case: 'initialPage', value: pageReply(99n) })
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
     await flushStream()
-    expect(state.chatStore.getLastSeq(state.agentId)).toBe(1n)
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(1n)
+    expect(s.transmitted).toHaveLength(1)
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
   })
 
-  it('reads another initial page when retraction invalidates the cold reply', async () => {
-    const stale = deferred<ReturnType<typeof pageReply>>()
-    const listMessages = vi.mocked(workerAgent.listAgentMessages)
-    listMessages.mockClear()
-      .mockReturnValueOnce(stale.promise)
-      .mockResolvedValue(pageReply(6n))
-    const state = mountReplay({ cold: true })
+  it('reads another page when retraction invalidates every initial row', async () => {
+    const s = mountReplay({ cold: true })
     await flushStream()
-    acknowledgeReplay(state)
-    expect(listMessages).toHaveBeenCalledTimes(1)
+    acknowledgeReplay(s)
+    vi.mocked(workerAgent.listAgentMessages).mockResolvedValue(pageReply(6n))
+    retractReplayRows(s, 7n)
+    replayFrame(s, { case: 'initialPage', value: pageReply(7n) })
+    await flushStream()
+    expect(s.chatStore.getMessages(s.agentId).map(row => row.seq)).toEqual([6n])
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+  })
 
-    retractReplayRows(state, 7n)
-    expect(state.chatStore.liveTail.get(state.agentId)).toBe(0n)
-    stale.resolve(pageReply(7n))
+  it.each(['initialReplayFailed', 'catchUpComplete'] as const)('waits for a usable page at %s before seeding landmarks', async (kind) => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const pending = deferred<ReturnType<typeof pageReply>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(pending.promise)
+    retractReplayRows(s, 7n)
+    replayFrame(s, { case: 'initialPage', value: pageReply(7n) })
+    replayFrame(s, { case: kind, value: {} })
     await flushStream()
 
-    expect(state.chatStore.getMessages(state.agentId).map(row => row.seq)).toEqual([6n])
-    expect(state.chatStore.isInitialLoadComplete(state.agentId)).toBe(true)
-    expect(listMessages).toHaveBeenCalledTimes(2)
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(false)
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    pending.resolve(initialPageWithCost(6n, 2))
+    await flushStream()
+
+    expect(s.chatStore.getMessages(s.agentId).map(row => row.seq)).toEqual([6n])
+    expect(s.agentSessionStore.getInfo(s.agentId).totalCostUsd).toBe(2)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  it('releases a failed landing retry without seeding landmarks or accepting late history', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const failure = new Error('History read failed')
+    vi.mocked(workerAgent.listAgentMessages).mockRejectedValueOnce(failure)
+    retractReplayRows(s, 7n)
+    replayFrame(s, { case: 'initialPage', value: pageReply(7n) })
+    replayFrame(s, { case: 'initialReplayFailed', value: {} })
+    await flushStream()
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to load chat history', failure)
+    expect(s.chatStore.isFetchingOlder(s.agentId)).toBe(false)
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(false)
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+    replayFrame(s, { case: 'initialPage', value: initialPageWithCost(6n, 4) })
+    expect(s.agentSessionStore.getInfo(s.agentId).totalCostUsd).toBeUndefined()
+    expect(s.chatStore.getMessages(s.agentId)).toEqual([])
+  })
+
+  function taskPart(event: AgentEvent, more: boolean) {
+    if (event.event.case !== 'backgroundTasksChanged' || !event.replay)
+      throw new Error('Expected a replayed task list')
+    return create(AgentEventSchema, {
+      agentId: event.agentId,
+      replay: { ...event.replay, recoveryReason: ReplayFailureReason.DELIVERY_REJECTED, listContinues: more },
+      event: { case: 'backgroundTasksPart', value: toBinary(AgentBackgroundTaskSnapshotSchema, event.event.value) },
+    })
+  }
+
+  it.each([0, 1])('counts the recovered list once with %i bytes over the cap', async (excess) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    const replayId = requestedEntry(s).replayId
+    const parts = ['alpha', 'beta'].map(value => rootTasksPublication({ replayId, value }))
+    const tasks = parts.flatMap(part => part.event.case === 'backgroundTasksChanged' ? part.event.value.tasks : [])
+    const whole = toBinary(AgentBackgroundTaskSnapshotSchema, create(AgentBackgroundTaskSnapshotSchema, { tasks }))
+    recoveryBudget.bytes = whole.length - excess
+    onTestFinished(() => {
+      recoveryBudget.bytes = undefined
+    })
+    for (const [index, part] of parts.entries())
+      s.handles[0]!.emit(taskPart(part, index === 0))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(excess ? [] : ['alpha-task', 'beta-task'])
+  })
+
+  it.each(['complete', 'live', 'failed'] as const)('applies a recovered root list atomically on the child receipt (%s)', async (mode) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    const h = s.handles[0]!
+    const replayId = requestedEntry(s).replayId
+    const tasks = () => s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)
+    const part = (value: string, more: boolean) => h.emit(taskPart(rootTasksPublication({ replayId, value }), more))
+    part('a', true)
+    expect(tasks()).toEqual([])
+    if (mode === 'live')
+      h.emit(rootTasksPublication({ replay: false, value: 'new' }))
+    if (mode !== 'failed')
+      part('b', false)
+    replayFrame(s, { case: mode === 'failed' ? 'initialReplayFailed' : 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(tasks()).toEqual(mode === 'failed' ? [] : mode === 'live' ? ['new-task'] : ['a-task', 'b-task'])
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    part('late', false)
+    expect(tasks()).not.toContain('late-task')
+  })
+
+  it.each([false, true])('reports an unresolved root task read unless a live list arrived (%s)', async (live) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    if (live)
+      s.handles[0]!.emit(rootTasksPublication({ replay: false, value: 'live' }))
+    replayFrame(s, {
+      case: 'initialReplayFailed',
+      value: {
+        latestSeq: 1n,
+        failedParts: [
+          { ownerId: 'root-1', part: ReplayFailure_Part.BACKGROUND_TASKS, reason: ReplayFailureReason.READ_FAILED },
+          { ownerId: 'unrelated', part: ReplayFailure_Part.BACKGROUND_TASKS, reason: ReplayFailureReason.READ_FAILED },
+        ],
+      },
+    })
+    await flushStream()
+    expect(Boolean(s.chatStore.backgroundTasks.loadFailed('root-1'))).toBe(!live)
+    expect(s.chatStore.backgroundTasks.loadFailed('unrelated')).toBeFalsy()
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(live ? ['live-task'] : [])
+    expect(workerAgentInput.listAgentInputQueue).not.toHaveBeenCalled()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
+
+  it('keeps a malformed task part from publishing a suffix or discarding recovered to-dos', async () => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    const h = s.handles[0]!
+    const replayId = requestedEntry(s).replayId
+    const part = taskPart(rootTasksPublication({ replayId }), true)
+    part.event = { case: 'backgroundTasksPart', value: new Uint8Array([0x0A, 0xFF]) }
+    h.emit(part)
+    h.emit(taskPart(rootTasksPublication({ replayId }), false))
+    const replay = { agentId: s.agentId, replayId, recoveryReason: ReplayFailureReason.DELIVERY_REJECTED }
+    for (const id of ['a', 'b']) {
+      const value = toBinary(AgentTodoSnapshotSchema, create(AgentTodoSnapshotSchema, { todos: [{ id, content: id }] }))
+      h.emit(create(AgentEventSchema, {
+        agentId: 'root-1',
+        replay: { ...replay, listContinues: id === 'a' },
+        event: { case: 'todosPart', value },
+      }))
+    }
+    expect(s.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    expect(s.chatStore.todos.get('root-1').map(todo => todo.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps newer live tool fields while restoring missing session fields for a cold replay', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    const identity = { agentSessionId: 'session', spanId: 'one' }
+    const progress = (fields: Record<string, unknown>, replay: boolean) =>
+      s.emitMessage({
+        type: 'agent_session_info',
+        info: { running_tool: { agent_session_id: 'session', span_id: 'one', ...fields } },
+      }, { seq: -1n, replay })
+    progress({ output_tail: 'new', permission_check: null }, false)
+    progress({ output_tail: 'old', permission_check: true, elapsed_ms: 10 }, true)
+    const tool = s.chatStore.getToolProgress(s.agentId, identity)
+    expect(tool?.outputTail).toBe('new')
+    expect(tool?.permissionCheck).toBeUndefined()
+    expect(tool?.startedAtMs).toBeDefined()
+    s.emitMessage({ type: 'agent_session_info', info: { running_tool: null } }, { seq: -1n })
+    progress({ permission_check: true }, true)
+    expect(s.chatStore.getToolProgress(s.agentId, identity)).toBeUndefined()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
+
+  it('restores session metadata from the unary page after scoped replay failure', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    vi.mocked(workerAgent.listAgentMessages).mockResolvedValueOnce(initialPageWithCost(1n, 2))
+
+    replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 1n } })
+    await flushStream()
+
+    expect(s.chatStore.getMessages(s.agentId).map(row => row.seq)).toEqual([1n])
+    expect(s.agentSessionStore.getInfo(s.agentId).totalCostUsd).toBe(2)
+    expect(s.agentSessionStore.acceptsReplay(s.agentId, requestedEntry(s).replayId)).toBe(false)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  it('preserves session metadata from a live row during unary page recovery', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const pending = deferred<ReturnType<typeof pageReply>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(pending.promise)
+
+    replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 1n } })
+    s.emitMessage({ type: 'result', subtype: 'success', total_cost_usd: 7 }, { seq: 2n })
+    pending.resolve(initialPageWithCost(1n, 2))
+    await flushStream()
+
+    expect(s.chatStore.getMessages(s.agentId).map(row => row.seq)).toEqual([1n, 2n])
+    expect(s.agentSessionStore.getInfo(s.agentId).totalCostUsd).toBe(7)
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
+  function initialPageWithCost(seq: bigint, cost: number) {
+    const page = pageReply(seq)
+    return create(ListAgentMessagesResponseSchema, {
+      ...page,
+      messages: [create(AgentChatMessageSchema, {
+        ...page.messages[0]!,
+        source: MessageSource.AGENT,
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        content: new TextEncoder().encode(JSON.stringify({ type: 'result', subtype: 'success', total_cost_usd: cost })),
+        contentCompression: ContentCompression.NONE,
+      })],
+    })
+  }
+
+  it.each(['initialReplayFailed', 'catchUpComplete'] as const)('recovers a missing page once at %s', async (kind) => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    vi.mocked(workerAgent.listAgentMessages).mockResolvedValue(pageReply(1n))
+    const failedParts = kind === 'initialReplayFailed'
+      ? [
+          { ownerId: s.agentId, part: ReplayFailure_Part.PAGE, reason: ReplayFailureReason.READ_FAILED },
+          { ownerId: s.agentId, part: ReplayFailure_Part.INPUT_QUEUE, reason: ReplayFailureReason.READ_FAILED },
+        ]
+      : []
+    replayFrame(s, { case: kind, value: { latestSeq: 1n, failedParts } })
+    replayFrame(s, { case: kind, value: { latestSeq: 1n, failedParts } })
+    await flushStream()
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+    expect(s.catalog).toHaveBeenLastCalledWith(s.agentId, { workerId: 'w1', replayId: requestedEntry(s).replayId })
+    expect(workerAgentInput.listAgentInputQueue).toHaveBeenCalledTimes(kind === 'initialReplayFailed' ? 1 : 0)
+  })
+
+  it.each([0n, undefined])('keeps a landed page and queue on metadata refusal with end %s', async (latestSeq) => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    emitCatchUpStart(s, 3n)
+    replayFrame(s, { case: 'initialPage', value: pageReply(3n) })
+    s.emitMessage({ type: 'assistant' }, { seq: 4n })
+    replayFrame(s, { case: 'inputQueueChanged', value: { snapshot: { revision: 3n, items: [{ id: 'pending' }] } } })
+    replayFrame(s, { case: 'initialReplayFailed', value: { startTailSeq: 3n, ...(latestSeq === undefined ? {} : { latestSeq }) } })
+    await flushStream()
+    expect(s.chatStore.getMessages(s.agentId).map(row => row.seq)).toEqual(latestSeq === undefined ? [3n, 4n] : [4n])
+    expect(workerAgentInput.listAgentInputQueue).not.toHaveBeenCalled()
+    expect(s.agentInputQueueStore.get(s.agentId)?.items[0]?.id).toBe('pending')
+    expect(s.catalog).toHaveBeenLastCalledWith(s.agentId, { workerId: 'w1', replayId: requestedEntry(s).replayId })
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+    expect(vi.mocked(workerAgent.listAgentMessages).mock.calls.filter(([, req]) => req.anchor === MessagePageAnchor.LATEST)).toHaveLength(0)
+  })
+
+  it.each(['empty', 'missing'] as const)('reads options only when the replay catalog is missing (%s)', async (catalog) => {
+    const agentId = 'a1'
+    const listAgents = vi.spyOn(workerAgent, 'listAgents').mockResolvedValue(create(ListAgentsResponseSchema, {
+      agents: [{ id: agentId, optionGroups: [{
+        id: 'model',
+        currentValue: 'fallback-model',
+        options: [{ id: 'fallback-model', name: 'Fallback Model' }],
+      }] }],
+    }))
+    const s = mountReplay({ agentId, cold: true, hydrateCatalog: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: {} })
+    if (catalog === 'empty')
+      replayFrame(s, { case: 'optionGroupsChanged', value: {} })
+    await flushStream()
+    expect(listAgents).not.toHaveBeenCalled()
+
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 0n } })
+    await flushStream()
+    expect(s.chatStore.isInitialLoadComplete(agentId)).toBe(true)
+    if (catalog === 'empty') {
+      expect(listAgents).not.toHaveBeenCalled()
+    }
+    else {
+      expect(listAgents).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: [agentId] })
+      expect(s.metadata.get(agentId)?.optionValues?.model).toBe('fallback-model')
+    }
+  })
+
+  it('does not recover a cold replay when the page unloads', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    expect(s.agentSessionStore.acceptsReplay(s.agentId, requestedEntry(s).replayId)).toBe(true)
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new Event('beforeunload'))
+    await flushStream()
+
+    expect(s.handles[0]!.handle.close).toHaveBeenCalledOnce()
+    expect(s.agentSessionStore.acceptsReplay(s.agentId, requestedEntry(s).replayId)).toBe(false)
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(s.catalog.mock.calls.every(([, receipt]) => receipt === undefined)).toBe(true)
+  })
+
+  it('aborts an in-flight recovery when the page unloads', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const pending = deferred<ReturnType<typeof pageReply>>()
+    const listMessages = vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(pending.promise)
+    replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(listMessages).toHaveBeenCalledOnce()
+    const signal = listMessages.mock.calls[0]![2]?.signal
+    expect(signal?.aborted).toBe(false)
+
+    window.dispatchEvent(new Event('beforeunload'))
+    expect(signal?.aborted).toBe(true)
+    pending.resolve(pageReply(1n))
+    await flushStream()
+
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(false)
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late queue recovery after a new lifetime and accepts an empty option catalog', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const held = deferred<ReturnType<typeof create<typeof ListAgentInputQueueResponseSchema>>>()
+    vi.mocked(workerAgentInput.listAgentInputQueue).mockReturnValueOnce(held.promise)
+    replayFrame(s, { case: 'initialPage', value: {} })
+    replayFrame(s, { case: 'optionGroupsChanged', value: {} })
+    replayFrame(s, {
+      case: 'initialReplayFailed',
+      value: {
+        latestSeq: 0n,
+        failedParts: [{ ownerId: s.agentId, part: ReplayFailure_Part.INPUT_QUEUE, reason: ReplayFailureReason.DELIVERY_REJECTED }],
+      },
+    })
+    expect(s.catalog.mock.calls.every(([, receipt]) => receipt === undefined)).toBe(true)
+    expect(workerAgentInput.listAgentInputQueue).toHaveBeenCalledExactlyOnceWith('w1', { agentId: s.agentId }, { retryUnavailable: false, signal: expect.any(AbortSignal) })
+    s.handles[0]!.end()
+    await vi.advanceTimersByTimeAsync(1000)
+    held.resolve(create(ListAgentInputQueueResponseSchema, { snapshot: { revision: 5n } }))
+    await flushStream()
+    expect(s.agentInputQueueStore.get(s.agentId)).toBeUndefined()
+  })
+
+  it.each([WatchRejectionReason.LOOKUP_FAILED, WatchRejectionReason.FORBIDDEN, WatchRejectionReason.NOT_FOUND])('does not bypass watch rejection %s', async (reason) => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    const h = s.handles[0]!
+    vi.mocked(h.handle.onEvent).mock.calls[0]![0](create(WatchEventsResponseSchema, { event: { case: 'updateAck', value: {
+      updateId: h.requestId(),
+      rejectedAgents: [{ entityId: s.agentId, reason }],
+    } } }))
+    await flushStream()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(s.catalog.mock.calls.every(([, receipt]) => receipt === undefined)).toBe(true)
+    expect(s.chatStore.isFetchingOlder(s.agentId)).toBe(false)
   })
 
   it('refreshes landmarks once when a warm replay finishes', async () => {
@@ -3256,7 +3699,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     state.emitMessage({ type: 'assistant' }, { seq: 3n })
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(1n)
 
-    state.emitMessage({ type: 'assistant' }, { seq: 3n, replay: true })
+    state.emitMessage({ type: 'assistant' }, { seq: 3n, replay: true, previousSeq: 1n })
 
     expect(state.chatStore.getMessages(state.agentId).map(row => row.seq)).toEqual([1n, 3n])
   })
@@ -3385,6 +3828,182 @@ describe('useWorkspaceConnection replay ownership', () => {
       ? options.origin ?? 'child-1'
       : '')
   }
+
+  function rootTodosPublication(destination: string, value: string, origin = '', replayId = 0n) {
+    return receivedEvent({
+      agentId: destination,
+      replay: replayId !== 0n,
+      replayId,
+      event: {
+        case: 'todosChanged',
+        value: { todos: [{ id: value, content: value, status: TodoStatus.PENDING }] },
+      },
+    }, origin)
+  }
+
+  it.each([
+    { destination: 'child-1', kind: 'todos' },
+    { destination: 'child-1', kind: 'tasks' },
+    { destination: 'root-1', kind: 'todos' },
+    { destination: 'root-1', kind: 'tasks' },
+  ] as const)('preserves live $kind for $destination after scoped replay refusal', async ({ destination, kind }) => {
+    const s = mountReplay({
+      agentId: 'child-1',
+      cold: true,
+      parentAgentId: 'root-1',
+      rootAgentId: 'root-1',
+    })
+    await flushStream()
+    const h = s.handles[0]!
+    const replayId = requestedEntry(s).replayId
+    const live = kind === 'todos'
+      ? rootTodosPublication(destination, 'live')
+      : rootTasksPublication({ destination, replay: false, value: 'live' })
+    const replay = (value: string, id: bigint) => kind === 'todos'
+      ? rootTodosPublication(destination, value, s.agentId, id)
+      : rootTasksPublication({ destination, origin: s.agentId, replayId: id, value })
+    const otherProjection = kind === 'todos'
+      ? rootTasksPublication({ destination, replayId, value: 'other' })
+      : rootTodosPublication(destination, 'other', s.agentId, replayId)
+    const projection = () => kind === 'todos'
+      ? s.chatStore.todos.get(destination).map(todo => todo.id)
+      : s.chatStore.backgroundTasks.get(destination).map(task => task.rowKey)
+
+    h.emit(live)
+    if (destination !== s.agentId)
+      expect(projection()).toEqual([])
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    h.emit(replay('stale', replayId))
+    h.emit(otherProjection)
+    replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 1n } })
+    await flushStream()
+
+    expect(projection()).toEqual([kind === 'todos' ? 'live' : 'live-task'])
+    if (kind === 'todos')
+      expect(s.chatStore.backgroundTasks.get(destination).map(task => task.rowKey)).toEqual(['other-task'])
+    else
+      expect(s.chatStore.todos.get(destination).map(todo => todo.id)).toEqual(['other'])
+    expect(s.handles).toHaveLength(1)
+    expect(h.handle.close).not.toHaveBeenCalled()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+
+    h.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await flushStream()
+    const next = requestedEntry(s)
+    expect(next.replayId).not.toBe(replayId)
+    s.handles.at(-1)!.emit(replay('fresh', next.replayId))
+    expect(projection()).toEqual([kind === 'todos' ? 'fresh' : 'fresh-task'])
+  })
+
+  it('stages live tasks of an unplaced root until the child registration is confirmed', async () => {
+    const s = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    const h = s.handles[0]!
+    h.emit(rootTasksPublication({ replay: false, value: 'early' }))
+    h.emit(rootTasksPublication({ replay: false, value: 'latest' }))
+    expect(s.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    acknowledgeReplay(s)
+    h.emit(rootTasksPublication({ replayId: requestedEntry(s).replayId }))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['latest-task'])
+  })
+
+  it.each(['retained', 'rejected', 'reassigned', 'disconnected'])('checks staged unplaced root lists against the latest ack when %s', async (mode) => {
+    const s = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    const h = s.handles[0]!
+    const original = requestedEntry(s)
+    const listener = vi.mocked(h.handle.onEvent).mock.calls[0]![0]
+    h.emit(rootTasksPublication({ replay: false, value: 'first' }))
+    h.emit(rootTasksPublication({ replay: false, value: 'last' }))
+    replayFrame(s, { case: 'catchUpComplete', value: {} })
+    const tileId = s.layoutStore.splitTile(s.view.getAgentTab(s.agentId)!.tileId!, 'horizontal')!
+    s.addAgent('peer', { workerId: 'w1' }, { tileId })
+    await flushStream()
+    const ack = (updateId: bigint, accepted: boolean) => listener(create(WatchEventsResponseSchema, {
+      event: { case: 'updateAck', value: {
+        updateId,
+        agentStates: accepted ? [{ agentId: original.agentId, replayId: original.replayId }] : [],
+        rejectedAgents: accepted ? [] : [{ entityId: s.agentId, reason: WatchRejectionReason.FORBIDDEN }],
+      } },
+    }))
+    ack(original.replayId, true)
+    expect(s.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    if (mode === 'reassigned')
+      s.addAgent('root-1', { workerId: 'w2' }, { activate: false })
+    if (mode === 'disconnected')
+      h.end()
+    ack(h.requestId(), mode !== 'rejected')
+    expect(s.chatStore.backgroundTasks.get('root-1').map(t => t.rowKey)).toEqual(mode === 'retained' ? ['last-task'] : [])
+  })
+
+  it('protects live root lists across overlapping cursor and child replays', async () => {
+    const s = mountReplay({
+      agentId: 'root-1',
+      seq: 3n,
+      relatedAgents: [{ id: 'child-1', rootAgentId: 'root-1', parentAgentId: 'root-1', visible: true }],
+    })
+    await flushStream()
+    acknowledgeReplay(s)
+    const h = s.handles[0]!
+    h.emit(rootTasksPublication({ replay: false, value: 'live' }))
+    for (const origin of ['root-1', 'child-1']) {
+      h.emit(rootTasksPublication({ origin, replayId: requestedEntry(s, origin).replayId }))
+    }
+    expect(s.chatStore.backgroundTasks.get('root-1').map(t => t.rowKey)).toEqual(['live-task'])
+    h.end()
+    await vi.advanceTimersByTimeAsync(1000)
+    const next = s.handles.at(-1)!
+    next.emit(rootTasksPublication({ origin: 'root-1', replayId: requestedEntry(s).replayId, value: 'fresh' }))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(t => t.rowKey)).toEqual(['fresh-task'])
+  })
+
+  it('protects a live to-do list independently from embedded task metadata', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    const todo = (id: string) => ({ id, content: id, status: TodoStatus.PENDING })
+    s.handles[0]!.emit(receivedEvent({ agentId: s.agentId, event: { case: 'todosChanged', value: { todos: [todo('live')] } } }))
+    replayFrame(s, { case: 'initialPage', value: {
+      todos: { todos: [todo('old')] },
+      backgroundTasks: { tasks: [{ id: 'other', status: BackgroundTaskStatus.RUNNING, kind: BackgroundTaskKind.SHELL }] },
+    } })
+    replayFrame(s, { case: 'todosChanged', value: { todos: [todo('older')] } })
+    expect(s.chatStore.todos.get(s.agentId).map(t => t.id)).toEqual(['live'])
+    expect(s.chatStore.backgroundTasks.get(s.agentId).map(t => t.rowKey)).toEqual(['other'])
+  })
+
+  it('ignores late writes from the previous Worker without suppressing the current replay', async () => {
+    const s = mountReplay({ agentId: 'root-1', relatedAgents: [{ id: 'peer', visible: true }] })
+    await flushStream()
+    const old = s.handles[0]!
+    s.addAgent('root-1', { workerId: 'w2' }, { tileId: s.view.getAgentTab('root-1')!.tileId! })
+    await flushStream()
+    old.emit(rootTasksPublication({ replay: false, value: 'stale' }))
+    expect(s.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    const entry = requestedEntry(s, 'root-1', 'w2')
+    s.handles.find(h => h.workerId === 'w2')!.emit(rootTasksPublication({ origin: 'root-1', replayId: entry.replayId }))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(t => t.rowKey)).toEqual(['replayed-task'])
+  })
+
+  it('keeps a live list ahead of an older replay copy', async () => {
+    const s = mountReplay({ agentId: 'root-1', seq: 1n })
+    await flushStream()
+    acknowledgeReplay(s)
+    const h = s.handles[0]!
+    h.emit(rootTasksPublication({ replay: false, value: 'latest' }))
+    h.emit(rootTasksPublication({ origin: 'root-1', replayId: requestedEntry(s).replayId }))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['latest-task'])
+  })
+
+  it('requests a cold initial page without starting a competing read', async () => {
+    vi.mocked(workerAgent.listAgentMessages).mockClear()
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
 
   it('retains the explicit origin through the generated response wrapper', () => {
     const frame = receivedEvent({ agentId: 'root-1', replay: true, replayId: 1n }, 'child-1')
@@ -4518,174 +5137,172 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.agentSessionStore.getInfo('a1').totalCostUsd).toBe(2)
   })
 
-  it('loads visible cold split-tile agents in parallel, preserves sibling loads on switch, and recovers on rapid bounce', async () => {
-    const state = mountReplay()
+  it('revises one stream on phone focus changes and desktop resize during replay', async () => {
+    const [mobile, setMobile] = createSignal(true)
+    const state = mountReplay({ mobile, relatedAgents: [{ id: 'other', visible: true }] })
+    const focus = (id: string) => state.layoutStore.setFocusedTile(state.view.getAgentTab(id)!.tileId!)
+    focus('a1')
     await flushStream()
-
-    const gates = new Map<string, Array<{ signal: AbortSignal | undefined, gate: ReturnType<typeof deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>> }>>()
-    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation((_workerId, req, opts) => {
-      const gate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
-      const agentId = req.agentId ?? ''
-      const list = gates.get(agentId) ?? []
-      list.push({ signal: opts?.signal, gate })
-      gates.set(agentId, list)
-      return gate.promise
-    })
-
-    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
-    state.addAgent('cold-1', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
-    state.addAgent('cold-2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
-    state.addAgent('cold-3', { workerId: 'w1' }, { tileId: secondTile, activate: false })
+    expect(state.transmitted[0]?.agents.map(a => a.agentId)).toEqual(['a1'])
+    focus('other')
     await flushStream()
-
-    // Both visible cold split-tile agents start loading in parallel; hidden cold-3 does not.
-    expect(gates.get('cold-1')).toHaveLength(1)
-    expect(gates.get('cold-2')).toHaveLength(1)
-    expect(gates.get('cold-3')).toBeUndefined()
-    const cold1First = gates.get('cold-1')![0]!
-    const cold2First = gates.get('cold-2')![0]!
-    expect(cold1First.signal?.aborted).toBe(false)
-    expect(cold2First.signal?.aborted).toBe(false)
-
-    // Switching sibling tile 2 from cold-2 to cold-3 aborts cold-2 without aborting cold-1.
-    state.selection.setActiveById(TabType.AGENT, 'cold-3')
+    expect(state.transmitted[1]?.agents.map(a => a.agentId)).toEqual(['other'])
+    const lifetime = state.transmitted[1]?.agents[0]?.replayId
+    setMobile(false)
     await flushStream()
-    expect(cold1First.signal?.aborted).toBe(false)
-    expect(cold2First.signal?.aborted).toBe(true)
-    expect(gates.get('cold-3')).toHaveLength(1)
-
-    // Bouncing back to cold-2 BEFORE its aborted RPC settles starts a fresh load instead of stranding cold-2.
-    state.selection.setActiveById(TabType.AGENT, 'cold-2')
+    expect(state.transmitted[2]?.agents.map(a => a.agentId).sort()).toEqual(['a1', 'other'])
+    expect(state.transmitted[2]?.agents.find(a => a.agentId === 'other')?.replayId).toBe(lifetime)
+    focus('a1')
     await flushStream()
-    expect(gates.get('cold-2')).toHaveLength(2)
-    const cold2Second = gates.get('cold-2')![1]!
-    expect(cold2Second.signal?.aborted).toBe(false)
-
-    cold2First.gate.reject(new DOMException('aborted', 'AbortError'))
-    cold2Second.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
-    cold1First.gate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
-    await flushStream()
-    expect(state.chatStore.isInitialLoadComplete('cold-1')).toBe(true)
-    expect(state.chatStore.isInitialLoadComplete('cold-2')).toBe(true)
+    expect(state.transmitted).toHaveLength(3)
+    expect(state.handles).toHaveLength(1)
   })
 
-  it('keeps cold-agent landmark loading alive when listAgentMessages resolves before listLandmarks', async () => {
-    const state = mountReplay()
+  it('preserves a cold sibling and discards superseded split pages across rapid switches', async () => {
+    const s = mountReplay({ cold: true, relatedAgents: [{ id: 'second', visible: true }] })
     await flushStream()
-
-    const messagesGate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
-    const landmarksGate = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
-    let landmarksSignal: AbortSignal | undefined
-    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation(() => messagesGate.promise)
-    vi.mocked(workerAgent.listLandmarks).mockReset().mockImplementation((_workerId, _req, opts) => {
-      landmarksSignal = opts?.signal
-      return landmarksGate.promise
-    })
-
-    state.addAgent('cold-landmarks', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    const first = requestedEntry(s)
+    const second = requestedEntry(s, 'second')
+    const tileId = s.view.getAgentTab('second')!.tileId!
+    s.addAgent('third', { workerId: 'w1' }, { tileId })
     await flushStream()
-
-    expect(landmarksSignal?.aborted).toBe(false)
-
-    // Initial messages finish first and flip initialLoadComplete synchronously inside batch().
-    messagesGate.resolve(create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }))
+    expect(s.chatStore.isFetchingOlder('second')).toBe(false)
+    expect(s.chatStore.isFetchingOlder(s.agentId)).toBe(true)
+    s.selection.setActiveById(TabType.AGENT, 'second')
     await flushStream()
-    expect(state.chatStore.isInitialLoadComplete('cold-landmarks')).toBe(true)
-    expect(landmarksSignal?.aborted).toBe(false)
+    expect(requestedEntry(s).replayId).toBe(first.replayId)
+    expect(requestedEntry(s, 'second').replayId).not.toBe(second.replayId)
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(99n) }, 'second', second.replayId)
+    expect(s.chatStore.isInitialLoadComplete('second')).toBe(false)
+    for (const id of [s.agentId, 'second']) {
+      replayFrame(s, { case: 'initialPage', value: pageReply(1n) }, id)
+      replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } }, id)
+      expect(s.chatStore.getLastSeq(id)).toBe(1n)
+    }
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
 
-    // Landmarks arrive later and must still populate the timeline.
-    landmarksGate.resolve(create(ListLandmarksResponseSchema, {
+  it('keeps one landmark seed alive after landing until selection changes', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    const held = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
+    vi.mocked(workerAgent.listLandmarks).mockReturnValueOnce(held.promise)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 1n } })
+    const signal = vi.mocked(workerAgent.listLandmarks).mock.calls[0]![2]?.signal
+    expect(signal?.aborted).toBe(false)
+    held.resolve(create(ListLandmarksResponseSchema, {
       landmarks: [create(LandmarkSchema, { seq: 1n, kind: LandmarkKind.USER_MESSAGE })],
       minSeq: 1n,
       maxSeq: 1n,
     }))
     await flushStream()
-    const timeline = state.chatStore.getTimelineData('cold-landmarks')
-    expect(timeline.loaded).toBe(true)
-    expect(timeline.landmarks.map(mark => mark.seq)).toEqual([1n])
+    expect(s.chatStore.getTimelineData(s.agentId).loaded).toBe(true)
+    expect(s.chatStore.getTimelineData(s.agentId).landmarks.map(mark => mark.seq)).toEqual([1n])
+    s.addAgent('third', { workerId: 'w1' })
+    await flushStream()
+    expect(signal?.aborted).toBe(true)
   })
 
-  it('aborts in-flight cold-load controllers on storage account switch', async () => {
-    const state = mountReplay()
+  it('aborts standalone recovery on account switch and discards its eventual reply', async () => {
+    const s = mountReplay({ cold: true })
     await flushStream()
-
-    const gate = deferred<ReturnType<typeof create<typeof ListAgentMessagesResponseSchema>>>()
-    let capturedSignal: AbortSignal | undefined
-    vi.mocked(workerAgent.listAgentMessages).mockReset().mockImplementation((_workerId, _req, opts) => {
-      capturedSignal = opts?.signal
-      return gate.promise
-    })
-
+    const held = deferred<ReturnType<typeof pageReply>>()
+    vi.mocked(workerAgent.listAgentMessages).mockReturnValueOnce(held.promise)
+    s.handles[0]!.end()
+    await flushStream()
+    const signal = vi.mocked(workerAgent.listAgentMessages).mock.calls[0]![2]?.signal
+    expect(signal?.aborted).toBe(false)
     try {
-      state.addAgent('cold-account', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
-      await flushStream()
-
-      expect(capturedSignal).toBeDefined()
-      expect(capturedSignal?.aborted).toBe(false)
-
       setStorageAccountForTests('other-account')
-      expect(capturedSignal?.aborted).toBe(true)
-
-      gate.reject(new DOMException('aborted', 'AbortError'))
+      expect(signal?.aborted).toBe(true)
+      held.resolve(pageReply(2n))
       await flushStream()
+      expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(false)
     }
     finally {
       setStorageAccountForTests(TEST_USER_ID)
     }
   })
 
-  it('does not spam cold-load retries after failure on unrelated workspace updates and aborts listLandmarks when switching away', async () => {
-    const state = mountReplay()
+  it('does not repeat a failed recovery on unrelated updates or start a seed without a page', async () => {
+    const s = mountReplay({ cold: true })
     await flushStream()
-
-    const landmarksGate = deferred<ReturnType<typeof create<typeof ListLandmarksResponseSchema>>>()
-    const landmarksSignals = new Map<string, AbortSignal | undefined>()
-    vi.mocked(workerAgent.listAgentMessages).mockReset().mockRejectedValue(new Error('backend unavailable'))
-    vi.mocked(workerAgent.listLandmarks).mockReset().mockImplementation((_workerId, req, opts) => {
-      landmarksSignals.set(req.agentId ?? '', opts?.signal)
-      return landmarksGate.promise
-    })
-
-    state.addAgent('cold-fail', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+    vi.mocked(workerAgent.listAgentMessages).mockRejectedValue(new Error('backend unavailable'))
+    replayFrame(s, { case: 'catchUpComplete', value: {} })
     await flushStream()
-    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
-    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(false)
-
-    // An unrelated workspace tab update must not re-fire the failed cold load.
-    state.addAgent('inactive-sibling', { workerId: 'w1' }, { tileId: state.rootTileId, activate: false })
+    s.addAgent('inactive', { workerId: 'w1' }, { activate: false })
     await flushStream()
-    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
-
-    // Switching away from cold-fail must abort its in-flight listLandmarks signal.
-    state.selection.setActiveById(TabType.AGENT, 'inactive-sibling')
-    await flushStream()
-    expect(landmarksSignals.get('cold-fail')?.aborted).toBe(true)
-
-    landmarksGate.reject(new DOMException('aborted', 'AbortError'))
-    await flushStream()
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
   })
 
-  it('defers cold-load RPCs while the worker is offline and starts them once the worker returns online', async () => {
-    const state = mountReplay()
+  it.each(['page', 'failure'])('handles an initial %s during a private stream outage', async (kind) => {
+    const s = mountReplay({ cold: true })
     await flushStream()
+    acknowledgeReplay(s)
+    s.workerOnline.setOnline('w1', false)
+    await flushStream()
+    vi.mocked(workerAgent.listAgentMessages).mockResolvedValueOnce(pageReply(7n))
+    if (kind === 'page') {
+      replayFrame(s, { case: 'initialPage', value: pageReply(7n) })
+      replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 7n } })
+    }
+    else {
+      replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 7n } })
+    }
+    s.workerOnline.setOnline('w1', true)
+    await flushStream()
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(7n)
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(kind === 'page' ? 0 : 1)
+    expect(s.transmitted).toHaveLength(1)
+  })
 
-    vi.mocked(workerAgent.listAgentMessages).mockReset().mockResolvedValue(
-      create(ListAgentMessagesResponseSchema, { messages: [], hasMore: false }),
-    )
-    vi.mocked(workerAgent.listLandmarks).mockReset().mockResolvedValue(
-      create(ListLandmarksResponseSchema, { landmarks: [] }),
-    )
-
-    state.workerOnline.setOnline('w1', false)
-    state.addAgent('cold-offline', { workerId: 'w1' }, { tileId: state.rootTileId, activate: true })
+  it('avoids recovery while offline and accepts the new page when the Worker returns', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    s.workerOnline.setOnline('w1', false)
+    s.handles[0]!.end()
     await flushStream()
     expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
     expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+    s.workerOnline.setOnline('w1', true)
+    await vi.advanceTimersByTimeAsync(1000)
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: {} })
+    replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 0n } })
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+  })
+})
 
-    state.workerOnline.setOnline('w1', true)
-    await flushStream()
-    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(1)
-    expect(workerAgent.listLandmarks).toHaveBeenCalledTimes(1)
-    expect(state.chatStore.isInitialLoadComplete('cold-offline')).toBe(true)
+describe('visible draft publication', () => {
+  it('watches the published agent only after its Worker and ID match the covering draft', () => {
+    createRoot((dispose) => {
+      const active = { id: 'old', type: TabType.AGENT as const, tileId: 'tile', workspaceId: 'ws', workerId: 'w' }
+      const drafts = createDraftTabStore()
+      const [tabs, setTabs] = createSignal<Tab[]>([active])
+      const { visibleKeyForTile: visible } = createVisibleTileSelection({
+        drafts,
+        selection: { activeTabForTile: () => active },
+        view: { forTile: tabs },
+        isMobileLayout: () => true,
+        layoutStore: { focusedTileId: () => 'tile', getAllTileIds: () => ['tile'] },
+        floatingTileIds: () => [],
+      })
+      expect(visible('tile')).toBe('1:old')
+      const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile' }, tabs(), active.id)
+      expect(visible('tile')).toBeNull()
+      drafts.originFor(draft).onPrepared('new', TabType.AGENT, 'w', vi.fn())
+      setTabs([active, { ...active, id: 'new', workerId: 'other' }])
+      expect(visible('tile')).toBeNull()
+      setTabs([active, { ...active, id: 'new' }])
+      expect(visible('tile')).toBe('1:new')
+      dispose()
+    })
   })
 })

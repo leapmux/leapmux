@@ -165,6 +165,7 @@ message OpenUserEventsRelayRequest {
   repeated string workspace_ids = 2;
   // Client/tab instance ID for lane-scoped acked_client_seqs echoes on /ws/userevents.
   optional string client_id = 3;
+  optional string layout_sync = 4;
 }
 
 message CloseUserEventsRelayRequest {

@@ -1391,6 +1391,8 @@ type terminalState struct {
 	startupMessage string
 	// shellInstanceID is set only for READY.
 	shellInstanceID string
+	exitedShellID   string
+	outputSettled   bool
 	// exitCode is set only for EXITED, and only when the Worker holds a record
 	// of the exit: the exit code of the shell that ended, as
 	// TerminalClosed.exit_code states it.
@@ -1445,27 +1447,24 @@ func (svc *Service) deriveTerminalStatus(t *terminalRecord) terminalState {
 	if shell.Held {
 		exitCode = new(int32(shell.ExitCode))
 	}
-	return terminalState{status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, exitCode: exitCode}
+	return terminalState{status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, exitCode: exitCode, exitedShellID: shell.InstanceID, outputSettled: !shell.Held || shell.OutputSettled}
 }
 
 // derivedTerminalStatusEvent reports the current shell state. Screen replay
 // can report a recorded exit with the same event as the live shell exit.
-func (svc *Service) derivedTerminalStatusEvent(t *terminalRecord, reportExit bool) *leapmuxv1.TerminalEvent {
+func (svc *Service) derivedTerminalStatusEvent(t *terminalRecord, reportExit bool) terminalStatusFrame {
 	state := svc.deriveTerminalStatus(t)
-	if reportExit && state.status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
-		return &leapmuxv1.TerminalEvent{
-			TerminalId: t.ID, Event: &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{ExitCode: state.exitCode}},
-		}
+	exited := state.status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED
+	event := &leapmuxv1.TerminalEvent{TerminalId: t.ID, ShellInstanceId: state.exitedShellID}
+	if reportExit && exited {
+		event.Event = &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{ExitCode: state.exitCode}}
+	} else {
+		event.Event = &leapmuxv1.TerminalEvent_StatusChange{StatusChange: &leapmuxv1.TerminalStatusChange{
+			Status: state.status, StartupError: state.startupError, StartupMessage: state.startupMessage, ExitCode: state.exitCode,
+		}}
 	}
-	return &leapmuxv1.TerminalEvent{
-		TerminalId: t.ID,
-		Event: &leapmuxv1.TerminalEvent_StatusChange{StatusChange: &leapmuxv1.TerminalStatusChange{
-			Status:         state.status,
-			StartupError:   state.startupError,
-			StartupMessage: state.startupMessage,
-			ExitCode:       state.exitCode,
-		}},
-	}
+	// Process exit can precede both the reader drain and the last notice.
+	return terminalStatusFrame{event: event, suppressFull: exited && !state.outputSettled}
 }
 
 func (svc *Service) renameTerminalTitle(terminalID, title string) error {
@@ -1544,7 +1543,7 @@ func (svc *Service) broadcastTerminalFailed(terminalID, errMsg string) {
 // error, the one other field that deriveTerminalStatus reads.
 func (svc *Service) broadcastTerminalStatusAfterStartup(terminalID string) {
 	row := terminalRecord{ID: terminalID}
-	svc.Watchers.PublishDerivedTerminalStatus(terminalID, func() *leapmuxv1.TerminalEvent {
+	svc.Watchers.PublishDerivedTerminalStatus(terminalID, func() terminalStatusFrame {
 		return svc.derivedTerminalStatusEvent(&row, false)
 	})
 	svc.publishTerminalState(bgCtx(), terminalID, "", 0)
@@ -1756,11 +1755,14 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 			}
 		}
 
+		shell := svc.Terminals.ShellStatus(tid)
 		svc.persistTerminalOnExit(tid, exitCode)
+		svc.Terminals.MarkExitOutputSettled(tid, shell.InstanceID)
 		svc.clearTerminalBellCoalesce(tid)
 		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(exitCode)))
 		svc.Watchers.PublishTerminalStatus(tid, &leapmuxv1.TerminalEvent{
-			TerminalId: tid,
+			TerminalId:      tid,
+			ShellInstanceId: shell.InstanceID,
 			Event: &leapmuxv1.TerminalEvent_Closed{
 				Closed: &leapmuxv1.TerminalClosed{
 					ExitCode: new(int32(exitCode)),
@@ -1768,7 +1770,7 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 			},
 		})
 		svc.publishTerminalState(bgCtx(), tid, "", 0)
-		svc.closeQuakeTerminalOnShellExit(tid)
+		svc.closeQuakeTerminalOnShellExit(tid, shell.InstanceID)
 	}
 }
 
@@ -1779,10 +1781,9 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 // there is no pane to leave behind, and the panel retracts -- so its exit IS
 // its end.
 //
-// On its own goroutine, because the caller is the terminal's own reader: the
-// teardown calls RemoveTerminal, which stops the terminal this handler is
-// running inside.
-func (svc *Service) closeQuakeTerminalOnShellExit(terminalID string) {
+// Retirement joins the exit handler. Start it separately so this handler
+// can return while the service tracks cleanup.
+func (svc *Service) closeQuakeTerminalOnShellExit(terminalID, shellID string) {
 	if !svc.QuakeTerminals.Has(terminalID) {
 		return
 	}
@@ -1793,7 +1794,7 @@ func (svc *Service) closeQuakeTerminalOnShellExit(terminalID string) {
 	}
 	go func() {
 		defer svc.Cleanup.Done()
-		svc.closeQuakeTerminal(terminalID)
+		svc.retireQuakeTerminal(terminalID, shellID)
 	}()
 }
 

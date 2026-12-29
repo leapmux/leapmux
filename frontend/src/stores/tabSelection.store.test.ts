@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import { createMemo, createRoot, createSignal } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setLayoutBridge } from '~/lib/layout'
 import { flush } from '~/test-support/async'
@@ -55,6 +55,21 @@ function add(id: string, tileId: string) {
 const key = (id: string) => tabKey({ type: TabType.AGENT, id })
 
 describe('tabSelection', () => {
+  it('scans a tile once across visibility checks until recency or membership changes', () => {
+    withStores(({ selection, metadata, rootTileId }) => {
+      for (let i = 0; i < 50; i++)
+        add(String(i), rootTileId)
+      const reads = vi.spyOn(metadata, 'getMru')
+      for (let i = 0; i < 50; i++)
+        expect(selection.activeKeyForTile(rootTileId)).toBe(key('0'))
+      expect(reads.mock.calls.length).toBeLessThanOrEqual(100)
+      metadata.touchMru('49')
+      expect(selection.activeKeyForTile(rootTileId)).toBe(key('49'))
+      emitRemoveTab(TabType.AGENT, '49')
+      expect(selection.activeKeyForTile(rootTileId)).toBe(key('0'))
+    })
+  })
+
   it('distinguishes explicit same-key selection from healing', () => {
     withStores(({ view, metadata, rootTileId }) => {
       add('real', rootTileId)

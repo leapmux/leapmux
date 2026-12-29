@@ -1,6 +1,7 @@
 import type { Component, JSX } from 'solid-js'
 import { createDroppable } from '@thisbeyond/solid-dnd'
 import { createEffect, onCleanup, Show } from 'solid-js'
+import { centerUnlessVisible } from '~/components/workspace/revealWorkspaceRow'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { pluralize } from '~/lib/plural'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
@@ -43,6 +44,7 @@ interface TabSheetProps {
   tileId: string
   /** How many tabs the header counts. */
   tabCount: () => number
+  scrollerRef?: ((el: HTMLElement | undefined) => void) | undefined
   /** The list rows, built by the tab bar that owns the row renderers. */
   children: JSX.Element
   recovery?: JSX.Element
@@ -62,6 +64,15 @@ interface TabSheetProps {
  */
 export const TabSheet: Component<TabSheetProps> = (props) => {
   let panelRef: HTMLDivElement | undefined
+  let scroller: HTMLElement | undefined
+  const attachScroller = (el: HTMLElement) => {
+    scroller = el
+    props.scrollerRef?.(el)
+    onCleanup(() => {
+      scroller = undefined
+      props.scrollerRef?.(undefined)
+    })
+  }
   const slide = createSlidePanel({
     open: () => props.open(),
   })
@@ -74,6 +85,8 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
       if (!props.open() || !panelRef?.isConnected)
         return
       const selected = panelRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      if (selected && scroller)
+        centerUnlessVisible(scroller, selected)
       const target = selected ?? panelRef
       target.focus({ preventScroll: true })
     })
@@ -134,7 +147,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
             </span>
           </div>
           <Show when={slide.present()}>
-            <div class={styles.sheetContent}>
+            <div ref={el => attachScroller(el)} class={styles.sheetContent}>
               <TabSheetList tileId={props.tileId}>
                 {props.children}
               </TabSheetList>

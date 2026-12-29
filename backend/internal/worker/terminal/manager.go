@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/quartz"
@@ -161,11 +162,12 @@ const defaultReadDrainGrace = 2 * time.Second
 // terminalRegistration owns one physical incarnation and its metadata. It stays
 // in draining until its reader and exit handler return, even after removal or replacement.
 type terminalRegistration struct {
-	id       string
-	shellID  string
-	terminal *Terminal
-	meta     TerminalMeta
-	done     chan struct{}
+	id            string
+	shellID       string
+	outputSettled atomic.Bool
+	terminal      *Terminal
+	meta          TerminalMeta
+	done          chan struct{}
 }
 
 func (r *terminalRegistration) waitForPublishers(canceled <-chan struct{}) bool {
@@ -391,6 +393,8 @@ func (m *Manager) watchTerminalExit(registration *terminalRegistration, exitFn E
 		}
 		if exitFn != nil {
 			exitFn(id, exitCode)
+		} else {
+			registration.outputSettled.Store(true)
 		}
 		close(registration.done)
 		if !readDrained {
@@ -641,8 +645,10 @@ type ShellStatus struct {
 	Held bool
 	// Running reports whether the shell runs.
 	Running bool
-	// InstanceID identifies the shell while it runs.
+	// InstanceID identifies the held shell, including after exit.
 	InstanceID string
+	// OutputSettled permits FULL exit delivery after the final output and notice.
+	OutputSettled bool
 	// ExitCode is the exit code of a shell that ended: -1 for a shell that a
 	// signal ended. It is zero while the shell runs.
 	ExitCode int
@@ -664,9 +670,18 @@ func (m *Manager) ShellStatus(terminalID string) ShellStatus {
 	}
 	code, exited := registration.terminal.ExitCode()
 	if exited {
-		return ShellStatus{Held: true, ExitCode: code}
+		return ShellStatus{Held: true, InstanceID: registration.shellID, ExitCode: code, OutputSettled: registration.outputSettled.Load()}
 	}
 	return ShellStatus{Held: true, Running: true, InstanceID: registration.shellID}
+}
+
+// MarkExitOutputSettled releases replayed exits only for the shell whose notice was sent.
+func (m *Manager) MarkExitOutputSettled(terminalID, shellID string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if r := m.current[terminalID]; r != nil && r.shellID == shellID && r.terminal.IsExited() {
+		r.outputSettled.Store(true)
+	}
 }
 
 // WaitForExit blocks until the terminal's exit-handler goroutine has
@@ -702,21 +717,22 @@ func (m *Manager) WaitForExitContext(ctx context.Context, terminalID string) err
 	}
 }
 
-// ExitHandlerFinished reports completion of the current instance's reader drain
-// and exit handler. An absent registration has no handler to wait for.
+// ExitHandlerFinished checks every shell that can still publish an exit for
+// this tab. A close removes the current registration before it commits the
+// database change. If that write fails, the tab can accept a restart.
 func (m *Manager) ExitHandlerFinished(terminalID string) bool {
 	m.mu.RLock()
-	registration, ok := m.current[terminalID]
-	m.mu.RUnlock()
-	if !ok {
-		return true
+	defer m.mu.RUnlock()
+	for registration := range m.draining {
+		if registration.id == terminalID {
+			select {
+			case <-registration.done:
+			default:
+				return false
+			}
+		}
 	}
-	select {
-	case <-registration.done:
-		return true
-	default:
-		return false
-	}
+	return true
 }
 
 // IsExited returns true if the terminal exists and has exited.
@@ -825,6 +841,33 @@ func (m *Manager) takePendingTitleLocked(terminalID string) (string, bool) {
 		delete(m.pendingTitles, terminalID)
 	}
 	return title, ok
+}
+
+// ScreenSource keeps an admitted screen replay available during Quake
+// retirement. It holds only the buffer and its original shell identity.
+type ScreenSource struct {
+	buffer  *ScreenBuffer
+	ShellID string
+}
+
+func (m *Manager) ScreenSource(id string) *ScreenSource {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if r := m.current[id]; r != nil {
+		return &ScreenSource{buffer: r.terminal.screenBuf, ShellID: r.shellID}
+	}
+	return nil
+}
+
+// DeliverSnapshot serializes a forced replacement with live output so a
+// delayed snapshot cannot erase a newer write on an existing watch.
+func (s *ScreenSource) DeliverSnapshot(offset int64, force bool, send func([]byte, int64, bool)) {
+	if force {
+		s.buffer.deliverMu.Lock()
+		defer s.buffer.deliverMu.Unlock()
+		offset = 0
+	}
+	send(s.buffer.SnapshotSince(offset))
 }
 
 // ScreenSnapshotSince returns the bytes a subscriber needs to advance

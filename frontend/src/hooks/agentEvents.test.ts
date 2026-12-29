@@ -1,7 +1,7 @@
 import type { AgentMessageStores } from './agentEvents'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { AgentChatMessageSchema, AgentProvider, AgentStatusChangeSchema, AvailableOptionGroupSchema, ContentCompression, MessageSource, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { AgentOptionGroupsChangedSchema } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -13,12 +13,12 @@ import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { applyNotificationMetadata, handleAgentInactive, handleAgentOptionGroupsChanged, handleAgentSessionInfo, handleResultDivider, wireRateLimitUpdateFromSessionInfo } from './agentEvents'
+import { applyNotificationMetadata, handleAgentInactive, handleAgentMessage, handleAgentOptionGroupsChanged, handleAgentSessionInfo, handleResultDivider, wireRateLimitUpdateFromSessionInfo } from './agentEvents'
 import { clearOfflineAgentState } from './useWorkspaceConnection'
 import '~/components/chat/providers'
 
 function compactionStores(): AgentMessageStores & { controlStore: ReturnType<typeof createControlStore> } {
-  installTestLayoutBridge({ workspaceId: 'compaction-workspace' })
+  installTestLayoutBridge({ workspaceId: 'compaction-workspace', rootTileId: 'compaction-tile' })
   const tabs = createTestTabStores('compaction-workspace')
   return {
     agentSessionStore: createAgentSessionStore(),
@@ -26,7 +26,7 @@ function compactionStores(): AgentMessageStores & { controlStore: ReturnType<typ
     controlStore: createControlStore(),
     view: tabs.view,
     metadata: tabs.metadata,
-    selection: tabs.selection,
+    visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
     getActiveWorkspaceId: () => 'compaction-workspace',
   }
 }
@@ -281,6 +281,28 @@ describe('handleAgentOptionGroupsChanged', () => {
       )
       expect(tabs.metadata.liveCatalogEpoch('a1')).toBe(epochBefore)
       expect(settingsLoading.loading()).toBe(true)
+      dispose()
+    })
+  })
+})
+
+describe('handleAgentMessage', () => {
+  it('requires a replay ID and the catch-up phase for landed pages', () => {
+    type Message = Parameters<typeof handleAgentMessage>
+    type Page<Phase, Id> = [string, Message[1], AgentMessageStores, Phase, Id, 'landed-page']
+    expectTypeOf<Page<'catchingUp', bigint>>().toExtend<Message>()
+    expectTypeOf<Page<'live', bigint>>().not.toExtend<Message>()
+    expectTypeOf<Page<'catchingUp', undefined>>().not.toExtend<Message>()
+  })
+
+  it('checks display visibility for a selected tab before deciding to trim', () => {
+    createRoot((dispose) => {
+      const stores = compactionStores()
+      const tileId = 'compaction-tile'
+      addTestTab({ id: 'a', type: TabType.AGENT, tileId, workerId: 'w' })
+      const visibleKeyForTile = vi.fn(() => null)
+      handleAgentMessage('a', compactionMessage({ type: 'result' }), { ...stores, visibleKeyForTile }, 'live')
+      expect(visibleKeyForTile).toHaveBeenCalledWith(tileId)
       dispose()
     })
   })

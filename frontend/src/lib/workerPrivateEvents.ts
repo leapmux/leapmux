@@ -1,13 +1,11 @@
 // Per-worker subscriber for the worker's E2EE-only Option 1b
 // `WatchWorkerPrivateEvents` stream. Each decoded event carries a monotonic
 // per-boot `rev`, the caller's `ackedClientSeq` watermark for the
-// `<tabInstanceId>:worker-meta` lane, and either a level-triggered
-// `WorkerStateUpdate` or an ephemeral `WorkerLiveCommand`.
+// `<tabInstanceId>:worker-meta` lane, and a snapshot batch, a live level
+// or an ephemeral command.
 //
-// On subscribe, the worker emits a complete bootstrap snapshot across every
-// authorized domain terminated by `WorkerBootstrapComplete{workerBootId}`,
-// followed by live state updates and live commands; reconnect happens
-// transparently.
+// Each attempt starts with a full snapshot or changes to retained levels.
+// WorkerBootstrapComplete separates that snapshot from live delivery.
 
 import type { Message } from '@bufbuild/protobuf'
 import type { ArtifactHistoryTarget } from '~/components/artifacts/artifactHistory'
@@ -23,6 +21,7 @@ import type {
   AgentTurnEndEvent,
   GitRepoStateLevel,
   NotificationDestination,
+  ProviderPresets,
   QuakePanelAction,
   TabAttentionState,
   TabTunnelInfo,
@@ -31,11 +30,15 @@ import type {
   TerminalStateRemoved,
   WorkerBootstrapComplete,
   WorkerIdentityState,
+  WorkerPrivateEvent,
+  WorkerStateUpdate,
 } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
+import { batch } from 'solid-js'
 import { channelManager } from '~/api/workerRpc'
+import { MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createLogger } from '~/lib/logger'
@@ -44,6 +47,7 @@ import { procedureOf } from '~/lib/rpcProcedure'
 import { laneClientId } from '~/lib/sync/clientId'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { tabStatusView } from '~/lib/tabStatus'
+import { createWorkSlicer } from './workSlices'
 
 const log = createLogger('workerPrivateEvents')
 
@@ -102,6 +106,9 @@ export const WORKER_BOOTSTRAP_TIMEOUT_MS = 15_000
 export const WORKER_BOOTSTRAP_PING_TIMEOUT_MS = 3_000
 
 export interface OpenWorkerPrivateEventStreamOpts {
+  priorityTabId?: () => string
+  canResume?: () => boolean
+  onSnapshotStart?: (resumed: boolean) => void
   onRetryWaitChange?: (waiting: boolean) => void
   workerId: string
   /** Optional override for `WatchWorkerPrivateEventsRequest.client_id`; defaults to `laneClientId('worker-meta')`. */
@@ -148,8 +155,8 @@ export interface OpenWorkerPrivateEventStreamOpts {
    * when a payload-backed tab closes anywhere.
    *
    * Pending creation can be revoked before canonical publication. The shell
-   * reclaims that private metadata here. Canonical live tabs keep their metadata
-   * until projection retirement, including tabs reassigned to another Worker.
+   * reclaims the payload fields of the reporting Worker. A tab that still
+   * has a placement keeps its other metadata.
    */
   onTabPayloadRevoked?: (evt: { tabId: string, tabType: TabType }, meta: WorkerPrivateEventMeta) => void
   /**
@@ -212,11 +219,8 @@ export interface OpenWorkerPrivateEventStreamOpts {
   /** Ephemeral bell or OSC notification signal for a terminal (live-only). */
   onTerminalSignal?: (evt: TerminalSignalEvent, meta: WorkerPrivateEventMeta) => void
   /**
-   * A new stream opened, before any of its events. The worker's bootstrap then
-   * replays every status that is set and the tab tunnel list when it is not
-   * empty, so a caller that keeps either one drops this worker's old state
-   * here: a status cleared, or a tunnel session ended, while no stream ran
-   * would otherwise stay on screen.
+   * A new stream opened. Reset transient state such as tab tunnels now.
+   * Wait for onSnapshotStart before replacing retained levels.
    */
   onSubscribed?: () => void
   /** An open stream ended or failed. Fires before the next reconnect attempt. */
@@ -248,6 +252,7 @@ export interface OpenWorkerPrivateEventStreamOpts {
  */
 export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamOpts) {
   let stopped = false
+  let checkpoint: { workerBootId: string, checkpointId: string } | undefined
   let currentClose: (() => void) | null = null
   // Resolver for an active stream wait, so teardown can wake the loop immediately
   // instead of waiting for a transport-level error that may never fire —
@@ -344,12 +349,14 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
   // Login creates new subscriptions. Until then the relay rejects every
   // open, even for a stream already waiting when another channel closed.
   const unsubscribeFatalClose = channelManager.onFatalClose(() => {
+    checkpoint = undefined
     reconnectBackoff.cancelAll()
     finishReconnectWait()
   })
 
   function stopResources(): void {
     stopped = true
+    checkpoint = undefined
     clearBootstrapTimer()
     activeProbeAbort?.abort()
     activeProbeAbort = null
@@ -376,8 +383,14 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
         // attemptDisposed guard).
         if (stopped)
           return
+        if (opts.canResume?.() === false)
+          checkpoint = undefined
+        const requested = checkpoint
         const handle = channelManager.stream(channelId, WorkerPrivateService.method.watchWorkerPrivateEvents, {
           clientId: opts.clientId ?? laneClientId('worker-meta'),
+          batchSnapshot: true,
+          ...requested,
+          priorityTabId: opts.priorityTabId?.() ?? '',
         })
         currentClose = () => handle.cancel()
         openedAt = Date.now()
@@ -385,10 +398,24 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
 
         await new Promise<void>((resolve) => {
           let settled = false
+          const pending: { event: WorkerPrivateEvent, bytes: number }[] = []
+          let queuedBytes = 0
+          let draining = false
+          let ended = false
+          let resumed = false
+          let subscribed = true
+          let controls: AgentControlsState | undefined
+          let controlBytes = 0
+          let snapshotMeta: WorkerPrivateEventMeta | undefined
+          const catalogs = new Map<number, ProviderPresets>()
+          const slice = createWorkSlicer()
           const finish = () => {
             if (settled)
               return
             settled = true
+            if (!bootstrapCompleted)
+              checkpoint = undefined
+            pending.length = 0
             activeStalledCancel = null
             clearBootstrapTimer()
             resolve()
@@ -403,181 +430,317 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
           if (hasTimedOutBootstrap)
             activeStalledCancel = cancelActiveHandle
           wakeStream = finish
-          handle.onMessage((evt) => {
-            if (stopped || wakeStream !== finish)
-              return
-            // A frame that does not decode reaches onError below, so this try
-            // holds for a throw from a callback alone. The stream stays healthy
-            // then, and one bad callback costs no reconnect.
-            const meta: WorkerPrivateEventMeta = {
-              rev: evt.rev,
-              ackedClientSeq: evt.ackedClientSeq,
-            }
-            try {
-              switch (evt.payload.case) {
-                case 'stateUpdate': {
-                  const u = evt.payload.value.update
-                  switch (u.case) {
-                    case 'bootstrapComplete':
-                      bootstrapCompleted = true
-                      hasTimedOutBootstrap = false
-                      activeStalledCancel = null
-                      clearBootstrapTimer()
-                      opts.onBootstrapComplete?.(u.value, meta)
-                      break
-                    case 'workerIdentity':
-                      opts.onWorkerIdentity?.(u.value, meta)
-                      break
-                    case 'agentState':
-                      opts.onAgentState?.(u.value, meta)
-                      break
-                    case 'agentRemoved':
-                      opts.onAgentRemoved?.(u.value, meta)
-                      break
-                    case 'terminalState':
-                      opts.onTerminalState?.(u.value, meta)
-                      break
-                    case 'terminalRemoved':
-                      opts.onTerminalRemoved?.(u.value, meta)
-                      break
-                    case 'agentControls':
-                      opts.onAgentControls?.(u.value, meta)
-                      break
-                    case 'tabAttention':
-                      opts.onTabAttention?.(u.value, meta)
-                      break
-                    case 'gitRepo':
-                      opts.onGitRepo?.(u.value, meta)
-                      break
-                    case 'tabPayloadRegistered': {
-                      const r = u.value
-                      // A payload this client cannot read -- a tab kind a newer
-                      // peer registered -- is dropped rather than half-applied:
-                      // patching a partial shape would leave a tab claiming to be
-                      // a FILE with no path.
-                      const payload = tabPayloadView(r.payload, r.artifactDetails, r.artifactGroupDetails)
-                      if (payload)
-                        opts.onTabPayloadRegistered?.({ tabId: r.tabId, payload }, meta)
-                      break
-                    }
-                    case 'tabPayloadRevoked': {
-                      const r = u.value
-                      opts.onTabPayloadRevoked?.({ tabId: r.tabId, tabType: r.tabType }, meta)
-                      break
-                    }
-                    case 'tabStatusChanged': {
-                      const r = u.value
-                      opts.onTabStatusChanged?.({
-                        tabId: r.tabId,
-                        status: tabStatusView(r.status),
-                      }, meta)
-                      break
-                    }
-                    case 'tabTunnelsChanged': {
-                      opts.onTabTunnelsChanged?.(u.value.sessions.map(session => ({
-                        sessionId: session.sessionId,
-                        tabId: session.tabId,
-                        tabType: session.tabType,
-                        targetWorkerId: session.targetWorkerId,
-                        targetAddr: session.targetAddr,
-                        targetPort: session.targetPort,
-                      })), meta)
-                      break
-                    }
-                    case 'sshHostsChanged':
-                      opts.onSshHostsChanged?.(u.value.hosts, meta)
-                      break
-                    case 'userNotificationCleared':
-                      opts.onUserNotificationCleared?.(u.value.id, meta)
-                      break
-                    case 'tabCloseFinished': {
-                      const r = u.value
-                      if (r.tab && r.outcome) {
-                        opts.onTabCloseFinished?.({
-                          tabId: r.tab.tabId,
-                          tabType: r.tab.tabType,
-                          closeId: r.closeId,
-                          outcome: r.outcome,
-                        }, meta)
-                      }
-                      break
-                    }
-                    case 'artifactRevisionSubscriptionReady':
-                      opts.onArtifactHistoryChanged?.(undefined, meta)
-                      break
-                    case 'agentInputQueueRevision':
-                      opts.onAgentInputQueueRevision?.(u.value, meta)
-                      break
-                    case 'usageQuota':
-                      opts.onUsageQuota?.(u.value, meta)
-                      break
-                    case 'usageLiveActivity':
-                      opts.onUsageLiveActivity?.(u.value, meta)
-                      break
-                    case undefined:
-                      break
-                  }
-                  break
+          function dispatchUpdate(u: WorkerStateUpdate['update'], meta: WorkerPrivateEventMeta) {
+            if (controls && u.case !== 'agentControls')
+              throw new Error('The Worker interrupted a controls snapshot')
+            switch (u.case) {
+              case 'bootstrapComplete':
+                hasTimedOutBootstrap = false
+                activeStalledCancel = null
+                clearBootstrapTimer()
+                if (resumed && (u.value.workerBootId !== requested?.workerBootId || u.value.payloadsIncomplete))
+                  throw new Error('The Worker cannot confirm the private checkpoint')
+                opts.onBootstrapComplete?.(u.value, meta)
+                if (subscribed && !stopped && !settled && !u.value.payloadsIncomplete && u.value.workerBootId && u.value.checkpointId) {
+                  checkpoint = { workerBootId: u.value.workerBootId, checkpointId: u.value.checkpointId }
                 }
-                case 'command': {
-                  const c = evt.payload.value.command
-                  switch (c.case) {
-                    case 'quakePanelCommand': {
-                      const r = c.value
-                      opts.onQuakePanelCommand?.({ workingDir: r.workingDir, action: r.action }, meta)
-                      break
-                    }
-                    case 'userNotification': {
-                      const r = c.value
-                      opts.onUserNotification?.({
-                        id: r.id,
-                        title: r.title,
-                        body: r.body,
-                        sourceTabId: r.sourceTabId,
-                        destination: r.destination,
-                      }, meta)
-                      break
-                    }
-                    case 'tabRevealCommand': {
-                      const r = c.value
-                      opts.onTabRevealCommand?.({ tabId: r.tabId }, meta)
-                      break
-                    }
-                    case 'artifactRevisionsChanged': {
-                      // An empty event says nothing. It must not turn into the
-                      // undefined target, which refreshes every artifact.
-                      const { artifactIds, groupId } = c.value
-                      if (artifactIds.length > 0 || groupId)
-                        opts.onArtifactHistoryChanged?.({ artifactIds, groupId }, meta)
-                      break
-                    }
-                    case 'agentTurnEnd':
-                      opts.onAgentTurnEnd?.(c.value, meta)
-                      break
-                    case 'agentInputReplyChanged':
-                      opts.onAgentInputReplyChanged?.(c.value, meta)
-                      break
-                    case 'terminalSignal':
-                      opts.onTerminalSignal?.(c.value, meta)
-                      break
-                    case undefined:
-                      break
-                  }
-                  break
+                bootstrapCompleted = true
+                break
+              case 'workerIdentity':
+                opts.onWorkerIdentity?.(u.value, meta)
+                break
+              case 'agentState':
+                opts.onAgentState?.(u.value, meta)
+                break
+              case 'agentRemoved':
+                opts.onAgentRemoved?.(u.value, meta)
+                break
+              case 'terminalState':
+                opts.onTerminalState?.(u.value, meta)
+                break
+              case 'terminalRemoved':
+                opts.onTerminalRemoved?.(u.value, meta)
+                break
+              case 'agentControls':
+                if (controls || u.value.moreRequests) {
+                  if (bootstrapCompleted || !u.value.requests.length || (controls && controls.agentId !== u.value.agentId))
+                    throw new Error('Invalid controls snapshot part')
+                  if (!controls)
+                    controls = { ...u.value, requests: [], moreRequests: false }
+                  for (const request of u.value.requests)
+                    controls.requests.push(request)
+                  if (u.value.moreRequests)
+                    break
+                  const complete = controls
+                  controls = undefined
+                  controlBytes = 0
+                  opts.onAgentControls?.(complete, meta)
                 }
-                case undefined:
-                  break
+                else {
+                  opts.onAgentControls?.(u.value, meta)
+                }
+                break
+              case 'tabAttention':
+                opts.onTabAttention?.(u.value, meta)
+                break
+              case 'gitRepo':
+                opts.onGitRepo?.(u.value, meta)
+                break
+              case 'tabPayloadRegistered': {
+                const r = u.value
+                const payload = tabPayloadView(r.payload, r.artifactDetails, r.artifactGroupDetails)
+                if (!payload || !r.tabId || (payload.kind === 'file' && !payload.filePath))
+                  throw new Error('Invalid private tab registration')
+                opts.onTabPayloadRegistered?.({ tabId: r.tabId, payload }, meta)
+                break
               }
+              case 'tabPayloadRevoked': {
+                const r = u.value
+                opts.onTabPayloadRevoked?.({ tabId: r.tabId, tabType: r.tabType }, meta)
+                break
+              }
+              case 'tabStatusChanged': {
+                const r = u.value
+                opts.onTabStatusChanged?.({
+                  tabId: r.tabId,
+                  status: tabStatusView(r.status),
+                }, meta)
+                break
+              }
+              case 'tabTunnelsChanged': {
+                opts.onTabTunnelsChanged?.(u.value.sessions.map(session => ({
+                  sessionId: session.sessionId,
+                  tabId: session.tabId,
+                  tabType: session.tabType,
+                  targetWorkerId: session.targetWorkerId,
+                  targetAddr: session.targetAddr,
+                  targetPort: session.targetPort,
+                })), meta)
+                break
+              }
+              case 'sshHostsChanged':
+                opts.onSshHostsChanged?.(u.value.hosts, meta)
+                break
+              case 'userNotificationCleared':
+                opts.onUserNotificationCleared?.(u.value.id, meta)
+                break
+              case 'tabCloseFinished': {
+                const r = u.value
+                if (r.tab && r.outcome) {
+                  opts.onTabCloseFinished?.({
+                    tabId: r.tab.tabId,
+                    tabType: r.tab.tabType,
+                    closeId: r.closeId,
+                    outcome: r.outcome,
+                  }, meta)
+                }
+                break
+              }
+              case 'artifactRevisionSubscriptionReady':
+                opts.onArtifactHistoryChanged?.(undefined, meta)
+                break
+              case 'agentInputQueueRevision':
+                opts.onAgentInputQueueRevision?.(u.value, meta)
+                break
+              case 'usageQuota':
+                opts.onUsageQuota?.(u.value, meta)
+                break
+              case 'usageLiveActivity':
+                opts.onUsageLiveActivity?.(u.value, meta)
+                break
+              case undefined:
+                throw new Error('Missing private state update')
+            }
+          }
+
+          function dispatchCommand(evt: WorkerPrivateEvent, meta: WorkerPrivateEventMeta) {
+            if (evt.payload.case !== 'command')
+              throw new Error('Unknown private event')
+            const c = evt.payload.value.command
+            switch (c.case) {
+              case 'quakePanelCommand': {
+                const r = c.value
+                opts.onQuakePanelCommand?.({ workingDir: r.workingDir, action: r.action }, meta)
+                break
+              }
+              case 'userNotification': {
+                const r = c.value
+                opts.onUserNotification?.({
+                  id: r.id,
+                  title: r.title,
+                  body: r.body,
+                  sourceTabId: r.sourceTabId,
+                  destination: r.destination,
+                }, meta)
+                break
+              }
+              case 'tabRevealCommand': {
+                const r = c.value
+                opts.onTabRevealCommand?.({ tabId: r.tabId }, meta)
+                break
+              }
+              case 'artifactRevisionsChanged': {
+                // An empty event says nothing. It must not turn into the
+                // undefined target, which refreshes every artifact.
+                const { artifactIds, groupId } = c.value
+                if (artifactIds.length > 0 || groupId)
+                  opts.onArtifactHistoryChanged?.({ artifactIds, groupId }, meta)
+                break
+              }
+              case 'agentTurnEnd':
+                opts.onAgentTurnEnd?.(c.value, meta)
+                break
+              case 'agentInputReplyChanged':
+                opts.onAgentInputReplyChanged?.(c.value, meta)
+                break
+              case 'terminalSignal':
+                opts.onTerminalSignal?.(c.value, meta)
+                break
+              case undefined:
+                break
+            }
+          }
+
+          function dispatch(evt: WorkerPrivateEvent, bytes: number) {
+            const meta = { rev: evt.rev, ackedClientSeq: evt.ackedClientSeq }
+            const payload = evt.payload
+            if (bootstrapCompleted) {
+              if (payload.case === 'stateBatch' || (payload.case === 'stateUpdate' && payload.value.update.case === 'bootstrapComplete'))
+                throw new Error('The private snapshot already ended')
+              try {
+                if (payload.case === 'stateUpdate')
+                  dispatchUpdate(payload.value.update, meta)
+                else
+                  dispatchCommand(evt, meta)
+                opts.onEventMeta?.(meta)
+              }
+              catch (err) {
+                checkpoint = undefined
+                log.warn('Could not apply a live private event', { workerId: opts.workerId, err })
+              }
+              return
+            }
+            if (snapshotMeta && (meta.rev !== snapshotMeta.rev || meta.ackedClientSeq !== snapshotMeta.ackedClientSeq))
+              throw new Error('Inconsistent private snapshot metadata')
+            if (payload.case === 'stateBatch') {
+              const { baseCheckpointId, updates, catalogs: additions } = payload.value
+              if (controls || updates.some(u => u.update.case === 'agentControls' && u.update.value.moreRequests)) {
+                controlBytes += bytes
+                if (controlBytes > MAX_CONFIGURABLE_MESSAGE_SIZE)
+                  throw new Error('The controls snapshot exceeds the message limit')
+              }
+              if (snapshotMeta) {
+                if (baseCheckpointId !== undefined)
+                  throw new Error('Duplicate private snapshot marker')
+              }
+              else {
+                resumed = !!baseCheckpointId
+                if (baseCheckpointId === undefined || (resumed && (baseCheckpointId !== requested?.checkpointId || opts.canResume?.() === false)))
+                  throw new Error('Invalid private snapshot marker')
+                checkpoint = undefined
+              }
+              snapshotMeta = meta
+              for (const catalog of additions) {
+                if (catalogs.has(catalog.provider))
+                  throw new Error('Duplicate permission catalog')
+                catalogs.set(catalog.provider, catalog)
+              }
+              batch(() => {
+                if (baseCheckpointId !== undefined)
+                  opts.onSnapshotStart?.(resumed)
+                for (const { update } of updates) {
+                  if (stopped || settled)
+                    return
+                  if (update.case === 'bootstrapComplete')
+                    throw new Error('Unexpected completion inside a private batch')
+                  if (update.case === 'agentState') {
+                    const catalog = catalogs.get(update.value.provider)
+                    if (!catalog || update.value.permissionPresets.length)
+                      throw new Error('Invalid permission catalog for agent')
+                    dispatchUpdate({ case: 'agentState', value: { ...update.value, permissionPresets: catalog.presets } }, meta)
+                  }
+                  else {
+                    dispatchUpdate(update, meta)
+                  }
+                }
+                if (!stopped && !settled)
+                  opts.onEventMeta?.(meta)
+              })
+              return
+            }
+            if (!snapshotMeta || payload.case !== 'stateUpdate' || payload.value.update.case !== 'bootstrapComplete')
+              throw new Error('Expected a private snapshot batch or completion')
+            batch(() => {
               opts.onEventMeta?.(meta)
+              dispatchUpdate(payload.value.update, meta)
+            })
+            catalogs.clear()
+          }
+
+          // Process the first batch immediately. Keep later frames, including
+          // live commands, in wire order across yields to the browser.
+          async function drain() {
+            draining = true
+            try {
+              for (let index = 0; index < pending.length; index++) {
+                if (settled || stopped)
+                  break
+                const { event, bytes } = pending[index]!
+                queuedBytes -= bytes
+                dispatch(event, bytes)
+                if (import.meta.env.LEAPMUX_TEST_HOOKS && event.payload.case === 'stateBatch'
+                  && event.payload.value.baseCheckpointId !== undefined) {
+                  const hooks = window as Window & { __leapmuxAfterFirstPrivateBatch?: () => Promise<void> | undefined }
+                  const hold = hooks.__leapmuxAfterFirstPrivateBatch?.()
+                  if (hold)
+                    await hold
+                }
+                if (!bootstrapCompleted && slice.sliceUsed() && !settled && !stopped) {
+                  pending.splice(0, index + 1)
+                  index = -1
+                  await slice.nextSlice()
+                }
+              }
+              pending.length = 0
             }
             catch (err) {
-              log.warn('a private event callback threw', { workerId: opts.workerId, err })
+              checkpoint = undefined
+              log.warn('Could not apply the private snapshot', { workerId: opts.workerId, err })
+              cancelActiveHandle()
             }
+            finally {
+              draining = false
+              if (ended)
+                finish()
+            }
+          }
+
+          handle.onMessage((event, bytes) => {
+            if (stopped || settled || ended)
+              return
+            if (event.payload.case === 'stateUpdate' && event.payload.value.update.case === 'bootstrapComplete')
+              clearBootstrapTimer()
+            queuedBytes += bytes
+            if (queuedBytes > MAX_CONFIGURABLE_MESSAGE_SIZE) {
+              cancelActiveHandle()
+              return
+            }
+            pending.push({ event, bytes })
+            if (!draining)
+              void drain()
           })
-          handle.onEnd(() => finish())
+          // A remote end follows all received frames, including live commands
+          // that are still queued while the browser yields.
+          function finishAfterDrain() {
+            ended = true
+            clearBootstrapTimer()
+            if (!draining)
+              finish()
+          }
+          handle.onEnd(finishAfterDrain)
           handle.onError((err) => {
             log.debug('private event stream error', { workerId: opts.workerId, err })
-            finish()
+            finishAfterDrain()
           })
           if (timeoutMs > 0) {
             bootstrapTimer = setTimeout(() => {
@@ -597,7 +760,18 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
           // Attach handle listeners before notifying the caller so any
           // synchronous close or error settles this attempt cleanly while still
           // resetting caller state before async bootstrap frames arrive.
-          invokeCallback('subscribe', opts.onSubscribed)
+          try {
+            opts.onSubscribed?.()
+          }
+          catch (err) {
+            log.warn('Could not start the private snapshot', { workerId: opts.workerId, err })
+            subscribed = false
+            checkpoint = undefined
+            // A full snapshot can rebuild state. A resume assumes that the
+            // subscriber reset its transient state and retained the rest.
+            if (requested)
+              cancelActiveHandle()
+          }
         })
       }
       catch (err) {

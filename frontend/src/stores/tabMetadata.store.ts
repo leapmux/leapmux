@@ -6,7 +6,7 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { AgentStateLevel, TabAttentionState, TerminalStateLevel } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
-import type { LayoutState } from '~/lib/layout'
+import type { LayoutState, LayoutTab } from '~/lib/layout'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
@@ -190,14 +190,8 @@ export interface TerminalMeta {
    * the resubscribe cursor: it cannot lag behind a join that has not recomputed.
    */
   lastOffset?: number | undefined
-  /**
-   * Set when this client knows it lost terminal bytes (the pending-frame
-   * queue evicted oldest frames for a terminal that never mounted). The next
-   * watch plan subscribes with afterOffset 0, which the worker answers with a
-   * full snapshot; the flag clears when that snapshot applies. Local
-   * recovery state, like lastOffset — never synced.
-   */
-  needsResync?: boolean | undefined
+  /** Each loss of queued output requests a new screen. Zero means no recovery is pending. */
+  resyncId?: bigint | undefined
   /** PTY-driven title from OSC 0/2; does not replace a user rename (`title`). */
   ptyTitle?: string | undefined
   /** Task progress from OSC 9;4 (ConEmu / Windows Terminal protocol). */
@@ -792,7 +786,7 @@ export function terminalStateLevelMetadata(
     shell: level.shell,
     startupError: level.startupError,
     startupMessage: level.startupMessage,
-    shellInstanceId: level.shellInstanceId,
+    shellInstanceId: level.status === TerminalStatus.READY ? level.shellInstanceId : '',
     progressState: level.progress?.state ?? TerminalProgress_State.UNSPECIFIED,
     progressPercent: level.progress?.percent ?? 0,
     terminalGeneration: level.generation,
@@ -864,6 +858,9 @@ export function createTabMetadataStore() {
   const workerAgents = new Map<string, Set<string>>()
   const workerTerminals = new Map<string, Set<string>>()
   const workerAttentionKeys = new Map<string, Set<string>>()
+  const payloadOwners = new Map<string, { workerId: string, type: TabType, fields: Set<keyof TabMetadata> }>()
+  const lostLevels = new Map<string, number>()
+  const invalidate = (workerId: string) => lostLevels.set(workerId, (lostLevels.get(workerId) ?? 0) + 1)
   const ownerWorkerByTabId = new Map<string, string>()
 
   const flushCachedTitles = () => {
@@ -891,7 +888,7 @@ export function createTabMetadataStore() {
       index.delete(workerId)
   }
 
-  const deleteCachedTitles = (tabIds: Iterable<string>) => {
+  const deleteCachedTitles = (tabIds: Iterable<string>, defer = false) => {
     const raw = unwrap(cachedTitles)
     const toDelete: string[] = []
     for (const tabId of tabIds) {
@@ -904,7 +901,9 @@ export function createTabMetadataStore() {
       for (const tabId of toDelete)
         delete draft[tabId]
     }))
-    persistStringRecord(KEY_TAB_TITLES, unwrap(cachedTitles))
+    cachedTitlesDirty = true
+    if (!defer)
+      flushCachedTitles()
   }
 
   // How many live events of each kind every tab applied. Plain data, not store state:
@@ -974,6 +973,8 @@ export function createTabMetadataStore() {
     workerTerminals.clear()
     workerAttentionKeys.clear()
     ownerWorkerByTabId.clear()
+    payloadOwners.clear()
+    lostLevels.clear()
     cachedTitlesDirty = false
     mruByTabId.clear()
     for (const [id, mru] of Object.entries(stamps))
@@ -1054,28 +1055,44 @@ export function createTabMetadataStore() {
         s.byTabId[tabId] = existing
       }))
       if (nextCachedTitle === null) {
-        deleteCachedTitles([tabId])
+        deleteCachedTitles([tabId], opts?.deferTitlePersist)
       }
       else if (nextCachedTitle !== undefined) {
         const prev = ownString(unwrap(cachedTitles), tabId)
         if (prev !== nextCachedTitle) {
           setCachedTitles(tabId, nextCachedTitle)
-          if (opts?.deferTitlePersist) {
-            cachedTitlesDirty = true
-          }
-          else {
-            cachedTitlesDirty = false
-            persistStringRecord(KEY_TAB_TITLES, unwrap(cachedTitles))
-          }
+          cachedTitlesDirty = true
+          if (!opts?.deferTitlePersist)
+            flushCachedTitles()
         }
       }
     })
   }
 
-  const patchPayload = (tabId: string, fields: TabMetadata) => {
+  const patchPayload = (tabId: string, fields: TabMetadata, opts?: {
+    deferTitlePersist?: boolean
+    source?: { workerId: string, type: TabType }
+  }) => {
     if (fields.browserUrl !== undefined && (fields.browserPayloadRevision ?? 0n) < (state.byTabId[tabId]?.browserPayloadRevision ?? 0n))
       return
-    patch(tabId, fields)
+    const previous = payloadOwners.get(tabId)
+    if (previous && opts?.source && (previous.workerId !== opts.source.workerId || previous.type !== opts.source.type)) {
+      invalidate(previous.workerId)
+      payloadOwners.delete(tabId)
+    }
+    // Merging additional fields into a streamed row preserves its ownership.
+    // A local seed without a preceding Worker row stays local.
+    const source = opts?.source ?? previous
+    if (source) {
+      const owned = payloadOwners.get(tabId) ?? { ...source, fields: new Set<keyof TabMetadata>() }
+      for (const key of Object.keys(fields) as (keyof TabMetadata)[])
+        owned.fields.add(key)
+      // The hydrator derives this from the directory supplied by the stream.
+      if (fields.workingDir !== undefined)
+        owned.fields.add('checkoutRoot')
+      payloadOwners.set(tabId, owned)
+    }
+    patch(tabId, fields, opts)
   }
 
   const forgetLiveEpochs = (tabId: string) => {
@@ -1123,7 +1140,7 @@ export function createTabMetadataStore() {
       workerAttentionKeys.delete(workerId)
   }
 
-  const dropTabRecord = (tabId: string) => {
+  const dropTabRecord = (tabId: string, deferTitlePersist = false) => {
     const removedMru = mruByTabId.delete(tabId)
     dirtyMruTabIds.delete(tabId)
     batch(() => {
@@ -1132,7 +1149,7 @@ export function createTabMetadataStore() {
       setState(produce((s) => {
         delete s.byTabId[tabId]
       }))
-      deleteCachedTitles([tabId])
+      deleteCachedTitles([tabId], deferTitlePersist)
     })
     forgetLiveEpochs(tabId)
     persistMru.flushNow()
@@ -1174,9 +1191,15 @@ export function createTabMetadataStore() {
 
   const clearWorkerTrackingForFlatRemoval = (tabIds: Iterable<string>) => {
     for (const tabId of tabIds) {
+      const source = payloadOwners.get(tabId)
+      if (source) {
+        invalidate(source.workerId)
+        payloadOwners.delete(tabId)
+      }
       const workerId = ownerWorkerByTabId.get(tabId)
       if (!workerId)
         continue
+      invalidate(workerId)
       ownerWorkerByTabId.delete(tabId)
       removeFromWorkerSet(workerAgents, workerId, tabId)
       removeFromWorkerSet(workerTerminals, workerId, tabId)
@@ -1250,6 +1273,36 @@ export function createTabMetadataStore() {
     if (!workerId || !agentId)
       return
     writeWorkerScoped(workerId, agentId, { inputQueueRevision: revision })
+  }
+
+  function revokePayload(workerId: string, tabId: string, type: TabType, placed: LayoutTab | undefined, defer = false) {
+    const source = payloadOwners.get(tabId)
+    if (!source || source.workerId !== workerId || source.type !== type)
+      return
+    payloadOwners.delete(tabId)
+    if (!placed) {
+      dropTabRecord(tabId, defer)
+      return
+    }
+    if (placed.workerId !== workerId || placed.tabType !== type)
+      return
+    setState(produce((s) => {
+      const row = s.byTabId[tabId]
+      if (row) {
+        for (const field of source.fields)
+          delete row[field]
+      }
+    }))
+    const remaining = unwrap(state).byTabId[tabId]
+    if (!remaining || deriveCachedTitle(remaining) === undefined)
+      deleteCachedTitles([tabId], defer)
+  }
+
+  function reconcilePayloads(workerId: string, seen: ReadonlySet<string>, tabs: LayoutState['tabs']) {
+    for (const [tabId, source] of payloadOwners) {
+      if (source.workerId === workerId && !seen.has(tabId))
+        revokePayload(workerId, tabId, source.type, tabs[tabId], true)
+    }
   }
 
   const reconcileWorkerSnapshot = (
@@ -1362,6 +1415,9 @@ export function createTabMetadataStore() {
      * without affecting generic `patch` writes.
      */
     patchPayload,
+    revokePayload,
+    reconcilePayloads,
+    privateStateGeneration: (workerId: string) => lostLevels.get(workerId) ?? 0,
 
     /**
      * Apply a live event and advance each supplied observation kind.

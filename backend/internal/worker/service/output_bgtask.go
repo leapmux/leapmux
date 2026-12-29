@@ -252,6 +252,11 @@ func backgroundTaskNeedsRetention(item bgtask.Item) bool {
 	return item.ChildAgentID != "" || item.Status.IsWorking()
 }
 
+// Running and paused tasks keep their slots even when they exceed the limit.
+func backgroundTaskFinishedSlots(limit, openCount int64) int64 {
+	return max(0, limit-openCount)
+}
+
 // bgTaskOps supplies the shared operations for background task caches.
 // Each database operation uses the query handle supplied by its caller.
 func (h *OutputHandler) bgTaskOps() registryOps[bgtask.Item, string] {
@@ -266,12 +271,12 @@ func (h *OutputHandler) bgTaskOps() registryOps[bgtask.Item, string] {
 				return nil, fmt.Errorf("list active agent_background_tasks: %w", err)
 			}
 			var finishedRows []db.AgentBackgroundTask
-			if remaining := int(limit) - len(activeRows); remaining > 0 {
+			if remaining := backgroundTaskFinishedSlots(int64(limit), int64(len(activeRows))); remaining > 0 {
 				finishedRows, err = q.ListFinishedAgentBackgroundTasksByKindNewestFirst(ctx, db.ListFinishedAgentBackgroundTasksByKindNewestFirstParams{
 					OwnerAgentID:   ownerID,
 					Kind:           leapmuxv1.BackgroundTaskKind(bucket),
 					MinFinalStatus: leapmuxv1.BackgroundTaskStatus(bgtask.MinFinalStatus),
-					FinishedLimit:  int64(remaining),
+					FinishedLimit:  remaining,
 				})
 				if err != nil {
 					return nil, fmt.Errorf("list finished agent_background_tasks: %w", err)

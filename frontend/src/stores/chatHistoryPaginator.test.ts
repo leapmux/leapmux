@@ -1,5 +1,6 @@
 import type { ChatStoreState } from './chat.store'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import { create } from '@bufbuild/protobuf'
 import { createStore } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATCH_UP_GAP_LIMIT } from '~/generated/contracts/chat-history'
@@ -17,7 +18,7 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const { createHistoryFetchRunner, createHistoryPaginator, landingPageLimit, linkWatchSignal } = await import('./chatHistoryPaginator')
-const { MessagePageAnchor, MessageSource } = await import('~/generated/proto/leapmux/v1/agent_pb')
+const { ListAgentMessagesResponseSchema, MessagePageAnchor, MessageSource } = await import('~/generated/proto/leapmux/v1/agent_pb')
 
 // The harness's cap/ceiling, distinct so an assertion can prove WHICH was used. The
 // production wiring passes LIVE_TAIL_MESSAGE_LIMIT / RETAINED_MESSAGE_LIMIT.
@@ -170,6 +171,24 @@ function harness(init: {
 describe('chatHistoryPaginator', () => {
   beforeEach(() => {
     listAgentMessages.mockReset()
+  })
+
+  it('supersedes both the watch page and a pending fallback on explicit navigation', async () => {
+    const h = harness({ messages: [] })
+    const held = deferred<ReturnType<typeof page>>()
+    listAgentMessages.mockReturnValueOnce(held.promise).mockResolvedValueOnce(page([makeMsg(1n)], false, 1n))
+    const effects = { allowProjection: () => true, onRow: vi.fn() }
+    const { signal } = new AbortController()
+    const replay = h.paginator.beginInitialReplay('w', 'a', signal, effects)
+    h.paginator.cancelInitialReplay('a', signal)
+    const recovery = h.paginator.loadInitialMessages('w', 'a', signal, effects)
+    expect(h.paginator.acceptInitialPage('a', signal, create(ListAgentMessagesResponseSchema))).toBe(false)
+    await h.paginator.jumpToOldestMessages('w', 'a')
+    held.resolve(page([makeMsg(9n)], false, 9n))
+    await Promise.all([replay, recovery])
+    expect(effects.onRow).not.toHaveBeenCalled()
+    expect(h.applyMessages).toHaveBeenCalledOnce()
+    expect(h.applyMessages.mock.calls[0]?.[1]).toEqual([makeMsg(1n)])
   })
 
   describe('landingPageLimit', () => {

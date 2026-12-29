@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -573,9 +575,9 @@ func TestReplayTerminalStatusDerivesInsideTheQueueLock(t *testing.T) {
 
 	manager := NewWatcherManager()
 	w := newTestWriter()
-	manager.ReplayTerminalStatus("term", newReplaySink(w, 0, nil, nil), func() *leapmuxv1.TerminalEvent {
+	manager.ReplayTerminalStatus("term", newReplaySink(w, 0, nil, nil), func() terminalStatusFrame {
 		assertLockHeld(t, &manager.terminalStatuses.mu, "the derive must hold the queue's lock")
-		return terminalExitedEvent("term")
+		return terminalStatusFrame{event: terminalExitedEvent("term")}
 	})
 	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 		waitForWireTerminalStatuses(t, w, 1))
@@ -624,8 +626,8 @@ func TestTerminalReplayStatusOfARetiredSinkIsDropped(t *testing.T) {
 
 	subscriber := newTestWriter()
 	sink := newReplaySink(subscriber, 0, nil, nil)
-	svc.Watchers.ReplayTerminalStatus(id, sink, func() *leapmuxv1.TerminalEvent {
-		return terminalExitedEvent(id)
+	svc.Watchers.ReplayTerminalStatus(id, sink, func() terminalStatusFrame {
+		return terminalStatusFrame{event: terminalExitedEvent(id)}
 	})
 	sink.retire(channel.ErrTransportGone)
 
@@ -841,10 +843,10 @@ func TestPublishDerivedTerminalStatusDerivesInsideTheQueueLock(t *testing.T) {
 
 	manager := NewWatcherManager()
 	derived := false
-	manager.PublishDerivedTerminalStatus("term", func() *leapmuxv1.TerminalEvent {
+	manager.PublishDerivedTerminalStatus("term", func() terminalStatusFrame {
 		derived = true
 		assertLockHeld(t, &manager.terminalStatuses.mu, "the derive must hold the queue's lock")
-		return &leapmuxv1.TerminalEvent{TerminalId: "term"}
+		return terminalStatusFrame{event: &leapmuxv1.TerminalEvent{TerminalId: "term"}}
 	})
 	assert.True(t, derived)
 }
@@ -863,7 +865,7 @@ func TestPublishDerivedTerminalStatusReachesEveryWatcher(t *testing.T) {
 			[]watchEntry{{id: id}}, w)
 	}
 
-	manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent { return terminalExitedEvent(id) })
+	manager.PublishDerivedTerminalStatus(id, func() terminalStatusFrame { return terminalStatusFrame{event: terminalExitedEvent(id)} })
 
 	exited := []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}
 	assert.Equal(t, exited, wireTerminalStatuses(first))
@@ -898,11 +900,11 @@ func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) 
 
 		var emitters sync.WaitGroup
 		emitters.Go(func() {
-			manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent {
+			manager.PublishDerivedTerminalStatus(id, func() terminalStatusFrame {
 				if running.Load() {
-					return terminalReadyEvent(id)
+					return terminalStatusFrame{event: terminalReadyEvent(id)}
 				}
-				return terminalExitedEvent(id)
+				return terminalStatusFrame{event: terminalExitedEvent(id)}
 			})
 		})
 		emitters.Go(func() {
@@ -954,4 +956,164 @@ func TestStalledPublicationIsJoinedWhenItsSubtestEnds(t *testing.T) {
 		t.Error("the subtest returned before its emitter finished")
 	}
 	assert.Zero(t, terminalStatusQueues(svc), "the subtest must join its stalled drainer")
+}
+
+func TestTerminalReplayWaitsForOutput(t *testing.T) {
+	t.Parallel()
+	for _, holdReader := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reader=%t", holdReader), func(t *testing.T) {
+			t.Parallel()
+			const id = "draining"
+			const marker = "trailing"
+			svc, d, w := setupTestService(t)
+			ctx := testutil.WallClockContext(t)
+			seedTerminal(t, svc, id)
+			held, release := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			var paused sync.Once
+			var heldData []byte
+			hold := func(data []byte) {
+				paused.Do(func() {
+					heldData = slices.Clone(data)
+					close(held)
+					<-release
+				})
+			}
+			output := svc.makeTerminalOutputFn(id)
+			exit := svc.makeTerminalExitFn()
+			require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{ID: id, Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Cols: 200, Rows: 24}, func(o terminal.Output) {
+				// A login prompt or PTY input echo can arrive before the shell
+				// executes the command. Only the executed command prints marker.
+				if holdReader && len(o.Data) > 0 && screenContains(t, svc, id, marker) {
+					hold(o.Data)
+				}
+				output(o)
+			}, func(id string, code int) {
+				if runtime.GOOS != "windows" {
+					screen, _, _, _ := svc.Terminals.ScreenSnapshotSince(id, 0)
+					assert.True(t, strings.HasSuffix(string(screen), marker), "the marker must be the last PTY output, got %q", screen)
+				}
+				if !holdReader {
+					hold(nil)
+				}
+				exit(id, code)
+			}))
+			testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
+			defer resume()
+			shell := svc.Terminals.ShellStatus(id)
+			if runtime.GOOS == "windows" {
+				require.Empty(t, runShellCommand(t, d, id, marker).errors)
+				testutil.RequireEventually(t, func() bool { return screenContains(t, svc, id, marker) }, "shell must execute the command")
+				sendShellLine(t, d, id, []byte("exit"+testutil.TestShellEnter()))
+			} else {
+				// Darwin can wait for unread PTY bytes before reporting exit.
+				// Replace the shell so no prompt, newline or echoed exit command
+				// follows the marker while the reader is paused.
+				sendShellLine(t, d, id, []byte("exec printf '%s%s' trai ling"+testutil.TestShellEnter()))
+			}
+			select {
+			case <-held:
+			case <-ctx.Done():
+				t.Fatal("output never paused")
+			}
+			testutil.RequireEventually(t, func() bool { return svc.Terminals.IsExited(id) }, "shell must exit")
+			watchTerminal(svc, id, w)
+			row, err := svc.terminalCatalog().get(ctx, id)
+			require.NoError(t, err)
+			svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id, ScreenGeometry: holdReader}, row)
+			svc.broadcastTerminalStatusAfterStartup(id)
+			testutil.AssertEventually(t, func() bool { return terminalStatusQueues(svc) == 0 }, "drain derived status")
+			assert.Empty(t, wireTerminalStatuses(w))
+			assert.Zero(t, wireTerminalClosedEvents(t, w))
+			sibling := newTestWriter()
+			sibling.channelID = "other"
+			watchTerminal(svc, "other", sibling)
+			publishTerminalExited(svc, "other")
+			assert.Len(t, wireTerminalStatuses(sibling), 1)
+			resume()
+			svc.Terminals.WaitForExit(id)
+			var replay, live []byte
+			found := false
+			for _, frame := range w.streamsSnapshot() {
+				var resp leapmuxv1.WatchEventsResponse
+				require.NoError(t, proto.Unmarshal(frame.Payload, &resp))
+				e := resp.GetTerminalEvent()
+				if e.GetClosed() != nil || e.GetStatusChange().GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
+					assert.Equal(t, shell.InstanceID, e.GetShellInstanceId())
+					found = true
+					break
+				}
+				if e.GetData().GetReplayComplete() {
+					replay = append(replay, e.GetData().GetData()...)
+				} else {
+					live = append(live, e.GetData().GetData()...)
+				}
+			}
+			assert.True(t, found)
+			assert.Contains(t, string(replay), marker)
+			if holdReader {
+				// A PTY read can split the marker. The live stream must start
+				// with the entire chunk that completed it.
+				require.NotEmpty(t, heldData)
+				require.GreaterOrEqual(t, len(live), len(heldData))
+				assert.Equal(t, heldData, live[:len(heldData)])
+			}
+			assert.Contains(t, string(live), "Terminal process exited")
+			later := newTestWriter()
+			svc.replayTerminalCatchUp(newReplaySink(later, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
+			assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}, waitForWireTerminalStatuses(t, later, 1))
+		})
+	}
+}
+
+func TestTerminalReplayShellIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.WallClockContext(t)
+	svc, dispatcher, open := setupTestService(t)
+	defer drainAllInFlight(svc)
+	id := openTerminalViaRPC(t, svc, dispatcher, open, t.TempDir())
+	svc.TerminalStartup.WaitForInFlight()
+	w := newTestWriter()
+	watchTerminal(svc, id, w)
+	a := svc.Terminals.ShellStatus(id).InstanceID
+	require.NotEmpty(t, a)
+	svc.Terminals.StopTerminal(id)
+	svc.Terminals.WaitForExit(id)
+	row, err := svc.terminalCatalog().get(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, a, svc.terminalStateLevel(&row, 0).GetShellInstanceId())
+	recorder := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	stalled := newStallingWriter(t, svc, "stalled")
+	defer stalled.releaseSend()
+	svc.replayTerminalCatchUp(newReplaySink(stalled, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
+	select {
+	case <-stalled.parked:
+	case <-ctx.Done():
+		t.Fatal("no replay")
+	}
+	restart := newTestWriter()
+	dispatchRestart(dispatcher, id, restart)
+	require.Empty(t, restart.errors)
+	require.Len(t, restart.responses, 1)
+	waitPrivateTerminalStatus(t, recorder, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY)
+	b := svc.Terminals.ShellStatus(id).InstanceID
+	require.NotEmpty(t, b)
+	require.NotEqual(t, a, b)
+	require.True(t, slices.ContainsFunc(recorder.snapshot(), func(event *leapmuxv1.WorkerPrivateEvent) bool {
+		level := event.GetStateUpdate().GetTerminalState()
+		return level.GetTerminalId() == id && level.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY && level.GetShellInstanceId() == b
+	}), "the private READY must identify the running replacement shell")
+	require.Empty(t, wireTerminalStatuses(stalled.testResponseWriter))
+	stalled.releaseSend()
+	waitForWireTerminalStatuses(t, stalled.testResponseWriter, 1)
+	last := func(w *testResponseWriter) *leapmuxv1.TerminalEvent {
+		frames := w.streamsSnapshot()
+		var resp leapmuxv1.WatchEventsResponse
+		require.NoError(t, proto.Unmarshal(frames[len(frames)-1].Payload, &resp))
+		return resp.GetTerminalEvent()
+	}
+	assert.Equal(t, a, last(stalled.testResponseWriter).GetShellInstanceId())
+	svc.stopArchivedTabs(archiveTabSet{terminals: []string{id}})
+	assert.Equal(t, b, last(w).GetShellInstanceId())
+	assert.Empty(t, svc.derivedTerminalStatusEvent(&terminalRecord{ID: "absent"}, true).event.GetShellInstanceId())
 }

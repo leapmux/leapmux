@@ -10,12 +10,9 @@
  */
 import type { ChannelRpcMux, RpcChannel } from './channelRpc'
 import type { ChannelSessionClient } from './channelSessionClient'
+import type { ChannelDelivery } from './channelSessionProtocol'
 import type { ChannelMessage } from '~/generated/proto/leapmux/v1/channel_pb'
-import { fromBinary } from '@bufbuild/protobuf'
-import {
-  ChannelMessageFlags,
-  InnerMessageSchema,
-} from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelMessageFlags } from '~/generated/proto/leapmux/v1/channel_pb'
 import { createLogger } from './logger'
 
 const log = createLogger('channel')
@@ -59,30 +56,15 @@ export class ChannelInbound<T extends InboundChannel = InboundChannel> {
   }
 
   /** Route one message that the session worker decrypted and reassembled. */
-  deliver(channelId: string, correlationId: number, plaintext: Uint8Array): void {
+  deliver(channelId: string, correlationId: number, delivery: ChannelDelivery): void {
     const ch = this.deps.getChannel(channelId)
     if (!ch || ch.state === 'closed')
       return
 
-    let envelope
-    try {
-      envelope = fromBinary(InnerMessageSchema, plaintext)
-    }
-    catch (err) {
-      log.error('Failed to deserialize InnerMessage', err)
-      return
-    }
-
-    switch (envelope.kind.case) {
-      case 'response':
-        this.deps.rpc.deliverResponse(ch, correlationId, envelope.kind.value)
-        break
-      case 'stream':
-        this.deps.rpc.deliverStream(ch, correlationId, envelope.kind.value)
-        break
-      default:
-        log.warn('Unknown inner message type', envelope.kind.case)
-    }
+    if (delivery.case === 'response')
+      this.deps.rpc.deliverResponse(ch, correlationId, delivery.value)
+    else
+      this.deps.rpc.deliverStream(ch, correlationId, delivery.value)
   }
 
   /**

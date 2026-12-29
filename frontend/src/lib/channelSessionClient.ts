@@ -1,4 +1,5 @@
 import type {
+  ChannelDelivery,
   HandshakeBegunEvent,
   RequestDoneEvent,
   SessionCommand,
@@ -98,7 +99,7 @@ export interface ChannelSessionClientDeps {
   /** Put `frame` on the WebSocket. Called in the order in which the worker encrypted the frames. */
   onWire: (channelId: string, frame: Uint8Array) => void
   /** A complete, decrypted response or stream message. */
-  onDeliver: (channelId: string, correlationId: number, plaintext: Uint8Array) => void
+  onDeliver: (channelId: string, correlationId: number, delivery: ChannelDelivery) => void
   /** An inbound chunked message broke a reassembly limit. */
   onReassemblyFailed: (channelId: string, correlationId: number, message: string) => void
   /** The worker ended a channel's session. */
@@ -449,7 +450,7 @@ export class ChannelSessionClient {
           this.deps.onWire(event.channelId, event.frame)
           return
         case 'deliver':
-          this.deps.onDeliver(event.channelId, event.correlationId, event.plaintext)
+          this.deps.onDeliver(event.channelId, event.correlationId, event.delivery)
           return
         case 'reassemblyFailed':
           this.deps.onReassemblyFailed(event.channelId, event.correlationId, event.message)

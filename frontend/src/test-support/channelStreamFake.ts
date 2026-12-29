@@ -79,7 +79,8 @@ function fakeStream<I extends DescMessage, O extends DescMessage>(
     message: (response) => {
       if (!onMessage)
         throw new Error('The test stream has no message listener.')
-      onMessage(fromBinary(method.output, toBinary(method.output, response)))
+      const bytes = toBinary(method.output, response)
+      onMessage(fromBinary(method.output, bytes), bytes.byteLength)
     },
     error: (error) => {
       if (!onError)

@@ -30,15 +30,16 @@ export interface LiveGenerationProgress {
   output?: { bytes: number, minimum: boolean }
 }
 
-/** Identify the exact watch request and stored sequence that delivered metadata. */
+/** Identify the watch receipt and stored sequence that delivered metadata. */
 export interface SessionMetadataDelivery {
-  phase: 'live' | 'replay'
+  phase: 'live' | 'replay' | 'initial-history'
   replayId?: bigint
   seq?: bigint
 }
 
 type SessionField = keyof AgentSessionInfo
-type ReceiptField = SessionField | `goalProgress:${keyof GoalProgress}` | 'modelAPIRetry'
+type EphemeralField = 'compaction' | 'promptSuggestion' | 'turnRetryOffer' | 'toolsCleared' | 'toolsChanged' | `tool:${string}`
+type ReceiptField = SessionField | EphemeralField | `goalProgress:${keyof GoalProgress}` | 'modelAPIRetry'
 
 // A new progress field must supply a clear rule.
 const GOAL_PROGRESS_FIELDS = {
@@ -51,6 +52,7 @@ const GOAL_PROGRESS_FIELDS = {
 interface ReplayReceipt {
   replayId: bigint
   active: boolean
+  initialHistoryPending: boolean
   liveFields: Map<ReceiptField, bigint | null>
 }
 
@@ -203,6 +205,11 @@ export function createAgentSessionStore() {
     })
   }
 
+  function clearLiveIndicators(agentId: string) {
+    setState('progressByAgent', agentId, undefined)
+    setState('modelAPIRetryByAgent', agentId, undefined)
+  }
+
   const acceptsReplay = (agentId: string, replayId: bigint): boolean => {
     const receipt = replays.get(agentId)
     return receipt
@@ -210,9 +217,17 @@ export function createAgentSessionStore() {
       : replayId === 0n
   }
 
+  function acceptsMetadata(agentId: string, delivery: SessionMetadataDelivery) {
+    if (delivery.phase === 'initial-history') {
+      const receipt = replays.get(agentId)
+      return receipt !== undefined && receipt.replayId === delivery.replayId && receipt.initialHistoryPending
+    }
+    return delivery.phase === 'live' || acceptsReplay(agentId, delivery.replayId ?? 0n)
+  }
+
   const claimFieldWrite = (agentId: string, field: ReceiptField, delivery?: SessionMetadataDelivery): boolean => {
-    if (delivery?.phase === 'replay') {
-      if (!acceptsReplay(agentId, delivery.replayId ?? 0n))
+    if (delivery && delivery.phase !== 'live') {
+      if (!acceptsMetadata(agentId, delivery))
         return false
       const liveFields = replays.get(agentId)?.liveFields
       if (!liveFields?.has(field))
@@ -226,11 +241,12 @@ export function createAgentSessionStore() {
       receipt = {
         replayId: 0n,
         active: true,
+        initialHistoryPending: false,
         liveFields: new Map(),
       }
       replays.set(agentId, receipt)
     }
-    if (receipt.active) {
+    if (receipt.active || receipt.initialHistoryPending) {
       const seq = delivery?.seq !== undefined && delivery.seq > 0n
         ? delivery.seq
         : null
@@ -255,7 +271,7 @@ export function createAgentSessionStore() {
   return {
     state,
 
-    beginReplay(agentId: string, replayId: bigint) {
+    beginReplay(agentId: string, replayId: bigint, initialHistoryPending = false) {
       if (replayId <= 0n || BigInt.asUintN(64, replayId) !== replayId)
         throw new Error('The replay request ID must be a positive uint64.')
       const current = replays.get(agentId)
@@ -264,6 +280,7 @@ export function createAgentSessionStore() {
       replays.set(agentId, {
         replayId,
         active: true,
+        initialHistoryPending,
         liveFields: new Map(),
       })
       // A replay on the same connection must retain live progress.
@@ -274,7 +291,17 @@ export function createAgentSessionStore() {
       const receipt = replays.get(agentId)
       if (receipt?.replayId === replayId) {
         receipt.active = false
-        receipt.liveFields.clear()
+        if (!receipt.initialHistoryPending)
+          receipt.liveFields.clear()
+      }
+    },
+
+    finishInitialHistory(agentId: string, replayId: bigint) {
+      const receipt = replays.get(agentId)
+      if (receipt?.replayId === replayId) {
+        receipt.initialHistoryPending = false
+        if (!receipt.active)
+          receipt.liveFields.clear()
       }
     },
 
@@ -288,11 +315,20 @@ export function createAgentSessionStore() {
       if (replayId !== undefined && replays.get(agentId)?.replayId !== replayId)
         return
       replays.delete(agentId)
-      setState('progressByAgent', agentId, undefined)
-      setState('modelAPIRetryByAgent', agentId, undefined)
+      clearLiveIndicators(agentId)
     },
 
+    clearLiveIndicators,
     acceptsReplay,
+    acceptsMetadata,
+
+    // Keep span keys only for the lifetime of an actual watch replay.
+    claimEphemeralWrite(agentId: string, field: EphemeralField, delivery: SessionMetadataDelivery) {
+      const receipt = replays.get(agentId)
+      if (!receipt?.active || receipt.replayId === 0n)
+        return acceptsMetadata(agentId, delivery)
+      return claimFieldWrite(agentId, field, delivery)
+    },
 
     claimGoalProgressWrite(agentId: string, field: keyof GoalProgress, delivery: SessionMetadataDelivery): boolean {
       return claimFieldWrite(agentId, `goalProgress:${field}`, delivery)
@@ -334,7 +370,7 @@ export function createAgentSessionStore() {
     },
 
     updateInfo(agentId: string, partial: Partial<AgentSessionInfo>, options: AgentSessionUpdateOptions = {}) {
-      if (options.delivery?.phase === 'replay' && !acceptsReplay(agentId, options.delivery.replayId ?? 0n))
+      if (options.delivery && !acceptsMetadata(agentId, options.delivery))
         return
       ensureLoaded(agentId)
       let shouldPersist = false
@@ -376,7 +412,7 @@ export function createAgentSessionStore() {
     },
 
     clearContextUsage(agentId: string, delivery?: SessionMetadataDelivery) {
-      if (delivery?.phase === 'replay' && !acceptsReplay(agentId, delivery.replayId ?? 0n))
+      if (delivery && !acceptsMetadata(agentId, delivery))
         return
       ensureLoaded(agentId)
       const fields = (['contextUsage', 'totalCostUsd'] as const).filter(field => claimFieldWrite(agentId, field, delivery))

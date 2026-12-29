@@ -94,6 +94,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { resolveDisplayedTileItem } from '~/hooks/watchPlan'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
@@ -106,7 +107,7 @@ import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
-import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds, hasMultipleLeaves } from '~/stores/layout.store'
+import { buildTilePredicateMap, CLOSE_MODE_NONE, hasMultipleLeaves } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -155,6 +156,7 @@ function isSyntheticOfflineDocumentUrl(rawUrl: string): boolean {
  * keep the implementation working against familiar names.
  */
 interface TileRendererOpts {
+  visibleAgentIds: Accessor<ReadonlySet<string>>
   storageAccount: Accessor<StorageAccount | null>
   agentComposerActionStates: AgentComposerActionStateStore
   /** Reactive shell stores; stable for the renderer's lifetime. */
@@ -434,13 +436,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
   const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
-  const displayedItemForTile = (tileId: string) => {
-    const active = selection.activeTabForTile(tileId)
-    return drafts?.displayedItem(tileId, active, view.forTile(tileId))
-      ?? (active
-        ? { kind: 'crdt' as const, tab: active }
-        : undefined)
-  }
+  const displayedItemForTile = (tileId: string) => resolveDisplayedTileItem(tileId, { selection, drafts, view })
   const getActiveTabForTile = (tileId: string): Tab | null => {
     const item = displayedItemForTile(tileId)
     return item?.kind === 'crdt'
@@ -625,23 +621,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
           activeRevealController = undefined
       })
   }
-  const visibleAgentIds = createMemo(() => {
-    const tileIds = isMobileLayout()
-      ? [
-          layoutStore.focusedTileId(),
-        ]
-      : [
-          ...getAllTileIds(layoutStore.state.root),
-          ...floatingWindowStore?.state.windows.flatMap(window => getAllTileIds(window.layoutRoot)) ?? [],
-        ]
-    const agentIds = new Set<string>()
-    for (const tileId of tileIds) {
-      const tab = getActiveTabForTile(tileId)
-      if (tab?.type === TabType.AGENT)
-        agentIds.add(tab.id)
-    }
-    return agentIds
-  })
   const selectionTabs = createMemo(mruEditorDeps.mruTabs)
   const resolveSelectionDestination = createSelectionDestinationResolver({
     ...mruEditorDeps,
@@ -655,7 +634,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         : savedControlCurrentPage(request, group)
       return controlAcceptsComposerText(request, group, currentPage)
     },
-    visibleAgentIds,
+    visibleAgentIds: opts.visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
   })
@@ -1011,14 +990,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : layoutStore.owner()
   }
 
-  const panePool = createTilePanePool({
-    isPinnedVisible: (key) => {
-      const target = view.get(key)
-      if (!target?.tileId)
-        return false
-      return selection.activeKeyForTile(target.tileId) === key
-    },
-  })
+  const panePool = createTilePanePool()
   const [panePoolVersion, setPanePoolVersion] = createSignal(0)
   onCleanup(onStorageAccountChange(() => {
     panePool.reset()
@@ -1636,6 +1608,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       undefined,
       { equals: sameStringArray },
     )
+    const liveKeys = createMemo(() => new Set(tileTabKeys()))
+    // A draft may cover the selected tab or resolve to a newly published tab.
+    // Keep both panes warm. Every tab in this list belongs to this tile, so
+    // resolving its selection once also avoids an MRU scan per tab on reload.
+    const selectedPaneKey = createMemo(() => selection.activeKeyForTile(tileId))
     const activePaneKey = createMemo(() => {
       const current = tab()
       return current
@@ -1645,7 +1622,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const mountedPaneKeys = createMemo(
       () => {
         panePoolVersion()
-        return panePool.mountedIdsForTile(tileId, tileTabKeys(), activePaneKey())
+        const selected = selectedPaneKey()
+        return panePool.mountedIdsForTile(tileId, liveKeys(), activePaneKey(), selected ? [selected] : [])
       },
       undefined,
       { equals: sameStringArray },
@@ -2381,7 +2359,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }}
                           onRevisionMeta={(meta) => {
                             host.onRevisionMeta(meta)
-                            metadata.patch(artifactTabId, {
+                            metadata.patchPayload(artifactTabId, {
                               title: meta.title,
                               artifactOriginAgentId: meta.originAgentId,
                               ...(meta.ordinal > 0n

@@ -4,7 +4,7 @@ import { createTilePanePool, DEFAULT_MAX_WARM_PANES_PER_TILE } from './tilePaneP
 describe('createTilePanePool', () => {
   it('mounts only the active tab lazily until other tabs are visited', () => {
     const pool = createTilePanePool()
-    const tabs = ['agent:1', 'agent:2', 'agent:3', 'agent:4']
+    const tabs = new Set(['agent:1', 'agent:2', 'agent:3', 'agent:4'])
 
     expect(pool.mountedIdsForTile('tile-1', tabs, 'agent:1')).toEqual(['agent:1'])
     expect(pool.mountedIdsForTile('tile-1', tabs, 'agent:3')).toEqual(['agent:1', 'agent:3'])
@@ -14,7 +14,7 @@ describe('createTilePanePool', () => {
 
   it('evicts the least-recently-used inactive pane past the per-tile cap', () => {
     const pool = createTilePanePool({ maxWarmPerTile: 3 })
-    const tabs = ['a', 'b', 'c', 'd', 'e']
+    const tabs = new Set(['a', 'b', 'c', 'd', 'e'])
 
     expect(pool.mountedIdsForTile('t1', tabs, 'a')).toEqual(['a'])
     expect(pool.mountedIdsForTile('t1', tabs, 'b')).toEqual(['a', 'b'])
@@ -28,66 +28,65 @@ describe('createTilePanePool', () => {
   })
 
   it('never evicts pinned visible panes even when the pool overflows', () => {
-    const pinned = new Set(['a', 'b'])
+    const pinned = ['a', 'b']
     const pool = createTilePanePool({
       maxWarmPerTile: 2,
-      isPinnedVisible: key => pinned.has(key),
     })
-    const tabs = ['a', 'b', 'c', 'd']
+    const tabs = new Set(['a', 'b', 'c', 'd'])
 
     // Active 'c' plus two pinned tabs exceeds cap 2: none of them may be evicted.
-    expect(pool.mountedIdsForTile('t1', tabs, 'c')).toEqual(['c', 'a', 'b'])
+    expect(pool.mountedIdsForTile('t1', tabs, 'c', pinned)).toEqual(['c', 'a', 'b'])
     // Switching active to 'd' evicts unpinned 'c', keeping pinned 'a' and 'b'.
-    expect(pool.mountedIdsForTile('t1', tabs, 'd')).toEqual(['a', 'b', 'd'])
+    expect(pool.mountedIdsForTile('t1', tabs, 'd', pinned)).toEqual(['a', 'b', 'd'])
   })
 
   it('removes closed or moved tabs immediately and preserves independent per-tile pools', () => {
     const pool = createTilePanePool({ maxWarmPerTile: DEFAULT_MAX_WARM_PANES_PER_TILE })
 
-    expect(pool.mountedIdsForTile('t1', ['a', 'b', 'c'], 'a')).toEqual(['a'])
-    expect(pool.mountedIdsForTile('t1', ['a', 'b', 'c'], 'b')).toEqual(['a', 'b'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'x')).toEqual(['x'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b', 'c']), 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b', 'c']), 'b')).toEqual(['a', 'b'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y']), 'x')).toEqual(['x'])
 
     // Close 'a' in t1: removed immediately without touching t2.
-    expect(pool.mountedIdsForTile('t1', ['b', 'c'], 'b')).toEqual(['b'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'x')).toEqual(['x'])
+    expect(pool.mountedIdsForTile('t1', new Set(['b', 'c']), 'b')).toEqual(['b'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y']), 'x')).toEqual(['x'])
 
-    // Move 'b' from t1 to t2: t1 becomes empty and t2 mounts 'b' when active.
-    expect(pool.mountedIdsForTile('t1', ['c'], 'c')).toEqual(['c'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y', 'b'], 'b')).toEqual(['x', 'b'])
+    // Moving 'b' leaves 'c' in t1. Selecting 'b' mounts it in t2.
+    expect(pool.mountedIdsForTile('t1', new Set(['c']), 'c')).toEqual(['c'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y', 'b']), 'b')).toEqual(['x', 'b'])
   })
 
   it('clears all per-tile pools on reset (account switch)', () => {
     const pool = createTilePanePool()
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'b')).toEqual(['a', 'b'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'b')).toEqual(['a', 'b'])
 
     pool.reset()
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'b')).toEqual(['b'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'b')).toEqual(['b'])
   })
 
   it('handles empty tab lists, null active tabs, and non-positive maxWarmPerTile caps cleanly', () => {
     const pool = createTilePanePool({ maxWarmPerTile: 0 })
-    expect(pool.mountedIdsForTile('t1', [], null)).toEqual([])
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], null)).toEqual([])
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t1', new Set<string>(), null)).toEqual([])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), null)).toEqual([])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'a')).toEqual(['a'])
     // Cap clamped to 1 evicts 'a' when 'b' becomes active.
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'b')).toEqual(['b'])
-    // Passing empty allTabIds evicts the tile's remaining entries immediately.
-    expect(pool.mountedIdsForTile('t1', [], null)).toEqual([])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'b')).toEqual(['b'])
+    // An empty live set removes every pane in the tile.
+    expect(pool.mountedIdsForTile('t1', new Set<string>(), null)).toEqual([])
   })
 
   it('removes a single tile entry on deleteTile without affecting sibling tiles', () => {
     const pool = createTilePanePool()
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'b')).toEqual(['a', 'b'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'x')).toEqual(['x'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'y')).toEqual(['x', 'y'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'b')).toEqual(['a', 'b'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y']), 'x')).toEqual(['x'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y']), 'y')).toEqual(['x', 'y'])
 
     pool.deleteTile('t1')
 
     // Re-entering t1 lazy-mounts only the active tab while t2 retains its warm panes.
-    expect(pool.mountedIdsForTile('t1', ['a', 'b'], 'a')).toEqual(['a'])
-    expect(pool.mountedIdsForTile('t2', ['x', 'y'], 'y')).toEqual(['x', 'y'])
+    expect(pool.mountedIdsForTile('t1', new Set(['a', 'b']), 'a')).toEqual(['a'])
+    expect(pool.mountedIdsForTile('t2', new Set(['x', 'y']), 'y')).toEqual(['x', 'y'])
   })
 })

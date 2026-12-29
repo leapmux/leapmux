@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -706,7 +707,7 @@ func TestWatcher_AnotherChannelRegisteringDoesNotDisarmTheSweep(t *testing.T) {
 
 // TestWatcher_TerminalRegistrationDoesNotDisarmTheAgentSweep is the
 // cross-registry twin, and models the real handler shape: a watchSession
-// calls SetAgentWatchesForSession and SetTerminalWatchesForSession
+// calls SetAgentWatchesForSession and ApplyTerminalWatchesForSession
 // separately, so an agent broadcast can land between the two. The terminal
 // call must not perturb the agent registration's generation.
 func TestWatcher_TerminalRegistrationDoesNotDisarmTheAgentSweep(t *testing.T) {
@@ -1412,6 +1413,10 @@ func TestAgentEventOneofContainsOnlyFullWatchEvents(t *testing.T) {
 		"input_queue_changed":      true,
 		"messages_retracted":       true,
 		"option_groups_changed":    true,
+		"initial_page":             true,
+		"initial_replay_failed":    true,
+		"todos_part":               true,
+		"background_tasks_part":    true,
 	}
 
 	msg := &leapmuxv1.AgentEvent{}
@@ -1736,4 +1741,134 @@ func TestBroadcast_RootStateFailureRetiresTheSubagentWatcher(t *testing.T) {
 		TodosChanged: &leapmuxv1.AgentTodoSnapshot{},
 	}})
 	assert.False(t, manager.agents.hasEntity("child"))
+}
+
+type heldTerminalWriter struct {
+	*testResponseWriter
+	beforeData func() error
+}
+
+func (w *heldTerminalWriter) SendStream(ctx context.Context, frame *leapmuxv1.InnerStreamMessage) error {
+	var resp leapmuxv1.WatchEventsResponse
+	if err := proto.Unmarshal(frame.Payload, &resp); err != nil {
+		return err
+	}
+	if resp.GetTerminalEvent().GetData() != nil {
+		if err := w.beforeData(); err != nil {
+			return err
+		}
+	}
+	return w.testResponseWriter.SendStream(ctx, frame)
+}
+
+func TestWatcherTerminalDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"success", "failure", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			seedTerminal(t, svc, "t")
+			ctx := testutil.DeadlineContext(t)
+			parked := make(chan int, 1)
+			release := make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			var claimed atomic.Bool
+			var sessions [2]*watchSession
+			var writers [2]*heldTerminalWriter
+			for i := range writers {
+				w := &heldTerminalWriter{testResponseWriter: newTestWriter(), beforeData: func() error {
+					if claimed.CompareAndSwap(false, true) {
+						parked <- i
+						<-release
+						if mode == "failure" {
+							return errors.New("send failed")
+						}
+					}
+					return nil
+				}}
+				w.channelID = fmt.Sprint(i)
+				writers[i] = w
+				session := newWatchSession(ctx, svc, channel.LocalAgentCaller(userid.MustNew("user-1")), w)
+				t.Cleanup(session.OnCancel)
+				sessions[i] = session
+				svc.Watchers.ApplyTerminalWatchesForSession(w.channelID, session.sessionID, []watchEntry{{id: "t"}}, true, w)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				svc.Watchers.BroadcastTerminalEvent("t", &leapmuxv1.TerminalEvent{TerminalId: "t", Event: &leapmuxv1.TerminalEvent_Data{Data: &leapmuxv1.TerminalData{Data: []byte("tail")}}})
+			}()
+			defer func() { resume(); <-done }()
+			var first int
+			select {
+			case first = <-parked:
+			case <-ctx.Done():
+				t.Fatal("no data send")
+			}
+			other := 1 - first
+			remove := &leapmuxv1.WatchEventsRequest{UpdateId: 2}
+			detached := make(chan struct{})
+			go func() { defer close(detached); sessions[other].apply(remove) }()
+			select {
+			case <-detached:
+			case <-ctx.Done():
+				t.Fatal("a blocked sibling prevented removal")
+			}
+			require.Len(t, writers[other].streamsSnapshot(), 1)
+			assert.Equal(t, uint64(2), waitWatchUpdateAck(t, writers[other].testResponseWriter).GetUpdateId())
+			sessions[first].apply(&leapmuxv1.WatchEventsRequest{UpdateId: 1, Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t"}}})
+			removed := make(chan struct{})
+			go func() { defer close(removed); sessions[first].apply(remove) }()
+			testutil.AssertEventually(t, func() bool { return svc.Watchers.terminals.count("t") == 0 }, "remove the retained subscription")
+			if mode == "cancel" {
+				sessions[first].OnCancel()
+			} else {
+				resume()
+			}
+			select {
+			case <-removed:
+			case <-ctx.Done():
+				t.Fatal("removal did not finish")
+			}
+			resume()
+			<-done
+			assert.Len(t, writers[other].streamsSnapshot(), 1, "a detached recipient cannot receive the broadcast")
+			var order []string
+			for _, frame := range writers[first].streamsSnapshot() {
+				var resp leapmuxv1.WatchEventsResponse
+				require.NoError(t, proto.Unmarshal(frame.Payload, &resp))
+				if resp.GetTerminalEvent().GetData() != nil {
+					order = append(order, "data")
+				} else {
+					order = append(order, fmt.Sprint(resp.GetUpdateAck().GetUpdateId()))
+				}
+			}
+			switch mode {
+			case "success":
+				assert.Equal(t, []string{"1", "data", "2"}, order)
+			case "failure":
+				assert.Equal(t, []string{"1", "2"}, order)
+			case "cancel":
+				assert.Equal(t, []string{"1", "data"}, order)
+			}
+		})
+	}
+}
+
+func TestReplaySinkRetiresWhenTheScreenBarrierFails(t *testing.T) {
+	t.Parallel()
+	w := newTestWatcher("screen")
+	w.failSends(channel.ErrMessageRejected)
+	retired := 0
+	sink := newReplaySink(w, 0, func() { retired++ }, nil)
+	for range 2 {
+		sink.send(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
+			TerminalEvent: &leapmuxv1.TerminalEvent{TerminalId: "t", Event: &leapmuxv1.TerminalEvent_Data{
+				Data: &leapmuxv1.TerminalData{ReplayComplete: true},
+			}},
+		}})
+	}
+	assert.False(t, sink.alive())
+	assert.Equal(t, 1, retired)
+	assert.Equal(t, int64(1), w.streamCount.Load())
 }

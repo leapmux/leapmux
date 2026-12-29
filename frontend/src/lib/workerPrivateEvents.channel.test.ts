@@ -3,7 +3,8 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerPrivateEventSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { channelInternals, ChannelManagerTestHarness } from './channel.test-support'
+import { channelInternals, ChannelManagerTestHarness, sessionHostOf } from './channel.test-support'
+import { ChannelInbound } from './channelInbound'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
 // These tests run the subscriber on a real ChannelManager, because the decision
@@ -27,6 +28,18 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const { openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
+
+function firstBatch(agentId?: string, baseCheckpointId = ''): Uint8Array {
+  return toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+    rev: 1n,
+    ackedClientSeq: 2n,
+    payload: { case: 'stateBatch', value: {
+      baseCheckpointId,
+      catalogs: agentId ? [{ provider: 1 }] : [],
+      updates: agentId ? [{ update: { case: 'agentState', value: { agentId, provider: 1, title: 'Renamed' } } }] : [],
+    } },
+  }))
+}
 
 function agentStateFrame(agentId: string): Uint8Array {
   return toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
@@ -78,6 +91,15 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     ]
   }
 
+  async function completeBootstrap(streamId: number, checkpointId = '') {
+    const barrier = create(WorkerPrivateEventSchema, {
+      rev: 1n,
+      ackedClientSeq: 2n,
+      payload: { case: 'stateUpdate', value: { update: { case: 'bootstrapComplete', value: { workerBootId: 'boot', checkpointId } } } },
+    })
+    await h.sendStreamMessageFromWorker(channelId, streamId, toBinary(WorkerPrivateEventSchema, barrier))
+  }
+
   /**
    * Run the fake clock forward by `ms`, then let the channel sessions take every
    * message. A reconnect that the clock starts asks the session worker whether
@@ -88,6 +110,63 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await vi.advanceTimersByTimeAsync(ms)
     await h.settle()
   }
+
+  it('sends one session delivery for a private batch with two levels', async () => {
+    const onSnapshotStart = vi.fn()
+    const onAgentState = vi.fn()
+    const onEventMeta = vi.fn()
+    const subscription = openWorkerPrivateEventStream({ workerId: 'w1', onSnapshotStart, onAgentState, onEventMeta })
+    try {
+      await advance(0)
+      const [streamId] = liveStreamIds()
+      expect(streamId).toBeDefined()
+      const payload = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 1n,
+        ackedClientSeq: 2n,
+        payload: { case: 'stateBatch', value: {
+          baseCheckpointId: '',
+          catalogs: [{ provider: 1 }],
+          updates: ['first-agent', 'second-agent'].map(agentId => ({
+            update: { case: 'agentState' as const, value: { agentId, provider: 1 as const } },
+          })),
+        } },
+      }))
+
+      // Count the messages where the session worker and client consume them.
+      using command = vi.spyOn(sessionHostOf(h.mgr).endpoint()!, 'handleCommand')
+      using delivery = vi.spyOn(ChannelInbound.prototype, 'deliver')
+      await h.sendStreamMessageFromWorker(channelId, streamId!, payload)
+      expect(command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'inbound', channelId }))
+      expect(delivery).toHaveBeenCalledExactlyOnceWith(channelId, streamId, expect.objectContaining({ case: 'stream' }))
+      expect(onSnapshotStart.mock.calls).toEqual([[false]])
+      expect(onAgentState.mock.calls.map(([agent]) => agent.agentId)).toEqual(['first-agent', 'second-agent'])
+      expect(onEventMeta.mock.calls).toEqual([[{ rev: 1n, ackedClientSeq: 2n }]])
+    }
+    finally {
+      subscription.close()
+    }
+  })
+
+  it('accepts the matching resume marker once and discards a partial resume', async () => {
+    const onSnapshotStart = vi.fn()
+    const subscription = openWorkerPrivateEventStream({ workerId: 'w1', onSnapshotStart })
+    await advance(0)
+    const first = liveStreamIds()[0]!
+    const token = 'T'.repeat(48)
+    await h.sendStreamMessageFromWorker(channelId, first, firstBatch('agent'))
+    await completeBootstrap(first, token)
+    await h.sendStreamEndFromWorker(channelId, first)
+    await advance(250)
+    const second = liveStreamIds()[0]!
+    await h.sendStreamMessageFromWorker(channelId, second, firstBatch(undefined, token))
+    await h.sendStreamEndFromWorker(channelId, second)
+    await advance(500)
+    await h.sendStreamMessageFromWorker(channelId, liveStreamIds()[0]!, firstBatch(undefined, token))
+    await advance(0)
+    expect(liveStreamIds()).toEqual([])
+    expect(onSnapshotStart.mock.calls).toEqual([[false], [true]])
+    subscription.close()
+  })
 
   it.each([true, false])('reconnects after a frame that does not decode and delivers events with manual wake %s', async (manual) => {
     const onAgentState = vi.fn()
@@ -107,7 +186,8 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     expect(second).toBeDefined()
     expect(second).not.toBe(first)
 
-    await h.sendStreamMessageFromWorker(channelId, second!, agentStateFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, second!, firstBatch('tab-1'))
+    await completeBootstrap(second!)
     expect(onAgentState).toHaveBeenCalledOnce()
     expect(onAgentState.mock.calls[0]![0]).toMatchObject({ agentId: 'tab-1', title: 'Renamed' })
     expect(onAgentState.mock.calls[0]![1]).toEqual({ rev: 1n, ackedClientSeq: 2n })
@@ -139,7 +219,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     const [stream] = liveStreamIds()
     if (stream === undefined)
       throw new Error('The subscriber must hold a stream.')
-    await h.sendStreamMessageFromWorker(channelId, stream, agentStateFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, stream, firstBatch('tab-1'))
     await h.sendStreamMessageFromWorker(channelId, stream, Uint8Array.of(0xFF))
     expect(liveStreamIds(), 'the bad frame ends the stream').toEqual([])
   }
@@ -222,6 +302,8 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await advance(0)
     const [only] = liveStreamIds()
 
+    await h.sendStreamMessageFromWorker(channelId, only!, firstBatch())
+    await completeBootstrap(only!)
     await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-1'))
     await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-2'))
 

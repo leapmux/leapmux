@@ -3,7 +3,7 @@ import type { AgentInfo, AvailableOptionGroup, ListAgentsResponse } from '~/gene
 import type { HubUserId } from '~/lib/browserStorage'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { batch, createRoot, createSignal } from 'solid-js'
+import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, ListAgentsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -19,7 +19,7 @@ import { createTestTabStores } from '~/test-support/tabStores'
 const mockListAgents = vi.fn()
 const mockListTerminals = vi.fn()
 const mockGetTabPayload = vi.fn()
-const mockReadFileCheckoutRoot = vi.fn()
+const mockReadCheckoutRoots = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
@@ -34,7 +34,7 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 vi.mock('./fileTabCheckout', () => ({
-  readFileCheckoutRoot: (...args: unknown[]) => mockReadFileCheckoutRoot(...args),
+  readCheckoutRoots: (...args: unknown[]) => mockReadCheckoutRoots(...args),
 }))
 
 const { useTabHydrators } = await import('./useTabHydrators')
@@ -88,9 +88,9 @@ beforeEach(() => {
   mockListAgents.mockReset()
   mockListTerminals.mockReset()
   mockGetTabPayload.mockReset()
-  mockReadFileCheckoutRoot.mockReset()
+  mockReadCheckoutRoots.mockReset()
   mockListAgents.mockResolvedValue(listAgentsResp([]))
-  mockReadFileCheckoutRoot.mockResolvedValue('/repo')
+  mockReadCheckoutRoots.mockImplementation(async (_, paths: Set<string>) => new Map([...paths].map(path => [path, '/repo'])))
 })
 
 afterEach(() => {
@@ -100,6 +100,8 @@ afterEach(() => {
 })
 
 interface MountOpts {
+  selectedId?: string
+  catalogFallbackReplayId?: () => bigint | undefined
   onlineWorkerIds?: () => ReadonlySet<string>
   isAgentOnScreen?: (tab: { id: string }) => boolean
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
@@ -114,6 +116,8 @@ function mount(opts: MountOpts = {}) {
     const [hubUserId, setHubUserId] = createSignal<HubUserId | undefined>(USER)
     useTabHydrators({
       hubUserId,
+      catalogFallbackReplayId: opts.catalogFallbackReplayId ?? (() => 0n),
+      activeTab: () => stores.view.getFileTab(opts.selectedId ?? '') ?? null,
       view: stores.view as TabView,
       metadata: stores.metadata,
       ...(opts.onlineWorkerIds
@@ -188,11 +192,78 @@ describe('useTabHydrators', () => {
       expect(mockListTerminals).not.toHaveBeenCalled()
       expect(mockGetTabPayload).not.toHaveBeenCalled()
       expect(mockListAgents).not.toHaveBeenCalled()
-      expect(mockReadFileCheckoutRoot).not.toHaveBeenCalled()
+      expect(mockReadCheckoutRoots).not.toHaveBeenCalled()
     })
   })
 
   describe('lazy agent optionGroups hydration', () => {
+    it('waits for a missing catalog and skips a superseded fallback', async () => {
+      const [catalogFallbackReplayId, setMissing] = createSignal<bigint>()
+      const { harness } = mount({ catalogFallbackReplayId })
+      addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).not.toHaveBeenCalled()
+      batch(() => {
+        setMissing(1n)
+        setMissing(undefined)
+      })
+      await settle()
+      expect(mockListAgents).not.toHaveBeenCalled()
+      setMissing(2n)
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: ['a1'] })
+    })
+
+    it.each(['catalog', 'absent'] as const)('discards a superseded fallback with a late %s', async (response) => {
+      const [catalogFallbackReplayId, setMissing] = createSignal<bigint | undefined>(1n)
+      const pending = deferred<ListAgentsResponse>()
+      mockListAgents.mockReturnValueOnce(pending.promise)
+      const { harness, stores } = mount({ catalogFallbackReplayId })
+      addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+
+      setMissing(undefined)
+      await settle()
+      pending.resolve(response === 'catalog'
+        ? listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('stale-model', 'Stale Model') })])
+        : listAgentsResp([], [{ tabId: 'a1', status: TabHydrationStatus.ABSENT }]))
+      await settle()
+
+      expect(stores.metadata.get('a1')?.optionGroups).toBeUndefined()
+      expect(getCachedSettingsLabel(AgentProvider.CLAUDE_CODE, 'model', 'stale-model')).toBeUndefined()
+      mockListAgents.mockResolvedValueOnce(listAgentsResp([
+        agentInfo('a1', { optionGroups: optionGroups('current-model', 'Current Model') }),
+      ]))
+      setMissing(2n)
+      await settle()
+
+      expect(mockListAgents).toHaveBeenCalledTimes(2)
+      expect(stores.view.getAgentTab('a1')?.optionValues?.model).toBe('current-model')
+    })
+
+    it('checks the replay receipt when a successor on the same Worker is already ready', async () => {
+      const [catalogFallbackReplayId, setReplayId] = createSignal(1n)
+      const stale = deferred<ListAgentsResponse>()
+      const current = deferred<ListAgentsResponse>()
+      mockListAgents.mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise)
+      const { harness, stores } = mount({ catalogFallbackReplayId })
+      addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+
+      setReplayId(2n)
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledTimes(2)
+      stale.resolve(listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('stale-model', 'Stale Model') })]))
+      await settle()
+      expect(stores.metadata.get('a1')?.optionGroups).toBeUndefined()
+
+      current.resolve(listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('current-model', 'Current Model') })]))
+      await settle()
+      expect(stores.view.getAgentTab('a1')?.optionValues?.model).toBe('current-model')
+    })
+
     it('loads optionGroups only when an agent tab becomes visible and primes settingsLabelCache', async () => {
       const [visibleId, setVisibleId] = createSignal<string | null>(null)
       const { harness, stores } = mount({
@@ -513,9 +584,30 @@ describe('useTabHydrators', () => {
   })
 
   describe('file and browser checkoutRoot hydration', () => {
+    it('resolves 64 distinct directories in one request and one projection', async () => {
+      const { harness, stores } = mount({ selectedId: '33' })
+      batch(() => {
+        for (let i = 0; i < 64; i++) {
+          const id = String(i)
+          stores.metadata.patch(id, { hydrated: true, workingDir: `/repo/${i}` })
+          addTestTab({ type: TabType.FILE, id, tileId: harness.rootTileId, workerId: 'w1' })
+        }
+      })
+      const counts: number[] = []
+      const dispose = createRoot((dispose) => {
+        createMemo(() => counts.push(stores.view.all().filter(tab => tab.gitToplevel === '/repo').length))
+        return dispose
+      })
+      await settle()
+      dispose()
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(1)
+      expect([...mockReadCheckoutRoots.mock.calls[0]![1]][0]).toBe('/repo/33')
+      expect(counts).toEqual([0, 64])
+    })
+
     it.each([TabType.FILE, TabType.BROWSER] as const)('resolves checkoutRoot once a %s tab is hydrated with a workingDir', async (type) => {
       const { harness, stores } = mount()
-      mockReadFileCheckoutRoot.mockResolvedValueOnce('/workspace/repo')
+      mockReadCheckoutRoots.mockResolvedValueOnce(new Map([['/workspace/repo/sub', '/workspace/repo']]))
       addTestTab({
         type,
         id: 'tab-1',
@@ -524,19 +616,19 @@ describe('useTabHydrators', () => {
         workerId: 'w1',
       })
       await settle()
-      expect(mockReadFileCheckoutRoot).not.toHaveBeenCalled()
+      expect(mockReadCheckoutRoots).not.toHaveBeenCalled()
 
       stores.metadata.patch('tab-1', { hydrated: true, workingDir: '/workspace/repo/sub' })
       await settle()
 
-      expect(mockReadFileCheckoutRoot).toHaveBeenCalledExactlyOnceWith('w1', '/workspace/repo/sub')
+      expect(mockReadCheckoutRoots).toHaveBeenCalledExactlyOnceWith('w1', new Set(['/workspace/repo/sub']), expect.any(AbortSignal))
       expect(stores.metadata.get('tab-1')?.checkoutRoot).toBe('/workspace/repo')
     })
 
     it('coalesces concurrent checkoutRoot lookups sharing (workerId, workingDir)', async () => {
       const { harness, stores } = mount()
-      const pending = deferred<string>()
-      mockReadFileCheckoutRoot.mockReturnValueOnce(pending.promise)
+      const pending = deferred<Map<string, string>>()
+      mockReadCheckoutRoots.mockReturnValueOnce(pending.promise)
       stores.metadata.patch('f1', { hydrated: true, workingDir: '/repo/dir' })
       stores.metadata.patch('f2', { hydrated: true, workingDir: '/repo/dir' })
       addTestTab({
@@ -555,19 +647,79 @@ describe('useTabHydrators', () => {
       })
       await settle()
 
-      expect(mockReadFileCheckoutRoot).toHaveBeenCalledTimes(1)
-      pending.resolve('/repo')
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(1)
+      const counts: number[] = []
+      const dispose = createRoot((dispose) => {
+        createMemo(() => counts.push(stores.view.all().filter(tab => tab.gitToplevel === '/repo').length))
+        return dispose
+      })
+      pending.resolve(new Map([['/repo/dir', '/repo']]))
       await settle()
+      dispose()
+      expect(counts).toEqual([0, 2])
 
       expect(stores.metadata.get('f1')?.checkoutRoot).toBe('/repo')
       expect(stores.metadata.get('f2')?.checkoutRoot).toBe('/repo')
+    })
+
+    it('joins late arrivals and excludes reassigned tabs from the previous Worker', async () => {
+      const { harness, stores } = mount()
+      const pending = deferred<Map<string, string>>()
+      mockReadCheckoutRoots.mockReturnValueOnce(pending.promise)
+      function place(id: string, workerId: string) {
+        stores.metadata.patch(id, { hydrated: true, workingDir: '/same' })
+        addTestTab({ type: TabType.FILE, id, tileId: harness.rootTileId, workerId })
+      }
+      place('a', 'w1')
+      await settle()
+      place('b', 'w1')
+      place('a', 'w2')
+      await settle()
+      pending.resolve(new Map([['/same', '/w1']]))
+      await settle()
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(2)
+      expect(stores.metadata.get('a')?.checkoutRoot).toBe('/repo')
+      expect(stores.metadata.get('b')?.checkoutRoot).toBe('/w1')
+    })
+
+    it('retries only indeterminate directories from a mixed result', async () => {
+      vi.useFakeTimers()
+      const { harness, stores } = mount()
+      mockReadCheckoutRoots.mockResolvedValueOnce(new Map([['/plain', '']]))
+      batch(() => {
+        for (const id of ['plain', 'unknown']) {
+          stores.metadata.patch(id, { hydrated: true, workingDir: `/${id}` })
+          addTestTab({ type: TabType.FILE, id, tileId: harness.rootTileId, workerId: 'w' })
+        }
+      })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(2)
+      expect([...mockReadCheckoutRoots.mock.calls[1]![1]]).toEqual(['/unknown'])
+      expect(stores.metadata.get('plain')?.checkoutRoot).toBe('')
+    })
+
+    it('discards a shared checkout result after the account changes', async () => {
+      const { harness, stores, setHubUserId } = mount()
+      const pending = deferred<Map<string, string>>()
+      mockReadCheckoutRoots.mockReturnValueOnce(pending.promise)
+      for (const id of ['f1', 'f2']) {
+        stores.metadata.patch(id, { hydrated: true, workingDir: '/repo/dir' })
+        addTestTab({ type: TabType.FILE, id, tileId: harness.rootTileId, workerId: 'w1' })
+      }
+      await settle()
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(1)
+      setHubUserId(undefined)
+      pending.resolve(new Map([['/repo/dir', '/repo']]))
+      await settle()
+      expect(stores.metadata.get('f1')?.checkoutRoot).toBeUndefined()
+      expect(stores.metadata.get('f2')?.checkoutRoot).toBeUndefined()
     })
 
     it('re-arms an exhausted checkoutRoot retry when its worker comes back online', async () => {
       vi.useFakeTimers()
       const [online, setOnline] = createSignal<ReadonlySet<string>>(new Set())
       const { harness, stores } = mount({ onlineWorkerIds: online })
-      mockReadFileCheckoutRoot.mockRejectedValue(new Error('unreachable'))
+      mockReadCheckoutRoots.mockResolvedValue(new Map())
       stores.metadata.patch('f1', { hydrated: true, workingDir: '/repo/dir' })
       addTestTab({
         type: TabType.FILE,
@@ -577,12 +729,12 @@ describe('useTabHydrators', () => {
         workerId: 'w1',
       })
       await vi.advanceTimersByTimeAsync(120_000)
-      expect(mockReadFileCheckoutRoot).toHaveBeenCalledTimes(9)
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(9)
 
-      mockReadFileCheckoutRoot.mockResolvedValueOnce('/repo')
+      mockReadCheckoutRoots.mockResolvedValueOnce(new Map([['/repo/dir', '/repo']]))
       setOnline(new Set(['w1']))
       await vi.advanceTimersByTimeAsync(0)
-      expect(mockReadFileCheckoutRoot).toHaveBeenCalledTimes(10)
+      expect(mockReadCheckoutRoots).toHaveBeenCalledTimes(10)
       expect(stores.metadata.get('f1')?.checkoutRoot).toBe('/repo')
     })
   })

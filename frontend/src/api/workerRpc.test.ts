@@ -79,7 +79,7 @@ vi.mock('~/lib/keyPinStore', async importOriginal => ({
 
 vi.mock('~/api/transport', () => ({
   workspaceBootstrapTimeoutMs: () => 60000,
-  transport: { unary: seams.unary },
+  channelTransport: { unary: seams.unary },
   apiLoadingTimeoutMs: () => 30_000,
 }))
 

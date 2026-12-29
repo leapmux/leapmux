@@ -1330,6 +1330,7 @@ func TestWatchEvents_TerminalLookupFailure_KeepsAndRebindsSubscriptions(t *testi
 	}
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, req, w)
 	waitTerminalWatchCount(t, svc, "term-1", 1)
+	assert.Equal(t, []string{"term-1"}, waitWatchUpdateAck(t, w).GetTerminalIds())
 	registered := svc.Watchers.terminals.senderFor("term-1", testChannelID)
 	require.NotNil(t, registered)
 
@@ -1356,6 +1357,7 @@ func TestWatchEvents_TerminalLookupFailure_KeepsAndRebindsSubscriptions(t *testi
 	ack := waitWatchUpdateAckWhere(t, w, func(a *leapmuxv1.WatchUpdateAck) bool {
 		return len(a.GetRejectedTerminals()) == 1
 	})
+	assert.Equal(t, []string{"term-1"}, ack.GetTerminalIds())
 	assert.Equal(t, leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED,
 		ack.GetRejectedTerminals()[0].GetReason())
 }
@@ -1955,6 +1957,18 @@ func TestShutdown_KeepsTheDisconnectRowOfAHungUpTerminal(t *testing.T) {
 	require.NoError(t, err)
 
 	svc.Shutdown()
+	// The notified shell is still held until the channel goes away.
+	revision, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{UpdateId: 2, Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, ScreenGeometry: true}}})
+	require.NoError(t, err)
+	wWatch.deliverStreamRequest(revision, false)
+	waitWatchUpdateAckWhere(t, wWatch, func(a *leapmuxv1.WatchUpdateAck) bool { return a.UpdateId == 2 })
+	// The next ack follows the enqueue of the previous replay.
+	revision, err = proto.Marshal(&leapmuxv1.WatchEventsRequest{UpdateId: 3})
+	require.NoError(t, err)
+	wWatch.deliverStreamRequest(revision, false)
+	waitWatchUpdateAckWhere(t, wWatch, func(a *leapmuxv1.WatchUpdateAck) bool { return a.UpdateId == 3 })
+	testutil.AssertEventually(t, func() bool { return terminalStatusQueues(svc) == 0 }, "drain the replay")
+	assert.Empty(t, wireTerminalStatuses(wWatch))
 	svc.FinalizeSemanticEvents(true)
 
 	journal, err := eventjournal.Start(t.Context(), svc.DB, svc.WorkerID, svc.RegisteredBy(), svc.Clock)

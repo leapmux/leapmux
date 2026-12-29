@@ -28,6 +28,11 @@ package audit
 // unexported, and taking a bare `userID string`. They are the sites where
 // getting it wrong is worst: see the eviction-polarity block below.
 var identityComparisonSites = map[string]string{
+	"internal/hub/service.(layoutScope).matches":                  "TestLayoutCheckpointRequiresOwner",
+	"internal/hub/service.(*layoutCheckpoints).lookup":            "TestLayoutCheckpointRequiresOwner",
+	"internal/worker/service.(PrivateSubscribeOptions).canResume": "TestPrivateCheckpointRequiresOwner",
+	"internal/worker/service.(*privateCheckpoints).claim":         "TestPrivateCheckpointRequiresOwner",
+
 	"internal/hub/service.(*WorkspaceService).RenameWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/hub/service.(*WorkspaceService).MoveWorkspace":   "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/hub/service.(*WorkspaceService).replayCreation":  "TestWorkspaceMutationRefusesZeroOwner",

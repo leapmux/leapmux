@@ -56,7 +56,7 @@ import {
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
-import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_TAB_TITLES, localStorageGet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { KeyPinRejectedError } from '~/lib/keyPinStore'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
@@ -104,7 +104,7 @@ interface OpenedStream {
   onAgentInputReplyChanged: (evt: AgentInputReplyEvent, meta?: WorkerPrivateEventMeta) => void
   onTerminalSignal: (evt: TerminalSignalEvent, meta?: WorkerPrivateEventMeta) => void
   onTabPayloadRegistered: (evt: { tabId: string, payload: TabPayloadView }, meta?: WorkerPrivateEventMeta) => void
-  onTabPayloadRevoked: (evt: { tabId: string }, meta?: WorkerPrivateEventMeta) => void
+  onTabPayloadRevoked: (evt: { tabId: string, tabType: TabType }, meta?: WorkerPrivateEventMeta) => void
   onQuakePanelCommand: (evt: { workingDir: string, action: QuakePanelAction }, meta?: WorkerPrivateEventMeta) => void
   onUserNotification: (evt: WorkerNotification, meta?: WorkerPrivateEventMeta) => void
   onUserNotificationCleared: (id: string, meta?: WorkerPrivateEventMeta) => void
@@ -113,7 +113,8 @@ interface OpenedStream {
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[], meta?: WorkerPrivateEventMeta) => void
   onSshHostsChanged: (hosts: SshHost[], meta?: WorkerPrivateEventMeta) => void
   onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }, meta?: WorkerPrivateEventMeta) => void
-  onSubscribed: () => void
+  onSubscribed: (resumed?: boolean) => void
+  canResume: () => boolean
   onDisconnected?: (() => void) | undefined
   onConnectError?: ((err: unknown) => void) | undefined
   onBootstrapTimeout?: (() => void) | undefined
@@ -162,7 +163,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onAgentInputReplyChanged: wrapMeta<AgentInputReplyEvent>(o.onAgentInputReplyChanged),
     onTerminalSignal: wrapMeta<TerminalSignalEvent>(o.onTerminalSignal),
     onTabPayloadRegistered: wrapMeta<{ tabId: string, payload: TabPayloadView }>(o.onTabPayloadRegistered),
-    onTabPayloadRevoked: wrapMeta<{ tabId: string }>(o.onTabPayloadRevoked),
+    onTabPayloadRevoked: wrapMeta<{ tabId: string, tabType: TabType }>(o.onTabPayloadRevoked),
     onQuakePanelCommand: wrapMeta<{ workingDir: string, action: QuakePanelAction }>(o.onQuakePanelCommand),
     onUserNotification: wrapMeta<WorkerNotification>(o.onUserNotification),
     onUserNotificationCleared: wrapMeta<string>(o.onUserNotificationCleared),
@@ -171,7 +172,11 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabTunnelsChanged: wrapMeta<WorkerTabTunnel[]>(o.onTabTunnelsChanged),
     onSshHostsChanged: wrapMeta<SshHost[]>(o.onSshHostsChanged),
     onTabCloseFinished: wrapMeta<{ tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }>(o.onTabCloseFinished),
-    onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
+    canResume: o.canResume as OpenedStream['canResume'],
+    onSubscribed: (resumed = false) => {
+      ;(o.onSubscribed as () => void)()
+      ;(o.onSnapshotStart as (resumed: boolean) => void)(resumed)
+    },
     onDisconnected: o.onDisconnected as OpenedStream['onDisconnected'],
     onConnectError: o.onConnectError as OpenedStream['onConnectError'],
     onBootstrapTimeout: o.onBootstrapTimeout as OpenedStream['onBootstrapTimeout'],
@@ -594,6 +599,67 @@ describe('useWorkerPrivateStreams', () => {
       })
       expect(s.metadata.get('f1')?.hydrated, 'the event is a worker answer, so the hydrator has nothing left to ask').toBe(true)
       dispose()
+    })
+  })
+
+  it('retains unreadable rows until a complete payload snapshot clears only stream metadata', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        addTestTab({ type: TabType.FILE, id: 'f1', tileId: s.harness.rootTileId, position: 'a', workerId: 'w1' })
+        s.run()
+        await flush()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        for (const tabId of ['f1', 'remote']) {
+          stream.onTabPayloadRegistered({ tabId, payload: { kind: 'file', filePath: '/repo/a', workingDir: '/repo' } })
+        }
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema))
+        s.metadata.patchPayload('draft', { filePath: '/local/draft' })
+        s.metadata.patch('f1', { title: 'unrelated', checkoutRoot: '/repo' })
+        s.metadata.patchPayload('owned', { filePath: '/one' }, { source: { workerId: 'w1', type: TabType.FILE } })
+        s.metadata.patchPayload('owned', { filePath: '/two' }, { source: { workerId: 'w2', type: TabType.FILE } })
+        for (const payloadsIncomplete of [true, false]) {
+          stream.onSubscribed()
+          stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { payloadsIncomplete }))
+          expect(s.metadata.get('owned')?.filePath).toBe('/two')
+          expect(s.metadata.get('f1')?.title).toBe('unrelated')
+          expect(s.metadata.get('f1')?.checkoutRoot).toBe(payloadsIncomplete ? '/repo' : undefined)
+          expect(s.metadata.getCachedTitle('f1')).toBe('unrelated')
+          expect(s.metadata.get('draft')?.filePath).toBe('/local/draft')
+          expect(s.metadata.get('f1')?.filePath).toBe(payloadsIncomplete ? '/repo/a' : undefined)
+          expect(s.metadata.get('remote')?.filePath).toBe(payloadsIncomplete ? '/repo/a' : undefined)
+        }
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('persists the file titles together after the Worker snapshot and immediately on live changes', async () => {
+    setStorageAccountForTests(TEST_USER_ID)
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        addTestTab({ type: TabType.FILE, id: 'f1', tileId: s.harness.rootTileId, position: 'a', workerId: 'w1' })
+        s.run()
+        await flush()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        const publish = (filePath: string) => stream.onTabPayloadRegistered({
+          tabId: 'f1',
+          payload: { kind: 'file', filePath, workingDir: '/repo' },
+        })
+        publish('/repo/new.ts')
+        expect(s.metadata.getCachedTitle('f1')).toBe('new.ts')
+        expect(localStorageGet(KEY_TAB_TITLES)).toBeUndefined()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema))
+        expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ f1: 'new.ts' })
+        publish('/repo/updated.ts')
+        expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ f1: 'updated.ts' })
+      }
+      finally { dispose() }
     })
   })
 
@@ -1523,8 +1589,9 @@ describe('useWorkerPrivateStreams creation ownership', () => {
         })
         await flush()
         const stream = opened.find(stream => stream.workerId === 'w1')!
+        stream.onTabPayloadRegistered({ tabId: 'unpublished', payload: { kind: 'file', workingDir: '/', filePath: '/private' } })
         for (const id of ['unpublished', 'live', 'reassigned'])
-          stream.onTabPayloadRevoked({ tabId: id })
+          stream.onTabPayloadRevoked({ tabId: id, tabType: TabType.FILE })
         expect(stores.metadata.get('unpublished')).toBeUndefined()
         expect(stores.metadata.get('live')).toMatchObject({ filePath: '/private' })
         expect(stores.metadata.get('reassigned')).toMatchObject({ filePath: '/private' })
@@ -1571,7 +1638,7 @@ describe('useWorkerPrivateStreams account generation', () => {
           previous = current
           current.onAgentState(create(AgentStateLevelSchema, { agentId: 'agent', title: account }))
           original.onAgentState(create(AgentStateLevelSchema, { agentId: 'agent', title: 'Obsolete' }))
-          original.onTabPayloadRevoked({ tabId: 'agent' })
+          original.onTabPayloadRevoked({ tabId: 'agent', tabType: TabType.FILE })
           expect(stores.metadata.get('agent')?.title).toBe(account)
         }
         expect(opened.filter(stream => !stream.closed)).toHaveLength(1)
@@ -1708,7 +1775,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
   const running: TabStatusView = { text: 'Running the tests', progressPercent: 40, tone: 'warning' }
 
   /** Mount with an agent tab a1 on w1 and an agent tab a2 on w2. */
-  function mountTwoWorkers() {
+  function mountTwoWorkers(agentActivityStore = createAgentActivityStore()) {
     const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
     const publisher = createCanonicalTabPublisher(harness)
@@ -1716,7 +1783,10 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     publisher.publish(TabType.AGENT, 'a2', { workerId: 'w2' })
     stores.metadata.patch('a1', { title: 'Builder' })
     const revealTab = vi.fn<(tab: Tab) => void>()
+    const controls = createControlStore()
     useWorkerPrivateStreams({
+      agentActivityStore,
+      controlStore: controls,
       state: () => getLayoutBridge()?.speculativeState() ?? null,
       view: stores.view,
       metadata: stores.metadata,
@@ -1734,12 +1804,176 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     }
     return {
       harness,
+      controls,
       stores,
       publisher,
       revealTab,
       streamOf,
     }
   }
+
+  it.each(['replace', 'clear', 'remove', 'reconcile'])('ignores an old Worker attempting to %s reassigned controls', async (action) => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        const old = s.streamOf('w1')
+        s.publisher.publish(TabType.AGENT, 'keep-w1', { workerId: 'w1' })
+        const current = s.streamOf('w2')
+        const controls = (requestId?: string) => create(AgentControlsStateSchema, {
+          agentId: 'a1',
+          requests: requestId ? [{ requestId, claimToken: requestId, payload: new TextEncoder().encode('{}') }] : [],
+        })
+        old.onAgentControls(controls('first'))
+        expect(s.controls.getRequests('a1')).toHaveLength(1)
+        addTestTab({ type: TabType.AGENT, id: 'a1', tileId: s.harness.rootTileId, workerId: 'w2' })
+        await flush()
+        current.onAgentControls(controls('current'))
+        expect(old.closed).toBe(false)
+        if (action === 'reconcile') {
+          old.onSubscribed()
+          old.onBootstrapComplete(create(WorkerBootstrapCompleteSchema))
+        }
+        else if (action === 'remove') {
+          old.onAgentRemoved(create(AgentStateRemovedSchema, { agentId: 'a1' }))
+        }
+        else {
+          old.onAgentControls(controls(action === 'replace' ? 'stale' : undefined))
+        }
+        expect(s.controls.getRequests('a1').map(r => r.requestId)).toEqual(['current'])
+        current.onAgentControls(controls())
+        expect(s.controls.getRequests('a1')).toEqual([])
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('clears controls and status from the old Worker when the new owner omits both', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        s.publisher.publish(TabType.AGENT, 'keep-w1', { workerId: 'w1' })
+        await flush()
+        const old = s.streamOf('w1')
+        const current = s.streamOf('w2')
+        const controls = create(AgentControlsStateSchema, {
+          agentId: 'a1',
+          requests: [{ requestId: 'pending', payload: new TextEncoder().encode('{}') }],
+        })
+        old.onAgentControls(controls)
+        old.onTabStatusChanged({ tabId: 'a1', status: running })
+        expect(s.controls.getRequests('a1')).toHaveLength(1)
+        expect(s.stores.view.getAgentTab('a1')?.tabStatus).toEqual(running)
+        addTestTab({ type: TabType.AGENT, id: 'a1', tileId: s.harness.rootTileId, workerId: 'w2' })
+        await flush()
+        expect(old.closed).toBe(false)
+        current.onSubscribed()
+        current.onBootstrapComplete(create(WorkerBootstrapCompleteSchema))
+        old.onAgentControls(controls)
+        old.onTabStatusChanged({ tabId: 'a1', status: running })
+        expect.soft(s.controls.getRequests('a1')).toEqual([])
+        expect(s.stores.view.getAgentTab('a1')?.tabStatus).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('restores unchanged published activity after the offline sweep', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const activity = createAgentActivityStore()
+        const s = mountTwoWorkers(activity)
+        await flush()
+        const stream = s.streamOf('w1')
+        const complete = () => stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'one' }))
+        stream.onSubscribed()
+        stream.onAgentState(create(AgentStateLevelSchema, { agentId: 'a1', publishedActivityState: AgentActivityState.WORKING }))
+        complete()
+        stream.onDisconnected!()
+        activity.forget('a1')
+        expect(activity.isBusy('a1')).toBe(false)
+        stream.onSubscribed(true)
+        complete()
+        expect(activity.isBusy('a1')).toBe(true)
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('matches a fresh private snapshot after resuming changed and removed levels', async () => {
+    async function observe(resume: boolean) {
+      return createRoot(async (dispose) => {
+        try {
+          const s = mountTwoWorkers()
+          await flush()
+          const stream = s.streamOf('w1')
+          const complete = () => stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'one' }))
+          const agent = (agentId: string, title: string) => stream.onAgentState(create(AgentStateLevelSchema, { agentId, title }))
+          const file = (tabId: string) => stream.onTabPayloadRegistered({ tabId, payload: { kind: 'file', filePath: '/repo/a', workingDir: '/repo' } })
+          stream.onSubscribed()
+          agent('unchanged', 'Kept')
+          file('retained')
+          stream.onTabAttention(create(TabAttentionStateSchema, {
+            tab: { tabType: TabType.AGENT, tabId: 'a1' },
+            attentionSeq: 3n,
+            ackSeq: 2n,
+          }))
+          if (resume) {
+            agent('a1', 'Old title')
+            stream.onTabStatusChanged({ tabId: 'a1', status: running })
+            complete()
+            file('temporary')
+            agent('gone', 'Removed')
+            stream.onSubscribed(true)
+            stream.onAgentRemoved(create(AgentStateRemovedSchema, { agentId: 'gone' }))
+            stream.onTabPayloadRevoked({ tabId: 'temporary', tabType: TabType.FILE })
+          }
+          agent('a1', 'New title')
+          stream.onTabStatusChanged({ tabId: 'a1', status: { text: 'Done', tone: 'success', progressPercent: 100 } })
+          complete()
+          const { metadata, statuses } = s.stores
+          return {
+            titles: ['a1', 'unchanged', 'gone'].map(id => metadata.get(id)?.title),
+            files: ['retained', 'temporary'].map(id => metadata.get(id)?.filePath),
+            attention: metadata.get('a1')?.attentionSeq,
+            status: statuses.get('a1')?.text,
+          }
+        }
+        finally { dispose() }
+      })
+    }
+    const fresh = await observe(false)
+    expect(fresh).toEqual({
+      titles: ['New title', 'Kept', undefined],
+      files: ['/repo/a', undefined],
+      attention: 3n,
+      status: 'Done',
+    })
+    expect(await observe(true)).toEqual(fresh)
+  })
+
+  it('cannot resume an omitted level after the layout assigns the tab to the new Worker', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        const before = s.streamOf('w1')
+        const after = s.streamOf('w2')
+        after.onSubscribed()
+        after.onAgentState(create(AgentStateLevelSchema, { agentId: 'a1', title: 'Worker two' }))
+        after.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot' }))
+        expect(s.stores.metadata.get('a1')?.title).toBe('Builder')
+        addTestTab({ type: TabType.AGENT, id: 'a1', tileId: s.harness.rootTileId, workerId: 'w2' })
+        await flush()
+        expect(s.stores.view.getAgentTab('a1')?.workerId).toBe('w2')
+        expect(before.canResume()).toBe(false)
+        expect(after.canResume()).toBe(false)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 
   it('shows a notification with the title of the tab that sent it', async () => {
     await createRoot(async (dispose) => {
@@ -2042,16 +2276,14 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
-  // A set from w1 for a2 is refused above, but a clear is not: dropping a
-  // status is never wrong.
-  it('applies a clear to a tab that would take no status from that worker', async () => {
+  it('preserves a status when another Worker clears the same ID', async () => {
     await createRoot(async (dispose) => {
       try {
         const s = mountTwoWorkers()
         await flush()
         s.streamOf('w2').onTabStatusChanged({ tabId: 'a2', status: running })
         s.streamOf('w1').onTabStatusChanged({ tabId: 'a2', status: undefined })
-        expect(s.stores.statuses.get('a2')).toBeUndefined()
+        expect(s.stores.statuses.get('a2')).toEqual(running)
       }
       finally { dispose() }
     })
@@ -2067,6 +2299,8 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         s.streamOf('w1').onTabStatusChanged({ tabId: 'a1', status: running })
         s.streamOf('w2').onTabStatusChanged({ tabId: 'a2', status: running })
 
+        s.streamOf('w1').onSubscribed(true)
+        expect(s.stores.statuses.get('a1')).toEqual(running)
         s.streamOf('w1').onSubscribed()
         expect(s.stores.statuses.get('a1')).toBeUndefined()
         expect(s.stores.statuses.get('a2')).toEqual(running)
@@ -2796,7 +3030,18 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           },
         )
 
-        // Second bootstrap omits a2, t1, controls on a1, and attention on a1.
+        // A resume omits unchanged levels and replays all pending controls.
+        stream.onSubscribed(true)
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-A' }))
+        expect(controlStore.getRequests('a1')).toHaveLength(0)
+        expect(stores.metadata.get('a1')?.title).toBe('Keep')
+        expect(stores.metadata.get('a2')?.title).toBe('Remove')
+        expect(stores.metadata.get('t1')?.title).toBe('Remove Term')
+        expect(stores.metadata.get('a1')?.attentionSeq).toBe(2n)
+        expect(onWorkerBootstrapComplete.mock.calls[1]?.[2]).toEqual(onWorkerBootstrapComplete.mock.calls[0]?.[2])
+        expect(stream.canResume()).toBe(true)
+
+        // A full replacement omits a2, t1, controls on a1, and attention on a1.
         stream.onSubscribed()
         stream.onAgentState(create(AgentStateLevelSchema, {
           agentId: 'a1',
@@ -2833,8 +3078,9 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         installTestLayoutBridge({ workspaceId: WS })
         const stores = createTestTabStores(WS)
         const quakeStore = createTestQuakeStore(stores.view)
-        const ownedQuakeIds = new Set<string>(['q-owned'])
-        vi.spyOn(quakeStore, 'isQuakeTerminal').mockImplementation(id => ownedQuakeIds.has(id))
+        vi.spyOn(quakeStore, 'entryForTerminal').mockImplementation(id => id === 'q-owned'
+          ? { keyId: 'w1\u0000/repo', workerId: 'w1', workingDir: '/repo', workspaceId: WS, terminalId: id, open: true }
+          : undefined)
         const handleShellExit = vi.spyOn(quakeStore, 'handleShellExit').mockImplementation(() => {})
         const onTerminalSignal = vi.fn()
         const [workers] = createSignal([
@@ -2907,6 +3153,58 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
     })
   })
 
+  it('applies an immediate Quake exit only from the Worker that owns the shell', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const entry = {
+          keyId: 'w2\u0000/repo',
+          workerId: 'w2',
+          workingDir: '/repo',
+          workspaceId: WS,
+          terminalId: 'q-owned',
+          open: true,
+        }
+        vi.spyOn(quakeStore, 'entryForTerminal').mockImplementation(id => id === entry.terminalId ? entry : undefined)
+        const handleShellExit = vi.spyOn(quakeStore, 'handleShellExit')
+        const [workers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+          create(WorkerSchema, { id: 'w2', online: true }),
+        ])
+        useWorkerPrivateStreams({
+          workers,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const foreign = opened.find(stream => stream.workerId === 'w1')!
+        const owner = opened.find(stream => stream.workerId === 'w2')!
+        const exit = create(TerminalStateLevelSchema, {
+          terminalId: entry.terminalId,
+          isQuake: true,
+          status: TerminalStatus.EXITED,
+        })
+
+        foreign.onTerminalState(exit)
+        expect(handleShellExit).not.toHaveBeenCalled()
+        expect(stores.metadata.get(entry.terminalId)).toBeUndefined()
+
+        owner.onTerminalState(exit)
+        expect(handleShellExit).toHaveBeenCalledExactlyOnceWith(entry.terminalId)
+        expect(stores.metadata.get(entry.terminalId)?.terminalStatus).toBe(TerminalStatus.EXITED)
+      }
+      finally { dispose() }
+    })
+  })
+
   it('defers EXITED status for FULL-watched terminals while applying EXITED immediately for background terminals', async () => {
     await createRoot(async (dispose) => {
       try {
@@ -2916,9 +3214,8 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           create(WorkerSchema, { id: 'w1', online: true }),
         ])
 
-        useWorkerPrivateStreams({
+        const { terminalWatch } = useWorkerPrivateStreams({
           workers,
-          hasFullTerminalWatch: id => id === 't-full',
           state: () => getLayoutBridge()?.speculativeState() ?? null,
           view: stores.view,
           metadata: stores.metadata,
@@ -2942,6 +3239,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           title: 'Background',
         }))
 
+        terminalWatch.onTerminalInterestChanged('w1', new Set(['t-full']))
         stream.onTerminalState(create(TerminalStateLevelSchema, {
           terminalId: 't-full',
           status: TerminalStatus.EXITED,
@@ -3014,11 +3312,20 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         expect(stores.metadata.get('a1')?.title).toBe('Stale Old')
         expect(stores.view.getAgentTab('a1')?.title).toBe('Optimistic')
 
-        // Once ackedClientSeq catches up, pending overlay clears and authoritative title applies.
+        stream.onSubscribed()
+        const bootstrapMeta = { rev: 2n, ackedClientSeq: 1n }
+        stream.onEventMeta(bootstrapMeta)
+        stream.onDisconnected?.()
+        expect(stores.view.getAgentTab('a1')?.title).toBe('Optimistic')
+        stream.onSubscribed()
+        stream.onEventMeta(bootstrapMeta)
+        // Settle the rename only when the attempt delivers its complete membership.
         stream.onAgentState(
           create(AgentStateLevelSchema, { agentId: 'a1', title: 'Confirmed' }),
           { rev: 2n, ackedClientSeq: 1n },
         )
+        expect(stores.view.getAgentTab('a1')?.title).toBe('Optimistic')
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot' }), bootstrapMeta)
         expect(stores.metadata.get('a1')?.title).toBe('Confirmed')
         expect(stores.view.getAgentTab('a1')?.title).toBe('Confirmed')
 
@@ -3225,7 +3532,9 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         const stores = createTestTabStores(WS)
         const quakeStore = createTestQuakeStore(stores.view)
         const adopted = new Set<string>()
-        vi.spyOn(quakeStore, 'isQuakeTerminal').mockImplementation(id => adopted.has(id))
+        vi.spyOn(quakeStore, 'entryForTerminal').mockImplementation(id => adopted.has(id)
+          ? { keyId: 'w1\u0000/repo', workerId: 'w1', workingDir: '/repo', workspaceId: WS, terminalId: id, open: true }
+          : undefined)
         vi.spyOn(quakeStore, 'adoptOpeningTerminal').mockImplementation((wId, dir, termId) => {
           if (wId === 'w1' && dir === '/repo') {
             adopted.add(termId)

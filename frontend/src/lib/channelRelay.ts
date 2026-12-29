@@ -140,7 +140,13 @@ export class ChannelRelay {
   }
 
   /** Ensure the shared WebSocket is connected. */
-  ensureWebSocket(): Promise<void> {
+  ensureWebSocket() {
+    const ready = this.dial()
+    const generation = this.dialGeneration
+    return { ready, isCurrent: () => generation === this.dialGeneration && this.isOpen() }
+  }
+
+  private dial(): Promise<void> {
     // Already connected and open.
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve()

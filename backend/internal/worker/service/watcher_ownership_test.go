@@ -15,7 +15,7 @@ func TestWatcherOwnershipRejectsAnUninitializedSession(t *testing.T) {
 	require.False(t, manager.isOwner("channel", 0))
 	sender := newTestWatcher("channel")
 	require.NoError(t, manager.SetAgentWatchesForSession("channel", 0, []watchEntry{{id: "agent", replay: agentReplayTuple{replayID: 1}}}, sender))
-	manager.SetTerminalWatchesForSession("channel", 0, []watchEntry{{id: "terminal"}}, sender)
+	manager.ApplyTerminalWatchesForSession("channel", 0, []watchEntry{{id: "terminal"}}, true, sender)
 	require.Empty(t, manager.AgentWatchesForChannel("channel"))
 	require.Empty(t, manager.TerminalWatchesForChannel("channel"))
 }
@@ -46,7 +46,7 @@ func TestWatcherOwnershipSurvivesConcurrentReplacement(t *testing.T) {
 					}
 					latestMu.Unlock()
 					assert.NoError(t, manager.SetAgentWatchesForSession("channel", id, []watchEntry{{id: "agent", replay: agentReplayTuple{replayID: id}}}, sender))
-					manager.SetTerminalWatchesForSession("channel", id, []watchEntry{{id: "terminal"}}, sender)
+					manager.ApplyTerminalWatchesForSession("channel", id, []watchEntry{{id: "terminal"}}, true, sender)
 					previous = id
 				}
 			})
@@ -61,4 +61,27 @@ func TestWatcherOwnershipSurvivesConcurrentReplacement(t *testing.T) {
 		manager.BroadcastTerminalEvent("terminal", testTerminalEvent("terminal", []byte("output")))
 		require.Equal(t, int64(2), latest.streamCount.Load(), "round %d: both events must reach the latest session", round)
 	}
+}
+
+func TestApplyTerminalWatches(t *testing.T) {
+	t.Parallel()
+	m := NewWatcherManager()
+	w := newTestWatcher("ch")
+	session := m.BeginSession("ch")
+	entry := watchEntry{id: "t", resyncID: 7}
+	add, ok := m.ApplyTerminalWatchesForSession("ch", session, []watchEntry{entry}, true, w)
+	require.True(t, ok)
+	assert.Empty(t, add.previous)
+	assert.Equal(t, entry, add.current["t"])
+	retain, ok := m.ApplyTerminalWatchesForSession("ch", session, nil, false, w)
+	require.True(t, ok)
+	assert.Equal(t, add.current, retain.current)
+	m.terminals.retire(m.terminals.snapshot("t"))
+	restore, ok := m.ApplyTerminalWatchesForSession("ch", session, []watchEntry{entry}, true, w)
+	require.True(t, ok)
+	assert.Empty(t, restore.previous)
+	assert.Equal(t, add.current, restore.current)
+	m.BeginSession("ch")
+	_, ok = m.ApplyTerminalWatchesForSession("ch", session, nil, true, w)
+	assert.False(t, ok)
 }

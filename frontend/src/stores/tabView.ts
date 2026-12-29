@@ -6,6 +6,7 @@ import type { TabAttentionSurfacePolicy } from '~/lib/attentionPolicy'
 import type { LayoutState, LayoutTab, Projection, RenderedTab } from '~/lib/layout'
 import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { createMemo, mapArray } from 'solid-js'
+import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -51,6 +52,7 @@ export interface CreateTabViewOpts {
    */
   state: () => LayoutState | null
   metadata: TabMetadataStore
+  isWorkerOnline?: (workerId: string) => boolean
   /**
    * The status each tab shows beside its title. Its own store rather than a
    * metadata field, because a status can arrive before its tab does; see
@@ -487,12 +489,14 @@ export function createTabView(opts: CreateTabViewOpts) {
       tabStatus: opts.statuses.get(r.tabId),
     }
     switch (r.tabType) {
-      case TabType.AGENT:
+      case TabType.AGENT: {
+        // Hide unavailable actions without changing the level a resume can omit.
+        const offline = opts.isWorkerOnline?.(r.workerId) === false
         return {
           ...base,
           type: TabType.AGENT,
           agentProvider: m.agentProvider,
-          agentStatus: m.agentStatus,
+          agentStatus: offline && m.agentStatus === AgentStatus.ACTIVE ? AgentStatus.INACTIVE : m.agentStatus,
           agentActivityState: opts.agentActivity?.publishedStateIfKnown(r.tabId),
           agentSessionId: m.agentSessionId,
           resumeHandle: m.resumeHandle,
@@ -503,7 +507,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           permissionPresets: m.permissionPresets,
           startupError: m.startupError,
           startupMessage: m.startupMessage,
-          startupPrompt: m.startupPrompt,
+          startupPrompt: offline ? null : m.startupPrompt,
           parentAgentId: m.parentAgentId,
           acceptsMessages: m.acceptsMessages,
           acceptsInterrupt: m.acceptsInterrupt,
@@ -514,6 +518,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           readSeq: m.readSeq,
           readAtMs: m.readAtMs,
         } satisfies Complete<AgentTab>
+      }
       case TabType.TERMINAL:
         return {
           ...base,

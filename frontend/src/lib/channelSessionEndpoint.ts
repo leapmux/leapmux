@@ -99,16 +99,21 @@ export function createChannelSessionEndpoint(
 
   const inbound = new ChannelSessionInbound({
     session,
-    postDeliver: (ch, correlationId, plaintext) => {
-      // The message is the result of a decrypt or of a reassembly, and nothing
-      // reads its buffer after this.
-      const movable = movableBytes(plaintext)
-      post({
-        type: 'deliver',
-        channelId: ch.channelId,
-        correlationId,
-        plaintext: movable,
-      }, [movable.buffer])
+    postDeliver: (ch, correlationId, delivery) => {
+      // The payload can be a view into the decrypted or reassembled envelope.
+      // The session no longer reads it. Keep the offset when moving its buffer.
+      const transfer: Transferable[] = []
+      if (delivery.case === 'stream' && delivery.value.payload.byteLength) {
+        const bytes = movableBytes(delivery.value.payload)
+        delivery.value.payload = bytes
+        transfer.push(bytes.buffer)
+      }
+      else if (delivery.case === 'response' && delivery.value.result.case === 'payload' && delivery.value.result.value.byteLength) {
+        const bytes = movableBytes(delivery.value.result.value)
+        delivery.value.result.value = bytes
+        transfer.push(bytes.buffer)
+      }
+      post({ type: 'deliver', channelId: ch.channelId, correlationId, delivery }, transfer)
     },
     postReassemblyFailed: (ch, correlationId, message) => {
       post({

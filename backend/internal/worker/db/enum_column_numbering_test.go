@@ -1101,13 +1101,17 @@ func TestBackgroundTaskCanonicalRolePredicatesMatchProtoOrdinals(t *testing.T) {
 	slices.Sort(ordinals)
 	require.Len(t, ordinals, 2)
 	predicate := fmt.Sprintf("role IN (%d, %d)", ordinals[0], ordinals[1])
-	for _, file := range []string{workerMigration, filepath.Join("queries", "agent_background_tasks.sql")} {
-		content, err := os.ReadFile(file)
-		require.NoError(t, err)
-		assert.Contains(t, string(content), predicate, "the canonical lookup and partial index must agree with role capabilities")
+	queries, err := os.ReadFile(filepath.Join("queries", "agent_background_tasks.sql"))
+	require.NoError(t, err)
+	for _, query := range []string{"GetAgentBackgroundTaskByChildAgentID", "ListPrivateCanonicalActivitiesByChildIDs"} {
+		_, after, ok := strings.Cut(string(queries), "-- name: "+query+" ")
+		require.True(t, ok, query)
+		body, _, _ := strings.Cut(after, ";")
+		assert.Contains(t, body, predicate, query)
 	}
 	content, err := os.ReadFile(workerMigration)
 	require.NoError(t, err)
+	assert.Contains(t, string(content), predicate)
 	assert.Contains(t, string(content), "CREATE UNIQUE INDEX idx_agent_background_tasks_canonical_child")
 	assert.Contains(t, string(content), fmt.Sprintf("CHECK (child_agent_id <> '' OR role = %d)", leapmuxv1.BackgroundTaskRole_BACKGROUND_TASK_ROLE_TASK_OUTCOME))
 }

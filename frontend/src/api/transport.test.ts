@@ -1,5 +1,8 @@
-import { Code, ConnectError } from '@connectrpc/connect'
+import { create, toJsonString } from '@bufbuild/protobuf'
+import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ExecuteLayoutCommandsRequestSchema, LayoutService } from '~/generated/proto/leapmux/v1/layout_pb'
 import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred } from '~/test-support/async'
 import * as transportModule from './transport'
@@ -522,6 +525,32 @@ describe('getTransportFetch', () => {
     desktopFetchCalls.length = 0
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
     vi.resetModules()
+  })
+
+  it('propagates a Connect error from a binary channel request', async () => {
+    const send = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ code: 'unavailable', message: 'Worker unavailable' }, { status: 503 }))
+    vi.stubGlobal('fetch', send)
+    const client = createClient(ChannelService, transportModule.channelTransport)
+    await expect(client.openChannel({ workerId: 'worker' })).rejects.toMatchObject({
+      code: Code.Unavailable,
+      rawMessage: 'Worker unavailable',
+    })
+    expect(new Headers(send.mock.calls[0]![1]?.headers).get('content-type')).toBe('application/proto')
+  })
+
+  it('sends the same JSON bytes the layout runtime counts for keepalive', async () => {
+    const send = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json({}))
+    vi.stubGlobal('fetch', send)
+    const request = create(ExecuteLayoutCommandsRequestSchema, {
+      clientId: 'client:layout',
+      commands: [{ clientSeq: 5n, idempotencyKey: 'key' }],
+    })
+    await createClient(LayoutService, transportModule.unloadTransport).executeLayoutCommands(request)
+    const init = send.mock.calls[0]![1]!
+    expect(init.keepalive).toBe(true)
+    expect(new Headers(init.headers).get('content-type')).toBe('application/json')
+    expect(await new Response(init.body).text()).toBe(toJsonString(ExecuteLayoutCommandsRequestSchema, request))
   })
 
   // The selection reads `isTauriApp()` alone, so no runtime mode branches it:

@@ -359,6 +359,7 @@ func (svc *Service) handleGetGitFileStatus(
 
 // registerGitHandlers registers handlers for git operations on the local filesystem.
 func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceResolveCheckoutRootsProcedure, dispatchPlain, svc.resolveCheckoutRoots)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetGitInfoRequest, sender channel.ResponseWriter) {
 		dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 		if err != nil {

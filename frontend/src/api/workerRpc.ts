@@ -17,7 +17,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { isTauriApp } from '~/api/platformBridge'
 import { bufferStreamHandle } from '~/api/streamBuffer'
 import { TauriRelayWebSocket } from '~/api/tauriRelaySocket'
-import { apiLoadingTimeoutMs, transport } from '~/api/transport'
+import { apiLoadingTimeoutMs, channelTransport } from '~/api/transport'
 import { WS_CHANNEL_ROUTE, WS_SUBPROTOCOL_CHANNEL_RELAY } from '~/generated/contracts/wire'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -44,7 +44,7 @@ import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/worker
 
 // ---- Browser-specific channel transport ----
 
-const channelRpcClient = createClient(ChannelService, transport)
+const channelRpcClient = createClient(ChannelService, channelTransport)
 
 // Module-level TOFU pin store. AppShell registers the mismatch prompt after mount
 // via setConfirmKeyPin; until then mismatches fail closed (reject).

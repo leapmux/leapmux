@@ -4,6 +4,7 @@ import type { SetDevtoolsRequest } from '~/generated/proto/leapmux/v1/setup_pb'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { createClient } from '@connectrpc/connect'
 import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +26,7 @@ import {
   RelayReadResponseSchema,
   TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import { ChannelService, OpenChannelRequestSchema, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setElevationPrompter } from '~/lib/elevationPrompt'
@@ -87,6 +89,25 @@ describe('desktopFetch', () => {
   afterEach(() => {
     clearMocks()
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('passes the binary opening RPC through the raw desktop proxy', async () => {
+    const request = create(OpenChannelRequestSchema, { workerId: 'worker', handshakePayload: Uint8Array.of(0, 255, 128) })
+    const response = create(OpenChannelResponseSchema, { channelId: 'channel', handshakePayload: Uint8Array.of(255, 0, 192) })
+    const invoke = vi.fn(async (_cmd: string, _body: unknown, _options: { headers: Record<string, string> }) =>
+      encodeProxyResponseEnvelope({
+        status: 200,
+        headers: { 'content-type': ['application/proto'] },
+        body: toBinary(OpenChannelResponseSchema, response).slice().buffer,
+      }))
+    ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke }
+    const { channelTransport } = await import('./transport')
+    const result = await createClient(ChannelService, channelTransport).openChannel(request)
+    const [cmd, body, options] = invoke.mock.calls[0]!
+    expect(cmd).toBe('proxy_http')
+    expect(new Headers(JSON.parse(atob(options.headers['headers-b64']!))).get('content-type')).toBe('application/proto')
+    expect(body).toEqual(toBinary(OpenChannelRequestSchema, request))
+    expect(result).toEqual(response)
   })
 
   it('preserves repeated response header values', async () => {
@@ -1675,6 +1696,7 @@ describe('userevents relay bridge', () => {
           relayId: 42,
           workspaceIds: ['ws-1'],
           clientId: null,
+          layoutSync: null,
         },
       },
     ])
@@ -1694,6 +1716,7 @@ describe('userevents relay bridge', () => {
       onMessage: vi.fn(),
     }, ['ws-1'], {
       clientId: 'tab-inst-9',
+      layoutSync: 'A'.repeat(48),
     })
 
     expect(calls).toEqual([
@@ -1703,6 +1726,7 @@ describe('userevents relay bridge', () => {
           relayId: 7,
           workspaceIds: ['ws-1'],
           clientId: 'tab-inst-9',
+          layoutSync: 'A'.repeat(48),
         },
       },
     ])

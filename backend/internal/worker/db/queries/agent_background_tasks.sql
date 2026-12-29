@@ -290,6 +290,17 @@ SELECT * FROM agent_background_tasks WHERE owner_agent_id = ? AND row_key = ?;
 SELECT * FROM agent_background_tasks
 WHERE child_agent_id = ? AND child_agent_id <> '' AND role IN (2, 3);
 
+-- name: ListPrivateTaskCountsByRoots :many
+SELECT owner_agent_id, kind, role, status, count(*) AS total
+FROM agent_background_tasks
+WHERE owner_agent_id IN (sqlc.slice('roots'))
+GROUP BY owner_agent_id, kind, role, status;
+
+-- name: ListPrivateCanonicalActivitiesByChildIDs :many
+SELECT child_agent_id, role, status FROM agent_background_tasks
+WHERE child_agent_id IN (sqlc.slice('children'))
+  AND child_agent_id <> '' AND role IN (2, 3);
+
 -- ListActiveAgentBackgroundTasksByOwner reads every active row for an owner so
 -- process exit can filter by in-memory output generation and compute the end timestamp.
 -- name: ListActiveAgentBackgroundTasksByOwner :many

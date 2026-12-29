@@ -23,6 +23,7 @@ import { createStableContext } from '~/lib/createStableContext'
 import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWithPasskeyRequest, elevateWithPassword as elevateWithPasswordRequest } from '~/lib/elevation'
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
+import { handOffLayoutCheckpoint, loadLayoutCheckpoint } from '~/lib/layout/layoutCheckpoint'
 import { createLogger } from '~/lib/logger'
 import { setArtifactOwner } from '~/lib/renderArtifactStore'
 import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
@@ -532,8 +533,17 @@ export const AuthProvider: ParentComponent = (props) => {
     const nextId = next?.id ?? null
     const advanceScope = nextId !== trustScope().userId
       || (opts.identityTransition === true && next !== null)
+    let checkpoint: Awaited<ReturnType<typeof loadLayoutCheckpoint>>
+    if (advanceScope || !next)
+      handOffLayoutCheckpoint()
     if (next) {
       account = storageAccountFor(hubOrigin(), next.id)
+      if (advanceScope || outgoingAccount !== account) {
+        void loadLayoutCheckpoint(account).then((candidate) => {
+          if (generation === authGeneration)
+            checkpoint = candidate
+        })
+      }
       const prepared = await prepareStorageAccount(account)
       // A later identity superseded this one while its rows were loading. It
       // owns the mirror now, so publishing this one would point the namespace
@@ -577,6 +587,8 @@ export const AuthProvider: ParentComponent = (props) => {
     batch(() => {
       if (next && account)
         setStorageAccount(account, { newSession: advanceScope })
+      if (next && (advanceScope || outgoingAccount !== account))
+        handOffLayoutCheckpoint(checkpoint)
       if (!next && outgoingAccount) {
         for (const listener of [...accountEndListeners]) {
           try {

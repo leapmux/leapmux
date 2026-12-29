@@ -2,6 +2,7 @@ import type { AuthState, WorkerTrustScope } from './AuthContext'
 /// <reference types="vitest/globals" />
 import type { EmailVerificationStatus, SessionReport, User } from '~/generated/proto/leapmux/v1/auth_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
@@ -12,11 +13,15 @@ import { createComputed, createEffect, createRoot, createSignal, Show, untrack }
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
 import { elevationDeadlineInterceptor, sessionErrorInterceptor } from '~/api/transport'
+import { useLayoutRuntime } from '~/components/shell/useLayoutRuntime'
 import { UserMenuItems } from '~/components/shell/UserMenuItems'
-import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { useUserEvents } from '~/components/shell/useUserEvents'
+import { WS_PARAM_LAYOUT_SYNC } from '~/generated/contracts/wire'
+import { AccountStateDomain, LayoutSyncSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
+import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { PasskeyCeremonyCancelledError } from '~/lib/webauthn'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -75,6 +80,8 @@ vi.mock('~/api/clients', () => ({
   systemClient: {
     getSystemInfo: vi.fn().mockResolvedValue({ signupEnabled: false }),
   },
+  layoutClient: {},
+  layoutUnloadClient: {},
   userClient: {},
 }))
 
@@ -215,6 +222,8 @@ vi.mock('~/lib/systemInfo', () => ({
  * test can land a write inside the window in which `setUser` loads an
  * account's rows. Unset, the hydration passes straight through.
  */
+let checkpointRead: (() => Promise<unknown>) | undefined
+let beforeHydration: Promise<void> | undefined
 let hydrationHold: { entered: () => void, release: Promise<void> } | null = null
 const mockDeleteAccountData = vi.fn<(account: StorageAccount) => Promise<boolean>>()
 /** Reports a deletion as `browserStorage` does when another tab made it. */
@@ -223,6 +232,9 @@ vi.mock('~/lib/browserStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/browserStorage')>()
   return {
     ...actual,
+    readPreparedLayoutCheckpoint: (account: StorageAccount) => checkpointRead
+      ? checkpointRead()
+      : actual.readPreparedLayoutCheckpoint(account),
     deleteAccountData: (account: StorageAccount) => mockDeleteAccountData(account),
     onAccountDataDeletedElsewhere: (listener: (account: StorageAccount) => void) => {
       reportDeletionElsewhere = listener
@@ -231,6 +243,8 @@ vi.mock('~/lib/browserStorage', async (importOriginal) => {
       }
     },
     prepareStorageAccount: async (userId: StorageAccount) => {
+      if (beforeHydration)
+        await beforeHydration
       const prepared = await actual.prepareStorageAccount(userId)
       const hold = hydrationHold
       if (hold) {
@@ -2727,6 +2741,94 @@ describe('AuthContext storage namespace', () => {
     resetBrowserStorageForTests()
     resetStorageAccountForTests()
   }
+
+  it.each(['ready', 'late', 'expired during preparation', 'expired at dial', 'deleted before read', 'deleted', 'superseded'])('uses only a ready checkpoint for the first layout dial (%s)', async (scenario) => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    resetBrowserStorageForTests()
+    const savedId = 'T'.repeat(48)
+    const value = toBinary(LayoutSyncSchema, create(LayoutSyncSchema, {
+      userId: 'alice',
+      snapshotId: savedId,
+      body: { case: 'records', value: {} },
+    }))
+    const now = Date.now()
+    const expiresAt = now + 60_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const pending = deferred<void>()
+    const ready = vi.fn()
+    checkpointRead = async () => {
+      if (scenario === 'late' || scenario === 'superseded')
+        await pending.promise
+      ready()
+      return { value, expiresAt, generation: 0 }
+    }
+    const urls: string[] = []
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      constructor(url: string) {
+        super()
+        urls.push(url)
+      }
+
+      close() {}
+    })
+    const outgoing = storageAccountFor(window.location.origin, 'outgoing')
+    await hydrateStorageAccount(outgoing)
+    setStorageAccount(outgoing)
+    const before = deferred<void>()
+    if (scenario === 'deleted before read')
+      beforeHydration = before.promise
+    const hold = holdNextHydration()
+    mockGetCurrentUser.mockResolvedValue({ sessionReport: { user: { id: 'alice', username: 'alice' } } })
+    const { auth } = renderWithAuthCapture()
+    if (scenario === 'deleted before read') {
+      await vi.waitFor(() => expect(ready).toHaveBeenCalled())
+      const storage = await vi.importActual<typeof import('~/lib/browserStorage')>('~/lib/browserStorage')
+      expect(storage.storageAccountId()).toBe(outgoing)
+      await storage.deleteAccountData(storageAccountFor(window.location.origin, 'alice'))
+      beforeHydration = undefined
+      before.resolve()
+    }
+    await hold.entered
+    if (scenario === 'expired during preparation')
+      clock.mockReturnValue(expiresAt)
+    if (scenario === 'deleted') {
+      const storage = await vi.importActual<typeof import('~/lib/browserStorage')>('~/lib/browserStorage')
+      await storage.deleteAccountData(storageAccountFor(window.location.origin, 'alice'))
+    }
+    hold.release()
+    await untilTrue(() => !auth().loading())
+    if (scenario === 'expired at dial')
+      clock.mockReturnValue(expiresAt)
+    if (scenario === 'superseded') {
+      mockLogin.mockResolvedValue({ sessionReport: { user: { id: 'bob', username: 'bob' } } })
+      await auth().login('bob', 'pw')
+    }
+    const dispose = createRoot((dispose) => {
+      const runtime = useLayoutRuntime({
+        storageAccount: auth().storageAccount,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => '',
+      })
+      useUserEvents({
+        userId: () => auth().hubUserId() ?? '',
+        activeClient: createActiveClientStore(),
+        layoutStream: runtime.layoutStream,
+      })
+      return dispose
+    })
+    try {
+      pending.resolve()
+      await settle()
+      expect(urls).toHaveLength(1)
+      expect(new URL(urls[0]!).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe(scenario === 'ready' ? savedId : 'full')
+      expect(ready).toHaveBeenCalled()
+    }
+    finally {
+      dispose()
+      checkpointRead = undefined
+      clock.mockRestore()
+    }
+  })
 
   it('points storage at the account before anything can render for it', async () => {
     mockGetCurrentUser.mockResolvedValue({

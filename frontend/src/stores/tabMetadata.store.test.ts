@@ -194,6 +194,19 @@ describe('tabMetadata', () => {
       expect(store.get('viewer')?.artifactOriginAgentId).toBe('agent-b')
     })
 
+    it.each(['revoke', 'snapshot'])('keeps a streamed artifact subject to %s after merging a unary response', (mode) => {
+      const store = createTabMetadataStore()
+      const source = { workerId: 'w', type: TabType.ARTIFACT }
+      store.patchPayload('viewer', { artifactOriginAgentId: 'agent' }, { source })
+      store.patchPayload('viewer', { artifactRevisionOrdinal: 2n })
+      expect(store.get('viewer')?.artifactRevisionOrdinal).toBe(2n)
+      if (mode === 'revoke')
+        store.revokePayload('w', 'viewer', TabType.ARTIFACT, undefined)
+      else
+        store.reconcilePayloads('w', new Set(), {})
+      expect(store.get('viewer')).toBeUndefined()
+    })
+
     it('writes an option-group array whose groups changed', () => {
       const m = createTabMetadataStore()
       m.patch('a1', {
@@ -2075,6 +2088,22 @@ describe('tabPayloadMetadata', () => {
       expect(reloaded.getCachedTitle('agent-1')).toBe('Refactor auth')
     })
 
+    it('defers browser title clears with other snapshot changes and ignores stale revisions', () => {
+      const metadata = createTabMetadataStore()
+      metadata.patchPayload('b', { browserTitle: 'Docs', browserUrl: 'https://example.com', browserPayloadRevision: 1n })
+      metadata.patchPayload('b', {
+        browserTitle: '',
+        browserUrl: 'about:blank',
+        browserPayloadRevision: 2n,
+        hydrated: true,
+      }, { deferTitlePersist: true })
+      metadata.patchPayload('b', { browserUrl: 'https://stale.example.com', browserPayloadRevision: 1n })
+      expect(metadata.getCachedTitle('b')).toBeUndefined()
+      expect(localStorageGet(KEY_TAB_TITLES)).toEqual({ b: 'Docs' })
+      metadata.flushCachedTitles()
+      expect(localStorageHas(KEY_TAB_TITLES)).toBe(false)
+    })
+
     it('clears cached title when a hydrated browser tab resets to about:blank and prunes on remove/dropTabs', () => {
       const m = createTabMetadataStore()
       m.patch('b1', { browserTitle: 'Docs', browserUrl: 'https://example.com', hydrated: true })
@@ -2299,6 +2328,7 @@ describe('tabPayloadMetadata', () => {
       }), { skipStatus: true })
       expect(m.get('t-full')?.terminalStatus).toBe(TerminalStatus.READY)
       expect(m.get('t-full')?.title).toBe('Shell Updated')
+      expect(m.get('t-full')?.shellInstanceId).toBe('')
       expect(m.get('t-full')?.exitCode).toBe(137)
 
       // Applying EXITED for a background terminal sets EXITED and contentReady immediately.

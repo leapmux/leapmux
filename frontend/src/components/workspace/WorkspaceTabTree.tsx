@@ -35,7 +35,7 @@ import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
-import { children, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { children, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, useContext } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
@@ -64,8 +64,10 @@ import { createStableContext } from '~/lib/createStableContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
-import { createKeyedRows, createKeyLookup, createStableKeys, KeyedFor } from '~/lib/keyedRows'
+import { createKeyLookup, KeyedFor } from '~/lib/keyedRows'
+import { createRowWindow, ROW_WINDOW_THRESHOLD, RowGap } from '~/lib/rowWindow'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { isCoarsePointerDevice } from '~/lib/softKeyboard'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
@@ -701,6 +703,7 @@ const TabLeaf: Component<{
 // --- Shared Row Contexts ---
 
 interface RowSelectionContextValue {
+  windowed: Accessor<boolean>
   repoGitStore: ReturnType<typeof createRepoGitStore>
   allLiveTabs: () => Tab[]
   childContext: (tab: Tab) => ChildContext | undefined
@@ -754,7 +757,7 @@ function useBranchActions(): BranchActionsContextValue {
   return useContext(BranchActionsContext)!
 }
 
-// --- TabLeafSlot & TabNodeList ---
+// --- TabLeafSlot ---
 
 const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly TabNode[] }> = (props) => {
   const sel = useRowSelection()
@@ -812,38 +815,6 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
   )
 }
 
-const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (props) => {
-  const sel = useRowSelection()
-  const keys = createStableKeys(() => props.nodes.map(n => n.tab), tabKey)
-  const childrenByKey = createMemo(() => {
-    const map = new Map<string, TabNode[]>()
-    for (const n of props.nodes) {
-      if (n.children.length > 0)
-        map.set(tabKey(n.tab), n.children)
-    }
-    return map
-  })
-  return (
-    <KeyedFor each={keys()} lookup={key => sel.liveTab(key)}>
-      {(tab, key) => (
-        <>
-          <TabLeafSlot tab={tab()} depth={props.depth} childNodes={childrenByKey().get(key) ?? []} />
-          <Show when={!sel.isCollapsed(`tab:${key}`) && childrenByKey().get(key)}>
-            {children => (
-              <WorkerDisplayScope workerId={'workerId' in tab()
-                ? tab().workerId
-                : undefined}
-              >
-                <TabNodeList nodes={children()} depth={props.depth + 1} />
-              </WorkerDisplayScope>
-            )}
-          </Show>
-        </>
-      )}
-    </KeyedFor>
-  )
-}
-
 // --- Depth-1 Place Rows ---
 
 const PlaceRowShell: Component<{
@@ -851,7 +822,6 @@ const PlaceRowShell: Component<{
   pinned?: boolean | undefined
   start?: (() => void) | undefined
   placeKey: string
-  scopeWorkerId?: string | undefined
   nodes: readonly TabNode[]
   testId: string
   onRowEl?: (el: HTMLElement) => void
@@ -886,7 +856,7 @@ const PlaceRowShell: Component<{
   )
   createEffect(on(() => sel.isCollapsed(props.placeKey), (collapsed) => {
     const el = row()
-    if (collapsed && el?.nextElementSibling?.contains(document.activeElement))
+    if (collapsed && !sel.windowed() && el?.nextElementSibling?.contains(document.activeElement))
       el.querySelector<HTMLElement>('[data-disclosure]')?.focus()
   }))
 
@@ -986,20 +956,6 @@ const PlaceRowShell: Component<{
           </div>
         </Show>
       </div>
-
-      <Show when={expandable()}>
-        <div
-          class={`${shared.childrenWrapper} ${!sel.isCollapsed(props.placeKey)
-            ? shared.childrenWrapperExpanded
-            : ''}`}
-        >
-          <div class={shared.childrenInner}>
-            <WorkerDisplayScope workerId={props.scopeWorkerId}>
-              <TabNodeList nodes={props.nodes} depth={1} />
-            </WorkerDisplayScope>
-          </div>
-        </div>
-      </Show>
     </>
   )
 }
@@ -1022,7 +978,6 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
   return (
     <PlaceRowShell
       placeKey={props.place().key}
-      scopeWorkerId={props.place().workerId}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
       start={actions.startActions && !disabled()
@@ -1100,7 +1055,6 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
   return (
     <PlaceRowShell
       placeKey={props.place().key}
-      scopeWorkerId={props.place().workerId}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
       start={!menuDisabledReason()
@@ -1154,7 +1108,6 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
     <PlaceRowShell
       pinned
       placeKey={props.place().key}
-      scopeWorkerId={props.place().pin.workerId}
       nodes={props.place().nodes}
       testId="tab-tree-unavailable-pin"
       description={description()}
@@ -1296,7 +1249,6 @@ const PendingPlaceRow: Component<{
   return (
     <PlaceRowShell
       placeKey={props.place().key}
-      scopeWorkerId={workerId() || undefined}
       nodes={props.place().nodes}
       testId="tab-tree-pending-group"
       icon={(
@@ -1347,6 +1299,8 @@ export function isTreeArrow(event: KeyboardEvent) {
 // --- Public API ---
 
 export interface WorkspaceTabTreeProps {
+  scroller?: Accessor<HTMLElement | undefined> | undefined
+  largeSection?: boolean
   tabs: Tab[]
   activeTabKey: string | null
   onTabClick: (type: TabType, id: string) => void
@@ -1468,7 +1422,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     ),
   )
 
-  const { keys: placeKeys, byKey: placeByKey } = createKeyedRows<PlaceGroup>(
+  const placeByKey = createKeyLookup<PlaceGroup>(
     () => tree().places,
     p => p.key,
   )
@@ -1501,21 +1455,21 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   const setCollapsedMany = (keys: readonly string[], value: boolean) =>
     setWorkspaceTreeRowsCollapsed(props.workspaceId, keys, value)
 
+  // In a large section, render the visible part of the whole tree. A window
+  // per folder would still mount thousands of rows for one tab per folder.
+  const windowed = createMemo(() => !!props.scroller && (props.largeSection ?? props.tabs.length > ROW_WINDOW_THRESHOLD))
   const displayLocations = createMemo(() => {
-    const byKey = new Map<string, { node: TabNode, parent?: string, placeKey: string }>()
+    const byKey = new Map<string, { node: TabNode, parent: string | undefined, placeKey: string, depth: number }>()
     for (const place of tree().places) {
-      for (const root of place.nodes) {
-        const rootKey = tabKey(root.tab)
-        byKey.set(rootKey, { node: root, placeKey: place.key })
-        const queue = [root]
-        for (let index = 0; index < queue.length; index++) {
-          const node = queue[index]!
-          const parent = tabKey(node.tab)
-          for (const child of node.children) {
-            byKey.set(tabKey(child.tab), { node: child, parent, placeKey: place.key })
-            queue.push(child)
-          }
-        }
+      const stack: { node: TabNode, parent: string | undefined, depth: number }[]
+        = place.nodes.map(node => ({ node, parent: undefined, depth: 1 }))
+      while (stack.length) {
+        const entry = stack.pop()!
+        const key = tabKey(entry.node.tab)
+        byKey.set(key, { ...entry, placeKey: place.key })
+        const children = entry.node.children
+        for (let i = children.length - 1; i >= 0; i--)
+          stack.push({ node: children[i]!, parent: key, depth: entry.depth + 1 })
       }
     }
     return byKey
@@ -1523,6 +1477,20 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
 
   let treeElement: HTMLDivElement | undefined
   const tabRow = (key: string) => treeElement?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(key)}"]`)
+
+  const [focusKey, setFocusKey] = createSignal<string>()
+  function focusTab(key: string) {
+    setFocusKey(`tab:${key}`)
+    tabRow(key)?.focus()
+  }
+
+  function focusGroup(key: string) {
+    setFocusKey(key)
+    // Place keys can contain NUL, which cannot appear in a CSS selector.
+    const group = Array.from(treeElement?.querySelectorAll<HTMLElement>('[data-place]') ?? [])
+      .find(el => el.dataset.place === key)
+    group?.querySelector<HTMLElement>('[data-disclosure]')?.focus()
+  }
 
   function navigateTabTree(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
     const target = event.target
@@ -1545,18 +1513,13 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       setCollapsedMany([collapseKey], !right)
     }
     else if (right && children?.[0]) {
-      tabRow(tabKey(children[0].tab))?.focus()
+      focusTab(tabKey(children[0].tab))
     }
     else if (!right && location) {
-      if (location.parent) {
-        tabRow(location.parent)?.focus()
-      }
-      else {
-        // Place keys can contain NUL, which cannot appear in a CSS selector.
-        const group = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-place]'))
-          .find(el => el.dataset.place === location.placeKey)
-        group?.querySelector<HTMLElement>('[data-disclosure]')?.focus()
-      }
+      if (location.parent)
+        focusTab(location.parent)
+      else
+        focusGroup(location.placeKey)
     }
     else {
       return
@@ -1598,6 +1561,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     : undefined)
 
   const selection: RowSelectionContextValue = {
+    windowed,
     get repoGitStore() {
       return props.repoGitStore
     },
@@ -1656,45 +1620,175 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     },
   }
 
+  const Place = (place: Accessor<PlaceGroup>) => (
+    <Switch>
+      <Match when={place().kind === 'checkout'}>
+        <CheckoutPlaceRow place={place as Accessor<CheckoutPlace>} />
+      </Match>
+      <Match when={place().kind === 'directory'}>
+        <DirectoryPlaceRow place={place as Accessor<DirectoryPlace>} />
+      </Match>
+      <Match when={place().kind === 'scratch'}>
+        <PlaceRowShell
+          placeKey={place().key}
+          nodes={place().nodes}
+          testId="tab-tree-scratch-group"
+          icon={<CheckoutRefIcons kind="folder" workerId={(place() as ScratchPlace).workerId} size="sm" />}
+          label={<span class={css.tabLabel}>{place().displayLabel}</span>}
+        />
+      </Match>
+      <Match when={place().kind === 'unavailable' && pins}>
+        {pinStore => <UnavailablePinRow place={place as Accessor<UnavailablePinPlace>} pins={pinStore()} />}
+      </Match>
+      <Match when={place().kind === 'viewers'}>
+        <ViewersPlaceRow place={place as Accessor<ViewersPlace>} />
+      </Match>
+      <Match when={place().kind === 'pending'}>
+        <PendingPlaceRow
+          place={place as Accessor<PendingPlace>}
+          pendingActions={props.pendingActions}
+        />
+      </Match>
+    </Switch>
+  )
+
+  const visibleKeys = createMemo(() => {
+    const keys: string[] = []
+    for (const place of tree().places) {
+      keys.push(place.key)
+      if (windowed() && isCollapsed(place.key))
+        continue
+      const stack = place.nodes.slice().reverse()
+      while (stack.length) {
+        const node = stack.pop()!
+        const key = `tab:${tabKey(node.tab)}`
+        keys.push(key)
+        if (!isCollapsed(key)) {
+          for (let i = node.children.length - 1; i >= 0; i--)
+            stack.push(node.children[i]!)
+        }
+      }
+    }
+    return keys
+  })
+  const drag = useOptionalTabDrag()
+  const rowHeight = isCoarsePointerDevice() ? 36 : 28
+  const rows = createRowWindow({
+    keys: visibleKeys,
+    enabled: windowed,
+    focusKey,
+    rowHeight,
+    list: () => treeElement,
+    scroller: () => props.scroller?.(),
+    retain: () => {
+      const request = props.tabItemOps?.sidebarFocusRequest
+      const editing = renameSession.editingKey()
+      const dragged = drag?.draggedTabKey()
+      return [
+        currentAncestor() ?? `tab:${props.activeTabKey}`,
+        request?.workspaceId === props.workspaceId && request.tabKey ? `tab:${request.tabKey}` : undefined,
+        editing && `tab:${editing}`,
+        dragged && `tab:${dragged}`,
+      ]
+    },
+  })
+
+  // Keep one keyed owner per place and one per tab on both sides of the
+  // threshold. The small tree keeps collapsed children for its transition.
+  const mounted = createMemo(() => {
+    const groups = new Map<string, { header: boolean, tabs: string[] }>()
+    for (const key of rows.keys()) {
+      const tab = key.startsWith('tab:')
+      const place = tab ? displayLocations().get(key.slice(4))?.placeKey : key
+      if (!place)
+        continue
+      let group = groups.get(place)
+      if (!group) {
+        group = { header: !tab, tabs: [] }
+        groups.set(place, group)
+      }
+      if (tab)
+        group.tabs.push(key)
+    }
+    return groups
+  })
+
+  const renderTab = (key: string) => {
+    const id = key.slice(4)
+    // A folded group removes its rows from the window. Move focus while
+    // the browser still knows which row held it.
+    onCleanup(() => {
+      const focused = document.activeElement?.closest<HTMLElement>('[data-tab-key]')
+      if (focused?.dataset.tabKey !== id || !treeElement?.contains(focused))
+        return
+      const folded = ancestors(id).find(isCollapsed)
+      if (folded?.startsWith('tab:'))
+        focusTab(folded.slice(4))
+      else if (folded)
+        focusGroup(folded)
+    })
+    const location = () => displayLocations().get(id)
+    const parentWorker = () => {
+      const entry = location()
+      if (!entry)
+        return undefined
+      if (entry.parent)
+        return selection.liveTab(entry.parent)?.workerId
+      const place = placeByKey().get(entry.placeKey)
+      return place?.kind === 'viewers' ? undefined : place?.workerId
+    }
+    return (
+      <Show when={selection.liveTab(id)}>
+        {tab => (
+          <WorkerDisplayScope workerId={parentWorker()}>
+            <TabLeafSlot tab={tab()} depth={location()?.depth ?? 1} childNodes={location()?.node.children ?? []} />
+          </WorkerDisplayScope>
+        )}
+      </Show>
+    )
+  }
+
   return (
     <RowSelectionContext.Provider value={selection}>
       <RowEditingContext.Provider value={editing}>
         <BranchActionsContext.Provider value={actions}>
-          <div ref={treeElement} class={css.treeWrapper} data-testid="workspace-tab-tree" onKeyDown={navigateTabTree}>
-            <KeyedFor each={placeKeys()} lookup={key => placeByKey().get(key)}>
-              {place => (
-                <Switch>
-                  <Match when={place().kind === 'checkout'}>
-                    <CheckoutPlaceRow place={place as Accessor<CheckoutPlace>} />
-                  </Match>
-                  <Match when={place().kind === 'directory'}>
-                    <DirectoryPlaceRow place={place as Accessor<DirectoryPlace>} />
-                  </Match>
-                  <Match when={place().kind === 'scratch'}>
-                    <PlaceRowShell
-                      placeKey={place().key}
-                      scopeWorkerId={(place() as ScratchPlace).workerId}
-                      nodes={place().nodes}
-                      testId="tab-tree-scratch-group"
-                      icon={<CheckoutRefIcons kind="folder" workerId={(place() as ScratchPlace).workerId} size="sm" />}
-                      label={<span class={css.tabLabel}>{place().displayLabel}</span>}
-                    />
-                  </Match>
-                  <Match when={place().kind === 'unavailable' && pins}>
-                    {pinStore => <UnavailablePinRow place={place as Accessor<UnavailablePinPlace>} pins={pinStore()} />}
-                  </Match>
-                  <Match when={place().kind === 'viewers'}>
-                    <ViewersPlaceRow place={place as Accessor<ViewersPlace>} />
-                  </Match>
-                  <Match when={place().kind === 'pending'}>
-                    <PendingPlaceRow
-                      place={place as Accessor<PendingPlace>}
-                      pendingActions={props.pendingActions}
-                    />
-                  </Match>
-                </Switch>
+          <div
+            ref={treeElement}
+            class={css.treeWrapper}
+            data-testid="workspace-tab-tree"
+            onKeyDown={navigateTabTree}
+            onFocusIn={(event) => {
+              const row = event.target.closest<HTMLElement>('[data-place], [data-tab-key]')
+              if (row)
+                setFocusKey(row.dataset.place ?? `tab:${row.dataset.tabKey}`)
+            }}
+          >
+            <KeyedFor each={[...mounted().keys()]} lookup={key => mounted().get(key)}>
+              {(group, placeKey) => (
+                <>
+                  <Show when={group().header}>
+                    <RowGap height={rows.before(placeKey)} />
+                    <Show when={placeByKey().get(placeKey)}>{Place}</Show>
+                  </Show>
+                  <Show when={group().tabs.length > 0}>
+                    <div class={shared.childrenWrapper} classList={{ [shared.childrenWrapperExpanded]: !isCollapsed(placeKey) }}>
+                      <div class={shared.childrenInner}>
+                        <For each={group().tabs}>
+                          {key => (
+                            // Keep the gap on a stable node. Inserting a sibling
+                            // before a retained row can detach its focused control.
+                            <div style={{ 'padding-top': `${rows.before(key)}px`, 'overflow-anchor': 'none' }}>
+                              {renderTab(key)}
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  </Show>
+                </>
               )}
             </KeyedFor>
+            <RowGap height={rows.after()} />
           </div>
         </BranchActionsContext.Provider>
       </RowEditingContext.Provider>

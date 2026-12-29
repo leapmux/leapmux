@@ -562,6 +562,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			req.GetRelayId(),
 			req.GetWorkspaceIds(),
 			clientID,
+			req.GetLayoutSync(),
 		))
 
 	case *desktoppb.Request_CloseUserEventsRelay:

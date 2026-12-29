@@ -118,6 +118,7 @@ func TestApplyTabArchiveState_StatesTheExitCodeOnRecordInTheClosedEvent(t *testi
 			require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
 				ID: id, WorkingDir: dir, Shell: testutil.TestShell(), Cols: 80, Rows: 25, Screen: []byte{},
 			}))
+			var wantShell string
 			var wantCode *int32
 			if withLiveExit {
 				require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{
@@ -125,6 +126,8 @@ func TestApplyTabArchiveState_StatesTheExitCodeOnRecordInTheClosedEvent(t *testi
 				}, svc.makeTerminalOutputFn(id), svc.makeTerminalExitFn()))
 				testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
 				exitTerminalAndWait(t, svc, d, id, " 5")
+				wantShell = svc.Terminals.ShellStatus(id).InstanceID
+				require.NotEmpty(t, wantShell)
 				code, ok := svc.Terminals.ExitCode(id)
 				require.True(t, ok)
 				v := int32(code)
@@ -145,6 +148,7 @@ func TestApplyTabArchiveState_StatesTheExitCodeOnRecordInTheClosedEvent(t *testi
 				for _, frame := range w.streamsSnapshot() {
 					var resp leapmuxv1.WatchEventsResponse
 					if proto.Unmarshal(frame.GetPayload(), &resp) == nil && resp.GetTerminalEvent().GetClosed() != nil {
+						assert.Equal(t, wantShell, resp.GetTerminalEvent().GetShellInstanceId())
 						closed = resp.GetTerminalEvent().GetClosed()
 						return true
 					}
@@ -175,7 +179,7 @@ func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 	require.NoError(t, err)
 
 	// DB-only terminal (not held by manager): EXITED with nil ExitCode.
-	ev := svc.derivedTerminalStatusEvent(&row, false)
+	ev := svc.derivedTerminalStatusEvent(&row, false).event
 	sc := ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, sc.GetStatus())
@@ -187,7 +191,7 @@ func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 	}, svc.makeTerminalOutputFn(id), svc.makeTerminalExitFn()))
 	testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
 
-	ev = svc.derivedTerminalStatusEvent(&row, false)
+	ev = svc.derivedTerminalStatusEvent(&row, false).event
 	sc = ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, sc.GetStatus())
@@ -195,7 +199,7 @@ func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 
 	// Exited terminal held in memory: EXITED with known non-zero ExitCode.
 	exitTerminalAndWait(t, svc, d, id, " 7")
-	ev = svc.derivedTerminalStatusEvent(&row, false)
+	ev = svc.derivedTerminalStatusEvent(&row, false).event
 	sc = ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, sc.GetStatus())
@@ -204,7 +208,7 @@ func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 
 	// After removal from manager, ExitCode is unknown again and must be nil.
 	svc.Terminals.RemoveTerminal(id)
-	ev = svc.derivedTerminalStatusEvent(&row, false)
+	ev = svc.derivedTerminalStatusEvent(&row, false).event
 	sc = ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, sc.GetStatus())
@@ -246,7 +250,7 @@ func TestDerivedTerminalStatusEvent_OmitsExitCodeDuringRestartAndFailure(t *test
 		svc.TerminalStartup.finishEntry(h)
 	}()
 	svc.TerminalStartup.setMessage(id, "Restarting shell…")
-	ev := svc.derivedTerminalStatusEvent(&row, false)
+	ev := svc.derivedTerminalStatusEvent(&row, false).event
 	sc := ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING, sc.GetStatus())
@@ -255,7 +259,7 @@ func TestDerivedTerminalStatusEvent_OmitsExitCodeDuringRestartAndFailure(t *test
 
 	// In-memory registry failure: STARTUP_FAILED must leave ExitCode nil.
 	svc.TerminalStartup.fail(h, "restart spawn failed")
-	ev = svc.derivedTerminalStatusEvent(&row, false)
+	ev = svc.derivedTerminalStatusEvent(&row, false).event
 	sc = ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED, sc.GetStatus())
@@ -266,7 +270,7 @@ func TestDerivedTerminalStatusEvent_OmitsExitCodeDuringRestartAndFailure(t *test
 	svc.TerminalStartup.cancelAndClear(id, keepWorktreeOnClose)
 	rowWithErr := row
 	rowWithErr.StartupError = "persisted restart failure"
-	ev = svc.derivedTerminalStatusEvent(&rowWithErr, false)
+	ev = svc.derivedTerminalStatusEvent(&rowWithErr, false).event
 	sc = ev.GetStatusChange()
 	require.NotNil(t, sc)
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED, sc.GetStatus())

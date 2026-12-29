@@ -213,7 +213,7 @@ describe('the turn-retry offer is cleared at turn and agent boundaries', () => {
       chatStore: createChatStore(),
       view: tabs.view,
       metadata: tabs.metadata,
-      selection: tabs.selection,
+      visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
       getActiveWorkspaceId: () => WS,
     }
   }

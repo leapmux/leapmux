@@ -1097,6 +1097,10 @@ func (svc *Service) closeTerminalTabCommon(userID, terminalID string, choice wor
 // closeQuakeTerminal tears down an in-memory quake terminal without touching
 // SQLite or recursing into closeQuakeTerminalIfUnused.
 func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.TabCloseOutcome {
+	return svc.retireQuakeTerminal(terminalID, "")
+}
+
+func (svc *Service) retireQuakeTerminal(terminalID, exitedShellID string) *leapmuxv1.TabCloseOutcome {
 	retiring := svc.QuakeTerminals.beginRetirement(terminalID)
 	join := retiring && svc.beginCleanup()
 	registry := &svc.TerminalStartup.startupCore
@@ -1111,7 +1115,7 @@ func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.TabCloseOut
 	svc.terminalCleanups.closeTab(terminalID)
 	if svc.PrivateEvents != nil {
 		unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, terminalID)
-		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), terminalID, true)
+		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID, IsQuake: true, ExitedShellId: exitedShellID})
 		unlockTerm()
 	}
 	if !join {

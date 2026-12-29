@@ -2,11 +2,14 @@ package service_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +36,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/mysql"
+	"github.com/leapmux/leapmux/internal/hub/store/postgres"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -436,15 +441,34 @@ func TestUserEventsHandler_RejectsInvalidTopicsAndEnforcesAuthBeforeValidation(t
 	handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Missing required scope returns 403 even with invalid cursor param.
+	// A malformed value must fail even when the other value would request a valid compact bootstrap.
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	ctx := utiltest.WallClockContext(t)
+	socketURL := "ws" + strings.TrimPrefix(server.URL, "http") + contracts.WSRouteUserEvents + "?layout_sync=full&layout_sync=%ZZ"
+	conn, resp, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{
+		HTTPHeader:   fullBearer.authHeader(),
+		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+	})
+	if conn != nil {
+		defer func() { assert.NoError(t, conn.CloseNow()) }()
+	}
+	assert.Error(t, err)
+	if assert.NotNil(t, resp) {
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	}
+
+	// Missing required scope returns 403 even with an invalid cursor parameter.
 	noScopeHandler := service.NewUserEventsHandler(
 		st, hubtestutil.TestSecretHasher(), broadcaster, engine, noScopeBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
 	).WithTokenValidator(noScopeBearer.tv)
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=layout_journal&layout_after_cursor=!!!", nil)
-	req.Header = noScopeBearer.authHeader()
-	noScopeHandler.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusForbidden, rec.Code)
+	for _, cursor := range []string{"!!!", "%ZZ"} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=layout_journal&layout_after_cursor="+cursor, nil)
+		req.Header = noScopeBearer.authHeader()
+		noScopeHandler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+	}
 }
 
 func TestUserEvents_ClientIDValidation(t *testing.T) {
@@ -555,6 +579,14 @@ func TestUserEvents_UnifiedBootstrapAndCoalescedDeltas(t *testing.T) {
 	require.Len(t, boot.GetWorkers().GetWorkers(), 1)
 	assert.True(t, boot.GetWorkers().GetWorkers()[0].GetOnline())
 
+	limited := dialUserEvents(t, ctx, srv.URL, narrowBearer, channelwire.UserEventsOptions{LayoutSync: "full", WorkspaceIDs: []string{ws1}})
+	narrow := readWatchUserEvent(t, ctx, limited).GetBootstrap()
+	require.NotNil(t, narrow.GetLayoutSync())
+	require.Len(t, narrow.LayoutSync.GetRecords().GetWorkspaces(), 1)
+	assert.Equal(t, ws1, narrow.LayoutSync.GetRecords().Workspaces[0].WorkspaceId)
+	assert.Nil(t, narrow.GetWorkers())
+	assert.Nil(t, narrow.GetUserSettings())
+	require.NoError(t, limited.CloseNow())
 	// Mutate sections with lane-scoped client_id and client_seq -> UserSyncDelta echoes ack.
 	secSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
 	_, err = secSvc.MoveSection(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.MoveSectionRequest{
@@ -1836,6 +1868,9 @@ func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T
 	boot := readWatchUserEvent(t, ctx, fullConn).GetBootstrap()
 	require.NotNil(t, boot)
 
+	compact := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "compact", LayoutSync: "full"})
+	first := readWatchUserEvent(t, ctx, compact).GetBootstrap().GetLayoutSync()
+	require.NotNil(t, first)
 	lightConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
 		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
 	})
@@ -1848,6 +1883,12 @@ func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T
 	require.NotNil(t, highFull.GetLayout())
 	assert.Equal(t, uint64(10), highFull.GetLayout().GetRev())
 
+	compactDelta := readWatchUserEvent(t, ctx, compact).GetDelta()
+	require.NotNil(t, compactDelta.GetLayoutSync())
+	assert.Equal(t, uint64(10), compactDelta.Rev)
+	assert.Equal(t, first.Rev, compactDelta.LayoutSync.Rev)
+	assert.Equal(t, first.SnapshotId, compactDelta.LayoutSync.BaseId)
+	assert.Empty(t, compactDelta.LayoutSync.GetRecords().GetGroups())
 	highLight := readWatchUserEvent(t, ctx, lightConn).GetDelta()
 	require.NotNil(t, highLight)
 	assert.Equal(t, uint64(10), highLight.GetRev())
@@ -1868,4 +1909,241 @@ func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T
 	assert.Equal(t, uint64(10), staleLayoutFull.GetRev())
 	require.NotNil(t, staleLayoutFull.GetLayout())
 	assert.Equal(t, uint64(10), staleLayoutFull.GetLayout().GetRev())
+}
+
+type pausedLayoutRead struct {
+	store.Store
+	pause   func()
+	locked  *time.Time
+	elapsed func(time.Duration)
+}
+
+func (s pausedLayoutRead) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	var locked time.Time
+	err := s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		return fn(pausedLayoutRead{Store: tx, pause: s.pause, locked: &locked})
+	})
+	if !locked.IsZero() {
+		s.elapsed(time.Since(locked))
+	}
+	return err
+}
+
+type timedRevision struct {
+	store.UserSyncStore
+	locked *time.Time
+}
+
+func (s timedRevision) EnsureAndLockRev(ctx context.Context, uid userid.UserID) (uint64, error) {
+	rev, err := s.UserSyncStore.EnsureAndLockRev(ctx, uid)
+	if err == nil && s.locked != nil {
+		*s.locked = time.Now()
+	}
+	return rev, err
+}
+
+func (s pausedLayoutRead) UserSync() store.UserSyncStore {
+	return timedRevision{s.Store.UserSync(), s.locked}
+}
+
+func (s pausedLayoutRead) Layout() store.LayoutStore {
+	return pausedNodes{LayoutStore: s.Store.Layout(), pause: s.pause}
+}
+
+type pausedNodes struct {
+	store.LayoutStore
+	pause func()
+}
+
+func (s pausedNodes) ListNodesByWorkspaces(ctx context.Context, owner userid.UserID, ids []string) ([]store.LayoutNode, error) {
+	rows, err := s.LayoutStore.ListNodesByWorkspaces(ctx, owner, ids)
+	if err == nil {
+		s.pause()
+	}
+	return rows, err
+}
+
+func TestUserEvents_LayoutSyncSerialization(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL and MySQL")
+	}
+	for _, server := range []storetest.SQLContainer{
+		{Image: "postgres:17-alpine", Port: 5432, Driver: "pgx", Env: map[string]string{"POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test", "POSTGRES_DB": "leapmux_test"}, ReadyDSN: func(host, port string) string {
+			return fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port)
+		}},
+		{Image: "mysql:8", Port: 3306, Driver: "mysql", Env: map[string]string{"MYSQL_ROOT_PASSWORD": "test", "MYSQL_DATABASE": "leapmux_test"}, ReadyDSN: func(host, port string) string {
+			return fmt.Sprintf("root:test@tcp(%s:%s)/leapmux_test?parseTime=true", host, port)
+		}},
+	} {
+		t.Run(server.Driver, func(t *testing.T) {
+			host, port := server.Start(t)
+			dsn := server.ReadyDSN(host, port)
+			ctx := utiltest.WallClockContext(t)
+			db, err := sql.Open(server.Driver, dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			var st store.TestableStore
+			var blocked string
+			if server.Driver == "pgx" {
+				st, err = postgres.OpenTestable(ctx, config.PostgresConfig{DSN: dsn})
+				blocked = "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0)"
+			} else {
+				st, err = mysql.OpenTestable(config.MySQLConfig{DSN: dsn})
+				blocked = "SELECT EXISTS(SELECT 1 FROM performance_schema.data_lock_waits)"
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = st.Close() })
+			require.NoError(t, st.Migrator().Migrate(ctx))
+			user := storetest.SeedUser(t, st, "compact-layout")
+			uid := userid.MustNew(user.ID)
+			bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read workspace:write")
+			bus := syncbus.NewMemoryBroadcaster()
+			t.Cleanup(bus.Close)
+			engine := layout.NewEngine(st, bus, service.NewLayoutAuthChecker(st))
+			t.Cleanup(engine.Close)
+			created, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{Title: "Workspace"})
+			require.NoError(t, err)
+			ws, err := st.Workspaces().GetByID(ctx, created.WorkspaceId)
+			require.NoError(t, err)
+			_, err = sections.EnsureDefaults(ctx, st, uid, nil)
+			require.NoError(t, err)
+			before, err := st.UserSync().GetRev(ctx, uid)
+			require.NoError(t, err)
+			paused, release := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			elapsed := make(chan time.Duration, 1)
+			wrapped := pausedLayoutRead{Store: st, elapsed: func(d time.Duration) {
+				select {
+				case elapsed <- d:
+				default:
+				}
+			}, pause: sync.OnceFunc(func() {
+				close(paused)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			})}
+			h := service.NewUserEventsHandler(wrapped, hubtestutil.TestSecretHasher(), bus, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(bearer.tv)
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			defer resume()
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/userevents?layout_sync=full&client_id=reader", &websocket.DialOptions{Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay}, HTTPHeader: bearer.authHeader()})
+			require.NoError(t, err)
+			defer func() { _ = conn.CloseNow() }()
+			select {
+			case <-paused:
+			case <-ctx.Done():
+				t.Fatal("no node read")
+			}
+			start := time.Now()
+			written := make(chan error, 1)
+			go func() {
+				result, err := service.NewLayoutService(st, engine, nil, nil).ExecuteLayoutCommands(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.ExecuteLayoutCommandsRequest{
+					ClientId: "reader:layout",
+					Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+						IdempotencyKey: "split", ClientSeq: 7,
+						Command: &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SplitTile{
+							SplitTile: &leapmuxv1.SplitTileCommand{
+								TileId: ws.RootNodeID, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+								ChildAId: "left", ChildBId: "right", Ratios: []float64{0.5, 0.5},
+							},
+						}},
+					}},
+				})
+				if err == nil && result.GetAckedClientSeq() != 7 {
+					err = errors.New("split was not committed")
+				}
+				written <- err
+			}()
+			var waiting bool
+			for !waiting {
+				select {
+				case err := <-written:
+					require.NoError(t, err)
+					t.Fatal("split committed while the reader held an incomplete graph")
+				default:
+				}
+				require.NoError(t, db.QueryRowContext(ctx, blocked).Scan(&waiting))
+			}
+			resume()
+			require.NoError(t, <-written)
+			t.Logf("writer %s, reader lock %s including the controlled pause", time.Since(start), <-elapsed)
+			boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+			require.NotNil(t, boot.GetLayoutSync())
+			assert.Nil(t, boot.Layout)
+			assert.Equal(t, before, boot.LayoutSync.Rev)
+			assert.Zero(t, boot.AckedClientSeqs["layout"])
+			require.Len(t, boot.LayoutSync.GetRecords().GetNodes(), 1)
+			assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, boot.LayoutSync.GetRecords().Nodes[0].Kind)
+			delta := readWatchUserEvent(t, ctx, conn).GetDelta()
+			require.NotNil(t, delta.GetLayoutSync())
+			assert.Greater(t, delta.LayoutSync.Rev, before)
+			assert.Equal(t, uint64(7), delta.AckedClientSeqs["layout"])
+			assert.Len(t, delta.LayoutSync.GetRecords().GetNodes(), 3)
+		})
+	}
+}
+
+func TestUserEvents_LayoutCheckpoint(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx := utiltest.WallClockContext(t)
+	user := storetest.SeedUser(t, st, "layout-owner")
+	other := storetest.SeedUser(t, st, "other")
+	ws, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{Title: "Private"})
+	require.NoError(t, err)
+	bus := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(bus.Close)
+	engine := layout.NewEngine(st, bus, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	owner := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	reduced := issueScopedAPIBearer(t, st, owner.tv, owner.sessionCache, user.ID, "workspace:read")
+	foreign := issueScopedAPIBearer(t, st, owner.tv, owner.sessionCache, other.ID, "workspace:read worker:read")
+	server := func() string {
+		srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), bus, engine, owner.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(owner.tv))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	url := server()
+	clientID := id.Generate()
+	openBootstrap := func(hub string, bearer testBearer, base string, filter ...string) *leapmuxv1.UserSyncBootstrap {
+		t.Helper()
+		conn := dialUserEvents(t, ctx, hub, bearer, channelwire.UserEventsOptions{LayoutSync: base, ClientID: clientID, WorkspaceIDs: filter})
+		boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+		require.NotEmpty(t, boot.GetSubscriberClientId())
+		require.NotNil(t, boot.GetLayoutSync())
+		return boot
+	}
+	open := func(hub string, bearer testBearer, base string, filter ...string) *leapmuxv1.LayoutSync {
+		t.Helper()
+		return openBootstrap(hub, bearer, base, filter...).GetLayoutSync()
+	}
+	ownerID := userid.MustNew(user.ID)
+	require.NoError(t, st.UserSync().UpsertClientAck(ctx, ownerID, clientID+":layout", 7, time.Now()))
+	firstBoot := openBootstrap(url, owner, "full")
+	require.Equal(t, map[string]uint64{"layout": 7}, firstBoot.GetAckedClientSeqs())
+	first := firstBoot.LayoutSync
+	require.Len(t, first.GetRecords().Workspaces, 1)
+	for _, s := range []*leapmuxv1.LayoutSync{open(url, owner, id.Generate()), open(url, reduced, first.SnapshotId), open(server(), owner, first.SnapshotId)} {
+		assert.Empty(t, s.BaseId)
+		assert.Len(t, s.GetRecords().Workspaces, 1)
+	}
+	for _, s := range []*leapmuxv1.LayoutSync{open(url, foreign, first.SnapshotId), open(url, owner, first.SnapshotId, id.Generate())} {
+		assert.Empty(t, s.BaseId)
+		assert.Zero(t, proto.Size(s.GetRecords()))
+	}
+	for _, seq := range []uint64{11, 15} {
+		require.NoError(t, st.UserSync().UpsertClientAck(ctx, ownerID, clientID+":layout", seq, time.Now()))
+		boot := openBootstrap(url, owner, first.SnapshotId)
+		resumed := boot.LayoutSync
+		assert.Equal(t, first.SnapshotId, resumed.BaseId)
+		assert.NotEqual(t, first.SnapshotId, resumed.SnapshotId)
+		assert.Zero(t, proto.Size(resumed.GetRecords()))
+		assert.Equal(t, firstBoot.GetSubscriberClientId(), boot.GetSubscriberClientId())
+		assert.Equal(t, map[string]uint64{"layout": seq}, boot.GetAckedClientSeqs())
+	}
+	extra := id.Generate()
+	filtered := open(url, owner, "full", ws.WorkspaceId, extra)
+	assert.Equal(t, filtered.SnapshotId, open(url, owner, filtered.SnapshotId, extra, ws.WorkspaceId).BaseId)
 }

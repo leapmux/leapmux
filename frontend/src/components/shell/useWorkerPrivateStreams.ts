@@ -6,7 +6,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { NotificationDestination, TabAttentionState, TerminalSignalEvent } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
 import type { LayoutState } from '~/lib/layout'
-import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
+import type { WorkerMetaAuthoritativePatch, WorkerMetaState, WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
@@ -34,6 +34,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { clearPerTurnLiveState } from '~/hooks/agentEvents'
+import { createTerminalWatchInterest } from '~/hooks/terminalEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { isKeyPinRejectedError } from '~/lib/channelError'
@@ -73,8 +74,8 @@ function settledActivityState(level: { publishedActivityState: AgentActivityStat
  * online Worker — plus any offline/reconnecting Worker that still hosts a
  * placed tab, checkout pin, SSH gateway, or pending tab-close waiter.
  *
- * The Worker emits a complete bootstrap snapshot across every authorized
- * domain terminated by `WorkerBootstrapComplete{workerBootId}`, then streams
+ * The Worker sends a full snapshot or a patch against retained levels.
+ * `WorkerBootstrapComplete` ends both forms. The Worker then streams
  * live level-triggered state updates (`WorkerStateUpdate`) and ephemeral
  * commands (`WorkerLiveCommand`).
  *
@@ -89,6 +90,7 @@ function settledActivityState(level: { publishedActivityState: AgentActivityStat
  * `tabTunnels`, `sshHosts`, and cross-device notifications.
  */
 export interface UseWorkerPrivateStreamsOpts {
+  activeTab?: () => Tab | null
   /** All Workers reported by the Hub (`workerSection.workers()`). Every online Worker gets a persistent stream. */
   workers?: () => readonly Worker[]
   pins?: Pick<CheckoutPinsStore, 'workerIds' | 'disconnectWorker' | 'reconnectWorker'>
@@ -124,12 +126,6 @@ export interface UseWorkerPrivateStreamsOpts {
   sshHosts?: Pick<SshHostsStore, 'setGatewayHosts' | 'removeGateway'>
   /** Optional Usage store receiving pushed quota/live-activity updates and offline transitions (defaults to shared `usageStore`). */
   usageStore?: Pick<UsageStore, 'applyQuotaState' | 'applyLiveActivity' | 'markWorkerOffline'>
-  /**
-   * Returns true when `terminalId` currently has a `FULL` `WatchEvents` stream
-   * open so xterm teardown stays in-band on `TerminalClosed` while background
-   * terminals apply `EXITED` immediately from `TerminalStateLevel`.
-   */
-  hasFullTerminalWatch?: (terminalId: string) => boolean
   /** Active optimistic settings axes per agent so incoming AgentStateLevel does not overwrite in-flight edits. */
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
   /** Triggered on post-bootstrap `AgentStateLevel` when `next.settleSeq > prev.settleSeq`. */
@@ -210,6 +206,7 @@ interface PrivateStreamEntry {
   needsInfoRefresh: boolean
   /** Consecutive disconnects or connect errors before `WorkerBootstrapComplete`. */
   preBootstrapFailures: number
+  lostState: boolean
   seenAgentIds: Set<string>
   seenTerminalIds: Set<string>
   bootstrapAgentTitles: Map<string, string>
@@ -217,7 +214,6 @@ interface PrivateStreamEntry {
   seenAttentionKeys: Set<string>
   seenAttentionByStorageKey: Map<string, ConfirmedAttentionSeq>
   seenControlAgentIds: Set<string>
-  trackedControlAgentIds: Set<string>
   settleSeqByAgent: Map<string, bigint>
 }
 
@@ -228,7 +224,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const metaSync = opts.metaSync ?? workerMetaSync
   const usage = opts.usageStore ?? usageStore
 
+  const terminalWatch = createTerminalWatchInterest(opts)
   const privateStreams = new Map<string, PrivateStreamEntry>()
+  const controlOwners = new Map<string, string>()
   const lastKnownBootIdByWorker = new Map<string, string>()
   const streamStatusStore = opts.workerStreamStatus ?? createWorkerStreamStatusStore()
   const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
@@ -256,6 +254,19 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   let prevTabs: LayoutState['tabs'] | undefined
   let prevOwnerTenant: string | undefined
   const retiredTabIds = new Set<string>()
+
+  function publishControls(workerId: string, agentId: string, requests: readonly AgentControlRequest[]) {
+    if (opts.onAgentControls)
+      opts.onAgentControls(workerId, agentId, requests)
+    else
+      opts.controlStore?.reconcileAgentControls(agentId, requests)
+  }
+
+  function invalidateMembership(workerId: string) {
+    const entry = privateStreams.get(workerId)
+    if (entry)
+      entry.lostState = true
+  }
 
   const markTabRetired = (id: string) => {
     retiredTabIds.delete(id)
@@ -288,18 +299,35 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     for (const [id, record] of Object.entries(previous)) {
       // A subagent outlives its tab, and the same id can return to the layout.
       // Its Worker state must stay current while no tab shows it.
-      if (!(id in state.tabs) && !record.nativeRootAgentId)
+      const placement = state.tabs[id]
+      if (!placement && !record.nativeRootAgentId) {
         markTabRetired(id)
+        invalidateMembership(record.workerId)
+      }
+      if (placement && (placement.workerId !== record.workerId || placement.tabType !== record.tabType)) {
+        // The destination stream may already have omitted this ID because
+        // the previous layout still assigned it to the other Worker.
+        invalidateMembership(record.workerId)
+        invalidateMembership(placement.workerId)
+        opts.tabStatuses.apply(record.workerId, id, undefined)
+        if (controlOwners.get(id) === record.workerId) {
+          controlOwners.delete(id)
+          publishControls(record.workerId, id, [])
+        }
+      }
     }
-    for (const id of [...retiredTabIds]) {
-      if (id in state.tabs)
+    for (const id of retiredTabIds) {
+      const restored = state.tabs[id]
+      if (restored) {
         retiredTabIds.delete(id)
+        invalidateMembership(restored.workerId)
+      }
     }
   })
 
   // Drop the two parts with state that one worker's stream reported: the tab
   // statuses and the tab tunnel sessions. Deliberately excludes `sshHosts` and
-  // `repoGit`: `onSubscribed` calls this on reconnect, and dropping SSH hosts
+  // `repoGit`. Dropping SSH hosts
   // or git entries there would cause sidebar flicker or strip branch labels
   // while a Worker is offline.
   const forgetWorkerState = (workerId: string) => {
@@ -319,6 +347,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     for (const entry of privateStreams.values())
       entry.close()
     privateStreams.clear()
+    controlOwners.clear()
+    terminalWatch.clear()
     lastKnownBootIdByWorker.clear()
     streamStatusStore.reset()
     setPersistentDisconnects(reconcile({}))
@@ -481,6 +511,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         },
         close: () => {
           active = false
+          terminalWatch.resetWorker(workerId)
           setWaiting(workerId, false)
           subscription?.close()
           // Nothing reports this Worker's statuses or tunnel sessions any more.
@@ -494,6 +525,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         workerBootId: undefined,
         needsInfoRefresh: false,
         preBootstrapFailures: 0,
+        lostState: false,
         seenAgentIds: new Set(),
         seenTerminalIds: new Set(),
         bootstrapAgentTitles: new Map(),
@@ -501,7 +533,6 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         seenAttentionKeys: new Set(),
         seenAttentionByStorageKey: new Map(),
         seenControlAgentIds: new Set(),
-        trackedControlAgentIds: new Set(),
         settleSeqByAgent: new Map(),
       }
       // Option 1b Worker-owned state (agents, terminals, tab_attention, and
@@ -568,18 +599,58 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         return undefined
       }
       const dispatchControls = (agentId: string, requests: readonly AgentControlRequest[]) => {
-        if (opts.onAgentControls) {
-          opts.onAgentControls(workerId, agentId, requests)
+        // A stream can stay open for other agents after this one moves.
+        // Until placement arrives, only the current owner can clear its list.
+        const placement = opts.state()?.tabs[agentId]
+        if (placement
+          ? placement.workerId !== workerId || placement.tabType !== TabTypeEnum.AGENT
+          : controlOwners.has(agentId) && controlOwners.get(agentId) !== workerId) {
           return
         }
-        opts.controlStore?.reconcileAgentControls(agentId, requests)
+        if (requests.length)
+          controlOwners.set(agentId, workerId)
+        else
+          controlOwners.delete(agentId)
+        publishControls(workerId, agentId, requests)
       }
       // Register streamEntry and initial status before calling
       // openWorkerPrivateEventStream so a synchronous onFatalExit (when
       // fatalCloseInfo() is already latched) can clean up the entry cleanly.
       privateStreams.set(workerId, streamEntry)
       setWorkerStreamStatus(workerId, 'connecting')
+      let identity: Pick<WorkerMetaAuthoritativePatch, 'workerName' | 'workerAppearance'> = {}
+      function displayIdentity(spec: WorkerMetaState) {
+        const name = spec.pendingWorkerName === undefined ? identity.workerName : undefined
+        const appearance = spec.pendingWorkerAppearance === undefined ? identity.workerAppearance : undefined
+        if (name || appearance)
+          workerInfoStore.applyIdentity(workerId, { ...(name ? { name } : {}), ...appearance })
+      }
+      const seenPayloads = new Set<string>()
+      let fullSnapshot = false
+      let stateGeneration = opts.metadata.privateStateGeneration(workerId)
       subscription = openWorkerPrivateEventStream({
+        canResume: () => isCurrent() && !streamEntry.lostState
+          && stateGeneration === opts.metadata.privateStateGeneration(workerId),
+        onSnapshotStart: (resumed) => {
+          if (!isCurrent())
+            return
+          fullSnapshot = !resumed
+          if (resumed)
+            return
+          stateGeneration = opts.metadata.privateStateGeneration(workerId)
+          terminalWatch.replacePrivateSnapshot(workerId)
+          streamEntry.lostState = false
+          seenPayloads.clear()
+          streamEntry.seenAgentIds.clear()
+          streamEntry.seenTerminalIds.clear()
+          streamEntry.seenAttentionKeys.clear()
+          streamEntry.seenAttentionByStorageKey.clear()
+          opts.tabStatuses.forgetWorker(workerId)
+        },
+        priorityTabId: () => untrack(() => {
+          const tab = opts.activeTab?.()
+          return tab?.workerId === workerId ? tab.id : ''
+        }),
         onRetryWaitChange: (waiting) => {
           if (isCurrent())
             setWaiting(workerId, waiting)
@@ -589,15 +660,16 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (!isCurrent())
             return
           markWorkerOnline(workerId, true)
-          metaSync.advanceAck(workerId, meta.ackedClientSeq)
+          if (!streamEntry.inSubscribedBootstrap)
+            metaSync.advanceAck(workerId, meta.ackedClientSeq)
         },
         onBootstrapComplete: (evt, meta) => {
           if (!isCurrent())
             return
-          streamEntry.bootstrapping = false
-          streamEntry.inSubscribedBootstrap = false
           const prevBootId = lastKnownBootIdByWorker.get(workerId)
           const bootChanged = Boolean(evt.workerBootId && prevBootId && prevBootId !== evt.workerBootId)
+          if (bootChanged)
+            terminalWatch.onWorkerBootChanged(workerId)
           if (evt.workerBootId)
             lastKnownBootIdByWorker.set(workerId, evt.workerBootId)
           streamEntry.workerBootId = evt.workerBootId
@@ -607,9 +679,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             void workerInfoStore.fetchWorkerInfo(workerId, { force: true })
           }
 
-          metaSync.applyAuthoritative(
+          const spec = metaSync.applyAuthoritative(
             workerId,
             {
+              ...identity,
               ...(streamEntry.bootstrapAgentTitles.size > 0
                 ? { agentTitles: streamEntry.bootstrapAgentTitles }
                 : {}),
@@ -626,6 +699,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               ? { bootId: evt.workerBootId }
               : undefined,
           )
+          displayIdentity(spec)
           streamEntry.bootstrapAgentTitles.clear()
           streamEntry.bootstrapTerminalTitles.clear()
 
@@ -633,6 +707,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             setPersistentDisconnect(workerId, false)
             markWorkerOnline(workerId, true)
 
+            if (fullSnapshot && !evt.payloadsIncomplete)
+              opts.metadata.reconcilePayloads(workerId, seenPayloads, opts.state()!.tabs)
             const { removedAgentIds } = opts.metadata.reconcileWorkerSnapshot(
               workerId,
               streamEntry.seenAgentIds,
@@ -641,29 +717,38 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             )
             for (const removedAgentId of removedAgentIds) {
               streamEntry.settleSeqByAgent.delete(removedAgentId)
-              streamEntry.trackedControlAgentIds.delete(removedAgentId)
               opts.agentActivityStore?.forget(removedAgentId)
               dispatchControls(removedAgentId, [])
             }
-            for (const agentId of [...streamEntry.trackedControlAgentIds]) {
-              if (!streamEntry.seenControlAgentIds.has(agentId)) {
-                streamEntry.trackedControlAgentIds.delete(agentId)
+            for (const [agentId, owner] of controlOwners) {
+              if (owner === workerId && !streamEntry.seenControlAgentIds.has(agentId))
                 dispatchControls(agentId, [])
-              }
             }
-            // Mark stream ready AFTER snapshot/control reconciliation so no
-            // subscriber observes `ready` alongside stale pre-disconnect controls.
-            setWorkerStreamStatus(workerId, 'ready')
           })
           const openTabKeys = new Set<string>()
-          for (const agentId of streamEntry.seenAgentIds)
+          for (const agentId of streamEntry.seenAgentIds) {
             openTabKeys.add(attentionStorageTabKey('agent', agentId))
+            // Disconnect clears live indicators. The retained metadata still
+            // holds the last published level for agents omitted on resume.
+            if (!fullSnapshot && opts.agentActivityStore?.publishedStateIfKnown(agentId) === undefined) {
+              const activity = opts.metadata.get(agentId)?.publishedActivityState
+              if (activity !== undefined)
+                opts.agentActivityStore?.seedPublished(agentId, activity)
+            }
+          }
           for (const terminalId of streamEntry.seenTerminalIds)
             openTabKeys.add(attentionStorageTabKey('terminal', terminalId))
           opts.onWorkerBootstrapComplete?.(workerId, evt.workerBootId, {
             openTabKeys,
             confirmedAttention: new Map(streamEntry.seenAttentionByStorageKey),
           })
+          if (!isCurrent())
+            return
+          streamEntry.bootstrapping = false
+          streamEntry.inSubscribedBootstrap = false
+          setWorkerStreamStatus(workerId, 'ready')
+          if (import.meta.env.LEAPMUX_TEST_HOOKS)
+            window.dispatchEvent(new Event('leapmux:worker-private-reconciled'))
         },
         onWorkerIdentity: (evt, meta) => {
           if (!isCurrent())
@@ -671,29 +756,14 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const workerAppearance = evt.icon && evt.color
             ? { icon: evt.icon, color: evt.color }
             : undefined
-          const spec = metaSync.applyAuthoritative(
-            workerId,
-            {
-              ...(evt.name ? { workerName: evt.name } : {}),
-              ...(workerAppearance ? { workerAppearance } : {}),
-            },
-            meta.ackedClientSeq,
-          )
-          // Only persist fields that are not masked by an unsettled local
-          // mutation in `metaSync`, so a pre-ack frame carrying the prior
-          // identity cannot overwrite a newly committed local edit.
-          const effectiveName = evt.name && spec.pendingWorkerName === undefined
-            ? (spec.workerName || evt.name)
-            : undefined
-          const effectiveAppearance = workerAppearance && spec.pendingWorkerAppearance === undefined
-            ? (spec.workerAppearance ?? workerAppearance)
-            : undefined
-          if (effectiveName || effectiveAppearance) {
-            workerInfoStore.applyIdentity(workerId, {
-              ...(effectiveName ? { name: effectiveName } : {}),
-              ...effectiveAppearance,
-            })
+          identity = {
+            ...(evt.name ? { workerName: evt.name } : {}),
+            ...(workerAppearance ? { workerAppearance } : {}),
           }
+          const spec = streamEntry.inSubscribedBootstrap
+            ? metaSync.engineFor(workerId).speculative()
+            : metaSync.applyAuthoritative(workerId, identity, meta.ackedClientSeq)
+          displayIdentity(spec)
         },
         onAgentState: (level, meta) => {
           if (!acceptsWorkerTabState(level.agentId, TabTypeEnum.AGENT))
@@ -786,15 +856,14 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (!isCurrent())
             return
           streamEntry.seenAgentIds.delete(evt.agentId)
+          streamEntry.seenAttentionKeys.delete(tabAttentionKey(TabTypeEnum.AGENT, evt.agentId))
           streamEntry.seenAttentionByStorageKey.delete(attentionStorageTabKey('agent', evt.agentId))
           streamEntry.settleSeqByAgent.delete(evt.agentId)
           streamEntry.seenControlAgentIds.delete(evt.agentId)
-          streamEntry.trackedControlAgentIds.delete(evt.agentId)
-          metaSync.applyAuthoritative(
-            workerId,
-            { agentRemoved: evt.agentId },
-            meta.ackedClientSeq,
-          )
+          if (streamEntry.inSubscribedBootstrap)
+            streamEntry.bootstrapAgentTitles.delete(evt.agentId)
+          else
+            metaSync.applyAuthoritative(workerId, { agentRemoved: evt.agentId }, meta.ackedClientSeq)
           opts.metadata.removeAgentState(workerId, evt.agentId)
           opts.onTabRemoved?.(workerId, 'agent', evt.agentId)
           opts.agentActivityStore?.forget(evt.agentId)
@@ -803,16 +872,15 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalState: (level, meta) => {
           if (!isCurrent())
             return
-          // INVARIANT: Ignore Quake terminal levels unless this client owns
-          // that Quake terminal in `quakeStore` (or is actively opening one
-          // for this `(workerId, workingDir)`), preventing hidden Quake shells
-          // from leaking into placed tabs.
-          if (
-            level.isQuake
-            && !opts.quakeStore.isQuakeTerminal(level.terminalId)
-            && !opts.quakeStore.adoptOpeningTerminal?.(workerId, level.workingDir, level.terminalId)
-          ) {
-            return
+          // A known Quake shell belongs to its Worker. A level can resolve
+          // a shell ID only for a panel opening on this Worker and directory.
+          if (level.isQuake) {
+            const entry = opts.quakeStore.entryForTerminal(level.terminalId)
+            const ownsTerminal = entry
+              ? entry.workerId === workerId
+              : opts.quakeStore.adoptOpeningTerminal(workerId, level.workingDir, level.terminalId)
+            if (!ownsTerminal)
+              return
           }
           if (!level.isQuake && !acceptsWorkerTabState(level.terminalId, TabTypeEnum.TERMINAL))
             return
@@ -829,8 +897,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               meta.ackedClientSeq,
             )
           }
-          const hasFullWatch = opts.hasFullTerminalWatch?.(level.terminalId) ?? false
-          const deferExitToFullStream = hasFullWatch && level.status === TerminalStatus.EXITED
+          const deferExitToFullStream = terminalWatch.deferPrivateExit(workerId, level)
           opts.metadata.applyTerminalStateLevel(workerId, level, {
             ...(deferExitToFullStream
               ? { skipStatus: true }
@@ -845,28 +912,29 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalRemoved: (evt, meta) => {
           if (!isCurrent())
             return
-          if (evt.isQuake && !opts.quakeStore.isQuakeTerminal(evt.terminalId))
+          if (evt.isQuake && opts.quakeStore.entryForTerminal(evt.terminalId)?.workerId !== workerId)
             return
+          const draining = evt.isQuake && terminalWatch.deferQuakeRemoval(workerId, evt.terminalId, evt.exitedShellId)
+          if (!draining)
+            terminalWatch.resetTerminal(workerId, evt.terminalId)
           streamEntry.seenTerminalIds.delete(evt.terminalId)
+          streamEntry.seenAttentionKeys.delete(tabAttentionKey(TabTypeEnum.TERMINAL, evt.terminalId))
           streamEntry.seenAttentionByStorageKey.delete(attentionStorageTabKey('terminal', evt.terminalId))
-          metaSync.applyAuthoritative(
-            workerId,
-            { terminalRemoved: evt.terminalId },
-            meta.ackedClientSeq,
-          )
-          opts.metadata.removeTerminalState(workerId, evt.terminalId)
+          if (streamEntry.inSubscribedBootstrap)
+            streamEntry.bootstrapTerminalTitles.delete(evt.terminalId)
+          else
+            metaSync.applyAuthoritative(workerId, { terminalRemoved: evt.terminalId }, meta.ackedClientSeq)
+          // The panel owns the output cursor until its last write drains.
+          if (!draining)
+            opts.metadata.removeTerminalState(workerId, evt.terminalId)
           opts.onTabRemoved?.(workerId, 'terminal', evt.terminalId)
-          if (evt.isQuake)
+          if (evt.isQuake && !draining)
             opts.quakeStore.handleShellExit(evt.terminalId)
         },
         onAgentControls: (evt) => {
-          if (!isCurrent())
+          if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))
             return
           streamEntry.seenControlAgentIds.add(evt.agentId)
-          if (evt.requests.length > 0)
-            streamEntry.trackedControlAgentIds.add(evt.agentId)
-          else
-            streamEntry.trackedControlAgentIds.delete(evt.agentId)
           dispatchControls(evt.agentId, evt.requests)
         },
         onTabAttention: (evt) => {
@@ -917,9 +985,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalSignal: (evt) => {
           if (!isCurrent())
             return
-          // INVARIANT: Ignore Quake terminal signals unless this client owns
-          // that Quake terminal in `quakeStore`.
-          if (evt.isQuake && !opts.quakeStore.isQuakeTerminal(evt.terminalId))
+          if (evt.isQuake && opts.quakeStore.entryForTerminal(evt.terminalId)?.workerId !== workerId)
             return
           opts.onTerminalSignal?.(workerId, evt)
         },
@@ -932,15 +998,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             streamEntry.bufferedSshHosts = undefined
             streamEntry.departedWhileOpen = false
             streamEntry.bootstrapping = true
+            identity = {}
             streamEntry.inSubscribedBootstrap = true
-            streamEntry.seenAgentIds.clear()
-            streamEntry.seenTerminalIds.clear()
             streamEntry.bootstrapAgentTitles.clear()
             streamEntry.bootstrapTerminalTitles.clear()
-            streamEntry.seenAttentionKeys.clear()
-            streamEntry.seenAttentionByStorageKey.clear()
             streamEntry.seenControlAgentIds.clear()
-            forgetWorkerState(workerId)
+            opts.tabTunnels.forgetWorker(workerId)
             opts.pins?.reconnectWorker(workerId)
             if (untrack(() => readWorkerStreamStatus(workerId)) !== 'stalled')
               setWorkerStreamStatus(workerId, 'connecting')
@@ -993,6 +1056,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (privateStreams.get(workerId) !== streamEntry)
             return
           active = false
+          terminalWatch.resetWorker(workerId)
           streamEntry.preBootstrapFailures = 0
           setPersistentDisconnect(workerId, false)
           setWaiting(workerId, false)
@@ -1018,7 +1082,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           }
         },
         onTabStatusChanged: (evt) => {
-          // A clear applies to any tab: dropping a status is never wrong.
+          // The status store accepts a clear only from the reporting Worker.
           if (evt.status === undefined) {
             if (isCurrent())
               opts.tabStatuses.apply(workerId, evt.tabId, undefined)
@@ -1065,9 +1129,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTabPayloadRevoked: (evt) => {
           if (!isCurrent())
             return
-          const record = opts.state()!.tabs[evt.tabId]
-          if (!record)
-            opts.metadata.remove(evt.tabId)
+          seenPayloads.delete(evt.tabId)
+          opts.metadata.revokePayload(workerId, evt.tabId, evt.tabType, opts.state()!.tabs[evt.tabId], streamEntry.inSubscribedBootstrap)
         },
         onQuakePanelCommand: (evt) => {
           if (!isCurrent())
@@ -1112,21 +1175,27 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             invalidateArtifactHistory(workerId, target)
         },
         onTabPayloadRegistered: (evt) => {
-          if (!acceptsWorkerTabState(evt.tabId, tabPayloadTypeForView(evt.payload)))
+          const type = tabPayloadTypeForView(evt.payload)
+          if (!acceptsWorkerTabState(evt.tabId, type))
             return
+          seenPayloads.add(evt.tabId)
           // Mirror onto the joined tab so file/image/artifact/browser rendering
           // and branch grouping see what arrived on the private-event stream —
           // including when another client opened the tab and `TabPayloadRegistered`
           // arrives ahead of the Hub layout delta. `WatchWorkerPrivateEvents` is
           // the sole payload source since `useTabHydrators` issues no `GetTabPayload`;
           // `onTabPayloadRevoked` reclaims any unpublished payload that is cancelled.
-          opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
+          opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload), {
+            source: { workerId, type },
+            deferTitlePersist: streamEntry.inSubscribedBootstrap,
+          })
         },
       })
     }
   })
 
   return {
+    terminalWatch,
     reconnectNow: (workerId: string) => {
       const entry = privateStreams.get(workerId)
       if (entry) {

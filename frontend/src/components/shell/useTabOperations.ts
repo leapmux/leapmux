@@ -83,16 +83,7 @@ interface UseTabOperationsOpts {
    * Active workspace for layout reads and the destination captured by creation.
    */
   getActiveWorkspaceId: () => string | undefined
-  /**
-   * Optional predicate indicating whether `tileId` currently renders a draft
-   * launcher over its tabs (so any agent tab underneath is not on screen).
-   */
-  isTileCoveredByDraft?: ((tileId: string) => boolean) | undefined
-  /**
-   * When in single-tile mobile layout, returns the sole tile rendered on screen
-   * (or `null` when desktop multi-tile layout is active).
-   */
-  getMobileFocusedTileId?: (() => string | null) | undefined
+  visibleKeyForTile: (tileId: string) => string | null
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
   /**
@@ -240,15 +231,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const ids = new Set<string>()
     if (!activeWs)
       return ids
-    const mobileTileId = opts.getMobileFocusedTileId?.() ?? null
     for (const tab of view.forWorkspace(activeWs)) {
-      if (tab.type !== TabType.AGENT)
-        continue
-      if (mobileTileId !== null && tab.tileId !== mobileTileId)
-        continue
-      if (tab.tileId && opts.isTileCoveredByDraft?.(tab.tileId))
-        continue
-      if (isTabOnScreen(tab, activeWs, tileId => selection.activeKeyForTile(tileId)))
+      if (tab.type === TabType.AGENT && isTabOnScreen(tab, activeWs, opts.visibleKeyForTile))
         ids.add(tab.id)
     }
     return ids

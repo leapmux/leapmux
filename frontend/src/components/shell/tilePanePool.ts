@@ -1,13 +1,8 @@
 export const DEFAULT_MAX_WARM_PANES_PER_TILE = 6
 
 export interface TilePanePoolOptions {
-  /** Maximum number of panes retained mounted per tile (active + warm inactive). */
+  /** Maximum number of active and warm panes per tile. */
   maxWarmPerTile?: number | undefined
-  /**
-   * Returns true when a tab key is currently visible in any split tile or
-   * floating window and must not be evicted.
-   */
-  isPinnedVisible?: ((tabKey: string) => boolean) | undefined
 }
 
 export interface TilePanePool {
@@ -19,13 +14,14 @@ export interface TilePanePool {
    *   reorders DOM nodes (preserving scroll position and focus).
    * - When the pool exceeds `maxWarmPerTile`, the least-recently-used unpinned
    *   inactive tab is evicted.
-   * - Tabs absent from `allTabKeys` (closed or moved to another tile) are
+   * - Tabs absent from `liveKeys` (closed or moved to another tile) are
    *   removed immediately.
    */
   mountedIdsForTile: (
     tileId: string,
-    allTabKeys: readonly string[],
+    liveKeys: ReadonlySet<string>,
     activeTabKey: string | null,
+    pinnedKeys?: readonly string[],
   ) => string[]
   /** Remove a tile's entries immediately (e.g. when a tile or warm workspace unmounts). */
   deleteTile: (tileId: string) => void
@@ -41,7 +37,6 @@ export interface TilePanePool {
  */
 export function createTilePanePool(options: TilePanePoolOptions = {}): TilePanePool {
   const maxWarmPerTile = Math.max(1, options.maxWarmPerTile ?? DEFAULT_MAX_WARM_PANES_PER_TILE)
-  const isPinnedVisible = options.isPinnedVisible
   // Per tile: Map<tabKey, lastUsedTick> where Map iteration order preserves
   // stable mount order and values track recency for LRU eviction.
   const tiles = new Map<string, Map<string, number>>()
@@ -50,10 +45,10 @@ export function createTilePanePool(options: TilePanePoolOptions = {}): TilePaneP
   return {
     mountedIdsForTile(
       tileId: string,
-      allTabKeys: readonly string[],
+      liveKeys: ReadonlySet<string>,
       activeTabKey: string | null,
+      pinnedKeys: readonly string[] = [],
     ): string[] {
-      const liveSet = new Set(allTabKeys)
       let entries = tiles.get(tileId)
       if (!entries) {
         entries = new Map()
@@ -62,23 +57,20 @@ export function createTilePanePool(options: TilePanePoolOptions = {}): TilePaneP
 
       // Remove closed or moved-away tabs immediately.
       for (const key of entries.keys()) {
-        if (!liveSet.has(key))
+        if (!liveKeys.has(key))
           entries.delete(key)
       }
 
       // Mount or refresh the active tab in place (preserving mount order).
-      if (activeTabKey !== null && liveSet.has(activeTabKey)) {
+      if (activeTabKey !== null && liveKeys.has(activeTabKey)) {
         tick += 1
         entries.set(activeTabKey, tick)
       }
 
-      // Ensure any pinned-visible tab belonging to this tile stays mounted.
-      if (isPinnedVisible) {
-        for (const key of allTabKeys) {
-          if (isPinnedVisible(key)) {
-            tick += 1
-            entries.set(key, tick)
-          }
+      for (const key of pinnedKeys) {
+        if (key !== activeTabKey && liveKeys.has(key)) {
+          tick += 1
+          entries.set(key, tick)
         }
       }
 
@@ -87,7 +79,7 @@ export function createTilePanePool(options: TilePanePoolOptions = {}): TilePaneP
         let victimKey: string | undefined
         let victimTick = Number.POSITIVE_INFINITY
         for (const [key, usedAt] of entries) {
-          if (key === activeTabKey || isPinnedVisible?.(key))
+          if (key === activeTabKey || pinnedKeys.includes(key))
             continue
           if (usedAt < victimTick) {
             victimTick = usedAt

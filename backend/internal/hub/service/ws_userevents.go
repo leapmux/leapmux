@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
 	"github.com/leapmux/leapmux/internal/sendq"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/wskeepalive"
 )
@@ -36,6 +38,7 @@ import (
 // `ReadLayoutEventsResponse`, and `AccountStateChanged`) scoped by `topics`,
 // `workspace_ids`, and the caller's OAuth/session scopes.
 type UserEventsHandler struct {
+	checkpoints layoutCheckpoints
 	wsAuthenticator
 	broadcaster     syncbus.SyncBroadcaster
 	layoutEngine    *layout.Engine
@@ -61,6 +64,7 @@ func NewUserEventsHandler(
 	concurrentBuilds := max(1, queuePool.Capacity()/
 		(int64(channelwire.UserEventsReadLimit)*config.UserEventsResidentFactor))
 	return &UserEventsHandler{
+		checkpoints: layoutCheckpoints{clock: quartz.NewReal()},
 		wsAuthenticator: newWSAuthenticator(st, sessionHasher, authContexts, soloUser, secureCookie,
 			leapmuxv1.Scope_SCOPE_WORKSPACE_READ, leapmuxv1.Scope_SCOPE_WORKER_READ),
 		broadcaster:   broadcaster,
@@ -84,6 +88,7 @@ func (h *UserEventsHandler) WithWorkerSnapshotter(fn func(context.Context, useri
 }
 
 type userEventsRequest struct {
+	layoutSync        string
 	workspaceIDs      []string
 	requested         map[string]bool
 	clientID          string
@@ -132,7 +137,16 @@ func parseUserEventsTopics(q url.Values) (userEventsRequest, error) {
 	return req, nil
 }
 
-func parseUserEventsParams(q url.Values, req userEventsRequest) (userEventsRequest, error) {
+func parseUserEventsParams(q url.Values, req userEventsRequest, queryErr error) (userEventsRequest, error) {
+	if queryErr != nil {
+		return userEventsRequest{}, errors.New("invalid user events query")
+	}
+	if values, ok := q[contracts.WSParamLayoutSync]; ok {
+		if !req.wantState || len(values) != 1 || (values[0] != "full" && !id.IsGenerated(values[0])) {
+			return userEventsRequest{}, errors.New("invalid layout sync request")
+		}
+		req.layoutSync = values[0]
+	}
 	if raw := q.Get(contracts.WSParamWorkspaceIDs); raw != "" {
 		for w := range strings.SplitSeq(raw, ",") {
 			if w = strings.TrimSpace(w); w != "" {
@@ -169,12 +183,12 @@ func parseUserEventsParams(q url.Values, req userEventsRequest) (userEventsReque
 }
 
 func parseUserEventsRequest(r *http.Request) (userEventsRequest, error) {
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	req, err := parseUserEventsTopics(q)
 	if err != nil {
 		return userEventsRequest{}, err
 	}
-	return parseUserEventsParams(q, req)
+	return parseUserEventsParams(q, req, queryErr)
 }
 
 func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +199,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := user.ID.String()
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	req, err := parseUserEventsTopics(q)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -195,7 +209,8 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTPAuthError(w, "user events", err)
 		return
 	}
-	req, err = parseUserEventsParams(q, req)
+	// Require the topic scopes before validating the remaining parameters.
+	req, err = parseUserEventsParams(q, req, queryErr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -262,6 +277,16 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	var baseline *layoutBaseline
+	if boot := bootstrapProto.GetBootstrap(); req.layoutSync != "" && boot.Layout != nil {
+		prev := h.checkpoints.lookup(req.scope(user), req.layoutSync, boot.Layout.Rev)
+		boot.LayoutSync, baseline, err = encodeLayoutSync(prev, boot.Layout)
+		if err != nil {
+			conn.closeWith(websocket.StatusPolicyViolation, contracts.CloseReasonSnapshotTooLarge)
+			return
+		}
+		boot.Layout = nil
+	}
 	bootstrapEvt := newMarshaledUserEvent(bootstrapProto)
 	if bootstrapEvt.WireSize() > contracts.MaxMessageSize {
 		endBuild()
@@ -292,6 +317,8 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn.closeWith(websocket.StatusTryAgainLater, "temporarily unavailable, retry")
 		return
 	case bootstrapAdmitted:
+		conn.baseline = baseline
+		h.checkpoints.remember(req.scope(user), baseline)
 	}
 
 	writeErr := conn.writeFramed(bootstrapEvt)
@@ -332,6 +359,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const layoutEventRecheck = 2 * time.Second
 
 type userEventsConn struct {
+	baseline     *layoutBaseline
 	ws           *websocket.Conn
 	cleanupLease func()
 	readCtx      context.Context
@@ -566,8 +594,14 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	conn.waitPumps()
 }
 
-func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store.Store, userID userid.UserID, clientID string) (uint64, map[string]uint64, error) {
-	rev, err := tx.UserSync().GetRev(ctx, userID)
+func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store.Store, userID userid.UserID, clientID string, compact bool) (uint64, map[string]uint64, error) {
+	// A compact patch must compare two complete revisions. Under READ COMMITTED
+	// an ordinary transaction can observe a split between two layout reads.
+	readRev := tx.UserSync().GetRev
+	if compact {
+		readRev = tx.UserSync().EnsureAndLockRev
+	}
+	rev, err := readRev(ctx, userID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("read user sync rev: %w", err)
 	}
@@ -592,12 +626,12 @@ func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store
 	return rev, acked, nil
 }
 
-func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.WorkspacesDelta, []store.Workspace, error) {
+func readAuthorizedWorkspaces(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) ([]store.Workspace, error) {
 	rows, err := tx.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
 		UserID: user.ID,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("list workspaces: %w", err)
+		return nil, fmt.Errorf("list workspaces: %w", err)
 	}
 	if len(requested) > 0 {
 		filtered := make([]store.Workspace, 0, len(rows))
@@ -608,9 +642,7 @@ func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.U
 		}
 		rows = filtered
 	}
-	return &leapmuxv1.WorkspacesDelta{
-		Workspaces: workspacesToProto(rows),
-	}, rows, nil
+	return rows, nil
 }
 
 func (h *UserEventsHandler) resolveWorkerOnlyRev(ctx context.Context, userID userid.UserID, noteRev uint64) uint64 {
@@ -714,7 +746,7 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 		var sectionsNeedingBackfill []store.WorkspaceSection
 		err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 			sectionsNeedingBackfill = nil
-			rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
+			rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, req.layoutSync != "")
 			if err != nil {
 				return err
 			}
@@ -728,11 +760,11 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 				b.ActiveClientId = h.layoutEngine.Presence().Active(user.ID)
 			}
 			if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
-				wsDelta, allowedWorkspaces, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
+				allowedWorkspaces, err := readAuthorizedWorkspaces(ctx, tx, user, req.requested)
 				if err != nil {
 					return err
 				}
-				b.Workspaces = wsDelta
+				b.Workspaces = &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(allowedWorkspaces)}
 
 				secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
 				if err != nil {
@@ -838,7 +870,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 				var sectionsNeedingBackfill []store.WorkspaceSection
 				err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 					sectionsNeedingBackfill = nil
-					rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
+					rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, req.layoutSync != "" && wantSQLDomains&syncbus.DomainLayout != 0)
 					if err != nil {
 						return err
 					}
@@ -850,16 +882,15 @@ func (h *UserEventsHandler) handleSyncNotification(
 					populated = false
 
 					var allowedWorkspaces []store.Workspace
-					haveWorkspaces := false
-					if wantSQLDomains&syncbus.DomainWorkspaces != 0 {
-						wsDelta, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
+					if wantSQLDomains&(syncbus.DomainWorkspaces|syncbus.DomainLayout) != 0 {
+						allowedWorkspaces, err = readAuthorizedWorkspaces(ctx, tx, user, req.requested)
 						if err != nil {
 							return err
 						}
-						delta.Workspaces = wsDelta
-						allowedWorkspaces = rows
-						haveWorkspaces = true
-						populated = true
+						if wantSQLDomains&syncbus.DomainWorkspaces != 0 {
+							delta.Workspaces = &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(allowedWorkspaces)}
+							populated = true
+						}
 					}
 					if wantSQLDomains&syncbus.DomainSections != 0 {
 						secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
@@ -874,14 +905,11 @@ func (h *UserEventsHandler) handleSyncNotification(
 						populated = true
 					}
 					if wantSQLDomains&syncbus.DomainLayout != 0 {
-						if !haveWorkspaces {
-							_, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
-							if err != nil {
-								return err
-							}
-							allowedWorkspaces = rows
+						layoutRev := deltaRev
+						if req.layoutSync != "" {
+							layoutRev = rev
 						}
-						layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, deltaRev, allowedWorkspaces)
+						layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, layoutRev, allowedWorkspaces)
 						if err != nil {
 							return err
 						}
@@ -922,6 +950,15 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 
 		if populated {
+			var baseline *layoutBaseline
+			if req.layoutSync != "" && delta.Layout != nil {
+				var err error
+				delta.LayoutSync, baseline, err = encodeLayoutSync(conn.baseline, delta.Layout)
+				if err != nil {
+					return err
+				}
+				delta.Layout = nil
+			}
 			delta.Rev = conn.clampRev(delta.Rev)
 			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
@@ -929,6 +966,10 @@ func (h *UserEventsHandler) handleSyncNotification(
 				},
 			}); err != nil {
 				return err
+			}
+			if baseline != nil {
+				conn.baseline = baseline
+				h.checkpoints.remember(req.scope(user), baseline)
 			}
 		}
 	}

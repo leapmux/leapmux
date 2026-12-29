@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,8 +19,14 @@ import (
 // test ends, so a relay dialed against it stays live for ownership assertions.
 func userEventsTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return userEventsTestServerWithHandshake(t, func(*http.Request) {})
+}
+
+func userEventsTestServerWithHandshake(t *testing.T, onHandshake func(*http.Request)) *httptest.Server {
+	t.Helper()
 	server := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"userevents-relay"}})
+		onHandshake(r)
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay}})
 		if err != nil {
 			return
 		}
@@ -40,12 +48,12 @@ func blockFirstUserEventsDial(t *testing.T) (dialing chan struct{}, release chan
 	original := dialUserEvents
 	t.Cleanup(func() { dialUserEvents = original })
 	var blocked atomic.Bool
-	dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, clientID string) (*websocket.Conn, error) {
+	dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, clientID, layoutSync string) (*websocket.Conn, error) {
 		if blocked.CompareAndSwap(false, true) {
 			close(dialing)
 			<-release
 		}
-		return original(ctx, proxy, workspaceIDs, clientID)
+		return original(ctx, proxy, workspaceIDs, clientID, layoutSync)
 	}
 	return dialing, release
 }
@@ -71,11 +79,11 @@ func TestApp_OpenUserEventsRelay_ConcurrentOpenDoesNotTearDownTheSuccessor(t *te
 
 	// A opens first and blocks inside its dial.
 	openA := make(chan error, 1)
-	go func() { openA <- app.OpenUserEventsRelay(context.Background(), 1, nil, "") }()
+	go func() { openA <- app.OpenUserEventsRelay(context.Background(), 1, nil, "", "full") }()
 	<-dialing
 
 	// B -- a later attempt -- opens and installs while A is still dialing.
-	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 2, nil, ""))
+	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 2, nil, "", "full"))
 	app.lifecycleMu.RLock()
 	relayB := app.connection.userEventsRelay
 	app.lifecycleMu.RUnlock()
@@ -107,14 +115,14 @@ func TestApp_CloseUserEventsRelay_IgnoresStaleOwner(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
 
-	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 1, nil, ""))
+	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 1, nil, "", "full"))
 	app.lifecycleMu.RLock()
 	relayA := app.connection.userEventsRelay
 	app.lifecycleMu.RUnlock()
 	require.NotNil(t, relayA)
 
 	// The force-restart open hands the slot to a fresh relay owned by B.
-	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 2, nil, ""))
+	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 2, nil, "", "full"))
 	app.lifecycleMu.RLock()
 	relayB := app.connection.userEventsRelay
 	app.lifecycleMu.RUnlock()
@@ -148,13 +156,13 @@ func TestApp_OpenUserEventsRelay_StaleOpenLeavesTheNewerRelayInstalled(t *testin
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
 
-	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 9, nil, ""))
+	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 9, nil, "", "full"))
 	app.lifecycleMu.RLock()
 	relayBefore := app.connection.userEventsRelay
 	app.lifecycleMu.RUnlock()
 	require.NotNil(t, relayBefore)
 
-	require.Error(t, app.OpenUserEventsRelay(context.Background(), 8, nil, ""),
+	require.Error(t, app.OpenUserEventsRelay(context.Background(), 8, nil, "", "full"),
 		"an open that ran entirely after a newer one is stale")
 
 	app.lifecycleMu.RLock()
@@ -173,7 +181,7 @@ func TestApp_OpenUserEventsRelay_StaleOpenLeavesTheNewerRelayInstalled(t *testin
 // it must break loudly, not silently dial unpinned.
 func TestDialUserEvents_FailsClosedWithoutPinnedWSClient(t *testing.T) {
 	proxy := &HubProxy{baseURL: "http://hub.example"} // wsClient deliberately nil
-	_, err := dialUserEvents(context.Background(), proxy, nil, "")
+	_, err := dialUserEvents(context.Background(), proxy, nil, "", "full")
 	require.Error(t, err, "a nil wsClient must fail the dial, not degrade to http.DefaultClient")
 	assert.Contains(t, err.Error(), "pinned WebSocket client")
 }
@@ -191,13 +199,14 @@ func TestOpenUserEventsRelay_ClientID(t *testing.T) {
 	var gotClientID string
 	original := dialUserEvents
 	t.Cleanup(func() { dialUserEvents = original })
-	dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, cid string) (*websocket.Conn, error) {
+	dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, cid, layoutSync string) (*websocket.Conn, error) {
 		gotWorkspaceIDs = workspaceIDs
 		gotClientID = cid
-		return original(ctx, proxy, workspaceIDs, cid)
+		assert.Equal(t, strings.Repeat("T", 48), layoutSync)
+		return original(ctx, proxy, workspaceIDs, cid, layoutSync)
 	}
 
-	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 1, []string{"ws-1"}, "tab-inst-7"))
+	require.NoError(t, app.OpenUserEventsRelay(context.Background(), 1, []string{"ws-1"}, "tab-inst-7", strings.Repeat("T", 48)))
 	assert.Equal(t, []string{"ws-1"}, gotWorkspaceIDs, "workspace_ids must be forwarded to the dial")
 	assert.Equal(t, "tab-inst-7", gotClientID, "the client_id must be forwarded to the dial")
 }

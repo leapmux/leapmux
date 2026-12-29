@@ -1776,3 +1776,228 @@ func TestWatchWorkerPrivateEvents_AttentionSnapshotErrorSkipsBootstrapComplete(t
 	}
 	assert.True(t, sawError, "must emit a stream error when tab_attention snapshot fails")
 }
+
+func TestPrivateBatchSizeAndCompletion(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 1, 128, 129, 2000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			bus := NewPrivateEventsBus()
+			defer bus.Stop()
+			owner := userid.MustNew("reader")
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			batches, levels, barriers := 0, 0, 0
+			err := bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{BatchSnapshot: true}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				var result PrivateSnapshotResult
+				for i := range n {
+					result.Updates = append(result.Updates, tabPayloadRegisteredUpdate(fmt.Sprint(i), filePayloadFor("/repo/x"), nil, nil))
+				}
+				return result, nil
+			}, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if b := evt.GetStateBatch(); b != nil {
+					assert.Equal(t, batches == 0, b.BaseCheckpointId != nil)
+					assert.LessOrEqual(t, len(b.Updates), 128)
+					assert.LessOrEqual(t, proto.Size(evt), 48<<10)
+					batches++
+					levels += len(b.Updates)
+				} else {
+					require.NotNil(t, evt.GetStateUpdate().GetBootstrapComplete())
+					barriers++
+					cancel()
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			assert.Equal(t, n, levels)
+			assert.Equal(t, 1, barriers)
+			assert.Equal(t, max(1, (n+127)/128), batches)
+		})
+	}
+}
+
+func TestPrivateBatchPriority(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"equal", "changed", "removed"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			bus := NewPrivateEventsBus()
+			defer bus.Stop()
+			owner := userid.MustNew("reader")
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			agent := func(id, title string, provider leapmuxv1.AgentProvider) *leapmuxv1.WorkerStateUpdate {
+				level := &leapmuxv1.AgentStateLevel{AgentId: id, Title: title, Provider: provider}
+				if id != "other" {
+					level.PermissionPresets = []*leapmuxv1.PermissionPreset{{Kind: leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART}}
+				}
+				return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level}}
+			}
+			const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+			early := agent("active", "first", provider)
+			opts := PrivateSubscribeOptions{BatchSnapshot: true, PriorityTabID: "active", ClientID: "c", ReadPriority: func(context.Context) *leapmuxv1.WorkerStateUpdate { return early }}
+			var events []*leapmuxv1.WorkerPrivateEvent
+			err := bus.SnapshotAndSubscribe(ctx, owner, opts, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				require.Len(t, events, 1, "the bulk reader can only proceed after priority delivery")
+				require.Equal(t, "first", events[0].GetStateBatch().Updates[0].GetAgentState().Title)
+				rows := []*leapmuxv1.WorkerStateUpdate{agent("other", "other", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)}
+				switch change {
+				case "changed":
+					rows = append(rows, agent("active", "next", provider))
+				case "equal":
+					rows = append(rows, early)
+				}
+				bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "active", Title: "live"}, "c", 5)
+				bus.PublishAgentTurnEnd(owner, "active")
+				return PrivateSnapshotResult{Updates: rows}, nil
+			}, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				events = append(events, evt)
+				if evt.GetCommand() != nil {
+					cancel()
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			require.Len(t, events, 5)
+			assert.Len(t, early.GetAgentState().PermissionPresets, 1)
+			for i := range 2 {
+				b := events[i].GetStateBatch()
+				require.Len(t, b.Catalogs, 1)
+				assert.Len(t, b.Catalogs[0].Presets, 1-i)
+				for _, u := range b.Updates {
+					assert.Empty(t, u.GetAgentState().GetPermissionPresets())
+				}
+			}
+			bulk := events[1].GetStateBatch().Updates
+			switch change {
+			case "equal":
+				assert.Len(t, bulk, 1)
+			case "changed":
+				assert.Equal(t, "next", bulk[0].GetAgentState().GetTitle())
+			case "removed":
+				assert.Equal(t, "active", bulk[0].GetAgentRemoved().GetAgentId())
+			}
+			assert.NotNil(t, events[2].GetStateUpdate().GetBootstrapComplete())
+			assert.Zero(t, events[2].AckedClientSeq)
+			assert.Equal(t, "live", events[3].GetStateUpdate().GetAgentState().GetTitle())
+			assert.Equal(t, uint64(5), events[3].AckedClientSeq)
+			assert.NotNil(t, events[4].GetCommand().GetAgentTurnEnd())
+		})
+	}
+}
+
+func TestPrivateBatchBudget(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"large", "reject", "failed", "canceled", "split"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			bus := NewPrivateEventsBus()
+			defer bus.Stop()
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			budget := 65000
+			var rows []*leapmuxv1.WorkerStateUpdate
+			if mode == "split" {
+				budget = 100
+				rows = append(rows, &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: &leapmuxv1.AgentStateLevel{AgentId: "a", Title: strings.Repeat("t", 60), PermissionPresets: []*leapmuxv1.PermissionPreset{{Options: map[string]string{"x": strings.Repeat("y", 50)}}}}}})
+			} else {
+				if mode == "reject" {
+					budget = 50000
+				}
+				for range 2 {
+					rows = append(rows, workerIdentityStateUpdate(strings.Repeat("x", 60000), "", 0))
+				}
+			}
+			batches, barriers := 0, 0
+			err := bus.SnapshotAndSubscribe(ctx, userid.MustNew("reader"), PrivateSubscribeOptions{BatchSnapshot: true, MaxPayloadBudget: budget}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				return PrivateSnapshotResult{Updates: rows}, nil
+			}, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				assert.LessOrEqual(t, proto.Size(evt), budget)
+				if b := evt.GetStateBatch(); b != nil {
+					batches++
+					assert.LessOrEqual(t, len(b.Updates), 1)
+					if mode == "failed" && batches == 2 {
+						return channel.ErrMessageRejected
+					}
+					if mode == "canceled" {
+						cancel()
+					}
+				} else {
+					barriers++
+					cancel()
+				}
+				return nil
+			})
+			if mode == "reject" || mode == "failed" {
+				require.ErrorIs(t, err, channel.ErrMessageRejected)
+			} else {
+				require.NoError(t, err)
+			}
+			if mode == "large" || mode == "split" {
+				assert.Equal(t, 1, barriers)
+				assert.GreaterOrEqual(t, batches, 2)
+			} else {
+				assert.Zero(t, barriers)
+			}
+		})
+	}
+}
+
+func TestPrivateEventsBus_FlushReusedPayloadVersion(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("user-1")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/old"), nil, nil)
+	var events []*leapmuxv1.WorkerPrivateEvent
+	err := bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: "c"}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+		versions, rev := bus.captureDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
+		bus.PublishTabPayloadRevoked(owner, "A", leapmuxv1.TabType_TAB_TYPE_FILE)
+		// The read sees no A. The registration that follows reuses version one.
+		bus.PublishTabPayloadRegistered(owner, "A", filePayloadFor("/repo/new"), nil, nil)
+		bus.PublishWorkerIdentity(owner, "after", "", 0, "c", 1)
+		return PrivateSnapshotResult{Versions: versions, payloadCaptureRev: rev}, nil
+	}, func(_ context.Context, e *leapmuxv1.WorkerPrivateEvent) error {
+		events = append(events, e)
+		if e.GetStateUpdate().GetWorkerIdentity() != nil {
+			cancel()
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+	require.NotNil(t, events[0].GetStateUpdate().GetBootstrapComplete())
+	assert.True(t, proto.Equal(filePayloadFor("/repo/new"), events[1].GetStateUpdate().GetTabPayloadRegistered().GetPayload()))
+	assert.Zero(t, events[1].AckedClientSeq)
+	assert.Equal(t, uint64(1), events[2].AckedClientSeq)
+}
+
+func TestPrivateBatchSplitsControls(t *testing.T) {
+	t.Parallel()
+	const budget = 65511
+	var requests []*leapmuxv1.AgentControlRequest
+	for i := range 4 {
+		requests = append(requests, &leapmuxv1.AgentControlRequest{RequestId: fmt.Sprint(i), Payload: make([]byte, 32000)})
+	}
+	controls := &leapmuxv1.AgentControlsState{AgentId: "a", Requests: requests}
+	var parts []*leapmuxv1.AgentControlsState
+	sender := privateBatchSender{ctx: t.Context(), budget: budget, send: func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+		require.LessOrEqual(t, proto.Size(evt), budget)
+		for _, u := range evt.GetStateBatch().GetUpdates() {
+			parts = append(parts, u.GetAgentControls())
+		}
+		return nil
+	}}
+	sender.begin("")
+	require.NoError(t, sender.add(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentControls{AgentControls: controls}}))
+	require.NoError(t, sender.flush())
+	require.Len(t, parts, 2)
+	assert.Len(t, controls.Requests, 4)
+	for i, p := range parts {
+		assert.Equal(t, "a", p.AgentId)
+		assert.Equal(t, requests[2*i:2*i+2], p.Requests)
+		assert.Equal(t, i == 0, p.MoreRequests)
+	}
+}

@@ -1,6 +1,6 @@
 /**
  * Lexicographic ranking for ordered items.
- * Port of hub/internal/lexorank/lexorank.go.
+ * Port of backend/internal/util/lexorank/lexorank.go.
  */
 
 const MIN_CHAR = 'a'
@@ -24,12 +24,19 @@ export function first(): string {
 
 /** Returns a rank that sorts after s. */
 export function after(s: string): string {
-  // Advance the last letter while it can advance, so that a long run of appends
-  // adds one letter for each 12 ranks and not one for each rank.
-  const last = s.charCodeAt(s.length - 1)
-  if (last >= MIN_CHAR.charCodeAt(0) && last < MAX_CHAR.charCodeAt(0))
-    return s.slice(0, -1) + String.fromCharCode(last + 1)
-  return s + MID_CHAR
+  if (!s)
+    return first()
+  let i = s.length - 1
+  while (i >= 0 && s[i] === MAX_CHAR)
+    i--
+  if (i < 0)
+    return `${s}aaab`
+  const letter = s[i]!
+  if (letter < MIN_CHAR || letter >= MAX_CHAR)
+    return s + MID_CHAR
+  const next = s.slice(0, i) + String.fromCharCode(s.charCodeAt(i) + 1)
+  // A nonempty suffix must end in b to leave room for insertion.
+  return i === s.length - 1 ? next : `${next}${'a'.repeat(s.length - i - 2)}b`
 }
 
 /**

@@ -1018,7 +1018,7 @@ export function terminalMetadata(workerId: string, term: ProtoTerminal) {
  *   during an outage did not reach.
  *
  * A screen that must be rebuilt arrives as a snapshot on the watch stream (see
- * `TerminalMeta.needsResync`), which moves the cursor together with the bytes.
+ * `TerminalMeta.resyncId`), which moves the cursor together with the bytes.
  *
  * The adoption of a quake terminal needs no such step: a released quake terminal
  * loses its metadata row, so adoption always fills an empty row.
@@ -1059,6 +1059,7 @@ export function withoutClientHeldTerminalFields(
  * it back.
  */
 export const TERMINAL_LIVE_STATUS_FIELDS = [
+  'shellInstanceId',
   'terminalStatus',
   'startupError',
   'startupMessage',

@@ -53,10 +53,12 @@ vi.mock('./WorkspaceTabTree', () => ({
   RolledUpNotificationDot: () => null,
   WorkspaceTabTree: (props: {
     tabs?: readonly Tab[]
+    largeSection: boolean
     activeTabKey: string | null
     onTabClick?: (type: TabType, id: string) => void
   }) => (
     <>
+      <Show when={props.largeSection}><span data-testid="windowed-tree" /></Show>
       <Show when={props.activeTabKey}>
         {key => <div data-tab-key={key()} aria-current="true" />}
       </Show>
@@ -223,6 +225,31 @@ describe('WorkspaceSectionContent', () => {
     expect(nextAccount).toHaveFocus()
   }))
 
+  it('limits a pin-only window even when the workspace has no tabs', () => {
+    const scroller = document.createElement('div')
+    Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+    const places = Array.from({ length: 100 }, (_, i) => ({
+      workerId: 'worker',
+      pinId: String(i),
+      path: `/repo/${i}`,
+      state: 'ready' as const,
+    }))
+    const pins = {
+      ...createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: createRepoGitStore(),
+        retryPinEdit: vi.fn(),
+        retryablePinEdits: () => [],
+      }),
+      forWorkspace: () => places,
+      known: () => true,
+    }
+    setWorkspacesExpanded(['pin-only'], true)
+    renderContent({ workspaceIds: ['pin-only'], pins, scroller: () => scroller })
+    expect(screen.queryByTestId('windowed-tree')).toBeInTheDocument()
+  })
+
   it('updates disclosure and the title from loading to empty to pin-only', () => {
     const [loaded, setLoaded] = createSignal(false)
     const [pin, setPin] = createSignal(false)
@@ -270,6 +297,24 @@ describe('WorkspaceSectionContent', () => {
     title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
     expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'true')
     expect(title).toHaveFocus()
+  })
+
+  it('skips collapsed trees when many small workspaces share the section', () => {
+    const workspaceIds = Array.from({ length: 20 }, (_, i) => `ws-${i}`)
+    renderContent({
+      workspaceIds,
+      getTabsForWorkspace: id => Array.from({ length: 10 }, (_, i) => agentTab(`${id}-${i}`, id)),
+      activeWorkspaceId: () => 'ws-0',
+    })
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(10)
+    fireEvent.click(screen.getByTestId('workspace-chevron-ws-1'))
+    expect(screen.getByTestId('mock-tab-ws-1-9')).toBeInTheDocument()
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(20)
+    const toggle = screen.getByTestId('workspace-chevron-ws-1')
+    screen.getByTestId('mock-tab-ws-1-9').focus()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveFocus()
+    expect(screen.queryAllByTestId(/^mock-tab-/)).toHaveLength(10)
   })
 
   it('counts all tabs per workspace even when collapsed and clears the count on last close', () => {

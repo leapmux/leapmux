@@ -98,6 +98,7 @@ export const WIRE_GO_NAMES = {
   maxReassembledMessageSizeBytes: 'DefaultMaxReassembledMessageSize',
   maxConfigurableMessageSizeBytes: 'MaxConfigurableMessageSize',
   maxIncompleteChunked: 'DefaultMaxIncompleteChunked',
+  maxCheckoutRootPaths: 'MaxCheckoutRootPaths',
   sessionKeyMaxAgeMs: 'SessionKeyMaxAge',
   sessionKeyMinRekeyIntervalMs: 'MinRekeyInterval',
   sessionKeyHardCeilingMs: 'SessionKeyHardCeiling',
@@ -112,6 +113,7 @@ export const WIRE_GO_NAMES = {
   wsRouteChannel: 'WSRouteChannel',
   wsParamWorkspaceIds: 'WSParamWorkspaceIDs',
   wsParamClientId: 'WSParamClientID',
+  wsParamLayoutSync: 'WSParamLayoutSync',
   wsSubprotocolUserEventsRelay: 'WSSubprotocolUserEventsRelay',
   wsSubprotocolChannelRelay: 'WSSubprotocolChannelRelay',
   softNonceLimit: 'SoftNonceLimit',
@@ -141,6 +143,7 @@ export const WIRE_TS_NAMES = {
   maxReassembledMessageSizeBytes: 'DEFAULT_MAX_REASSEMBLED_MESSAGE_SIZE',
   maxConfigurableMessageSizeBytes: 'MAX_CONFIGURABLE_MESSAGE_SIZE',
   maxIncompleteChunked: 'MAX_INCOMPLETE_CHUNKED',
+  maxCheckoutRootPaths: 'MAX_CHECKOUT_ROOT_PATHS',
   sessionKeyMaxAgeMs: 'SESSION_KEY_MAX_AGE_MS',
   sessionKeyMinRekeyIntervalMs: 'MIN_REKEY_INTERVAL_MS',
   sessionKeyHardCeilingMs: 'SESSION_KEY_HARD_CEILING_MS',
@@ -155,6 +158,7 @@ export const WIRE_TS_NAMES = {
   wsRouteChannel: 'WS_CHANNEL_ROUTE',
   wsParamWorkspaceIds: 'WS_PARAM_WORKSPACE_IDS',
   wsParamClientId: 'WS_PARAM_CLIENT_ID',
+  wsParamLayoutSync: 'WS_PARAM_LAYOUT_SYNC',
   wsSubprotocolUserEventsRelay: 'WS_SUBPROTOCOL_USER_EVENTS_RELAY',
   wsSubprotocolChannelRelay: 'WS_SUBPROTOCOL_CHANNEL_RELAY',
   softNonceLimit: 'SOFT_NONCE_LIMIT',
@@ -185,6 +189,7 @@ function flattenWire(w, d) {
     maxReassembledMessageSizeBytes: d.maxReassembledMessageSizeBytes,
     maxConfigurableMessageSizeBytes: w.maxConfigurableMessageSizeBytes,
     maxIncompleteChunked: w.maxIncompleteChunked,
+    maxCheckoutRootPaths: w.maxCheckoutRootPaths,
     sessionKeyMaxAgeMs: w.sessionKey.maxAgeMs,
     sessionKeyMinRekeyIntervalMs: w.sessionKey.minRekeyIntervalMs,
     sessionKeyHardCeilingMs: d.sessionKeyHardCeilingMs,
@@ -199,6 +204,7 @@ function flattenWire(w, d) {
     wsRouteChannel: w.ws.routes.channel,
     wsParamWorkspaceIds: w.ws.queryParams.workspaceIds,
     wsParamClientId: w.ws.queryParams.clientId,
+    wsParamLayoutSync: w.ws.queryParams.layoutSync,
     wsSubprotocolUserEventsRelay: w.ws.subprotocols.userEventsRelay,
     wsSubprotocolChannelRelay: w.ws.subprotocols.channelRelay,
     softNonceLimit: w.noise.softNonceLimit,
@@ -221,6 +227,8 @@ function flattenWire(w, d) {
 
 export function checkWire(w) {
   const d = deriveWire(w)
+  mustBe(w.maxCheckoutRootPaths > 0, 'wire.json', 'maxCheckoutRootPaths must be positive')
+  mustBe(/^[a-z_]+$/u.test(w.ws.queryParams.layoutSync), 'wire.json', 'layoutSync must contain only lowercase letters and underscores')
   mustBe(w.maxCiphertextForChunkBytes > 0, 'wire.json', 'maxCiphertextForChunkBytes must be positive')
   mustBe(w.noiseAeadTagSizeBytes > 0, 'wire.json', 'noiseAeadTagSizeBytes must be positive')
   mustBe(d.maxPlaintextPerChunkBytes > 0, 'wire.json', `maxCiphertextForChunkBytes (${w.maxCiphertextForChunkBytes}) minus noiseAeadTagSizeBytes (${w.noiseAeadTagSizeBytes}) and framing.correlationIdBytes (${w.framing.correlationIdBytes}) must stay positive`)
@@ -6583,6 +6591,7 @@ export function emitGoWire(w, d) {
     'maxReassembledMessageSizeBytes',
     'maxConfigurableMessageSizeBytes',
     'maxIncompleteChunked',
+    'maxCheckoutRootPaths',
   ]
   const closeKeys = [
     'closeReasonTooManyConnections',
@@ -6672,6 +6681,10 @@ ${goConstBlock([
     value: jsonString(flat.wsParamClientId),
   },
   {
+    name: WIRE_GO_NAMES.wsParamLayoutSync,
+    value: jsonString(flat.wsParamLayoutSync),
+  },
+  {
     name: WIRE_GO_NAMES.wsSubprotocolUserEventsRelay,
     value: jsonString(flat.wsSubprotocolUserEventsRelay),
   },
@@ -6753,6 +6766,7 @@ ${line('innerEnvelopeHeadroomBytes')}
 ${line('maxReassembledMessageSizeBytes')}
 ${line('maxConfigurableMessageSizeBytes')}
 ${line('maxIncompleteChunked')}
+${line('maxCheckoutRootPaths')}
 
 // Session-key rotation timing, in milliseconds.
 ${line('sessionKeyMaxAgeMs')}
@@ -6776,6 +6790,7 @@ ${line('wsRouteUserEvents')}
 ${line('wsRouteChannel')}
 ${line('wsParamWorkspaceIds')}
 ${line('wsParamClientId')}
+${line('wsParamLayoutSync')}
 ${line('wsSubprotocolUserEventsRelay')}
 ${line('wsSubprotocolChannelRelay')}
 

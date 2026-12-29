@@ -27,7 +27,7 @@ import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
-import { readFileCheckoutRoot } from './fileTabCheckout'
+import { readCheckoutRoots, readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
@@ -157,7 +157,13 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   const pendingRevisionSwitches = new Map<string, PendingRevisionSwitch>()
   const pendingArtifactCreates = new Set<PendingArtifactCreate>()
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
-  onCleanup(onStorageAccountChange(() => payloadOpenPatches.clear()))
+  let fileReads = new AbortController()
+  onCleanup(() => fileReads.abort())
+  onCleanup(onStorageAccountChange(() => {
+    fileReads.abort()
+    fileReads = new AbortController()
+    payloadOpenPatches.clear()
+  }))
   const pendingPayloadOpens = new Map<string, {
     attempt: PendingPayloadAttempt
     observers: PayloadOpenObserver[]
@@ -914,7 +920,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
      */
     at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
     target?: FileNavigationRequest,
-    observer?: PayloadOpenObserver,
+    observer?: PayloadOpenObserver & { signal?: AbortSignal },
   ) => {
     const ctx = at ?? getCurrentTabContext()
     if (!ctx.workerId)
@@ -981,12 +987,14 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         return persistPayloadTab(open)
     }
 
+    const signal = observer?.signal
+      ? AbortSignal.any([fileReads.signal, observer.signal])
+      : fileReads.signal
     const initialView = observer?.viewIdentity?.()
     const account = getLayoutBridge()?.speculativeState()?.userId
-    const isCurrent = () => account === getLayoutBridge()?.speculativeState()?.userId
+    const isCurrent = () => !signal.aborted && account === getLayoutBridge()?.speculativeState()?.userId
       && observer?.viewIdentity?.() === initialView
     const filePath = normalizedFilePath(path)
-    const workingDir = normalizedFilePath(ctx.workingDir)
     const matchesFile = (tab: Tab): tab is FileTab => tab.type === TabType.FILE
       && tab.workerId === ctx.workerId && (tab.parentTabId ?? '') === (parentTabId ?? '')
       && showsSameFileContent(tab.initialFileViewMode ?? 'working', fileViewMode)
@@ -995,27 +1003,24 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const openExplicitFile = async () => {
       try {
-        const checkoutRoot = await readFileCheckoutRoot(ctx.workerId, ctx.workingDir)
+        const checkoutRoot = await readFileCheckoutRoot(ctx.workerId, ctx.workingDir, signal)
         if (!isCurrent())
           return false
         const checkoutKey = normalizedFilePath(checkoutRoot || ctx.workingDir)
         const roots = new Map<string, string | undefined>([
-          [workingDir, checkoutRoot],
+          [ctx.workingDir, checkoutRoot],
         ])
         const checkCandidates = async () => {
-          const pending = new Map<string, Promise<string | undefined>>()
+          const pending = new Set<string>()
           for (const tab of view.forWorkspace(workspaceId)) {
             if (!matchesFile(tab) || !tab.workingDir)
               continue
-            const directory = normalizedFilePath(tab.workingDir)
-            if (!roots.has(directory) && !pending.has(directory)) {
-              // A failed lookup only disqualifies this existing File from reuse.
-              pending.set(directory, readFileCheckoutRoot(ctx.workerId, tab.workingDir).catch(() => undefined))
-            }
+            if (!roots.has(tab.workingDir))
+              pending.add(tab.workingDir)
           }
-          await Promise.all(Array.from(pending, async ([directory, result]) => {
-            roots.set(directory, await result)
-          }))
+          const results = await readCheckoutRoots(ctx.workerId, pending, signal)
+          for (const dir of pending)
+            roots.set(dir, results.get(dir))
         }
         await checkCandidates()
         if (!isCurrent())
@@ -1033,7 +1038,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
               const existingTab = view.forWorkspace(workspaceId).find((tab): tab is FileTab => {
                 if (!matchesFile(tab) || !tab.workingDir)
                   return false
-                const root = roots.get(normalizedFilePath(tab.workingDir))
+                const root = roots.get(tab.workingDir)
                 if (root === undefined)
                   return false
                 return normalizedFilePath(root || tab.workingDir) === checkoutKey

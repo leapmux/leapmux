@@ -1,10 +1,10 @@
 import { expect } from '@playwright/test'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
-import { listOnlineWorkerIDsViaAPI } from './helpers/api'
+import { getUserId, listOnlineWorkerIDsViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { activeXterm, getTerminalRows, getTerminalText, sendActiveTerminalInput, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { openTerminalViaUI, terminalTabs } from './helpers/ui'
+import { openTerminalViaUI, setInitialBrowserPref, terminalTabs, waitForWorkspaceReady } from './helpers/ui'
 import { ensureWorkerOnline, restartHub, restartWorker, stopHub, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
 test.describe('Terminal Disconnection', () => {
@@ -90,6 +90,12 @@ test.describe('Terminal Disconnection', () => {
   // because the dimensions of the view no longer change.
   test('should send a resize from an outage to the shell that survived it', async ({ separateHubWorker, page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
+    // The reminder disappears offline and can resize the terminal again
+    // on reconnect. Keep the outage resize as the only change.
+    const userId = await getUserId(separateHubWorker.hubUrl, separateHubWorker.adminToken)
+    await setInitialBrowserPref(page, userId, 'showDevtoolsReminders', false)
+    await page.reload()
+    await waitForWorkspaceReady(page)
     await openTerminalViaUI(page)
     await terminalTabs(page).click()
     await expect(async () => {
@@ -110,6 +116,7 @@ test.describe('Terminal Disconnection', () => {
 
     const rowsDuringTheOutage = await getTerminalRows(page)
     await expect(terminalTabs(page)).not.toHaveAttribute('data-terminal-status', TERMINAL_DISCONNECTED)
+    expect(await getTerminalRows(page)).toBe(rowsDuringTheOutage)
     await expect(async () => {
       expect(await sendActiveTerminalInput(page, 'echo SIZE=$(stty size)\r')).toBe(true)
       expect(await getTerminalText(page)).toMatch(new RegExp(`SIZE=${rowsDuringTheOutage} \\d+`))

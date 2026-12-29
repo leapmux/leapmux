@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
@@ -1794,8 +1796,11 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	assert.EqualValues(t, 1, handle.wakeCount.Load())
 }
 
-func TestRPCSession_OpenUserEventsRelay_ValidatesClientID(t *testing.T) {
-	server := userEventsTestServer(t)
+func TestRPCSession_OpenUserEventsRelay_ValidatesClientIDAndForwardsLayoutSync(t *testing.T) {
+	layoutSyncQueries := make(chan []string, 3)
+	server := userEventsTestServerWithHandshake(t, func(r *http.Request) {
+		layoutSyncQueries <- r.URL.Query()[contracts.WSParamLayoutSync]
+	})
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
@@ -1816,18 +1821,34 @@ func TestRPCSession_OpenUserEventsRelay_ValidatesClientID(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, frame.GetResponse().GetError(), "malformed client_id must be rejected")
 
-	out.Reset()
-	session.dispatch(t.Context(), &desktoppb.Request{
-		Id: 2,
-		Method: &desktoppb.Request_OpenUserEventsRelay{
-			OpenUserEventsRelay: &desktoppb.OpenUserEventsRelayRequest{
-				RelayId:      2,
-				WorkspaceIds: []string{"ws-1"},
-				ClientId:     new("tab-inst-2"),
-			},
-		},
-	}, nil)
-	frame, err = ReadFrame(&out)
-	require.NoError(t, err)
-	assert.Empty(t, frame.GetResponse().GetError(), "valid client_id must open the relay cleanly")
+	require.Empty(t, layoutSyncQueries, "malformed client_id must be rejected before dialing")
+
+	for index, tc := range []struct {
+		name       string
+		layoutSync string
+	}{
+		{name: "full", layoutSync: "full"},
+		{name: "resume", layoutSync: strings.Repeat("A", 48)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relayID := uint64(index + 2)
+			out.Reset()
+			session.dispatch(t.Context(), &desktoppb.Request{
+				Id: relayID,
+				Method: &desktoppb.Request_OpenUserEventsRelay{
+					OpenUserEventsRelay: &desktoppb.OpenUserEventsRelayRequest{
+						RelayId:      relayID,
+						WorkspaceIds: []string{"ws-1"},
+						ClientId:     new("tab-inst-2"),
+						LayoutSync:   &tc.layoutSync,
+					},
+				},
+			}, nil)
+			frame, err := ReadFrame(&out)
+			require.NoError(t, err)
+			require.Empty(t, frame.GetResponse().GetError(), "valid client_id must open the relay cleanly")
+			require.Len(t, layoutSyncQueries, 1)
+			assert.Equal(t, []string{tc.layoutSync}, <-layoutSyncQueries)
+		})
+	}
 }

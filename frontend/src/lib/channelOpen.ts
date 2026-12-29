@@ -1,6 +1,6 @@
 /**
- * Open-path coordinator: handshake params → TOFU pin → Hub openChannel →
- * Noise finish → relay → generation fence → `'opening'` → verify Ping → pin commit.
+ * Open-path coordinator: handshake params → TOFU pin → concurrent Hub open and relay dial →
+ * Noise finish → generation check → `'opening'` → verify Ping → pin commit.
  * The handshake itself runs in the channel session worker (see
  * channelSessionClient.ts); this path only carries its messages.
  *
@@ -158,6 +158,10 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     }
     try {
       scope.assertCurrent()
+      // Observe failure immediately, but always collect the Hub reply. Even a
+      // late registration needs rollback when the shared relay failed first.
+      const dial = this.deps.relay.ensureWebSocket()
+      void dial.ready.catch(() => {})
       const result = await this.deps.transport.openChannel(workerId, handshake.message1)
       const channelId = result.channelId
 
@@ -228,8 +232,10 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
 
         // 4. Ensure the shared WebSocket is connected.
         scope.assertCurrent()
-        await this.deps.relay.ensureWebSocket()
+        await waitWithAbort(dial.ready, signal)
         scope.assertCurrent()
+        if (!dial.isCurrent())
+          throw new ChannelError('transport', 'The relay closed during channel setup')
 
         channel = ({
           channelId: result.channelId,

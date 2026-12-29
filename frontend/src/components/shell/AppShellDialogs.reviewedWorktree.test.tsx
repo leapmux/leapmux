@@ -172,6 +172,7 @@ function mountReviewedDialog() {
       view,
       metadata,
       selection,
+      visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
       chatStore,
       layoutStore,
       agentOps: {

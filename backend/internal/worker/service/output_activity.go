@@ -871,7 +871,10 @@ func (h *OutputHandler) loadPublishedActivity(agentID string) (leapmuxv1.AgentAc
 
 // activitySnapshotFrom derives activity for a resolved root and an existing registry snapshot.
 func (h *OutputHandler) activitySnapshotFrom(agentID, rootAgentID string, rows []bgtask.Item) AgentActivity {
-	in := h.externalActivityInputs(agentID, rootAgentID, rows)
+	return h.activityFromInputs(agentID, rootAgentID, h.externalActivityInputs(agentID, rootAgentID, rows))
+}
+
+func (h *OutputHandler) activityFromInputs(agentID, rootAgentID string, in activityInputs) AgentActivity {
 	if !in.processAlive {
 		// Answered without touching the entry, so a pure read of a dead agent
 		// creates none. A process that is gone waits for nobody either.
@@ -918,6 +921,14 @@ func (h *OutputHandler) externalActivityInputs(agentID, rootAgentID string, rows
 		hidden := h.hiddenBackgroundTaskActivity(rootAgentID)
 		activity.activeTasks += hidden.activeTasks
 		activity.working = activity.working || hidden.working
+	}
+	return h.taskActivityInputs(agentID, rootAgentID, activity)
+}
+
+func (h *OutputHandler) taskActivityInputs(agentID, rootAgentID string, activity backgroundTaskActivity) activityInputs {
+	var childID string
+	if agentID != rootAgentID {
+		childID = agentID
 	}
 	return activityInputs{
 		activeTasks:     activity.activeTasks,
@@ -1171,7 +1182,7 @@ type activityPublishDecision struct {
 
 // AgentPublishedActivityMeta returns the latest published activity state and
 // settle metadata for agentID (used to populate AgentStateLevel).
-func (h *OutputHandler) AgentPublishedActivityMeta(agentID, rootAgentID string) (
+func (h *OutputHandler) AgentPublishedActivityMeta(agentID string, exact AgentActivity) (
 	state leapmuxv1.AgentActivityState,
 	settleSeq uint64,
 	lastCause leapmuxv1.AgentSettleCause,
@@ -1196,7 +1207,7 @@ func (h *OutputHandler) AgentPublishedActivityMeta(agentID, rootAgentID string) 
 	if v, ok := h.settleSeqs.Load(agentID); ok {
 		settleSeq = v.(*atomic.Uint64).Load()
 	}
-	return h.AgentActivitySnapshot(agentID, rootAgentID).State, settleSeq, lastCause, lastToolUses
+	return exact.State, settleSeq, lastCause, lastToolUses
 }
 
 func (h *OutputHandler) nextSettleSeq(agentID string) uint64 {

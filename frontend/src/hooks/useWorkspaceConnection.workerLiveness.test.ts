@@ -17,7 +17,6 @@ import { createControlStore } from '~/stores/control.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
@@ -77,7 +76,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
   const stores = createTestTabStores(WS)
   const agentActivityStore = createAgentActivityStore()
   const forget = vi.spyOn(agentActivityStore, 'forget')
-  const workerOnline = createWorkerOnlineStore()
+  const { workerOnline } = stores
   let position = 0
   for (const tab of place) {
     position += 1
@@ -100,7 +99,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,
       metadata: stores.metadata,
-      selection: stores.selection,
+      visibleKeyForTile: (tileId: string) => stores.selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore,
@@ -116,7 +115,6 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
     connection,
     dispose,
     forget,
-    workerOnline,
     shown: (id: string) => terminalDisplayStatus(stores.view.getTerminalTab(id)!, workerOnline.isOnline),
   }
 }
@@ -159,6 +157,19 @@ describe('useWorkspaceConnection worker liveness', () => {
 
     expect(s.forget, 'neither report changed which workers are offline').toHaveBeenCalledOnce()
     s.dispose()
+  })
+
+  it('restores unchanged agent status on reconnect without another level', () => {
+    const s = mount([{ type: TabType.AGENT, id: 'active', workerId: WORKER, meta: { agentStatus: AgentStatus.ACTIVE } }])
+    try {
+      s.workerOnline.setOnline(WORKER, false)
+      expect(s.view.getAgentTab('active')?.agentStatus).toBe(AgentStatus.INACTIVE)
+      s.workerOnline.setOnline(WORKER, true)
+      expect(s.view.getAgentTab('active')?.agentStatus).toBe(AgentStatus.ACTIVE)
+    }
+    finally {
+      s.dispose()
+    }
   })
 
   it('runs the offline sweep for a second worker that goes offline', () => {

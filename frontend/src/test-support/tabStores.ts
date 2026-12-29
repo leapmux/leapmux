@@ -17,6 +17,7 @@ import { createTabSelectionStore } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
+import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 
 /**
  * The store bundle AppShell builds, for tests.
@@ -30,6 +31,7 @@ import { createTabView } from '~/stores/tabView'
  */
 export interface TestTabStores {
   view: TabView
+  workerOnline: ReturnType<typeof createWorkerOnlineStore>
   metadata: TabMetadataStore
   statuses: TabStatusStore
   tunnels: TabTunnelStore
@@ -82,7 +84,9 @@ export function createTestTabStores(
   const { state, projection } = projectionMemo()
   const metadata = createTabMetadataStore()
   const statuses = createTabStatusStore()
+  const workerOnline = createWorkerOnlineStore()
   const view = createTabView({
+    isWorkerOnline: workerOnline.isOnline,
     projection,
     state,
     metadata,
@@ -115,6 +119,7 @@ export function createTestTabStores(
   useFocusInvariant({ layoutStore, floatingWindowStore })
   return {
     view,
+    workerOnline,
     metadata,
     statuses,
     tunnels: createTabTunnelStore(),

@@ -8,8 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/sendq"
@@ -58,6 +60,42 @@ func TestEnqueueUserEvent_LogsTheLimitThatRefusedTheUpdate(t *testing.T) {
 	}
 }
 
+func TestEnqueueUserEvent_EnforcesFramedMessageLimit(t *testing.T) {
+	t.Parallel()
+	padding := strings.Repeat("x", contracts.MaxMessageSize)
+	update := func(padding string) *leapmuxv1.WatchUserEvent {
+		return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+			Delta: &leapmuxv1.UserSyncDelta{AckedClientSeqs: map[string]uint64{padding: 1}},
+		}}
+	}
+	overhead := proto.Size(update(padding)) - len(padding)
+	for _, tc := range []struct {
+		name   string
+		excess int
+	}{
+		{"exact limit", 0},
+		{"one byte over", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			queue := newTestQueue(t, roomyPool(t))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conn := &userEventsConn{ctx: ctx, cancel: cancel}
+			message := update(padding[:contracts.MaxMessageSize-contracts.LengthPrefixBytes-overhead+tc.excess])
+			require.Equal(t, contracts.MaxMessageSize+tc.excess, proto.Size(message)+contracts.LengthPrefixBytes)
+			err := (&UserEventsHandler{}).enqueueUserEvent(conn, &auth.UserInfo{ID: userid.MustNew("user-1")}, queue, message)
+			if tc.excess == 0 {
+				require.NoError(t, err)
+				assert.NoError(t, ctx.Err())
+			} else {
+				require.ErrorContains(t, err, "live delta exceeds max message size")
+				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+			}
+		})
+	}
+}
+
 func TestParseUserEventsRequest(t *testing.T) {
 	t.Parallel()
 
@@ -85,6 +123,26 @@ func TestParseUserEventsRequest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ws1", "ws2", "ws3"}, req.workspaceIDs)
 		assert.Equal(t, map[string]bool{"ws1": true, "ws2": true, "ws3": true}, req.requested)
+	})
+
+	t.Run("layout sync requires one valid value and state", func(t *testing.T) {
+		t.Parallel()
+		for _, q := range []string{"layout_sync=", "layout_sync=bad", "layout_sync=full&layout_sync=full", "topics=workers&layout_sync=full"} {
+			_, err := parse(t, q)
+			assert.Error(t, err, q)
+		}
+	})
+	t.Run("malformed raw query parameters are refused", func(t *testing.T) {
+		t.Parallel()
+		for _, q := range []string{
+			"layout_sync=%ZZ",
+			"layout_sync=full&layout_sync=%",
+			"topics=state&layout_sync=full;bad",
+			"workspace_ids=%ZZ&layout_sync=full",
+		} {
+			_, err := parse(t, q)
+			assert.Error(t, err, q)
+		}
 	})
 
 	t.Run("valid client_id is parsed", func(t *testing.T) {

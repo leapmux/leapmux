@@ -858,6 +858,32 @@ describe('createAgentSessionStore replay ownership', () => {
     })
   })
 
+  it('keeps pending history separate from a retired watch and its successor', () => {
+    createRoot((dispose) => {
+      const store = createAgentSessionStore()
+      const id = 'history-receipt'
+      const write = (phase: 'initial-history' | 'replay', replayId: bigint, totalCostUsd: number) =>
+        store.updateInfo(id, { totalCostUsd }, { delivery: { phase, replayId, seq: 20n } })
+      store.beginReplay(id, 1n, true)
+      store.retireReplay(id, 1n)
+      write('initial-history', 1n, 0)
+      write('replay', 1n, 1)
+      expect(store.getInfo(id).totalCostUsd).toBe(0)
+
+      store.beginReplay(id, 2n, true)
+      store.finishInitialHistory(id, 1n)
+      write('initial-history', 2n, 2)
+      write('initial-history', 1n, 3)
+      expect(store.getInfo(id).totalCostUsd).toBe(2)
+
+      store.finishInitialHistory(id, 2n)
+      write('replay', 2n, 4)
+      write('initial-history', 2n, 5)
+      expect(store.getInfo(id).totalCostUsd).toBe(4)
+      dispose()
+    })
+  })
+
   it.each([19n, 20n, 21n])('compares history sequence %s with the exact live sequence', (historySeq) => {
     createRoot((dispose) => {
       const store = createAgentSessionStore()
