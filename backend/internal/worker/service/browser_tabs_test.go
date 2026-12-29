@@ -351,6 +351,20 @@ func TestTabPayloadPerKindScopesOverWorkerRead(t *testing.T) {
 		}
 	}
 
+	// A caller without the stored kind's read scope cannot distinguish
+	// a malformed payload from an absent row.
+	putBrokenPayload(t, svc.Queries, "relative", leapmuxv1.TabType_TAB_TYPE_FILE, mustMarshalFilePayload("relative", ""))
+	putBrokenPayload(t, svc.Queries, "bad-browser", leapmuxv1.TabType_TAB_TYPE_BROWSER, []byte{0xff})
+	getDenied := func(id string) testError {
+		t.Helper()
+		w := newTestWriter()
+		dispatchBrowserCaller(d, callerWith("worker:read"), leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, &leapmuxv1.GetTabPayloadRequest{TabId: id}, w)
+		return requireRejection(t, w, codes.NotFound)
+	}
+	missing := getDenied("missing")
+	assert.Equal(t, missing, getDenied("relative"))
+	assert.Equal(t, missing, getDenied("bad-browser"))
+
 	// GetTabPayload per-kind scope checks: ungranted kinds answer NotFound.
 	for _, tc := range []struct {
 		scopes string

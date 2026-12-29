@@ -1357,12 +1357,8 @@ func (svc *Service) readPrivatePriority(ctx context.Context, caller channel.Call
 		}
 	}
 	if svc.TabPayloads != nil && allowed(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, nil) {
-		payload, err := svc.TabPayloads.Get(ctx, caller.UserID.String(), id)
+		payload, err := svc.TabPayloads.getForCaller(ctx, caller, id)
 		if err != nil {
-			return nil
-		}
-		kind, err := tabPayloadType(payload)
-		if err != nil || !callerReadsTabType(caller, kind) {
 			return nil
 		}
 		details, err := svc.TabPayloads.viewerDetails(ctx, caller.UserID, payload)

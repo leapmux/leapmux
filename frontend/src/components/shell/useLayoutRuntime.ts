@@ -5,6 +5,7 @@ import type {
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState, Projection } from '~/lib/layout'
+import type { LayoutCheckpointAttempt } from '~/lib/layout/layoutCheckpoint'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib/sync/syncEngine'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
@@ -87,7 +88,7 @@ export interface LayoutRuntime {
   confirmedLayoutState: () => LayoutState | null
   projection: () => Projection | null
   layoutStream: {
-    current: () => LayoutBaseline | undefined
+    beginAttempt: () => LayoutCheckpointAttempt
     accept: (next: LayoutBaseline) => void
     discard: (reason: 'scope' | 'invalid') => void
   }
@@ -252,6 +253,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   let disposed = false
   let reloadCommands = new Map<string, LayoutCommand>()
   let restored = false
+  let bootstrapPinRetryPending = false
   const checkpoints = createLayoutCheckpointStream()
   onCleanup(checkpoints.dispose)
   let httpRevision = 0n
@@ -259,6 +261,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   function resetRecovery() {
     reloadCommands = new Map()
     restored = false
+    bootstrapPinRetryPending = false
   }
   onCleanup(onStorageAccountChange(resetRecovery))
 
@@ -518,20 +521,24 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   function applyLayoutSnapshot(
     nextConfirmed: LayoutState,
     ackedClientSeqs: Readonly<Record<string, bigint>>,
-    autoRetryPins: boolean,
+    fromBootstrap: boolean,
   ): void {
     const ackedClientSeq = Number(ackedClientSeqs.layout ?? 0n)
     // Keep decoding intermediate stream patches, but only let a graph
     // that includes our HTTP receipts replace the displayed state.
-    if (nextConfirmed.rev < httpRevision)
+    if (nextConfirmed.rev < httpRevision) {
+      bootstrapPinRetryPending ||= fromBootstrap
       return
+    }
     httpRevision = 0n
+    const autoRetryPins = fromBootstrap || bootstrapPinRetryPending
+    bootstrapPinRetryPending = false
     batch(() => {
       engine.applyAuthoritative(nextConfirmed, ackedClientSeq)
       pruneCreatedTiles(nextConfirmed, ackedClientSeq)
       // Only the first matching bootstrap can restore a batch. Allocate
       // fresh sequences after applying the Hub watermark and before new work.
-      if (autoRetryPins && !restored && currentAccount && currentAccount === storageAccountId()) {
+      if (fromBootstrap && !restored && currentAccount && currentAccount === storageAccountId()) {
         restored = true
         reloadCommands = readReloadCommands()
         for (const [idempotencyKey, command] of reloadCommands) {
@@ -658,7 +665,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     layoutState: engine.speculative,
     confirmedLayoutState: engine.confirmed,
     layoutStream: {
-      current: () => checkpoints.current(currentAccount),
+      beginAttempt: () => checkpoints.beginAttempt(currentAccount),
       accept: checkpoints.accept,
       discard: checkpoints.discard,
     },

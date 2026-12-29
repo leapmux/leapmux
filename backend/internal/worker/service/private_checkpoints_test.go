@@ -81,6 +81,47 @@ func TestPrivateCheckpointScope(t *testing.T) {
 	require.Empty(t, privateBootstrapFrames(t, dispatcher, owner, req)[0].GetStateBatch().GetBaseCheckpointId())
 }
 
+func TestPrivateCheckpointOwner(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	read := func(user, checkpoint, wantBase string, wantTabs ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		owner := userid.MustNew(user)
+		caller := channel.NewCaller(owner, mustScopes("worker:read file:read"))
+		caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+		opts := PrivateSubscribeOptions{BatchSnapshot: true, ClientID: "page", caller: caller, WorkerBootID: bus.BootID(), CheckpointID: checkpoint}
+		var next string
+		var tabs []string
+		err := bus.SnapshotAndSubscribe(ctx, owner, opts, func(_ context.Context, account userid.UserID) (PrivateSnapshotResult, error) {
+			return PrivateSnapshotResult{Updates: []*leapmuxv1.WorkerStateUpdate{
+				tabPayloadRegisteredUpdate(account.String(), filePayloadFor("/repo/a"), nil, nil),
+			}}, nil
+		}, func(_ context.Context, event *leapmuxv1.WorkerPrivateEvent) error {
+			if batch := event.GetStateBatch(); batch != nil {
+				require.Equal(t, new(wantBase), batch.BaseCheckpointId)
+				for _, update := range batch.Updates {
+					tabs = append(tabs, update.GetTabPayloadRegistered().GetTabId())
+				}
+			}
+			if end := event.GetStateUpdate().GetBootstrapComplete(); end != nil {
+				next = end.CheckpointId
+				cancel()
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, next)
+		require.Equal(t, wantTabs, tabs)
+		return next
+	}
+	token := read("first", "", "", "first")
+	read("second", token, "", "second")
+	read("first", token, token)
+}
+
 func TestPrivateCheckpointLiveChanges(t *testing.T) {
 	t.Parallel()
 	bus := NewPrivateEventsBus()
@@ -254,4 +295,28 @@ func TestPrivateCheckpointConcurrentClaim(t *testing.T) {
 	}
 	require.Equal(t, 1, resumed)
 	require.Equal(t, 1, replaced)
+}
+
+func TestPrivateCheckpointRequiresOwner(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("owner")
+	caller := channel.NewCaller(owner, mustScopes("worker:read"))
+	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	opts := PrivateSubscribeOptions{BatchSnapshot: true, ClientID: "page", caller: caller, WorkerBootID: bus.BootID()}
+	empty := userid.UserID{}
+	unowned := opts
+	unowned.caller.UserID = empty
+	require.False(t, unowned.canResume(empty))
+	require.False(t, unowned.canResume(owner))
+	require.False(t, opts.canResume(empty))
+	require.True(t, opts.canResume(owner))
+	entry := &privateCheckpoint{id: id.Generate(), client: opts.ClientID, origin: caller.Origin, grants: caller.Scopes}
+	opts.CheckpointID = bus.checkpoints.admit(entry)
+	require.NotEmpty(t, opts.CheckpointID)
+	require.Nil(t, bus.checkpoints.claim(owner, bus.BootID(), opts))
+	entry.owner = owner
+	require.Nil(t, bus.checkpoints.claim(empty, bus.BootID(), opts))
+	require.Same(t, entry, bus.checkpoints.claim(owner, bus.BootID(), opts))
 }

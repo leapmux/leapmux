@@ -137,7 +137,10 @@ func parseUserEventsTopics(q url.Values) (userEventsRequest, error) {
 	return req, nil
 }
 
-func parseUserEventsParams(q url.Values, req userEventsRequest) (userEventsRequest, error) {
+func parseUserEventsParams(q url.Values, req userEventsRequest, queryErr error) (userEventsRequest, error) {
+	if queryErr != nil {
+		return userEventsRequest{}, errors.New("invalid user events query")
+	}
 	if values, ok := q[contracts.WSParamLayoutSync]; ok {
 		if !req.wantState || len(values) != 1 || (values[0] != "full" && !id.IsGenerated(values[0])) {
 			return userEventsRequest{}, errors.New("invalid layout sync request")
@@ -180,12 +183,12 @@ func parseUserEventsParams(q url.Values, req userEventsRequest) (userEventsReque
 }
 
 func parseUserEventsRequest(r *http.Request) (userEventsRequest, error) {
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	req, err := parseUserEventsTopics(q)
 	if err != nil {
 		return userEventsRequest{}, err
 	}
-	return parseUserEventsParams(q, req)
+	return parseUserEventsParams(q, req, queryErr)
 }
 
 func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +199,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := user.ID.String()
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	req, err := parseUserEventsTopics(q)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -206,7 +209,8 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTPAuthError(w, "user events", err)
 		return
 	}
-	req, err = parseUserEventsParams(q, req)
+	// Require the topic scopes before validating the remaining parameters.
+	req, err = parseUserEventsParams(q, req, queryErr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

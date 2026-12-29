@@ -214,7 +214,6 @@ interface PrivateStreamEntry {
   seenAttentionKeys: Set<string>
   seenAttentionByStorageKey: Map<string, ConfirmedAttentionSeq>
   seenControlAgentIds: Set<string>
-  trackedControlAgentIds: Set<string>
   settleSeqByAgent: Map<string, bigint>
 }
 
@@ -227,6 +226,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
 
   const terminalWatch = createTerminalWatchInterest(opts)
   const privateStreams = new Map<string, PrivateStreamEntry>()
+  const controlOwners = new Map<string, string>()
   const lastKnownBootIdByWorker = new Map<string, string>()
   const streamStatusStore = opts.workerStreamStatus ?? createWorkerStreamStatusStore()
   const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
@@ -254,6 +254,13 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   let prevTabs: LayoutState['tabs'] | undefined
   let prevOwnerTenant: string | undefined
   const retiredTabIds = new Set<string>()
+
+  function publishControls(workerId: string, agentId: string, requests: readonly AgentControlRequest[]) {
+    if (opts.onAgentControls)
+      opts.onAgentControls(workerId, agentId, requests)
+    else
+      opts.controlStore?.reconcileAgentControls(agentId, requests)
+  }
 
   function invalidateMembership(workerId: string) {
     const entry = privateStreams.get(workerId)
@@ -302,6 +309,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         // the previous layout still assigned it to the other Worker.
         invalidateMembership(record.workerId)
         invalidateMembership(placement.workerId)
+        opts.tabStatuses.apply(record.workerId, id, undefined)
+        if (controlOwners.get(id) === record.workerId) {
+          controlOwners.delete(id)
+          publishControls(record.workerId, id, [])
+        }
       }
     }
     for (const id of retiredTabIds) {
@@ -335,6 +347,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     for (const entry of privateStreams.values())
       entry.close()
     privateStreams.clear()
+    controlOwners.clear()
     terminalWatch.clear()
     lastKnownBootIdByWorker.clear()
     streamStatusStore.reset()
@@ -498,8 +511,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         },
         close: () => {
           active = false
-          terminalWatch.resetPrivate(workerId)
-          terminalWatch.resetBoot(workerId)
+          terminalWatch.resetWorker(workerId)
           setWaiting(workerId, false)
           subscription?.close()
           // Nothing reports this Worker's statuses or tunnel sessions any more.
@@ -521,7 +533,6 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         seenAttentionKeys: new Set(),
         seenAttentionByStorageKey: new Map(),
         seenControlAgentIds: new Set(),
-        trackedControlAgentIds: new Set(),
         settleSeqByAgent: new Map(),
       }
       // Option 1b Worker-owned state (agents, terminals, tab_attention, and
@@ -588,11 +599,19 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         return undefined
       }
       const dispatchControls = (agentId: string, requests: readonly AgentControlRequest[]) => {
-        if (opts.onAgentControls) {
-          opts.onAgentControls(workerId, agentId, requests)
+        // A stream can stay open for other agents after this one moves.
+        // Until placement arrives, only the current owner can clear its list.
+        const placement = opts.state()?.tabs[agentId]
+        if (placement
+          ? placement.workerId !== workerId || placement.tabType !== TabTypeEnum.AGENT
+          : controlOwners.has(agentId) && controlOwners.get(agentId) !== workerId) {
           return
         }
-        opts.controlStore?.reconcileAgentControls(agentId, requests)
+        if (requests.length)
+          controlOwners.set(agentId, workerId)
+        else
+          controlOwners.delete(agentId)
+        publishControls(workerId, agentId, requests)
       }
       // Register streamEntry and initial status before calling
       // openWorkerPrivateEventStream so a synchronous onFatalExit (when
@@ -619,7 +638,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (resumed)
             return
           stateGeneration = opts.metadata.privateStateGeneration(workerId)
-          terminalWatch.resetPrivate(workerId)
+          terminalWatch.replacePrivateSnapshot(workerId)
           streamEntry.lostState = false
           seenPayloads.clear()
           streamEntry.seenAgentIds.clear()
@@ -650,7 +669,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const prevBootId = lastKnownBootIdByWorker.get(workerId)
           const bootChanged = Boolean(evt.workerBootId && prevBootId && prevBootId !== evt.workerBootId)
           if (bootChanged)
-            terminalWatch.resetBoot(workerId)
+            terminalWatch.onWorkerBootChanged(workerId)
           if (evt.workerBootId)
             lastKnownBootIdByWorker.set(workerId, evt.workerBootId)
           streamEntry.workerBootId = evt.workerBootId
@@ -698,15 +717,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             )
             for (const removedAgentId of removedAgentIds) {
               streamEntry.settleSeqByAgent.delete(removedAgentId)
-              streamEntry.trackedControlAgentIds.delete(removedAgentId)
               opts.agentActivityStore?.forget(removedAgentId)
               dispatchControls(removedAgentId, [])
             }
-            for (const agentId of [...streamEntry.trackedControlAgentIds]) {
-              if (!streamEntry.seenControlAgentIds.has(agentId)) {
-                streamEntry.trackedControlAgentIds.delete(agentId)
+            for (const [agentId, owner] of controlOwners) {
+              if (owner === workerId && !streamEntry.seenControlAgentIds.has(agentId))
                 dispatchControls(agentId, [])
-              }
             }
           })
           const openTabKeys = new Set<string>()
@@ -723,6 +739,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           streamEntry.bootstrapping = false
           streamEntry.inSubscribedBootstrap = false
           setWorkerStreamStatus(workerId, 'ready')
+          if (import.meta.env.LEAPMUX_TEST_HOOKS)
+            window.dispatchEvent(new Event('leapmux:worker-private-reconciled'))
         },
         onWorkerIdentity: (evt, meta) => {
           if (!isCurrent())
@@ -834,7 +852,6 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           streamEntry.seenAttentionByStorageKey.delete(attentionStorageTabKey('agent', evt.agentId))
           streamEntry.settleSeqByAgent.delete(evt.agentId)
           streamEntry.seenControlAgentIds.delete(evt.agentId)
-          streamEntry.trackedControlAgentIds.delete(evt.agentId)
           if (streamEntry.inSubscribedBootstrap)
             streamEntry.bootstrapAgentTitles.delete(evt.agentId)
           else
@@ -847,16 +864,15 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalState: (level, meta) => {
           if (!isCurrent())
             return
-          // INVARIANT: Ignore Quake terminal levels unless this client owns
-          // that Quake terminal in `quakeStore` (or is actively opening one
-          // for this `(workerId, workingDir)`), preventing hidden Quake shells
-          // from leaking into placed tabs.
-          if (
-            level.isQuake
-            && !opts.quakeStore.isQuakeTerminal(level.terminalId)
-            && !opts.quakeStore.adoptOpeningTerminal?.(workerId, level.workingDir, level.terminalId)
-          ) {
-            return
+          // A known Quake shell belongs to its Worker. A level can resolve
+          // a shell ID only for a panel opening on this Worker and directory.
+          if (level.isQuake) {
+            const entry = opts.quakeStore.entryForTerminal(level.terminalId)
+            const ownsTerminal = entry
+              ? entry.workerId === workerId
+              : opts.quakeStore.adoptOpeningTerminal(workerId, level.workingDir, level.terminalId)
+            if (!ownsTerminal)
+              return
           }
           if (!level.isQuake && !acceptsWorkerTabState(level.terminalId, TabTypeEnum.TERMINAL))
             return
@@ -888,7 +904,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalRemoved: (evt, meta) => {
           if (!isCurrent())
             return
-          if (evt.isQuake && !opts.quakeStore.isQuakeTerminal(evt.terminalId))
+          if (evt.isQuake && opts.quakeStore.entryForTerminal(evt.terminalId)?.workerId !== workerId)
             return
           terminalWatch.resetTerminal(workerId, evt.terminalId)
           streamEntry.seenTerminalIds.delete(evt.terminalId)
@@ -904,13 +920,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             opts.quakeStore.handleShellExit(evt.terminalId)
         },
         onAgentControls: (evt) => {
-          if (!isCurrent())
+          if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))
             return
           streamEntry.seenControlAgentIds.add(evt.agentId)
-          if (evt.requests.length > 0)
-            streamEntry.trackedControlAgentIds.add(evt.agentId)
-          else
-            streamEntry.trackedControlAgentIds.delete(evt.agentId)
           dispatchControls(evt.agentId, evt.requests)
         },
         onTabAttention: (evt) => {
@@ -961,9 +973,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onTerminalSignal: (evt) => {
           if (!isCurrent())
             return
-          // INVARIANT: Ignore Quake terminal signals unless this client owns
-          // that Quake terminal in `quakeStore`.
-          if (evt.isQuake && !opts.quakeStore.isQuakeTerminal(evt.terminalId))
+          if (evt.isQuake && opts.quakeStore.entryForTerminal(evt.terminalId)?.workerId !== workerId)
             return
           opts.onTerminalSignal?.(workerId, evt)
         },
@@ -1034,8 +1044,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (privateStreams.get(workerId) !== streamEntry)
             return
           active = false
-          terminalWatch.resetPrivate(workerId)
-          terminalWatch.resetBoot(workerId)
+          terminalWatch.resetWorker(workerId)
           streamEntry.preBootstrapFailures = 0
           setPersistentDisconnect(workerId, false)
           setWaiting(workerId, false)

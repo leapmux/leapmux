@@ -233,3 +233,28 @@ func TestLayoutSyncReplacesAnExpensiveRemovalPatch(t *testing.T) {
 	require.NotNil(t, patch.GetRecords())
 	require.Zero(t, proto.Size(patch.GetRecords()))
 }
+
+func TestLayoutSyncUsesPatchWhenFullRecordsExceedLimit(t *testing.T) {
+	t.Parallel()
+	before := sampleLayout(1)
+	before.Tabs[0].Position = strings.Repeat("n", contracts.MaxMessageSize)
+	excess := proto.Size(diffLayout(nil, before)) - contracts.MaxMessageSize
+	require.Positive(t, excess)
+	before.Tabs[0].Position = before.Tabs[0].Position[:contracts.MaxMessageSize-excess]
+	_, base, err := encodeLayoutSync(nil, before)
+	require.NoError(t, err)
+
+	after := proto.CloneOf(before)
+	after.Rev++
+	added := sampleLayout(1).Tabs[0]
+	added.Position = "z"
+	after.Tabs = append(after.Tabs, added)
+	require.LessOrEqual(t, len(before.Tabs[0].Position)+len(added.Position), contracts.MaxMessageSize)
+	require.Greater(t, proto.Size(diffLayout(nil, after)), contracts.MaxMessageSize)
+
+	patch, next, err := encodeLayoutSync(base, after)
+	require.NoError(t, err)
+	assert.Equal(t, base.id, patch.BaseId)
+	assert.Equal(t, patch.SnapshotId, next.id)
+	assert.True(t, proto.Equal(diffLayout(before, after), unpackLayout(t, patch)))
+}

@@ -312,7 +312,7 @@ export function handleAgentSessionInfo(
   if (!(parsed.topLevel !== null && !parsed.wrapper && parsed.topLevel.type === NOTIFICATION_TYPE.AgentSessionInfo))
     return false
   const { agentSessionStore, chatStore } = stores
-  if (transcriptOnly || (delivery.phase === 'replay' && !agentSessionStore.acceptsReplay(agentId, delivery.replayId ?? 0n)))
+  if (transcriptOnly || !agentSessionStore.acceptsMetadata(agentId, delivery))
     return true
   const info = isObject(parsed.topLevel.info)
     ? parsed.topLevel.info
@@ -438,11 +438,17 @@ function messageMetadataDelivery(msg: AgentChatMessage, phase: CatchUpPhase, rep
  * The compaction scan asks the row's provider for its boundary and returns undefined when none exists.
  * Usage extraction additionally requires an AGENT-source row.
  */
-export function applyNotificationMetadata(agentId: string, msg: AgentChatMessage, parsed: ParsedMessageContent, stores: AgentMessageStores, catchUpPhase: CatchUpPhase, replayId = 0n): void {
+export function applyNotificationMetadata(
+  agentId: string,
+  msg: AgentChatMessage,
+  parsed: ParsedMessageContent,
+  stores: AgentMessageStores,
+  catchUpPhase: CatchUpPhase,
+  delivery = messageMetadataDelivery(msg, catchUpPhase, 0n),
+): void {
   if (msg.transcriptOnly || parsed.topLevel === null)
     return
   const { agentSessionStore, chatStore, metadata } = stores
-  const delivery = messageMetadataDelivery(msg, catchUpPhase, replayId)
   const plugin = providerFor(msg.agentProvider)
   const innerMsg = getInnerMessage(parsed)
   const innerType = innerMsg?.type as string | undefined
@@ -539,12 +545,11 @@ export function handleResultDivider(
   parsed: ParsedMessageContent,
   stores: AgentMessageStores,
   catchUpPhase: CatchUpPhase,
-  replayId = 0n,
+  delivery = messageMetadataDelivery(msg, catchUpPhase, 0n),
 ): void {
   if (msg.transcriptOnly)
     return
   const { agentSessionStore, view } = stores
-  const delivery = messageMetadataDelivery(msg, catchUpPhase, replayId)
   // A live divider clears only turn-scoped model state so cross-turn running
   // tools keep their live output tails, permission checks, and output bytes.
   // Worker ProgressReset, agent inactivity, context clear, and disconnect
@@ -660,14 +665,18 @@ export function handleAgentMessage(
   // A parse failure yields an empty parsed value, so handlers that require a JSON object do nothing.
   const parsed = parseMessageContent(msg)
 
+  const delivery: SessionMetadataDelivery = effectMode === 'landed-page'
+    ? { phase: 'initial-history', replayId, seq: msg.seq }
+    : messageMetadataDelivery(msg, catchUpPhase, replayId)
+
   // Consume ephemeral agent_session_info before the persisted-message path.
   // That payload creates no transcript row.
-  if (handleAgentSessionInfo(agentId, parsed, stores, messageMetadataDelivery(msg, catchUpPhase, replayId), !applyCurrentState))
+  if (handleAgentSessionInfo(agentId, parsed, stores, delivery, !applyCurrentState))
     return
 
   // Apply notification metadata independently of transcript storage and display.
   if (applyCurrentState)
-    applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, replayId)
+    applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, delivery)
 
   if (effectMode !== 'landed-page')
     chatStore.addMessage(agentId, msg, replayCoveredThrough)
@@ -712,7 +721,7 @@ export function handleAgentMessage(
   // The provider plugin supplies result_divider classification.
   // The worker's activity transition controls the alert and badge separately.
   if (category.kind === 'result_divider')
-    handleResultDivider(agentId, msg, parsed, stores, catchUpPhase, replayId)
+    handleResultDivider(agentId, msg, parsed, stores, catchUpPhase, delivery)
 }
 
 /**

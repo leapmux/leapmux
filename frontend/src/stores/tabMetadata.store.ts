@@ -1082,12 +1082,15 @@ export function createTabMetadataStore() {
     if (fields.browserUrl !== undefined && (fields.browserPayloadRevision ?? 0n) < (state.byTabId[tabId]?.browserPayloadRevision ?? 0n))
       return
     const previous = payloadOwners.get(tabId)
-    if (previous && previous.workerId !== opts?.source?.workerId) {
+    if (previous && opts?.source && (previous.workerId !== opts.source.workerId || previous.type !== opts.source.type)) {
       invalidate(previous.workerId)
       payloadOwners.delete(tabId)
     }
-    if (opts?.source) {
-      const owned = payloadOwners.get(tabId) ?? { ...opts.source, fields: new Set<keyof TabMetadata>() }
+    // Merging additional fields into a streamed row preserves its ownership.
+    // A local seed without a preceding Worker row stays local.
+    const source = opts?.source ?? previous
+    if (source) {
+      const owned = payloadOwners.get(tabId) ?? { ...source, fields: new Set<keyof TabMetadata>() }
       for (const key of Object.keys(fields) as (keyof TabMetadata)[])
         owned.fields.add(key)
       // The hydrator derives this from the directory supplied by the stream.

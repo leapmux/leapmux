@@ -10,6 +10,7 @@ import {
   AccountStateChangedSchema,
   AccountStateDomain,
   LayoutRecordsSchema,
+  LayoutSyncSchema,
   PresenceUpdateSchema,
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
@@ -17,13 +18,14 @@ import {
   WorkspacesDeltaSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { flushStorageWrites, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { deleteAccountData, flushStorageWrites, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { createLayoutCheckpointStream, handOffLayoutCheckpoint, loadLayoutCheckpoint, saveLayoutCheckpoint } from '~/lib/layout/layoutCheckpoint'
 import * as layoutCodec from '~/lib/layout/layoutSync'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { getTabInstanceId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { deferred, settle } from '~/test-support/async'
-import { useTestStorage } from '~/test-support/persistentStorage'
-import { TEST_ACCOUNT } from '~/test-support/testAccount'
+import { rehydrateTestStorageAccount, useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { nextUserEventsRelayId, useUserEvents } from './useUserEvents'
 
 // The reload cases below flush the relay mark to disk and re-import the
@@ -69,6 +71,10 @@ vi.mock('~/api/platformBridge', () => ({
     },
   },
 }))
+
+function layoutAttempt(baseline?: LayoutBaseline) {
+  return { baseline, isValid: () => true }
+}
 
 function frameEvent(evt: WatchUserEvent): ArrayBuffer {
   const payload = toBinary(WatchUserEventSchema, evt)
@@ -156,7 +162,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         allowedWorkspaceIds: filter,
         activeClient: createActiveClientStore(),
         layoutStream: {
-          current: () => baseline,
+          beginAttempt: () => layoutAttempt(baseline),
           accept: (next) => { baseline = next },
           discard: () => { baseline = undefined },
         },
@@ -194,6 +200,149 @@ describe('useUserEvents (websocket dispatch)', () => {
     }
   })
 
+  it.each(['expires before response', 'expires during decode', 'reset', 'deletion'] as const)(
+    'rechecks a dialed layout checkpoint when it %s',
+    async (scenario) => {
+      await rehydrateTestStorageAccount(TEST_ACCOUNT)
+      const first = 'A'.repeat(48)
+      const second = 'B'.repeat(48)
+      const records = create(LayoutRecordsSchema)
+      const initial = layoutCodec.applyLayoutRecords(
+        create(LayoutSyncSchema, { userId: TEST_USER_ID, snapshotId: first, rev: 1n }),
+        records,
+        TEST_USER_ID,
+      )
+      saveLayoutCheckpoint(TEST_ACCOUNT, initial)
+      await flushStorageWrites()
+      const candidate = await loadLayoutCheckpoint(TEST_ACCOUNT)
+      expect(candidate?.baseline).toEqual(initial)
+      handOffLayoutCheckpoint(candidate)
+
+      const pause = deferred<void>()
+      const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords').mockImplementationOnce(async () => {
+        await pause.promise
+        return records
+      })
+      const now = vi.spyOn(Date, 'now')
+      const checkpoints = createLayoutCheckpointStream()
+      const onSyncBootstrap = vi.fn()
+      const { hook, dispose } = createRoot(dispose => ({
+        dispose,
+        hook: useUserEvents({
+          userId: () => TEST_USER_ID,
+          activeClient: createActiveClientStore(),
+          layoutStream: {
+            beginAttempt: () => checkpoints.beginAttempt(TEST_ACCOUNT),
+            accept: checkpoints.accept,
+            discard: checkpoints.discard,
+          },
+          onSyncBootstrap,
+        }),
+      }))
+      try {
+        const socket = FakeSocket.instances[0]!
+        expect(new URL(socket.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe(first)
+        expect(hook.bootstrapped()).toBe(false)
+        if (scenario === 'expires before response')
+          now.mockReturnValue(candidate!.expiresAt)
+        socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+          userId: TEST_USER_ID,
+          rev: 2n,
+          layoutSync: {
+            userId: TEST_USER_ID,
+            snapshotId: second,
+            baseId: first,
+            rev: 2n,
+            body: { case: 'gzipRecords', value: new Uint8Array() },
+          },
+        } } }))
+        if (scenario === 'expires during decode')
+          now.mockReturnValue(candidate!.expiresAt)
+        if (scenario === 'reset')
+          checkpoints.reset()
+        if (scenario === 'deletion')
+          expect(await deleteAccountData(TEST_ACCOUNT)).toBe(true)
+        pause.resolve()
+        await settle()
+
+        if (scenario === 'reset' || scenario === 'deletion') {
+          expect(onSyncBootstrap).not.toHaveBeenCalled()
+          expect(hook.bootstrapped()).toBe(false)
+          expect(checkpoints.beginAttempt(TEST_ACCOUNT).baseline).toBeUndefined()
+          await hook.reconnect()
+          expect(new URL(FakeSocket.instances.at(-1)!.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe('full')
+        }
+        else {
+          expect(onSyncBootstrap).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ rev: 2n }),
+            expect.objectContaining({ id: second, state: expect.objectContaining({ rev: 2n }) }),
+          )
+          expect(hook.bootstrapped()).toBe(true)
+          await hook.reconnect()
+          expect(new URL(FakeSocket.instances.at(-1)!.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe(second)
+        }
+      }
+      finally {
+        pause.resolve()
+        now.mockRestore()
+        decode.mockRestore()
+        dispose()
+        checkpoints.dispose()
+        handOffLayoutCheckpoint()
+      }
+    },
+  )
+
+  it.each(['browser', 'native'])('keeps a queued fatal close when decoding fails on the %s transport', async (transport) => {
+    bridge.isTauri = transport === 'native'
+    vi.useFakeTimers()
+    const decodeResult = deferred<never>()
+    const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords').mockReturnValueOnce(decodeResult.promise)
+    const onFatalClose = vi.fn()
+    const onSyncBootstrap = vi.fn()
+    const { hook, dispose } = createRoot(dispose => ({
+      dispose,
+      hook: useUserEvents({
+        userId: () => 'user',
+        activeClient: createActiveClientStore(),
+        layoutStream: { beginAttempt: () => layoutAttempt(), accept: vi.fn(), discard: vi.fn() },
+        onSyncBootstrap,
+        onFatalClose,
+      }),
+    }))
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      const bootstrap = create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: 'user',
+        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: { case: 'gzipRecords', value: new Uint8Array() } },
+      } } })
+      const fatal = { code: 1008, reason: 'forbidden' }
+      if (transport === 'native') {
+        const receiver = bridge.receivers[0]!
+        receiver.onMessage(frameEvent(bootstrap))
+        receiver.onMessage({ ...fatal, wasClean: false })
+      }
+      else {
+        const socket = FakeSocket.instances[0]!
+        socket.sendEvent(bootstrap)
+        socket.emit('close', new CloseEvent('close', fatal))
+      }
+      expect(decode).toHaveBeenCalledOnce()
+      expect(onFatalClose).not.toHaveBeenCalled()
+      decodeResult.reject(new Error('Invalid compressed layout'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(onFatalClose).toHaveBeenCalledExactlyOnceWith(fatal)
+      expect(onSyncBootstrap).not.toHaveBeenCalled()
+      expect(hook.bootstrapped()).toBe(false)
+      expect(transport === 'native' ? bridge.openCalls : FakeSocket.instances.length).toBe(1)
+    }
+    finally {
+      decode.mockRestore()
+      dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps presence, a patch and a fatal close behind a pending bootstrap decode', async () => {
     const paused = deferred<void>()
     const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords').mockImplementationOnce(async () => {
@@ -209,7 +358,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         userId: () => 'user',
         activeClient,
         layoutStream: {
-          current: () => baseline,
+          beginAttempt: () => layoutAttempt(baseline),
           accept: (next) => { baseline = next },
           discard: () => { baseline = undefined },
         },
@@ -249,6 +398,70 @@ describe('useUserEvents (websocket dispatch)', () => {
     }
   })
 
+  it('finishes queued layout patches before reconnecting after a browser socket error', async () => {
+    vi.useFakeTimers()
+    const pause = deferred<void>()
+    const accepted: string[] = []
+    let baseline: LayoutBaseline | undefined
+    const { hook, dispose } = createRoot(dispose => ({
+      dispose,
+      hook: useUserEvents({
+        userId: () => 'user',
+        activeClient: createActiveClientStore(),
+        layoutStream: {
+          beginAttempt: () => layoutAttempt(baseline),
+          accept: (next) => {
+            accepted.push(next.id)
+            baseline = next
+          },
+          discard: () => { baseline = undefined },
+        },
+      }),
+    }))
+    const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords')
+    try {
+      const [first, second, third] = ['A'.repeat(48), 'B'.repeat(48), 'C'.repeat(48)]
+      const socket = FakeSocket.instances[0]!
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: 'user',
+        layoutSync: { userId: 'user', snapshotId: first!, body: { case: 'records', value: {} } },
+      } } }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(hook.bootstrapped()).toBe(true)
+      expect(accepted).toEqual([first])
+
+      decode.mockImplementationOnce(async () => {
+        await pause.promise
+        return create(LayoutRecordsSchema)
+      })
+      for (const [baseId, snapshotId] of [[first!, second!], [second!, third!]] as const) {
+        socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
+          layoutSync: { userId: 'user', baseId, snapshotId, body: { case: 'records', value: {} } },
+        } } }))
+      }
+      socket.emit('error', new Event('error'))
+      socket.emit('close', new CloseEvent('close', { code: 1006 }))
+      expect(hook.bootstrapped()).toBe(true)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(FakeSocket.instances).toHaveLength(1)
+      expect(accepted).toEqual([first])
+
+      pause.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(accepted).toEqual([first, second, third])
+      expect(hook.bootstrapped()).toBe(false)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(FakeSocket.instances).toHaveLength(2)
+      expect(new URL(FakeSocket.instances[1]!.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe(third)
+    }
+    finally {
+      pause.resolve()
+      decode.mockRestore()
+      dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['decode', 'callback'])('ignores a superseded bootstrap during %s', async (stage) => {
     const pause = deferred<void>()
     const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords')
@@ -258,7 +471,7 @@ describe('useUserEvents (websocket dispatch)', () => {
       const hook = useUserEvents({
         userId: () => 'user',
         activeClient: createActiveClientStore(),
-        layoutStream: { current: () => undefined, accept, discard: vi.fn() },
+        layoutStream: { beginAttempt: () => layoutAttempt(), accept, discard: vi.fn() },
         onSyncBootstrap: () => {
           applied()
           if (stage === 'callback')
@@ -300,7 +513,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         userId: () => 'user',
         activeClient: createActiveClientStore(),
         layoutStream: {
-          current: () => baseline,
+          beginAttempt: () => layoutAttempt(baseline),
           accept: (value) => {
             mark()
             baseline = value
@@ -912,7 +1125,7 @@ describe('useUserEvents (websocket dispatch)', () => {
     }
   })
 
-  it('cancels an error-armed reconnect when a terminal close follows on the native path', async () => {
+  it('reports a final browser close following a socket error without reconnecting', async () => {
     vi.useFakeTimers()
     try {
       await createRoot(async (dispose) => {
@@ -926,9 +1139,6 @@ describe('useUserEvents (websocket dispatch)', () => {
         })
         await flushEffects()
         const sock = FakeSocket.instances[0]!
-        // Model a real socket where ws.close() inside the error handler does not
-        // synchronously re-fire close; the error and server close arrive separately.
-        sock.close = () => {}
         sock.emit('error', new Event('error'))
         sock.emit('close', { code: 1008, reason: 'forbidden' } as unknown as CloseEvent)
 

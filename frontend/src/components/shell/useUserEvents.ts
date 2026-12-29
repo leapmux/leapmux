@@ -161,8 +161,11 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
           return 'stale-bootstrap'
         }
         batch(() => {
-          if (e.value.subscriberClientId)
+          if (e.value.subscriberClientId) {
             safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
+            if (!current())
+              return
+          }
           opts.activeClient.update(e.value.activeClientId)
           opts.onSyncBootstrap?.(e.value, next)
           if (!current())
@@ -252,16 +255,25 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     const workspaceIds = opts.allowedWorkspaceIds?.() ?? []
     const clientId = getTabInstanceId()
 
-    const layoutSync = opts.layoutStream?.current()?.id ?? 'full'
+    const layoutAttempt = opts.layoutStream?.beginAttempt()
+    const isLayoutAttemptValid = layoutAttempt?.isValid
+    let baseline = layoutAttempt?.baseline
+    const layoutSync = baseline?.id ?? 'full'
     let pendingBytes = 0
     let pending: Promise<void> | undefined
+    let pendingClose: FatalCloseInfo | undefined
     let closed = false
     const current = () => !disposed && !closed && generation === connectionGeneration
       && opts.userId() === userId && accountScope() === scope && filterKey() === filter
+    const currentLayout = () => current() && (isLayoutAttemptValid?.() ?? true)
 
     function fail() {
       if (!current())
         return
+      if (pendingClose && isFinalCloseCode(pendingClose.code)) {
+        finishClose(pendingClose)
+        return
+      }
       closed = true
       opts.layoutStream?.discard('invalid')
       closeActiveTransport()
@@ -287,11 +299,16 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         }
         if (sync) {
           return decodeLayoutRecords(sync).then((records) => {
-            if (!current())
-              return
-            const next = applyLayoutRecords(sync, records, userId, opts.layoutStream?.current())
-            if (dispatchEvent(evt, current, next) !== 'ok')
+            if (!currentLayout()) {
               fail()
+              return
+            }
+            const next = applyLayoutRecords(sync, records, userId, baseline)
+            if (dispatchEvent(evt, currentLayout, next) !== 'ok' || !currentLayout()) {
+              fail()
+              return
+            }
+            baseline = next
           })
         }
       }
@@ -302,7 +319,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     // A compressed graph can yield to the browser. Later frames and a
     // transport close must wait until this graph has been accepted or refused.
     const handleFrame = (raw: Uint8Array) => {
-      if (!current())
+      if (!current() || pendingClose)
         return
       pendingBytes += raw.byteLength
       if (pendingBytes > DEFAULT_MAX_MESSAGE_SIZE) {
@@ -327,28 +344,32 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
       }
     }
 
-    const finishClose = (code: number, reason: string) => {
+    function finishClose(info: FatalCloseInfo) {
       if (!current())
         return
       closed = true
       setBootstrapped(false)
       opts.activeClient.clear()
-      if (isFinalCloseCode(code)) {
+      if (isFinalCloseCode(info.code)) {
         opts.layoutStream?.discard('invalid')
         lastObservedRev = null
         activeScope = ''
         tearDown()
-        opts.onFatalClose?.({ code, reason })
+        opts.onFatalClose?.(info)
         return
       }
       scheduleReconnect(userId, generation)
     }
 
     const handleClose = (code: number, reason: string) => {
+      if (!current() || pendingClose)
+        return
+      const info = { code, reason }
+      pendingClose = info
       if (pending)
-        void pending.then(() => finishClose(code, reason))
+        void pending.then(() => finishClose(info))
       else
-        finishClose(code, reason)
+        finishClose(info)
     }
 
     if (isTauriApp() && !opts.buildWsUrl) {
@@ -394,21 +415,12 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         return
       handleFrame(new Uint8Array(ev.data))
     })
+    // The browser follows a socket error with close. The close code controls retries.
     ws.addEventListener('close', (ev) => {
       if (socket !== ws || generation !== connectionGeneration)
         return
       socket = undefined
       handleClose(ev.code, ev.reason)
-    })
-    ws.addEventListener('error', () => {
-      if (socket !== ws || generation !== connectionGeneration)
-        return
-      setBootstrapped(false)
-      scheduleReconnect(userId, generation)
-      try {
-        ws.close()
-      }
-      catch {}
     })
   }))
 

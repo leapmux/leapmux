@@ -6,6 +6,7 @@ import { LayoutTabRecordSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutRecordsSchema, LayoutSyncSchema, LayoutTabGroupSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import {
   canAdoptLayoutCheckpoint,
+  hasLayoutCheckpointReadAuthority,
   KEY_LAYOUT_CHECKPOINT,
   localStorageDrop,
   localStorageStore,
@@ -21,6 +22,11 @@ import { comparePinnedFirst } from './state'
 
 const MAX_BYTES = 2 * 1024 * 1024
 const WRITE_INTERVAL_MS = 5000
+
+export interface LayoutCheckpointAttempt {
+  baseline: LayoutBaseline | undefined
+  isValid: () => boolean
+}
 
 interface Candidate {
   account: StorageAccount
@@ -131,8 +137,10 @@ export function createLayoutCheckpointStream() {
   let timer: ReturnType<typeof setTimeout> | undefined
   let idle: number | undefined
   let nextWrite = 0
+  let resetGeneration = 0
 
   function reset() {
+    resetGeneration++
     if (idle !== undefined)
       cancelIdle(idle)
     clearTimeout(timer)
@@ -172,18 +180,22 @@ export function createLayoutCheckpointStream() {
   }
 
   return {
-    current(account: StorageAccount | null) {
-      if (current || !account)
-        return current
-      // A dial can fail before the first reply. Only an accepted graph
-      // survives a retry beyond the original storage expiry.
-      candidate ??= takeLayoutCheckpoint(account)
-      if (!usable(candidate) || candidate.account !== account) {
+    beginAttempt(account: StorageAccount | null): LayoutCheckpointAttempt {
+      if (!current && account)
+        candidate ??= takeLayoutCheckpoint(account)
+      if (candidate && (!usable(candidate) || candidate.account !== account))
         candidate = undefined
-        return undefined
+      if (candidate)
+        saved = candidate.baseline.state
+      const storageGeneration = candidate?.generation
+      const attemptGeneration = resetGeneration
+      return {
+        baseline: current ?? candidate?.baseline,
+        // Expiry limits new attempts. Each response still requires permission
+        // to use the storage generation that supplied its baseline.
+        isValid: () => resetGeneration === attemptGeneration && (storageGeneration === undefined
+          || (account !== null && account === storageAccountId() && hasLayoutCheckpointReadAuthority(account, storageGeneration))),
       }
-      saved = candidate.baseline.state
-      return candidate.baseline
     },
     accept,
     reset,

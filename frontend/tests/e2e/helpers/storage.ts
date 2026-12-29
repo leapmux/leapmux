@@ -73,6 +73,42 @@ export async function readEntry(page: Page, storedKey: string): Promise<StoredEn
 }
 
 /**
+ * Let the checkpoint read finish before sign-in consumes the synchronous
+ * mirror. Both transactions perform their normal reads. If hydration finishes
+ * first, defer its completion event until the checkpoint promise can resolve.
+ */
+export function holdStorageHydrationUntilCheckpointRead(page: Page, checkpointKey: string, hydrationKey: string) {
+  return page.addInitScript(({ checkpointKey, hydrationKey }) => {
+    const get = IDBObjectStore.prototype.get
+    let checkpointReady = false
+    let hydration: IDBTransaction | undefined
+    IDBObjectStore.prototype.get = function (query) {
+      const result = get.call(this, query)
+      const transaction = this.transaction
+      if (query === checkpointKey) {
+        transaction.addEventListener('complete', () => {
+          // Let the completion handler and the app's promise chain run before
+          // releasing the independent hydration transaction.
+          requestAnimationFrame(() => {
+            checkpointReady = true
+            hydration?.dispatchEvent(new Event('complete'))
+          })
+        }, { once: true })
+      }
+      if (query === hydrationKey) {
+        transaction.addEventListener('complete', (event) => {
+          if (checkpointReady)
+            return
+          event.stopImmediatePropagation()
+          hydration = transaction
+        }, { capture: true, once: true })
+      }
+      return result
+    }
+  }, { checkpointKey, hydrationKey })
+}
+
+/**
  * Replace the row at `storedKey`.
  *
  * Create the declared store when seeding an unopened database. The helper

@@ -1211,13 +1211,13 @@ describe('useWatchEventsStreams', () => {
         'w1',
         requested.mock.calls[0]?.[1],
         ['a1'],
-        'closed',
+        'shutdown',
       ],
       [
         'w1',
         requested.mock.calls[1]?.[1],
         ['a2'],
-        'closed',
+        'shutdown',
       ],
     ])
     expect(handles[0]!.close).toHaveBeenCalledOnce()
@@ -1245,7 +1245,7 @@ describe('useWatchEventsStreams', () => {
     const lateHandle = makeHandle()
     resolveOpen(lateHandle)
     await flush()
-    expect(retired).toHaveBeenLastCalledWith('w1', lastRequestId, ['a3'], 'closed')
+    expect(retired).toHaveBeenLastCalledWith('w1', lastRequestId, ['a3'], 'shutdown')
     expect(lateHandle.close).toHaveBeenCalledOnce()
   })
 

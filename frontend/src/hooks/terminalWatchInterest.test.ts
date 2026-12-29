@@ -2,12 +2,15 @@ import type { WatchEventsHandle } from '~/api/workerRpc'
 import type { WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { OpenWorkerPrivateEventStreamOpts } from '~/lib/workerPrivateEvents'
 import { create } from '@bufbuild/protobuf'
-import { createRoot, createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { watchEventsViaChannel } from '~/api/workerRpc'
+import { render, waitFor } from '@solidjs/testing-library'
+import { createComponent, createRoot, createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { watchEventsViaChannel, workerTerminal } from '~/api/workerRpc'
 import { useWorkerPrivateStreams } from '~/components/shell/useWorkerPrivateStreams'
+import { disposeTerminalInstance, getTerminalInstance, TerminalView } from '~/components/terminal/TerminalView'
+import { PreferencesProvider } from '~/context/PreferencesContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { ListTerminalsResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WatchEventsResponseSchema, WatchRejectionReason } from '~/generated/proto/leapmux/v1/watch_pb'
 import { TerminalStateLevelSchema, WorkerBootstrapCompleteSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
@@ -17,11 +20,12 @@ import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
+import { createQuakeTerminalStore, quakeKeyId } from '~/stores/quakeTerminal.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, flush } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
-import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
+import { createTestTabStores } from '~/test-support/tabStores'
 import { createLoadingSignal } from './createLoadingSignal'
 import { useWorkspaceConnection } from './useWorkspaceConnection'
 
@@ -35,6 +39,7 @@ vi.mock('~/lib/workerPrivateEvents', async importOriginal => ({
 }))
 
 const meta = { rev: 1n, ackedClientSeq: 0n }
+const quakeKey = { workerId: 'w', workingDir: '/repo' }
 let dispose: () => void
 afterEach(() => {
   dispose()
@@ -42,7 +47,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function mount() {
+async function mount(isQuake = false) {
   const opening = deferred<WatchEventsHandle>()
   let privateStream!: OpenWorkerPrivateEventStreamOpts
   let emit!: (response: WatchEventsResponse) => void
@@ -59,10 +64,20 @@ async function mount() {
   const stores = createRoot((cleanup) => {
     dispose = cleanup
     const harness = installTestLayoutBridge({ workspaceId: 'ws' })
-    const tabs = createTestTabStores('ws')
-    addTestTab({ id: 't', type: TabType.TERMINAL, tileId: harness.rootTileId, workerId: 'w' })
-    tabs.selection.setActiveById(TabType.TERMINAL, 't')
-    const quakeStore = createTestQuakeStore(tabs.view)
+    const [quakeStoreRef, setQuakeStoreRef] = createSignal<ReturnType<typeof createQuakeTerminalStore>>()
+    const tabs = createTestTabStores('ws', () => quakeStoreRef()?.detachedTerminals() ?? [])
+    const placedId = isQuake ? 'owner' : 't'
+    addTestTab({ id: placedId, type: TabType.TERMINAL, tileId: harness.rootTileId, workerId: 'w' })
+    tabs.selection.setActiveById(TabType.TERMINAL, placedId)
+    if (isQuake)
+      tabs.metadata.patch(placedId, { workingDir: quakeKey.workingDir })
+    const quakeStore = createQuakeTerminalStore({
+      metadata: tabs.metadata,
+      tabForKey: key => tabs.view.findTabInWorkingDir(key.workerId, key.workingDir),
+      closeDelayMs: () => 0,
+      isWorkspaceMutatable: () => true,
+    })
+    setQuakeStoreRef(() => quakeStore)
     const streams = useWorkerPrivateStreams({
       state: () => getLayoutBridge()?.speculativeState() ?? null,
       view: tabs.view,
@@ -77,9 +92,9 @@ async function mount() {
       ...tabs,
       quakeStore,
       terminalWatch: streams.terminalWatch,
-      visibleKeyForTile: id => visible() ? tabs.selection.activeKeyForTile(id) : null,
+      visibleKeyForTile: id => visible() && !isQuake ? tabs.selection.activeKeyForTile(id) : null,
       getActiveWorkspaceId: () => visible() ? 'ws' : null,
-      getActiveQuakeKeyId: () => null,
+      getActiveQuakeKeyId: () => isQuake ? quakeKeyId(quakeKey) : null,
       chatStore: createChatStore(),
       agentSessionStore: createAgentSessionStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
@@ -89,11 +104,22 @@ async function mount() {
       workerOnline: createWorkerOnlineStore(),
       settingsLoading: createLoadingSignal(),
     })
-    return tabs
+    return { ...tabs, quakeStore }
   })
+  if (isQuake) {
+    vi.spyOn(workerTerminal, 'listTerminals').mockResolvedValueOnce(create(ListTerminalsResponseSchema, {
+      terminals: [{ terminalId: 't', status: TerminalStatus.READY, quake: true, workingDir: quakeKey.workingDir }],
+    }))
+    await stores.quakeStore.open(stores.view.getTerminalTab('owner')!)
+  }
   await flush()
   const level = (status: TerminalStatus, shellInstanceId: string) =>
-    privateStream.onTerminalState!(create(TerminalStateLevelSchema, { terminalId: 't', status, shellInstanceId }), meta)
+    privateStream.onTerminalState!(create(TerminalStateLevelSchema, {
+      terminalId: 't',
+      status,
+      shellInstanceId,
+      isQuake,
+    }), meta)
   const complete = (workerBootId: string) => privateStream.onBootstrapComplete!(create(WorkerBootstrapCompleteSchema, { workerBootId }), meta)
   privateStream.onSubscribed!()
   privateStream.onSnapshotStart!(false)
@@ -113,11 +139,13 @@ async function mount() {
   return {
     opening,
     attach,
+    quakeStore: stores.quakeStore,
     level,
     complete,
     privateStream,
     setVisible,
     writes,
+    terminal: () => stores.view.getTerminalTab('t'),
     status: () => stores.view.getTerminalTab('t')?.status,
     ack: (accepted: boolean) => emit(create(WatchEventsResponseSchema, {
       event: { case: 'updateAck', value: {
@@ -129,15 +157,64 @@ async function mount() {
     exit: (shellInstanceId: string) => emit(create(WatchEventsResponseSchema, {
       event: { case: 'terminalEvent', value: { terminalId: 't', shellInstanceId, event: { case: 'closed', value: {} } } },
     })),
-    data: () => emit(create(WatchEventsResponseSchema, {
-      event: { case: 'terminalEvent', value: { terminalId: 't', event: { case: 'data', value: { data: new Uint8Array([8]), endOffset: 1n, replayComplete: true } } } },
+    replayExit: (shellInstanceId: string) => emit(create(WatchEventsResponseSchema, {
+      event: { case: 'terminalEvent', value: {
+        terminalId: 't',
+        shellInstanceId,
+        event: { case: 'statusChange', value: { status: TerminalStatus.EXITED } },
+      } },
     })),
+    data: (text: string, options = { isSnapshot: false, replayComplete: true }) => {
+      const data = new TextEncoder().encode(text)
+      emit(create(WatchEventsResponseSchema, {
+        event: { case: 'terminalEvent', value: {
+          terminalId: 't',
+          event: { case: 'data', value: { data, endOffset: BigInt(data.length), ...options } },
+        } },
+      }))
+    },
   }
+}
+
+function renderTerminal(s: Awaited<ReturnType<typeof mount>>) {
+  // happy-dom has no canvas renderer. xterm measures each glyph before
+  // it writes to the real terminal buffer.
+  vi.stubGlobal('OffscreenCanvas', class {
+    getContext() {
+      return { measureText: () => ({ width: 8 }) }
+    }
+  })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const { unmount } = render(() => createComponent(PreferencesProvider, {
+    get children() {
+      return createComponent(TerminalView, {
+        get terminals() {
+          const tab = s.terminal()
+          return tab ? [tab] : []
+        },
+        isWorkerStreamOnline: () => true,
+        activeTerminalId: 't',
+        visible: true,
+        tileFocused: false,
+        presenceActive: false,
+        onInput: vi.fn(),
+        onResize: vi.fn(),
+        onContentReady: vi.fn(),
+      })
+    },
+  }))
+  onTestFinished(() => {
+    unmount()
+    disposeTerminalInstance('t', { captureScreen: false })
+  })
 }
 
 describe('terminal watch interest', () => {
   it.each(['opening', 'attached', 'accepted'])('waits for trailing data while %s', async (phase) => {
     const s = await mount()
+    renderTerminal(s)
     if (phase !== 'opening')
       await s.attach()
     if (phase === 'accepted')
@@ -145,13 +222,47 @@ describe('terminal watch interest', () => {
     s.level(TerminalStatus.EXITED, 'A')
     if (phase === 'opening')
       await s.attach()
-    s.data()
+    s.data('trailing output')
+    await waitFor(() => {
+      const buffer = getTerminalInstance('t')?.terminal.buffer.active
+      expect(buffer?.getLine(0)?.translateToString(true)).toBe('trailing output')
+    })
     expect(s.status()).toBe(TerminalStatus.READY)
     expect(s.writes).not.toHaveBeenCalled()
     s.exit('A')
     s.exit('A')
     expect(s.status()).toBe(TerminalStatus.EXITED)
     expect(s.writes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { kind: 'live data and close', isSnapshot: false, replayComplete: false },
+    { kind: 'snapshot and replayed exit', isSnapshot: true, replayComplete: true },
+  ])('parses $kind before disposing a Quake terminal with reduced motion', async ({ isSnapshot, replayComplete }) => {
+    const s = await mount(true)
+    renderTerminal(s)
+    await s.attach()
+    s.ack(true)
+    s.level(TerminalStatus.EXITED, 'A')
+    expect(s.quakeStore.entryForTerminal('t')?.open).toBe(true)
+
+    const instance = getTerminalInstance('t')!
+    const dispose = instance.dispose.bind(instance)
+    const contentsAtDisposal: Array<string | undefined> = []
+    vi.spyOn(instance, 'dispose').mockImplementation(() => {
+      contentsAtDisposal.push(instance.terminal.buffer.active.getLine(0)?.translateToString(true))
+      dispose()
+    })
+
+    s.data('trailing output', { isSnapshot, replayComplete })
+    if (isSnapshot)
+      s.replayExit('A')
+    else
+      s.exit('A')
+
+    await waitFor(() => expect(s.quakeStore.entryForTerminal('t')).toBeUndefined())
+    expect(contentsAtDisposal).toEqual(['trailing output'])
+    expect(getTerminalInstance('t')).toBeUndefined()
   })
 
   it.each(['failure', 'rejection', 'removal'])('releases a deferred exit on %s', async (reason) => {
@@ -207,6 +318,78 @@ describe('terminal watch interest', () => {
     s.level(TerminalStatus.EXITED, 'B')
     expect(s.status()).toBe(TerminalStatus.EXITED)
     expect(s.writes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([TerminalStatus.STARTING, TerminalStatus.EXITED])('keeps drain evidence for a replacement while the prior shell has status %s', async (status) => {
+    const s = await mount()
+    await s.attach()
+    s.ack(true)
+    if (status === TerminalStatus.EXITED) {
+      s.level(TerminalStatus.EXITED, 'A')
+      s.exit('A')
+    }
+    else {
+      s.level(TerminalStatus.STARTING, '')
+    }
+    expect(s.status()).toBe(status)
+    s.writes.mockClear()
+
+    s.exit('B')
+    expect(s.status()).toBe(status)
+    s.level(TerminalStatus.READY, 'B')
+    s.level(TerminalStatus.EXITED, 'B')
+    expect(s.status()).toBe(TerminalStatus.EXITED)
+    expect(s.writes).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps early drain evidence for the shell confirmed by a replacement Worker snapshot', async () => {
+    const s = await mount()
+    await s.attach()
+    s.ack(true)
+    s.privateStream.onSubscribed!()
+    s.privateStream.onSnapshotStart!(false)
+    s.exit('B')
+    s.level(TerminalStatus.READY, 'B')
+    s.complete('two')
+    expect(s.status()).toBe(TerminalStatus.READY)
+
+    s.level(TerminalStatus.EXITED, 'B')
+    expect(s.status()).toBe(TerminalStatus.EXITED)
+    expect(s.writes).toHaveBeenCalledTimes(1)
+  })
+
+  it('consumes early drain evidence for an unknown shell in a full private snapshot', async () => {
+    const s = await mount()
+    await s.attach()
+    s.ack(true)
+    s.exit('')
+    expect(s.status()).toBe(TerminalStatus.READY)
+
+    s.privateStream.onSubscribed!()
+    s.privateStream.onSnapshotStart!(false)
+    s.level(TerminalStatus.EXITED, '')
+    expect(s.status()).toBe(TerminalStatus.EXITED)
+    expect(s.writes).toHaveBeenCalledTimes(1)
+
+    s.complete('one')
+    s.setVisible(false)
+    expect(s.writes).toHaveBeenCalledTimes(1)
+  })
+
+  it('discards early drain evidence for an unknown shell after a Worker boot change', async () => {
+    const s = await mount()
+    await s.attach()
+    s.ack(true)
+    s.exit('')
+    s.privateStream.onSubscribed!()
+    s.privateStream.onSnapshotStart!(false)
+    s.level(TerminalStatus.STARTING, '')
+    s.complete('two')
+
+    s.level(TerminalStatus.EXITED, '')
+    expect(s.status()).toBe(TerminalStatus.STARTING)
+    s.exit('')
+    expect(s.status()).toBe(TerminalStatus.EXITED)
   })
 
   it('requires an authoritative exit for an unknown shell after restart', async () => {

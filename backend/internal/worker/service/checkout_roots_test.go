@@ -148,7 +148,29 @@ func TestCheckoutRootPool(t *testing.T) {
 			t.Fatal("four probes did not start")
 		}
 	}
-	clock.Advance(gitReadTimeout).MustWait(ctx)
+	clock.Advance(gitReadTimeout / 2).MustWait(ctx)
+	fifth := make(chan string, 1)
+	go func() {
+		root, _ := svc.checkoutRoot(ctx, dir)
+		fifth <- root
+	}()
+	testutil.AssertEventually(t, func() bool {
+		svc.checkoutRoots.mu.Lock()
+		defer svc.checkoutRoots.mu.Unlock()
+		return svc.checkoutRoots.active[dir] != nil
+	}, "the second request must wait for a Worker permit")
+	select {
+	case <-fifth:
+		t.Fatal("the fifth probe ran before a permit was free")
+	default:
+	}
+	clock.Advance(gitReadTimeout / 2).MustWait(ctx)
+	select {
+	case root := <-fifth:
+		assert.Equal(t, dir, root)
+	case <-ctx.Done():
+		t.Fatal("the fifth probe did not acquire a released permit")
+	}
 	<-done
 	require.Len(t, w.responses, 1)
 	var result leapmuxv1.ResolveCheckoutRootsResponse
@@ -160,9 +182,6 @@ func TestCheckoutRootPool(t *testing.T) {
 	}
 	assert.EqualValues(t, 4, peak.Load())
 	testutil.AssertEventually(t, func() bool { return len(svc.checkoutRoots.permits) == 0 }, "release timed out permits")
-	root, verdict := svc.checkoutRoot(ctx, dir)
-	assert.Equal(t, dir, root)
-	assert.Equal(t, foundCheckout, verdict)
 }
 
 func TestCheckoutRootSharedWaiters(t *testing.T) {
@@ -214,5 +233,37 @@ func TestCheckoutRootSharedWaiters(t *testing.T) {
 			assert.EqualValues(t, 1, calls.Load())
 			testutil.AssertEventually(t, func() bool { return len(pool.permits) == 0 }, "release the shared permit")
 		})
+	}
+}
+
+// Delay evaluation of the deadline until the probe publishes its result.
+// Both cases of the waiter's select are then ready on entry.
+type checkoutDeadline struct {
+	context.Context
+	publish func()
+}
+
+func (c checkoutDeadline) Done() <-chan struct{} {
+	c.publish()
+	return c.Context.Done()
+}
+
+func TestCheckoutRootPreservesCompletedResultAtDeadline(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	pool := svc.checkoutRoots
+	// Exercise both choices of the runtime when two channels are ready.
+	for range 64 {
+		probe := &checkoutProbe{done: make(chan struct{}), cancel: cancel, waiters: 1}
+		pool.mu.Lock()
+		pool.active["dir"] = probe
+		pool.mu.Unlock()
+		pool.lookup = func(context.Context, string) (string, error) { return "root", nil }
+		deadline := checkoutDeadline{ctx, func() { pool.run(t.Context(), "dir", probe) }}
+		root, verdict := svc.checkoutRoot(deadline, "dir")
+		require.Equal(t, "root", root)
+		require.Equal(t, foundCheckout, verdict)
 	}
 }

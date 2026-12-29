@@ -7,7 +7,7 @@ import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutRecordsSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { isValidRank } from '~/lib/lexorank'
-import { parseGridCellPosition, validFloatingGeometry, validRatios } from './reducer'
+import { canParentTab, isOrdinaryTab, MAX_GRID_DIMENSION, parseGridCellPosition, validFloatingGeometry, validRatios } from './reducer'
 import { emptyLayoutState, floatingWindowFromProto, nodeFromProto, tabFromProto, workspaceFromProto } from './state'
 
 export interface LayoutBaseline {
@@ -80,8 +80,23 @@ function updateRecords<T>(prior: Readonly<Record<string, T>>, removed: string[],
   return result
 }
 
-function expandTabs(records: LayoutRecords) {
-  let remaining = Number(DEFAULT_MAX_MESSAGE_SIZE)
+function retainedRankBytes(prior: LayoutState['tabs'], records: LayoutRecords): number {
+  const changed = new Set(records.removedTabIds)
+  for (const group of records.groups) {
+    for (const row of group.tabs) {
+      if (row.tab)
+        changed.add(row.tab.tabId)
+    }
+  }
+  let retained = 0
+  for (const tab of Object.values(prior)) {
+    if (!changed.has(tab.tabId))
+      retained += tab.position.length
+  }
+  return retained
+}
+
+function expandTabs(records: LayoutRecords, remaining: number) {
   const tabs: LayoutTab[] = []
   for (const group of records.groups) {
     check(validId(group.workspaceId) && validId(group.tileId))
@@ -131,13 +146,16 @@ function validateLayout(state: LayoutState) {
     root(win.rootNodeId, win.workspaceId)
   }
   const seen = new Set(roots.keys())
+  const occupiedGridCells = new Map<string, Set<number>>()
   for (const node of Object.values(state.nodes)) {
     check(Object.hasOwn(state.workspaces, node.workspaceId))
     check(node.kind > NodeKind.UNSPECIFIED && node.kind in NodeKind)
     if (node.kind === NodeKind.SPLIT)
       check((node.direction === SplitDirection.HORIZONTAL || node.direction === SplitDirection.VERTICAL) && validRatios(node.ratios))
-    if (node.kind === NodeKind.GRID)
-      check(node.gridCols && node.gridRows && validRatios(node.rowRatios, node.gridRows) && validRatios(node.colRatios, node.gridCols))
+    if (node.kind === NodeKind.GRID) {
+      check(node.gridRows > 0 && node.gridRows <= MAX_GRID_DIMENSION && node.gridCols > 0 && node.gridCols <= MAX_GRID_DIMENSION)
+      check(validRatios(node.rowRatios, node.gridRows) && validRatios(node.colRatios, node.gridCols))
+    }
     const chain = new Set<string>()
     let current = node
     while (!seen.has(current.nodeId)) {
@@ -145,21 +163,52 @@ function validateLayout(state: LayoutState) {
       chain.add(current.nodeId)
       const parent = state.nodes[current.parentId]
       check(parent && parent.workspaceId === node.workspaceId && parent.kind !== NodeKind.LEAF)
-      if (parent.kind === NodeKind.GRID)
-        check(parseGridCellPosition(current.position, parent.gridRows, parent.gridCols) !== null)
+      if (parent.kind === NodeKind.GRID) {
+        const cell = parseGridCellPosition(current.position, parent.gridRows, parent.gridCols)
+        check(cell !== null)
+        let occupied = occupiedGridCells.get(parent.nodeId)
+        if (!occupied) {
+          occupied = new Set()
+          occupiedGridCells.set(parent.nodeId, occupied)
+        }
+        check(!occupied.has(cell))
+        occupied.add(cell)
+      }
       current = parent
     }
     for (const id of chain)
       seen.add(id)
   }
-  let remaining = Number(DEFAULT_MAX_MESSAGE_SIZE)
+  const checkedParents = new Set<string>()
   for (const tab of Object.values(state.tabs)) {
-    remaining -= tab.position.length
-    check(remaining >= 0 && Object.hasOwn(state.workspaces, tab.workspaceId))
+    check(Object.hasOwn(state.workspaces, tab.workspaceId))
     // The projection can retain a temporarily unresolved placement. A known
     // destination must belong to the same workspace.
     const tile = state.nodes[tab.tileId]
     check(!tile || (tile.workspaceId === tab.workspaceId && tile.kind === NodeKind.LEAF))
+    if (tab.nativeRootAgentId) {
+      check(tab.tabType === TabType.AGENT && !tab.parentTabId && tab.nativeRootAgentId !== tab.tabId && validId(tab.workerId))
+      // A filtered layout can omit the root or place it in a different workspace.
+      const nativeRoot = state.tabs[tab.nativeRootAgentId]
+      check(!nativeRoot || (isOrdinaryTab(nativeRoot) && nativeRoot.tabType === TabType.AGENT && nativeRoot.workerId === tab.workerId))
+      continue
+    }
+    if (!tab.parentTabId || checkedParents.has(tab.tabId))
+      continue
+    const chain = new Set<string>()
+    let current = tab
+    while (current.parentTabId && !checkedParents.has(current.tabId)) {
+      check(!chain.has(current.tabId))
+      chain.add(current.tabId)
+      const parent = state.tabs[current.parentTabId]
+      // Preserve unresolved parent links for projection.
+      if (!parent)
+        break
+      check(canParentTab(parent) && parent.workspaceId === tab.workspaceId)
+      current = parent
+    }
+    for (const id of chain)
+      checkedParents.add(id)
   }
 }
 
@@ -171,13 +220,14 @@ export function applyLayoutRecords(sync: LayoutSync, records: LayoutRecords, use
     check(baseline.state.userId === userId && sync.rev >= baseline.state.rev)
   }
   const prior = sync.baseId ? baseline!.state : emptyLayoutState(userId)
+  const retained = sync.baseId && records.groups.length ? retainedRankBytes(prior.tabs, records) : 0
   const state: LayoutState = {
     userId,
     rev: sync.rev,
     workspaces: updateRecords(prior.workspaces, records.removedWorkspaceIds, records.workspaces.map(workspaceFromProto), w => w.workspaceId),
     nodes: updateRecords(prior.nodes, records.removedNodeIds, records.nodes.map(nodeFromProto), n => n.nodeId),
     floatingWindows: updateRecords(prior.floatingWindows, records.removedWindowIds, records.floatingWindows.map(floatingWindowFromProto), w => w.windowId),
-    tabs: updateRecords(prior.tabs, records.removedTabIds, expandTabs(records), t => t.tabId),
+    tabs: updateRecords(prior.tabs, records.removedTabIds, expandTabs(records, DEFAULT_MAX_MESSAGE_SIZE - retained), t => t.tabId),
   }
   validateLayout(state)
   return { id: sync.snapshotId, state }

@@ -3,7 +3,8 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerPrivateEventSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { channelInternals, ChannelManagerTestHarness } from './channel.test-support'
+import { channelInternals, ChannelManagerTestHarness, sessionHostOf } from './channel.test-support'
+import { ChannelInbound } from './channelInbound'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
 // These tests run the subscriber on a real ChannelManager, because the decision
@@ -109,6 +110,42 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await vi.advanceTimersByTimeAsync(ms)
     await h.settle()
   }
+
+  it('sends one session delivery for a private batch with two levels', async () => {
+    const onSnapshotStart = vi.fn()
+    const onAgentState = vi.fn()
+    const onEventMeta = vi.fn()
+    const subscription = openWorkerPrivateEventStream({ workerId: 'w1', onSnapshotStart, onAgentState, onEventMeta })
+    try {
+      await advance(0)
+      const [streamId] = liveStreamIds()
+      expect(streamId).toBeDefined()
+      const payload = toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+        rev: 1n,
+        ackedClientSeq: 2n,
+        payload: { case: 'stateBatch', value: {
+          baseCheckpointId: '',
+          catalogs: [{ provider: 1 }],
+          updates: ['first-agent', 'second-agent'].map(agentId => ({
+            update: { case: 'agentState' as const, value: { agentId, provider: 1 as const } },
+          })),
+        } },
+      }))
+
+      // Count the messages where the session worker and client consume them.
+      using command = vi.spyOn(sessionHostOf(h.mgr).endpoint()!, 'handleCommand')
+      using delivery = vi.spyOn(ChannelInbound.prototype, 'deliver')
+      await h.sendStreamMessageFromWorker(channelId, streamId!, payload)
+      expect(command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'inbound', channelId }))
+      expect(delivery).toHaveBeenCalledExactlyOnceWith(channelId, streamId, expect.objectContaining({ case: 'stream' }))
+      expect(onSnapshotStart.mock.calls).toEqual([[false]])
+      expect(onAgentState.mock.calls.map(([agent]) => agent.agentId)).toEqual(['first-agent', 'second-agent'])
+      expect(onEventMeta.mock.calls).toEqual([[{ rev: 1n, ackedClientSeq: 2n }]])
+    }
+    finally {
+      subscription.close()
+    }
+  })
 
   it('accepts the matching resume marker once and discards a partial resume', async () => {
     const onSnapshotStart = vi.fn()

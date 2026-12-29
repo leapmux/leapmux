@@ -20,6 +20,7 @@ import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/le
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { CatalogFallbackReceipt } from '~/hooks/useWorkspaceConnection'
 import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
@@ -676,10 +677,13 @@ export const AppShell: Component = () => {
   // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and optionGroups on
   // visible agent composers; Option 1b WatchWorkerPrivateEvents owns all other
   // tab metadata.
-  const [missingCatalogs, setMissingCatalogs] = createStore<Record<string, string | undefined>>({})
+  const [missingCatalogs, setMissingCatalogs] = createStore<Record<string, CatalogFallbackReceipt | undefined>>({})
   onCleanup(onStorageAccountChange(() => setMissingCatalogs(reconcile({}))))
   useTabHydrators({
-    needsCatalog: (agentId, workerId) => missingCatalogs[agentId] === workerId,
+    catalogFallbackReplayId: (agentId, workerId) => {
+      const receipt = missingCatalogs[agentId]
+      return receipt?.workerId === workerId ? receipt.replayId : undefined
+    },
     activeTab,
     hubUserId,
     view: tabView,
@@ -891,7 +895,7 @@ export const AppShell: Component = () => {
 
   // Streaming connection management (FULL content for visible tabs and active Quake panels)
   const workspaceConnection = useWorkspaceConnection({
-    setCatalogFallback: (agentId, workerId) => setMissingCatalogs(agentId, workerId),
+    setCatalogFallback: (agentId, receipt) => setMissingCatalogs(agentId, receipt),
     chatStore,
     agentInputQueueStore,
     view: tabView,
@@ -2483,18 +2487,21 @@ export const AppShell: Component = () => {
         : undefined)
       if (source) {
         const { payload, artifactDetails, artifactGroupDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        if (!ownsDestination(link) || sourceTabFor(link)?.id !== source.id)
+          return false
+        const owner = { workerId: link.workerId, type: source.type }
         const pin = tabPayloadView(payload, artifactDetails, artifactGroupDetails)
         if (isArtifactGroupLink(link)) {
           if (pin?.kind !== 'artifactGroup')
             return false
-          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
+          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin), { source: owner })
           if (pin.address.ref?.groupId === link.groupId)
             authorizedSourceTabId = source.id
         }
         else {
           if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
             return false
-          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
+          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin), { source: owner })
           authorizedSourceTabId = source.id
         }
       }

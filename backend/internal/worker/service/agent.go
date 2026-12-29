@@ -1313,23 +1313,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// The lookup binds the caller as half the (user_id, tab_id) key, so a
 		// tab id another user minted resolves to NOT_FOUND rather than to
 		// their row -- which is the whole reason the store is owner-keyed.
-		payload, err := svc.TabPayloads.Get(ctx, caller.UserID.String(), r.GetTabId())
+		payload, err := svc.TabPayloads.getForCaller(ctx, caller, r.GetTabId())
 		if err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendNotFoundError(sender, "tab payload not found")
 				return
 			}
-			sendInternalError(sender, err.Error())
-			return
-		}
-		// The same per-kind gate the private-event stream applies. Without it
-		// this one-shot read hands a file:read-only caller the agent id, the
-		// message seq and the title of an IMAGE payload that the stream
-		// withholds -- one route open and the other shut is not a gate.
-		// A payload this binary cannot parse fails closed, as it does there.
-		tabType, err := tabPayloadType(payload)
-		if err != nil || !callerReadsTabType(caller, tabType) {
-			sendNotFoundError(sender, "tab payload not found")
+			sendInternalError(sender, "could not read the tab payload")
 			return
 		}
 		details, err := svc.TabPayloads.viewerDetails(ctx, caller.UserID, payload)

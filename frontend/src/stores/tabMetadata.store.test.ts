@@ -194,6 +194,19 @@ describe('tabMetadata', () => {
       expect(store.get('viewer')?.artifactOriginAgentId).toBe('agent-b')
     })
 
+    it.each(['revoke', 'snapshot'])('keeps a streamed artifact subject to %s after merging a unary response', (mode) => {
+      const store = createTabMetadataStore()
+      const source = { workerId: 'w', type: TabType.ARTIFACT }
+      store.patchPayload('viewer', { artifactOriginAgentId: 'agent' }, { source })
+      store.patchPayload('viewer', { artifactRevisionOrdinal: 2n })
+      expect(store.get('viewer')?.artifactRevisionOrdinal).toBe(2n)
+      if (mode === 'revoke')
+        store.revokePayload('w', 'viewer', TabType.ARTIFACT, undefined)
+      else
+        store.reconcilePayloads('w', new Set(), {})
+      expect(store.get('viewer')).toBeUndefined()
+    })
+
     it('writes an option-group array whose groups changed', () => {
       const m = createTabMetadataStore()
       m.patch('a1', {

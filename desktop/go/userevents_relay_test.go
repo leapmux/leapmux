@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,8 +19,14 @@ import (
 // test ends, so a relay dialed against it stays live for ownership assertions.
 func userEventsTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return userEventsTestServerWithHandshake(t, func(*http.Request) {})
+}
+
+func userEventsTestServerWithHandshake(t *testing.T, onHandshake func(*http.Request)) *httptest.Server {
+	t.Helper()
 	server := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"userevents-relay"}})
+		onHandshake(r)
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay}})
 		if err != nil {
 			return
 		}

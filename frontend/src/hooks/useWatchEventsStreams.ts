@@ -74,12 +74,15 @@ interface WorkerStream {
   abort: AbortController
 }
 
+type ReplayRetirementReason = 'removed' | 'rejected' | 'closed' | 'replaced' | 'shutdown'
+
 export interface UseWatchEventsStreamsOpts {
   view: TabView
   plans: () => Map<string, WatchPlan>
   onEvent: (workerId: string, resp: WatchEventsResponse, handle: WatchEventsHandle) => void
   onTerminalInterestChanged?: (workerId: string, ids: ReadonlySet<string>) => void
   onHandleRetired?: (handle: WatchEventsHandle) => void
+  onBeforeUnload?: () => void
   onAgentInterestApplied?: (handle: WatchEventsHandle, fullAgentIds: ReadonlyMap<string, bigint>, workerId: string) => void
   /** Report accepted FULL promotions to the caller that loads or refreshes messages. */
   onPromoted: (workerId: string, agentIds: string[]) => void
@@ -87,7 +90,7 @@ export interface UseWatchEventsStreamsOpts {
   readAgentReplay?: (agentId: string) => WatchAgentEntry
   onReplayRequested?: (workerId: string, replayId: bigint, entries: readonly WatchAgentEntry[], identities: ReadonlyMap<string, string>, signals: ReadonlyMap<string, AbortSignal>) => void
   onAgentReplayRejected?: (workerId: string, agentId: string, replayId: bigint, reason: WatchRejectionReason) => void
-  onReplayRetired?: (workerId: string, replayId: bigint, agentIds: readonly string[], reason: 'removed' | 'rejected' | 'closed' | 'replaced') => void
+  onReplayRetired?: (workerId: string, replayId: bigint, agentIds: readonly string[], reason: ReplayRetirementReason) => void
 }
 
 /**
@@ -157,7 +160,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   /**
    * Retire only the specified receipts. Group the callback by each exact request ID.
    */
-  function retireReplays(workerId: string, s: WorkerStream, agentIds: readonly string[], reason: 'removed' | 'rejected' | 'closed' | 'replaced', requestId?: bigint): void {
+  function retireReplays(workerId: string, s: WorkerStream, agentIds: readonly string[], reason: ReplayRetirementReason, requestId?: bigint): void {
     const groups = new Map<bigint, string[]>()
     for (const agentId of agentIds) {
       const receipt = s.replayRequests.get(agentId)
@@ -178,7 +181,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   function allocateUpdateId(workerId: string): bigint | null {
     if (updateId === (1n << 64n) - 1n) {
       log.warn('The watch request ID range is exhausted.', { workerId })
-      cancelWorker(workerId)
+      cancelWorker(workerId, 'closed')
       return null
     }
     updateId++
@@ -630,7 +633,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     sendUpdate(workerId, plan)
   }
 
-  function cancelWorker(workerId: string, reason: 'removed' | 'closed' = 'closed'): void {
+  function cancelWorker(workerId: string, reason: 'removed' | 'closed' | 'shutdown'): void {
     const s = streams.get(workerId)
     if (!s)
       return
@@ -675,21 +678,19 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     batch(() => reconnectBackoff.cancelAll())
   }))
 
-  onCleanup(() => {
+  function cancelAllWorkers(): void {
     reconnectBackoff.cancelAll()
-    for (const workerId of [
-      ...streams.keys(),
-    ])
-      cancelWorker(workerId)
-  })
-
-  // A page refresh can omit Solid cleanup. Cancel open streams on unload also.
-  const onBeforeUnload = () => {
-    for (const workerId of [
-      ...streams.keys(),
-    ])
-      cancelWorker(workerId)
+    for (const workerId of [...streams.keys()])
+      cancelWorker(workerId, 'shutdown')
   }
+  onCleanup(cancelAllWorkers)
+
+  // A page refresh can omit Solid cleanup. Retire receipts without starting
+  // recovery, then abort reads that an earlier stream failure already started.
+  const onBeforeUnload = () => batch(() => {
+    cancelAllWorkers()
+    opts.onBeforeUnload?.()
+  })
   window.addEventListener('beforeunload', onBeforeUnload)
   onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload))
 

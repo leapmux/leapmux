@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/browser"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -442,43 +443,39 @@ func (s *TabPayloadStore) linkTabToWorktreeUsing(ctx context.Context, q *db.Quer
 
 // Get returns the stored payload for a tab, or ErrTabPayloadNotFound if absent.
 //
-// The whole payload comes back at once rather than through a path-only read plus
-// a second working-dir read: it is one fact about one tab, and the two callers
-// (the GetTabPayload handler answering a client, getTabWorkingDir answering the
-// git paths) would otherwise be able to observe halves of it from different rows
-// across a concurrent re-register.
-//
-// A blank userID is refused rather than bound: worker_tab_payloads is keyed by
-// (user_id, tab_id), so the owner is half the identity of the row being read.
-// Register never writes a blank owner, so no legitimate row can be reached with
-// one -- but binding it would turn a caller that lost track of the tenant into a
-// silent lookup against whatever rows a future blank-owner write left behind.
-// Mirrors Register's own required-field guard.
-//
-// The refusal goes through userid.New rather than a hand-written `== ""` so it
-// is the SAME guard the hub dialects bind their owner columns through -- the
-// repo-wide store-bind rule in internal/audit recognises a minted-or-refused id
-// and nothing else. Callers hold the owner as a plain string here (the handler
-// projects its userid.UserID, the reconciler reads a column), so New is the
-// spelling of that guard on this side; owner.String() is the unwrap.
-//
-// The tabID check folds into the same disjunct: the audit rule walks `||`
-// operands, so one refusal reads as one statement. (It did not always -- the
-// rule once matched a bare `!ok` only, and this guard was split in two purely
-// to stay visible to it.)
+// Read the payload and working directory from one row. A concurrent
+// registration can replace the row between two reads.
 func (s *TabPayloadStore) Get(ctx context.Context, userID, tabID string) (*leapmuxv1.TabPayload, error) {
-	owner, ok := userid.New(userID)
-	if !ok || tabID == "" {
-		return nil, fmt.Errorf("get tab payload: required field empty")
-	}
-	row, err := s.q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner.String(), TabID: tabID})
+	row, err := s.readRow(ctx, userID, tabID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrTabPayloadNotFound
-		}
 		return nil, err
 	}
 	return decodeTabPayload(row.Payload)
+}
+
+func (s *TabPayloadStore) readRow(ctx context.Context, userID, tabID string) (db.WorkerTabPayload, error) {
+	owner, ok := userid.New(userID)
+	if !ok || tabID == "" {
+		return db.WorkerTabPayload{}, errors.New("get tab payload: required field empty")
+	}
+	row, err := s.q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner.String(), TabID: tabID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, ErrTabPayloadNotFound
+	}
+	return row, err
+}
+
+// Check the stored kind before decoding, on the same row as the payload.
+// A malformed row outside the caller's scope must look absent.
+func (s *TabPayloadStore) getForCaller(ctx context.Context, caller channel.Caller, tabID string) (*leapmuxv1.TabPayload, error) {
+	row, err := s.readRow(ctx, caller.UserID.String(), tabID)
+	if err != nil {
+		return nil, err
+	}
+	if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
+		return nil, ErrTabPayloadNotFound
+	}
+	return decodeStoredTabPayload(row.Payload, row.TabType)
 }
 
 // TabTypeOf reports which kind of tab a stored payload belongs to, without
@@ -490,15 +487,8 @@ func (s *TabPayloadStore) Get(ctx context.Context, userID, tabID string) (*leapm
 // Returns ErrTabPayloadNotFound when no row exists, so a caller can tell "this
 // tab is an IMAGE tab" from "this tab is already closed".
 func (s *TabPayloadStore) TabTypeOf(ctx context.Context, userID, tabID string) (leapmuxv1.TabType, error) {
-	owner, ok := userid.New(userID)
-	if !ok || tabID == "" {
-		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, fmt.Errorf("tab type of: required field empty")
-	}
-	row, err := s.q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner.String(), TabID: tabID})
+	row, err := s.readRow(ctx, userID, tabID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, ErrTabPayloadNotFound
-		}
 		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, err
 	}
 	return leapmuxv1.TabType(row.TabType), nil
@@ -512,6 +502,22 @@ func decodeTabPayload(blob []byte) (*leapmuxv1.TabPayload, error) {
 	payload := &leapmuxv1.TabPayload{}
 	if err := proto.Unmarshal(blob, payload); err != nil {
 		return nil, fmt.Errorf("unmarshal tab payload: %w", err)
+	}
+	return payload, nil
+}
+
+// The priority and bulk readers must agree on the kind that determines read access.
+func decodeStoredTabPayload(blob []byte, storedKind int64) (*leapmuxv1.TabPayload, error) {
+	payload, err := decodeTabPayload(blob)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := tabPayloadType(payload)
+	if err != nil {
+		return nil, err
+	}
+	if int64(kind) != storedKind {
+		return nil, errors.New("stored tab type does not match the payload")
 	}
 	return payload, nil
 }
@@ -590,18 +596,12 @@ func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.
 		if r.TabID == priorityID {
 			result.priorityPresent = true
 		}
-		payload, err := decodeTabPayload(r.Payload)
-		var kind leapmuxv1.TabType
-		if err == nil {
-			kind, err = tabPayloadType(payload)
-		}
-		if err != nil || int64(kind) != r.TabType {
-			if allowed == nil || allowed(leapmuxv1.TabType(r.TabType)) {
-				result.incomplete = true
-			}
+		if allowed != nil && !allowed(leapmuxv1.TabType(r.TabType)) {
 			continue
 		}
-		if allowed != nil && !allowed(kind) {
+		payload, err := decodeStoredTabPayload(r.Payload, r.TabType)
+		if err != nil {
+			result.incomplete = true
 			continue
 		}
 		tabIDs = append(tabIDs, r.TabID)

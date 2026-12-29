@@ -2043,10 +2043,16 @@ func TestWatchEventsInitialPage(t *testing.T) {
 					completed++
 				}
 				if event.GetInitialReplayFailed() != nil {
+					if failed {
+						assert.Equal(t, 1, queue, "the queue must precede refusal")
+					}
 					refusals++
 					refusal = event.GetInitialReplayFailed()
 				}
 				if event.GetInputQueueChanged() != nil {
+					if mode != "oversize" {
+						assert.NotNil(t, page, "the page must precede the queue")
+					}
 					queue++
 					assert.Len(t, event.GetInputQueueChanged().GetSnapshot().GetItems(), 1)
 				}

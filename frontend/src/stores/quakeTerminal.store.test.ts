@@ -19,8 +19,12 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const disposeInstance = vi.fn()
+const getTerminalInstance = vi.fn()
+const listenDeactivated = vi.fn<(fn: (id: string) => void) => () => void>(() => vi.fn())
 vi.mock('~/components/terminal/TerminalView', () => ({
   disposeTerminalInstance: (...args: unknown[]) => disposeInstance(...args),
+  getTerminalInstance: (id: string) => getTerminalInstance(id),
+  addTerminalDeactivatedListener: (fn: (id: string) => void) => listenDeactivated(fn),
 }))
 
 const warnToast = vi.fn()
@@ -100,6 +104,7 @@ function setup(closeDelayMs = 0, mutatable = true) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getTerminalInstance.mockReset()
   listTerminals.mockResolvedValue({ terminals: [], verdicts: [] })
   openTerminal.mockResolvedValue({ terminalId: 'quake-1', title: 'Terminal Alpha' })
 })
@@ -466,6 +471,42 @@ describe('createQuakeTerminalStore', () => {
       dispose()
     })
 
+    it('releases the exited terminal when another view disposes xterm before parsing', async () => {
+      vi.useFakeTimers()
+      const { store, dispose } = setup()
+      await store.open(AGENT)
+      const write = vi.fn<(data: string, callback: () => void) => void>()
+      getTerminalInstance.mockReturnValueOnce({ terminal: { write } })
+
+      store.handleShellExit('quake-1')
+      expect(store.entryFor(KEY)?.open).toBe(false)
+      expect(disposeInstance).not.toHaveBeenCalled()
+      listenDeactivated.mock.calls[0]![0]('quake-1')
+      await Promise.resolve()
+
+      expect(store.entryFor(KEY)).toBeUndefined()
+      expect(disposeInstance).toHaveBeenCalledExactlyOnceWith('quake-1', { captureScreen: false })
+      write.mock.calls[0]![1]()
+      await Promise.resolve()
+      expect(disposeInstance).toHaveBeenCalledOnce()
+      dispose()
+    })
+
+    it('ignores a queued xterm callback after the owner is disposed', async () => {
+      vi.useFakeTimers()
+      const { store, dispose } = setup()
+      await store.open(AGENT)
+      const write = vi.fn<(data: string, callback: () => void) => void>()
+      getTerminalInstance.mockReturnValueOnce({ terminal: { write } })
+
+      store.handleShellExit('quake-1')
+      dispose()
+      write.mock.calls[0]![1]()
+      await vi.runAllTimersAsync()
+
+      expect(disposeInstance).not.toHaveBeenCalled()
+    })
+
     // Not the "press Enter to restart" contract a terminal TAB has: the next
     // open misses the worker's directory lookup and spawns a fresh shell.
     it('lets the next open start a new shell', async () => {
@@ -502,6 +543,24 @@ describe('createQuakeTerminalStore', () => {
       expect(store.entryFor(KEY)?.open).toBe(true)
       expect(store.entryFor(KEY)?.terminalId).toBe('quake-2')
       expect(disposeInstance).toHaveBeenCalledWith('quake-1', { captureScreen: false })
+      dispose()
+    })
+
+    it('ignores duplicate exits while a reopened panel waits for its replacement shell', async () => {
+      vi.useFakeTimers()
+      const { store, dispose } = setup(300)
+      await store.open(AGENT)
+      store.handleShellExit('quake-1')
+      store.toggle(AGENT)
+      openTerminal.mockResolvedValue({ terminalId: 'quake-2', title: 'Terminal Bravo' })
+
+      await vi.advanceTimersByTimeAsync(150)
+      store.handleShellExit('quake-1')
+      expect(store.entryFor(KEY)?.open).toBe(true)
+      await vi.advanceTimersByTimeAsync(150)
+
+      expect(store.entryFor(KEY)?.terminalId).toBe('quake-2')
+      expect(disposeInstance).toHaveBeenCalledExactlyOnceWith('quake-1', { captureScreen: false })
       dispose()
     })
 

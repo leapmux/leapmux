@@ -414,7 +414,22 @@ for (const source of ['CLI', 'browser store'] as const) {
     expect(new TextDecoder().decode((await readExactSource()).chunk)).toBe(SOURCE)
 
     const { layouts, decoded } = layoutHistory
+    const presence = ({ state }: LayoutBaseline) => ({
+      agent: Boolean(state.tabs[agentId]),
+      viewer: Boolean(state.tabs[viewerTabId]),
+      window: Boolean(state.floatingWindows[window.id]),
+    })
+    const open = { agent: true, viewer: true, window: true }
+    const closed = { agent: false, viewer: false, window: false }
+    await expect.poll(() => layouts.length && presence(layouts.at(-1)!)).toEqual(open)
     const initial = layouts.length
+    const transitions = () => layouts.slice(initial).flatMap((layout, offset) => {
+      const before = presence(layouts[initial + offset - 1]!)
+      const after = presence(layout)
+      return before.agent !== after.agent || before.viewer !== after.viewer || before.window !== after.window
+        ? [{ before, after }]
+        : []
+    })
     await page.reload()
     await expect.poll(() => layouts.length).toBeGreaterThan(initial)
     await expect(frame).toBeVisible()
@@ -434,8 +449,7 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(tabById(page, agentId)).toBeVisible()
       await expect(tabById(page, viewerTabId)).toBeVisible()
       await decoded()
-      const deltaClosesViewer = (d: LayoutBaseline, index: number) => index >= initial && !!layouts[index - 1]?.state.tabs[viewerTabId] && !d.state.tabs[viewerTabId]
-      expect(layouts.filter(deltaClosesViewer)).toHaveLength(0)
+      expect(transitions()).toEqual([])
 
       if (source === 'CLI')
         await runCLI(cli, argv)
@@ -445,10 +459,7 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(tabById(page, agentId)).toHaveCount(0)
       await expect(tabById(page, viewerTabId)).toHaveCount(0)
       await decoded()
-      const commits = layouts.filter(deltaClosesViewer)
-      expect(commits).toHaveLength(1)
-      expect(commits[0]?.state.tabs[agentId]).toBeUndefined()
-      expect(commits[0]?.state.floatingWindows[window.id]).toBeUndefined()
+      await expect.poll(transitions).toEqual([{ before: open, after: closed }])
       await restartWorker(separateHubWorker)
       await retryUntilPass(async () => {
         const session = await getTestChannel(hubUrl, adminToken)

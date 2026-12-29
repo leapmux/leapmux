@@ -59,12 +59,19 @@ func (svc *Service) checkoutRoot(ctx context.Context, dir string) (string, leapm
 	case <-pool.ctx.Done():
 	}
 	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	// Publication and timeout can both wake this waiter. The pool lock
+	// orders publication against the decision to abandon the probe.
+	select {
+	case <-probe.done:
+		return probe.root, probe.discovery
+	default:
+	}
 	probe.waiters--
 	if probe.waiters == 0 && pool.active[dir] == probe {
 		delete(pool.active, dir)
 		probe.cancel()
 	}
-	pool.mu.Unlock()
 	return "", leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_INDETERMINATE
 }
 

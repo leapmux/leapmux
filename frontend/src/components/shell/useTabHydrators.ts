@@ -2,7 +2,8 @@ import type { HubUserId } from '~/lib/browserStorage'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
-import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { createStore } from 'solid-js/store'
 import { workerAgent } from '~/api/workerRpc'
 import { MAX_CHECKOUT_ROOT_PATHS } from '~/generated/contracts/wire'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -17,25 +18,6 @@ import { readCheckoutRoots } from './fileTabCheckout'
 
 /** No axis is in flight. Shared so the common case allocates nothing. */
 const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()
-
-function createKeySet() {
-  const [keys, setKeys] = createSignal<ReadonlySet<string>>(new Set())
-  return {
-    has: (key: string): boolean => keys().has(key),
-    add: (items: Iterable<string>): void => {
-      setKeys((prev) => {
-        let next: Set<string> | undefined
-        for (const key of items) {
-          if (prev.has(key))
-            continue
-          next ??= new Set(prev)
-          next.add(key)
-        }
-        return next ?? prev
-      })
-    },
-  }
-}
 
 /**
  * Lazy per-tab metadata hydrators for fields that Option 1b
@@ -53,7 +35,7 @@ function createKeySet() {
  * `GetTabPayload` loops.
  */
 export interface UseTabHydratorsOpts {
-  needsCatalog?: (agentId: string, workerId: string) => boolean
+  catalogFallbackReplayId: (agentId: string, workerId: string) => bigint | undefined
   activeTab?: () => Tab | null
   /**
    * The raw Hub user id the session authenticates as; undefined until it
@@ -111,153 +93,156 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       : undefined
   }
 
-  const hydrationKey = (tab: Tab): string => JSON.stringify([tab.type, tab.workerId, tab.id])
   const isHydrated = (tabId: string): boolean => opts.metadata.get(tabId)?.hydrated === true
-  const optionGroupsResolved = createKeySet()
 
-  interface BatchResult {
-    resolved: Set<string>
-    verdicts: readonly { tabId: string, status: TabHydrationStatus }[]
-  }
-  interface BatchedSpec {
-    predicate: (tab: Tab) => boolean
-    fetchBatch: (workerId: string, tabs: Tab[]) => Promise<BatchResult>
+  interface CatalogRead {
+    tab: Tab
+    replayId: bigint
   }
 
-  function hydrateCatalogs(spec: BatchedSpec): void {
-    const inflight = new Set<string>()
-    const retry = createExponentialBackoff<string>({ initialMs: 500, maxMs: 10_000, maxAttempts: 8 })
-    onCleanup(() => retry.cancelAll())
+  const tabCatalogKey = (tab: Tab) => JSON.stringify([tab.workerId, tab.id])
+  const catalogReadKey = ({ tab, replayId }: CatalogRead) => JSON.stringify([tab.workerId, tab.id, replayId.toString()])
+  const [resolvedCatalogs, setResolvedCatalogs] = createStore<Record<string, bigint | undefined>>({})
+  const catalogInflight = new Set<string>()
+  const catalogRetry = createExponentialBackoff<string>({ initialMs: 500, maxMs: 10_000, maxAttempts: 8 })
+  onCleanup(() => catalogRetry.cancelAll())
 
-    const matches = createMemo<{ ids: Set<string>, candidates: Tab[] }>(() => {
-      const candidates: Tab[] = []
-      const ids = new Set<string>()
-      for (const tab of placedTabs()) {
-        if (!spec.predicate(tab))
-          continue
-        candidates.push(tab)
-        ids.add(hydrationKey(tab))
-      }
-      return { ids, candidates }
-    }, {
-      ids: new Set(),
-      candidates: [],
-    }, {
-      equals: (a, b) => sameKeys(a.ids, b.ids),
-    })
+  function catalogRead(tab: Tab): CatalogRead | undefined {
+    if (tab.type !== TabType.AGENT || !tab.workerId || opts.metadata.get(tab.id)?.optionGroups !== undefined)
+      return undefined
+    const replayId = opts.catalogFallbackReplayId(tab.id, tab.workerId)
+    if (replayId === undefined || resolvedCatalogs[tabCatalogKey(tab)] === replayId || opts.isAgentOnScreen?.(tab) === false)
+      return undefined
+    return { tab, replayId }
+  }
 
-    function pendingForWorker(workerId: string): Tab[] {
-      const stillPending: Tab[] = []
-      for (const tab of placedTabs()) {
-        if (tab.workerId === workerId && spec.predicate(tab))
-          stillPending.push(tab)
+  const matchingCatalogs = createMemo(() => {
+    const keys = new Set<string>()
+    const byWorker = new Map<string, CatalogRead[]>()
+    for (const tab of placedTabs()) {
+      const read = catalogRead(tab)
+      if (!read)
+        continue
+      const workerId = tab.workerId!
+      let group = byWorker.get(workerId)
+      if (!group) {
+        group = []
+        byWorker.set(workerId, group)
       }
-      return stillPending
+      group.push(read)
+      keys.add(catalogReadKey(read))
     }
+    return { keys, byWorker }
+  }, {
+    keys: new Set<string>(),
+    byWorker: new Map<string, CatalogRead[]>(),
+  }, {
+    equals: (previous, next) => sameKeys(previous.keys, next.keys),
+  })
 
-    function scheduleBatchRetry(workerId: string): void {
+  function currentCatalogTab(request: CatalogRead) {
+    const tab = resolveTab(request.tab)
+    return tab && catalogRead(tab)?.replayId === request.replayId ? tab : undefined
+  }
+
+  function scheduleCatalogRetry(workerId: string) {
+    catalogRetry.schedule(workerId, () => {
+      const pending = matchingCatalogs().byWorker.get(workerId)
+      if (pending?.length)
+        void hydrateCatalogs(workerId, pending)
+      else
+        catalogRetry.reset(workerId)
+    })
+  }
+
+  async function hydrateCatalogs(workerId: string, requests: CatalogRead[]) {
+    const fresh = requests.filter(request => !catalogInflight.has(catalogReadKey(request)))
+    if (!fresh.length)
+      return
+    const tabIds = fresh.map(({ tab }) => tab.id)
+    for (const request of fresh)
+      catalogInflight.add(catalogReadKey(request))
+
+    try {
+      const landed = watchTabWrites(opts.metadata, tabIds)
+      const response = await workerAgent.listAgents(workerId, { tabIds })
       if (!isCurrent())
         return
-      retry.schedule(workerId, () => {
-        const stillPending = pendingForWorker(workerId)
-        if (stillPending.length === 0) {
-          retry.reset(workerId)
-          return
-        }
-        void runForBatch(workerId, stillPending)
+      const byId = new Map(response.agents.map(agent => [agent.id, agent]))
+      const absent = new Set(response.verdicts.filter(v => v.status === TabHydrationStatus.ABSENT).map(v => v.tabId))
+      const current = fresh.flatMap((request) => {
+        const tab = currentCatalogTab(request)
+        return tab ? [{ tab, replayId: request.replayId }] : []
       })
-    }
-
-    async function runForBatch(workerId: string, tabs: Tab[]): Promise<void> {
-      const fresh = tabs.filter(t => !inflight.has(hydrationKey(t)))
-      if (fresh.length === 0)
+      if (!current.length)
         return
-      for (const t of fresh)
-        inflight.add(hydrationKey(t))
-      let pending: Tab[]
-      try {
-        const result = await spec.fetchBatch(workerId, fresh)
-        if (!isCurrent())
-          return
-        const verdict = new Map(result.verdicts.map(v => [v.tabId, v.status]))
-        const retiredKeys: string[] = []
-        for (const t of fresh) {
-          if (resolveTab(t) && (result.resolved.has(t.id) || verdict.get(t.id) === TabHydrationStatus.ABSENT))
-            retiredKeys.push(hydrationKey(t))
-        }
-        if (retiredKeys.length > 0)
-          optionGroupsResolved.add(retiredKeys)
-        pending = fresh.filter(t =>
-          !result.resolved.has(t.id) && verdict.get(t.id) !== TabHydrationStatus.ABSENT)
-      }
-      catch {
-        scheduleBatchRetry(workerId)
-        return
-      }
-      finally {
-        for (const t of fresh)
-          inflight.delete(hydrationKey(t))
-      }
-
-      if (pending.length === 0) {
-        retry.reset(workerId)
-        return
-      }
-      scheduleBatchRetry(workerId)
-    }
-
-    const lastGroupIds = new Map<string, Set<string>>()
-
-    createEffect(() => {
-      const { candidates } = matches()
-      const byWorker = new Map<string, Tab[]>()
-      for (const tab of candidates) {
-        const wid = tab.workerId
-        if (!wid)
-          continue
-        let group = byWorker.get(wid)
-        if (!group) {
-          group = []
-          byWorker.set(wid, group)
-        }
-        group.push(tab)
-      }
-      for (const [wid, group] of byWorker) {
-        const ids = new Set(group.map(t => t.id))
-        if (!sameKeys(lastGroupIds.get(wid) ?? new Set<string>(), ids))
-          retry.reset(wid)
-        lastGroupIds.set(wid, ids)
-        void runForBatch(wid, group)
-      }
-      for (const wid of [
-        ...lastGroupIds.keys(),
-      ]) {
-        if (!byWorker.has(wid))
-          lastGroupIds.delete(wid)
-      }
-    })
-
-    if (opts.onlineWorkerIds) {
-      let wasOnline: ReadonlySet<string> = new Set()
-      createEffect(() => {
-        const online = opts.onlineWorkerIds!()
-        const cameOnline = [...online].filter(id => !wasOnline.has(id))
-        wasOnline = online
-        if (cameOnline.length === 0)
-          return
-        untrack(() => {
-          const { candidates } = matches()
-          for (const wid of cameOnline) {
-            const group = candidates.filter(t => t.workerId === wid)
-            if (group.length === 0)
-              continue
-            retry.reset(wid)
-            void runForBatch(wid, group)
+      let retryMissing = false
+      batch(() => {
+        for (const { tab, replayId } of current) {
+          const snapshot = byId.get(tab.id)
+          if (snapshot && !landed.catalog(tab.id) && snapshot.optionGroups.length > 0) {
+            updateSettingsLabelCache(snapshot.agentProvider, snapshot.optionGroups)
+            opts.metadata.patch(tab.id, resolveSettingsTabFields(
+              opts.view.getAgentTab(tab.id),
+              snapshot.optionGroups,
+              opts.settingsPendingAxes?.(tab.id) ?? EMPTY_PENDING_AXES,
+            ))
           }
-        })
+          if (snapshot || absent.has(tab.id))
+            setResolvedCatalogs(tabCatalogKey(tab), replayId)
+          else
+            retryMissing = true
+        }
       })
+      if (retryMissing)
+        scheduleCatalogRetry(workerId)
+      else
+        catalogRetry.reset(workerId)
+    }
+    catch {
+      if (fresh.some(currentCatalogTab))
+        scheduleCatalogRetry(workerId)
+    }
+    finally {
+      for (const request of fresh)
+        catalogInflight.delete(catalogReadKey(request))
     }
   }
+
+  const previousCatalogKeys = new Map<string, Set<string>>()
+  createEffect(() => {
+    const { byWorker } = matchingCatalogs()
+    for (const [workerId, group] of byWorker) {
+      const keys = new Set(group.map(catalogReadKey))
+      if (!sameKeys(previousCatalogKeys.get(workerId) ?? new Set<string>(), keys))
+        catalogRetry.reset(workerId)
+      previousCatalogKeys.set(workerId, keys)
+      void hydrateCatalogs(workerId, group)
+    }
+    for (const workerId of previousCatalogKeys.keys()) {
+      if (!byWorker.has(workerId))
+        previousCatalogKeys.delete(workerId)
+    }
+  })
+
+  let catalogOnline: ReadonlySet<string> = new Set()
+  createEffect(() => {
+    const online = opts.onlineWorkerIds?.()
+    if (!online)
+      return
+    const cameOnline = [...online].filter(id => !catalogOnline.has(id))
+    catalogOnline = online
+    untrack(() => {
+      const { byWorker } = matchingCatalogs()
+      for (const workerId of cameOnline) {
+        const group = byWorker.get(workerId)
+        if (group?.length) {
+          catalogRetry.reset(workerId)
+          void hydrateCatalogs(workerId, group)
+        }
+      }
+    })
+  })
 
   // Rebuild recipients from current placement. New tabs in the same
   // directory can join an outstanding read without a second request.
@@ -370,50 +355,5 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       for (const worker of workers.keys())
         void hydrateCheckouts(worker)
     })
-  })
-
-  // Lazy option_groups loader for visible agent composers that have not yet
-  // received optionGroups via FULL WatchEvents OptionGroupsChanged.
-  hydrateCatalogs({
-    predicate: tab => tab.type === TabType.AGENT
-      && Boolean(tab.workerId)
-      && opts.metadata.get(tab.id)?.optionGroups === undefined
-      && !optionGroupsResolved.has(hydrationKey(tab))
-      && (opts.needsCatalog?.(tab.id, tab.workerId!) ?? true)
-      && (opts.isAgentOnScreen
-        ? opts.isAgentOnScreen(tab)
-        : true),
-    fetchBatch: async (workerId, tabs) => {
-      const landed = watchTabWrites(opts.metadata, tabs.map(t => t.id))
-      const resp = await workerAgent.listAgents(workerId, {
-        tabIds: tabs.map(t => t.id),
-      })
-      if (!isCurrent()) {
-        return {
-          resolved: new Set(),
-          verdicts: [],
-        }
-      }
-      const byId = new Map(resp.agents.map(a => [a.id, a]))
-      const resolved = new Set<string>()
-      for (const requested of tabs) {
-        const tab = resolveTab(requested)
-        if (!tab)
-          continue
-        const snapshot = byId.get(tab.id)
-        if (!snapshot)
-          continue
-        if (!landed.catalog(tab.id) && snapshot.optionGroups.length > 0) {
-          updateSettingsLabelCache(snapshot.agentProvider, snapshot.optionGroups)
-          opts.metadata.patch(tab.id, resolveSettingsTabFields(
-            opts.view.getAgentTab(tab.id),
-            snapshot.optionGroups,
-            opts.settingsPendingAxes?.(tab.id) ?? EMPTY_PENDING_AXES,
-          ))
-        }
-        resolved.add(tab.id)
-      }
-      return { resolved, verdicts: resp.verdicts }
-    },
   })
 }

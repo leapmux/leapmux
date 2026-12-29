@@ -1036,27 +1036,41 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 func TestTerminalReplayShellIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.WallClockContext(t)
-	svc, _, _ := setupTestService(t)
-	const id = "restart"
-	w := startWatchedShell(ctx, t, svc, id)
+	svc, dispatcher, open := setupTestService(t)
+	defer drainAllInFlight(svc)
+	id := openTerminalViaRPC(t, svc, dispatcher, open, t.TempDir())
+	svc.TerminalStartup.WaitForInFlight()
+	w := newTestWriter()
+	watchTerminal(svc, id, w)
 	a := svc.Terminals.ShellStatus(id).InstanceID
+	require.NotEmpty(t, a)
 	svc.Terminals.StopTerminal(id)
 	svc.Terminals.WaitForExit(id)
 	row, err := svc.terminalCatalog().get(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, a, svc.terminalStateLevel(&row, 0).GetShellInstanceId())
+	recorder := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 	stalled := newStallingWriter(t, svc, "stalled")
+	defer stalled.releaseSend()
 	svc.replayTerminalCatchUp(newReplaySink(stalled, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
 	select {
 	case <-stalled.parked:
 	case <-ctx.Done():
 		t.Fatal("no replay")
 	}
-	require.NoError(t, svc.Terminals.RestartTerminal(ctx, terminal.Options{ID: id, Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Cols: 80, Rows: 24}, 0, svc.makeTerminalOutputFn(id), svc.makeTerminalExitFn()))
-	b := svc.terminalStateLevel(&row, 0)
-	require.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, b.Status)
-	require.NotEmpty(t, b.ShellInstanceId)
-	require.NotEqual(t, a, b.ShellInstanceId)
+	restart := newTestWriter()
+	dispatchRestart(dispatcher, id, restart)
+	require.Empty(t, restart.errors)
+	require.Len(t, restart.responses, 1)
+	waitPrivateTerminalStatus(t, recorder, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY)
+	b := svc.Terminals.ShellStatus(id).InstanceID
+	require.NotEmpty(t, b)
+	require.NotEqual(t, a, b)
+	require.True(t, slices.ContainsFunc(recorder.snapshot(), func(event *leapmuxv1.WorkerPrivateEvent) bool {
+		level := event.GetStateUpdate().GetTerminalState()
+		return level.GetTerminalId() == id && level.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY && level.GetShellInstanceId() == b
+	}), "the private READY must identify the running replacement shell")
+	require.Empty(t, wireTerminalStatuses(stalled.testResponseWriter))
 	stalled.releaseSend()
 	waitForWireTerminalStatuses(t, stalled.testResponseWriter, 1)
 	last := func(w *testResponseWriter) *leapmuxv1.TerminalEvent {
@@ -1067,6 +1081,6 @@ func TestTerminalReplayShellIdentity(t *testing.T) {
 	}
 	assert.Equal(t, a, last(stalled.testResponseWriter).GetShellInstanceId())
 	svc.stopArchivedTabs(archiveTabSet{terminals: []string{id}})
-	assert.Equal(t, b.ShellInstanceId, last(w).GetShellInstanceId())
+	assert.Equal(t, b, last(w).GetShellInstanceId())
 	assert.Empty(t, svc.derivedTerminalStatusEvent(&terminalRecord{ID: "absent"}, true).event.GetShellInstanceId())
 }

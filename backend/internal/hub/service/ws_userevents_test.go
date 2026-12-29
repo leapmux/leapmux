@@ -441,15 +441,34 @@ func TestUserEventsHandler_RejectsInvalidTopicsAndEnforcesAuthBeforeValidation(t
 	handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Missing required scope returns 403 even with invalid cursor param.
+	// A malformed value must fail even when the other value would request a valid compact bootstrap.
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	ctx := utiltest.WallClockContext(t)
+	socketURL := "ws" + strings.TrimPrefix(server.URL, "http") + contracts.WSRouteUserEvents + "?layout_sync=full&layout_sync=%ZZ"
+	conn, resp, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{
+		HTTPHeader:   fullBearer.authHeader(),
+		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+	})
+	if conn != nil {
+		defer func() { assert.NoError(t, conn.CloseNow()) }()
+	}
+	assert.Error(t, err)
+	if assert.NotNil(t, resp) {
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	}
+
+	// Missing required scope returns 403 even with an invalid cursor parameter.
 	noScopeHandler := service.NewUserEventsHandler(
 		st, hubtestutil.TestSecretHasher(), broadcaster, engine, noScopeBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
 	).WithTokenValidator(noScopeBearer.tv)
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=layout_journal&layout_after_cursor=!!!", nil)
-	req.Header = noScopeBearer.authHeader()
-	noScopeHandler.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusForbidden, rec.Code)
+	for _, cursor := range []string{"!!!", "%ZZ"} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=layout_journal&layout_after_cursor="+cursor, nil)
+		req.Header = noScopeBearer.authHeader()
+		noScopeHandler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+	}
 }
 
 func TestUserEvents_ClientIDValidation(t *testing.T) {
@@ -2087,15 +2106,24 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 		return srv.URL
 	}
 	url := server()
-	open := func(hub string, bearer testBearer, base string, filter ...string) *leapmuxv1.LayoutSync {
+	clientID := id.Generate()
+	openBootstrap := func(hub string, bearer testBearer, base string, filter ...string) *leapmuxv1.UserSyncBootstrap {
 		t.Helper()
-		conn := dialUserEvents(t, ctx, hub, bearer, channelwire.UserEventsOptions{LayoutSync: base, ClientID: id.Generate(), WorkspaceIDs: filter})
+		conn := dialUserEvents(t, ctx, hub, bearer, channelwire.UserEventsOptions{LayoutSync: base, ClientID: clientID, WorkspaceIDs: filter})
 		boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
 		require.NotEmpty(t, boot.GetSubscriberClientId())
 		require.NotNil(t, boot.GetLayoutSync())
-		return boot.LayoutSync
+		return boot
 	}
-	first := open(url, owner, "full")
+	open := func(hub string, bearer testBearer, base string, filter ...string) *leapmuxv1.LayoutSync {
+		t.Helper()
+		return openBootstrap(hub, bearer, base, filter...).GetLayoutSync()
+	}
+	ownerID := userid.MustNew(user.ID)
+	require.NoError(t, st.UserSync().UpsertClientAck(ctx, ownerID, clientID+":layout", 7, time.Now()))
+	firstBoot := openBootstrap(url, owner, "full")
+	require.Equal(t, map[string]uint64{"layout": 7}, firstBoot.GetAckedClientSeqs())
+	first := firstBoot.LayoutSync
 	require.Len(t, first.GetRecords().Workspaces, 1)
 	for _, s := range []*leapmuxv1.LayoutSync{open(url, owner, id.Generate()), open(url, reduced, first.SnapshotId), open(server(), owner, first.SnapshotId)} {
 		assert.Empty(t, s.BaseId)
@@ -2105,11 +2133,15 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 		assert.Empty(t, s.BaseId)
 		assert.Zero(t, proto.Size(s.GetRecords()))
 	}
-	for range 2 {
-		resumed := open(url, owner, first.SnapshotId)
+	for _, seq := range []uint64{11, 15} {
+		require.NoError(t, st.UserSync().UpsertClientAck(ctx, ownerID, clientID+":layout", seq, time.Now()))
+		boot := openBootstrap(url, owner, first.SnapshotId)
+		resumed := boot.LayoutSync
 		assert.Equal(t, first.SnapshotId, resumed.BaseId)
 		assert.NotEqual(t, first.SnapshotId, resumed.SnapshotId)
 		assert.Zero(t, proto.Size(resumed.GetRecords()))
+		assert.Equal(t, firstBoot.GetSubscriberClientId(), boot.GetSubscriberClientId())
+		assert.Equal(t, map[string]uint64{"layout": seq}, boot.GetAckedClientSeqs())
 	}
 	extra := id.Generate()
 	filtered := open(url, owner, "full", ws.WorkspaceId, extra)

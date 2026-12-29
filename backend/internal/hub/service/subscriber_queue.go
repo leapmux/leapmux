@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -90,7 +91,7 @@ func (m *marshaledUserEvent) Bytes() ([]byte, error) {
 
 func (m *marshaledUserEvent) WireSize() int64 {
 	m.marshal()
-	return int64(len(m.bytes))
+	return int64(contracts.LengthPrefixBytes + len(m.bytes))
 }
 
 func (m *marshaledUserEvent) Size() int64 {

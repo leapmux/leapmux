@@ -42,3 +42,23 @@ func TestLayoutCheckpointLimits(t *testing.T) {
 	require.Nil(t, cache.lookup(scope, a.id, 2))
 	require.Zero(t, cache.bytes)
 }
+
+func TestLayoutCheckpointRequiresOwner(t *testing.T) {
+	t.Parallel()
+	cache := layoutCheckpoints{clock: quartz.NewMock(t)}
+	scope := layoutScope{user: userid.MustNew("owner")}
+	empty := layoutScope{}
+	require.False(t, empty.matches(empty))
+	require.False(t, scope.matches(empty))
+	require.False(t, empty.matches(scope))
+	for _, stored := range []string{"", "other", "owner"} {
+		b := &layoutBaseline{id: id.Generate(), snapshot: &leapmuxv1.LayoutStateSnapshot{UserId: stored}}
+		cache.remember(scope, b)
+		require.Nil(t, cache.lookup(empty, b.id, 0))
+		if stored == "owner" {
+			require.Same(t, b, cache.lookup(scope, b.id, 0))
+		} else {
+			require.Nil(t, cache.lookup(scope, b.id, 0))
+		}
+	}
+}

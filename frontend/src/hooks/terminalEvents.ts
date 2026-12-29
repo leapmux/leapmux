@@ -247,6 +247,7 @@ export function handleTerminalNotification(
 // A FULL exit proves that this shell's last bytes reached the client. Private
 // levels identify the current shell, but can precede those bytes on the wire.
 interface TerminalDelivery {
+  privateLevel?: { shell: string, status: TerminalStatus }
   deferred?: { shell: string, quake: boolean }
   drained?: string
 }
@@ -291,15 +292,26 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
 
   function onFullExit(workerId: string, id: string, shell: string) {
     const current = workers.get(workerId)?.get(id)
-    const known = metadata.get(id)?.shellInstanceId
+    const cached = metadata.get(id)
+    const knownShell = current?.privateLevel?.shell ?? cached?.shellInstanceId
+    const status = current?.privateLevel?.status ?? cached?.terminalStatus
     if (current) {
-      if (current.deferred ? current.deferred.shell !== shell : known && known !== shell) {
+      // During startup, wait for a private level to identify the shell. An
+      // exit after an unknown prior exit may also belong to a replacement.
+      const matchesPrivateShell = current.deferred
+        ? current.deferred.shell === shell
+        : knownShell
+          ? knownShell === shell
+          : status !== TerminalStatus.STARTING && status !== TerminalStatus.EXITED
+      if (!matchesPrivateShell) {
         current.drained = shell
         return
       }
-      resetTerminal(workerId, id)
+      delete current.deferred
+      if (current.drained === shell)
+        delete current.drained
     }
-    else if (known && known !== shell) {
+    else if (knownShell && knownShell !== shell) {
       return
     }
     applyShellExit(workerId, id, quakeStore.isQuakeTerminal(id))
@@ -310,6 +322,7 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
     const current = workers.get(workerId)?.get(id)
     if (!current)
       return false
+    current.privateLevel = { shell, status }
     delete current.deferred
     if (status !== TerminalStatus.EXITED) {
       if (status === TerminalStatus.STARTUP_FAILED || (shell && shell !== current.drained))
@@ -326,15 +339,31 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
     return true
   }
 
-  function resetPrivate(workerId: string) {
-    for (const state of workers.get(workerId)?.values() ?? [])
+  function replacePrivateSnapshot(workerId: string) {
+    for (const state of workers.get(workerId)?.values() ?? []) {
       delete state.deferred
+      delete state.privateLevel
+    }
   }
 
-  function resetBoot(workerId: string) {
-    for (const state of workers.get(workerId)?.values() ?? [])
-      delete state.drained
+  function onWorkerBootChanged(workerId: string) {
+    for (const state of workers.get(workerId)?.values() ?? []) {
+      // The replacement snapshot can confirm a shell whose FULL exit arrived
+      // before the bootstrap barrier reported the new boot ID.
+      // An unknown shell ID cannot establish continuity across Worker boots.
+      const shell = state.privateLevel?.shell
+      if (!shell || state.drained !== shell)
+        delete state.drained
+    }
   }
 
-  return { onTerminalInterestChanged, onFullExit, deferPrivateExit, resetTerminal, resetPrivate, resetBoot, clear: () => workers.clear() }
+  function resetWorker(workerId: string) {
+    const current = workers.get(workerId)
+    if (current) {
+      for (const id of current.keys())
+        current.set(id, {})
+    }
+  }
+
+  return { onTerminalInterestChanged, onFullExit, deferPrivateExit, resetTerminal, replacePrivateSnapshot, onWorkerBootChanged, resetWorker, clear: () => workers.clear() }
 }

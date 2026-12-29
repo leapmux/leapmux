@@ -692,7 +692,7 @@ func TestPrivatePayloadPermissions(t *testing.T) {
 		t.Helper()
 		caller := channel.NewCaller(owner, mustScopes(grant))
 		caller.ChannelLifetime = channel.NewChannelLifetime(ctx)
-		events := privateBootstrapFrames(t, dispatcher, caller, &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true, ClientId: "reader"})
+		events := privateBootstrapFrames(t, dispatcher, caller, &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true, ClientId: "reader", PriorityTabId: "hidden"})
 		var ids []string
 		for _, e := range events {
 			for _, u := range e.GetStateBatch().GetUpdates() {
@@ -706,6 +706,8 @@ func TestPrivatePayloadPermissions(t *testing.T) {
 		assert.Equal(t, wantIncomplete, barrier.PayloadsIncomplete)
 		if wantIncomplete {
 			assert.Empty(t, barrier.CheckpointId)
+		} else {
+			assert.NotEmpty(t, barrier.CheckpointId)
 		}
 	}
 	const files = "worker:read file:read"
@@ -713,4 +715,9 @@ func TestPrivatePayloadPermissions(t *testing.T) {
 	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_BROWSER, []byte{0xff})
 	read(files, false)
 	read(files+" browser:read", true)
+	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_BROWSER, mustMarshalFilePayload("/repo/wrong-kind", ""))
+	read(files, false)
+	read(files+" browser:read", true)
+	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_FILE, mustMarshalFilePayload("", ""))
+	read(files, true)
 }

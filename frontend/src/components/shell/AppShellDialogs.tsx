@@ -505,6 +505,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.openChildFile?.value()} keyed>
         {(draft) => {
           const dialog = props.dialogs.openChildFile!
+          const discovery = new AbortController()
+          onCleanup(() => discovery.abort())
           const viewIdentity = createDialogViewIdentity(dialog.value)
           return (
             <OpenChildFileDialog
@@ -539,6 +541,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                   parentTabId: parentTabId ?? '',
                 }, undefined, {
                   ...observation,
+                  signal: discovery.signal,
                   viewIdentity,
                   onObserved: () => dialog.close(),
                 })

@@ -101,7 +101,7 @@ afterEach(() => {
 
 interface MountOpts {
   selectedId?: string
-  needsCatalog?: () => boolean
+  catalogFallbackReplayId?: () => bigint | undefined
   onlineWorkerIds?: () => ReadonlySet<string>
   isAgentOnScreen?: (tab: { id: string }) => boolean
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
@@ -116,7 +116,7 @@ function mount(opts: MountOpts = {}) {
     const [hubUserId, setHubUserId] = createSignal<HubUserId | undefined>(USER)
     useTabHydrators({
       hubUserId,
-      needsCatalog: opts.needsCatalog ?? (() => true),
+      catalogFallbackReplayId: opts.catalogFallbackReplayId ?? (() => 0n),
       activeTab: () => stores.view.getFileTab(opts.selectedId ?? '') ?? null,
       view: stores.view as TabView,
       metadata: stores.metadata,
@@ -198,20 +198,70 @@ describe('useTabHydrators', () => {
 
   describe('lazy agent optionGroups hydration', () => {
     it('waits for a missing catalog and skips a superseded fallback', async () => {
-      const [needsCatalog, setMissing] = createSignal(false)
-      const { harness } = mount({ needsCatalog })
+      const [catalogFallbackReplayId, setMissing] = createSignal<bigint>()
+      const { harness } = mount({ catalogFallbackReplayId })
       addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
       await settle()
       expect(mockListAgents).not.toHaveBeenCalled()
       batch(() => {
-        setMissing(true)
-        setMissing(false)
+        setMissing(1n)
+        setMissing(undefined)
       })
       await settle()
       expect(mockListAgents).not.toHaveBeenCalled()
-      setMissing(true)
+      setMissing(2n)
       await settle()
       expect(mockListAgents).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: ['a1'] })
+    })
+
+    it.each(['catalog', 'absent'] as const)('discards a superseded fallback with a late %s', async (response) => {
+      const [catalogFallbackReplayId, setMissing] = createSignal<bigint | undefined>(1n)
+      const pending = deferred<ListAgentsResponse>()
+      mockListAgents.mockReturnValueOnce(pending.promise)
+      const { harness, stores } = mount({ catalogFallbackReplayId })
+      addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+
+      setMissing(undefined)
+      await settle()
+      pending.resolve(response === 'catalog'
+        ? listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('stale-model', 'Stale Model') })])
+        : listAgentsResp([], [{ tabId: 'a1', status: TabHydrationStatus.ABSENT }]))
+      await settle()
+
+      expect(stores.metadata.get('a1')?.optionGroups).toBeUndefined()
+      expect(getCachedSettingsLabel(AgentProvider.CLAUDE_CODE, 'model', 'stale-model')).toBeUndefined()
+      mockListAgents.mockResolvedValueOnce(listAgentsResp([
+        agentInfo('a1', { optionGroups: optionGroups('current-model', 'Current Model') }),
+      ]))
+      setMissing(2n)
+      await settle()
+
+      expect(mockListAgents).toHaveBeenCalledTimes(2)
+      expect(stores.view.getAgentTab('a1')?.optionValues?.model).toBe('current-model')
+    })
+
+    it('checks the replay receipt when a successor on the same Worker is already ready', async () => {
+      const [catalogFallbackReplayId, setReplayId] = createSignal(1n)
+      const stale = deferred<ListAgentsResponse>()
+      const current = deferred<ListAgentsResponse>()
+      mockListAgents.mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise)
+      const { harness, stores } = mount({ catalogFallbackReplayId })
+      addTestTab({ type: TabType.AGENT, id: 'a1', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+
+      setReplayId(2n)
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledTimes(2)
+      stale.resolve(listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('stale-model', 'Stale Model') })]))
+      await settle()
+      expect(stores.metadata.get('a1')?.optionGroups).toBeUndefined()
+
+      current.resolve(listAgentsResp([agentInfo('a1', { optionGroups: optionGroups('current-model', 'Current Model') })]))
+      await settle()
+      expect(stores.view.getAgentTab('a1')?.optionValues?.model).toBe('current-model')
     })
 
     it('loads optionGroups only when an agent tab becomes visible and primes settingsLabelCache', async () => {

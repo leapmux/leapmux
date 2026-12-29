@@ -401,6 +401,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
           const pending: { event: WorkerPrivateEvent, bytes: number }[] = []
           let queuedBytes = 0
           let draining = false
+          let ended = false
           let resumed = false
           let subscribed = true
           let snapshotMeta: WorkerPrivateEventMeta | undefined
@@ -612,7 +613,6 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 if (baseCheckpointId === undefined || (resumed && (baseCheckpointId !== requested?.checkpointId || opts.canResume?.() === false)))
                   throw new Error('Invalid private snapshot marker')
                 checkpoint = undefined
-                opts.onSnapshotStart?.(resumed)
               }
               snapshotMeta = meta
               for (const catalog of additions) {
@@ -621,6 +621,8 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 catalogs.set(catalog.provider, catalog)
               }
               batch(() => {
+                if (baseCheckpointId !== undefined)
+                  opts.onSnapshotStart?.(resumed)
                 for (const { update } of updates) {
                   if (stopped || settled)
                     return
@@ -661,6 +663,13 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 const { event, bytes } = pending[index]!
                 queuedBytes -= bytes
                 dispatch(event)
+                if (import.meta.env.LEAPMUX_TEST_HOOKS && event.payload.case === 'stateBatch'
+                  && event.payload.value.baseCheckpointId !== undefined) {
+                  const hooks = window as Window & { __leapmuxAfterFirstPrivateBatch?: () => Promise<void> | undefined }
+                  const hold = hooks.__leapmuxAfterFirstPrivateBatch?.()
+                  if (hold)
+                    await hold
+                }
                 if (!bootstrapCompleted && slice.sliceUsed() && !settled && !stopped) {
                   pending.splice(0, index + 1)
                   index = -1
@@ -676,11 +685,13 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             }
             finally {
               draining = false
+              if (ended)
+                finish()
             }
           }
 
           handle.onMessage((event, bytes) => {
-            if (stopped || settled)
+            if (stopped || settled || ended)
               return
             if (event.payload.case === 'stateUpdate' && event.payload.value.update.case === 'bootstrapComplete')
               clearBootstrapTimer()
@@ -693,10 +704,18 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             if (!draining)
               void drain()
           })
-          handle.onEnd(finish)
+          // A remote end follows all received frames, including live commands
+          // that are still queued while the browser yields.
+          function finishAfterDrain() {
+            ended = true
+            clearBootstrapTimer()
+            if (!draining)
+              finish()
+          }
+          handle.onEnd(finishAfterDrain)
           handle.onError((err) => {
             log.debug('private event stream error', { workerId: opts.workerId, err })
-            finish()
+            finishAfterDrain()
           })
           if (timeoutMs > 0) {
             bootstrapTimer = setTimeout(() => {
@@ -723,6 +742,10 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             log.warn('Could not start the private snapshot', { workerId: opts.workerId, err })
             subscribed = false
             checkpoint = undefined
+            // A full snapshot can rebuild state. A resume assumes that the
+            // subscriber reset its transient state and retained the rest.
+            if (requested)
+              cancelActiveHandle()
           }
         })
       }

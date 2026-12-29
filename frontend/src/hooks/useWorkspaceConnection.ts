@@ -224,8 +224,13 @@ export function reconcileLaggingTails(deps: {
   }
 }
 
+export interface CatalogFallbackReceipt {
+  workerId: string
+  replayId: bigint
+}
+
 export interface WorkspaceConnectionParams {
-  setCatalogFallback?: (agentId: string, workerId: string | undefined) => void
+  setCatalogFallback?: (agentId: string, receipt: CatalogFallbackReceipt | undefined) => void
   chatStore: ReturnType<typeof createChatStore>
   agentInputQueueStore: ReturnType<typeof createAgentInputQueueStore>
   view: TabView
@@ -253,19 +258,23 @@ export interface WorkspaceConnectionParams {
   workerOnline: WorkerOnlineStore
 }
 
-interface RequestedReplay {
+interface ProjectionRead {
+  workerId: string
+  replayId: bigint
+  superseded: Set<string>
+}
+
+interface RequestedReplay extends ProjectionRead {
   lifetime: AbortSignal
   initial: boolean
   accepted: boolean
   rejection?: WatchRejectionReason
   pageReceived: boolean
+  pageLanded: boolean
   catalogReceived: boolean
   queueReceived: boolean
   finished: boolean
-  superseded: Set<string>
-  workerId: string
   rootAgentId: string | undefined
-  replayId: bigint
   cursorSeq: bigint
   observedThrough: bigint
   replayCoveredThrough: bigint | undefined
@@ -273,7 +282,14 @@ interface RequestedReplay {
 
 export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   const { chatStore, agentInputQueueStore, view, metadata, visibleKeyForTile, controlStore, agentSessionStore, agentActivityStore, settingsLoading, repoGitStore } = params
-  const pendingReanchors = new Map<string, { signal: AbortSignal | undefined, result: Promise<boolean> }>()
+  // Retain each transmitted FULL receipt and its independent live topic claims.
+  const resumeTails = new Map<string, RequestedReplay>()
+  const pendingReanchors = new Map<string, {
+    signal: AbortSignal | undefined
+    controller: AbortController
+    projection: ProjectionRead
+    result: Promise<boolean>
+  }>()
   const replayPaging = createPerAgentStore<ReplayPaging | undefined>(undefined)
   let abortSignalFor: (workerId: string) => AbortSignal | undefined = () => undefined
   let agentReplaySignal: (workerId: string, agentId: string) => AbortSignal | undefined = () => undefined
@@ -296,24 +312,37 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const pending = pendingReanchors.get(agentId)
     if (pending && pending.signal === signal)
       return
+    const receipt = resumeTails.get(agentId)
+    const currentReceipt = receipt?.workerId === workerId ? receipt : undefined
+    const projection: ProjectionRead = {
+      workerId,
+      replayId: currentReceipt?.replayId ?? 0n,
+      superseded: currentReceipt && !currentReceipt.finished
+        ? new Set(currentReceipt.superseded)
+        : new Set(),
+    }
+    const controller = new AbortController()
+    const readSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    pending?.controller.abort()
     const mayReplace = () => view.getAgentTab(agentId)?.workerId === workerId && mayReplaceHistory(agentId)
     const pageLimit = replayPaging.get(agentId)?.pageLimit
     function request() {
-      return chatStore.jumpToLatestMessages(workerId, agentId, signal, {
+      return chatStore.jumpToLatestMessages(workerId, agentId, readSignal, {
         mayReplace,
         pageLimit,
+        allowProjection: kind => claimProjection(workerId, agentId, kind, projection),
         reportForwardFillError: warnChatHistoryLoadFailed,
       })
     }
     const result = request().catch((error: unknown) => {
       // One retry can recover a transient failure without repeatedly retrying an empty window.
-      if (!deletion || !isAgentVisible(agentId) || signal?.aborted || signal !== agentReplaySignal(workerId, agentId)
+      if (!deletion || !isAgentVisible(agentId) || readSignal.aborted || signal !== agentReplaySignal(workerId, agentId)
         || view.getAgentTab(agentId)?.workerId !== workerId || !chatStore.hasPendingLatestAnchor(agentId)) {
         throw error
       }
       return request()
     })
-    const owner = { signal, result }
+    const owner = { signal, controller, projection, result }
     pendingReanchors.set(agentId, owner)
     void result.catch(warnChatHistoryLoadFailed).finally(() => {
       if (pendingReanchors.get(agentId) === owner)
@@ -321,8 +350,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     })
   }
 
-  // Retain each transmitted FULL receipt and its independent live topic claims.
-  const resumeTails = new Map<string, RequestedReplay>()
   // Retain TerminalData until the xterm instance mounts.
   // A snapshot removes earlier deltas that it replaces.
   const pendingTerminalData = new Map<string, PendingTerminalDataFrame[]>()
@@ -489,23 +516,31 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     candidates: Map<string, bigint>
   }
   const staged = new Map<WatchEventsHandle, Map<string, StagedList>>()
-  const recoveries = new Map<string, { controller: AbortController, receipt: RequestedReplay }>()
+  const recoveries = new Map<string, { controller: AbortController, receipt: RequestedReplay, reading: boolean }>()
   let disposed = false
 
   function discardRecovery(agentId: string) {
-    recoveries.get(agentId)?.controller.abort()
-    recoveries.delete(agentId)
+    const recovery = recoveries.get(agentId)
+    if (recovery) {
+      recovery.controller.abort()
+      agentSessionStore.finishInitialHistory(agentId, recovery.receipt.replayId)
+      recoveries.delete(agentId)
+    }
   }
 
   function resetReads() {
     staged.clear()
     for (const [id, receipt] of resumeTails) {
       chatStore.cancelInitialReplay(id, receipt.lifetime)
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
       params.setCatalogFallback?.(id, undefined)
     }
     resumeTails.clear()
     for (const id of recoveries.keys())
       discardRecovery(id)
+    for (const { controller } of pendingReanchors.values())
+      controller.abort()
+    pendingReanchors.clear()
   }
   onCleanup(onStorageAccountChange(resetReads))
   onCleanup(() => {
@@ -519,20 +554,24 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   // A live replacement wins over every overlapping snapshot. A newer
   // snapshot supersedes only older receipts for this owner and projection.
-  function claimProjection(worker: string, owner: string, kind: HistoryProjection, source?: RequestedReplay) {
+  function claimProjection(worker: string, owner: string, kind: HistoryProjection, source?: ProjectionRead) {
     const key = projectionKey(owner, kind)
     if (source?.superseded.has(key))
       return false
-    const mark = (id: string, receipt: RequestedReplay) => {
-      if (receipt.workerId === worker && (owner === id || owner === receipt.rootAgentId)
-        && (!source || source.replayId > receipt.replayId)) {
-        receipt.superseded.add(key)
+    const mark = (id: string, read: ProjectionRead, root?: string) => {
+      if (read.workerId === worker && (owner === id || owner === root)
+        && (!source || source.replayId > read.replayId)) {
+        read.superseded.add(key)
       }
     }
     for (const [id, receipt] of resumeTails)
-      mark(id, receipt)
-    for (const [id, { receipt }] of recoveries)
-      mark(id, receipt)
+      mark(id, receipt, receipt.rootAgentId)
+    for (const [id, { receipt, reading }] of recoveries) {
+      if (reading)
+        mark(id, receipt, receipt.rootAgentId)
+    }
+    for (const [id, { projection }] of pendingReanchors)
+      mark(id, projection)
     return true
   }
 
@@ -614,18 +653,25 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   function recoverInitial(id: string, receipt: RequestedReplay) {
     const { workerId } = receipt
-    if (disposed || receipt.rejection !== undefined || recoveries.has(id) || !isAgentVisible(id)
+    if (recoveries.has(id))
+      return
+    if (disposed || receipt.rejection !== undefined || !isAgentVisible(id)
       || view.getAgentTab(id)?.workerId !== workerId || !params.workerOnline.isOnline(workerId)
       || chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id)) {
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
       return
     }
     const controller = new AbortController()
-    recoveries.set(id, { controller, receipt })
+    const recovery = { controller, receipt, reading: true }
+    recoveries.set(id, recovery)
     const { signal } = controller
     void chatStore.loadInitialMessages(workerId, id, signal, pageEffects(id, receipt)).then(() => {
       if (!signal.aborted && chatStore.isInitialLoadComplete(id))
         void chatStore.loadLandmarks(workerId, id, signal)
-    }).catch(warnChatHistoryLoadFailed)
+    }).catch(warnChatHistoryLoadFailed).finally(() => {
+      recovery.reading = false
+      agentSessionStore.finishInitialHistory(id, receipt.replayId)
+    })
   }
 
   function recoverQueue(id: string, receipt: RequestedReplay) {
@@ -748,12 +794,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             handle,
           )
           if (!requested.catalogReceived)
-            params.setCatalogFallback?.(agentId, streamWorkerId)
+            params.setCatalogFallback?.(agentId, { workerId: streamWorkerId, replayId })
           if (requested.initial && !requested.pageReceived) {
             chatStore.cancelInitialReplay(agentId, requested.lifetime)
             recoverInitial(agentId, requested)
           }
-          else {
+          else if (!requested.initial || requested.pageLanded) {
             void chatStore.loadLandmarks(streamWorkerId, agentId, requested.lifetime)
           }
           if (inner.case === 'initialReplayFailed' && !requested.queueReceived)
@@ -847,6 +893,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   const streams = useWatchEventsStreams({
     view,
     plans: watchPlans,
+    onBeforeUnload: resetReads,
     onTerminalInterestChanged: terminalWatch.onTerminalInterestChanged,
     readAgentReplay: (agentId) => {
       if (!chatStore.isInitialLoadComplete(agentId) && !chatStore.viewportJumpPending(agentId))
@@ -894,15 +941,17 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       batch(() => {
         for (const entry of entries) {
           replayPaging.clear(entry.agentId)
-          agentSessionStore.beginReplay(entry.agentId, replayId)
           discardRecovery(entry.agentId)
+          const initial = entry.replay === WatchReplayMode.INITIAL_PAGE
+          agentSessionStore.beginReplay(entry.agentId, replayId, initial)
           params.setCatalogFallback?.(entry.agentId, undefined)
           const receipt: RequestedReplay = {
             lifetime: signals.get(entry.agentId)!,
-            initial: entry.replay === WatchReplayMode.INITIAL_PAGE,
+            initial,
             catalogReceived: false,
             queueReceived: false,
             pageReceived: false,
+            pageLanded: false,
             accepted: false,
             finished: false,
             superseded: new Set(),
@@ -916,8 +965,21 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
               : undefined,
           }
           resumeTails.set(entry.agentId, receipt)
-          if (receipt.initial)
-            void chatStore.beginInitialReplay(workerId, entry.agentId, receipt.lifetime, pageEffects(entry.agentId, receipt))?.catch(warnChatHistoryLoadFailed)
+          if (receipt.initial) {
+            const id = entry.agentId
+            const { lifetime } = receipt
+            const landed = () => {
+              receipt.pageLanded = true
+              if (receipt.finished && !lifetime.aborted && resumeTails.get(id) === receipt && isAgentVisible(id))
+                void chatStore.loadLandmarks(workerId, id, lifetime)
+            }
+            void chatStore.beginInitialReplay(workerId, id, lifetime, pageEffects(id, receipt), landed)
+              ?.catch(warnChatHistoryLoadFailed)
+              .finally(() => {
+                if (receipt.pageReceived && recoveries.get(id)?.receipt !== receipt)
+                  agentSessionStore.finishInitialHistory(id, replayId)
+              })
+          }
           chatStore.setCatchingUp(entry.agentId, true)
         }
       })
@@ -943,9 +1005,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
               }
             }
             const failed = (reason === 'closed' || reason === 'rejected') && requested.rejection === undefined
-            params.setCatalogFallback?.(agentId, failed && !requested.catalogReceived ? workerId : undefined)
-            if (failed && requested.initial && !requested.finished)
+            params.setCatalogFallback?.(agentId, failed && !requested.catalogReceived
+              ? { workerId, replayId }
+              : undefined)
+            if (failed && requested.initial && !requested.pageLanded)
               recoverInitial(agentId, requested)
+            else
+              agentSessionStore.finishInitialHistory(agentId, replayId)
             resumeTails.delete(agentId)
             replayPaging.remove(agentId)
             chatStore.setCatchingUp(agentId, false)

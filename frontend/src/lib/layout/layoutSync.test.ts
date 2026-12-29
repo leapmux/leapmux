@@ -1,12 +1,14 @@
 import { gzipSync } from 'node:zlib'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutRecordsSchema, LayoutSyncSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { after } from '~/lib/lexorank'
 import { applyLayoutRecords, decodeLayoutRecords } from './layoutSync'
+import { equalRatios, MAX_GRID_DIMENSION } from './reducer'
+import * as layoutState from './state'
 
 const a = 'A'.repeat(48)
 const b = 'B'.repeat(48)
@@ -75,6 +77,163 @@ describe('applyLayoutRecords', () => {
     expect(() => applyLayoutRecords({ ...sync, snapshotId: 'bad' }, baseRecords(), 'u')).toThrow()
   })
 
+  it.each(['rows', 'columns'])('rejects a grid with too many %s even without children', (axis) => {
+    const gridRows = axis === 'rows' ? MAX_GRID_DIMENSION + 1 : 1
+    const gridCols = axis === 'columns' ? MAX_GRID_DIMENSION + 1 : 1
+    const records = create(LayoutRecordsSchema, {
+      workspaces: [{ workspaceId: 'ws', rootNodeId: 'grid' }],
+      nodes: [{
+        workspaceId: 'ws',
+        nodeId: 'grid',
+        kind: NodeKind.GRID,
+        gridRows,
+        gridCols,
+        rowRatios: equalRatios(gridRows),
+        colRatios: equalRatios(gridCols),
+      }],
+    })
+    expect(() => applyLayoutRecords(full(), records, 'u')).toThrow('Invalid layout update')
+  })
+
+  it('preserves sparse grids and rejects a patch that repeats a grid cell', () => {
+    const dimension = MAX_GRID_DIMENSION
+    const lastCell = `${dimension - 1},${dimension - 1}`
+    const records = create(LayoutRecordsSchema, {
+      workspaces: [{ workspaceId: 'ws', rootNodeId: 'grid' }],
+      nodes: [
+        {
+          workspaceId: 'ws',
+          nodeId: 'grid',
+          kind: NodeKind.GRID,
+          gridRows: dimension,
+          gridCols: dimension,
+          rowRatios: equalRatios(dimension),
+          colRatios: equalRatios(dimension),
+        },
+        { workspaceId: 'ws', nodeId: 'first', parentId: 'grid', kind: NodeKind.LEAF, position: '0,0' },
+        { workspaceId: 'ws', nodeId: 'last', parentId: 'grid', kind: NodeKind.LEAF, position: lastCell },
+      ],
+    })
+    const baseline = applyLayoutRecords(full(), records, 'u')
+    expect(baseline.state.nodes.last?.position).toBe(lastCell)
+    const patch = create(LayoutRecordsSchema, {
+      nodes: [{ ...records.nodes[2]!, position: '0,0' }],
+    })
+    expect(() => applyLayoutRecords({ ...full(), baseId: a, snapshotId: b }, patch, 'u', baseline))
+      .toThrow('Invalid layout update')
+    expect(baseline.state.nodes.last?.position).toBe(lastCell)
+  })
+
+  it.each(['file transcript', 'ordinary parent', 'self root', 'different Worker', 'file root', 'native root'] as const)(
+    'rejects invalid native lineage with a %s',
+    (failure) => {
+      const records = baseRecords()
+      const group = records.groups[0]!
+      const [root, intermediate, transcript] = group.tabs
+      root!.tab!.tabType = failure === 'file root' ? TabType.FILE : TabType.AGENT
+      transcript!.tab!.tabType = failure === 'file transcript' ? TabType.FILE : TabType.AGENT
+      transcript!.nativeRootAgentId = failure === 'self root' ? ids[2]! : ids[0]!
+      if (failure === 'ordinary parent')
+        transcript!.parentTabId = ids[0]!
+      if (failure === 'different Worker') {
+        group.tabs.pop()
+        group.sharedPrefixLengths.pop()
+        records.groups.push({
+          ...group,
+          workerId: 'other-worker',
+          tabs: [{ ...transcript!, position: 'nbb' }],
+          sharedPrefixLengths: [0],
+        })
+      }
+      if (failure === 'native root') {
+        intermediate!.tab!.tabType = TabType.AGENT
+        intermediate!.nativeRootAgentId = ids[0]!
+        transcript!.nativeRootAgentId = ids[1]!
+      }
+      expect(() => applyLayoutRecords(full(), records, 'u')).toThrow('Invalid layout update')
+    },
+  )
+
+  it.each(['self', 'cycle', 'other workspace', 'file', 'native transcript'])('rejects %s in an ordinary tab parent relationship', (invalidParent) => {
+    const prior = baseRecords()
+    const group = prior.groups[0]!
+    const first = group.tabs[0]!
+    const second = group.tabs[1]!
+    first.tab!.tabType = TabType.AGENT
+    second.tab!.tabType = invalidParent === 'file' ? TabType.FILE : TabType.TERMINAL
+    if (invalidParent === 'cycle')
+      second.parentTabId = ids[0]!
+    if (invalidParent === 'native transcript') {
+      second.tab!.tabType = TabType.AGENT
+      second.nativeRootAgentId = ids[0]!
+    }
+    if (invalidParent === 'other workspace') {
+      prior.workspaces.push({ ...prior.workspaces[0]!, workspaceId: 'other', rootNodeId: 'other-tile' })
+      prior.nodes.push({ ...prior.nodes[0]!, workspaceId: 'other', nodeId: 'other-tile' })
+      group.tabs.splice(1, 1)
+      group.sharedPrefixLengths.pop()
+      prior.groups.push({
+        ...group,
+        workspaceId: 'other',
+        tileId: 'other-tile',
+        tabs: [{ ...second, position: 'nb' }],
+        sharedPrefixLengths: [0],
+      })
+    }
+    const sync = full()
+    const baseline = applyLayoutRecords(sync, prior, 'u')
+    const update = {
+      ...first,
+      parentTabId: invalidParent === 'self' ? ids[0]! : ids[1]!,
+    }
+    const patch = create(LayoutRecordsSchema, {
+      groups: [{
+        ...group,
+        tabs: [update],
+        sharedPrefixLengths: [0],
+      }],
+    })
+    expect(() => applyLayoutRecords({ ...sync, baseId: a, snapshotId: b }, patch, 'u', baseline)).toThrow()
+    expect(baseline.state.tabs[ids[0]!]!.parentTabId).toBe('')
+    expect(baseline.state.tabs[ids[1]!]!.parentTabId).toBe(second.parentTabId)
+  })
+
+  it('preserves unresolved ordinary parents and native lineage across workspaces', () => {
+    const records = baseRecords()
+    const group = records.groups[0]!
+    const root = group.tabs[0]!
+    const child = group.tabs[1]!
+    const transcript = group.tabs[2]!
+    root.tab!.tabType = TabType.AGENT
+    root.parentTabId = 'unresolved-parent'
+    child.parentTabId = root.tab!.tabId
+    transcript.tab!.tabType = TabType.AGENT
+    transcript.nativeRootAgentId = root.tab!.tabId
+    records.workspaces.push({ ...records.workspaces[0]!, workspaceId: 'other', rootNodeId: 'other-tile' })
+    records.nodes.push({ ...records.nodes[0]!, workspaceId: 'other', nodeId: 'other-tile' })
+    group.tabs = [root]
+    group.sharedPrefixLengths = [0]
+    records.groups.push({
+      ...group,
+      workerId: 'other-worker',
+      tabs: [{ ...child, position: 'nb' }],
+    }, {
+      ...group,
+      workspaceId: 'other',
+      tileId: 'unresolved-tile',
+      tabs: [{ ...transcript, position: 'n' }],
+    })
+    const initial = applyLayoutRecords(full(), records, 'u')
+    expect(initial.state.tabs[ids[0]!]!.parentTabId).toBe('unresolved-parent')
+    expect(initial.state.tabs[ids[1]!]!.parentTabId).toBe(ids[0])
+    expect(initial.state.tabs[a]).toMatchObject({ nativeRootAgentId: ids[0], tileId: 'unresolved-tile' })
+
+    const patch = create(LayoutRecordsSchema, { removedTabIds: [ids[0]!] })
+    const next = applyLayoutRecords({ ...full(), baseId: a, snapshotId: b }, patch, 'u', initial)
+    expect(next.state.tabs[ids[1]!]!.parentTabId).toBe(ids[0])
+    expect(next.state.tabs[a]!.nativeRootAgentId).toBe(ids[0])
+  })
+
   it('limits the expanded rank sum even across several groups and patches', () => {
     const records = baseRecords()
     const group = records.groups[0]!
@@ -89,14 +248,32 @@ describe('applyLayoutRecords', () => {
     expect(base.state.tabs['255']?.position.length).toBe(length)
     group.tabs.at(-1)!.position = 'b'
     expect(() => applyLayoutRecords(full(), records, 'u')).toThrow()
-    expect(() => applyLayoutRecords({ ...full(), baseId: a, snapshotId: b }, baseRecords(), 'u', base)).toThrow()
+    const patch = { ...full(), baseId: a, snapshotId: b }
+    const convert = vi.spyOn(layoutState, 'tabFromProto')
+    try {
+      expect(() => applyLayoutRecords(patch, baseRecords(), 'u', base)).toThrow('Invalid layout update')
+      expect(convert).not.toHaveBeenCalled()
+    }
+    finally {
+      convert.mockRestore()
+    }
+
+    const reclaimed = baseRecords()
+    reclaimed.removedTabIds.push('255')
+    reclaimed.groups[0]!.tabs[0]!.tab!.tabId = '254'
+    const next = applyLayoutRecords(patch, reclaimed, 'u', base)
+    expect(next.state.tabs['255']).toBeUndefined()
+    expect(next.state.tabs['254']?.position).toBe('n')
+    expect(next.state.tabs[ids[1]!]?.position).toBe('nb')
+    expect(Object.keys(next.state.tabs)).toHaveLength(257)
   })
 
   it('matches a fresh graph after moving a pinned tab to a floating window and closing it', () => {
     const initial = baseRecords()
-    const before = applyLayoutRecords(full(), initial, 'u')
     const group = initial.groups[0]!
     const moving = group.tabs.at(-1)!
+    moving.tab!.tabType = TabType.AGENT
+    const before = applyLayoutRecords(full(), initial, 'u')
     const add = create(LayoutRecordsSchema, {
       nodes: [{ workspaceId: 'ws', nodeId: 'floating', kind: NodeKind.LEAF }],
       floatingWindows: [{ workspaceId: 'ws', windowId: 'window', rootNodeId: 'floating', width: 400, height: 300, opacity: 1 }],

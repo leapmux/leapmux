@@ -15,6 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+var errLayoutRecordsTooLarge = errors.New("layout records exceed the message limit")
+
 // A baseline is immutable. Only successful queue admission advances the stream.
 type layoutBaseline struct {
 	id       string
@@ -90,7 +92,7 @@ func groupLayoutTabs(tabs []*leapmuxv1.LayoutTabRecord) []*leapmuxv1.LayoutTabGr
 func encodeLayoutRecords(next *layoutBaseline, base string, records *leapmuxv1.LayoutRecords) (*leapmuxv1.LayoutSync, error) {
 	size := proto.Size(records)
 	if size > contracts.MaxMessageSize {
-		return nil, errors.New("layout records exceed the message limit")
+		return nil, errLayoutRecordsTooLarge
 	}
 	event := &leapmuxv1.LayoutSync{UserId: next.snapshot.UserId, Rev: next.snapshot.Rev, BaseId: base, SnapshotId: next.id, Body: &leapmuxv1.LayoutSync_Records{Records: records}}
 	if size < 16<<10 {
@@ -145,6 +147,9 @@ func encodeLayoutSync(prev *layoutBaseline, snapshot *leapmuxv1.LayoutStateSnaps
 	}
 	full, err := encodeLayoutRecords(next, "", diffLayout(nil, snapshot))
 	if err != nil {
+		if patch != nil && errors.Is(err, errLayoutRecordsTooLarge) {
+			return patch, next, nil
+		}
 		return nil, nil, err
 	}
 	if patch != nil && proto.Size(patch) <= proto.Size(full) {

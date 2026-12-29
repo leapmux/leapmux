@@ -169,7 +169,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   }
 
   it('updates reactive consumers once per bootstrap burst and delivers live changes immediately', async () => {
-    const [title, setTitle] = createSignal('')
+    const [title, setTitle] = createSignal('old')
     const observed: string[] = []
     const dispose = createRoot((dispose) => {
       createMemo(() => observed.push(title()))
@@ -180,6 +180,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const subscription = openWorkerPrivateEventStream({
       workerId: 'w',
       onEventMeta,
+      onSnapshotStart: () => setTitle(''),
       onAgentState: (evt) => {
         delivered.push(evt.agentId)
         setTitle(evt.title)
@@ -194,7 +195,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       expect(onEventMeta).toHaveBeenCalledTimes(8)
       stream.emitMessage(stateUpdateEvent({ case: 'bootstrapComplete', value: {} }))
       expect(delivered).toEqual([...Array.from({ length: 1000 }, (_, i) => String(i)), 'complete'])
-      expect(observed).toEqual(['', '127', '255', '383', '511', '639', '767', '895', '999'])
+      expect(observed).toEqual(['old', '127', '255', '383', '511', '639', '767', '895', '999'])
       stream.emitMessage(agentTitleEvent('1', 'live'))
       expect(observed.at(-1)).toBe('live')
     }
@@ -204,7 +205,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     }
   })
 
-  it.each(['resume', 'close', 'overflow'])('orders queued batches before commands on %s', async (mode) => {
+  it.each(['resume', 'close', 'overflow', 'end', 'error'])('orders queued batches before commands on %s', async (mode) => {
     const seen: string[] = []
     const held = deferred<void>()
     vi.stubGlobal('scheduler', { yield: () => held.promise })
@@ -222,6 +223,10 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       stream.emitMessage(stateUpdateEvent({ case: 'bootstrapComplete', value: {} }))
       stream.emitMessage(liveCommandEvent({ case: 'tabRevealCommand', value: { tabId: 'two' } }))
       expect(seen).toEqual(['one'])
+      if (mode === 'error')
+        stream.emitError(new Error('transport lost'))
+      if (mode === 'end')
+        stream.emitEnd()
       if (mode === 'close')
         subscription.close()
       if (mode === 'overflow')
@@ -229,7 +234,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       await tick(15_001)
       held.resolve()
       await tick(0)
-      expect(seen).toEqual(mode === 'resume' ? ['one', 'two', 'complete', 'reveal two'] : ['one'])
+      expect(seen).toEqual((mode === 'resume' || mode === 'end' || mode === 'error') ? ['one', 'two', 'complete', 'reveal two'] : ['one'])
     }
     finally {
       vi.unstubAllGlobals()
@@ -272,6 +277,50 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     await tick(250)
     expect(stream).toHaveBeenCalledTimes(2)
     subscription.close()
+  })
+
+  it.each(['subscription', 'catalog', 'apply', 'overflow', 'timeout'])('requires a full snapshot after a resumed %s failure', async (failure) => {
+    const ready = vi.fn()
+    const subscription = openWorkerPrivateEventStream({
+      workerId: 'w',
+      bootstrapTimeoutMs: 1000,
+      onSubscribed: () => {
+        if (failure === 'subscription' && streams.length === 2)
+          throw new Error('cannot reset subscription')
+      },
+      onAgentState: () => {
+        if (failure === 'apply')
+          throw new Error('cannot apply state')
+      },
+      onBootstrapComplete: ready,
+    })
+    try {
+      await tick(0)
+      const checkpointId = 'T'.repeat(48)
+      const workerBootId = 'B'.repeat(48)
+      const barrier = stateUpdateEvent({ case: 'bootstrapComplete', value: { workerBootId, checkpointId } })
+      streamAt(0).emitMessage(snapshotBatch())
+      streamAt(0).emitMessage(barrier)
+      streamAt(0).emitEnd()
+      await tick(250)
+      expect(stream.mock.calls[1]?.[2]).toMatchObject({ checkpointId, workerBootId })
+      const resume = streamAt(1)
+      resume.emitMessage(snapshotBatch({ baseCheckpointId: checkpointId, catalogs: failure === 'catalog' ? [] : [{ provider: 1 }] }))
+      resume.emitMessage(titleBatch(['agent'], false), failure === 'overflow' ? 70_000_000 : 50)
+      if (failure === 'timeout')
+        await tick(1000)
+      resume.emitMessage(barrier)
+      expect(ready).toHaveBeenCalledOnce()
+      expect(resume.cancel).toHaveBeenCalledOnce()
+      await tick(500)
+      expect(stream).toHaveBeenCalledTimes(3)
+      const request = stream.mock.calls[2]![2]
+      expect(request).not.toHaveProperty('checkpointId')
+      expect(request).not.toHaveProperty('workerBootId')
+    }
+    finally {
+      subscription.close()
+    }
   })
 
   it('sends the retained checkpoint once and discards it after a partial response', async () => {

@@ -1344,6 +1344,68 @@ describe('useTabOperations', () => {
       })
     })
 
+    it('resolves distinct literal Windows directories before comparing checkout keys', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, metadata } = setup()
+          publisher.publish(TabType.AGENT, 'parent', { workerId: 'w-1' })
+          const dirs = ['C:/Repo/src', 'C:/repo/src']
+          for (const [index, workingDir] of dirs.entries()) {
+            const id = `file-${index}`
+            publisher.publish(TabType.FILE, id, { workerId: 'w-1', parentTabId: 'parent' })
+            metadata.patch(id, { filePath: 'C:/same', workingDir })
+          }
+          mockGetGitInfo.mockResolvedValue({ checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND, checkoutRoot: 'C:/target' })
+          mockResolveCheckoutRoots.mockImplementationOnce(async (_, { workingDirs }: { workingDirs: string[] }) => ({
+            results: workingDirs.map(workingDir => ({
+              workingDir,
+              discovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+              checkoutRoot: workingDir === dirs[1] ? 'C:/target' : 'C:/other',
+            })),
+          }))
+          const ok = await ops.handleFileOpen('C:/same', 'all', { workerId: 'w-1', workingDir: 'C:/target', parentTabId: 'parent' })
+          expect(mockResolveCheckoutRoots.mock.calls[0]![1].workingDirs).toEqual(dirs)
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+          expect(ok).toBe(true)
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('cancels a pending directory batch when the file dialog closes', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, metadata } = setup()
+          publisher.publish(TabType.AGENT, 'parent', { workerId: 'w-1' })
+          for (let i = 0; i < 65; i++) {
+            const id = `file-${i}`
+            publisher.publish(TabType.FILE, id, { workerId: 'w-1', parentTabId: 'parent' })
+            metadata.patch(id, { filePath: '/same', workingDir: `/dir-${i}` })
+          }
+          const dialog = new AbortController()
+          const pending = deferred<{ results: never[] }>()
+          const onError = vi.fn()
+          mockGetGitInfo.mockResolvedValue({ checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE })
+          mockResolveCheckoutRoots.mockReturnValueOnce(pending.promise)
+          const opening = ops.handleFileOpen('/same', 'all', {
+            workerId: 'w-1',
+            workingDir: '/repo',
+            parentTabId: 'parent',
+          }, undefined, { onError, signal: dialog.signal, viewIdentity: () => !dialog.signal.aborted })
+          await settle()
+          expect(mockResolveCheckoutRoots).toHaveBeenCalledOnce()
+          dialog.abort()
+          pending.resolve({ results: [] })
+          await expect(opening).resolves.toBe(false)
+          expect(mockResolveCheckoutRoots.mock.calls[0]![2].signal.aborted).toBe(true)
+          expect(mockResolveCheckoutRoots).toHaveBeenCalledOnce()
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+          expect(onError).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
     it.each([false, true])('reuses a matching sibling beyond a failed chunk with concurrent publication %s', async (late) => {
       await createRoot(async (dispose) => {
         try {

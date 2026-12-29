@@ -1620,11 +1620,15 @@ export async function readPreparedLayoutCheckpoint(account: StorageAccount): Pro
   return { value: row.v, generation, expiresAt: row.e }
 }
 
-export function canAdoptLayoutCheckpoint(account: StorageAccount, generation: number, expiresAt: number): boolean {
-  return Number.isFinite(expiresAt) && expiresAt > Date.now()
-    && loadedGenerations.get(account) === generation
+export function hasLayoutCheckpointReadAuthority(account: StorageAccount, generation: number): boolean {
+  return loadedGenerations.get(account) === generation
     && !runningDeletions.has(account) && account !== deletedAccount
     && (deletedGenerations.get(account) ?? -1) < generation
+}
+
+export function canAdoptLayoutCheckpoint(account: StorageAccount, generation: number, expiresAt: number): boolean {
+  return Number.isFinite(expiresAt) && expiresAt > Date.now()
+    && hasLayoutCheckpointReadAuthority(account, generation)
 }
 
 export async function prepareStorageAccount(account: StorageAccount): Promise<PreparedStorageAccount> {
