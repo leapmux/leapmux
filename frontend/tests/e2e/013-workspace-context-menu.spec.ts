@@ -119,6 +119,33 @@ test.describe('Workspace Context Menu', () => {
       .toEqual(new Set([workspaceHeight]))
   })
 
+  test('keeps the Empty badge fixed when the keyboard reveals and opens the workspace menu', async ({ page, emptyWorkspace, leapmuxServer }) => {
+    await openWorkspaceWithoutReminders(page, leapmuxServer, emptyWorkspace.workspaceId)
+    const row = workspaceRow(page, emptyWorkspace.workspaceId)
+    const badge = row.getByText('Empty', { exact: true })
+    const trigger = row.getByTestId('workspace-row-menu-trigger')
+    await page.mouse.move(0, 0)
+    await expect(trigger).toHaveCSS('opacity', '0')
+    const restingBadge = await stableBox(badge)
+    const restingTrigger = await stableBox(trigger)
+    expect(restingBadge.x + restingBadge.width).toBeCloseTo(restingTrigger.x + restingTrigger.width, 0)
+
+    async function expectFixedOverlay() {
+      await expect(trigger).toHaveCSS('opacity', '1')
+      await expect(badge).toHaveCSS('opacity', '1')
+      expect(await stableBox(badge)).toEqual(restingBadge)
+      expect(await stableBox(trigger)).toEqual(restingTrigger)
+    }
+
+    await row.getByTestId('workspace-title').locator('..').press('Tab')
+    await expect(trigger).toBeFocused()
+    await expectFixedOverlay()
+
+    await page.keyboard.press('Enter')
+    await expect(row.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
+    await expectFixedOverlay()
+  })
+
   test('shows the full branch beside a short repository when the row has space', async ({ page, leapmuxServer }, testInfo) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(

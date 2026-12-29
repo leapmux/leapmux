@@ -3719,7 +3719,10 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
   const testId = kind === 'checkout'
     ? 'tab-tree-branch-group'
     : 'tab-tree-directory-group'
-  fireEvent.click(screen.getByTestId(testId).querySelector('[data-dropdown-trigger]')!)
+  const row = screen.getByTestId(testId)
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
+  expect(within(row).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
+  fireEvent.click(row.querySelector('[data-dropdown-trigger]')!)
   const launch = screen.getByRole('menuitem', { name: 'New Tab Here', hidden: true })
   const pin = screen.getByRole('menuitem', {
     name: kind === 'checkout'
@@ -3736,6 +3739,7 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
 })
 
 it('targets each checkout and folder action with its own Worker and pin', () => {
+  const [offlineWorker, setOfflineWorker] = createSignal<string>()
   const checkout = {
     workerId: 'checkout-worker',
     pinId: 'checkout-pin',
@@ -3766,6 +3770,7 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
         repoGitStore={repoGitStore}
         isLocalWorkerFn={() => false}
         isWorkerStreamOnline={() => true}
+        isWorkerKnownOnline={id => id !== offlineWorker()}
         branchActions={branchActions}
         startActions={startActions}
       />
@@ -3775,6 +3780,20 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
   const folderRowEl = screen.getByTestId('tab-tree-directory-group')
   const checkoutRow = within(checkoutRowEl)
   const folderRow = within(folderRowEl)
+  // Both pins have the same path. The Hub can report a disconnect before
+  // the pin cache or the private stream reflects it.
+  for (const [workerId, offline, online] of [
+    [checkout.workerId, checkoutRow, folderRow],
+    [folder.workerId, folderRow, checkoutRow],
+  ] as const) {
+    setOfflineWorker(workerId)
+    expect(offline.getByText('Offline')).toHaveAttribute('data-variant', 'secondary')
+    expect(offline.queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
+    expect(online.queryByText('Offline')).not.toBeInTheDocument()
+    expect(online.getByRole('button', { name: 'New Tab Here' })).toBeEnabled()
+  }
+  setOfflineWorker(undefined)
+  expect(screen.queryByText('Offline')).not.toBeInTheDocument()
   for (const [rowEl, row, target] of [
     [checkoutRowEl, checkoutRow, checkout],
     [folderRowEl, folderRow, folder],
