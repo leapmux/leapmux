@@ -164,7 +164,7 @@ export const libraryTitle = style({
   selectors: {
     // The table scrolls horizontally. Keep room for words after the icons
     // and the indentation of each group.
-    [`${libraryTitleCell} > &`]: { minWidth: '12rem' },
+    [`${libraryTitleCell} > &`]: { minWidth: '12rem', flexGrow: 1 },
   },
 })
 
@@ -273,8 +273,26 @@ export const libraryBadges = style({
   gridColumn: '1 / -1',
   display: 'flex',
   flexWrap: 'wrap',
+  justifyContent: 'flex-end',
+  marginInlineStart: 'auto',
   gap: 'var(--space-1)',
-  marginTop: 'var(--space-1)',
+  selectors: {
+    [`${libraryTitle} > &`]: { marginTop: 'var(--space-1)' },
+  },
+})
+
+// Only the line with the badges needs the full width. Other metadata can
+// share the line with the kind and version when there are no badges.
+export const libraryMobileSummary = style({
+  display: 'contents',
+  selectors: {
+    [`&:has(> ${libraryBadges})`]: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 'inherit',
+      width: '100%',
+    },
+  },
 })
 
 export const libraryWorkerLabel = style({
@@ -519,3 +537,7 @@ export const sectionRowMeta = style([sectionRowLine, {
   gap: 'var(--space-2)',
   fontVariantNumeric: 'tabular-nums',
 }])
+
+globalStyle(`${sectionRowMeta} > .badge`, {
+  marginInlineStart: 'auto',
+})

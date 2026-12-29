@@ -557,14 +557,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   }
 
   const renderBadges = (info: () => ReturnType<typeof catalogEntryInfo>) => (
-    <>
-      <Show when={info().openBadge}>
-        {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
-      </Show>
-      <Show when={info().hidden}>
-        <span class="badge compact" data-variant="secondary">Hidden</span>
-      </Show>
-    </>
+    <Show when={info().openBadge || info().hidden}>
+      <span class={styles.libraryBadges}>
+        <Show when={info().openBadge}>
+          {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
+        </Show>
+        <Show when={info().hidden}>
+          <span class="badge compact" data-variant="secondary">Hidden</span>
+        </Show>
+      </span>
+    </Show>
   )
 
   const renderEntryIcons = (entry: ArtifactCatalogEntry) => (
@@ -679,9 +681,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               >
                 <span>{info().title}</span>
               </button>
-              <Show when={info().openBadge || info().hidden}>
-                <span class={styles.libraryBadges}>{renderBadges(info)}</span>
-              </Show>
+              {renderBadges(info)}
             </div>
           </div>
         </td>
@@ -808,9 +808,11 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           </Show>
         </div>
         <div class={styles.libraryMobileCardMeta}>
-          <span>{kindText(entry)}</span>
-          <Show when={!group}><span>{versionText(entry)}</span></Show>
-          {renderBadges(info)}
+          <div class={styles.libraryMobileSummary}>
+            <span>{kindText(entry)}</span>
+            <Show when={!group}><span>{versionText(entry)}</span></Show>
+            {renderBadges(info)}
+          </div>
           <span>{sourceLabel(entry)}</span>
           <Show when={multiWorker()}>
             <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>

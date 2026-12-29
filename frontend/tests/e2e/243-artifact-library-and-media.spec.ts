@@ -355,6 +355,25 @@ test.describe('Library metadata', () => {
     await test.info().attach(name, { body: await page.screenshot(), contentType: 'image/png' })
   }
 
+  async function expectAtRightEdge(container: Locator, badge: Locator) {
+    const end = await container.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return el.getBoundingClientRect().right - Number.parseFloat(style.borderRightWidth) - Number.parseFloat(style.paddingRight)
+    })
+    const box = (await badge.boundingBox())!
+    expect(Math.abs(box.x + box.width - end)).toBeLessThanOrEqual(1)
+  }
+
+  async function expectPairedBadges(container: Locator) {
+    const hidden = container.getByText('Hidden', { exact: true })
+    await expect(hidden).toBeVisible()
+    const open = (await container.getByText('Open', { exact: true }).boundingBox())!
+    const last = (await hidden.boundingBox())!
+    expect(open.y).toBeCloseTo(last.y, 0)
+    expect(open.x + open.width).toBeLessThan(last.x)
+    await expectAtRightEdge(container, hidden)
+  }
+
   async function expectEntryLayout(row: Locator, label: Locator, metadata?: Locator) {
     const firstLine = await label.evaluate((el) => {
       const range = document.createRange()
@@ -385,9 +404,7 @@ test.describe('Library metadata', () => {
       expect(meta.x).toBeCloseTo(kind.x, 0)
       expect(Math.abs(status.y + status.height / 2 - meta.y - meta.height / 2)).toBeLessThanOrEqual(1)
     }
-    else {
-      expect(status.x).toBeCloseTo(kind.x, 0)
-    }
+    await expectAtRightEdge(metadata ? row : row.getByRole('gridcell').nth(1), badge)
   }
 
   async function expectDesktopWorker(page: Page, row: Locator, name: string, clipped: boolean) {
@@ -518,6 +535,7 @@ test.describe('Library metadata', () => {
     let geometry
     if (mobile) {
       geometry = await expectMobileWorker(chip)
+      await expectAtRightEdge(row, chip)
       expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
       expect(await library.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
@@ -614,6 +632,11 @@ test.describe('Library metadata', () => {
         const desktop = await expectLibraryMetadata(page, workerId, false)
         expect(desktop.full).toBe(sidebarDate.full)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
+        await library.getByRole('checkbox', { name: 'Show hidden' }).check()
+        await library.getByRole('button', { name: 'Hide notes.md', exact: true }).click()
+        const notes = library.locator('[data-artifact-row]').filter({ hasText: 'notes.md' })
+        await expectPairedBadges(notes.getByRole('gridcell').nth(1))
+        await capture(page, 'paired-badges')
         const checkbox = library.getByRole('checkbox', { name: `Select ${title}`, exact: true })
         await checkbox.focus()
         await expect(checkbox).toBeFocused()
@@ -624,6 +647,10 @@ test.describe('Library metadata', () => {
         await expect(mobileTitle).toHaveAccessibleDescription('')
         await expect(cards.getByText('Selected', { exact: true })).toHaveCount(0)
         await expect(cards.getByRole('checkbox')).toHaveCount(0)
+        // The shell mounts a new Library at the mobile breakpoint.
+        await library.getByRole('checkbox', { name: 'Show hidden' }).check()
+        const notesCard = cards.locator('[data-artifact-mobile-row]').filter({ hasText: 'notes.md' })
+        await expectPairedBadges(notesCard)
         const mobile = await expectLibraryMetadata(page, workerId, true)
         expect(mobile.full).toBe(desktop.full)
         await mobile.open.click()
