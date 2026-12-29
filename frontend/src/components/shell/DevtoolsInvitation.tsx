@@ -6,7 +6,8 @@ import X from 'lucide-solid/icons/x'
 import { createMemo, createSignal, For, mapArray, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { desktopSetupMachine, inspectMachine, workerSetupMachines } from '~/api/devtools'
 import { desktopSetup } from '~/api/platformBridge'
-import { ConfirmDialog } from '~/components/common/ConfirmDialog'
+import { Alert } from '~/components/common/Alert'
+import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -65,8 +66,77 @@ export function DevtoolsInvitation(props: InvitationProps) {
   )
 }
 
-function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }) {
+function DismissReminder(props: { scopeSignal: AbortSignal }) {
+  const [confirming, setConfirming] = createSignal(false)
+  return (
+    <>
+      <IconButton
+        icon={X}
+        size="sm"
+        class={styles.dismissButton}
+        title="Dismiss…"
+        aria-label="Dismiss"
+        onClick={() => setConfirming(true)}
+      />
+      <Show when={confirming()}>
+        <DismissReminderDialog scopeSignal={props.scopeSignal} onCancel={() => setConfirming(false)} />
+      </Show>
+    </>
+  )
+}
+
+function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () => void }) {
   const prefs = usePreferences()
+  const reminders = prefs.dual.showDevtoolsReminders
+  const [saving, setSaving] = createSignal(false)
+  const [error, setError] = createSignal('')
+
+  async function turnOffForAccount() {
+    if (saving())
+      return
+    setSaving(true)
+    setError('')
+    const overridden = reminders.browser() === true
+    try {
+      // Keep the dialog open until the Hub confirms the change. An optimistic
+      // write would hide both the banner and the dialog before a failure.
+      await prefs.updateUserSetting(reminders.protoKey, false)
+      if (overridden && !props.scopeSignal.aborted && reminders.browser() === true)
+        reminders.setBrowser(null)
+    }
+    catch (err) {
+      setError(formatErrorMessage(err, 'Could not turn off setup reminders.'))
+    }
+    finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog title="Turn off setup reminders?" class={styles.dismissDialog} busy={saving()} onClose={props.onCancel}>
+      <section>
+        <p>
+          Turning off reminders for your account affects this device and other devices that use the account default.
+          <Show when={reminders.browser() === true}>
+            {' It also removes the reminder override on this device.'}
+          </Show>
+        </p>
+        <div>To turn them back on, go to Preferences → Developer Tools → Show setup reminders.</div>
+        <Show when={error()}>{message => <Alert variant="error">{message()}</Alert>}</Show>
+      </section>
+      <footer class={styles.dismissActions}>
+        <button type="button" class="outline" disabled={saving()} onClick={() => props.onCancel()}>Cancel</button>
+        <button type="button" class="outline" disabled={saving()} onClick={() => void turnOffForAccount()}>
+          <Show when={saving()}><Spinner size="xs" /></Show>
+          Turn Off for Account
+        </button>
+        <button type="button" disabled={saving()} onClick={() => reminders.setBrowser(false)}>Turn Off on This Device</button>
+      </footer>
+    </Dialog>
+  )
+}
+
+function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }) {
   const scopeSignal = untrack(() => props.scopeSignal)
   const attention = devtoolsAttention(scopeSignal)
   const [state, setState] = createSignal<BannerState>({ kind: 'prompt' })
@@ -136,40 +206,6 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
     const reminders = checks().map(read => read())
     return reminders.find(item => item?.repair) ?? reminders.find(Boolean)
   })
-
-  function DismissReminder() {
-    const [confirming, setConfirming] = createSignal(false)
-    function disableReminders() {
-      setConfirming(false)
-      void prefs.setShowDevtoolsReminders(false)
-    }
-    return (
-      <>
-        <IconButton
-          icon={X}
-          size="sm"
-          class={styles.dismissButton}
-          title="Dismiss…"
-          aria-label="Dismiss"
-          onClick={() => setConfirming(true)}
-        />
-        <Show when={confirming()}>
-          <ConfirmDialog
-            title="Turn off setup reminders?"
-            confirmLabel="Turn Off"
-            onConfirm={disableReminders}
-            onCancel={() => { setConfirming(false) }}
-          >
-            {prefs.dual.showDevtoolsReminders.browser() === null
-              ? 'This turns off setup reminders on devices that use the account default.'
-              : 'This turns off setup reminders only on this device.'}
-            {' '}
-            To turn them back on, go to Preferences → Developer Tools → Show setup reminders.
-          </ConfirmDialog>
-        </Show>
-      </>
-    )
-  }
 
   let destination: string | undefined
   async function runSetUp() {
@@ -311,7 +347,7 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
           </Switch>
         </div>
         <Show when={state().kind === 'prompt'}>
-          <DismissReminder />
+          <DismissReminder scopeSignal={scopeSignal} />
         </Show>
       </aside>
     </Show>

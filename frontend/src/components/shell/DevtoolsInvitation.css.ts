@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const banner = style({
@@ -84,3 +85,18 @@ export const dismissButton = style({
     },
   },
 })
+
+export const dismissDialog = style({
+  '@media': {
+    [`(min-width: ${breakpoints.sm}px)`]: { width: '600px' },
+  },
+})
+
+export const dismissActions = style([
+  actionsFooter,
+  {
+    '@media': {
+      [`(max-width: ${breakpoints.sm - 1}px)`]: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' },
+    },
+  },
+])

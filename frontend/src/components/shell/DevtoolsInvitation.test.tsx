@@ -20,7 +20,8 @@ import { DevtoolsInvitation } from './DevtoolsInvitation'
 const mocks = vi.hoisted(() => ({
   desktop: true,
   workerGet: vi.fn(),
-  save: vi.fn(),
+  saveAccount: vi.fn(),
+  saveDevice: vi.fn(),
   enabled: (): boolean => true,
   override: null as boolean | null,
   getDevtools: vi.fn(),
@@ -46,9 +47,15 @@ vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: {} }))
 vi.mock('~/context/PreferencesContext', () => ({
   usePreferences: () => ({
     accountCustomized: () => ({ show_devtools_reminders: false }),
-    dual: { showDevtoolsReminders: { browser: () => mocks.override } },
+    dual: {
+      showDevtoolsReminders: {
+        protoKey: 'show_devtools_reminders',
+        browser: () => mocks.override,
+        setBrowser: mocks.saveDevice,
+      },
+    },
     showDevtoolsReminders: mocks.enabled,
-    setShowDevtoolsReminders: mocks.save,
+    updateUserSetting: mocks.saveAccount,
   }),
 }))
 
@@ -75,7 +82,8 @@ describe('DevtoolsInvitation', () => {
     mocks.desktop = true
     mocks.workerGet.mockReset()
     mocks.enabled = () => true
-    mocks.save.mockReset().mockResolvedValue(undefined)
+    mocks.saveAccount.mockReset().mockResolvedValue(undefined)
+    mocks.saveDevice.mockReset()
     mocks.override = null
     mocks.getDevtools.mockReset().mockResolvedValue({
       status: setupHost('local', {
@@ -102,11 +110,25 @@ describe('DevtoolsInvitation', () => {
     renderDesktopInvitation()
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('devices that use the account default')
+    expect(screen.getByRole('button', { name: 'Turn Off on This Device' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Turn Off for Account' })).toBeVisible()
     expect(dialog).toHaveTextContent('Preferences → Developer Tools → Show setup reminders')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('button', { name: 'Set Up' })).toBeVisible()
-    expect(mocks.save).not.toHaveBeenCalled()
+    expect(mocks.saveAccount).not.toHaveBeenCalled()
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+  })
+
+  it('closes the dialog when its reminder disappears', async () => {
+    const [ready, setReady] = createSignal(true)
+    render(() => <DevtoolsInvitation ready={ready()} workers={[]} isConnected={() => true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    setReady(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    setReady(true)
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeVisible()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('enables only missing capabilities and dismisses without another write', async () => {
@@ -316,25 +338,68 @@ describe('DevtoolsInvitation', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 
-  it('honors preference changes and explains device-only dismissal', async () => {
+  it.each([null, true])('turns off reminders on this device alone with override %s', async (override) => {
     const [enabled, setEnabled] = createSignal(false)
     mocks.enabled = enabled
-    mocks.override = true
-    mocks.save.mockImplementation(async (value: boolean) => {
+    mocks.override = override
+    mocks.saveDevice.mockImplementation((value: boolean) => {
       setEnabled(value)
     })
     renderDesktopInvitation()
     expect(mocks.getDevtools).not.toHaveBeenCalled()
     setEnabled(true)
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('only on this device')
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn Off' }))
-    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn Off on This Device' }))
+    expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(false)
+    expect(mocks.saveAccount).not.toHaveBeenCalled()
     expect(screen.queryByRole('complementary')).toBeNull()
     setEnabled(true)
     await screen.findByRole('button', { name: 'Set Up' })
     scopeController.abort()
     expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('clears the active override only after a successful account save', async () => {
+    mocks.override = true
+    const pending = deferred<void>()
+    mocks.saveAccount.mockReturnValueOnce(pending.promise)
+    renderDesktopInvitation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    const account = screen.getByRole('button', { name: 'Turn Off for Account' })
+    fireEvent.click(account)
+    expect(mocks.saveAccount).toHaveBeenCalledExactlyOnceWith('show_devtools_reminders', false)
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    expect(account).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Turn Off on This Device' })).toBeDisabled()
+    pending.resolve()
+    await waitFor(() => expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(null))
+  })
+
+  it('keeps the override after a failed account save and allows a local choice', async () => {
+    mocks.override = true
+    mocks.saveAccount.mockRejectedValueOnce(new Error('Save failed'))
+    renderDesktopInvitation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn Off for Account' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed')
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn Off on This Device' }))
+    expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it('leaves a new session alone when the previous account save finishes', async () => {
+    mocks.override = true
+    const pending = deferred<void>()
+    mocks.saveAccount.mockReturnValueOnce(pending.promise)
+    renderDesktopInvitation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn Off for Account' }))
+    scopeController.abort()
+    pending.resolve()
+    await pending.promise
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('aborts an in-flight setDevtools call on trust-scope abort without rendering an error banner', async () => {

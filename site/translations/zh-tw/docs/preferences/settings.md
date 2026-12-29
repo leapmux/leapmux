@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 3ff409466acfdf69a4526faa8c07d969519b5fa2
+source_blob: 37f5a3780dabcb52c6c0986d0bfd5c76d07cf0d0
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -118,7 +118,7 @@ composer 是聊天下方的訊息輸入框。
 - **Terminal：**\ `leapmux` 命令與 shell 自動完成，供您自己的終端機使用。LeapMux 中的終端機不需要此開關就能使用該命令。
 - **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用來教導您的代理程式使用 LeapMux。這些技能在 LeapMux 分頁與您自己的終端機中都能使用。
 
-您的帳號預設會啟用 **Show setup reminders**。當已連線的機器需要設定或修復開發者工具時，LeapMux 會顯示橫幅。若要只在這部裝置上隱藏橫幅，請選取 **Override on This Device** 並停用此開關。按一下橫幅上的 × 並確認後，LeapMux 會依照所選的範圍停用提醒。如果選取 **Account default**，這項變更會套用到所有未個別設定此選項的裝置。若要再次顯示提醒，請重新啟用此開關。
+您的帳號預設會啟用 **Show setup reminders**。當已連線的機器需要設定或修復開發者工具時，LeapMux 會顯示橫幅。按一下橫幅上的 ×，選擇要在哪些裝置上停用提醒。選取 **Turn Off on This Device** 只會停用這部裝置上的提醒。選取 **Turn Off for Account** 會變更帳號預設值，並清除這部裝置的個別設定。其他裝置的個別提醒設定會保留。若要再次顯示提醒，請重新啟用此開關。
 
 **Developer Tools** 旁的圓點表示某台機器上有項目需要修復。開啟此類別即可查看。如需安裝與修復的說明，請參閱[設定開發者工具](/docs/cli/developer-tools/)。
 

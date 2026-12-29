@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 3ff409466acfdf69a4526faa8c07d969519b5fa2
+source_blob: 37f5a3780dabcb52c6c0986d0bfd5c76d07cf0d0
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -118,7 +118,7 @@ Esta categoria instala duas coisas em cada uma das suas máquinas:
 - **Terminal:** o comando `leapmux` e o preenchimento automático do shell, para os seus próprios terminais. Os terminais no LeapMux têm o comando mesmo sem essa opção.
 - **Coding agents:** as [Agent Skills](/docs/cli/agent-skills/), que ensinam os seus agentes a usar o LeapMux. Elas funcionam nas abas do LeapMux e nos seus próprios terminais.
 
-A opção **Show setup reminders** vem ativada por padrão na sua conta. O LeapMux mostra um banner quando é preciso instalar ou reparar as ferramentas em uma máquina conectada. Para ocultar o banner apenas neste dispositivo, escolha **Override on This Device** e desative a opção. Se você clicar no × do banner e confirmar, o LeapMux desativará os lembretes no escopo selecionado. Com **Account default**, a alteração vale para todos os dispositivos que usam o valor da conta para essa configuração. Para voltar a receber lembretes, ative a opção novamente.
+A opção **Show setup reminders** vem ativada por padrão na sua conta. O LeapMux mostra um banner quando é preciso instalar ou reparar as ferramentas em uma máquina conectada. Clique no × do banner para escolher onde desativar os lembretes. **Turn Off on This Device** afeta apenas este dispositivo. **Turn Off for Account** altera o valor padrão da conta e remove a configuração específica deste dispositivo. Os outros dispositivos mantêm as próprias configurações de lembretes. Para voltar a receber lembretes, ative a opção novamente.
 
 Um ponto ao lado de **Developer Tools** significa que algo em uma máquina precisa de um reparo. Abra a categoria para ver o que é. A página [Configurar as ferramentas de desenvolvedor](/docs/cli/developer-tools/) explica a configuração e os reparos.
 

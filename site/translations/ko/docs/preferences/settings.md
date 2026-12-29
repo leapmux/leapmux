@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 3ff409466acfdf69a4526faa8c07d969519b5fa2
+source_blob: 37f5a3780dabcb52c6c0986d0bfd5c76d07cf0d0
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -118,7 +118,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 - **Terminal:** LeapMux 밖의 터미널에서 쓸 `leapmux` 명령과 셸 자동 완성입니다. LeapMux의 터미널에서는 이 스위치를 켜지 않아도 명령을 사용할 수 있습니다.
 - **Coding agents:** 에이전트에 LeapMux 사용법을 가르치는 [Agent Skills](/docs/cli/agent-skills/)입니다. LeapMux 탭과 LeapMux 밖의 터미널에서 모두 작동합니다.
 
-**Show setup reminders**는 계정에서 기본적으로 켜져 있습니다. 연결된 컴퓨터에 개발자 도구를 설정하거나 복구해야 하면 LeapMux가 배너를 표시합니다. 이 기기에서만 배너를 숨기려면 **Override on This Device**를 선택하고 스위치를 끄세요. 배너의 ×를 클릭한 다음 확인하면 선택한 범위에 따라 설정 알림이 꺼집니다. **Account default**를 선택한 경우에는 이 설정을 따로 지정하지 않은 모든 기기에서 알림이 꺼집니다. 설정 알림을 다시 받으려면 스위치를 켜세요.
+**Show setup reminders**는 계정에서 기본적으로 켜져 있습니다. 연결된 컴퓨터에 개발자 도구를 설정하거나 복구해야 하면 LeapMux가 배너를 표시합니다. 배너의 ×를 클릭해 알림을 끌 범위를 선택하세요. **Turn Off on This Device**를 선택하면 이 기기에서만 알림이 꺼집니다. **Turn Off for Account**를 선택하면 계정 기본값이 바뀌고 이 기기에 따로 지정한 알림 설정이 삭제됩니다. 다른 기기에 따로 지정한 알림 설정은 그대로 유지됩니다. 설정 알림을 다시 받으려면 스위치를 켜세요.
 
 **Developer Tools** 옆의 점은 어떤 컴퓨터에 복구가 필요한 항목이 있다는 뜻입니다. 카테고리를 열어 확인하세요. 설정과 복구 방법은 [개발자 도구 설정하기](/docs/cli/developer-tools/)에서 설명합니다.
 

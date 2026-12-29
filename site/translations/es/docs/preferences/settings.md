@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 3ff409466acfdf69a4526faa8c07d969519b5fa2
+source_blob: 37f5a3780dabcb52c6c0986d0bfd5c76d07cf0d0
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -118,7 +118,7 @@ Esta categoría instala dos cosas en cada una de sus máquinas:
 - **Terminal:** el comando `leapmux` y el autocompletado del shell, para sus propias terminales. Las terminales de LeapMux tienen el comando sin necesidad de este interruptor.
 - **Coding agents:** las [Agent Skills](/docs/cli/agent-skills/), que enseñan a sus agentes a usar LeapMux. Funcionan en las pestañas de LeapMux y en sus propias terminales.
 
-El interruptor **Show setup reminders** está activado de forma predeterminada para su cuenta. LeapMux muestra un aviso cuando hay que instalar o reparar las herramientas en una máquina conectada. Para ocultar el aviso solo en este dispositivo, seleccione **Override on This Device** y desactive el interruptor. Si hace clic en × en el aviso y confirma la acción, LeapMux desactiva los recordatorios en el ámbito seleccionado. Con **Account default**, el cambio se aplica a todos los dispositivos que no tengan un ajuste propio. Vuelva a activar el interruptor para recibir de nuevo los recordatorios.
+El interruptor **Show setup reminders** está activado de forma predeterminada para su cuenta. LeapMux muestra un aviso cuando hay que instalar o reparar las herramientas en una máquina conectada. Haga clic en × en el aviso para elegir dónde desactivar los recordatorios. **Turn Off on This Device** afecta solo a este dispositivo. **Turn Off for Account** cambia el valor predeterminado de la cuenta y elimina el ajuste específico de este dispositivo. Los demás dispositivos mantienen sus ajustes propios para los recordatorios. Vuelva a activar el interruptor para recibir de nuevo los recordatorios.
 
 Un punto junto a **Developer Tools** significa que algo en una máquina necesita una reparación. Abra la categoría para verlo. La página [Configurar las herramientas de desarrollo](/docs/cli/developer-tools/) explica la instalación y las reparaciones.
 

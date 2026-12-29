@@ -54,13 +54,14 @@ test('confirms account-wide dismissal on mobile and restores setup reminders on 
   const dismiss = invitation.getByRole('button', { name: 'Dismiss' })
   await dismiss.click()
   const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  await expect(dialog.getByRole('button', { name: 'Turn Off on This Device' })).toBeVisible()
   await expect(dialog).toContainText('devices that use the account default')
   await expect(dialog).toContainText('Preferences → Developer Tools → Show setup reminders')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(invitation).toBeVisible()
   await dismiss.click()
   const saved = page.waitForResponse(response => response.url().endsWith('/UpdateUserSetting') && response.ok())
-  await dialog.getByRole('button', { name: 'Turn Off' }).click()
+  await dialog.getByRole('button', { name: 'Turn Off for Account' }).click()
   await saved
   await expect(invitation).toBeHidden()
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -80,17 +81,10 @@ test('keeps dismissal on this device until the user restores the account default
   const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
   const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
   const chip = preferenceScopeChip(page, 'devtools.reminders')
-  await openDevtools(page)
-  await expect(chip).toHaveText(/Account default/)
-  await setPreferenceScope(page, 'devtools.reminders', 'device')
-  await expect(toggle).toBeChecked()
-  await page.keyboard.press('Escape')
-  await expect(toggle).toBeHidden()
-
   await invitation.getByRole('button', { name: 'Dismiss' }).click()
   const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
-  await expect(dialog).toContainText('only on this device')
-  await dialog.getByRole('button', { name: 'Turn Off' }).click()
+  await expect(dialog.getByRole('button', { name: 'Turn Off for Account' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Turn Off on This Device' }).click()
   await expect(invitation).toBeHidden()
   await page.reload()
 
@@ -103,6 +97,27 @@ test('keeps dismissal on this device until the user restores the account default
   await page.keyboard.press('Escape')
   await expect(toggle).toBeHidden()
   await expect(invitation).toBeVisible()
+})
+
+test('removes an enabled device override when turning off reminders for the account', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  await openDevtools(page)
+  await setPreferenceScope(page, 'devtools.reminders', 'device')
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  await expect(dialog).toContainText('removes the reminder override on this device')
+  await dialog.getByRole('button', { name: 'Turn Off for Account' }).click()
+  await expect(invitation).toBeHidden()
+  await page.reload()
+  await openDevtools(page)
+  await expect(preferenceScopeChip(page, 'devtools.reminders')).toHaveText(/Account default/)
+  await expect(toggle).not.toBeChecked()
 })
 
 test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {

@@ -204,7 +204,6 @@ export interface PreferencesState {
   showComposerStatusBar: () => boolean
   setShowComposerStatusBar: (value: boolean) => Promise<void>
   showDevtoolsReminders: () => boolean
-  setShowDevtoolsReminders: (value: boolean) => Promise<void>
   /**
    * Resolved preference for whether the composer's primary send chord also
    * steers the message into a running turn ("Send and Steer"). Default on.
@@ -1401,7 +1400,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setShowHiddenMessages = (value: boolean) => writeActiveTier(dualSettings.showHiddenMessages, value)
   const setSteerOnSend = (value: boolean) => writeActiveTier(dualSettings.steerOnSend, value)
   const setShowComposerStatusBar = (value: boolean) => writeActiveTier(dualSettings.showComposerStatusBar, value)
-  const setShowDevtoolsReminders = (value: boolean) => writeActiveTier(dualSettings.showDevtoolsReminders, value)
   const setDirectoryPickerShowHidden = (value: boolean) => writeActiveTier(dualSettings.directoryPickerShowHidden, value)
   const setConfirmUntrustedLinks = (value: boolean) => writeActiveTier(dualSettings.confirmUntrustedLinks, value)
   const setTrustedLinkDomains = (value: string[]) => writeActiveTier(dualSettings.trustedLinkDomains, value)
@@ -1663,7 +1661,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
       showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
       showDevtoolsReminders: dualSettings.showDevtoolsReminders.resolved,
-      setShowDevtoolsReminders,
       steerOnSend: dualSettings.steerOnSend.resolved,
       setSteerOnSend,
 
