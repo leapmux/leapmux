@@ -1817,11 +1817,6 @@ setup_command!(
     DiffDeveloperSkills
 );
 setup_command!(
-    claim_setup_suggestion,
-    proto::ClaimSetupSuggestionRequest,
-    ClaimSetupSuggestion
-);
-setup_command!(
     end_desktop_session,
     proto::EndDesktopSessionRequest,
     EndDesktopSession
@@ -3590,7 +3585,6 @@ fn main() {
             get_developer_tools,
             set_developer_tools,
             diff_developer_skills,
-            claim_setup_suggestion,
             end_desktop_session,
             open_notice_window,
             desktop_log::get_desktop_log_file,

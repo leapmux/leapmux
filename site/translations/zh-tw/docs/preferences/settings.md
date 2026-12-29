@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -117,6 +117,8 @@ composer 是聊天下方的訊息輸入框。
 
 - **Terminal：**\ `leapmux` 命令與 shell 自動完成，供您自己的終端機使用。LeapMux 中的終端機不需要此開關就能使用該命令。
 - **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用來教導您的代理程式使用 LeapMux。這些技能在 LeapMux 分頁與您自己的終端機中都能使用。
+
+您的帳號預設會啟用 **Show setup reminders**。當已連線的機器需要設定或修復開發者工具時，LeapMux 會顯示橫幅。若要在所有裝置上隱藏橫幅，請停用此開關，或按一下橫幅上的 × 並確認。若要再次顯示提醒，請重新啟用此開關。
 
 **Developer Tools** 旁的圓點表示某台機器上有項目需要修復。開啟此類別即可查看。如需安裝與修復的說明，請參閱[設定開發者工具](/docs/cli/developer-tools/)。
 

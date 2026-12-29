@@ -57,8 +57,6 @@ import {
   WINDOW_MODE_NORMAL,
 } from '~/generated/contracts/desktop'
 import {
-  ClaimSetupSuggestionRequestSchema,
-  ClaimSetupSuggestionResponseSchema,
   EndDesktopSessionRequestSchema,
   EndDesktopSessionResponseSchema,
   BrowserAuthKind as ProtoBrowserAuthKind,
@@ -629,9 +627,7 @@ export function parseSwitchModeStartResult(raw: unknown): SwitchModeStartResult 
 // Only desktopFetch sets this private header, from the sidecar envelope.
 export const DESKTOP_SESSION_HEADER = 'x-leapmux-desktop-session-binding'
 
-type NativeRequestTracking = 'cancellable' | 'replayable'
-
-function binaryCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
+function binaryCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: 'cancellable') {
   return async (request: MessageInitShape<I>, binding: string, options?: { signal?: AbortSignal }) => {
     options?.signal?.throwIfAborted()
     const bytes = toBinary(input, create(input, request))
@@ -643,9 +639,7 @@ function binaryCommand<I extends DescMessage, O extends DescMessage>(command: st
     })
     const raw = tracking === 'cancellable'
       ? await cancellableNativeRequest(send, options?.signal)
-      : await send(tracking === 'replayable'
-          ? crypto.randomUUID()
-          : undefined)
+      : await send()
     const response = ipcBytes(raw)
     if (!response)
       throw new Error(`Native command ${command} returned no protobuf response`)
@@ -654,7 +648,7 @@ function binaryCommand<I extends DescMessage, O extends DescMessage>(command: st
   }
 }
 
-function setupCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
+function setupCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: 'cancellable') {
   const invoke = binaryCommand(command, input, output, tracking)
   return async (request: MessageInitShape<I>, options?: { signal?: AbortSignal }) => {
     const binding = currentDesktopSessionBinding()
@@ -673,7 +667,6 @@ export const desktopSetup = {
   diffDeveloperSkills: setupCommand('diff_developer_skills', setup.DiffWorkerSkillsRequestSchema, setup.DiffWorkerSkillsResponseSchema, 'cancellable'),
 }
 
-const claimSuggestion = setupCommand('claim_setup_suggestion', ClaimSetupSuggestionRequestSchema, ClaimSetupSuggestionResponseSchema, 'replayable')
 const endNativeSession = binaryCommand('end_desktop_session', EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema)
 
 declare global {
@@ -2291,7 +2284,6 @@ export const platformBridge = {
   async cancelRequest(requestId: string): Promise<void> {
     await tauriInvoke('cancel_request', { requestId })
   },
-  claimSetupSuggestion: (options?: { signal?: AbortSignal }) => claimSuggestion({}, options),
   adoptSetupSession: adoptDesktopSessionBinding,
   async endDesktopSession(expectedSessionBinding: string) {
     if (currentDesktopSessionBinding() === expectedSessionBinding)

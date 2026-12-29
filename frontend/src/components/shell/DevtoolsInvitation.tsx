@@ -1,0 +1,320 @@
+import type { SetDevtoolsResponse } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SetupMachine } from '~/lib/devtoolsRepair'
+import Terminal from 'lucide-solid/icons/terminal'
+import X from 'lucide-solid/icons/x'
+import { createMemo, createSignal, For, mapArray, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { desktopSetupMachine, inspectMachine, workerSetupMachines } from '~/api/devtools'
+import { desktopSetup } from '~/api/platformBridge'
+import { ConfirmDialog } from '~/components/common/ConfirmDialog'
+import { Icon } from '~/components/common/Icon'
+import { IconButton } from '~/components/common/IconButton'
+import { Spinner } from '~/components/common/Spinner'
+import { showWarnToast } from '~/components/common/Toast'
+import { CommandSnippet } from '~/components/settings/devtools/CommandSnippet'
+import { openDevtools } from '~/components/shell/UserMenuState'
+import { usePreferences } from '~/context/PreferencesContext'
+import { SETTING_KEY_SHOW_DEVTOOLS_REMINDERS } from '~/generated/contracts/user-settings'
+import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { createConcurrencyLimit } from '~/lib/concurrencyLimit'
+import { issueCount, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
+import { formatErrorMessage, isAbortError } from '~/lib/errors'
+import { createLogger } from '~/lib/logger'
+import { pluralize } from '~/lib/plural'
+import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
+import { devtoolsAttention } from '~/stores/devtoolsAttention'
+import * as styles from './DevtoolsInvitation.css'
+
+const log = createLogger('devtoolsInvitation')
+
+interface InvitationProps {
+  ready: boolean
+  workers: readonly Worker[]
+  isConnected: (id: string) => boolean
+}
+
+type BannerState
+  = | { kind: 'prompt' | 'applying' }
+    | { kind: 'result', message: string, failed: boolean, response?: SetDevtoolsResponse }
+
+function reminderFor(machine: SetupMachine) {
+  const { status, route } = machine
+  if (!status || !verifiedMachine(machine))
+    return
+  const capabilities = [status.terminal, status.agents]
+  const repair = capabilities.some(cap => cap?.state === SetupCapabilityState.ON && issueCount(cap) > 0)
+  if (repair || capabilities.some(cap => cap?.state === SetupCapabilityState.OFF))
+    return { route, destinationId: status.destinationId, repair }
+  return undefined
+}
+
+export function DevtoolsInvitation(props: InvitationProps) {
+  const prefs = usePreferences()
+  const activeSession = () => {
+    const scope = currentWorkerTrustScope()
+    // Wait for the account value so a disabled reminder never flashes on startup.
+    if (!scope?.userId || scope.signal.aborted || prefs.accountCustomized()[SETTING_KEY_SHOW_DEVTOOLS_REMINDERS] === undefined)
+      return undefined
+    return prefs.showDevtoolsReminders()
+      ? scope.signal
+      : undefined
+  }
+  return (
+    <Show when={activeSession()} keyed>
+      {signal => <InvitationSession {...props} scopeSignal={signal} />}
+    </Show>
+  )
+}
+
+function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }) {
+  const prefs = usePreferences()
+  const scopeSignal = untrack(() => props.scopeSignal)
+  const attention = devtoolsAttention(scopeSignal)
+  const [state, setState] = createSignal<BannerState>({ kind: 'prompt' })
+  const controller = new AbortController()
+  const signal = AbortSignal.any([scopeSignal, controller.signal])
+  const [active, setActive] = createSignal(true)
+  signal.addEventListener('abort', () => setActive(false), { once: true })
+  onCleanup(() => controller.abort())
+
+  const desktop = desktopSetupMachine()
+  const limit = createConcurrencyLimit(4)
+  const connected = createMemo(() => {
+    const rows = new Map<string, SetupMachine>()
+    if (desktop)
+      rows.set(desktop.route, desktop)
+    for (const row of workerSetupMachines(props.workers).machines) {
+      if (row.online && props.isConnected(row.route))
+        rows.set(row.route, row)
+    }
+    return rows
+  })
+
+  // Each connection owns one read. Removing its route drops its result and
+  // cancels the read, even if the same Worker reconnects immediately.
+  const updates = new Map<string, (row?: SetupMachine) => void>()
+  const checks = mapArray(() => [...connected().keys()], (route) => {
+    const row = untrack(connected).get(route)!
+    const [reminder, setReminder] = createSignal<ReturnType<typeof reminderFor>>()
+    const read = new AbortController()
+    const request = AbortSignal.any([signal, read.signal])
+    updates.set(route, (machine) => {
+      read.abort()
+      setReminder(machine && reminderFor(machine))
+    })
+    onCleanup(() => {
+      updates.delete(route)
+      read.abort()
+    })
+    void limit(() => inspectMachine(row, request, true), request).then((machine) => {
+      if (request.aborted)
+        return
+      if (machine.error && route === 'desktop')
+        log.warn('Could not check for a developer tools invitation')
+      attention.record(machine, true)
+      setReminder(reminderFor(machine))
+    }).catch((err: unknown) => {
+      if (!request.aborted && !isAbortError(err))
+        log.warn('Could not check for a developer tools invitation')
+    })
+    return reminder
+  })
+
+  // A check or change in Preferences takes precedence over an earlier read.
+  onCleanup(attention.observe((machines, complete) => {
+    const rows = new Map(machines.map(row => [row.route, row]))
+    for (const [route, update] of updates) {
+      const row = rows.get(route)
+      if (row?.loading === false || (!row && complete))
+        update(row)
+    }
+    setState(previous => previous.kind === 'result'
+      ? { kind: 'prompt' }
+      : previous)
+  }))
+
+  const target = createMemo(() => {
+    const reminders = checks().map(read => read())
+    return reminders.find(item => item?.repair) ?? reminders.find(Boolean)
+  })
+
+  function DismissReminder() {
+    const [confirming, setConfirming] = createSignal(false)
+    function disableReminders() {
+      setConfirming(false)
+      void prefs.setShowDevtoolsReminders(false).catch((err: unknown) => {
+        if (!scopeSignal.aborted)
+          showWarnToast('Could not turn off setup reminders', err)
+      })
+    }
+    return (
+      <>
+        <IconButton
+          icon={X}
+          size="sm"
+          class={styles.dismissButton}
+          title="Dismiss…"
+          aria-label="Dismiss"
+          onClick={() => setConfirming(true)}
+        />
+        <Show when={confirming()}>
+          <ConfirmDialog
+            title="Turn off setup reminders?"
+            confirmLabel="Turn Off"
+            onConfirm={disableReminders}
+            onCancel={() => { setConfirming(false) }}
+          >
+            This turns off setup reminders on all devices for this account.
+            To turn them back on, go to Preferences → Developer Tools → Show setup reminders.
+          </ConfirmDialog>
+        </Show>
+      </>
+    )
+  }
+
+  let destination: string | undefined
+  async function runSetUp() {
+    if (signal.aborted || state().kind === 'applying')
+      return
+    if (state().kind === 'prompt')
+      destination = target()?.destinationId
+    setState({ kind: 'applying' })
+    try {
+      const { status } = await desktopSetup.getDevtools({}, { signal })
+      if (signal.aborted)
+        return
+      if (!status?.destinationId || status.destinationId !== destination)
+        throw new Error(VERIFY_MACHINE)
+      const record = (value: typeof status) => attention.replace([{
+        route: 'desktop',
+        label: 'This computer',
+        os: value.os,
+        online: true,
+        loading: false,
+        status: value,
+      }], false)
+      record(status)
+      const terminal = status.terminal?.state === SetupCapabilityState.OFF
+      const agents = status.agents?.state === SetupCapabilityState.OFF
+      if (!terminal && !agents) {
+        if (status.terminal?.state === SetupCapabilityState.ON || status.agents?.state === SetupCapabilityState.ON)
+          setState({ kind: 'prompt' })
+        else
+          throw new Error('Developer tools are unavailable in this session.')
+        return
+      }
+      const response = await desktopSetup.setDevtools({
+        expectedDestinationId: destination,
+        ...(terminal
+          ? { terminal: true }
+          : {}),
+        ...(agents
+          ? { agents: true }
+          : {}),
+      }, { signal })
+      if (signal.aborted)
+        return
+      const after = response.status
+      if (!after || after.destinationId !== destination)
+        throw new Error(VERIFY_MACHINE)
+      record(after)
+      const count = issueCount(after.terminal) + issueCount(after.agents)
+      const summary = count
+        ? `Set up with ${pluralize(count, 'issue')}.`
+        : 'Developer tools set up.'
+      const hint = terminal && response.terminalConfigured
+        ? ' Open a new terminal to use lmx.'
+        : ''
+      setState({
+        kind: 'result',
+        message: response.applyError || summary + hint,
+        failed: Boolean(response.applyError),
+        response,
+      })
+    }
+    catch (err) {
+      if (!signal.aborted && !isAbortError(err)) {
+        setState({
+          kind: 'result',
+          failed: true,
+          message: formatErrorMessage(err),
+        })
+      }
+    }
+  }
+
+  const result = () => {
+    const value = state()
+    return value.kind === 'result'
+      ? value
+      : undefined
+  }
+
+  return (
+    <Show when={active() && props.ready && (target() || state().kind !== 'prompt')}>
+      <aside class={styles.banner} aria-label="Developer tools invitation">
+        <div class={styles.content}>
+          <Icon icon={Terminal} size="xs" class={styles.icon} />
+          <Switch>
+            <Match when={state().kind === 'prompt'}>
+              <Show
+                when={target()?.route === 'desktop' && !target()?.repair}
+                fallback={(
+                  <>
+                    <span class={styles.copy}>Developer tools need setup or repair.</span>
+                    <button type="button" class={styles.actionButton} onClick={() => openDevtools(target()?.route)}>
+                      Review…
+                    </button>
+                  </>
+                )}
+              >
+                <span class={styles.copy}>Use lmx and bundled skills outside LeapMux.</span>
+                <button type="button" class={styles.actionButton} onClick={() => void runSetUp()}>
+                  Set Up
+                </button>
+              </Show>
+            </Match>
+            <Match when={state().kind === 'applying'}>
+              <Spinner size="xs" />
+              <span class={styles.copy}>Setting up developer tools…</span>
+            </Match>
+            <Match when={result()}>
+              {s => (
+                <>
+                  <span
+                    class={s().failed
+                      ? styles.errorCopy
+                      : styles.copy}
+                    role={s().failed
+                      ? 'alert'
+                      : 'status'}
+                  >
+                    {s().message}
+                  </span>
+                  <For each={s().response?.warnings}>{warning => <span class={styles.copy}>{warning}</span>}</For>
+                  <For each={s().response?.restoreFailures}>
+                    {failure => (
+                      <div class={styles.errorCopy}>
+                        {failure.instruction}
+                        <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy Backup Path" /></Show>
+                        <CommandSnippet command={failure.destinationPath} copyLabel="Copy Path" />
+                      </div>
+                    )}
+                  </For>
+                  <Show when={s().failed}>
+                    <button type="button" class={styles.actionButton} onClick={() => void runSetUp()}>Retry</button>
+                  </Show>
+                  <button type="button" class={styles.secondaryButton} onClick={() => openDevtools('desktop')}>Details</button>
+                  <button type="button" class={styles.secondaryButton} onClick={() => setState({ kind: 'prompt' })}>Done</button>
+                </>
+              )}
+            </Match>
+          </Switch>
+        </div>
+        <Show when={state().kind === 'prompt'}>
+          <DismissReminder />
+        </Show>
+      </aside>
+    </Show>
+  )
+}

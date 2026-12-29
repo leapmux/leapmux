@@ -297,12 +297,12 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     }
     catch (err) {
       if (!sessionSignal.aborted && lifetime === lifetimes.get(row.route) && routeVersions.get(row.route) === version) {
-        replaceMachineRow({
+        devtoolsAttention(scopeSignal).replace(replaceMachineRow({
           ...row,
           loading: false,
           status: undefined,
           error: formatErrorMessage(err),
-        })
+        }), false)
       }
     }
   }
@@ -448,14 +448,14 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
           if (!sessionSignal.aborted && latest) {
             routeVersions.set(route, ++observationVersion)
             const error = formatErrorMessage(err)
-            replaceMachineRow({
+            devtoolsAttention(scopeSignal).replace(replaceMachineRow({
               ...latest,
               status: undefined,
               loading: false,
               error: error === VERIFY_MACHINE
                 ? error
                 : `${machinePresentation(latest).label}: ${error}. Refresh to check again.`,
-            }, preferredRoutes)
+            }, preferredRoutes), false)
           }
         }
       }))

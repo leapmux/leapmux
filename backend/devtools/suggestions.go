@@ -6,21 +6,10 @@ import (
 	"slices"
 )
 
-// ClaimDesktopSuggestion consumes the one-time setup invitation for Desktop
-// onboarding only when neither capability is configured and no previous claim,
-// setup state, CLI command, or skill copy is present.
-func (h *Host) ClaimDesktopSuggestion(ctx context.Context) (bool, error) {
-	return h.presentSuggestion(ctx, true, func() error { return nil })
-}
-
 // PresentCLISuggestion delivers the one-time setup invitation for the CLI
 // post-command hint under the account lock. A failed delivery restores
 // suggestion_claimed to false so another eligible presentation can try again.
 func (h *Host) PresentCLISuggestion(ctx context.Context, deliver func() error) (bool, error) {
-	return h.presentSuggestion(ctx, false, deliver)
-}
-
-func (h *Host) presentSuggestion(ctx context.Context, desktop bool, deliver func() error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -31,12 +20,12 @@ func (h *Host) presentSuggestion(ctx context.Context, desktop bool, deliver func
 	if err != nil {
 		return false, err
 	}
-	if eligible, _, err := h.suggestionEligible(ctx, a, desktop); err != nil || !eligible {
+	if eligible, _, err := h.suggestionEligible(ctx, a); err != nil || !eligible {
 		return false, err
 	}
 	won := false
 	err = withAccountLock(ctx, a, func() error {
-		eligible, state, err := h.suggestionEligible(ctx, a, desktop)
+		eligible, state, err := h.suggestionEligible(ctx, a)
 		if err != nil || !eligible {
 			return err
 		}
@@ -54,7 +43,7 @@ func (h *Host) presentSuggestion(ctx context.Context, desktop bool, deliver func
 	return won, err
 }
 
-func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) (bool, AccountState, error) {
+func (h *Host) suggestionEligible(ctx context.Context, a Account) (bool, AccountState, error) {
 	if err := ctx.Err(); err != nil {
 		return false, AccountState{}, err
 	}
@@ -63,9 +52,6 @@ func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) 
 		return false, AccountState{}, err
 	}
 	if state.SuggestionClaimed || state.TerminalEnabled || state.AgentsEnabled {
-		return false, state, nil
-	}
-	if desktop && (len(state.ManagedCLIPaths) > 0 || len(state.Shells) > 0 || len(state.toWorkerState().Enabled) > 0) {
 		return false, state, nil
 	}
 	sp := h.searchPath(a)
@@ -79,9 +65,6 @@ func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) 
 	existingCommands := 0
 	for _, entry := range cliInsp.entries {
 		command := entry.command
-		if desktop && command.State != cliMissing {
-			return false, state, nil
-		}
 		if command.State == cliCurrent || command.State == cliExternal {
 			existingCommands++
 			continue
@@ -105,11 +88,11 @@ func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) 
 			existingCommands++
 		}
 	}
-	if existingCommands >= len(cliSpellings) || desktop && existingCommands > 0 {
+	if existingCommands >= len(cliSpellings) {
 		return false, state, nil
 	}
 	agentsInsp := h.inspectAgentsWithOptions(ctx, a, state, false)
-	if agentsInsp.installedSkills > 0 || desktop && (agentsInsp.anyInstalled || len(agentsInsp.status.Notes) > 0) {
+	if agentsInsp.installedSkills > 0 {
 		return false, state, nil
 	}
 	return true, state, nil

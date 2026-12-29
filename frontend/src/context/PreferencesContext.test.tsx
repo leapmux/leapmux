@@ -403,6 +403,21 @@ describe('PreferencesContext — revealAfterDownload (default-on)', () => {
     expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
   })
 
+  it('syncs setup reminders with the account and restores them if saving fails', async () => {
+    const ctx = captureContext().get()
+    const key = 'show_devtools_reminders'
+    expect(ctx.showDevtoolsReminders()).toBe(true)
+    listUserSettings.mockResolvedValueOnce({ descriptors: [], values: [settingValue(key, 'false', true)] })
+    await ctx.reload()
+    expect(ctx.showDevtoolsReminders()).toBe(false)
+    await ctx.setShowDevtoolsReminders(true)
+    expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({ key, partialJson: 'true' }))
+    expect(ctx.showDevtoolsReminders()).toBe(true)
+    updateUserSetting.mockRejectedValueOnce(new ConnectError('Save failed', Code.PermissionDenied))
+    await expect(ctx.setShowDevtoolsReminders(false)).rejects.toThrow('Save failed')
+    expect(ctx.showDevtoolsReminders()).toBe(true)
+  })
+
   it('defaults showComposerStatusBar to true and supports browser overrides', () => {
     const ctx = captureContext()
     expect(ctx.get().showComposerStatusBar()).toBe(true)

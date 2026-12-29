@@ -7,6 +7,7 @@ export const banner = style({
   'alignItems': 'center',
   'gap': 'var(--space-2)',
   'minHeight': '32px',
+  'flexShrink': 0,
   'padding': 'var(--space-1) var(--space-3)',
   'color': 'var(--foreground)',
   'background': 'var(--primary-subtle)',
@@ -42,6 +43,7 @@ export const icon = style({
 
 export const copy = style({
   minWidth: 0,
+  overflowWrap: 'anywhere',
 })
 
 export const errorCopy = style({

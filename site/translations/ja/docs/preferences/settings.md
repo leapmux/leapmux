@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -117,6 +117,8 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 
 - **Terminal:** 自分のターミナルで使用する、`leapmux`コマンドとシェルの補完です。LeapMuxのターミナルでは、このスイッチがオフでもコマンドを使用できます。
 - **Coding agents:** エージェントにLeapMuxの使い方を教える、[Agent Skills](/docs/cli/agent-skills/)です。LeapMuxのタブでも、自分のターミナルでも機能します。
+
+アカウントの設定では、**Show setup reminders**はデフォルトでオンです。接続中のマシンで開発者ツールのセットアップや修復が必要になると、LeapMuxはバナーを表示します。すべてのデバイスでバナーを非表示にするには、このスイッチをオフにするか、バナーの×をクリックして確認ダイアログでオフにしてください。リマインダーを再び表示するには、スイッチをオンに戻してください。
 
 **Developer Tools**の横にある点は、マシンに修復が必要なものがあることを示します。カテゴリーを開いて確認してください。セットアップと修復については、「[開発者ツールをセットアップする](/docs/cli/developer-tools/)」を参照してください。
 

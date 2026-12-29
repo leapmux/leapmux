@@ -28,7 +28,7 @@ func TestUpPrintsOneSetupInvitationAfterSuccessfulStart(t *testing.T) {
 			assert.NotContains(t, text, "Run leapmux setup")
 		}
 	}
-	won, err := f.Host.ClaimDesktopSuggestion(f.Context)
+	won, err := f.Host.PresentCLISuggestion(f.Context, func() error { return nil })
 	require.NoError(t, err)
 	assert.False(t, won)
 }

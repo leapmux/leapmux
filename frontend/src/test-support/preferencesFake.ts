@@ -103,6 +103,8 @@ export function makeFakePrefs() {
     trustedLinkDomains: () => [...TRUSTED_LINK_DEFAULT_DOMAINS],
     setTrustedLinkDomains: vi.fn(),
     addTrustedLinkDomains: vi.fn(),
+    showDevtoolsReminders: () => true,
+    setShowDevtoolsReminders: vi.fn(async () => {}),
     setDesktopNotifications: vi.fn(),
     setShowHiddenMessages: vi.fn(),
     showSidebarUsageStrip: () => true,

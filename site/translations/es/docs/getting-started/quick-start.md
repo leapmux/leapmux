@@ -3,7 +3,7 @@ title: "Inicio rápido"
 description: "Instale LeapMux y ejecute en unos cinco minutos dos agentes en paralelo, cada uno en su worktree de Git. Después, revise un cambio y termine el trabajo."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: d82ee18048c9429e44106b50ad876cd67498749c
 ---
 
 En unos cinco minutos, instalará LeapMux y ejecutará dos agentes de programación en paralelo en un mismo repositorio. Después, revisará un cambio y terminará el trabajo. Cada agente trabaja en su propia carpeta y en su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -101,10 +101,10 @@ Se abre un chat, y el agente empieza a leer archivos. La barra lateral izquierda
 
 Un worktree es una segunda carpeta del mismo repositorio, con su propia rama. LeapMux lo crea junto a su repositorio, en `<repository>-worktrees/explore`.
 
-Dos elementos pueden requerir su respuesta:
+Pueden aparecer dos avisos.
 
 - **Una solicitud de aprobación encima del campo de mensaje:** Un agente puede preguntar antes de ejecutar un comando o modificar un archivo. Haga clic en **Allow** o en **Deny**. Consulte [Permisos y aprobaciones](/docs/agents/permissions/).
-- **Una barra en la parte superior de LeapMux Desktop:** Ofrece herramientas para usar fuera de LeapMux. Haga clic en **Not Now**. Puede [configurarlas más adelante](/docs/cli/developer-tools/).
+- **Un aviso en la parte superior del espacio de trabajo:** Puede ignorar este recordatorio y [configurar las herramientas de desarrollo más adelante](/docs/cli/developer-tools/).
 
 ### Iniciar el segundo agente {#start-the-second-agent}
 

@@ -18,6 +18,10 @@ The developer tools are the `leapmux` command for your own terminal, and the Age
 Turn on the switches in Preferences → Developer Tools, or run `leapmux setup`, to use `leapmux`, its shell completion, and the Agent Skills everywhere.
 {{< /tip-of-the-day >}}
 
+LeapMux checks machines as they connect. By default, a banner appears if either switch is off or the tools need a repair. This includes missing or outdated files. LeapMux skips offline machines and machines it cannot reach.
+
+Choose **Review…** to see the affected machine in **Preferences → Developer Tools**. When LeapMux Desktop offers **Set Up**, it can turn on the missing tools on this computer in one step. You can [turn off setup reminders](/docs/preferences/settings/#developer-tools) without changing the tools.
+
 1. Open **Preferences → Developer Tools**. The list shows your Workers, which are the machines that run agents for you. LeapMux Desktop also shows the computer that you use.
 2. Turn on **Terminal**, **Coding agents**, or both for a machine. With several machines, **Turn On Terminal for All** and **Turn On Coding Agents for All** do this for all of them.
 3. Open a new terminal window on that machine, and run `leapmux --version`.
@@ -25,7 +29,7 @@ Turn on the switches in Preferences → Developer Tools, or run `leapmux setup`,
 {{< screenshot src="preferences-devtools" alt="The Developer Tools page with one row for a Linux machine and one row for a Windows machine. Each row has the switches Terminal and Coding agents, and the Windows row shows 1 issue and the button Fix (1)." caption="One row for each machine. The button Fix appears when a switch is on and something needs a repair." >}}
 
 - **Repair:** **Fix** repairs one switch, and **Fix All** repairs everything. A number on the button tells you how many files LeapMux replaces. It saves a copy of each one first, and **Changes** lists the copies.
-- **Update:** LeapMux updates its files at each start. If you install another agent later, click **Fix** to add the skills to the folder of that agent.
+- **Update:** LeapMux Desktop and each Worker update their own tools at startup. When **Coding agents** is on, they update the skills that LeapMux manages and keep any copies you edited. If you install another agent later, click **Fix** to add the skills to the folder of that agent.
 - **Remove:** Turn a switch off. LeapMux removes its files, and keeps the ones that you changed.
 - **Shell startup:** LeapMux adds one line to the startup file of your shell. To see it, open the row of a machine, and choose **Show Startup Line**. If you delete the line, LeapMux adds it again only when you choose **Add It Back**. For Fish, LeapMux adds files instead.
 

@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -117,6 +117,8 @@ Esta categoria instala duas coisas em cada uma das suas máquinas:
 
 - **Terminal:** o comando `leapmux` e o preenchimento automático do shell, para os seus próprios terminais. Os terminais no LeapMux têm o comando mesmo sem essa opção.
 - **Coding agents:** as [Agent Skills](/docs/cli/agent-skills/), que ensinam os seus agentes a usar o LeapMux. Elas funcionam nas abas do LeapMux e nos seus próprios terminais.
+
+A opção **Show setup reminders** vem ativada por padrão na sua conta. O LeapMux mostra um banner quando é preciso instalar ou reparar as ferramentas em uma máquina conectada. Para ocultar o banner em todos os seus dispositivos, desative essa opção ou clique no × do banner e confirme. Para voltar a receber lembretes, ative a opção novamente.
 
 Um ponto ao lado de **Developer Tools** significa que algo em uma máquina precisa de um reparo. Abra a categoria para ver o que é. A página [Configurar as ferramentas de desenvolvedor](/docs/cli/developer-tools/) explica a configuração e os reparos.
 

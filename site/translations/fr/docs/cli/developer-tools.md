@@ -3,7 +3,7 @@ title: "Configurer les outils de développement"
 description: "Installez, réparez ou supprimez la commande leapmux, sa complétion et les Agent Skills sur chaque machine, dans l’application ou avec leapmux setup."
 type: docs
 weight: 2
-source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
+source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 ---
 
 Les outils de développement comprennent la commande `leapmux`, destinée à votre propre terminal, et les Agent Skills, destinés à vos agents. Cette page indique comment les installer, les réparer et les supprimer. LeapMux les installe pour votre compte utilisateur sur une machine :
@@ -15,6 +15,10 @@ Les outils de développement comprennent la commande `leapmux`, destinée à vot
 
 ## Installer les outils dans l’application {#install-them-in-the-app}
 
+LeapMux vérifie les outils de chaque machine dès qu’elle se connecte. Par défaut, une bannière s’affiche si au moins un des deux interrupteurs est désactivé ou si les outils nécessitent une réparation. C’est notamment le cas lorsque des fichiers manquent ou sont obsolètes. LeapMux ignore les machines hors ligne et celles qu’il ne peut pas joindre.
+
+Choisissez **Review…** pour voir la machine concernée dans **Preferences → Developer Tools**. Si LeapMux Desktop propose **Set Up**, ce bouton permet d’activer les outils manquants sur cet ordinateur en une seule étape. Vous pouvez [désactiver les rappels d’installation](/docs/preferences/settings/#developer-tools) sans modifier les outils.
+
 1. Ouvrez **Preferences → Developer Tools**. La liste affiche vos Workers, c’est-à-dire les machines qui exécutent des agents pour vous. LeapMux Desktop affiche aussi l’ordinateur que vous utilisez.
 2. Activez **Terminal**, **Coding agents** ou les deux pour une machine. Si vous avez plusieurs machines, **Turn On Terminal for All** et **Turn On Coding Agents for All** effectuent cette opération pour toutes les machines.
 3. Ouvrez une nouvelle fenêtre de terminal sur cette machine et exécutez `leapmux --version`.
@@ -22,7 +26,7 @@ Les outils de développement comprennent la commande `leapmux`, destinée à vot
 {{< screenshot src="preferences-devtools" alt="La page Developer Tools avec une ligne pour une machine Linux et une ligne pour une machine Windows. Chaque ligne comporte les interrupteurs Terminal et Coding agents, et la ligne Windows affiche 1 issue et le bouton Fix (1)." caption="Une ligne par machine. Le bouton Fix apparaît lorsqu’un interrupteur est activé et qu’un élément doit être réparé." >}}
 
 - **Réparation :** **Fix** répare ce qui dépend d’un seul interrupteur, et **Fix All** répare tout. Un nombre sur le bouton vous indique combien de fichiers LeapMux remplace. LeapMux enregistre d’abord une copie de chacun d’eux, et **Changes** répertorie ces copies.
-- **Mise à jour :** LeapMux met à jour ses fichiers à chaque démarrage. Si vous installez un autre agent par la suite, cliquez sur **Fix** pour ajouter les skills au dossier de cet agent.
+- **Mise à jour :** LeapMux Desktop et chaque Worker mettent à jour leurs propres outils au démarrage. Si l’interrupteur **Coding agents** est activé, ils mettent à jour les skills gérés par LeapMux et conservent les copies que vous avez modifiées. Si vous installez un autre agent par la suite, cliquez sur **Fix** pour ajouter les skills au dossier de cet agent.
 - **Suppression :** désactivez un interrupteur. LeapMux supprime ses fichiers et conserve ceux que vous avez modifiés.
 - **Démarrage du shell :** LeapMux ajoute une ligne au fichier de démarrage de votre shell. Pour la voir, ouvrez la ligne d’une machine, puis choisissez **Show Startup Line**. Si vous supprimez cette ligne, LeapMux ne l’ajoute de nouveau que lorsque vous choisissez **Add It Back**. Pour Fish, LeapMux ajoute des fichiers à la place.
 

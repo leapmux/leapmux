@@ -3,7 +3,7 @@ title: "快速入門"
 description: "安裝 LeapMux，約 5 分鐘即可讓兩個程式開發代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: d82ee18048c9429e44106b50ad876cd67498749c
 ---
 
 約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個程式開發代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
@@ -101,10 +101,10 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 
 worktree 是同一個儲存庫的第二個資料夾，並有自己的分支。LeapMux 會在您的儲存庫旁建立 worktree，位置為 `<repository>-worktrees/explore`。
 
-有兩種情況可能需要您回應：
+您可能會看到以下兩種提示：
 
 - **訊息輸入框上方的核准要求：**\ 代理程式在執行命令或變更檔案之前，可能會徵求您的同意。按一下 **Allow** 或 **Deny**。請參閱[權限與核准](/docs/agents/permissions/)。
-- **LeapMux Desktop 頂端的提示列：**\ 提示列提供可在 LeapMux 之外使用的工具。按一下 **Not Now**。您可以[稍後再設定](/docs/cli/developer-tools/)。
+- **工作空間頂端的橫幅：**\ 您可以忽略這則提醒，[稍後再設定開發者工具](/docs/cli/developer-tools/)。
 
 ### 啟動第二個代理程式 {#start-the-second-agent}
 

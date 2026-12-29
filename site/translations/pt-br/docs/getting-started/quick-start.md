@@ -3,7 +3,7 @@ title: "Início rápido"
 description: "Instale o LeapMux e rode dois agentes lado a lado, cada um na própria worktree, em cerca de cinco minutos. Depois, revise uma alteração e conclua o trabalho."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: d82ee18048c9429e44106b50ad876cd67498749c
 ---
 
 Em cerca de cinco minutos, você instala o LeapMux e roda dois agentes de programação lado a lado em um mesmo repositório. Depois, você revisa uma alteração e conclui o trabalho. Cada agente trabalha na própria pasta e no próprio branch, portanto um não sobrescreve os arquivos do outro.
@@ -101,10 +101,10 @@ Um chat é aberto, e o agente começa a ler arquivos. A barra lateral esquerda m
 
 Uma worktree é uma segunda pasta do mesmo repositório, com um branch próprio. O LeapMux a cria ao lado do seu repositório, em `<repository>-worktrees/explore`.
 
-Duas coisas podem pedir a sua resposta:
+Podem aparecer dois avisos.
 
 - **Uma solicitação de aprovação acima da caixa de mensagem:** Um agente pode perguntar antes de rodar um comando ou alterar um arquivo. Clique em **Allow** ou em **Deny**. Consulte [Permissões e aprovações](/docs/agents/permissions/).
-- **Uma barra na parte superior do LeapMux Desktop:** Ela oferece ferramentas para uso fora do LeapMux. Clique em **Not Now**. Você pode [configurá-las depois](/docs/cli/developer-tools/).
+- **Um banner na parte superior do workspace:** Você pode ignorar esse lembrete e [instalar as ferramentas de desenvolvedor mais tarde](/docs/cli/developer-tools/).
 
 ### Iniciar o segundo agente {#start-the-second-agent}
 

@@ -333,6 +333,17 @@
     ]
   },
   {
+    "key": "show_devtools_reminders",
+    "category": "devtools",
+    "title": "Show setup reminders",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
     "key": "show_composer_status_bar",
     "category": "chat",
     "title": "Composer status bar",

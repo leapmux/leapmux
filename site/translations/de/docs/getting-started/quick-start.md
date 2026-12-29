@@ -3,7 +3,7 @@ title: "Schnellstart"
 description: "Installieren Sie LeapMux, starten Sie in etwa fünf Minuten zwei Coding-Agents in eigenen Worktrees, prüfen Sie eine Änderung und schließen Sie die Arbeit ab."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: d82ee18048c9429e44106b50ad876cd67498749c
 ---
 
 In etwa fünf Minuten installieren Sie LeapMux und führen zwei Coding-Agents nebeneinander in einem Repository aus. Danach prüfen Sie eine Änderung und schließen die Arbeit ab. Jeder Agent arbeitet in einem eigenen Ordner und auf einem eigenen Branch, sodass die beiden Agents ihre Dateien nicht gegenseitig überschreiben.
@@ -101,10 +101,10 @@ Ein Chat öffnet sich, und der Agent beginnt, Dateien zu lesen. Die linke Seiten
 
 Ein Worktree ist ein zweiter Ordner desselben Repositorys mit einem eigenen Branch. LeapMux erstellt ihn neben Ihrem Repository, in `<repository>-worktrees/explore`.
 
-An zwei Stellen kann eine Antwort von Ihnen nötig sein:
+Es können zwei Hinweise erscheinen.
 
 - **Eine Genehmigungsanfrage über dem Nachrichtenfeld:** Ein Agent kann nachfragen, bevor er einen Befehl ausführt oder eine Datei ändert. Klicken Sie auf **Allow** oder **Deny**. Siehe [Berechtigungen und Genehmigungen](/docs/agents/permissions/).
-- **Eine Leiste am oberen Rand von LeapMux Desktop:** Sie bietet Tools für die Verwendung außerhalb von LeapMux an. Klicken Sie auf **Not Now**. Sie können [die Tools später einrichten](/docs/cli/developer-tools/).
+- **Ein Banner am oberen Rand des Workspaces:** Sie können diese Erinnerung ignorieren und [die Entwicklertools später einrichten](/docs/cli/developer-tools/).
 
 ### Den zweiten Agent starten {#start-the-second-agent}
 

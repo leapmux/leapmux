@@ -21,7 +21,6 @@ import {
 import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
-import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
@@ -38,6 +37,41 @@ async function openDevtools(page: Page) {
   await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
   return panel
 }
+
+test('confirms account-wide dismissal on mobile and restores setup reminders on the web', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  await invitation.getByRole('button', { name: 'Review…' }).click()
+  await expect(page.getByTestId('devtools-detail')).toBeVisible()
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(invitation).toBeVisible()
+  const dismiss = invitation.getByRole('button', { name: 'Dismiss' })
+  await dismiss.click()
+  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  await expect(dialog).toContainText('Preferences → Developer Tools → Show setup reminders')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(invitation).toBeVisible()
+  await dismiss.click()
+  const saved = page.waitForResponse(response => response.url().endsWith('/UpdateUserSetting') && response.ok())
+  await dialog.getByRole('button', { name: 'Turn Off' }).click()
+  await saved
+  await expect(invitation).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.reload()
+  const panel = await openDevtools(page)
+  await expect(toggle).not.toBeChecked()
+  await expect(invitation).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(invitation).toBeVisible()
+})
 
 test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
   const windows = process.platform === 'win32'
@@ -453,7 +487,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
 
   let terminalOn = false
   let agentsOn = false
-  let claimCalls = 0
   let setCalls = 0
 
   const buildStatus = () => create(DevtoolsStatusSchema, {
@@ -495,10 +528,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
     }),
   })
 
-  await page.exposeFunction('claimFixtureSetupSuggestion', () => {
-    claimCalls++
-    return claimCalls === 1
-  })
   await page.exposeFunction('fixtureDesktopSetupCommand', (cmd: string, args: number[]) => {
     const input = Uint8Array.from(args)
     if (cmd === 'get_developer_tools') {
@@ -531,11 +560,9 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   await page.addInitScript(({ sessionHeader, localWorkerId }) => {
     const win = window as unknown as Window & {
       __TAURI_INVOKE__?: (cmd: string, args: Uint8Array, options?: { headers?: Record<string, string> }) => Promise<unknown>
-      claimFixtureSetupSuggestion: () => Promise<boolean>
       fixtureDesktopSetupCommand: (cmd: string, args: number[]) => Promise<number[]>
     }
     const setupCommands = new Set([
-      'claim_setup_suggestion',
       'get_developer_tools',
       'set_developer_tools',
       'diff_developer_skills',
@@ -573,12 +600,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
             build_info: { version: '0.0.0-e2e', branch: 'main' },
             launch_visibility: 'normal',
           }
-        case 'claim_setup_suggestion': {
-          const claimed = await win.claimFixtureSetupSuggestion()
-          return new Uint8Array(claimed
-            ? [8, 1]
-            : []).buffer
-        }
         case 'get_developer_tools':
         case 'set_developer_tools':
         case 'diff_developer_skills':
@@ -635,6 +656,18 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   await expect(panel.getByTestId('devtools-row-desktop')).toBeVisible()
   await expect(panel.getByTestId(`devtools-row-${workerId}`)).toHaveCount(0)
   await expect(panel.getByTestId('devtools-detail')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(invitation).toBeHidden()
 
-  await finishCleanup([])
+  // The local installation is healthy. Only a connected Worker can trigger the reminder now.
+  const remote = await startDevtoolsWorker(leapmuxServer, 'Remote')
+  try {
+    await expect(invitation.getByRole('button', { name: 'Review…' })).toBeVisible()
+    await remote.stop()
+    await expect(invitation).toBeHidden()
+  }
+  finally {
+    await remote.dispose()
+  }
 })

@@ -3,7 +3,7 @@ title: "開発者ツールをセットアップする"
 description: "leapmuxコマンド、シェルの補完、Agent Skillsを、アプリまたはleapmux setupで各マシンにインストールします。修復と削除の方法も説明します。"
 type: docs
 weight: 2
-source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
+source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 ---
 
 開発者ツールとは、自分のターミナルで使う`leapmux`コマンドと、エージェントが使うAgent Skillsのことです。このページでは、これらをインストール、修復、削除する方法を説明します。LeapMuxは、マシン上のユーザーのOSアカウント用に、次のものをインストールします。
@@ -15,6 +15,10 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 
 ## アプリでインストールする {#install-them-in-the-app}
 
+LeapMuxは、マシンが接続されるたびに、そのマシンの開発者ツールをチェックします。デフォルトでは、2つのスイッチの少なくとも一方がオフの場合や、ツールの修復が必要な場合にバナーが表示されます。ファイルが見つからない場合や、古いバージョンのままの場合も修復の対象です。オフラインのマシンや、LeapMuxが接続できないマシンはチェックしません。
+
+**Review…**\ を選択すると、**Preferences → Developer Tools**に該当するマシンが表示されます。LeapMux Desktopに**Set Up**が表示された場合は、このボタンをクリックするだけで、使用中のコンピューターに不足しているツールをまとめて有効にできます。ツールを変更せずに[セットアップのリマインダーをオフにする](/docs/preferences/settings/#developer-tools)こともできます。
+
 1. **Preferences → Developer Tools**を開きます。一覧には、Worker（エージェントを実行するマシン）が表示されます。LeapMux Desktopでは、使用中のコンピューターも表示されます。
 2. マシンの**Terminal**、**Coding agents**、またはその両方をオンにします。マシンが複数ある場合は、**Turn On Terminal for All**と**Turn On Coding Agents for All**で、すべてのマシンをまとめてオンにできます。
 3. そのマシンで新しいターミナルウィンドウを開き、`leapmux --version`を実行します。
@@ -22,7 +26,7 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 {{< screenshot src="preferences-devtools" alt="Linuxマシンの行とWindowsマシンの行が1つずつあるDeveloper Toolsページ。各行にスイッチTerminalとCoding agentsがあり、Windowsの行に「1 issue」という表示とボタンFix (1)がある状態" caption="マシンごとに1つの行があります。スイッチがオンで、修復が必要なものがある場合に、ボタンFixが表示されます。" >}}
 
 - **修復:** **Fix**は1つのスイッチを修復し、**Fix All**はすべてを修復します。ボタンの数字は、LeapMuxが置き換えるファイルの数です。LeapMuxは、先に各ファイルのコピーを保存します。コピーの一覧は**Changes**に表示されます。
-- **更新:** LeapMuxは、起動するたびに、自身がインストールしたファイルを更新します。後から別のエージェントをインストールした場合は、**Fix**をクリックすると、そのエージェントのフォルダーにスキルが追加されます。
+- **更新:** LeapMux Desktopと各Workerは、起動時にそれぞれのマシンのツールを更新します。**Coding agents**がオンの場合は、LeapMuxが管理するスキルを更新しますが、ユーザーが編集したコピーはそのまま残します。後から別のエージェントをインストールした場合は、**Fix**をクリックすると、そのエージェントのフォルダーにスキルが追加されます。
 - **削除:** スイッチをオフにします。LeapMuxは、自身がインストールしたファイルを削除しますが、ユーザーが変更したファイルは残します。
 - **シェルの起動:** LeapMuxは、シェルの起動ファイルに1行を追加します。その行を確認するには、マシンの行を開き、**Show Startup Line**を選択します。この行を削除した場合、LeapMuxが再び追加するのは、**Add It Back**を選択したときだけです。Fishでは、行の代わりにファイルを追加します。
 

@@ -3,7 +3,7 @@ title: "设置开发者工具"
 description: "在应用中或使用 leapmux setup，在您的每台机器上安装 leapmux 命令、shell 自动补全和 Agent Skills，并了解如何修复或移除它们。"
 type: docs
 weight: 2
-source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
+source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 ---
 
 开发者工具包括供您自己的终端使用的 `leapmux` 命令，以及供智能体使用的 Agent Skills。本页介绍如何安装、修复和移除它们。LeapMux 会为您在机器上的账户安装这些工具：
@@ -15,6 +15,10 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 
 ## 在应用中安装 {#install-them-in-the-app}
 
+每台机器连接时，LeapMux 都会检查该机器上的开发者工具。默认情况下，如果两个开关中有任意一个未开启，或工具需要修复（例如文件缺失或过时），就会显示提示栏。LeapMux 会跳过离线或无法访问的机器。
+
+选择 **Review…**，即可在 **Preferences → Developer Tools** 中查看需要处理的机器。如果 LeapMux Desktop 显示 **Set Up**，点击该按钮即可一步启用这台电脑上缺少的工具。可以[关闭设置提醒](/docs/preferences/settings/#developer-tools)，而不更改工具。
+
 1. 打开 **Preferences → Developer Tools**。列表中显示您的 Worker，即为您运行智能体的机器。LeapMux Desktop 还会显示您正在使用的电脑。
 2. 为机器开启 **Terminal**、**Coding agents** 或两者。如果有多台机器，**Turn On Terminal for All** 和 **Turn On Coding Agents for All** 可以为所有机器开启相应的开关。
 3. 在该机器上打开一个新的终端窗口，然后运行 `leapmux --version`。
@@ -22,7 +26,7 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 {{< screenshot src="preferences-devtools" alt="Developer Tools 页面，其中一行是 Linux 机器，另一行是 Windows 机器。每一行都有 Terminal 和 Coding agents 开关，Windows 所在的行还显示 1 issue 和 Fix (1) 按钮。" caption="每台机器占一行。当开关已开启且有内容需要修复时，会出现 Fix 按钮。" >}}
 
 - **修复：**\ **Fix** 修复一个开关，**Fix All** 修复所有内容。按钮上的数字表示 LeapMux 将替换多少个文件。LeapMux 会先为每个文件保存一份副本，**Changes** 会列出这些副本。
-- **更新：**\ LeapMux 每次启动时都会更新自己的文件。如果您以后安装了另一个智能体，请点击 **Fix**，将技能添加到该智能体的文件夹中。
+- **更新：**\ LeapMux Desktop 和每个 Worker 都会在启动时更新各自的工具。如果已开启 **Coding agents**，它们会更新由 LeapMux 管理的技能，并保留您编辑过的副本。如果您以后安装了另一个智能体，请点击 **Fix**，将技能添加到该智能体的文件夹中。
 - **移除：**\ 关闭开关。LeapMux 会移除自己的文件，并保留您修改过的文件。
 - **Shell 启动：**\ LeapMux 会在 shell 的启动文件中添加一行。如需查看该行，请打开机器所在的行，然后选择 **Show Startup Line**。如果您删除了该行，只有在您选择 **Add It Back** 后，LeapMux 才会重新添加。对于 Fish，LeapMux 会改为添加文件。
 

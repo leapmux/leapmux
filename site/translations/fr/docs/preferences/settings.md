@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -117,6 +117,8 @@ Cette catégorie installe deux éléments sur chacune de vos machines :
 
 - **Terminal :** la commande `leapmux` et l’autocomplétion du shell, pour vos propres terminaux. Les terminaux de LeapMux disposent de la commande même si cet interrupteur est désactivé.
 - **Coding agents :** les [Agent Skills](/docs/cli/agent-skills/), qui apprennent à vos agents à utiliser LeapMux. Ces skills fonctionnent dans les onglets de LeapMux et dans vos propres terminaux.
+
+L’interrupteur **Show setup reminders** est activé par défaut pour votre compte. LeapMux affiche une bannière lorsque des outils doivent être installés ou réparés sur une machine connectée. Pour masquer la bannière sur tous vos appareils, désactivez cet interrupteur ou cliquez sur × dans la bannière et confirmez. Réactivez l’interrupteur pour recevoir de nouveau les rappels.
 
 Un point à côté de **Developer Tools** signifie qu’un élément doit être réparé sur une machine. Ouvrez la catégorie pour voir lequel. La page [Configurer les outils de développement](/docs/cli/developer-tools/) décrit l’installation et les réparations.
 

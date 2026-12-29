@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -287,6 +288,43 @@ func TestDesktopDevtools_GetSetDiffAndSessionBinding(t *testing.T) {
 	assert.Equal(t, "dist-worker-99", distResp.GetStatus().GetWorkerId())
 }
 
+func TestDesktopDevtoolsReadWaitsForStartupRefresh(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		proxy := mustNewProxy(t, "https://hub.example.test")
+		proxy.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("reached the Hub")
+		})
+		app := &App{
+			ctx: t.Context(), connection: &desktopConnection{ctx: t.Context(), proxy: proxy},
+			setup: devtools.New(devtools.Config{Account: func(context.Context) (devtools.Account, error) {
+				<-release
+				return devtools.Account{}, errors.New("refresh failed")
+			}}),
+		}
+		app.startDevtoolsRefresh()
+		start := func(ctx context.Context) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := app.GetDevtools(ctx, nativeBinding(proxy.jar), &pb.GetDevtoolsRequest{})
+				done <- err
+			}()
+			synctest.Wait()
+			return done
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		canceled := start(ctx)
+		active := start(t.Context())
+		assert.Empty(t, active)
+		cancel()
+		assert.ErrorIs(t, <-canceled, context.Canceled)
+		close(release)
+		assert.ErrorContains(t, <-active, "reached the Hub")
+	})
+}
+
 func TestAppShutdownCancelsAndWaitsForStartupDevtoolsRefresh(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -337,52 +375,6 @@ func TestAppShutdownCancelsAndWaitsForStartupDevtoolsRefresh(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("App.Shutdown did not return after startup refresh unblocked")
 	}
-}
-
-func TestClaimSetupSuggestion(t *testing.T) {
-	hub := newFakeLocalWorkerHub(t, "owner", "secret")
-	proxy := mustNewProxy(t, hub.URL)
-	proxy.jar.SetCookies(proxy.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "secret", Path: "/"}})
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	binary, err := os.Executable()
-	require.NoError(t, err)
-	account := devtoolstest.WithDefaultDataRoot(devtools.Account{
-		Home: home, ID: "fixture", Name: "owner", InstallationID: "local",
-		LocalData: home, RoamingData: home, Documents: home,
-	})
-	host := devtools.New(devtools.Config{
-		CommandSource: binary,
-		Account: func(context.Context) (devtools.Account, error) {
-			return account, nil
-		},
-		Getenv: func(string) string { return "" },
-	})
-	app := &App{ctx: t.Context(), connection: &desktopConnection{proxy: proxy, ctx: t.Context()}, setup: host}
-	binding := nativeBinding(proxy.jar)
-	requestID := uuid.NewString()
-	request := &desktoppb.ClaimSetupSuggestionRequest{}
-
-	reply, err := app.claimSetupSuggestion(t.Context(), "stale", requestID, request)
-	require.ErrorIs(t, err, errDesktopSessionChanged)
-	require.Nil(t, reply)
-	cancelled, cancel := context.WithCancel(t.Context())
-	cancel()
-	reply, err = app.claimSetupSuggestion(cancelled, binding, requestID, request)
-	require.Error(t, err)
-	require.Nil(t, reply)
-
-	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
-	require.NoError(t, err)
-	require.True(t, reply.GetClaimed())
-	// Replaying the same requestID returns the cached true claim.
-	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
-	require.NoError(t, err)
-	require.True(t, reply.GetClaimed())
-	// A fresh requestID sees the suggestion as already claimed.
-	reply, err = app.claimSetupSuggestion(t.Context(), binding, uuid.NewString(), request)
-	require.NoError(t, err)
-	assert.False(t, reply.GetClaimed())
 }
 
 func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {

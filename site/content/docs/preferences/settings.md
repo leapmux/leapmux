@@ -137,6 +137,8 @@ This category installs two things on each of your machines:
 - **Terminal:** the `leapmux` command and shell completion, for your own terminals. The terminals in LeapMux have the command without this switch.
 - **Coding agents:** the [Agent Skills](/docs/cli/agent-skills/), which teach your agents to use LeapMux. They work in LeapMux tabs and in your own terminals.
 
+**Show setup reminders** is on by default for your account. LeapMux shows a banner when a connected machine needs setup or repair. To hide the banner on all your devices, turn off this switch or click × on the banner and confirm. Turn the switch back on to restore reminders.
+
 A dot beside **Developer Tools** means that something on a machine needs a repair. Open the category to see it. [Set Up Developer Tools](/docs/cli/developer-tools/) explains the setup and the repairs.
 
 ## Terminal

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -260,6 +261,37 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 	assert.Contains(t, logged, ordinaryDetail)
 	assert.NotContains(t, logged, diffTargetSpelling)
 	assert.NotContains(t, logged, diffContent)
+}
+
+func TestDevtoolsReadWaitsForStartupRefresh(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		svc := &Service{setupStartupDone: make(chan struct{})}
+		svc.setupStartupArmed.Store(true)
+		read := setupRPC(svc, func(*devtools.Host, context.Context, *pb.GetDevtoolsRequest) (*pb.GetDevtoolsResponse, error) {
+			return &pb.GetDevtoolsResponse{}, nil
+		})
+		start := func(ctx context.Context) *testResponseWriter {
+			w := newTestWriter()
+			go read(ctx, channel.Caller{}, &pb.GetDevtoolsRequest{}, w)
+			synctest.Wait()
+			return w
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		canceled := start(ctx)
+		active := start(t.Context())
+		assert.Empty(t, active.responses)
+		cancel()
+		synctest.Wait()
+		assert.Empty(t, canceled.responses)
+		if assert.Len(t, canceled.errors, 1) {
+			assert.Equal(t, int32(codes.Canceled), canceled.errors[0].code)
+		}
+		close(svc.setupStartupDone)
+		synctest.Wait()
+		assert.Len(t, active.responses, 1)
+	})
 }
 
 func TestStartSetupRefresh_ClosesStartupDoneAndRespectsShutdown(t *testing.T) {

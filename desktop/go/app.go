@@ -62,6 +62,7 @@ type App struct {
 	afterSshAuthConfigSave func()
 	externalApps           *ExternalAppRegistry
 	setup                  *devtools.Host
+	setupRefreshDone       <-chan struct{}
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
 	// lifecycleMu is released across it rather than held for the whole boot.
@@ -74,7 +75,6 @@ type App struct {
 	browserAuthClock quartz.Clock
 	// sessionFiles orders browser sign-in writes with reconnects to the same Hub.
 	sessionFiles sessionFileAccess
-	setupClaims  setupClaimReplay
 	// events is the event pub-sub: a generic sink and a relay-aware variant
 	// behind one RWMutex. Extracted into its own type so App's mutex surface is
 	// just the lifecycle/config locks. See event_sink.go and #295.

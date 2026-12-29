@@ -16,31 +16,16 @@ import (
 )
 
 func TestClaimAndPresentSuggestion(t *testing.T) {
-	for _, existing := range []string{"leapmux", "lmx", "managed", "unmanaged", "blocked"} {
-		t.Run(existing, func(t *testing.T) {
-			t.Parallel()
-			h, a := newTestHost(t)
-			dir := filepath.Join(a.Home, ".agents", "skills")
-			switch existing {
-			case "managed":
-				_, err := skills.Install(dir, []string{"leapmux"}, skills.Options{})
-				require.NoError(t, err)
-			case "unmanaged", "blocked":
-				if existing == "unmanaged" {
-					dir = filepath.Join(dir, "leapmux", "SKILL.md")
-				}
-				require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
-				require.NoError(t, os.WriteFile(dir, []byte("user"), 0o600))
-			default:
-				require.NoError(t, os.MkdirAll(userCommandDir(a), 0o700))
-				testutil.WriteExecutable(t, filepath.Join(userCommandDir(a), commandFilename(existing)), "user")
-			}
-			claimed, err := h.ClaimDesktopSuggestion(t.Context())
-			require.NoError(t, err)
-			assert.False(t, claimed)
-			assert.NoFileExists(t, stateFilePath(a))
-		})
-	}
+	t.Run("installed skills suppress the CLI suggestion", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		_, err := skills.Install(filepath.Join(a.Home, ".agents", "skills"), []string{"leapmux"}, skills.Options{})
+		require.NoError(t, err)
+		claimed, err := h.PresentCLISuggestion(t.Context(), func() error { return nil })
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		assert.NoFileExists(t, stateFilePath(a))
+	})
 	t.Run("claims once on fresh home and skips shell discovery once claimed", func(t *testing.T) {
 		h, _ := newTestHost(t)
 		discoveries := 0
@@ -49,13 +34,13 @@ func TestClaimAndPresentSuggestion(t *testing.T) {
 			return shelldiscovery.Inventory{}
 		}
 
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
+		claimed, err := h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.True(t, claimed)
 		assert.Zero(t, discoveries)
 
 		// Second claim returns false without discovering shells.
-		claimed, err = h.ClaimDesktopSuggestion(t.Context())
+		claimed, err = h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.False(t, claimed)
 		assert.Zero(t, discoveries)
@@ -73,7 +58,7 @@ func TestClaimAndPresentSuggestion(t *testing.T) {
 		assert.False(t, st.SuggestionClaimed)
 
 		// Subsequent claim succeeds.
-		claimed, err = h.ClaimDesktopSuggestion(t.Context())
+		claimed, err = h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.True(t, claimed)
 	})
@@ -97,7 +82,7 @@ func TestClaimAndPresentSuggestion(t *testing.T) {
 			st.SuggestionClaimed = false
 			return saveAccountState(a, st)
 		}))
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
+		claimed, err := h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.False(t, claimed)
 
@@ -109,7 +94,7 @@ func TestClaimAndPresentSuggestion(t *testing.T) {
 	t.Run("ephemeral host never claims", func(t *testing.T) {
 		h, a := newTestHost(t)
 		h.cfg.Ephemeral = true
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
+		claimed, err := h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.False(t, claimed)
 		assert.NoDirExists(t, a.stateRoot())
@@ -122,7 +107,7 @@ func TestSuggestionDoesNotStartShell(t *testing.T) {
 		t.Fatal("suggestion eligibility must not run shell discovery")
 		return shelldiscovery.Inventory{}
 	}
-	eligible, _, err := h.suggestionEligible(t.Context(), a, true)
+	eligible, _, err := h.suggestionEligible(t.Context(), a)
 	require.NoError(t, err)
 	assert.True(t, eligible)
 	_, err = os.Stat(a.stateRoot())
@@ -145,13 +130,6 @@ func TestSuggestionDetectsCommandsOutsideLauncherPath(t *testing.T) {
 		require.NoError(t, os.Symlink(source, filepath.Join(bin, "lmx")))
 		return h, a, source
 	}
-	t.Run("either spelling suppresses Desktop invitation", func(t *testing.T) {
-		h, a, _ := fixture(t)
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
-		require.NoError(t, err)
-		assert.False(t, claimed)
-		assert.NoFileExists(t, stateFilePath(a))
-	})
 	t.Run("foreign launcher winner preserves discovery for invitations", func(t *testing.T) {
 		h, a, source := fixture(t)
 		foreignBin := filepath.Join(a.Home, "foreign")
@@ -168,14 +146,9 @@ func TestSuggestionDetectsCommandsOutsideLauncherPath(t *testing.T) {
 		require.Len(t, status.Status.Terminal.CliCommands, 2)
 		assert.Equal(t, filepath.Join(userCommandDir(a), "lmx"), status.Status.Terminal.CliCommands[1].Path)
 		assert.Equal(t, cliMissing, status.Status.Terminal.CliCommands[1].State)
-		eligible, _, err := h.suggestionEligible(t.Context(), a, false)
+		eligible, _, err := h.suggestionEligible(t.Context(), a)
 		require.NoError(t, err)
 		assert.True(t, eligible, "CLI still offers setup when only one spelling exists")
-
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
-		require.NoError(t, err)
-		assert.False(t, claimed)
-		require.NoFileExists(t, stateFilePath(a))
 
 		require.NoError(t, os.Symlink(source, filepath.Join(a.Home, "bin", "leapmux")))
 		presented, err := h.PresentCLISuggestion(t.Context(), func() error {
@@ -189,7 +162,7 @@ func TestSuggestionDetectsCommandsOutsideLauncherPath(t *testing.T) {
 
 	t.Run("both spellings suppress CLI invitation", func(t *testing.T) {
 		h, a, source := fixture(t)
-		eligible, _, err := h.suggestionEligible(t.Context(), a, false)
+		eligible, _, err := h.suggestionEligible(t.Context(), a)
 		require.NoError(t, err)
 		assert.True(t, eligible, "CLI still offers setup when only one spelling exists")
 

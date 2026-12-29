@@ -197,7 +197,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
           })
         case 'check_full_disk_access':
           return Promise.resolve(true)
-        case 'claim_setup_suggestion':
+        case 'get_developer_tools':
           return invitationError === undefined
             ? Promise.resolve(new Uint8Array().buffer)
             : Promise.reject(invitationError)

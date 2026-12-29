@@ -705,14 +705,6 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		}
 		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_EndDesktopSession{EndDesktopSession: result}})
 
-	case *desktoppb.Request_ClaimSetupSuggestion:
-		result, err := s.app.claimSetupSuggestion(ctx, req.ExpectedSessionBinding, req.RequestId, m.ClaimSetupSuggestion)
-		if err != nil {
-			s.writeError(id, err)
-			return
-		}
-		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ClaimSetupSuggestion{ClaimSetupSuggestion: result}})
-
 	case *desktoppb.Request_StartBrowserAuth:
 		ceremonyID, authorizeURL, err := s.app.StartBrowserAuth(m.StartBrowserAuth.GetKind())
 		if err != nil {

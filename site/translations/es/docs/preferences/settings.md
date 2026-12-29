@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -117,6 +117,8 @@ Esta categoría instala dos cosas en cada una de sus máquinas:
 
 - **Terminal:** el comando `leapmux` y el autocompletado del shell, para sus propias terminales. Las terminales de LeapMux tienen el comando sin necesidad de este interruptor.
 - **Coding agents:** las [Agent Skills](/docs/cli/agent-skills/), que enseñan a sus agentes a usar LeapMux. Funcionan en las pestañas de LeapMux y en sus propias terminales.
+
+El interruptor **Show setup reminders** está activado de forma predeterminada para su cuenta. LeapMux muestra un aviso cuando hay que instalar o reparar las herramientas en una máquina conectada. Para ocultar el aviso en todos sus dispositivos, desactive este interruptor o haga clic en × en el aviso y confirme la acción. Vuelva a activar el interruptor para recibir de nuevo los recordatorios.
 
 Un punto junto a **Developer Tools** significa que algo en una máquina necesita una reparación. Abra la categoría para verlo. La página [Configurar las herramientas de desarrollo](/docs/cli/developer-tools/) explica la instalación y las reparaciones.
 

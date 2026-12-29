@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -117,6 +117,8 @@ Eine Prüfung startet das Programm jedes Agents und beendet es wieder, ohne eine
 
 - **Terminal:** der Befehl `leapmux` und die Shell-Vervollständigung, für Ihre eigenen Terminals. Die Terminals in LeapMux haben den Befehl auch ohne diesen Schalter.
 - **Coding agents:** die [Agent Skills](/docs/cli/agent-skills/), die Ihren Agents die Verwendung von LeapMux beibringen. Sie funktionieren in LeapMux-Tabs und in Ihren eigenen Terminals.
+
+**Show setup reminders** ist für Ihr Konto standardmäßig aktiviert. LeapMux zeigt ein Banner an, wenn die Tools auf einem verbundenen Rechner eingerichtet oder repariert werden müssen. Um das Banner auf allen Ihren Geräten auszublenden, deaktivieren Sie diesen Schalter oder klicken Sie im Banner auf × und bestätigen Sie die Auswahl. Aktivieren Sie den Schalter wieder, um erneut Erinnerungen zu erhalten.
 
 Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repariert werden muss. Öffnen Sie die Kategorie, um zu sehen, worum es geht. Die Seite [Entwicklertools einrichten](/docs/cli/developer-tools/) erklärt die Einrichtung und die Reparaturen.
 

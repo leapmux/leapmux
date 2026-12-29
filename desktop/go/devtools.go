@@ -63,8 +63,12 @@ func (a *App) startDevtoolsRefresh() {
 	if err != nil {
 		return
 	}
+	// The sidecar starts the refresh once, before it accepts RPCs.
+	refreshed := make(chan struct{})
+	a.setupRefreshDone = refreshed
 	go func() {
 		defer done()
+		defer close(refreshed)
 		if err := a.setup.RefreshOnStartup(a.ctx); err != nil {
 			slog.Warn("startup developer tools refresh failed")
 		}
@@ -150,6 +154,14 @@ func runDesktopSetup[Resp any](
 	}
 	ctx, cancel := linkContexts(ctx, c.ctx, a.ctx)
 	defer cancel()
+	// Inspect the installed files only after startup finishes updating them.
+	if a.setupRefreshDone != nil {
+		select {
+		case <-a.setupRefreshDone:
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		}
+	}
 	host, workerID, err := a.verifyDesktopSetupSession(ctx, c, binding)
 	if err != nil {
 		return zero, err
@@ -316,14 +328,4 @@ func (a *App) retryDesktopSessionDeletion(ctx context.Context, c *desktopConnect
 		prior.localErr = saved.retrySessionDeletion(prior.credential)
 	}
 	return prior.localErr
-}
-
-func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID string, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
-	if !validRequestID(requestID) {
-		return nil, errors.New("request id is invalid")
-	}
-	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *devtools.Host, _ string) (*desktoppb.ClaimSetupSuggestionResponse, error) {
-		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimDesktopSuggestion)
-		return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
-	})
 }

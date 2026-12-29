@@ -39,6 +39,7 @@ import {
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+  SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
   SETTING_KEY_SHOW_HIDDEN_MESSAGES,
   SETTING_KEY_START_MINIMIZED,
   SETTING_KEY_START_ON_LOGIN,
@@ -65,6 +66,7 @@ import {
   SETTING_QUAKE_SIZE_PERCENT_MAX,
   SETTING_QUAKE_SIZE_PERCENT_MIN,
   SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
+  SETTING_SHOW_DEVTOOLS_REMINDERS_DEFAULT,
   SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
   SETTING_STEER_ON_SEND_DEFAULT,
   SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
@@ -201,6 +203,8 @@ export interface PreferencesState {
    */
   showComposerStatusBar: () => boolean
   setShowComposerStatusBar: (value: boolean) => Promise<void>
+  showDevtoolsReminders: () => boolean
+  setShowDevtoolsReminders: (value: boolean) => Promise<void>
   /**
    * Resolved preference for whether the composer's primary send chord also
    * steers the message into a running turn ("Send and Steer"). Default on.
@@ -1432,10 +1436,17 @@ export const PreferencesProvider: ParentComponent = (props) => {
       : []),
   })
 
+  const devtoolsReminders = createAccountSetting<boolean>({
+    protoKey: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
+    fallback: SETTING_SHOW_DEVTOOLS_REMINDERS_DEFAULT,
+    parse: parseBoolean,
+  })
+
   const settingsByProtoKey = new Map(
     [
       ...Object.values(dualSettings),
       keybindings,
+      devtoolsReminders,
     ].map(setting => [setting.protoKey, setting] as const),
   )
 
@@ -1612,6 +1623,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       // tier this literal could forget to wire cannot exist.
       dual: dualSettings,
 
+      showDevtoolsReminders: devtoolsReminders.account,
+      setShowDevtoolsReminders: devtoolsReminders.setAccount,
       customKeybindings: keybindings.account,
       setCustomKeybindings: keybindings.setAccount,
 

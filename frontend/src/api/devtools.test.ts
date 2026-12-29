@@ -7,6 +7,7 @@ import { setupHost } from '~/test-support/devtools'
 
 const mocks = vi.hoisted(() => ({
   isTauri: false,
+  mobile: false,
   localSolo: false,
   distributedLocalWorkerId: '',
   desktopGet: vi.fn(),
@@ -22,6 +23,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./platformBridge', () => ({
   isTauriApp: () => mocks.isTauri,
   getCapabilities: () => ({
+    mode: mocks.mobile
+      ? 'tauri-mobile-distributed'
+      : 'tauri-desktop-distributed',
     localSolo: mocks.localSolo,
     localWorkerId: mocks.distributedLocalWorkerId,
   }),
@@ -50,6 +54,7 @@ vi.mock('~/lib/listAllWorkers', () => ({
 describe('devtools API', () => {
   beforeEach(() => {
     mocks.isTauri = false
+    mocks.mobile = false
     mocks.localSolo = false
     mocks.distributedLocalWorkerId = ''
     mocks.desktopGet.mockReset()
@@ -113,6 +118,19 @@ describe('devtools API', () => {
     ]
     expect(canonicalRouteForWorker(distWorkers, 'w-dist-local')).toBe('desktop')
     expect(canonicalRouteForWorker(distWorkers, 'w-remote')).toBe('w-remote')
+  })
+
+  it('checks Workers on Tauri mobile without inspecting the phone as a Desktop machine', async () => {
+    const { devtoolsClient, inspectMachines } = await import('./devtools')
+    mocks.isTauri = true
+    mocks.mobile = true
+    mocks.desktopGet.mockResolvedValue({ status: setupHost('phone') })
+    mocks.listAllWorkers.mockResolvedValue([create(WorkerSchema, { id: 'w', online: true })])
+    mocks.workerGet.mockResolvedValue({ status: setupHost('w') })
+    const result = await inspectMachines(new AbortController().signal, undefined, true)
+    expect(result.machines.map(row => row.route)).toEqual(['w'])
+    expect(mocks.desktopGet).not.toHaveBeenCalled()
+    expect(() => devtoolsClient()).toThrow(/LeapMux Desktop/)
   })
 
   it('excludes known local Workers before RPC and keeps raw routes for active checks', async () => {

@@ -3,7 +3,7 @@ title: "設定開發者工具"
 description: "在應用程式中或使用 leapmux setup，於每台機器上安裝 leapmux 命令、shell 自動完成功能與 Agent Skills，並進行修復或移除。"
 type: docs
 weight: 2
-source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
+source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 ---
 
 開發者工具包括供您自己的終端機使用的 `leapmux` 命令，以及供代理程式使用的 Agent Skills。本頁說明如何安裝、修復與移除這些工具。LeapMux 會在機器上為您的作業系統帳號安裝這些工具：
@@ -15,6 +15,10 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 
 ## 在應用程式中安裝 {#install-them-in-the-app}
 
+每當機器連線時，LeapMux 就會檢查該機器上的開發者工具。依預設，只要有任一開關未啟用，或工具需要修復，就會顯示橫幅。檔案遺失或版本過舊也屬於需要修復的情況。LeapMux 會略過離線或無法連線的機器。
+
+選取 **Review…**，即可在 **Preferences → Developer Tools** 中查看需要處理的機器。如果 LeapMux Desktop 顯示 **Set Up**，按一下即可一次啟用這台電腦上缺少的工具。您也可以[停用設定提醒](/docs/preferences/settings/#developer-tools)，不必變更工具。
+
 1. 開啟 **Preferences → Developer Tools**。清單會顯示您的 Worker，也就是為您執行代理程式的機器。LeapMux Desktop 還會顯示您目前使用的電腦。
 2. 為機器啟用 **Terminal**、**Coding agents**，或兩者皆啟用。如果有多台機器，**Turn On Terminal for All** 與 **Turn On Coding Agents for All** 會為所有機器啟用。
 3. 在該機器上開啟新的終端機視窗，然後執行 `leapmux --version`。
@@ -22,7 +26,7 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 {{< screenshot src="preferences-devtools" alt="Developer Tools 頁面，其中一列是 Linux 機器，另一列是 Windows 機器。每一列都有 Terminal 與 Coding agents 開關，Windows 的列顯示 1 issue 與 Fix (1) 按鈕。" caption="每台機器各有一列。當開關已啟用且有項目需要修復時，就會出現 Fix 按鈕。" >}}
 
 - **修復：**\ **Fix** 會修復單一開關的項目，**Fix All** 會修復所有項目。按鈕上的數字表示 LeapMux 會取代的檔案數量。LeapMux 會先儲存每個檔案的副本，**Changes** 會列出這些副本。
-- **更新：**\ LeapMux 每次啟動時都會更新自己的檔案。如果您之後安裝其他代理程式，請按一下 **Fix**，將技能新增至該代理程式的資料夾。
+- **更新：**\ LeapMux Desktop 與每個 Worker 都會在啟動時更新各自的工具。如果已啟用 **Coding agents**，就會更新由 LeapMux 管理的技能，並保留您編輯過的副本。如果您之後安裝其他代理程式，請按一下 **Fix**，將技能新增至該代理程式的資料夾。
 - **移除：**\ 停用開關。LeapMux 會移除自己的檔案，並保留您變更過的檔案。
 - **Shell 啟動設定：**\ LeapMux 會在您的 shell 設定檔中新增一行。若要查看該行，請展開機器的列，然後選取 **Show Startup Line**。如果您刪除該行，只有在您選取 **Add It Back** 時，LeapMux 才會再次加入該行。對於 Fish，LeapMux 則會改為新增檔案。
 

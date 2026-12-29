@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 6526c8d5d9158cb65b8d512090ef0da8e0703cda
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -117,6 +117,8 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 - **Terminal:** LeapMux 밖의 터미널에서 쓸 `leapmux` 명령과 셸 자동 완성입니다. LeapMux의 터미널에서는 이 스위치를 켜지 않아도 명령을 사용할 수 있습니다.
 - **Coding agents:** 에이전트에 LeapMux 사용법을 가르치는 [Agent Skills](/docs/cli/agent-skills/)입니다. LeapMux 탭과 LeapMux 밖의 터미널에서 모두 작동합니다.
+
+**Show setup reminders**는 계정에서 기본적으로 켜져 있습니다. 연결된 컴퓨터에 개발자 도구를 설정하거나 복구해야 하면 LeapMux가 배너를 표시합니다. 모든 기기에서 배너를 숨기려면 이 스위치를 끄거나 배너의 ×를 클릭한 다음 확인하세요. 설정 알림을 다시 받으려면 스위치를 켜세요.
 
 **Developer Tools** 옆의 점은 어떤 컴퓨터에 복구가 필요한 항목이 있다는 뜻입니다. 카테고리를 열어 확인하세요. 설정과 복구 방법은 [개발자 도구 설정하기](/docs/cli/developer-tools/)에서 설명합니다.
 

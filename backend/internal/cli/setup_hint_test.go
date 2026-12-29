@@ -124,8 +124,8 @@ func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.
 	require.NoError(t, err)
 	assert.Contains(t, string(buf[:n]), "Run leapmux setup to set up the CLI, shell completion, and Agent Skills.")
 
-	// Now the suggestion has been consumed and ClaimDesktopSuggestion must return false.
-	claimed, err := host.ClaimDesktopSuggestion(t.Context())
+	// Now the suggestion has been consumed and PresentCLISuggestion must return false.
+	claimed, err := host.PresentCLISuggestion(t.Context(), func() error { return nil })
 	require.NoError(t, err)
 	assert.False(t, claimed)
 }
