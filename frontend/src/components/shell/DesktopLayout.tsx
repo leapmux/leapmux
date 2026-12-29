@@ -7,6 +7,7 @@ import type { StorageAccount } from '~/lib/browserStorage'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
+import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
 import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
@@ -329,6 +330,7 @@ export function useSidebarSide(opts: {
 }
 
 export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
+  const dragDrop = useDragDropContext()
   // Track the account whose sidebar state is currently loaded so a pending
   // debounce flushed during an account switch or unmount never overwrites
   // another account's `KEY_SIDEBAR`.
@@ -527,6 +529,13 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
             const observer = createRafResizeObserver((entries) => {
               for (const entry of entries)
                 props.setCenterPanelHeight(entry.contentRect.height)
+              // A banner can move both sidebars during a drag. Refresh the
+              // cached drop targets even if the pointer stays still.
+              if (!dragDrop)
+                return
+              const [state, actions] = dragDrop
+              if (state.active.draggable && actions.recomputeLayouts())
+                actions.detectCollisions()
             })
             observer?.observe(el)
             onCleanup(() => observer?.disconnect())
