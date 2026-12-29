@@ -3,7 +3,7 @@ title: "Artifact 分组"
 description: "将智能体生成的相关屏幕截图、报告和表格保存在同一个分组中。可以在画廊中逐项浏览、将其下载为 ZIP 文件，以及发布文件夹。"
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 **artifact 分组**是由相关 [artifact](/docs/workspace/artifacts/) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。
@@ -22,12 +22,14 @@ source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 
 ## 浏览分组 {#look-through-a-group}
 
-分组标签页打开时会显示画廊。左侧列表显示其中的子分组和 artifact。在手机上，顶部菜单会替代该列表。
+分组标签页打开时会显示画廊。左侧列表显示其中的子分组和 artifact。当 tile 较窄时，列表会移到画廊上方。在手机上，顶部菜单会替代该列表。
 
 - **选择显示内容：**\ **This Folder** 显示单个文件夹中的子分组和 artifact。**All Items** 将所有子分组中的 artifact 一起显示。标题下方的按钮只显示某一种类型，例如图片。**List** 按行显示，而不显示缩略图。
 - **打开 artifact：**\ 点击其卡片。标签页随后会显示该 artifact 及其各个版本，与[独立的标签页](/docs/workspace/artifacts/#read-and-compare)一样。**Open in Tab** 会打开这样的独立标签页。
 - **切换到下一项：**\ 点击 **Previous Item** 或 **Next Item**，或按 `[` 或 `]`。切换范围是画廊中显示的 artifact，因此先筛选图片，即可只查看图片。按 `Esc` 可返回画廊。
 - **打开子分组：**\ 在画廊或列表中点击该子分组。**Open Group in Tab** 会在独立的标签页中打开该子分组。
+
+artifact 或子分组上方的路径以 **Gallery** 开头。点击该按钮即可返回分组的顶层。如果路径中的空间不足以显示文件夹名称，请打开 **Parent Folders**（⋯）并选择文件夹。
 
 ## 保留、链接与隐藏分组 {#keep-link-and-hide-a-group}
 

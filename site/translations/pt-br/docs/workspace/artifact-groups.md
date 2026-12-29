@@ -3,7 +3,7 @@ title: "Grupos de artefatos"
 description: "Guarde capturas de tela, relatórios e tabelas relacionados de um agente em um só grupo. Navegue pela galeria, baixe-o como arquivo ZIP e publique uma pasta."
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 Um **grupo de artefatos** é uma pasta de [artefatos](/docs/workspace/artifacts/) relacionados, como as capturas de tela e o relatório de uma execução de testes. Ele pode conter subgrupos, e cada artefato nele mantém as próprias versões.
@@ -22,12 +22,14 @@ Quando o agente altera um arquivo e publica a pasta novamente, o arquivo recebe 
 
 ## Navegar por um grupo {#look-through-a-group}
 
-A aba de um grupo abre na galeria dele. Uma lista à esquerda mostra os subgrupos e os artefatos do grupo. No celular, um menu na parte superior substitui a lista.
+A aba de um grupo abre na galeria dele. Uma lista à esquerda mostra os subgrupos e os artefatos do grupo. Em um tile estreito, a lista aparece acima da galeria. No celular, um menu na parte superior substitui a lista.
 
 - **Escolher o que ver:** **This Folder** mostra os subgrupos e os artefatos de uma pasta. **All Items** mostra juntos os artefatos de todos os subgrupos. Os botões abaixo do título mostram apenas um tipo, como as imagens. **List** mostra linhas em vez de miniaturas.
 - **Abrir um artefato:** Clique no cartão dele. Com isso, a aba mostra o artefato com as versões dele, da mesma forma que uma [aba própria](/docs/workspace/artifacts/#read-and-compare). **Open in Tab** abre uma aba assim.
 - **Ir para o próximo:** Clique em **Previous Item** ou **Next Item**, ou pressione `[` ou `]`. Você percorre os artefatos que a galeria mostrou; portanto, filtre primeiro a galeria por imagens para ver apenas elas. `Esc` volta para a galeria.
 - **Abrir um subgrupo:** Clique nele na galeria ou na lista. **Open Group in Tab** o abre em uma aba própria.
+
+O caminho acima de um artefato ou subgrupo começa com **Gallery**. Para voltar ao nível mais alto do grupo, clique nesse botão. Se não houver espaço no caminho para os nomes das pastas, abra **Parent Folders** (⋯) e escolha uma pasta.
 
 ## Guardar um grupo, criar um link para ele e ocultá-lo {#keep-link-and-hide-a-group}
 

@@ -3,7 +3,7 @@ title: "Artifact 群組"
 description: "將代理程式產生的相關螢幕擷取畫面、報告與表格保留在同一個群組中。您可以依序瀏覽圖庫、下載為 ZIP 檔案，以及發布資料夾。"
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 **artifact 群組**是存放相關 [artifact](/docs/workspace/artifacts/) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。
@@ -22,12 +22,14 @@ source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
 
 ## 瀏覽群組 {#look-through-a-group}
 
-群組的分頁開啟時會顯示圖庫。左側清單會列出其中的子群組與 artifact。在手機上，頂端的選單會取代左側清單。
+群組的分頁開啟時會顯示圖庫。左側清單會列出其中的子群組與 artifact。當 tile 較窄時，清單會移到圖庫上方。在手機上，頂端的選單會取代左側清單。
 
 - **選擇要顯示的內容：**\ **This Folder** 會顯示單一資料夾中的子群組與 artifact。**All Items** 會將所有子群組中的 artifact 一起顯示。標題下方的按鈕只會顯示單一類型，例如圖片。**List** 會改以資料列顯示，而非圖片。
 - **開啟 artifact：**\ 按一下該 artifact 的卡片。分頁隨即會顯示該 artifact 及其各個版本，就像在[獨立分頁](/docs/workspace/artifacts/#read-and-compare)中一樣。**Open in Tab** 會開啟獨立分頁。
 - **前往下一個項目：**\ 按一下 **Previous Item** 或 **Next Item**，或按 `[` 或 `]`。您會依序瀏覽圖庫當時顯示的 artifact，因此先篩選圖片類型，就能只查看圖片。按 `Esc` 可返回圖庫。
 - **開啟子群組：**\ 在圖庫或清單中按一下該子群組。**Open Group in Tab** 會在獨立分頁中開啟該子群組。
+
+artifact 或子群組上方的路徑以 **Gallery** 開頭。按一下這個按鈕即可返回群組的最上層。如果路徑沒有足夠的空間顯示資料夾名稱，請從 **Parent Folders**（⋯）選單中選取資料夾。
 
 ## 保留、連結與隱藏群組 {#keep-link-and-hide-a-group}
 

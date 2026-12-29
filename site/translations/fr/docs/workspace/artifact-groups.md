@@ -3,7 +3,7 @@ title: "Groupes d’artefacts"
 description: "Conservez les captures d’écran, rapports et tableaux liés d’un agent dans un même groupe. Parcourez sa galerie, téléchargez-le en ZIP et publiez un dossier."
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artifacts/) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions.
@@ -22,12 +22,14 @@ Lorsque l’agent modifie un fichier et publie de nouveau le dossier, le fichier
 
 ## Parcourir un groupe {#look-through-a-group}
 
-L’onglet d’un groupe s’ouvre sur sa galerie. Une liste à gauche affiche ses sous-groupes et ses artefacts. Sur un téléphone, un menu en haut remplace la liste.
+L’onglet d’un groupe s’ouvre sur sa galerie. Une liste à gauche affiche ses sous-groupes et ses artefacts. Dans une tuile étroite, la liste s’affiche au-dessus de la galerie. Sur un téléphone, un menu en haut remplace la liste.
 
 - **Choisir ce que vous voyez :** **This Folder** affiche les sous-groupes et les artefacts d’un seul dossier. **All Items** affiche les artefacts de tous les sous-groupes ensemble. Les boutons sous le titre n’affichent qu’un seul type, comme les images. **List** affiche des lignes au lieu de miniatures.
 - **Ouvrir un artefact :** cliquez sur sa carte. L’onglet affiche alors l’artefact avec ses versions, comme le fait un [onglet dédié](/docs/workspace/artifacts/#read-and-compare). **Open in Tab** ouvre un onglet de ce type.
 - **Passer au suivant :** cliquez sur **Previous Item** ou **Next Item**, ou appuyez sur `[` ou `]`. Vous parcourez les artefacts qu’affichait la galerie : choisissez donc d’abord d’afficher les images pour ne voir qu’elles. `Esc` permet de revenir à la galerie.
 - **Ouvrir un sous-groupe :** cliquez dessus dans la galerie ou dans la liste. **Open Group in Tab** l’ouvre dans son propre onglet.
+
+Le chemin affiché au-dessus d’un artefact ou d’un sous-groupe commence par **Gallery**. Cliquez dessus pour revenir à la racine du groupe. Si les noms des dossiers ne tiennent pas dans le chemin, ouvrez **Parent Folders** (⋯) et choisissez un dossier.
 
 ## Conserver un groupe, le masquer et créer un lien {#keep-link-and-hide-a-group}
 
