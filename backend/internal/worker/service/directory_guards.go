@@ -81,6 +81,10 @@ func (g *directoryGuards) verify() error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.verifyLocked()
+}
+
+func (g *directoryGuards) verifyLocked() error {
 	if g.closed {
 		return errSelectedWorktreeChanged
 	}
@@ -121,6 +125,22 @@ func (g *directoryGuards) close() {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.closeLocked()
+}
+
+// A consuming review can wait for the timer and for concurrent readers.
+// Check after both waits and revoke all borrowed copies before unlocking.
+func (g *directoryGuards) verifyAndClose() error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	defer g.closeLocked()
+	return g.verifyLocked()
+}
+
+func (g *directoryGuards) closeLocked() {
 	g.closed = true
 	for _, h := range g.handles {
 		_ = h.Close()

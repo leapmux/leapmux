@@ -1788,3 +1788,19 @@ func TestReviewedRemovalDoesNotEnroll(t *testing.T) {
 	require.True(t, localBranchExists(t, wt.RepoRoot, wt.BranchName))
 	require.NoDirExists(t, filepath.Join(info.GitDir, "leapmux"))
 }
+
+func TestReviewedRemovalRefusesReplacementDuringConsumption(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "consuming")
+	fx.svc.GitRepos.Stop()
+	stop := fx.clock.Trap().TimerStop()
+	defer stop.Close()
+	done := fx.remove(t)
+	call := stop.MustWait(fx.ctx)
+	original := filepath.Join(t.TempDir(), "original")
+	err := replaceLaunchDirectory(fx.checkout, original)
+	call.MustRelease(fx.ctx)
+	require.NoError(t, err)
+	fx.assertRefused(t, testutil.Receive(t, done, "removal result"), "review the worktree again before deleting it")
+	require.FileExists(t, filepath.Join(original, ".git"))
+}

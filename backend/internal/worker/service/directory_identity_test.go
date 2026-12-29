@@ -321,7 +321,7 @@ func TestWorktreeMarkerPublication(t *testing.T) {
 func TestDirectoryMarkerKeepsSubstitutedTemporaryEntry(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
-		t.Skip("the Unix writer uses a temporary hard link")
+		t.Skip("this test replaces the Unix staging file before publication")
 	}
 	root := pathutil.Canonicalize(t.TempDir())
 	dir, err := openMarkerDirectory(root)

@@ -27,6 +27,13 @@ func (s testGitSelection) releaseReview() {
 		s.releases.Add(1)
 	}
 }
+func (s testGitSelection) consumeReview() error {
+	if s.releases != nil {
+		s.releases.Add(1)
+	}
+	return s.guards.verifyAndClose()
+}
+
 func (s testGitSelection) reviewOwner() userid.UserID { return s.owner }
 
 func (s testGitSelection) matchesReviewPath(path string) bool { return path == s.path }

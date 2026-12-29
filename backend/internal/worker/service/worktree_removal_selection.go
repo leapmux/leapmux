@@ -82,6 +82,10 @@ func (selection worktreeRemovalSelection) matchesReviewPath(path string) bool {
 
 func (selection worktreeRemovalSelection) releaseReview() { selection.guards.close() }
 
+func (selection worktreeRemovalSelection) consumeReview() error {
+	return selection.guards.verifyAndClose()
+}
+
 func captureRemovalSelection(owner userid.UserID, info *gitPathInfo) (worktreeRemovalSelection, error) {
 	if owner.IsZero() || info == nil || !info.IsWorktree || info.BranchName == "" || info.HeadSHA == "" {
 		return worktreeRemovalSelection{}, errors.New("the worktree must have an attached branch that keeps its current commit")

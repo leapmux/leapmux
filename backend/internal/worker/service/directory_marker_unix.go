@@ -49,7 +49,7 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := moveMarkerDirectoryNoReplace(parent, stage, name); err != nil {
+	if err := renameMarkerEntryNoReplace(parent, stage, name); err != nil {
 		defer child.close()
 		if verifyErr := child.verify(); verifyErr != nil {
 			return nil, fmt.Errorf("cannot verify the private marker directory after a failed move (%w): %w", err, verifyErr)
@@ -109,6 +109,11 @@ func (d *markerDirectory) publish(name, token string, mode markerPublication) (r
 		// Check the staging entry against the original open file before
 		// removing it. A substitute can contain the same token.
 		defer func() {
+			if result == nil {
+				// The rename already removed the staging name. Another writer
+				// can now use it.
+				return
+			}
 			cleanup := d.before("remove marker", entry)
 			if cleanup == nil {
 				cleanup = d.verifyPrivateMarkerEntry(f, entry)
@@ -143,7 +148,7 @@ func (d *markerDirectory) publish(name, token string, mode markerPublication) (r
 	if err := d.verifyPrivateMarkerEntry(f, entry); err != nil {
 		return err
 	}
-	return unix.Linkat(parent, entry, parent, name, 0)
+	return renameMarkerEntryNoReplace(parent, entry, name)
 }
 
 func (d *markerDirectory) verifyPrivateMarkerEntry(file *os.File, name string) error {
@@ -160,8 +165,8 @@ func (d *markerDirectory) verifyPrivateMarkerEntry(file *os.File, name string) e
 	if err != nil {
 		return err
 	}
-	// A native file path can report another hard link after publication.
-	// Compare the held regular file with the exact staging entry instead.
+	// Check ownership of the private regular file before renaming or
+	// unlinking it. A replacement can have identical contents.
 	if !os.SameFile(original, current) {
 		return errInvalidMarker
 	}

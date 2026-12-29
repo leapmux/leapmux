@@ -50,6 +50,10 @@ func (s *reviewedPushSelections) read(selectionID string, owner userid.UserID, d
 
 func (selection reviewedPushSelection) releaseReview() { selection.guards.close() }
 
+func (selection reviewedPushSelection) consumeReview() error {
+	return selection.guards.verifyAndClose()
+}
+
 func (selection reviewedPushSelection) reviewOwner() userid.UserID { return selection.owner }
 
 // matchesReviewPath accepts only the exact working directory string that the

@@ -381,3 +381,34 @@ func TestWorktreePointerLiteral(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeMarkerPublicationConsumesStagingEntry(t *testing.T) {
+	t.Parallel()
+	_, wt, info, key := nativeRemovalFixture(t)
+	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
+	require.NoError(t, err)
+	defer admin.close()
+
+	for _, name := range []string{worktreeRegistrationMarker, newRemovalMarkerName(wt, key)} {
+		var staged string
+		admin.hooks = &markerHooks{before: func(op, path string) error {
+			switch op {
+			case "write marker":
+				staged = path
+			case "remove marker":
+				// A successful rename leaves no private file to unlink.
+				return unix.EPERM
+			}
+			return nil
+		}}
+		token := id.Generate()
+		_, err := publishWorktreeMarker(admin, name, token, false)
+		require.NoError(t, err)
+		require.NotEmpty(t, staged)
+		require.NoFileExists(t, staged)
+		final := filepath.Join(info.GitDir, worktreeMarkerDirName, name)
+		data, err := os.ReadFile(final)
+		require.NoError(t, err)
+		require.Equal(t, token, string(data))
+	}
+}

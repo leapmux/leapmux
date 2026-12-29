@@ -18,6 +18,7 @@ const checkoutSelectionLifetime = 5 * time.Minute
 // reviewedGitSelection binds one reviewed Git action to its owner and its path.
 type reviewedGitSelection interface {
 	releaseReview()
+	consumeReview() error
 	reviewOwner() userid.UserID
 	matchesReviewPath(path string) bool
 }
@@ -104,7 +105,8 @@ func (s *reviewedGitSelections[T]) renew(selectionID string, owner userid.UserID
 }
 
 // read returns the selection while its owner, its path and its lifetime hold.
-// A consuming read deletes the entry. A refusal leaves the entry in place.
+// A mismatched request leaves the entry in place. A consuming read claims
+// it once, even when the final directory check refuses the action.
 func (s *reviewedGitSelections[T]) read(selectionID string, owner userid.UserID, path string, now time.Time, consume bool) (T, bool) {
 	s.mu.Lock()
 	var zero T
@@ -120,7 +122,9 @@ func (s *reviewedGitSelections[T]) read(selectionID string, owner userid.UserID,
 	s.mu.Unlock()
 	if consume {
 		entry.timer.Stop()
-		entry.value.releaseReview()
+		if entry.value.consumeReview() != nil {
+			return zero, false
+		}
 	}
 	return entry.value, true
 }
