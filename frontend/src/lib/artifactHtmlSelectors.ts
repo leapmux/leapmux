@@ -11,6 +11,8 @@ export const selectorSafeAttributes: ReadonlySet<string> = new Set([
   'role',
   'scope',
   'aria-hidden',
+  'aria-disabled',
+  'aria-haspopup',
   'aria-checked',
   'aria-pressed',
   'aria-expanded',
@@ -217,6 +219,16 @@ function splitSelectorParts(value: string): string[] | undefined {
 
 const combinators = new Set(['>', '+', '~'])
 
+const decorationSuffix = /::(?:before|after)$/iu
+
+export type StyleTarget = 'root' | 'decoration' | 'element'
+
+export function styleTarget(selector: string): StyleTarget {
+  if (selector === ':host')
+    return 'root'
+  return decorationSuffix.test(selector) ? 'decoration' : 'element'
+}
+
 const hostSurfacePrefix = /^:host > div(?=$|[ .[:])/u
 const hostWrapperOverhead = ':host > div > '.length
 
@@ -235,7 +247,7 @@ export function allowProjectionSelector(value: string): boolean {
     return false
   let segments = 0
   let expectSegment = true
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     if (combinators.has(part)) {
       if (expectSegment)
         return false
@@ -247,7 +259,9 @@ export function allowProjectionSelector(value: string): boolean {
       expectSegment = false
       continue
     }
-    if (!allowCompoundSegment(part, true))
+    // A decoration must end the selector and attach to a projected element.
+    const compound = index === parts.length - 1 ? part.replace(decorationSuffix, '') : part
+    if (!allowCompoundSegment(compound, true))
       return false
     segments++
     if (segments > maxSegments)

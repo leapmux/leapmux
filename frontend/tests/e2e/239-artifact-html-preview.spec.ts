@@ -252,8 +252,8 @@ const test = base.extend({
     await writeFile(join(directory, 'fallback.htm'), unsupportedSource)
     await writeFile(join(directory, 'limits.html'), limitsSource)
     await writeFile(join(directory, 'scheduled.html'), scheduledSource)
-    await writeFile(join(directory, 'nodes.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes))
-    await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes + 1))
+    await writeFile(join(directory, 'nodes.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.staticNodes))
+    await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.staticNodes + 1))
     await use(directory)
   },
 })
@@ -295,6 +295,46 @@ test('preserves the browser interpretation of supported CSS in an interactive pr
   expect(differences).toEqual([])
   await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(preview.getByText('Interactive styles')).toBeVisible()
+})
+
+test('renders a responsive menu with scoped decorations before and after starting its script', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const tokens = Array.from({ length: 45 }, (_, i) => `--space-${i}: ${i}px;`).join('')
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'menu.html'), `
+    <style>
+      :root { ${tokens} --weight: 600; --accent: teal; --mix: 50% }
+      .menu { container-type: inline-size; width: 200px }
+      .wide { width: 340px }
+      .item { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 20px; font-weight: var(--weight) }
+      .item::before { content: ""; display: inline-block; width: var(--space-40); background: color-mix(in srgb, var(--accent) var(--mix), transparent) }
+      @container (max-width: 240px) { .item { color: red } }
+      @container (min-width: 320px) { .item { color: teal } }
+    </style>
+    <body style="max-width: 400px">
+    <button aria-haspopup="menu" id="resize">Resize menu</button>
+    <div id="menu" class="menu" role="menu"><div role="menuitemradio" aria-disabled="true" class="item">First<br>Second<br>Third</div></div>
+    <script>
+      document.getElementById('resize').addEventListener('click', () => document.getElementById('menu').classList.toggle('wide'))
+    </script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the menu.',
+    answer: 'Open the [responsive menu](./menu.html).',
+  })
+  await assistantBubbles(page).getByRole('button', { name: 'responsive menu' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const item = preview.getByRole('menuitemradio')
+  await expect(item).toBeVisible()
+  await expect(file.getByTestId('artifact-html-diagnostic')).toHaveCount(0)
+  await expect(item).toHaveAttribute('aria-disabled', 'true')
+  await expect(item).toHaveCSS('font-weight', '600')
+  await expect(item).toHaveCSS('height', '40px')
+  await expect(item).toHaveCSS('color', 'rgb(255, 0, 0)')
+  expect(await item.evaluate(el => getComputedStyle(el, '::before').width)).toBe('40px')
+  expect(await preview.evaluate(el => getComputedStyle(el.shadowRoot!.querySelector('div')!).maxWidth)).toBe('400px')
+  await file.getByRole('button', { name: 'Run Preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  await preview.getByRole('button', { name: 'Resize menu' }).click()
+  await expect(item).toHaveCSS('color', 'rgb(0, 128, 128)')
 })
 
 test('runs a watch size toggle after dropping an unsupported presentation hint', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -688,10 +728,10 @@ test('enforces packaged preview limits while processing report controls', async 
   }
 
   await open('Full page')
-  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.nodes)
+  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.staticNodes)
   await expect(file.getByRole('status')).toHaveCount(0)
   await open('Full page plus one')
-  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.nodes)
+  await expect(preview.locator('br')).toHaveCount(HTML_PREVIEW_LIMITS.staticNodes)
   await expect(file.getByRole('status')).toContainText('preview structure limit')
   expect(pageErrors).toEqual([])
 })

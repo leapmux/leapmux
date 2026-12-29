@@ -1,7 +1,7 @@
 import type { AllowedDeclaration, AttributeValue, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
-import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery } from './artifactHtmlCss'
+import { allowProjectionContainerQuery, allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery } from './artifactHtmlCss'
 import {
   allowBodyAttribute,
   allowBodyPatch,
@@ -12,23 +12,38 @@ import {
   isProjectionPatchNodeID,
   isProjectionTag,
   isSvgProjectionTag,
+  maxStyleDeclarations,
+  projectionNodeLimit,
+  styleDeclarationLimit,
   SvgGeometryBudget,
 } from './artifactHtmlProtocol'
-import { allowProjectionSelector } from './artifactHtmlSelectors'
+import { allowProjectionSelector, styleTarget } from './artifactHtmlSelectors'
 import { identityToken } from './artifactHtmlSyntax'
 
-function readDeclarations(value: unknown, allowImportant = true): value is AllowedDeclaration[] {
-  return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.declarations
+function readDeclarations(value: unknown, allowImportant = true, selector = ''): value is AllowedDeclaration[] {
+  const target = styleTarget(selector)
+  return Array.isArray(value) && value.length <= styleDeclarationLimit(target)
     && value.every(rule => isObject(rule) && typeof rule.property === 'string' && typeof rule.value === 'string'
       && (rule.important === undefined || (typeof rule.important === 'boolean' && (!rule.important || (allowImportant && allowProjectionImportant(rule.property)))))
-      && allowProjectionDeclaration(rule.property, rule.value))
+      && allowProjectionDeclaration(rule.property, rule.value, target))
 }
 
 function readStyles(value: unknown): value is ProjectionStyle[] {
-  return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.styleRules
-    && value.every(rule => isObject(rule) && typeof rule.selector === 'string' && allowProjectionSelector(rule.selector)
-      && (rule.media === undefined || (typeof rule.media === 'string' && allowProjectionMediaQuery(rule.media)))
-      && readDeclarations(rule.declarations, true))
+  if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.styleRules)
+    return false
+  let remaining = maxStyleDeclarations
+  for (const rule of value) {
+    if (!isObject(rule) || typeof rule.selector !== 'string' || !allowProjectionSelector(rule.selector)
+      || (rule.media !== undefined && (typeof rule.media !== 'string' || !allowProjectionMediaQuery(rule.media)))
+      || (rule.container !== undefined && (rule.media !== undefined || typeof rule.container !== 'string' || !allowProjectionContainerQuery(rule.container)))
+      || !readDeclarations(rule.declarations, true, rule.selector)) {
+      return false
+    }
+    remaining -= rule.declarations.length
+    if (remaining < 0)
+      return false
+  }
+  return true
 }
 
 function readKeyframes(value: unknown): value is ProjectionKeyframes[] {
@@ -39,8 +54,8 @@ function readKeyframes(value: unknown): value is ProjectionKeyframes[] {
         && readDeclarations(step.declarations, false)))
 }
 
-function readNodes(value: unknown): value is ProjectionNode[] {
-  if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.nodes)
+function readNodes(value: unknown, scripts: boolean): value is ProjectionNode[] {
+  if (!Array.isArray(value) || value.length > projectionNodeLimit(scripts))
     return false
   const geometry = new SvgGeometryBudget()
   const tags = new Map<string, ProjectionNode['tag']>()
@@ -106,10 +121,11 @@ function readBodyAttributes(value: unknown): value is AttributeValue[] {
 }
 
 export function readPreviewTree(value: Record<string, unknown>): PreviewTreePayload | undefined {
-  const { nodes, bodyAttributes, style, keyframes, scripts } = value
-  if (!readNodes(nodes) || (bodyAttributes !== undefined && !readBodyAttributes(bodyAttributes))
-    || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules
-    || typeof scripts !== 'boolean') {
+  const { nodes, bodyAttributes, bodyDeclarations, style, keyframes, scripts } = value
+  if (typeof scripts !== 'boolean' || !readNodes(nodes, scripts)
+    || (bodyDeclarations !== undefined && !readDeclarations(bodyDeclarations))
+    || (bodyAttributes !== undefined && !readBodyAttributes(bodyAttributes))
+    || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules) {
     return undefined
   }
   let diagnostics: PreviewDiagnosticsSummary | undefined
@@ -136,6 +152,7 @@ export function readPreviewTree(value: Record<string, unknown>): PreviewTreePayl
   }
   return {
     nodes,
+    ...(bodyDeclarations !== undefined && bodyDeclarations.length > 0 ? { bodyDeclarations } : {}),
     ...(bodyAttributes !== undefined && bodyAttributes.length > 0
       ? { bodyAttributes }
       : {}),

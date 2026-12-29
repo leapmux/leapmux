@@ -4,6 +4,150 @@ import { HTML_PREVIEW_LIMITS, projectionUpdateTargets } from './artifactHtmlProt
 import { readPreviewTree, readProjectionPatches } from './artifactHtmlValidation'
 
 describe('parseArtifactHtml', () => {
+  it('allows larger root rules without expanding the stylesheet or inline budgets', () => {
+    const tokens = (n: number) => Array.from({ length: n }, (_, i) => `--c${i}: teal;`).join('')
+    const rule = `:root {${tokens(128)}}`
+    const parsed = parseArtifactHtml(`<style>${rule.repeat(125)}</style>`)
+    expect(parsed.diagnostics).toEqual([])
+    expect(parsed.style.at(-1)?.declarations).toHaveLength(128)
+    const payload = toPreviewTreePayload(parsed)
+    expect(readPreviewTree(payload)).toBeDefined()
+    const overflow = parseArtifactHtml(`<style>${rule.repeat(125)}p, b {color:red}</style>`)
+    expect(overflow.diagnostics[0]?.reason).toContain('stylesheet')
+    expect(readPreviewTree(toPreviewTreePayload(overflow))).toBeDefined()
+    const first = parsed.style[0]!
+    expect(readPreviewTree({ ...payload, style: [...parsed.style, first] })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, style: [{ ...first, selector: '.card' }] })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, style: [{ ...first, declarations: [...first.declarations, first.declarations[0]] }] })).toBeUndefined()
+    for (const [selector, limit] of [[':root', 128], [':root .card', 32], ['p', 32]] as const) {
+      const page = parseArtifactHtml(`<style>${selector}{${tokens(limit + 1)}}</style>`)
+      expect(page.diagnostics[0]?.reason).toContain(`${limit}-declaration limit`)
+      expect(page.style[0]?.declarations).toHaveLength(limit)
+    }
+    expect(parseArtifactHtml(`<p style="${tokens(33)}">`).diagnostics[0]?.reason).toContain('32-declaration')
+  })
+
+  it('reserves the larger node limit for documents without scripts, including scripts at the end', () => {
+    const full = '<br>'.repeat(4000)
+    const parsed = parseArtifactHtml(full)
+    expect(parsed.diagnostics).toEqual([])
+    expect(parsed.nodes).toHaveLength(4000)
+    const payload = toPreviewTreePayload(parsed)
+    expect(readPreviewTree(payload)).toBeDefined()
+    expect(readPreviewTree({ ...payload, scripts: true })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, nodes: [...payload.nodes, { ...payload.nodes[0], id: 'n4000' }] })).toBeUndefined()
+    const extra = parseArtifactHtml(`${full}<br>`)
+    expect(extra.nodes).toHaveLength(4000)
+    expect(extra.diagnostics[0]?.reason).toContain('structure limit')
+    const script = '<script>console.log(1)</script>'
+    const active = '<br>'.repeat(2000)
+    expect(parseArtifactHtml(active + script).diagnostics).toEqual([])
+    for (const markup of [`${script}${active}<br>`, `${active}<br>${script}`]) {
+      const over = parseArtifactHtml(markup)
+      expect(over.nodes).toHaveLength(2000)
+      expect(over.diagnostics[0]?.reason).toContain('structure limit')
+    }
+  })
+
+  it('projects accessible menus and validates their states and selectors', () => {
+    const parsed = parseArtifactHtml(`
+      <style>[aria-haspopup="menu"] [aria-disabled] {color: gray}</style>
+      <button aria-haspopup="menu">Open</button>
+      <div role="menuitemradio" aria-disabled="true">Sort</div>
+      <div role="menuitemcheckbox" aria-checked="false">Wrap</div>
+      <span role="button">Toggle</span><div role="tooltip">Tip</div>`)
+    expect(parsed.diagnostics).toEqual([])
+    const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+    expect(tree.nodes.find(node => node.tag === 'button')?.attributes).toContainEqual({ name: 'aria-haspopup', value: 'menu' })
+    const target = projectionUpdateTargets(tree.nodes)
+    const radio = tree.nodes.find(node => node.tag === 'div')!
+    const patch = { nodeId: radio.id, attribute: 'aria-disabled', value: 'false' }
+    expect(readProjectionPatches([patch], target)).toEqual([patch])
+    expect(readProjectionPatches([{ ...patch, value: 'mixed' }], target)).toBeUndefined()
+    expect(readProjectionPatches([{ ...patch, attribute: 'role', value: 'button' }], target)).toBeUndefined()
+    radio.attributes.push({ name: 'aria-haspopup', value: 'unknown' })
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeUndefined()
+  })
+
+  it('validates container widths, line clamping, empty decorations and body styles on both sides', () => {
+    const parsed = parseArtifactHtml(`
+      <style>
+        :root { --weight: 500; --mix: 20% }
+        .card { container-type: inline-size; border-inline-start-color: teal; vertical-align: -2px }
+        .sw::after, .sw:hover::before { content: ""; background: color-mix(in srgb, var(--accent) var(--mix), transparent) }
+        @container (min-width: 3.6em) { .label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: var(--weight, 400) } }
+      </style>
+      <body style="max-width: 412px"><div class="card">Test</div></body>`)
+    expect(parsed.diagnostics).toEqual([])
+    const payload = toPreviewTreePayload(parsed)
+    const tree = readPreviewTree(payload)!
+    expect(tree).toMatchObject({ bodyDeclarations: [{ property: 'max-width', value: '412px' }] })
+    const decoration = tree.style.find(entry => entry.selector === '.sw::after')!
+    expect(decoration.declarations[0]).toEqual({ property: 'content', value: '""' })
+    expect(readPreviewTree({ ...payload, style: [{ ...decoration, selector: '.sw' }] })).toBeUndefined()
+    const rule = tree.style.at(-1)!
+    expect(rule).toMatchObject({ container: '(min-width:3.6em)', selector: '.label' })
+    expect(rule.declarations).toHaveLength(4)
+    for (const query of ['(max-width: 320px)', '(width >= 5em)', '(10px < width < 20rem)']) {
+      expect(parseArtifactHtml(`<style>@container ${query} {p{color:red}}</style>`).diagnostics).toEqual([])
+    }
+    for (const container of ['', 'app (width > 10px)', 'style(--flag)', '(height:2em)', '(min-width:var(--w))', '(width:1px){}']) {
+      expect(readPreviewTree({ ...payload, style: [{ ...rule, container }] }), container).toBeUndefined()
+    }
+    expect(readPreviewTree({ ...payload, style: [{ ...rule, media: 'screen' }] })).toBeUndefined()
+    for (const selector of ['.sw::after a', '.sw::before:hover', ':host::after', '.sw::part(item)', '.sw:is(a::after)']) {
+      expect(readPreviewTree({ ...payload, style: [{ ...rule, selector }] }), selector).toBeUndefined()
+    }
+    for (const [property, value] of [
+      ['content', 'attr(title)'],
+      ['content', 'url(example.png)'],
+      ['-webkit-line-clamp', '0'],
+      ['-webkit-line-clamp', '-1'],
+      ['-webkit-line-clamp', '9999999'],
+      ['-webkit-box-orient', 'invalid'],
+      ['container-type', 'size'],
+      ['container-name', 'app'],
+      ['font-weight', 'var(--w, 2000)'],
+      ['color', 'color-mix(in srgb, red var(--mix, url(example)), blue)'],
+      ['vertical-align', '1fr'],
+    ]) {
+      const declarations = [{ property, value }]
+      expect(readPreviewTree({ ...payload, style: [{ ...decoration, declarations }] }), property).toBeUndefined()
+      expect(readPreviewTree({ ...payload, bodyDeclarations: declarations }), property).toBeUndefined()
+    }
+  })
+
+  it('ignores the standard inline SVG namespace and omits a broad reset without applying it', () => {
+    const page = parseArtifactHtml('<svg xmlns="http://www.w3.org/2000/svg"></svg><button style="all:unset;color:teal">Show</button>')
+    expect(page.diagnostics).toEqual([{ line: 1, reason: 'Unsupported style property "all".', warning: true }])
+    expect(page.nodes[0]?.attributes).toEqual([])
+    expect(page.nodes[1]?.declarations).toEqual([{ property: 'color', value: 'teal' }])
+    for (const markup of ['<svg xmlns="other"/>', '<svg><path fill="url(#gradient)"/></svg>', '<button style="all:inherit">']) {
+      expect(parseArtifactHtml(markup).diagnostics.some(item => !item.warning), markup).toBe(true)
+    }
+  })
+
+  it('omits print layout and cosmetic effects with warnings while preserving resource checks', () => {
+    const parsed = parseArtifactHtml(`
+      <style>@page { size: 13.3333in 7.5in; margin: 0 }
+        .slide { page-break-after: always; break-after: page; print-color-adjust: exact; -webkit-print-color-adjust: exact }
+        button { backdrop-filter: blur(24px) saturate(180%) }
+      </style><button>Save</button><script>console.log(1)</script>`)
+    expect(parsed.diagnostics).toHaveLength(6)
+    expect(parsed.diagnostics.every(item => item.warning)).toBe(true)
+    expect(parsed.style.flatMap(rule => rule.declarations)).toEqual([])
+    for (const markup of [
+      '<style>@page { background: url(example.png) }</style>',
+      '<style>@container style(--foo) { .x{color:teal} }</style>',
+      '<style>@container (width:4em) { @media print {p{color:red}} }</style>',
+      '<style>.sw::after { content: url(example.png) }</style>',
+      '<body style="background: url(example.png)">',
+      '<body style="backdrop-filter: blur(2px) url(example)">',
+    ]) {
+      expect(parseArtifactHtml(markup).diagnostics.some(item => !item.warning), markup).toBe(true)
+    }
+  })
+
   it('separates inert markup, typed style rules, SVG, and classic scripts', () => {
     const document = parseArtifactHtml(`
       <style>.badge {color: teal; animation-name: pulse} @keyframes pulse {from {opacity: 0} to {opacity: 1}}</style>
@@ -66,10 +210,10 @@ describe('parseArtifactHtml', () => {
   })
 
   it('accepts exactly the projection limit with trailing comments and a stylesheet', () => {
-    const markup = '<p>Row</p>'.repeat(HTML_PREVIEW_LIMITS.nodes / 2)
+    const markup = '<p>Row</p>'.repeat(HTML_PREVIEW_LIMITS.staticNodes / 2)
     const parsed = parseArtifactHtml(`${markup}<!-- report footer --><style>p {color: teal}</style>`)
     expect(parsed.diagnostics).toEqual([])
-    expect(parsed.nodes).toHaveLength(HTML_PREVIEW_LIMITS.nodes)
+    expect(parsed.nodes).toHaveLength(HTML_PREVIEW_LIMITS.staticNodes)
     expect(parsed.style).toHaveLength(1)
   })
 
@@ -82,8 +226,8 @@ describe('parseArtifactHtml', () => {
     ])
   })
 
-  it('reports the number of nodes beyond the projection limit without returning them', () => {
-    const document = parseArtifactHtml('<p>x</p>'.repeat(HTML_PREVIEW_LIMITS.nodes))
+  it('stops projecting a scripted page at its node limit', () => {
+    const document = parseArtifactHtml(`<script></script>${'<p>x</p>'.repeat(HTML_PREVIEW_LIMITS.nodes)}`)
     expect(document.diagnostics[0]?.reason).toContain('structure limit')
     expect(document.nodes).toHaveLength(HTML_PREVIEW_LIMITS.nodes)
   })
@@ -344,11 +488,11 @@ describe('parseArtifactHtml', () => {
     expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     // Non-root unsupported selectors still emit a diagnostic.
-    const invalidNonRoot = parseArtifactHtml('<style>div::before { color: red; }</style><div>Hi</div>')
+    const invalidNonRoot = parseArtifactHtml('<style>div::marker { color: red; }</style><div>Hi</div>')
     expect(invalidNonRoot.diagnostics).toEqual([
       {
         line: 1,
-        reason: 'Unsupported CSS selector "div::before".',
+        reason: 'Unsupported CSS selector "div::marker".',
       },
     ])
   })
@@ -559,7 +703,7 @@ describe('parseArtifactHtml', () => {
       '.ok { color: #111; }',
       '.a { backdrop-filter: blur(8px); }',
       '.b { position: fixed; }',
-      '.c::before { color: red; }',
+      '.c::marker { color: red; }',
       '.d { .nested { color: blue; } }',
       '@font-face { font-family: Bad; }',
       '</style>',
@@ -576,7 +720,7 @@ describe('parseArtifactHtml', () => {
     expect(parsed.diagnostics).toEqual([
       { line: 6, warning: true, reason: 'Unsupported style property "backdrop-filter".' },
       { line: 7, reason: 'Unsupported value for "position": "fixed".' },
-      { line: 8, reason: 'Unsupported CSS selector ".c::before".' },
+      { line: 8, reason: 'Unsupported CSS selector ".c::marker".' },
       { line: 9, reason: 'Unsupported CSS declaration ".nested { color: blue; }".' },
       { line: 10, reason: 'Unsupported CSS at-rule "@font-face".' },
       { line: 15, reason: 'Duplicate id attribute "dup" on <div>.' },

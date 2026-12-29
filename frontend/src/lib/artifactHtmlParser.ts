@@ -1,13 +1,14 @@
 import type { CssNode, Rule, Selector } from 'css-tree'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { AllowedDeclaration, AttributeValue, PreviewDiagnostic, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
+import type { StyleTarget } from './artifactHtmlSelectors'
 import generate from 'css-tree/generator'
 import parseCSS from 'css-tree/parser'
 import { tokenize, tokenTypes } from 'css-tree/tokenizer'
 import { defaultTreeAdapter, parse } from 'parse5'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { snapUtf16CutBackward } from '~/lib/utf16Cut'
-import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery, isKnownProjectionProperty, maxStyleValueLength } from './artifactHtmlCss'
+import { allowProjectionContainerQuery, allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery, isKnownProjectionProperty, maxStyleValueLength } from './artifactHtmlCss'
 import {
   allowBodyAttribute,
   allowProjectionAttribute,
@@ -17,10 +18,13 @@ import {
   isGeometryAttribute,
   isProjectionTag,
   isSvgProjectionTag,
+  maxStyleDeclarations,
+  projectionNodeLimit,
   rasterSource,
+  styleDeclarationLimit,
   SvgGeometryBudget,
 } from './artifactHtmlProtocol'
-import { allowProjectionSelector } from './artifactHtmlSelectors'
+import { allowProjectionSelector, styleTarget } from './artifactHtmlSelectors'
 import { dataAttributeName, identityToken } from './artifactHtmlSyntax'
 
 type ParseNode = DefaultTreeAdapterTypes.ChildNode
@@ -29,6 +33,7 @@ interface ArtifactScript { line: number, source: string }
 export interface ParsedArtifactHtml {
   nodes: ProjectionNode[]
   bodyAttributes: AttributeValue[]
+  bodyDeclarations: AllowedDeclaration[]
   style: ProjectionStyle[]
   keyframes: ProjectionKeyframes[]
   scripts: ArtifactScript[]
@@ -39,6 +44,7 @@ export interface ParsedArtifactHtml {
 export function toPreviewTreePayload(parsed: ParsedArtifactHtml): PreviewTreePayload {
   return {
     nodes: parsed.nodes,
+    ...(parsed.bodyDeclarations.length ? { bodyDeclarations: parsed.bodyDeclarations } : {}),
     ...(parsed.bodyAttributes.length > 0
       ? { bodyAttributes: parsed.bodyAttributes }
       : {}),
@@ -386,13 +392,15 @@ function normalizeProjectionSelector(selected: Selector): { kind: 'keep', select
 
 const maxHtmlTreeNodes = HTML_PREVIEW_LIMITS.nodes * 4
 const maxHtmlTreeDepth = HTML_PREVIEW_LIMITS.nodeDepth + 8
-const maxCssTokens = HTML_PREVIEW_LIMITS.styleRules * HTML_PREVIEW_LIMITS.declarations * 12
+const maxCssTokens = maxStyleDeclarations * 12
 /** Thrown to stop the tree construction. The catch compares its identity. */
 const treeLimit = new Error('The markup exceeds the limit of the preview tree.')
 
 /** Cap tree construction separately from the smaller projection budget. */
 function parseHtmlTree(markup: string) {
   const document = defaultTreeAdapter.createDocument()
+  // Decide the projection budget before visiting nodes, even for a trailing script.
+  let hasScript = false
   let entries = 0
   let limitLine: number | undefined
   function addEntry() {
@@ -416,6 +424,8 @@ function parseHtmlTree(markup: string) {
       return defaultTreeAdapter.createDocumentFragment()
     },
     createElement(...args) {
+      if (args[0] === 'script')
+        hasScript = true
       addEntry()
       return defaultTreeAdapter.createElement(...args)
     },
@@ -453,13 +463,14 @@ function parseHtmlTree(markup: string) {
   }
   try {
     parse(markup, { sourceCodeLocationInfo: true, treeAdapter })
-    return { document }
+    return { document, hasScript }
   }
   catch (error) {
     if (error !== treeLimit)
       throw error
     return {
       document,
+      hasScript,
       diagnostic: { line: limitLine, reason: 'The HTML tree exceeds the preview structure limit.' },
     }
   }
@@ -525,6 +536,10 @@ const cosmeticStyles = new Set([
   'text-underline-offset',
   'text-shadow',
   'box-shadow',
+  'print-color-adjust',
+  '-webkit-print-color-adjust',
+  'break-after',
+  'page-break-after',
   'text-wrap',
   'color',
   'background-color',
@@ -551,8 +566,18 @@ const cosmeticLiteral = /^[a-z0-9 #.,%+'"-]+$/iu
 const cosmeticFilter = /^(?:blur|contrast|brightness|saturate|grayscale)\([\d.]+(?:px|em|rem|%)?\)$/iu
 
 function isCosmeticOmission(property: string, value: string, svgAttribute = false): boolean {
-  return value.length <= maxStyleValueLength && (svgPresentation.has(property) || (!svgAttribute && cosmeticStyles.has(property)))
-    && (cosmeticLiteral.test(value) || (!svgAttribute && cosmeticFilter.test(value)))
+  if (value.length > maxStyleValueLength)
+    return false
+  // Never apply a reset that also affects containment and motion.
+  if (!svgAttribute && property === 'all' && value === 'unset')
+    return true
+  if (svgPresentation.has(property) || (!svgAttribute && cosmeticStyles.has(property))) {
+    if (cosmeticLiteral.test(value))
+      return true
+    if (!svgAttribute && (property === 'filter' || property.endsWith('backdrop-filter')))
+      return value.split(' ').every(part => cosmeticFilter.test(part))
+  }
+  return false
 }
 
 const maxSeenDiagnostics = HTML_PREVIEW_LIMITS.maxDiagnostics * 8
@@ -562,6 +587,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   const result: ParsedArtifactHtml = {
     nodes: [],
     bodyAttributes: [],
+    bodyDeclarations: [],
     style: [],
     keyframes: [],
     scripts: [],
@@ -599,16 +625,18 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     diagnostic(undefined, 'HTML exceeds the preview size limit.')
     return result
   }
+  let remainingDeclarations = maxStyleDeclarations
   type CssAst = ReturnType<typeof parseCSS>
-  const declarations = (css: Iterable<CssAst>, baseLine: number, inKeyframes: boolean, getContextLabel?: () => string): AllowedDeclaration[] => {
+  const declarations = (css: Iterable<CssAst>, baseLine: number, inKeyframes: boolean, getContextLabel?: () => string, target: StyleTarget = 'element'): AllowedDeclaration[] => {
+    const limit = styleDeclarationLimit(target)
     const allowed: AllowedDeclaration[] = []
     for (const entry of css) {
       const entryLine = cssLine(baseLine, entry)
-      if (allowed.length >= HTML_PREVIEW_LIMITS.declarations) {
+      if (allowed.length >= limit) {
         const contextLabel = getContextLabel?.()
         diagnostic(entryLine, contextLabel
-          ? `Style rule "${diagnosticSnippet(contextLabel, 48)}" exceeds the ${HTML_PREVIEW_LIMITS.declarations}-declaration limit.`
-          : `A style rule exceeds the ${HTML_PREVIEW_LIMITS.declarations}-declaration limit.`)
+          ? `Style rule "${diagnosticSnippet(contextLabel, 48)}" exceeds the ${limit}-declaration limit.`
+          : `A style rule exceeds the ${limit}-declaration limit.`)
         break
       }
       if (entry.type !== 'Declaration') {
@@ -643,7 +671,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
           continue
         }
       }
-      if (!allowProjectionDeclaration(property, value)) {
+      if (!allowProjectionDeclaration(property, value, target)) {
         const reason = isKnownProjectionProperty(property)
           ? `Unsupported value for "${diagnosticSnippet(property, 48)}": "${diagnosticSnippet(value)}".`
           : `Unsupported style property "${diagnosticSnippet(property)}".`
@@ -683,7 +711,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       const reportStyleRuleLimit = (line: number) => {
         diagnostic(line, `The stylesheet exceeds the ${HTML_PREVIEW_LIMITS.styleRules}-rule limit.`)
       }
-      const addStyleRule = (rule: Rule, media?: string) => {
+      const addStyleRule = (rule: Rule, condition?: Pick<ProjectionStyle, 'media' | 'container'>) => {
         if (rule.prelude.type !== 'SelectorList') {
           diagnostic(cssLine(baseLine, rule.prelude), `Unsupported CSS selector "${diagnosticSnippet(generate(rule.prelude))}".`)
           return
@@ -705,14 +733,20 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         }
         if (selectors.length === 0)
           return
-        const values = declarations(rule.block.children, baseLine, false, () => generate(rule.prelude))
+        // The whole selector list must qualify for a larger rule or generated content.
+        const first = styleTarget(selectors[0]!)
+        const target = selectors.every(selector => styleTarget(selector) === first) ? first : 'element'
+        const values = declarations(rule.block.children, baseLine, false, () => generate(rule.prelude), target)
         const remaining = remainingStyleRules()
         if (selectors.length > remaining)
           reportStyleRuleLimit(cssLine(baseLine, rule))
         for (const selector of selectors.slice(0, Math.max(0, remaining))) {
-          result.style.push(media === undefined
-            ? { selector, declarations: values }
-            : { selector, declarations: values, media })
+          if (values.length > remainingDeclarations) {
+            diagnostic(cssLine(baseLine, rule), `The stylesheet exceeds the ${maxStyleDeclarations}-declaration limit.`)
+            break
+          }
+          remainingDeclarations -= values.length
+          result.style.push({ selector, declarations: values, ...condition })
         }
       }
       for (const rule of parsed.children) {
@@ -725,16 +759,18 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
           addStyleRule(rule)
           continue
         }
-        if (rule.type === 'Atrule' && rule.name.toLowerCase() === 'media') {
+        const atRule = rule.type === 'Atrule' ? rule.name.toLowerCase() : undefined
+        if (rule.type === 'Atrule' && (atRule === 'media' || atRule === 'container')) {
           if (!rule.prelude || !rule.block) {
             diagnostic(ruleLine, !rule.block
-              ? 'Incomplete @media rule: missing block.'
-              : 'Incomplete @media rule: missing media query.')
+              ? `Incomplete @${atRule} rule: missing block.`
+              : `Incomplete @${atRule} rule: missing ${atRule} query.`)
             continue
           }
-          const media = generate(rule.prelude).trim().replaceAll(styleSpace, ' ')
-          if (!allowProjectionMediaQuery(media)) {
-            diagnostic(ruleLine, `Unsupported @media query "${diagnosticSnippet(media)}".`)
+          const query = generate(rule.prelude).trim().replaceAll(styleSpace, ' ')
+          const allowed = atRule === 'media' ? allowProjectionMediaQuery(query) : allowProjectionContainerQuery(query)
+          if (!allowed) {
+            diagnostic(ruleLine, `Unsupported @${atRule} query "${diagnosticSnippet(query)}".`)
             continue
           }
           for (const inner of rule.block.children) {
@@ -744,15 +780,15 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
               break
             }
             if (inner.type === 'Rule')
-              addStyleRule(inner, media)
+              addStyleRule(inner, atRule === 'media' ? { media: query } : { container: query })
             else if (inner.type === 'Atrule')
-              diagnostic(innerLine, `Unsupported nested "@${diagnosticSnippet(inner.name, 48)}" rule inside @media.`)
+              diagnostic(innerLine, `Unsupported nested "@${diagnosticSnippet(inner.name, 48)}" rule inside @${atRule}.`)
             else
-              diagnostic(innerLine, `Unsupported CSS rule inside @media ("${diagnosticSnippet(generate(inner))}").`)
+              diagnostic(innerLine, `Unsupported CSS rule inside @${atRule} ("${diagnosticSnippet(generate(inner))}").`)
           }
           continue
         }
-        if (rule.type === 'Atrule' && rule.name.toLowerCase() === 'keyframes') {
+        if (rule.type === 'Atrule' && atRule === 'keyframes') {
           if (!rule.prelude || !rule.block) {
             diagnostic(ruleLine, !rule.block
               ? 'Incomplete @keyframes rule: missing block.'
@@ -818,10 +854,17 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
             result.keyframes.push({ name, steps })
           continue
         }
-        if (rule.type === 'Atrule')
-          diagnostic(ruleLine, `Unsupported CSS at-rule "@${diagnosticSnippet(rule.name, 48)}".`)
-        else
+        if (rule.type === 'Atrule') {
+          // Page dimensions and margins do not apply to a screen preview.
+          const printLayout = atRule === 'page' && !rule.prelude && !!rule.block
+            && rule.block.children.toArray().every(entry => entry.type === 'Declaration'
+              && (entry.property === 'size' || entry.property === 'margin')
+              && cosmeticLiteral.test(serializeCssValueNode(entry.value)))
+          diagnostic(ruleLine, `Unsupported CSS at-rule "@${diagnosticSnippet(rule.name, 48)}".`, printLayout)
+        }
+        else {
           diagnostic(ruleLine, `Unsupported CSS rule "${diagnosticSnippet(generate(rule))}".`)
+        }
       }
     }
     catch (error) {
@@ -842,11 +885,13 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     return []
   }
 
+  const { document, hasScript, diagnostic: treeDiagnostic } = parseHtmlTree(markup)
+  const nodeLimit = projectionNodeLimit(hasScript)
   const geometry = new SvgGeometryBudget()
   const ids = new Set<string>()
   let limitReported = false
   function canProject(line: number | undefined, depth: number) {
-    if (depth <= HTML_PREVIEW_LIMITS.nodeDepth && result.nodes.length < HTML_PREVIEW_LIMITS.nodes)
+    if (depth <= HTML_PREVIEW_LIMITS.nodeDepth && result.nodes.length < nodeLimit)
       return true
     diagnostic(line, 'The HTML exceeds the preview structure limit.')
     limitReported = true
@@ -901,6 +946,10 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         diagnostic(line, 'An element exceeds the attribute limit.')
       const seenBodyAttrs = new Set(result.bodyAttributes.map(attr => attr.name))
       for (const { name, namespace, value } of node.attrs.slice(0, 24)) {
+        if (namespace === undefined && tag === 'body' && name === 'style') {
+          result.bodyDeclarations = readCss(value, node.sourceCodeLocation?.attrs?.style?.startLine ?? lineNumber, true)
+          continue
+        }
         if (namespace === undefined && tag === 'body' && (name === 'class' || name.startsWith('data-'))) {
           if (allowBodyAttribute(name, value)) {
             if (!seenBodyAttrs.has(name) && result.bodyAttributes.length < 24) {
@@ -977,6 +1026,9 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
             : tag === 'a' && name === 'rel'
               ? attribute.value.trim().toLowerCase().replaceAll(styleSpace, ' ')
               : attribute.value
+      // The renderer already creates SVG elements in this namespace.
+      if (tag === 'svg' && name === 'xmlns' && attribute.namespace === 'http://www.w3.org/2000/xmlns/' && value === svgNamespace)
+        continue
       if (attribute.namespace !== undefined) {
         diagnostic(attributeLine, `Unsupported namespaced attribute "${diagnosticSnippet(name)}" on <${tag}>.`)
         continue
@@ -1012,7 +1064,6 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     result.nodes.push(projected)
     visitChildren(node.childNodes, projected.id, tag, depth + 1, isSvgProjectionTag(tag), inHead, preserveWhitespace || preserveWhitespaceTags.has(tag))
   }
-  const { document, diagnostic: treeDiagnostic } = parseHtmlTree(markup)
   if (treeDiagnostic)
     diagnostic(treeDiagnostic.line, treeDiagnostic.reason)
   visitChildren(document.childNodes, null, 'body', 0, false, false, false)

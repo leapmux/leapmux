@@ -1,3 +1,4 @@
+import type { StyleTarget } from './artifactHtmlSelectors'
 import { isObject } from '~/lib/jsonPick'
 import { allowProjectionDeclaration } from './artifactHtmlCss'
 import { SELECTOR_LIMITS, selectorSafeAttributes, simpleAttrSelector, simpleTagToken } from './artifactHtmlSelectors'
@@ -6,8 +7,10 @@ import { isLocalLinkHref } from './localLinks'
 
 export const HTML_PREVIEW_LIMITS = {
   nodes: 2000,
+  staticNodes: 4000,
   styleRules: 500,
   declarations: 32,
+  rootDeclarations: 128,
   maxDiagnostics: 50,
   maxDiagnosticLength: 240,
   timers: 32,
@@ -26,6 +29,17 @@ export const HTML_PREVIEW_LIMITS = {
   maxQueryMatches: 256,
   maxImageCharacters: 2 * 1024 * 1024,
 } as const
+
+// A comma-separated rule spends the budget once per projected selector.
+export const maxStyleDeclarations = HTML_PREVIEW_LIMITS.styleRules * HTML_PREVIEW_LIMITS.declarations
+
+export function projectionNodeLimit(scripts: boolean): number {
+  return scripts ? HTML_PREVIEW_LIMITS.nodes : HTML_PREVIEW_LIMITS.staticNodes
+}
+
+export function styleDeclarationLimit(target: StyleTarget): number {
+  return target === 'root' ? HTML_PREVIEW_LIMITS.rootDeclarations : HTML_PREVIEW_LIMITS.declarations
+}
 
 const allowedHtml = [
   'article',
@@ -219,11 +233,25 @@ const enumAttributes: Readonly<Record<string, readonly string[]>> = {
     'listitem',
     'menu',
     'menuitem',
+    'menuitemradio',
+    'menuitemcheckbox',
+    'button',
+    'tooltip',
     'alert',
     'progressbar',
     'toolbar',
     'radiogroup',
     'radio',
+  ],
+  'aria-disabled': ['true', 'false'],
+  'aria-haspopup': [
+    'false',
+    'true',
+    'menu',
+    'listbox',
+    'tree',
+    'grid',
+    'dialog',
   ],
   'aria-hidden': ['true', 'false'],
   'aria-checked': ['true', 'false', 'mixed'],
@@ -268,6 +296,8 @@ const enumAttributes: Readonly<Record<string, readonly string[]>> = {
 
 const patchableAriaAttributes = new Set([
   'aria-hidden',
+  'aria-disabled',
+  'aria-haspopup',
   'aria-checked',
   'aria-pressed',
   'aria-expanded',
@@ -337,7 +367,7 @@ export function isControlProjectionTag(tag: AllowedTag): tag is typeof controlPr
 
 export interface AttributeValue { name: string, value: string | boolean }
 export interface AllowedDeclaration { property: string, value: string, important?: boolean }
-export interface ProjectionStyle { selector: string, declarations: AllowedDeclaration[], media?: string }
+export interface ProjectionStyle { selector: string, declarations: AllowedDeclaration[], media?: string, container?: string }
 export interface ProjectionNode {
   id: string
   parentId: string | null
@@ -447,6 +477,7 @@ export type PreviewResponse = PreviewRequestIdentity & (
     type: 'tree'
     nodes: ProjectionNode[]
     bodyAttributes?: AttributeValue[] | undefined
+    bodyDeclarations?: AllowedDeclaration[] | undefined
     style: ProjectionStyle[]
     keyframes: ProjectionKeyframes[]
     scripts: boolean
@@ -463,7 +494,7 @@ export type PreviewResponse = PreviewRequestIdentity & (
 export interface ProjectionKeyframes { name: string, steps: { percent: number, declarations: AllowedDeclaration[] }[] }
 export interface PreviewDiagnostic { line?: number | undefined, reason: string, warning?: true }
 export interface PreviewDiagnosticsSummary { items: PreviewDiagnostic[], omitted: number }
-export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'bodyAttributes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
+export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'bodyAttributes' | 'bodyDeclarations' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
 
 export function hasBlockingDiagnostic(items: readonly PreviewDiagnostic[]): boolean {
   return items.some(item => item.warning !== true)
