@@ -25,12 +25,14 @@ When the agent changes a file and publishes the folder again, the file gets a ne
 
 ## Look through a group
 
-The tab of a group opens on its gallery. A list on the left shows its subgroups and its artifacts. On a phone, a menu at the top replaces the list.
+The tab of a group opens on its gallery. A list on the left shows its subgroups and its artifacts. In a narrow tile, the list moves above the gallery. On a phone, a menu at the top replaces the list.
 
 - **Choose what you see:** **This Folder** shows the subgroups and the artifacts of one folder. **All Items** shows the artifacts of all subgroups together. The buttons below the title show only one kind, such as the images. **List** shows rows instead of pictures.
 - **Open an artifact:** Click its card. The tab then shows the artifact with its versions, as a [tab of its own](/docs/workspace/artifacts/#read-and-compare) does. **Open in Tab** opens such a tab.
 - **Go to the next one:** Click **Previous Item** or **Next Item**, or press `[` or `]`. You go through the artifacts that the gallery showed, so filter the gallery to images first to see only them. `Esc` goes back to the gallery.
 - **Open a subgroup:** Click it in the gallery or in the list. **Open Group in Tab** opens it in a tab of its own.
+
+The path above an artifact or subgroup starts with **Gallery**. Click it to return to the top of the group. If the path has too little space for the folder names, open **Parent Folders** (⋯) to choose a folder.
 
 ## Keep, link, and hide a group
 

@@ -7,12 +7,14 @@ import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import { create } from '@bufbuild/protobuf'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import Folder from 'lucide-solid/icons/folder'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
+import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
@@ -33,7 +35,7 @@ import { ArtifactGroupMobileBar } from './ArtifactGroupMobileBar'
 import { ArtifactGroupOverview, overviewIsFlat } from './ArtifactGroupOverview'
 import * as styles from './artifactGroupTab.css'
 import { artifactGroupTabState, rootGroupSelection } from './artifactGroupTabState'
-import { ArtifactGroupTreePane, readArtifactGroupTreeWidth } from './ArtifactGroupTreePane'
+import { ArtifactGroupTreePane, groupTreeWidthLimit, readArtifactGroupTreeWidth } from './ArtifactGroupTreePane'
 import { ancestorFolders, createArtifactGroupTreeState, findFolder, findLeaf, leafArtifactId } from './artifactGroupTreeState'
 import { artifactGroupAddressLink, copyArtifactGroupLink } from './artifactLinks'
 import {
@@ -43,6 +45,7 @@ import {
 import { ArtifactHeaderLinkButton, ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
 import { createGroupArchiveDownload } from './createGroupArchiveDownload'
+import { useViewerWidth } from './useViewerWidth'
 
 export interface ArtifactGroupMeta {
   title: string
@@ -130,7 +133,9 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   const [notice, setNotice] = createSignal('')
   const [treeWidth, setTreeWidth] = createSignal(readArtifactGroupTreeWidth())
   const [previewSelection, setPreviewSelection] = createSignal(untrack(() => props.initialSelection))
-  let rootElement: HTMLDivElement | undefined
+  let rootElement!: HTMLDivElement
+  const groupWidth = useViewerWidth(() => rootElement)
+  const treeLimit = createMemo(() => groupTreeWidthLimit(groupWidth()))
   let detailElement: HTMLDivElement | undefined
   let treeElement: HTMLElement | undefined
 
@@ -273,7 +278,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
       return
     showLeaf(target)
     // The browser drops the focus of a button that becomes disabled at the end of the list.
-    if (!rootElement?.contains(document.activeElement))
+    if (!rootElement.contains(document.activeElement))
       focusDetail()
   }
   const stepping = createMemo<ArtifactStepping | undefined>(() => {
@@ -445,7 +450,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
 
   function onKeyDown(event: KeyboardEvent) {
     const { target } = event
-    if (event.defaultPrevented || selection().kind !== 'leaf' || !(target instanceof Element) || !rootElement?.contains(target))
+    if (event.defaultPrevented || selection().kind !== 'leaf' || !(target instanceof Element) || !rootElement.contains(target))
       return
     if (event.key === 'Escape') {
       if (isEscapeBlockedByFocus(event))
@@ -494,29 +499,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   const breadcrumb = () => (
     <>
       {showTreeButton()}
-      <nav aria-label="Path in the group" class={styles.breadcrumbNav}>
-        <ol class={styles.breadcrumb}>
-          <li class={styles.breadcrumbItem}>
-            <button type="button" class={styles.breadcrumbHome} onClick={() => selectFolder(rootId())}>Gallery</button>
-          </li>
-          <For each={shownPath()?.folders ?? []}>
-            {folder => (
-              <li class={styles.breadcrumbItem}>
-                <span aria-hidden="true">›</span>
-                <button type="button" class={styles.breadcrumbLink} onClick={() => selectFolder(folder.entry.value.groupId)}>
-                  <ClippedText text={groupEntryName(folder.relativePath)} />
-                </button>
-              </li>
-            )}
-          </For>
-          <li class={styles.breadcrumbItem}>
-            <span aria-hidden="true">›</span>
-            <h2 class={styles.breadcrumbCurrent} aria-current="page">
-              <ClippedText text={shownPath()?.name ?? ''} focusWhenClipped />
-            </h2>
-          </li>
-        </ol>
-      </nav>
+      <GroupPath folders={shownPath()?.folders ?? []} current={shownPath()?.name ?? ''} onSelect={selectFolder} rootId={rootId()} />
     </>
   )
 
@@ -618,7 +601,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
                 onStep={step}
               />
             </Show>
-            <div class={styles.groupSplit}>
+            <div class={styles.groupSplit} classList={{ [styles.stacked]: treeLimit() === undefined }}>
               <Show when={!compact() && treeOpen()}>
                 <ArtifactGroupTreePane
                   group={loaded().group}
@@ -626,6 +609,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
                   selection={selection()}
                   expanded={expanded()}
                   width={treeWidth()}
+                  widthLimit={treeLimit()}
                   onWidthChange={setTreeWidth}
                   treeRef={(element) => {
                     treeElement = element
@@ -696,6 +680,61 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
         )}
       </Show>
     </div>
+  )
+}
+
+function GroupPath(props: {
+  rootId: string
+  folders: readonly ArtifactGroupFolderNode[]
+  current: string
+  onSelect: (groupId: string) => void
+}) {
+  let nav!: HTMLElement
+  const width = useViewerWidth(() => nav)
+  // Leave room for Gallery and the filename, then allow each parent a short label.
+  const collapse = createMemo(() => props.folders.length > 0 && width() < 160 + 80 * props.folders.length)
+  return (
+    <nav ref={nav} aria-label="Path in the group" class={styles.breadcrumbNav}>
+      <ol class={styles.breadcrumb}>
+        <li class={styles.breadcrumbItem}>
+          <button type="button" class={styles.breadcrumbLink} onClick={() => props.onSelect(props.rootId)}>Gallery</button>
+        </li>
+        <Show
+          when={!collapse()}
+          fallback={(
+            <li class={styles.breadcrumbItem}>
+              <span aria-hidden="true">›</span>
+              <DropdownMenu trigger={trigger => <IconButton {...trigger} icon={Ellipsis} size="md" title="Parent Folders" />}>
+                <For each={props.folders}>
+                  {folder => (
+                    <button type="button" role="menuitem" onClick={() => props.onSelect(folder.entry.value.groupId)}>
+                      <ClippedText text={groupEntryName(folder.relativePath)} />
+                    </button>
+                  )}
+                </For>
+              </DropdownMenu>
+            </li>
+          )}
+        >
+          <For each={props.folders}>
+            {folder => (
+              <li class={styles.breadcrumbFolder}>
+                <span aria-hidden="true">›</span>
+                <button type="button" class={styles.breadcrumbLink} onClick={() => props.onSelect(folder.entry.value.groupId)}>
+                  <ClippedText text={groupEntryName(folder.relativePath)} />
+                </button>
+              </li>
+            )}
+          </For>
+        </Show>
+        <li class={styles.breadcrumbCurrentItem}>
+          <span aria-hidden="true">›</span>
+          <h2 class={styles.breadcrumbCurrent} aria-current="page">
+            <ClippedText text={props.current} focusWhenClipped />
+          </h2>
+        </li>
+      </ol>
+    </nav>
   )
 }
 

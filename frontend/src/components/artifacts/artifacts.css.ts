@@ -508,6 +508,7 @@ export const artifactHeaderDivider = style({
 
 export const artifactStepping = style({
   display: 'inline-flex',
+  marginInlineStart: 'auto',
   alignItems: 'center',
   gap: 'var(--space-1)',
   flexShrink: 0,

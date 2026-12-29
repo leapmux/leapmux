@@ -191,19 +191,12 @@ export const toggleViewContainer = style({
 
 export const fileHeader = style({
   containerType: 'inline-size',
-  selectors: {
-    '&&': { flexWrap: 'wrap', rowGap: 'var(--space-1)' },
-  },
 })
 
 // Allow the file actions to stay beside the title when the version
 // selector needs a row of its own.
 globalStyle(`.${fileHeader} .${viewer.controls}`, {
   display: 'contents',
-})
-
-globalStyle(`.${fileHeader} .${viewer.leading}`, {
-  flexBasis: 'min(5rem, 25%)',
 })
 
 const secondRow = { order: 1, marginInline: 'auto' }
@@ -230,6 +223,9 @@ globalStyle(`.${fileHeader} .${diffMode.toolbarButton}`, {
 
 export const fileActions = style({
   display: 'flex',
+  flexWrap: 'wrap',
+  maxWidth: '100%',
+  justifyContent: 'flex-end',
   alignItems: 'center',
   gap: 'var(--space-1)',
   flexShrink: 0,

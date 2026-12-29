@@ -6,8 +6,8 @@ export const header = style({
   'flexDirection': 'row',
   'alignItems': 'center',
   'justifyContent': 'space-between',
-  'flexWrap': 'nowrap',
-  'gap': 'var(--space-2)',
+  'flexWrap': 'wrap',
+  'gap': 'var(--space-1) var(--space-2)',
   'flexShrink': 0,
   'minHeight': '40px',
   'padding': 'var(--space-1) var(--space-3)',
@@ -29,7 +29,19 @@ export const leading = style({
   'alignItems': 'center',
   'gap': 'var(--space-2)',
   'minWidth': 0,
-  'flex': '1 1 auto',
+  // Reserve space for the title before the controls move to their own row.
+  'flex': '1 1 min(5rem, 25%)',
+  'selectors': {
+    // Include the version buttons beside the title when deciding whether the controls fit.
+    '&:has(> h2 + *)': {
+      minWidth: 'auto',
+      maxWidth: '100%',
+    },
+    '&:has(nav)': {
+      flexBasis: 'min(16rem, 100%)',
+      flexWrap: 'wrap',
+    },
+  },
   '@media': {
     [`(max-width: ${breakpoints.md - 1}px)`]: {
       gap: 'var(--space-1)',
@@ -39,6 +51,10 @@ export const leading = style({
 
 export const title = style({
   display: 'flex',
+  // The width contributes to the minimum size of the row. Grow only to the full title.
+  width: '1.25rem',
+  flexGrow: 1,
+  maxWidth: 'max-content',
   fontSize: 'var(--text-6)',
   fontWeight: 600,
   lineHeight: 1.25,
@@ -50,7 +66,10 @@ export const title = style({
 export const controls = style({
   display: 'flex',
   alignItems: 'center',
-  flexWrap: 'nowrap',
+  flexWrap: 'wrap',
+  maxWidth: '100%',
+  justifyContent: 'flex-end',
+  marginInlineStart: 'auto',
   gap: 'var(--space-1)',
   flexShrink: 0,
 })

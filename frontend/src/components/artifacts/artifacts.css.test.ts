@@ -64,7 +64,7 @@ describe('artifacts.css', () => {
     const viewerStyles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../common/ViewerHeader.css.ts'), 'utf8')
     const header = extractStyleCallBlock(viewerStyles, 'header')
     expect(header).toContain(`'flexDirection': 'row'`)
-    expect(header).toContain(`'flexWrap': 'nowrap'`)
+    expect(header).toContain(`'flexWrap': 'wrap'`)
     expect(header).toContain(`'flexShrink': 0`)
 
     const title = extractStyleCallBlock(viewerStyles, 'title')

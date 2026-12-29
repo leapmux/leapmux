@@ -215,6 +215,16 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await viewer.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
   expect(await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')).toBe(originalTabID)
+  // The newer version adds a second button beside the title.
+  await viewer.evaluate((el) => {
+    el.style.maxWidth = '240px'
+  })
+  await expect(versionTrigger).toHaveText('v1')
+  const update = await viewer.getByRole('button', { name: 'View Version 2' }).boundingBox()
+  const modes = await viewer.getByRole('radiogroup', { name: 'Artifact view' }).boundingBox()
+  expect(update!.x + update!.width <= modes!.x || update!.y + update!.height <= modes!.y).toBe(true)
+  expect((await viewer.getByRole('heading', { name: 'CSV table' }).boundingBox())!.width).toBeGreaterThan(20)
+  await viewer.evaluate(el => el.style.removeProperty('max-width'))
   const desktopViewport = page.viewportSize()
   if (desktopViewport === null)
     throw new Error('The artifact reader test requires a viewport.')
