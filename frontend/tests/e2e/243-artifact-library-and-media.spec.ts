@@ -19,7 +19,7 @@ import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, selectedTabRow, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, selectedTabRow, sendMessage, sidebarLeaves, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { withTestWorkspace } from './helpers/workspace'
 import { initGitRepo } from './helpers/worktree'
@@ -621,7 +621,21 @@ test.describe('Library metadata', () => {
         await expect(tooltip).toBeHidden()
         const sidebarDate = await expectLiveDate(page, row, 'sidebar')
         expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+        // The tab host does not identify the source of a multi-Worker view.
+        await expect(selectedTabRow(page).getByTestId('worker-icon')).toBeVisible()
+        await visibleOnly(page.getByTestId('sidebar-open-usage-tab')).first().click()
+        await expect(selectedTabRow(page, 'Usage')).toBeVisible()
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
+        await expect(selectedTabRow(page, 'Artifacts Library')).toBeVisible()
+        for (const type of ['usage', 'artifacts']) {
+          const tab = page.locator(`[data-testid="tab"][data-tab-type="${type}"]:visible`)
+          await expect(tab).toHaveCount(1)
+          const id = (await tab.getAttribute('data-tab-id'))!
+          const leaf = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
+          await expect(leaf).toBeVisible()
+          await expect(tab.getByTestId('worker-icon')).toHaveCount(0)
+          await expect(leaf.getByTestId('worker-icon')).toHaveCount(0)
+        }
         const desktop = await expectLibraryMetadata(page, workerId, false)
         expect(desktop.full).toBe(sidebarDate.full)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
@@ -639,6 +653,9 @@ test.describe('Library metadata', () => {
         const cards = library.getByTestId('artifacts-library-mobile-list')
         const mobileTitle = cards.getByRole('button', { name: title, exact: true })
         await expect(mobileTitle).toBeFocused()
+        const chip = page.getByTestId('tab-chip')
+        await expect(chip).toContainText('Artifacts Library')
+        await expect(chip.getByTestId('worker-icon')).toHaveCount(0)
         await expect(mobileTitle).toHaveAccessibleDescription('')
         await expect(cards.getByText('Selected', { exact: true })).toHaveCount(0)
         await expect(cards.getByRole('checkbox')).toHaveCount(0)
@@ -651,6 +668,14 @@ test.describe('Library metadata', () => {
         expect(mobile.full).toBe(desktop.full)
         await mobile.open.click()
         await expect(artifactViewer(page, title)).toBeVisible()
+        await expect(chip.getByTestId('worker-icon')).toBeVisible()
+        await chip.click()
+        const sheet = page.getByTestId('tab-sheet')
+        for (const name of ['Usage', 'Artifacts Library']) {
+          const tab = sheet.getByRole('group', { name, exact: true })
+          await expect(tab).toBeVisible()
+          await expect(tab.getByTestId('worker-icon')).toHaveCount(0)
+        }
       })
     })
   })

@@ -32,12 +32,6 @@ function terminalTab(id: string, workerId: string): Tab {
   } as Tab
 }
 
-const usageTab: Tab = {
-  id: 'usage-1',
-  type: TabType.USAGE,
-  title: 'Usage',
-} as Tab
-
 describe('EntityRef components', () => {
   beforeEach(() => {
     resetStorageAccountForTests()
@@ -76,7 +70,6 @@ describe('EntityRef components', () => {
       <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
         <CheckoutRef kind="worktree" workerId="w1" label="feature/auth" data-testid="checkout" />
         <TabRef tab={terminalTab('t1', 'w2')} label="zsh" data-testid="tab" />
-        <TabRef tab={usageTab} label="Usage" data-testid="usage-tab" />
       </WorkerRegistryProvider>
     ))
 
@@ -91,9 +84,28 @@ describe('EntityRef components', () => {
     expect(tabSvgs[0]!.getAttribute('data-testid')).toBeNull() // Terminal TabTypeIcon first
     expect(tabSvgs[1]!.getAttribute('data-testid')).toBe('worker-icon') // WorkerIcon second
     expect(tabSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:macos')
+  })
 
-    // Hub-wide Usage tab has no workerId, so no WorkerIcon.
-    expect(container.querySelector('[data-testid="usage-tab"] [data-testid="worker-icon"]')).toBeNull()
+  it.each([TabType.USAGE, TabType.ARTIFACTS] as const)('omits the host Worker on a multi-Worker view of type %s', (type) => {
+    const tab: Tab = { type, id: 'view', workspaceId: 'ws', workerId: 'w1' }
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <TabRef tab={tab} />
+        <TabRef tab={tab} workerId="w2" showWorker />
+      </WorkerRegistryProvider>
+    ))
+    expect(container.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    expect(container.querySelectorAll('svg')).toHaveLength(2)
+  })
+
+  it.each([TabType.ARTIFACT, TabType.ARTIFACT_GROUP] as const)('keeps the source Worker on an artifact viewer of type %s', (type) => {
+    const tab: Tab = { type, id: 'viewer', workspaceId: 'ws', workerId: 'w2' }
+    const { getByTestId } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <TabRef tab={tab} />
+      </WorkerRegistryProvider>
+    ))
+    expect(getByTestId('worker-icon')).toHaveAttribute('data-worker-icon', 'os:macos')
   })
 
   it('deduplicates same-Worker child tabs inside WorkerDisplayScope while showing cross-Worker tabs', () => {
