@@ -198,6 +198,31 @@ func TestRun_StopsRevocationCompactionWhenContextIsCanceled(t *testing.T) {
 	require.Equal(t, 1, spy.compactionRuns)
 }
 
+func TestRun_CleansTheAccountStores(t *testing.T) {
+	st := setupTestStore(t)
+	owner := storetest.SeedUser(t, st, "account-store-owner")
+	writer := storetest.SeedWorker(t, st, owner.ID)
+	storetest.SeedWorker(t, st, owner.ID) // It never asks, so it holds the changes back.
+	storetest.SeedAccountChange(t, st, owner.ID, writer.ID, "memory/old", time.Now().Add(-store.AccountStoreRetention-time.Hour))
+	storetest.ConfirmAccountChanges(t, st, owner.ID, writer.ID)
+	young := storetest.SeedUser(t, st, "account-store-young")
+	youngWriter := storetest.SeedWorker(t, st, young.ID)
+	storetest.SeedWorker(t, st, young.ID)
+	storetest.SeedAccountChange(t, st, young.ID, youngWriter.ID, "memory/new", time.Now().Add(-store.AccountStoreRetention+time.Hour))
+	storetest.ConfirmAccountChanges(t, st, young.ID, youngWriter.ID)
+
+	run(t.Context(), st)
+
+	for _, tc := range []struct {
+		user *store.User
+		want int64
+	}{{owner, 0}, {young, 1 << 10}} {
+		size, err := st.AccountStore().SumChangeSizes(t.Context(), userid.MustNew(tc.user.ID))
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, size, tc.user.Username)
+	}
+}
+
 // DrainUntilEmpty is the shared loop behind both paged sweeps, so this test
 // pins its contract directly rather than only through the two callers:
 // terminate on a pass that deletes nothing, stop on the first error, respect

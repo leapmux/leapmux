@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,7 @@ CREATE TABLE threads (
   rollout_path TEXT,
   cwd TEXT,
   title TEXT,
+  source TEXT,
   name TEXT,
   preview TEXT,
   archived INTEGER,
@@ -30,9 +32,11 @@ CREATE TABLE threads (
 );`
 
 type codexThreadRow struct {
-	id          string
-	cwd         string
-	title       string
+	id    string
+	cwd   string
+	title string
+	// source is "vscode" unless the row states another one.
+	source      string
 	name        string
 	preview     string
 	archived    int
@@ -47,9 +51,9 @@ func seedCodexDB(t *testing.T, path string, rows []codexThreadRow) {
 	for _, r := range rows {
 		agenttest.RequireHostAbsDir(t, r.cwd)
 		_, err := db.Exec(
-			`INSERT INTO threads (id, cwd, title, name, preview, archived, updated_at, updated_at_ms, recency_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.id, r.cwd, r.title, r.name, r.preview, r.archived, r.updatedAt, r.updatedAtMS, r.recencyMS)
+			`INSERT INTO threads (id, cwd, title, source, name, preview, archived, updated_at, updated_at_ms, recency_at_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.id, r.cwd, r.title, cmp.Or(r.source, "vscode"), r.name, r.preview, r.archived, r.updatedAt, r.updatedAtMS, r.recencyMS)
 		require.NoError(t, err)
 	}
 }
@@ -65,6 +69,9 @@ func TestCodexStoredSessions(t *testing.T) {
 		{id: "t_recency", cwd: dir, title: "recency only", recencyMS: 2_000},
 		{id: "t_seconds", cwd: dir, title: "seconds only", updatedAt: 1},
 		{id: "t_archived", cwd: dir, title: "put away", archived: 1, updatedAtMS: 9_000},
+		{id: "t_review", cwd: dir, title: "a review", source: `{"subagent":"review"}`, updatedAtMS: 9_000},
+		{id: "t_spawned", cwd: dir, title: "a subagent", source: `{"subagent":{"thread_spawn":{"parent_thread_id":"t_named","depth":1}}}`, updatedAtMS: 9_000},
+		{id: "t_other", cwd: dir, title: "another client", source: `{"custom":"tool"}`, updatedAtMS: 1},
 		{id: "t_elsewhere", cwd: testutil.NativeAbsPath("/other/dir"), title: "elsewhere", updatedAtMS: 9_000},
 	})
 
@@ -74,9 +81,9 @@ func TestCodexStoredSessions(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t,
-		[]string{"t_named", "t_title", "t_preview", "t_recency", "t_seconds"},
+		[]string{"t_named", "t_title", "t_preview", "t_recency", "t_seconds", "t_other"},
 		agenttest.Handles(got),
-		"newest first; the archived thread and the other directory are excluded")
+		"newest first; the archived thread, the subagents, and the other directory are excluded")
 
 	// Title precedence: the user's name, then the model's title, then the
 	// stored preview of the prompt.

@@ -4,6 +4,7 @@ package leapmux.v1;
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/empty.proto";
 import "leapmux/v1/access.proto";
+import "leapmux/v1/account_store.proto";
 import "leapmux/v1/channel.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/tab_creation.proto";
@@ -54,8 +55,8 @@ service WorkerConnectorService {
       returns (RegisterResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
-  // Remove exactly the worker its token identifies. The empty request
-  // prevents a caller from choosing another worker's identity. Refuses
+  // Remove exactly the worker its token identifies. The request has no
+  // worker ID, so a caller cannot choose another worker's identity. Refuses
   // bundled (auto-registered) workers and accepts a repeated call for
   // the same retained deleted row.
   rpc DeregisterSelf(DeregisterSelfRequest) returns (DeregisterSelfResponse) {
@@ -111,6 +112,64 @@ service WorkerConnectorService {
       returns (CheckArtifactViewerRevocationsResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
+  // The account store of the owner (see account_store.proto). The token of the Worker
+  // identifies the user. SyncAccountStore confirms what the Worker holds, and it returns the
+  // next step: the next changes, a full copy, or a rebuild.
+  rpc SyncAccountStore(SyncAccountStoreRequest) returns (SyncAccountStoreResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  // CommitAccountChange gives a change its position. A repeated call with the same change ID
+  // returns the first result.
+  rpc CommitAccountChange(CommitAccountChangeRequest) returns (CommitAccountChangeResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc PutAccountCopyPage(PutAccountCopyPageRequest) returns (PutAccountCopyPageResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc GetAccountCopyPage(GetAccountCopyPageRequest) returns (GetAccountCopyPageResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc RebuildAccountStore(RebuildAccountStoreRequest) returns (RebuildAccountStoreResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  // The workspace of an Automation. A Worker creates it, because no process in a tab may
+  // create a workspace. It can delete only a workspace of an Automation of its own user. The
+  // title stands in the account store.
+  rpc CreateAutomationWorkspace(CreateAutomationWorkspaceRequest) returns (google.protobuf.Empty) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  // Answers NotFound for every other workspace, also for one that an earlier call deleted.
+  rpc DeleteAutomationWorkspace(DeleteAutomationWorkspaceRequest) returns (google.protobuf.Empty) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc ListAutomationWorkspaces(ListAutomationWorkspacesRequest) returns (ListAutomationWorkspacesResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+}
+
+message CreateAutomationWorkspaceRequest {
+  string workspace_id = 1; // Chosen by the Worker. A repeated call changes nothing.
+}
+
+message DeleteAutomationWorkspaceRequest {
+  string workspace_id = 1;
+}
+
+message ListAutomationWorkspacesRequest {
+  repeated string workspace_ids = 1; // The ones that the Worker stores. At most 1,000 in one call.
+}
+
+message AutomationWorkspace {
+  string workspace_id = 1;
+  WorkspaceArchiveState archive_state = 2;
+  // The pinned tabs of this workspace. The cleanup of old runs leaves their runs alone.
+  repeated TabIdent pinned_tabs = 3;
+}
+
+// The requested workspaces that still exist and that belong to an Automation of the user of the
+// calling Worker.
+message ListAutomationWorkspacesResponse {
+  repeated AutomationWorkspace workspaces = 1;
 }
 
 message CheckArtifactViewerRevocationsRequest {
@@ -141,12 +200,18 @@ enum TabPublicationCancellationMode {
   TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY = 1;
   TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT = 2;
   TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE = 3;
+  // The Worker closes a tab that it opened itself, such as the one of an old run. A pinned tab
+  // stays, unlike with LOST_RESOURCE.
+  TAB_PUBLICATION_CANCELLATION_MODE_CLOSED_BY_WORKER = 4;
 }
 
 enum TabPublicationCancellationOutcome {
   TAB_PUBLICATION_CANCELLATION_OUTCOME_UNSPECIFIED = 0;
   TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED = 1;
   TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED = 2;
+  // With CLOSED_BY_WORKER: the tab, or the view of one of its subagents, is pinned, so nothing
+  // changed.
+  TAB_PUBLICATION_CANCELLATION_OUTCOME_PINNED = 3;
 }
 
 message CancelTabPublicationResponse {
@@ -234,9 +299,9 @@ message ListOwnedTabsForWorkerResponse {
   string owner_user_id = 2;
 }
 
-// WorkerTabState identifies one tab that the Hub still owns and states whether
-// the workspace that contains it is archived. It carries no workspace, tile,
-// or position because the Worker keeps placement only in pending creation intent.
+// WorkerTabState identifies one tab that the Hub still owns, its workspace, and
+// whether this workspace is archived. It carries no tile and no position, because
+// the Worker keeps these only in pending creation intent.
 message WorkerTabState {
   // The tab. Its owner is the response's owner_user_id: the Hub's query binds
   // that one owner, so every row of one response shares it. A FILE or IMAGE
@@ -248,6 +313,8 @@ message WorkerTabState {
   // so their reconciliation ignores the owner.
   TabIdent tab = 1;
   WorkspaceArchiveState archive_state = 2;
+  // The Worker gives an agent the shared memory of this workspace.
+  string workspace_id = 3;
 }
 
 // WorkerManagementService manages worker registration keys and listings on Hub
@@ -386,10 +453,13 @@ message RecoverRegistrationRequest {
   bytes signature = 3;
 }
 
-// DeregisterSelfRequest is empty on purpose: the worker token in the
+// DeregisterSelfRequest has no worker ID on purpose: the worker token in the
 // Authorization header is the only identity, so a caller cannot choose
 // another worker to remove.
-message DeregisterSelfRequest {}
+message DeregisterSelfRequest {
+  // The user knows that no other machine holds the titles and the shared memory.
+  bool accept_last_copy = 1;
+}
 
 message DeregisterSelfResponse {}
 
@@ -488,6 +558,8 @@ message GetWorkerResponse {
 
 message DeregisterWorkerRequest {
   string worker_id = 1;
+  // The user knows that no other machine holds the titles and the shared memory.
+  bool accept_last_copy = 2;
 }
 
 message DeregisterWorkerResponse {}
@@ -601,6 +673,8 @@ message ConnectResponse {
     WorkerTabInventoryResponse worker_tab_inventory_resp = 16;
     // Convergence nudge (unsolicited).
     ReconcileNudge reconcile_nudge = 17;
+    // The account store has news for this Worker (unsolicited): see AccountStoreNudge.
+    AccountStoreNudge account_store_nudge = 18;
   }
 }
 
@@ -619,6 +693,12 @@ message ConnectResponse {
 // authoritative owned-tab list on every pass, so a nudge only has to say "now";
 // listing the tabs would add a second, staler source of truth for the same fact.
 message ReconcileNudge {}
+
+// AccountStoreNudge asks a Worker to call SyncAccountStore now: a new change waits, another
+// Worker needs a full copy, its own full copy is complete, the order started again, the user
+// deleted a workspace, or the list of the Workers changed. It carries no content, because
+// that call reads the authoritative rows. A Worker that misses it asks at its next connection.
+message AccountStoreNudge {}
 
 // WorkerIdentity tells a worker who owns it. The Hub enqueues it as the FIRST
 // message on every stream, before publishing the connection in the worker

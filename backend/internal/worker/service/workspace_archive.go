@@ -381,14 +381,30 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 }
 
 func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
-	agentStarts := make(map[string]*startupEntry, len(changed.agents))
-	for _, agentID := range changed.agents {
-		agentStarts[agentID] = svc.AgentStartup.cancelForArchive(agentID)
+	starts := cancelTabStarts(changed, svc.AgentStartup.cancelForArchive, svc.TerminalStartup.cancelForArchive)
+	svc.stopTabPrograms(changed, starts)
+}
+
+// tabStarts holds the canceled start of each agent and each terminal, which can be nil.
+type tabStarts struct{ agents, terminals map[string]*startupEntry }
+
+// cancelTabStarts cancels the start of each program that is not finished yet. Each cancel function also says why, so
+// the start records no failure.
+func cancelTabStarts(tabs archiveTabSet, cancelAgent, cancelTerminal func(id string) *startupEntry) tabStarts {
+	starts := tabStarts{agents: make(map[string]*startupEntry, len(tabs.agents)), terminals: make(map[string]*startupEntry, len(tabs.terminals))}
+	for _, agentID := range tabs.agents {
+		starts.agents[agentID] = cancelAgent(agentID)
 	}
-	terminalStarts := make(map[string]*startupEntry, len(changed.terminals))
-	for _, terminalID := range changed.terminals {
-		terminalStarts[terminalID] = svc.TerminalStartup.cancelForArchive(terminalID)
+	for _, terminalID := range tabs.terminals {
+		starts.terminals[terminalID] = cancelTerminal(terminalID)
 	}
+	return starts
+}
+
+// stopTabPrograms stops the programs of tabs that stay open, and it returns when each one is gone. Then the clients
+// know that no program runs. The caller stored before that these programs may not start again, and it canceled their
+// starts.
+func (svc *Service) stopTabPrograms(changed archiveTabSet, starts tabStarts) {
 	// Signal every process before any one drain can block. StopAgent waits for
 	// the subprocess to answer its stop signal, so these run concurrently:
 	// serially, N agents that ignore the signal cost N times that wait before
@@ -410,7 +426,7 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 	// in the order the caller listed the tabs, rather than in Go's randomized
 	// map order.
 	for _, agentID := range changed.agents {
-		svc.AgentStartup.waitForFinished(agentStarts[agentID])
+		svc.AgentStartup.waitForFinished(starts.agents[agentID])
 		unlock := svc.Agents.LockAgent(agentID)
 		svc.Agents.StopAndWaitAgent(agentID)
 		unlock()
@@ -425,12 +441,12 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 				AgentProvider:  row.AgentProvider,
 			})
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("archive: read agent for inactive broadcast", "agent_id", agentID, "error", err)
+			slog.Warn("read a stopped agent for its state failed", "agent_id", agentID, "error", err)
 		}
 	}
 
 	for _, terminalID := range changed.terminals {
-		svc.TerminalStartup.waitForFinished(terminalStarts[terminalID])
+		svc.TerminalStartup.waitForFinished(starts.terminals[terminalID])
 	}
 	for _, terminalID := range changed.terminals {
 		svc.Terminals.WaitForExit(terminalID)
@@ -438,14 +454,14 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 		svc.clearTerminalBellCoalesce(terminalID)
 		if _, err := svc.Queries.GetTerminalID(bgCtx(), terminalID); err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
-				slog.Warn("archive: read terminal for exited broadcast", "terminal_id", terminalID, "error", err)
+				slog.Warn("read a stopped terminal for its state failed", "terminal_id", terminalID, "error", err)
 			}
 			continue
 		}
 		shell := svc.Terminals.ShellStatus(terminalID)
 		// Broadcast even though a PTY that was RUNNING already broadcast the
 		// same event from makeTerminalExitFn: a terminal that never spawned, or
-		// that exited before the archive, fires no exit handler, and the client
+		// that exited before this stop, fires no exit handler, and the client
 		// has to learn that its shell is gone from something. WaitForExit above
 		// returns only after the exit handler finished, so ShellStatus reads the
 		// final code and ID of a held shell together. Leave the code absent

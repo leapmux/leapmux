@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workerFile } from '~/api/workerRpc'
 import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
@@ -78,6 +78,28 @@ afterEach(() => {
 /** Lines `row 1` to `row <count>`, each with its newline. */
 function rows(count: number): string {
   return Array.from({ length: count }, (_, i) => `row ${i + 1}\n`).join('')
+}
+
+/**
+ * Give the viewer a layout, because jsdom has none: a viewport of `height` pixels, and lines of 20
+ * pixels each.
+ */
+function layOutLines(scroller: HTMLElement, height: number) {
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: height })
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    // A line has its row in the unified layout first, and then its row in the split one.
+    const rows = this.getAttribute('data-line-index')?.split(',')
+    if (this === scroller || !rows)
+      return new DOMRect(0, 0, 800, height)
+    const row = Number(rows[diffTypeOf(scroller) === 'split'
+      ? 1
+      : 0])
+    return new DOMRect(0, row * 20 - scroller.scrollTop, 800, 20)
+  })
+  return {
+    topOf: (line: HTMLElement) => line.getBoundingClientRect().top,
+    restore: () => spy.mockRestore(),
+  }
 }
 
 function diffTypeOf(scroller: HTMLElement): string | null {
@@ -598,7 +620,7 @@ describe('FileViewer diff mode', () => {
     const hold = holdWorkerReplies('components/chat/diff/diffWorker.ts')
     const head = rows(80)
     const staged = head
-      .replace('row 10\n', 'row 10\ninserted early\n')
+      .replace('row 12\n', 'row 12\ninserted early\n')
       .replace('row 70\n', '')
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
@@ -620,58 +642,8 @@ describe('FileViewer diff mode', () => {
         gitFileStatus={{ path: 'split-order.txt' } as never}
       />
     ))
-    let scrollTop = 0
-    const scrolledTo: number[] = []
     const scroller = container.querySelector<HTMLElement>(`.${scrollContainerClass}`)!
-    Object.defineProperty(scroller, 'clientHeight', {
-      configurable: true,
-      get: () => 400,
-    })
-    Object.defineProperty(scroller, 'scrollTop', {
-      configurable: true,
-      get: () => scrollTop,
-      set: (value: number) => {
-        scrollTop = value
-        scrolledTo.push(value)
-      },
-    })
-
-    const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
-    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this === scroller) {
-        return {
-          top: 0,
-          bottom: 400,
-          left: 0,
-          right: 800,
-          width: 800,
-          height: 400,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        } as DOMRect
-      }
-      if (this.hasAttribute('data-line')) {
-        const raw = this.getAttribute('data-line-index') ?? ''
-        const splitIndex = Number(raw.split(',')[1])
-        if (Number.isInteger(splitIndex) && splitIndex >= 0) {
-          const top = splitIndex * 20
-          return {
-            top,
-            bottom: top + 20,
-            left: 0,
-            right: 400,
-            width: 400,
-            height: 20,
-            x: 0,
-            y: top,
-            toJSON: () => ({}),
-          } as DOMRect
-        }
-      }
-      return originalGetBoundingClientRect.call(this)
-    })
-
+    const layout = layOutLines(scroller, 400)
     try {
       await waitFor(() => expect(readGitFileImpl).toHaveBeenCalledTimes(2))
       await settleWorkerReplies()
@@ -683,20 +655,77 @@ describe('FileViewer diff mode', () => {
       })
       await new Promise(resolve => requestAnimationFrame(resolve))
 
-      const changes = queryDiffChangeElements(scroller)
-      const earlyAddition = changes.find(el => el.getAttribute('data-line-type') === 'change-addition')!
-      const lateDeletion = changes.find(el => el.getAttribute('data-line-type') === 'change-deletion')!
-      const earlyTop = earlyAddition.getBoundingClientRect().top
-      const lateTop = lateDeletion.getBoundingClientRect().top
-
-      expect(earlyTop).toBeGreaterThan(0)
-      expect(lateTop).toBeGreaterThan(earlyTop + 400)
-      expect(scrolledTo).toEqual([earlyTop])
-      expect(changes[0]).toBe(earlyAddition)
-      expect(changes.at(-1)).toBe(lateDeletion)
+      const [first, last] = queryDiffChangeElements(scroller)
+      expect(first!.getAttribute('data-line-type')).toBe('change-addition')
+      expect(last!.getAttribute('data-line-type')).toBe('change-deletion')
+      expect(scroller.scrollTop).toBeGreaterThan(0)
+      expect(layout.topOf(first!), 'the first change aligns with the top of the viewport').toBe(0)
+      expect(layout.topOf(last!)).toBeGreaterThan(400)
     }
     finally {
-      rectSpy.mockRestore()
+      layout.restore()
     }
+  })
+
+  describe('initial diff scroll', () => {
+    /** Open a diff of 80 lines in a viewport of 400 pixels. */
+    async function openDiff(edit: (text: string) => string) {
+      const hold = holdWorkerReplies('components/chat/diff/diffWorker.ts')
+      const head = rows(80)
+      readGitFileImpl.mockImplementation(async (_: unknown, request: { ref: number }) => {
+        const content = new TextEncoder().encode(request.ref === GitFileRef.HEAD
+          ? head
+          : edit(head))
+        return { exists: true, content, totalSize: BigInt(content.length) }
+      })
+      const { container } = render(() => (
+        <FileViewer workerId="w1" filePath="/repo/tall.txt" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" gitFileStatus={{ path: 'tall.txt' } as never} />
+      ))
+      const scroller = container.querySelector<HTMLElement>(`.${scrollContainerClass}`)!
+      const layout = layOutLines(scroller, 400)
+      onTestFinished(layout.restore)
+      await waitFor(() => expect(readGitFileImpl).toHaveBeenCalledTimes(2))
+      await settleWorkerReplies()
+      await hold.release()
+      await waitFor(() => expect(queryDiffChangeElements(scroller).length).toBeGreaterThan(0))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const changes = queryDiffChangeElements(scroller)
+      return { scroller, topOf: layout.topOf, first: changes[0]!, last: changes.at(-1)! }
+    }
+
+    /** More changed lines than the viewport shows, after 20 equal ones. */
+    const changeMany = (text: string) => text.replace(/row (?:2[1-9]|[3-6]\d)\n/g, line => `new ${line}`)
+
+    it('opens a diff that is taller than the viewport at its first change', async () => {
+      const { scroller, topOf, first, last } = await openDiff(changeMany)
+      expect(scroller.scrollTop).toBeGreaterThan(0)
+      expect(topOf(first)).toBe(0)
+      expect(topOf(last)).toBeGreaterThan(400)
+    })
+
+    /** Every line from `first` to line 70 changes, which is more than the viewport shows. */
+    const changeFrom = (first: number) => (text: string) => text.replace(/row (\d+)\n/g, (line, n) => Number(n) >= first && Number(n) <= 70
+      ? `new ${line}`
+      : line)
+
+    // The viewport is 400 pixels tall, so its middle stands at 200 (0-based line index 10, i.e. line 11).
+    it.each([
+      ['on line 3', 3, 0],
+      ['at the middle of the viewport', 11, 0],
+      ['one line below the middle', 12, 220],
+    ])('opens a tall diff whose first change stands %s of the file', async (_, line, scrollTop) => {
+      const { scroller, topOf, first, last } = await openDiff(changeFrom(line))
+      expect(scroller.scrollTop).toBe(scrollTop)
+      expect(topOf(first)).toBe((line - 1) * 20 - scrollTop)
+      expect(topOf(last)).toBeGreaterThan(400)
+    })
+
+    it('centers a short change in the viewport', async () => {
+      const { topOf, first, last } = await openDiff(text => text.replace('row 40\n', 'changed\n'))
+      const above = topOf(first)
+      const below = 400 - (topOf(last) + 20)
+      expect(above).toBe(below)
+      expect(above).toBeGreaterThan(0)
+    })
   })
 })

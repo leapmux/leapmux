@@ -30,6 +30,7 @@ type Store interface {
 	WorkerTabPublications() WorkerTabPublicationStore
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
+	AccountStore() AccountStoreRows
 	OAuthProviders() OAuthProviderStore
 	OAuthUserLinks() OAuthUserLinkStore
 	PasskeyCredentials() PasskeyCredentialStore
@@ -297,6 +298,10 @@ type WorkerStore interface {
 	// them for status=WORKER_STATUS_DELETED.
 	GetAdmin(ctx context.Context, id string) (*WorkerWithOwner, error)
 	UpdateLastSeen(ctx context.Context, id string) error
+	// Deregister, ForceDeregister and MarkDeleted remove one worker. Each of them also
+	// runs ForgetAccountStoreWorker, in the same transaction. A caller that can lose the
+	// only copy of the account store asks IsOnlyAccountCopy first.
+	//
 	// Deregister soft-deletes (sets deleted_at on) an ACTIVE worker the caller
 	// registered and reports the rows it changed: 0 for a worker that is
 	// already deleted. ForceDeregister is the same without the registrant
@@ -309,7 +314,7 @@ type WorkerStore interface {
 	// registeredBy. A zero id is ErrInvalidArgument, never a silent no-op:
 	// binding "" would address every blank-registrant row for deletion, and
 	// reporting success when it deleted nothing is the worse half of the same
-	// mistake.
+	// mistake. The same transaction deletes the account store of the user at the Hub.
 	MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error
 }
 
@@ -366,10 +371,6 @@ type RegistrationKeyStore interface {
 
 type WorkspaceStore interface {
 	Create(ctx context.Context, p CreateWorkspaceParams) error
-	// SaveWorkspaceCreation must run in the transaction that creates the workspace.
-	SaveWorkspaceCreation(ctx context.Context, p WorkspaceCreationRequest) error
-	// WorkspaceCreation returns ErrNotFound for unused keys and an empty workspace ID after purge.
-	WorkspaceCreation(ctx context.Context, owner userid.UserID, requestID string) (*WorkspaceCreationRequest, error)
 	ReservePin(ctx context.Context, p PinReservation) error
 	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
 	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
@@ -390,10 +391,15 @@ type WorkspaceStore interface {
 	// requested-workspace paths (`tab list`, `/ws/userevents`
 	// subscribe) use this to verify a batch of refs in a single query.
 	ListByIDs(ctx context.Context, ids []string) ([]Workspace, error)
-	// ListAccessible returns every non-deleted workspace the user owns,
-	// newest first.
+	// ListAccessible returns every non-deleted workspace the user owns, active or
+	// archived, newest first.
 	ListAccessible(ctx context.Context, p ListAccessibleWorkspacesParams) ([]Workspace, error)
-	Rename(ctx context.Context, p RenameWorkspaceParams) (int64, error)
+	// ListActive is ListAccessible without the archived workspaces. With an IDPrefix,
+	// both of them sort by ID instead.
+	ListActive(ctx context.Context, p ListAccessibleWorkspacesParams) ([]Workspace, error)
+	// ListArchived pages the archived workspaces in the order of the sidebar.
+	ListArchived(ctx context.Context, p ListArchivedWorkspacesParams) (ArchivedWorkspacePage, error)
+	SetPinned(ctx context.Context, p SetWorkspacePinnedParams) (int64, error)
 	SoftDelete(ctx context.Context, p SoftDeleteWorkspaceParams) (int64, error)
 	SoftDeleteAllByUser(ctx context.Context, ownerUserID userid.UserID) error
 }
@@ -1121,10 +1127,6 @@ type TestHelper interface {
 	// database/pool with a swapped keystore. Callers must not close the
 	// borrowed handle separately.
 	WithKeystore(ks *keystore.Keystore) TestableStore
-
-	// CopyWorkspaceTitleCiphertext copies the raw encrypted title bytes from
-	// srcWorkspaceID onto dstWorkspaceID so tests can verify AAD rejection.
-	CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error
 
 	// SetSettingSecretRaw overwrites hub_settings.secret with raw ciphertext
 	// bytes for one key so tests can simulate partial-column key skew.

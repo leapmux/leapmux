@@ -3,12 +3,12 @@ title: "Agents aus der CI heraus starten"
 description: "Bauen und testen Sie einen Commit per CI-Job auf Ihrem eigenen Rechner und lassen Sie einen Agent die Änderung prüfen. Bei einem Fehler schlägt der Job fehl."
 type: docs
 weight: 6
-source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
+source_blob: fd07e8750d5a4294b3e9d4146c60e515be7cfb98
 ---
 
 Mit dieser Anleitung erstellen Sie einen GitHub-Actions-Job, der einen Ihrer eigenen Rechner verwendet. Der Job baut und testet dort einen Commit, und danach prüft ein Agent die Änderung. Der Job schlägt fehl, wenn die Tests fehlschlagen oder wenn der Agent einen schwerwiegenden Fehler findet.
 
-Dieselben Befehle können Sie in jedem anderen CI-System verwenden.
+Dieselben Befehle können Sie in jedem anderen CI-System verwenden. Wenn ein Agent lediglich nach einem Zeitplan oder bei einem fehlgeschlagenen Prüfbefehl auf Ihrem eigenen Rechner laufen soll, verwenden Sie eine [Automatisierung](/docs/automations/) statt eines externen CI-Runners.
 
 ## Bevor Sie beginnen {#before-you-begin}
 

@@ -32,3 +32,8 @@ export const diffStatsUntracked = style({
     [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-untracked)' },
   },
 })
+
+export const viewedIcon = style({
+  color: 'var(--success-text)',
+  flexShrink: 0,
+})

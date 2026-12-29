@@ -38,7 +38,7 @@ func creationRequestForTest(t *testing.T, kind leapmuxv1.TabType, id, directory 
 	t.Helper()
 	switch kind {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		return leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), WorkingDir: directory}
+		return leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), Launch: &leapmuxv1.AgentLaunch{WorkingDir: directory}}
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creationIntent(id)}, WorkingDir: directory}
 	case leapmuxv1.TabType_TAB_TYPE_FILE:
@@ -71,7 +71,8 @@ func TestCreationOutcome_RejectsDefinitivelyAndPermitsAFreshAttempt(t *testing.T
 			t.Parallel()
 			svc, dispatcher, _ := setupTestService(t)
 			defer drainAllInFlight(svc)
-			failCreationProcessStarts(svc)
+			starts := failCreationProcessStarts(svc)
+			const refusal = "The workspace is archived. Unarchive it first."
 			var writable atomic.Bool
 			var publications atomic.Int32
 			svc.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
@@ -79,7 +80,7 @@ func TestCreationOutcome_RejectsDefinitivelyAndPermitsAFreshAttempt(t *testing.T
 				if writable.Load() {
 					return fixturePublishTab(ctx, request)
 				}
-				return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "The workspace is archived."}}}, nil
+				return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, Message: refusal}}}, nil
 			}
 			directory := t.TempDir()
 			method, request := creationRequestForTest(t, kind, "rejected", directory)
@@ -88,8 +89,10 @@ func TestCreationOutcome_RejectsDefinitivelyAndPermitsAFreshAttempt(t *testing.T
 				dispatch(dispatcher, method, request, writer)
 				require.Len(t, writer.rejections(), 1)
 				assert.Equal(t, int32(codes.Aborted), writer.rejections()[0].code)
+				assert.Contains(t, writer.rejections()[0].message, refusal, "the app shows this text in the tab")
 				assert.Empty(t, writer.responsesSnapshot())
 			}
+			assert.Zero(t, starts.Load(), "no program starts, also not when the workspace returns")
 			row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "rejected"})
 			require.NoError(t, err)
 			assert.Equal(t, creationRejected, row.State)

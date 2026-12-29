@@ -64,12 +64,14 @@ message PageResponse {
   string next_cursor = 1; // Pass it back to read the next page; empty means no more rows.
 }
 
-// WorktreeAction conveys the user's pre-close choice so the backend
-// can skip its own dirty-check and honor the decision atomically.
+// WorktreeAction is the answer of the user about the worktree of a tab that
+// closes. A client sends KEEP or REMOVE only for such an answer.
 enum WorktreeAction {
-  WORKTREE_ACTION_UNSPECIFIED = 0;  // No prior user choice — backend decides
-  WORKTREE_ACTION_KEEP = 1;         // User chose Keep
-  WORKTREE_ACTION_REMOVE = 2;       // User chose Remove
+  WORKTREE_ACTION_UNSPECIFIED = 0;  // Nobody answered. The worktree stays.
+  // The user answered that the worktree stays. The cleanup of old Automation
+  // runs then leaves it alone for good.
+  WORKTREE_ACTION_KEEP = 1;
+  WORKTREE_ACTION_REMOVE = 2;       // The user answered that it goes.
 }
 
 // WorktreeRemovalOutcome reports what a WORKTREE_ACTION_REMOVE close did
@@ -186,12 +188,18 @@ message GitRepoStatus {
   bool type_changed = 9;
   bool added = 10;
   bool untracked = 11;
+  // The URL that Git fetches from, for a person to read and to copy. It has no password here, and an
+  // HTTP URL has no user either.
   string origin_url = 12;
   string toplevel = 13;
   bool is_worktree = 14;
   // Main repository root shared across linked worktrees (equal to toplevel for
   // the primary working tree, or the common bare git directory for a bare repo).
   string repo_root = 15;
+  // The normalized identity of the repository, such as "github.com/acme/api". Two
+  // clones with an SSH and an HTTPS remote have the same one. "local/<id>" stands for
+  // a repository without a remote. Empty until somebody stores something for such a one.
+  string repository_key = 16;
 }
 
 // Attachment represents a file attached to a user message or control decision.

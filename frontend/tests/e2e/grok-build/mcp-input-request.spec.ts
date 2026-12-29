@@ -33,12 +33,12 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
     })
 
     const trust = await waitForControlBanner(page)
-    await expect(trust).toContainText('Trust the workspace')
+    await expect(trust).toContainText('Trust the working folder')
     await expect(trust).toContainText('mcp')
     expect(existsSync(server.ready)).toBe(false)
     await answerControl(page, 'allow')
     await expectNoControlBanner(page)
-    await expect(messageBubbles(page).filter({ hasText: 'Trust this workspace' }).first()).toBeVisible()
+    await expect(messageBubbles(page).filter({ hasText: 'Trust this working folder' }).first()).toBeVisible()
     // The agent reopens the session after the trust, and the reopened session loads the trusted server; its tool
     // exists once Grok lists it.
     await expect.poll(() => existsSync(server.ready)).toBe(true)

@@ -2,7 +2,7 @@
 title: "LeapMux와 Paseo"
 description: "코딩 에이전트를 위한 오픈 소스 환경인 Paseo와 LeapMux를 비교합니다. 계정, 릴레이, SSH, 에이전트, 각 도구가 더 적합한 경우를 설명합니다."
 weight: 6
-source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
+source_blob: e79b0caf241fb407aa574742f53db92066fa140a
 ---
 
 Paseo는 코딩 에이전트를 위한 오픈 소스 개발 환경입니다. 코드가 있는 컴퓨터에서 데몬이 실행되고, 데스크톱 앱, 웹 앱, 휴대폰 앱, 명령줄이 이 데몬에 연결합니다. Paseo는 여기에서 비교하는 도구 중 LeapMux와 가장 비슷합니다. 두 도구 모두 사용자가 선택한 컴퓨터에서 에이전트를 실행하고, 종단간 암호화된 트래픽을 전달하는 릴레이를 갖추고 있습니다.
@@ -28,7 +28,7 @@ LeapMux는 컴퓨터 한 대에서 쓰거나 SSH로 연결할 수 있는 컴퓨�
 - 아무것도 호스팅하지 않고 원격으로 접속하려는 경우. Paseo는 계정이 필요 없는 릴레이를 운영합니다.
 - 팀원이 같은 워크스페이스를 보고 사용하게 하려는 경우. LeapMux의 워크스페이스는 항상 비공개입니다.
 - 편집기, diff 코멘트, 풀 리퀘스트를 에이전트와 같은 창에서 쓰고 싶은 경우.
-- GitHub, Linear, Slack, Discord를 통해, 또는 정해진 일정에 따라 시작되는 에이전트가 필요하거나, 플러그인 또는 TypeScript SDK가 필요한 경우.
+- GitHub, Linear, Slack, Discord를 통해 시작되는 에이전트가 필요하거나, 플러그인 또는 TypeScript SDK가 필요한 경우. LeapMux에는 내 컴퓨터에서 일정이나 검사로 실행되는 [자동화](/docs/automations/)는 있지만, 웹훅이나 채팅 연동은 없습니다.
 - 새 워크트리를 만들 때 설정 스크립트를 실행하거나, `.env`처럼 Git이 무시하는 파일을 새 워크트리에 넣어야 하는 경우. LeapMux는 Git에 있는 내용만으로 워크트리를 만듭니다.
 - 오픈 소스 라이선스가 필요한 경우. Paseo는 Apache 2.0 라이선스를 사용하고, LeapMux는 [소스 공개(source-available)](/docs/reference/legal/) 소프트웨어입니다.
 

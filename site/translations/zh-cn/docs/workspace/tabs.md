@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -48,9 +48,9 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 
 右键点击智能体或终端标签页并打开 **Notifications**，即可选择 LeapMux 针对该标签页的提醒方式：
 
-- **Normal：**\ 显示未读圆点、[最新动态列表](/docs/workspace/workspaces/#see-which-tabs-need-you)中的条目和终端桌面提醒，并播放轮次结束提示音。在应用中打开的标签页（包括子标签页）启动时均采用此模式。
+- **Normal：**\ 显示未读圆点、[最新动态列表](/docs/workspace/attention/)中的条目和终端桌面提醒，并播放轮次结束提示音。在应用中打开的标签页（包括子标签页）启动时均采用此模式。
 - **Delegated to Parent：**\ 适用于[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)。在父标签页处于活跃状态期间，屏蔽未读圆点、最新动态列表中的条目、轮次结束提示音和终端桌面提醒。如果子标签页有待回应的审批请求或待回答的问题，且父标签页停止或持续空闲，LeapMux 会将该审批请求或问题显示给您。向该标签页发送消息或在其中输入内容，会将其切换回 **Normal**。将该标签页移到顶层，或者在不移动父标签页的情况下将其移到另一个工作空间，也会将其切换回 **Normal**。
-- **Muted：**\ 屏蔽该标签页的所有通知，包括审批请求以及该标签页发出的 `leapmux notify` 消息，直到您再次更改模式。
+- **Muted：**\ 屏蔽该标签页的所有通知，包括审批请求以及该标签页发出的 `leapmux notify` 消息，直到您再次更改模式。[有关共享记忆、角色或启动默认值的审查卡片或问题](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults)以及正在等待的[自动化运行](/docs/automations/runs/#notifications-and-attention)仍会显示在列表中，因为只有您能审查或回答它们。
 
 在侧边栏和标签栏中，已静音的标签页会在其标题旁显示带有斜线的铃铛。已委派的标签页在其标题旁会显示返回箭头。
 
@@ -66,7 +66,7 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 
 - **排序：**\ 固定的标签页会保留在标签栏最前面，并通过分隔线与未固定的标签页隔开。在左侧边栏的各个分组和子标签页列表中，固定的标签页也会排在最前面。拖动标签页时，只会在其所属的已固定或未固定分组内调整顺序。
 - **较窄的 tile：**\ 普通宽度的 tile 会在固定图标旁完整显示标签页标题。仅显示图标的较窄 tile 会同时显示标签页图标和固定图标。
-- **关闭保护：**\ 固定的标签页会隐藏 **×**，忽略鼠标中键点击和 `Delete`，并禁用标签页菜单中的 **Close**。只要其中还有固定的标签页，LeapMux 也会阻止关闭父标签页、tile、浮动窗口或 worktree。**Close All Viewers** 会跳过固定的查看器标签页。删除工作空间时，其中固定的标签页也会关闭。
+- **关闭保护：**\ 固定的标签页会隐藏 **×**，忽略鼠标中键点击和 `Delete`，并禁用标签页菜单中的 **Close**。只要其中还有固定的标签页，LeapMux 也会阻止关闭父标签页、tile、浮动窗口或 worktree，并且[自动化清理](/docs/automations/runs/#cleanup-of-old-runs)也会自动保留包含固定标签页的运行。**Close All Viewers** 会跳过固定的查看器标签页。删除工作空间时，其中固定的标签页也会关闭。
 - **移动标签页：**\ 将固定的标签页拖动到另一个 tile 或工作空间，或在关闭 tile 时选择 **Move Tabs**。该标签页在目标 tile 中仍保持固定状态。
 
 如需取消固定标签页，右键点击该标签页并选择 **Unpin Tab**，或按为 **Toggle Pin Tab** 指定的快捷键。该标签页会移到未固定标签页的最前面，之后就可以再次关闭。
@@ -125,6 +125,17 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 - **左侧边栏中的工作空间**，以便移到该工作空间
 
 无法将标签页拖放到 tile 的中间或边缘。如需将标签页放在另一个标签页旁边，请先拆分 tile。
+
+### 将 checkout 移到单独的工作空间 {#move-a-checkout-to-its-own-workspace}
+
+如果一个工作空间中包含两项工作，可以将其中一个 checkout 移到单独的工作空间。在侧边栏中打开该 checkout 的 **`⋯`** 菜单，然后选择以下命令之一：
+
+- **Move Checkout to New Workspace** 会将该 checkout 的所有标签页移到新的工作空间，并打开该工作空间。新工作空间的标题为分支名称；如果 checkout 位于默认分支，或不在任何分支上，则为仓库文件夹的名称。
+- **Archive Checkout Tabs…** 也会移动这些标签页，然后归档新的工作空间。这些标签页中的智能体和终端会停止。
+
+只有当工作空间在其他位置也有标签页时，菜单才会显示这些命令。如果 LeapMux 无法移动某个标签页，会显示一条消息，说明有多少个标签页未移动。此时，新的工作空间会打开，并且 LeapMux 不会将其归档。
+
+在命令行中，`leapmux workspace move-checkout <workspace> <path>` 会移动 checkout 的标签页。添加 `--archive` 可以归档新的工作空间。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 

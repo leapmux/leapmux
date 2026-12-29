@@ -4,6 +4,11 @@ export function formatLocalDateTime(date: Date): string {
   return `${weekday}, ${date.toLocaleString('en-US', { timeZoneName: 'short' })}`
 }
 
+/** A day as a person writes it: "December 18, 2026". Without `year`, "December 18". */
+export function formatLongDay(date: Date, { year }: { year: boolean }): string {
+  return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(year && { year: 'numeric' }) })
+}
+
 /**
  * The unit ladder `formatCompactAge` walks, smallest first.
  *

@@ -395,6 +395,22 @@ type Provider interface {
 	SplitUsageModel(nativeID string) (family, effort string)
 	// UsageModelVariants returns additional native IDs for a family filter.
 	UsageModelVariants(family string) []string
+	// ShellCommandOf returns the whole shell command that a permission request asks about. ok is
+	// true only when an approval means "run exactly this command once". The Worker allows a plain
+	// command of the shared memory in place of the user (memory.PlainCommand), and it decides
+	// from this command alone. So a provider returns false for:
+	//
+	//   - a request that a person must answer
+	//   - a request that asks for something else than the command
+	//   - a command that the provider does not know for certain, such as one whose row does not
+	//     exist yet
+	ShellCommandOf(input ControlRequestInput) (command string, ok bool)
+	// RevisesCall reports whether after can state another tool call than before. Both are the
+	// row that opened one call, and after has a new supplement. A model can give two parallel
+	// calls one ID, and the adapters of some programs take the second one for a new form of the
+	// first one. An argument that before did not state yet only completes the call. An argument
+	// with another value can be another call. No request reads such a row then.
+	RevisesCall(before, after MessageContent) bool
 	// ScanUsageHistory incrementally scans this provider's native on-disk
 	// session transcripts or databases, emitting deduplicated UsageRecord and
 	// UsageAccountInfo values and returning updated resumable cursors.
@@ -484,6 +500,9 @@ func (ProviderDefaults) QuestionReply([]QuestionReplyItem) (QuestionReplyResult,
 func (ProviderDefaults) ResolveProviderData(content MessageContent) []byte {
 	return content.Original
 }
+
+// RevisesCall defaults to false, for a provider whose rows keep the arguments of their call.
+func (ProviderDefaults) RevisesCall(MessageContent, MessageContent) bool { return false }
 
 func (ProviderDefaults) Classify(json.RawMessage) NotificationClassification {
 	return NotificationClassification{}

@@ -445,6 +445,9 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	if interrupted {
 		providerkit.ResetSpansAndProgress(a.sink)
 	}
+	if a.takePlanApprovalPendingRefresh() {
+		a.stateRefresh.schedule(a)
+	}
 	a.refreshSessionStatsAsync()
 }
 
@@ -665,6 +668,12 @@ func (a *Agent) handleMessageEnd(c *conversation, raw []byte) {
 			a.closeDeliveredShells(message.Details)
 		}
 		if message.CustomType == customTypePlanModeContext {
+			a.Mu.Lock()
+			needRefresh := !a.planMode
+			a.Mu.Unlock()
+			if needRefresh {
+				a.stateRefresh.schedule(a)
+			}
 			return
 		}
 		if message.Display != nil && !*message.Display {
@@ -1005,6 +1014,9 @@ func (a *Agent) handleToolEnd(c *conversation, raw []byte) {
 		}
 	case contracts.OhMyPiToolTask:
 		a.forgetSpawns(env.ToolCallID, env.IsError)
+	}
+	if c.isRoot() && a.takePlanApprovalPendingRefreshForTool(env.ToolCallID) {
+		a.stateRefresh.schedule(a)
 	}
 }
 

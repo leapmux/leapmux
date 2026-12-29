@@ -100,6 +100,11 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AgentInputTurnOutcome"
+          - column: "agent_memory_objects.block_state"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "MemoryBlockState"
+              pointer: true
           - column: "agent_input_queue_state.pause_reason"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -194,6 +199,10 @@ sql:
             go_type: "bool"
           - column: "control_response_answers.non_blocking"
             go_type: "bool"
+          - column: "control_response_payloads.by_leapmux"
+            go_type: "bool"
+          - column: "control_response_answers.by_leapmux"
+            go_type: "bool"
           - column: "tab_locations.tab_type"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -238,6 +247,53 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "WorkerColor"
+              pointer: true
+          - column: "review_draft_comments.side"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ReviewCommentSide"
+          - column: "automations.workspace_state"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationWorkspaceState"
+          - column: "automations.ancestors"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/automation/stored"
+              type: "Ancestors"
+          - column: "automations.agents"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/automation/stored"
+              type: "IDs"
+          - column: "automation_runs.agents"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/automation/stored"
+              type: "IDs"
+          - column: "automation_runs.folders"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/automation/stored"
+              type: "Folders"
+          - column: "automation_runs.caused_by"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/automation/stored"
+              type: "IDs"
+          - column: "automations.pause_reason"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationPauseReason"
+              pointer: true
+          - column: "automations.news"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationNews"
+              pointer: true
+          - column: "automation_runs.status"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationRunStatus"
+          - column: "automation_runs.alert"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationRunAlertKind"
               pointer: true
           - column: "usage_accounts.agent_provider"
             go_type:

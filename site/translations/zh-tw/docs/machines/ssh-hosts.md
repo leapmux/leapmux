@@ -3,7 +3,7 @@ title: "透過 SSH 新增機器"
 description: "在可以透過 ssh 連線的 Linux 或 Mac 機器上執行代理程式與終端機。LeapMux 會將自己的程式複製到該機器，因此不需要事先安裝任何軟體。"
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 連接可透過 `ssh` 連線的機器，即可在該機器上執行代理程式與終端機。您不需要事先在該機器上安裝 LeapMux，因為 LeapMux 會將自己的程式複製到該機器。
@@ -92,6 +92,8 @@ LeapMux 也會使用您系統或密碼管理工具的 SSH agent。若要了解 L
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** 會結束已連線機器上的代理程式與終端機。若要保留這些代理程式與終端機，請在對話方塊中取消勾選 **Deregister linked LeapMux Worker**。如果機器未連線，其代理程式會在您看不到的地方繼續執行。若要結束這些代理程式，請勾選 **Stop remote Worker daemon**。
+
+如果這是您唯一的機器，移除後也會失去[您的工作空間標題與共享記憶](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。
 {{< /callout >}}
 
 ## 更新機器上的 LeapMux {#update-leapmux-on-the-machine}

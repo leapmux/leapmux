@@ -25,7 +25,8 @@ const sharedTextMetrics = {
   'overflowWrap': 'break-word' as const,
   'wordBreak': 'normal' as const,
   'minHeight': 'calc(3 * var(--text-7) * var(--leading-normal))',
-  'maxHeight': '160px',
+  // Both layers scroll at the same height, so the box states it once.
+  'maxHeight': 'var(--term-cmd-max-height)',
   'overflowY': 'auto' as const,
   'overflowX': 'hidden' as const,
   'boxSizing': 'border-box' as const,
@@ -103,6 +104,9 @@ export const box = style({
     '&[data-disabled="true"]': {
       opacity: 0.65,
       cursor: 'default',
+    },
+    '&:has([aria-invalid="true"])': {
+      borderColor: 'var(--danger)',
     },
     '&:focus-within': {
       borderColor: 'var(--ring)',

@@ -358,11 +358,12 @@ func (a *Agent) publishNativeControl(event, id, sessionID string, request, raw [
 
 func (a *Agent) publishRegisteredControl(id string, control *nativeControl) error {
 	a.Mu.Lock()
-	inputIDs := control.replyInputIDs
+	inputIDs, automaticFailed := control.replyInputIDs, control.automaticFailed
 	a.Mu.Unlock()
 	err := control.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: control.agentID, RequestID: id, InstanceID: control.instanceID,
 		Payload: control.payload, NativeInputIDs: inputIDs, SpanID: control.replyCallID,
+		AutomaticAnswerFailed: automaticFailed,
 	})
 	a.Mu.Lock()
 	current := a.controls[id] == control

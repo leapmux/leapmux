@@ -623,13 +623,13 @@ func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testin
 	require.NoError(t, err)
 	input := NewItem{ID: "dropped", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "dropped"}
 
-	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.True(t, added)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, "dropped", snapshot.Items[0].ID)
 
-	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.False(t, added, "the queue holds the item already")
 	assert.Len(t, snapshot.Items, 1)
@@ -642,19 +642,19 @@ func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testin
 		return err == nil && len(snapshot.Items) == 0
 	}, eventuallyWait, 10*time.Millisecond)
 
-	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.False(t, added, "the queue delivered the item already")
 	assert.Empty(t, snapshot.Items)
 
 	conflicting := input
 	conflicting.Text = "different"
-	_, added, err = manager.EnqueueReportingAdded(ctx, conflicting)
+	_, added, err = manager.EnqueueReportingAdded(ctx, conflicting, nil)
 	require.ErrorIs(t, err, ErrConflict)
 	assert.False(t, added)
 
 	manager.StopAndWait()
-	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{ID: "late", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "late"})
+	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{ID: "late", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "late"}, nil)
 	require.ErrorIs(t, err, ErrManagerStopped)
 	assert.False(t, added)
 }
@@ -676,13 +676,13 @@ func TestManagerEnqueueReportingAddedReportsNothingForARefusal(t *testing.T) {
 
 	_, added, err := manager.EnqueueReportingAdded(ctx, NewItem{
 		ID: "clear", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, Text: "/clear",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrInvalidInput, "the agent does not accept the kind")
 	assert.False(t, added)
 
 	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{
 		AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "no id",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrInvalidInput, "an input with no id")
 	assert.False(t, added)
 
@@ -694,7 +694,7 @@ func TestManagerEnqueueReportingAddedReportsNothingForARefusal(t *testing.T) {
 	}
 	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{
 		ID: "overflow", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "overflow",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrQueueFull)
 	assert.False(t, added)
 	snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -720,7 +720,7 @@ func TestManagerEnqueueReportingAddedReportsOneAddAcrossConcurrentCalls(t *testi
 	results := make(chan bool, callers)
 	for range callers {
 		wg.Go(func() {
-			_, added, err := manager.EnqueueReportingAdded(ctx, input)
+			_, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 			assert.NoError(t, err)
 			results <- added
 		})
@@ -1364,6 +1364,74 @@ func TestManagerPlannedRestartKeepsACrashPause(t *testing.T) {
 	after, err := manager.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)
 	assert.True(t, after.Paused, "the crash pause must outlive the restart that did not create it")
+}
+
+// The pause alone does not tell a restart from a stopped agent, because both carry the reason AGENT_STOPPED.
+func TestManagerSnapshotWithRestart(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	ctx := t.Context()
+	requireRestarting := func(want bool, wantReason leapmuxv1.AgentInputQueuePauseReason) {
+		t.Helper()
+		snapshot, restarting, err := manager.SnapshotWithRestart(ctx, "agent-1")
+		require.NoError(t, err)
+		assert.Equal(t, want, restarting)
+		assert.Equal(t, wantReason, snapshot.PauseReason)
+	}
+	const (
+		unpaused     = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED
+		agentStopped = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED
+	)
+	requireRestarting(false, unpaused)
+
+	restart, err := manager.BeginPlannedRestart(ctx, "agent-1")
+	require.NoError(t, err)
+	requireRestarting(true, agentStopped)
+	require.NoError(t, restart.Finish(ctx, true, true))
+	requireRestarting(false, unpaused)
+
+	restart, err = manager.BeginPlannedRestart(ctx, "agent-1")
+	require.NoError(t, err)
+	require.NoError(t, restart.Finish(ctx, true, false))
+	requireRestarting(false, agentStopped)
+
+	manager.StopAndWait()
+	_, _, err = manager.SnapshotWithRestart(ctx, "agent-1")
+	assert.ErrorIs(t, err, ErrManagerStopped)
+}
+
+// A transaction that ends the work of an agent asks for the queue again. It sees its own changes, and it commits nothing.
+func TestManagerSnapshotIn(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	ctx := t.Context()
+	_, err := manager.SetPaused(ctx, "agent-1", true)
+	require.NoError(t, err)
+	for _, id := range []string{"goes", "stays"} {
+		_, err := manager.Enqueue(ctx, NewItem{ID: id, AgentID: "agent-1", Text: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+		require.NoError(t, err)
+	}
+	refused := errors.New("the end does not hold any more")
+	_, err = manager.EndAgentWork(ctx, "agent-1", func(item ItemMetadata) bool { return item.ID == "goes" }, func(tx *sql.Tx) error {
+		inside, err := manager.SnapshotIn(ctx, tx, "agent-1")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_RUN_ENDED, inside.PauseReason)
+		require.Len(t, inside.Items, 1)
+		assert.Equal(t, "stays", inside.Items[inside.HeadIndex()].ID)
+		unknown, err := manager.SnapshotIn(ctx, tx, "agent-without-a-queue")
+		require.NoError(t, err)
+		assert.Empty(t, unknown.Items)
+		return refused
+	})
+	require.ErrorIs(t, err, refused)
+	after, err := manager.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL, after.PauseReason)
+	assert.Len(t, after.Items, 2)
 }
 
 // Retry and Steer write into the provider, so they must refuse while the
@@ -3434,7 +3502,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 		tx, err := database.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", "  custom-req-99  ", "Start the run", nil, nil))
+		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", "  custom-req-99  ", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Start the run", nil, nil))
 		require.NoError(t, tx.Commit())
 
 		snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3453,7 +3521,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 			tx, err := database.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", blankID, "Start the run", nil, nil))
+			require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", blankID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Start the run", nil, nil))
 			require.NoError(t, tx.Commit())
 
 			snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3474,7 +3542,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 		maxID := strings.Repeat("a", maxQueueIdentityByteCount)
 		tx, err := database.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", maxID, "Start the run", nil, nil))
+		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", maxID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Start the run", nil, nil))
 		require.NoError(t, tx.Commit())
 
 		snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3501,7 +3569,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 				tx, err := database.BeginTx(ctx, nil)
 				require.NoError(t, err)
-				err = manager.StageInitialMessage(ctx, tx, "agent-1", tc.id, "Start the run", nil, nil)
+				err = manager.StageInitialMessage(ctx, tx, "agent-1", tc.id, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Start the run", nil, nil)
 				require.ErrorIs(t, err, ErrInvalidInput)
 				require.NoError(t, tx.Rollback())
 			})
@@ -3528,7 +3596,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 				tx, err := database.BeginTx(ctx, nil)
 				require.NoError(t, err)
-				require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", tc.inputID, tc.text, []Attachment{
+				require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", tc.inputID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, tc.text, []Attachment{
 					{Filename: "shot.png", MimeType: "image/png", Data: pngBytes},
 				}, nil))
 				require.NoError(t, tx.Commit())

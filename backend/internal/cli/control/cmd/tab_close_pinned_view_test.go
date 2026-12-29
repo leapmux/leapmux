@@ -50,7 +50,7 @@ func (f tabCloseLayoutFixture) addWorkspace(t *testing.T, rootNodeID string) str
 	t.Helper()
 	workspaceID := id.Generate()
 	require.NoError(t, f.store.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: f.owner, Title: "other workspace", RootNodeID: rootNodeID,
+		ID: workspaceID, OwnerUserID: f.owner, RootNodeID: rootNodeID,
 	}))
 	require.NoError(t, f.store.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
 		UserID: f.owner, NodeID: rootNodeID, WorkspaceID: workspaceID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,

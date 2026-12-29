@@ -33,8 +33,8 @@ func renderedTabCollision(t *testing.T, st store.Store) (ownerID, strangerID, ow
 
 	owner := storetest.SeedUser(t, st, "tabs-owner")
 	stranger := storetest.SeedUser(t, st, "tabs-stranger")
-	ownerWS = storetest.SeedWorkspace(t, st, owner.ID, "Owned")
-	strangerWS = storetest.SeedWorkspace(t, st, stranger.ID, "Stranger's")
+	ownerWS = storetest.SeedWorkspace(t, st, owner.ID)
+	strangerWS = storetest.SeedWorkspace(t, st, stranger.ID)
 	ownerWorker := storetest.SeedWorker(t, st, owner.ID)
 	strangerWorker := storetest.SeedWorker(t, st, stranger.ID)
 
@@ -160,7 +160,7 @@ func TestWorkspaceService_ListAndLocateTabs_PropagatesAttentionMode(t *testing.T
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "tabs-attention-user")
 	uid := userid.MustNew(user.ID)
-	wsID := storetest.SeedWorkspace(t, st, user.ID, "Attention WS")
+	wsID := storetest.SeedWorkspace(t, st, user.ID)
 	worker := storetest.SeedWorker(t, st, user.ID)
 	tileID := "tile-attn"
 	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
@@ -220,7 +220,7 @@ func TestWorkspaceService_ListTabsAndLocateTab_PopulatesPinned(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "tabs-pinned-user")
 	uid := userid.MustNew(user.ID)
-	wsID := storetest.SeedWorkspace(t, st, user.ID, "Pinned WS")
+	wsID := storetest.SeedWorkspace(t, st, user.ID)
 	worker := storetest.SeedWorker(t, st, user.ID)
 
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{

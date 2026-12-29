@@ -1,7 +1,10 @@
 package hermes
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -59,9 +62,7 @@ func (hermesProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 		switch prompt.Kind {
 		case promptKindApproval:
 			if options := offeredApprovals(prompt.Choices); len(options) > 0 {
-				return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{
-					Title: contracts.HermesToolTerminal, Reason: prompt.Description, Command: prompt.Command, Options: options,
-				}}}
+				return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: approvalPrompt(prompt, input.Payload, options)}}
 			}
 		case promptKindClarify:
 			if prompt.Question != "" {
@@ -77,6 +78,239 @@ func (hermesProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 		return valuePrompt(request)
 	}
 	return agent.UnrecognizedControlPrompt()
+}
+
+// localMachine is the RunsOn of a command that runs on the machine of Hermes itself.
+const localMachine = "local"
+
+// reasonMember is the member of an approval in which Hermes says which of its rules asks. It decides nothing.
+const reasonMember = "why"
+
+// approvalKindCommand is the ApprovalKind of a command. Hermes leaves it out.
+const approvalKindCommand = "command"
+
+// approvalTitles are the titles of the approvals that ask about no command, by their kind. A kind that is not here is a
+// title itself.
+var approvalTitles = map[string]string{
+	"schedule":      "New schedule",
+	"schedule_edit": "Change of a schedule",
+	"access":        "Access to a folder",
+	"network":       "Access to a host",
+}
+
+// shownApprovalMembers are the members of an approval that need no place of their own.
+var shownApprovalMembers = []string{
+	// What the prompt shows. editChanges shows the edit.
+	"command", "description", "choices", "edit",
+	// What identifies the approval.
+	"kind", "prompt_id", "execution_generation",
+	// How long Hermes waits for the answer.
+	"timeout_s", "created_at", "deadline_at", "remaining_s",
+}
+
+// approvalPrompt reads an approval. Its prompt in the chat shows the command and the description. All other members say
+// what the answer allows, such as the machine of the command, the jobs of a schedule, or the receivers of a mail. They
+// stand in the call, also a member that a later version of Hermes adds. raw is the approval as Hermes sent it.
+func approvalPrompt(prompt nativePrompt, raw json.RawMessage, options []*leapmuxv1.PermissionOption) *leapmuxv1.PermissionPrompt {
+	permission := &leapmuxv1.PermissionPrompt{
+		Title: contracts.HermesToolTerminal, Reason: prompt.Description, Command: prompt.Command, FileChanges: editChanges(prompt.Edit), Options: options,
+	}
+	if permission.GetFileChanges() == nil {
+		permission.FileChanges = protectedWriteChanges(prompt)
+	}
+	// Hermes does not send the arguments of a tool that a rule of a plugin stops.
+	isIncomplete := prompt.RunsOn == "" && pluginRuleLabel.MatchString(prompt.Command)
+	var command string
+	var arguments json.RawMessage
+	if tool, stated, ok := stoppedCall(prompt); ok {
+		permission.FileChanges = stoppedCallChanges(tool, stated)
+		isIncomplete = !json.Valid(stated)
+		if tool == contracts.HermesToolTerminal {
+			command, arguments = stoppedCommand(stated)
+		}
+	}
+	other := providerkit.OtherMembers(raw, shownApprovalMembers...)
+	if prompt.RunsOn == localMachine {
+		other.Delete("runs_on")
+		if isLocalBoundary(other.Get("boundary")) {
+			other.Delete("boundary")
+		}
+	}
+	if prompt.ApprovalKind == approvalKindCommand {
+		other.Delete("approval_kind")
+	} else if prompt.ApprovalKind != "" {
+		permission.Title = cmp.Or(approvalTitles[prompt.ApprovalKind], prompt.ApprovalKind)
+		// The command is only a label that Hermes makes, and the description says what the answer allows. A client shows a
+		// member "description" beside a command as the words of the agent, so it needs another name here.
+		card := &providerkit.OrderedObject{}
+		card.Set("details", providerkit.JSONText(prompt.Description))
+		card.Merge(other)
+		other = card
+	}
+	subject := &providerkit.OrderedObject{}
+	providerkit.AddToFileChanges(permission.GetFileChanges(), subject, other)
+	permission.Call = providerkit.PermissionCall(command, string(providerkit.PermissionInput(subject, arguments, other)), isIncomplete)
+	// It must come from the approval. The arguments of the model can have the same name.
+	if reason, _ := providerkit.RawString(other.Get(reasonMember)); strings.TrimSpace(reason) != "" {
+		permission.Call.ReasonArgument = reasonMember
+		permission.Call.IsStandardReason = isStandardReason(reason)
+	}
+	return permission
+}
+
+// isLocalBoundary reports whether the facts about the place of a command say no more than localMachine does: it runs on
+// the machine of Hermes, outside of each sandbox. Hermes sends them with every such command.
+func isLocalBoundary(raw json.RawMessage) bool {
+	type fact struct {
+		Scope  string `json:"scope"`
+		Policy string `json:"policy"`
+		Source string `json:"source"`
+	}
+	type boundary struct {
+		Host         string `json:"host"`
+		Availability string `json:"availability"`
+		Mounts       fact   `json:"mounts"`
+		Network      fact   `json:"network"`
+	}
+	facts := json.NewDecoder(bytes.NewReader(raw))
+	// A fact that a later version of Hermes adds stays visible.
+	facts.DisallowUnknownFields()
+	var stated boundary
+	return facts.Decode(&stated) == nil && stated == boundary{
+		Host: "tool_host", Availability: "verified",
+		Mounts: fact{Scope: "host", Source: "configured"}, Network: fact{Policy: "unrestricted", Source: "configured"},
+	}
+}
+
+// Hermes writes a label in place of the command when an approval asks about something else. Such an approval states no
+// machine, and each command does. A shell can run several lines that start and end as a label does.
+const (
+	writeLabelStart       = "<write to "
+	writeLabelEnd         = ">"
+	writeDescriptionStart = "Write to "
+	ruleDescriptionStart  = "approvals.tools rule "
+)
+
+var pluginRuleLabel = regexp.MustCompile(`^<[^<>\n]+> \(plugin approval rule\)$`)
+
+// fileTools are the tools of Hermes that work with files.
+var fileTools = providerkit.FileTools{
+	Reads:   []string{contracts.HermesToolReadFile, contracts.HermesToolSearchFiles, contracts.HermesToolSkillView, contracts.HermesToolVisionAnalyze},
+	Changes: []string{contracts.HermesToolWriteFile, contracts.HermesToolPatch},
+}
+
+// stoppedCall returns the call that a rule of the user about tools stops, and false for another approval. Its label is
+// the name of the tool with the arguments as JSON. Hermes cuts long arguments, and they are no JSON then.
+func stoppedCall(prompt nativePrompt) (tool string, arguments json.RawMessage, ok bool) {
+	if prompt.RunsOn != "" || !strings.HasPrefix(prompt.Description, ruleDescriptionStart) {
+		return "", nil, false
+	}
+	tool, text, ok := strings.Cut(prompt.Command, " ")
+	return tool, json.RawMessage(text), ok
+}
+
+// stoppedCommand returns the command that a call of the shell runs, and its other arguments. A call that states no command
+// returns neither, and its label stays the command of the prompt.
+func stoppedCommand(call json.RawMessage) (command string, arguments json.RawMessage) {
+	rest := providerkit.ReadOrderedObject(call)
+	command, _ = rest.TakeString("command")
+	if strings.TrimSpace(command) == "" {
+		return "", nil
+	}
+	return command, json.RawMessage(rest.Text())
+}
+
+// stoppedCallChanges returns what a call asks to change in files, or nil for a call that changes none.
+func stoppedCallChanges(tool string, arguments json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	if tool == contracts.HermesToolTerminal {
+		// A path in a command, such as its folder, is no path of a change.
+		return nil
+	}
+	requested := fileTools.ChangesOf(tool, arguments)
+	if requested == nil && tool == contracts.HermesToolSkillManage {
+		// It changes the files of a skill, and it can state the name of the skill alone.
+		return &leapmuxv1.RequestedFileChanges{OtherArgumentsJson: providerkit.ArgumentsJSON(arguments)}
+	}
+	return requested
+}
+
+// protectedWriteChanges returns the files of an approval of a write to protected files, or nil for another approval.
+// Hermes sends the paths alone, so a change has no operation and no text. It joins several paths with a comma, which a
+// path can also have, so its label stays visible then.
+func protectedWriteChanges(prompt nativePrompt) *leapmuxv1.RequestedFileChanges {
+	targets, isStart := strings.CutPrefix(prompt.Command, writeLabelStart)
+	targets, isEnd := strings.CutSuffix(targets, writeLabelEnd)
+	if !isStart || !isEnd || prompt.RunsOn != "" || !strings.HasPrefix(prompt.Description, writeDescriptionStart) {
+		return nil
+	}
+	requested := &leapmuxv1.RequestedFileChanges{}
+	for path := range strings.SplitSeq(targets, ", ") {
+		if path != "" {
+			requested.Changes = append(requested.Changes, &leapmuxv1.RequestedFileChange{Path: path})
+		}
+	}
+	if len(requested.GetChanges()) != 1 {
+		label := &providerkit.OrderedObject{}
+		label.Set("command", providerkit.JSONText(prompt.Command))
+		requested.OtherArgumentsJson = string(label.Encode())
+	}
+	return requested
+}
+
+// editChanges returns the change of a file that an approval asks about, or nil for none. Hermes asks this only in the
+// session of an editor. It sends the text of the file before the edit and after it, or the two passages. A patch has the
+// member "paths", and its text stands in place of the text of the file. So all of its members stay as they are.
+func editChanges(edit json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	if !providerkit.StatesValue(edit) {
+		return nil
+	}
+	stated := providerkit.RawFields(edit)
+	path := providerkit.ObjectString(stated, "path")
+	if path == "" {
+		return &leapmuxv1.RequestedFileChanges{OtherArgumentsJson: string(edit)}
+	}
+	after, hasAfter := providerkit.RawString(stated["new_text"])
+	if !hasAfter || providerkit.StatesValue(stated["paths"]) {
+		return providerkit.FileChangesAt(path, nil, edit)
+	}
+	change := &leapmuxv1.RequestedFileChange{Path: path}
+	if before, hasBefore := providerkit.RawString(stated["old_text"]); hasBefore {
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT
+		change.Text = &leapmuxv1.RequestedFileChange_Replacement{Replacement: &leapmuxv1.TextReplacement{Before: before, After: after}}
+	} else {
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_WRITE
+		change.Text = &leapmuxv1.RequestedFileChange_Whole{Whole: after}
+	}
+	requested := &leapmuxv1.RequestedFileChanges{Changes: []*leapmuxv1.RequestedFileChange{change}}
+	providerkit.AddToFileChanges(requested, &providerkit.OrderedObject{}, providerkit.OtherMembers(edit, "path", "old_text", "new_text"))
+	return requested
+}
+
+// redactionMarks are the texts that Hermes puts in place of a secret in the command of an approval
+// (`agent/redact.py`). It hides everything that looks like the value of a secret, so a mark can also
+// stand for a part that the shell expands.
+var redactionMarks = []string{"***", "...", "…", "«", "[REDACTED"}
+
+// ShellCommandOf returns the command of an approval of the command gate for this machine. Hermes uses
+// an approval also for other questions, and a part that is not Hermes can write their text. It offers
+// no approval for the session when its reviewer denied the command, because only a person can overrule
+// the reviewer.
+func (hermesProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	prompt, ok := readPrompt(input.Payload)
+	if !ok || prompt.Kind != promptKindApproval || prompt.RunsOn != localMachine || prompt.ApprovalKind != "" || providerkit.StatesValue(prompt.Edit) {
+		return "", false
+	}
+	for _, choice := range []string{contracts.HermesApprovalChoiceOnce, contracts.HermesApprovalChoiceSession} {
+		if !slices.Contains(prompt.Choices, choice) {
+			return "", false
+		}
+	}
+	for _, mark := range redactionMarks {
+		if strings.Contains(prompt.Command, mark) {
+			return "", false
+		}
+	}
+	return prompt.Command, prompt.Command != ""
 }
 
 func readPrompt(payload []byte) (nativePrompt, bool) {

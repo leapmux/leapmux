@@ -885,8 +885,12 @@ func TestEnqueueAgentInput_SelectedWorktreeAfterRemount(t *testing.T) {
 			const tabID = "selected-agent"
 			w := newTestWriter()
 			dispatchRecoveryRequest(ctx, old, dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-				Creation: hub.intent(tabID), WorkingDir: repo, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-				GitSetup: &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: branchWorktreeSelector("topic")}},
+				Creation: hub.intent(tabID),
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    repo,
+					AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+					GitSetup:      &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: branchWorktreeSelector("topic")}},
+				},
 			}, w)
 			requireNoRejection(t, w)
 			old.AgentStartup.WaitForInFlight()

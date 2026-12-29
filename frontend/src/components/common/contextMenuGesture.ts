@@ -24,7 +24,7 @@ export interface ContextMenuPress {
  * clipped at the foot of the viewport, which is what a context menu should do.
  */
 export function pressAnchorRect(press: ContextMenuPress): PopoverAnchorRect {
-  return { top: press.clientY, bottom: press.clientY, left: press.clientX }
+  return { top: press.clientY, bottom: press.clientY, left: press.clientX, right: press.clientX }
 }
 
 /**

@@ -3,7 +3,7 @@ title: "O que é o LeapMux"
 description: "O LeapMux roda vários agentes de programação lado a lado nos seus próprios computadores. Veja o que ele oferece, o que ele não é e do que você precisa."
 type: docs
 weight: 1
-source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
+source_blob: b73b3fd866497ae93b4ca695c54ba916e0e5a9e3
 ---
 
 O LeapMux roda vários agentes de programação lado a lado nos seus próprios computadores. Você controla todos eles em uma única janela: a do aplicativo para desktop ou a de um navegador web.
@@ -21,7 +21,7 @@ Um agente de programação em um terminal funciona bem. Com três ou quatro, ele
 - **Suas ferramentas ao lado do chat:** Terminais, diffs, abas de navegador e relatórios salvos são abertos em tiles que você organiza.
 - **Seu trabalho de volta:** Depois de uma reinicialização, suas abas, seu layout e suas conversas continuam lá.
 - **Todas as suas máquinas em uma única janela:** Um agente também pode rodar em um servidor ou em outro computador, e você pode responder a ele pelo celular. O tráfego entre você e os seus agentes tem criptografia de ponta a ponta.
-- **Automação:** Com o comando `leapmux`, um script ou um agente pode iniciar outros agentes, aguardá-los e ler as respostas deles.
+- **Automações e linha de comando:** Programe agentes ou inicie-os quando uma verificação falhar com [Automações](/docs/automations/), ou controle agentes a partir de scripts e da CI com o comando `leapmux`.
 
 ## O que o LeapMux não é {#what-leapmux-is-not}
 

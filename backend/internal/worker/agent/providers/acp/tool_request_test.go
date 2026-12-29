@@ -417,6 +417,49 @@ func TestACPRepeatedToolCallRevisesItsRequestRow(t *testing.T) {
 	assert.JSONEq(t, `[{"type":"content","content":{"type":"text","text":"a.txt"}}]`, string(resolvedRow(t, messages[1])["content"]), "the closing row keeps the last content")
 }
 
+// The two forms of a real Devin call name an argument in another way, and they agree on every value. Two calls with one
+// ID do not. The adapter folds both pairs into one row.
+func TestRevisesCall(t *testing.T) {
+	t.Parallel()
+	command := func(kind, rawInput string) string {
+		return `{"sessionUpdate":"tool_call","toolCallId":"call_4"` + kind + `,"rawInput":` + rawInput + `}`
+	}
+	for _, tc := range []struct {
+		name  string
+		forms []string
+		want  bool // of the last form
+	}{
+		{"the preview and the validated call of Devin", []string{devinRepeatedCallPreview, devinRepeatedCallValidated}, false},
+		{"a preview without arguments", []string{command(``, `{}`), command(`,"kind":"execute"`, `{"command":"ls"}`)}, false},
+		{"an empty command", []string{command(``, `{"command":""}`), command(``, `{"command":"ls"}`)}, false},
+		{"an additional argument", []string{command(``, `{"command":"ls"}`), command(``, `{"timeout":5,"command":"ls"}`)}, false},
+		{"another title", []string{command(`,"title":"a"`, `{"command":"ls"}`), command(`,"title":"b"`, `{"command":"ls"}`)}, false},
+		{"another command", []string{command(``, `{"command":"rm -rf x"}`), command(``, `{"command":"ls"}`)}, true},
+		{"another command, after a preview without one", []string{command(``, `{}`), command(``, `{"command":"rm -rf x"}`), command(``, `{"command":"ls"}`)}, true},
+		{"another path beside a new command", []string{command(``, `{"path":"/a"}`), command(``, `{"path":"/b","command":"ls"}`)}, true},
+		{"another kind", []string{command(`,"kind":"edit"`, `{"path":"/a"}`), command(`,"kind":"execute"`, `{"command":"ls"}`)}, true},
+		{"arguments that are no object", []string{command(``, `"rm -rf x"`), command(``, `"ls"`)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b, sink := newACPTurnBase(t, &agenttest.Stdin{})
+			row := func() agent.MessageContent {
+				messages := sink.Messages()
+				require.Len(t, messages, 1)
+				return agent.MessageContent{Original: messages[0].Content, Supplemental: messages[0].SupplementalContent}
+			}
+			b.HandleOutput(acpNotificationLine(t, "session-1", tc.forms[0]))
+			var before agent.MessageContent
+			for _, form := range tc.forms[1:] {
+				before = row()
+				b.HandleOutput(acpNotificationLine(t, "session-1", form))
+			}
+			assert.Equal(t, tc.want, Provider{}.RevisesCall(before, row()))
+			assert.False(t, Provider{}.RevisesCall(row(), row()), "the same form")
+		})
+	}
+}
+
 // A call that an update opened first has no request row yet, so the frame that
 // announces it opens the row.
 func TestACPToolCallAfterAnEarlyUpdateOpensItsRequestRow(t *testing.T) {

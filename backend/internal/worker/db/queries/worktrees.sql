@@ -128,3 +128,11 @@ WHERE worktree_tabs.worktree_id = ?
   );
 -- name: ListTrackedWorktreePaths :many
 SELECT worktree_path FROM worktrees WHERE deleted_at IS NULL;
+
+-- ListKnownFolders returns the working folder of each agent and terminal that this Worker ever had,
+-- and each worktree with the root of its repository. A folder can be gone.
+-- name: ListKnownFolders :many
+SELECT working_dir FROM agents WHERE working_dir <> ''
+UNION SELECT working_dir FROM terminals WHERE working_dir <> ''
+UNION SELECT worktree_path FROM worktrees WHERE deleted_at IS NULL
+UNION SELECT repo_root FROM worktrees WHERE deleted_at IS NULL;

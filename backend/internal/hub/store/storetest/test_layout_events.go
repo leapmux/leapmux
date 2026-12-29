@@ -15,7 +15,7 @@ import (
 func (s *Suite) testLayoutEvents(t *testing.T) {
 	st := s.NewStore(t)
 	owner := userid.MustNew(SeedUser(t, st, "layout-fact-owner").ID)
-	workspace := SeedWorkspace(t, st, owner.String(), "Layout replay")
+	workspace := SeedWorkspace(t, st, owner.String())
 	ctx := t.Context()
 
 	// Appending before a head exists without NewHead must report ErrNotFound.

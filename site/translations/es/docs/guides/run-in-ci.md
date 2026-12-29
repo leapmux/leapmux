@@ -3,12 +3,12 @@ title: "Ejecutar agentes desde CI"
 description: "Compile y pruebe un commit en su propia máquina desde CI, haga que un agente revise el cambio y que el trabajo falle si falla la compilación o la revisión."
 type: docs
 weight: 6
-source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
+source_blob: fd07e8750d5a4294b3e9d4146c60e515be7cfb98
 ---
 
 En esta guía, creará un trabajo de GitHub Actions que usa una de sus propias máquinas. El trabajo compila y prueba allí un commit y, después, un agente revisa el cambio. El trabajo falla cuando fallan las pruebas o cuando el agente encuentra un error grave.
 
-Puede usar los mismos comandos en cualquier otro sistema de CI.
+Puede usar los mismos comandos en cualquier otro sistema de CI. Si solo quiere que un agente se ejecute según un horario o cuando falle un comando de comprobación en su propia máquina, use una [automatización](/docs/automations/) en lugar de un ejecutor de CI externo.
 
 ## Antes de empezar {#before-you-begin}
 

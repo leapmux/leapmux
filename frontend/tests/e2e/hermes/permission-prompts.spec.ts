@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow } from '../helpers/nativePermission'
 import { nativeToolResult } from '../helpers/nativeToolResult'
-import { savedControlAnswer } from '../helpers/ui'
+import { needsAttentionRows, savedControlAnswer } from '../helpers/ui'
 import { hermesTest } from '../hermes-fixtures'
 import { createModeChange, createRemoval } from './permissionScenarios'
 import { nativeContext } from './scenarios'
@@ -28,6 +28,10 @@ hermesTest('allows or denies a real native command before it removes a directory
       beforeDecision: async (banner) => {
         removal.expectKept()
         await expect(banner).toContainText('rm -rf')
+        // Hermes gives a reason with each command, and it is the same one while the approvals are manual. The list leaves
+        // it out, so this fails when a new version of Hermes changes the text (backend/.../hermes/standard_reason.go).
+        const box = needsAttentionRows(page).getByTestId('needs-attention-subject')
+        await expect(box).toHaveText(/^rm -rf [^\n]*$/)
       },
       nativeProof: async (request) => {
         if (decision === 'allow') {

@@ -139,9 +139,9 @@ export const AgentTabHoverProvider: ParentComponent<AgentTabInfoSource> = (props
             const width = card.offsetWidth
             // Align the top edges when opening down and the bottom edges when opening up.
             if (rect.right + width <= viewport.right)
-              return { left: rect.right, top: rect.bottom, bottom: rect.top }
+              return { left: rect.right, right: rect.right + width, top: rect.bottom, bottom: rect.top }
             if (rect.left - width >= viewport.left)
-              return { left: rect.left - width, top: rect.bottom, bottom: rect.top }
+              return { left: rect.left - width, right: rect.left, top: rect.bottom, bottom: rect.top }
             return rect
           }
           const keepOpen = () => timers.clear()

@@ -20,7 +20,7 @@ One coding agent in a terminal works well. With three or four, the agents overwr
 - **Your tools beside the chat:** Terminals, diffs, browser tabs, and saved reports open in tiles that you arrange.
 - **Work that comes back:** After a restart, your tabs, your layout, and your conversations are still there.
 - **All your machines in one window:** An agent can also run on a server or on another computer, and you can answer it from your phone. The traffic between you and your agents is end-to-end encrypted.
-- **Automation:** With the `leapmux` command, a script or an agent can start other agents, wait for them, and read their replies.
+- **Automations and command line:** Schedule agents or start them when a check fails with [Automations](/docs/automations/), or drive agents from scripts and CI with the `leapmux` command.
 
 ## What LeapMux is not
 

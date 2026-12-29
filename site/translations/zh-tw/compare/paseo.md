@@ -2,7 +2,7 @@
 title: "LeapMux 與 Paseo"
 description: "比較 LeapMux 與 Paseo（適用於程式開發代理程式的開放原始碼環境）：帳號、中繼伺服器、SSH、代理程式，以及各自更適合的使用情境。"
 weight: 6
-source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
+source_blob: e79b0caf241fb407aa574742f53db92066fa140a
 ---
 
 Paseo 是適用於程式開發代理程式的開放原始碼開發環境。daemon（背景服務）在存放程式碼的機器上執行。桌面應用程式、網頁應用程式、手機應用程式與命令列工具都會連線至該 daemon。在這些頁面介紹的工具中，Paseo 與 LeapMux 最為接近：兩者都讓代理程式留在您選擇的機器上，也都有傳輸端對端加密流量的中繼伺服器。
@@ -28,7 +28,7 @@ Paseo 將您的裝置連接至一或多個 daemon。一個 daemon 可以有多�
 - 您需要遠端存取，但不想架設任何伺服器。Paseo 營運的中繼伺服器不需要帳號。
 - 您希望團隊成員可以查看並使用相同的工作空間。LeapMux 的工作空間一律為私人。
 - 您希望在代理程式所在的視窗中，也能使用編輯器、差異評論與 pull request。
-- 您希望由 GitHub、Linear、Slack、Discord 或排程啟動代理程式，或者需要外掛程式或 TypeScript SDK。
+- 您希望由 GitHub、Linear、Slack 或 Discord 啟動代理程式，或者需要外掛程式或 TypeScript SDK。LeapMux 在您的機器上提供依排程與檢查觸發的[自動化](/docs/automations/)，但沒有 webhook 或聊天整合功能。
 - 您希望新的 worktree 能執行設定指令碼，或取得 `.env` 等 Git 忽略的檔案。LeapMux 只會根據 Git 的內容建立 worktree。
 - 您需要開放原始碼授權。Paseo 採用 Apache 2.0 授權，LeapMux 則是[原始碼可用（source-available）](/docs/reference/legal/)。
 

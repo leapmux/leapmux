@@ -1,13 +1,13 @@
 ---
 title: "Criptografía"
-description: "Protocolo entre la aplicación y un Worker, para revisores: handshake Noise_NK poscuántico, algoritmos, reemplazo de claves, límites y formatos de clave."
+description: "Para revisores: el handshake Noise_NK poscuántico entre la aplicación y un Worker, sus algoritmos y límites, y el sellado de un cambio en tránsito."
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-Esta página especifica el canal cifrado entre un cliente y un Worker. Está dirigida a quien revisa el protocolo. Para saber qué protege el canal en la práctica, lea primero la página [Modelo de confianza](/docs/security/trust-model/).
+Esta página especifica el canal cifrado entre un cliente y un Worker, y el sellado (el cifrado para un destinatario concreto) de los [cambios que un Worker envía a los demás](#a-change-on-its-way). Está dirigida a quien revisa el protocolo. Para saber qué protege el canal en la práctica, lea primero la página [Modelo de confianza](/docs/security/trust-model/).
 
 Un cliente es un navegador, LeapMux Desktop, el comando `leapmux` u otro Worker. El cliente es el iniciador, y el Worker es el respondedor.
 
@@ -101,6 +101,29 @@ El cliente reemplaza la clave sin cerrar el canal, por lo que los chats, las ter
 
 Un cliente comprueba la antigüedad de la clave durante el uso, mientras el canal está inactivo y después de que el equipo salga de la suspensión. Aun así, el fin de una credencial [cierra el canal](/docs/security/end-access/).
 
+## Un cambio en tránsito {#a-change-on-its-way}
+
+Cada Worker de un usuario contiene los títulos de los espacios de trabajo y la [memoria compartida](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). El Worker que modifica alguno de estos datos sella el cambio, y el Hub lo almacena hasta que todos los demás Workers lo hayan leído, normalmente durante {{< duration account-store-retention >}} como máximo. Entre estos Workers no existe ningún canal, por lo que este sellado tiene un formato propio. Consta de dos partes:
+
+- **`LMXC`** contiene el cambio, o una página de una copia completa para un Worker que espera esa copia.
+- **`LMXS`** contiene la clave de un `LMXC` para un solo Worker. El Worker que escribe crea uno para cada Worker del usuario.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| Encabezado | `LMXC` y la versión 1 | `LMXS`, la versión 1, una clave P-521 efímera y un texto cifrado ML-KEM-1024 |
+| Cifrado | ChaCha20-Poly1305 con una clave aleatoria de 32 bytes, que sella un solo cambio o una sola copia | ChaCha20-Poly1305 con una clave que HKDF (BLAKE2b) deriva del secreto P-521 y del secreto ML-KEM |
+| Nonce | 8 bytes con valor cero y el número de la página. En un cambio, ese número es 0. | 12 bytes con valor cero, porque cada clave sella un solo texto |
+| Datos asociados | El encabezado, el ID de usuario, la finalidad, el ID del cambio o de la copia y el número de la página | El encabezado, el resumen criptográfico SHA-256 de las claves públicas del destinatario, su ID de Worker, la finalidad y el ID del cambio o de la copia |
+| Tamaño | La potencia de dos más pequeña, de 1 KiB a 2 MiB, en la que cabe el contenido. El resto se rellena con ceros. | Siempre 1754 bytes |
+
+La finalidad es `account-change` o `account-copy`, por lo que una página de una copia nunca se abre como si fuera un cambio. El tamaño de un `LMXC` revela al Hub solo una clase de tamaño.
+
+Este sellado protege menos que el canal en tres aspectos:
+
+- **El primer contacto no aporta ninguna prueba.** Un Worker acepta la clave de otro Worker en el primer contacto, tal como la anuncia el Hub. Un cliente que abre un canal recibe al menos una firma del propietario de la clave y una respuesta a su Ping.
+- **No tiene confidencialidad directa (forward secrecy).** Quien conserve el tráfico o una copia de seguridad del Hub y más adelante obtenga el archivo `credentials.json` de un Worker puede leer todos los cambios y todas las copias que se sellaron para ese Worker.
+- **Nada demuestra qué Worker escribió un cambio.** Quien tenga la credencial del Hub de un Worker, pero no sus claves privadas, puede hacer lo siguiente: obtener los cambios sellados y sus ID (pero no su contenido), escribir cambios que ningún Worker puede abrir, enviar copias que ningún Worker puede usar y obligar a los Workers a reconstruir el orden de los cambios.
+
 ## Las claves de un Worker {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` crea los tres pares de claves estáticas en la máquina del Worker. LeapMux no envía las claves privadas a otra máquina. Están en [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker), sin cifrar.
@@ -113,6 +136,7 @@ Una credencial del Hub robada a un Worker, sin las claves privadas, no permite r
 - Reemplazar la conexión activa del Worker, lo que deja al Worker sin conexión.
 - Anular el registro del Worker.
 - Leer los ID de las pestañas del Worker y eliminar esas pestañas.
+- Interferir en los [cambios en tránsito](#a-change-on-its-way) del usuario.
 
 Si un registro se interrumpe, el Worker puede completarlo más tarde. Para ello, debe firmar un desafío con su clave privada. Después, recibe una nueva credencial del Hub.
 
@@ -136,7 +160,7 @@ Un cliente confía en las claves de un Worker en el primer contacto, después de
 | --- | --- | --- |
 | Navegador y LeapMux Desktop | La base de datos `leapmux-trust` del navegador, separada para cada cuenta. Las entradas caducan después de un año sin uso. | La aplicación muestra ambas claves y le pregunta. |
 | Comando `leapmux` | `pins.json`, uno por cada Hub, en el directorio de estado del comando | El comando se detiene y muestra el nuevo resumen criptográfico. |
-| Un Worker que se conecta a otro Worker | `cross-worker-pins.json` en el directorio de estado del Worker | La conexión falla e indica el nuevo resumen criptográfico. |
+| Un Worker que se conecta a otro Worker o que le envía un cambio | `cross-worker-pins.json` en el directorio de estado del Worker | La conexión falla e indica el nuevo resumen criptográfico. El otro Worker no recibe ningún cambio. |
 
 Un túnel de la aplicación de escritorio usa las claves de la aplicación. Conserva la clave con la que se inició y se detiene cuando el Hub anuncia otra.
 

@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 54ee6d73c0e2749b9bf3bc91c830a42dfda428c6
+source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -31,14 +31,15 @@ A linha pontilhada é o canal criptografado. Ele passa pelo Hub, mas o Hub não 
 
 ## O que o Hub pode e não pode ver {#what-the-hub-can-and-cannot-see}
 
-Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória dele, os logs dele ou o banco de dados dele junto com o arquivo de chaves.
+Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória RAM dele, os logs dele ou o banco de dados dele junto com o arquivo de chaves.
 
 | O Hub **pode** ver | O Hub **não pode** ver |
 | --- | --- |
 | Seu nome de usuário, seu nome de exibição e seu endereço de e-mail, além do hash da sua senha | Seus chats com agentes: prompts, respostas, chamadas de ferramentas e os resultados delas |
 | Seus logins: o horário, o endereço IP e o navegador ou o aplicativo | O que você digita em um terminal e a saída dele |
 | Suas chaves de acesso (parte pública), os provedores de login vinculados, os aplicativos conectados e as permissões deles | O conteúdo de arquivos e diffs |
-| Os títulos dos seus workspaces | Os títulos das abas e os nomes, caminhos e branches dos seus repositórios |
+| O ID, o número da versão, o horário e uma classe de tamanho de cada alteração do título de um workspace ou da memória compartilhada, e qual máquina a fez | Os títulos dos workspaces e das abas e os nomes, caminhos e branches dos seus repositórios |
+| Se essa alteração pertence a um título ou à memória compartilhada | As entradas, as instruções e as funções da [memória compartilhada](/docs/workspace/shared-memory/) |
 | Seu layout: o tipo, o lugar e o Worker de cada aba, e o tamanho dos tiles e das janelas | As páginas nas suas abas de navegador |
 | Qual visualização uma aba de arquivo ou de artefato mostra, como um diff | Seus artefatos e os títulos deles |
 | Seus Workers: ID, chaves públicas, endereço IP, estado online e horário da última conexão | O nome, o nome de host e o sistema operacional de um Worker |
@@ -46,7 +47,16 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória d
 | As preferências da sua conta e qual dos seus clientes está ativo | Seu uso de tokens e seus custos |
 | O horário e o tamanho de cada mensagem criptografada | O conteúdo de qualquer mensagem criptografada |
 
-Os títulos dos workspaces podem revelar mais do que você espera. Não coloque um segredo nem o nome de um projeto confidencial em um título.
+### Como o LeapMux protege os títulos dos workspaces {#how-leapmux-protects-workspace-titles}
+
+Cada uma das suas máquinas guarda os títulos de todos os seus workspaces e a [memória compartilhada](/docs/workspace/shared-memory/) completa. O Hub não guarda nenhum desses dados. Ele apenas repassa as alterações: a máquina que faz uma alteração a criptografa para as suas outras máquinas, e somente elas podem abri-la. O Hub exclui a alteração criptografada quando todas as máquinas a têm ou após {{< duration account-store-retention >}}. O Hub mantém uma alteração por mais tempo quando nenhuma das máquinas registradas no momento a tem, porque uma máquina que volta a se conectar ainda pode precisar dela.
+
+Essa criptografia protege os títulos e a memória compartilhada contra um Hub que apenas lê a própria memória RAM, o próprio banco de dados e o próprio tráfego. Ela tem estes limites:
+
+- **Um Hub que age contra você pode se passar por você,** portanto pode ler, alterar e excluir tudo isso. Algumas formas de ataque não deixam rastros: um horário falso, uma lista falsa de workspaces excluídos, um texto antigo que volta e uma cópia incompleta.
+- **Ele pode fornecer às suas máquinas uma chave falsa** de uma máquina que elas nunca viram antes e, em seguida, ler o que elas enviam a essa máquina. Ele também pode registrar em seu nome uma máquina própria, que passa a receber tudo. O aplicativo não consegue avisar você de que uma chave é falsa. Para verificar uma nova máquina, compare a linha `Key SHA-256` que `leapmux daemon worker status` mostra nela com a saída de `leapmux daemon worker cross-worker-pins list` em outra máquina.
+- **Uma máquina que você removeu** mantém a cópia que tem. Ela não recebe nenhuma alteração posterior.
+- **Todas as máquinas contêm tudo.** O LeapMux armazena um chat somente na máquina do agente dele, mas armazena os títulos e a memória em todas as suas máquinas. A opção que [recusa os seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) não muda isso.
 
 ## Do que a criptografia não protege você {#what-the-encryption-does-not-protect-you-from}
 
@@ -56,7 +66,7 @@ O Worker não tem como verificar quem abre um canal. O Hub cuida do seu login e 
 - **Um administrador do Hub.** Um administrador pode redefinir a sua senha e fazer login como você, ou emitir um token para a sua conta.
 - **Seu provedor de login.** Quem controla a sua conta no GitHub, no Google ou em outro provedor vinculado pode fazer login como você.
 - **Uma sessão ou credencial roubada.** Alguém que copia o cookie de sessão do seu navegador ou o arquivo de credenciais do comando `leapmux` pode agir como você até que você [encerre esse acesso](/docs/security/end-access/).
-- **Alguém com acesso à máquina do Worker.** O Worker guarda as suas conversas e a saída dos terminais em um [arquivo sem criptografia](/docs/security/encryption-and-data/#on-a-worker).
+- **Alguém com acesso à máquina do Worker.** O Worker guarda as suas conversas e a saída dos terminais em um [arquivo sem criptografia](/docs/security/encryption-and-data/#on-a-worker). Esse arquivo também contém os títulos de todos os seus workspaces e a memória compartilhada.
 
 O LeapMux Desktop e o comando `leapmux` eliminam um desses riscos. Eles rodam o código que você instalou, portanto um Hub não pode enviar código alterado a eles. Os outros riscos permanecem.
 
@@ -76,6 +86,7 @@ Um agente é um programa na máquina do Worker. Ele roda com a conta do sistema 
 
 - Ele pode ler e alterar todos os arquivos dessa conta, inclusive fora das pastas que você selecionou. A página [Permissões](/docs/agents/permissions/) explica como controlar em quais casos ele pergunta a você antes de agir.
 - Ele pode ler as credenciais dessa conta: chaves SSH, tokens do Git, o arquivo de chaves do Worker e o login salvo do comando `leapmux`.
+- Ele pode ler o banco de dados do Worker. Esse banco de dados também contém os títulos de todos os seus workspaces e toda a memória compartilhada, inclusive as entradas que os seus agentes em outras máquinas salvaram.
 - Ele pode se tornar `root` quando essa conta pode usar `sudo` sem senha ou quando essa conta está no grupo `docker`.
 - No [modo Solo](#solo-mode), ele também pode se conectar ao socket local do LeapMux sem fazer login e, nesse caso, é um administrador.
 
@@ -93,16 +104,19 @@ O primeiro comando faz o `sudo` esquecer uma senha que você digitou antes. Se o
 Em uma aba de agente ou de terminal, o comando `leapmux` não precisa de login. O Worker tem uma única credencial para todas as abas dele, um token de delegação, e a usa para esses comandos. Esse token age em nome do proprietário do Worker:
 
 - **Ele acessa** todos os workspaces do proprietário e os agentes, terminais, arquivos e abas de navegador em **todos** os Workers do proprietário. Uma aba também pode [ler artefatos em outro Worker](/docs/workspace/artifacts/#read-from-another-worker), ocultá-los, restaurá-los e alterar o título ou o resumo de um grupo.
-- **Ele não pode** administrar o Hub, alterar a senha ou o perfil da conta, registrar um Worker ou cancelar o registro de um Worker, configurar ferramentas de desenvolvedor, nem criar, renomear, arquivar ou excluir um workspace.
-- **Ele não permite que um agente decida sobre as próprias permissões.** Um agente não pode responder às próprias solicitações, alterar as próprias permissões nem enviar a si mesmo um comando de barra (slash command) que o provedor dele executa. Um terminal ou um agente que ele abriu também não pode fazer isso por ele, em nenhum Worker. No entanto, um agente pode decidir por qualquer outro agente, exceto por aqueles que o abriram, diretamente ou por meio de outro agente: ele pode responder às solicitações e alterar as permissões de um agente que ele abriu e também de um agente que você mesmo abriu.
-- **Ele permite que um agente abra outro agente com permissões mais amplas do que as próprias,** como **Bypass permissions**. A solicitação de aprovação do comando `leapmux` é a sua única chance de recusar isso; portanto, não escolha uma permissão que deixe todos os comandos `leapmux` rodarem sem uma solicitação.
+- **Ele não pode** administrar o Hub, alterar a senha ou o perfil da conta, registrar um Worker ou cancelar o registro de um Worker, configurar ferramentas de desenvolvedor, nem criar, renomear, arquivar ou excluir os seus workspaces comuns. Por meio do Worker, um agente **pode** criar, renomear e excluir o workspace de uma [automação](/docs/automations/).
+- **Ele não permite que um agente decida sobre as próprias permissões.** Um agente não pode responder às próprias solicitações, alterar as próprias permissões nem enviar a si mesmo um comando de barra (slash command) que o provedor dele executa. Um terminal, um agente ou uma automação que ele abriu ou alterou também não pode fazer isso por ele, em nenhum Worker. No entanto, um agente pode decidir por qualquer outro agente, exceto por aqueles que o abriram, diretamente ou por meio de outro agente: ele pode responder às solicitações e alterar as permissões de um agente que ele abriu e também de um agente que você mesmo abriu.
+- **Ele permite que um agente altere funções, instruções, configurações da memória e padrões de inicialização imediatamente, com revisão e restauração após a alteração.** Esses comandos não são aprovados automaticamente pelo LeapMux; por isso, um agente no modo **Smart** continua pedindo permissão de shell antes, enquanto um agente com **Bypass permissions** os aplica imediatamente. Toda alteração gera um cartão de revisão em [Abas que precisam de você](/docs/workspace/attention/) (mesmo enquanto a memória compartilhada está desativada) com diffs acumulados, versões anteriores recuperáveis por {{< duration account-store-retention >}} e **Restore** com um clique (inclusive restaurando entradas excluídas junto com uma função). Um agente não pode descartar nem adiar um cartão de revisão.
+- **Ele permite que um agente crie ou altere automações imediatamente.** Um agente pode criar, editar, pausar ou excluir qualquer automação nos seus Workers — inclusive automações que você criou — e pode dar a uma automação um comando de verificação ou **Bypass permissions**. Um comando de verificação roda com a sua conta do sistema operacional e sem solicitação de aprovação, mesmo quando foi criado por um agente; uma verificação que chama `gh` usa o seu login normal do `gh` nessa máquina. Uma alteração desse tipo entra em vigor antes de você revisá-la. A lista [Abas que precisam de você](/docs/workspace/attention/) mostra cada **New Automation**, **Changed Automation** e **Deleted Automation** com as versões anteriores, para que você possa ver o que um agente fez e restaurar uma versão anterior.
+- **Uma automação de organização da memória** tem o direito de rodar `leapmux memory check` e `leapmux memory tidy-next` e de inspecionar entradas em todos os repositórios nesse Worker. Um agente também pode criar uma automação desse tipo. Uma mensagem de outro agente pode chegar a uma execução de organização em andamento, que possui esses direitos.
+- **Ele permite que um agente abra outro agente com permissões mais amplas do que as próprias,** como **Bypass permissions**. A solicitação de aprovação do comando `leapmux` é a sua única chance de recusar isso; portanto, não escolha uma permissão que deixe todos os comandos `leapmux` rodarem sem uma solicitação. Você não precisa de uma permissão desse tipo para a memória compartilhada: enquanto ela está ativada, o próprio LeapMux permite um comando `leapmux memory` simples, como `leapmux memory list`. Uma solicitação ainda aparece para um comando com um pipe, uma variável, a opção `--file` ou um segundo comando. Para um agente em uma máquina Windows, todas as solicitações aparecem.
 - **Ele é encerrado** quando o último agente ou terminal no Worker é fechado, ou {{< duration access-token >}} depois que o Worker o renovou pela última vez. Depois que você cancela o registro desse Worker, o token não acessa nenhum outro Worker, e ninguém pode renová-lo.
 
 Esses limites evitam acidentes. Eles não detêm um programa hostil, porque um programa assim pode usar um login que você salvou na máquina ou digitar em um terminal que você abriu. Portanto, não rode `leapmux auth login` com permissões `admin:` em uma conta do sistema operacional que também roda agentes.
 
 Para manter os agentes dos seus outros Workers longe de uma máquina, [desative o acesso deles](/docs/self-hosting/managing-workers/#refuse-your-other-workers) nessa máquina.
 
-Se dois projetos não devem ter acesso um ao outro, dê a cada um uma conta própria do LeapMux e um Worker próprio que rode com uma conta própria do sistema operacional.
+Se dois projetos não devem ter acesso um ao outro, dê a cada um uma conta própria do LeapMux e um Worker próprio que rode com uma conta própria do sistema operacional. Dois Workers de uma mesma conta não são suficientes, porque cada um deles contém os títulos e a memória compartilhada dos dois projetos.
 
 ## Modo Solo {#solo-mode}
 
@@ -139,6 +153,12 @@ Em um Worker que não se conecta a nenhuma outra máquina, desative o gateway co
 
 - **Repositórios Git.** O Git pode rodar programas que o arquivo `.git/config` de um repositório especifica. Quando o LeapMux lê um repositório, ele desativa o monitor do sistema de arquivos e os programas externos de diff. Ele não desativa os filtros, e os agentes e os terminais rodam o Git sem essa proteção. Portanto, não abra uma pasta de repositório que você recebeu como arquivo compactado de alguém em quem não confia. Um `git clone` normal não copia esse arquivo.
 - **Artefatos HTML.** O LeapMux mostra um artefato HTML sem os scripts dele. Quando você clica em **Run Preview**, o script roda de forma isolada, sem acesso à rede, aos seus arquivos ou ao LeapMux. A página [Artefatos](/docs/workspace/artifacts/) descreve a pré-visualização.
+- **A memória compartilhada.** Um agente que segue um texto de terceiros, como uma issue ou uma página da web, pode salvar esse texto como uma entrada, e outros agentes passam a lê-lo. Alterações de alto impacto (como entradas **You**, **Role** e **Confirmed**) geram um cartão de revisão em [Abas que precisam de você](/docs/workspace/attention/). Os níveis da memória não isolam os seus agentes uns dos outros: um agente que pode rodar comandos também pode ler e alterar as entradas de outro repositório. Cada entrada mostra qual agente a escreveu, e você pode desfazer ou restaurar cada alteração por {{< duration account-store-retention >}}. Consulte [Revisar o que os agentes alteram](/docs/workspace/shared-memory/#review-what-agents-change).
+- **Funções de repositório (`.leapmux/conf/roles.yaml`).**
+  - Uma função em `.leapmux/conf/roles.yaml` pode iniciar um agente com **Bypass permissions**, mesmo quando outra pessoa escreveu o arquivo. O LeapMux não pede confirmação adicional.
+  - O launcher mostra as permissões antes de você iniciar o agente, e `leapmux role get` as exibe. `leapmux agent open --role <role>` exibe a nota somente depois que o agente inicia; inicializações feitas por `leapmux workspace apply`, por uma bifurcação ou por uma automação não exibem nenhuma nota.
+  - Um agente pode gravar `.leapmux/conf/roles.yaml` e, em seguida, iniciar outro agente com uma função desse arquivo. A solicitação de aprovação desse comando mostra o nome da função, e não as permissões da função.
+- **Automações.** A saída de um comando de verificação e o texto de **Run Now with Text…** chegam ao agente marcados como dados. Essa marcação não protege o agente contra uma instrução oculta em texto não confiável; por isso, uma verificação não deve exibir texto de terceiros. Consulte [Verificações e condições](/docs/automations/checks/).
 - **Páginas da web.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Páginas relacionadas {#related}

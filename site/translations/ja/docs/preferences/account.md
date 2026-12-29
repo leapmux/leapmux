@@ -3,7 +3,7 @@ title: "アカウントと接続済みアプリ"
 description: "LeapMuxへのサインイン、パスキーの追加、パスワードやメールアドレスの変更、アカウントの回復、アカウントを使用できるアプリの管理について説明します。"
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 このページでは、サインインする方法、アカウントを保護および回復する方法、アカウントを使用できるアプリを管理する方法を説明します。
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hubは、ブラウザーとマシンをつなぐサーバーです。
 
-Soloモードでは、**Preferences → Account**に表示されるのは、**Password**と**Sessions**だけです。このページのメールアドレス、パスキー、回復に関するセクションは、チーム向けのHubに適用されます。`solo`アカウントのパスワードを忘れた場合は、「[アクセスを回復する](/docs/self-hosting/recover/)」を参照してください。
+Soloモードでは、**Preferences → Account**に表示されるのは、**Password**と**Sessions**だけです。このページのメールアドレス、パスキー、アカウントの回復に関するセクションは、チーム向けのHubに適用されます。`solo`アカウントのパスワードを忘れた場合は、「[アクセスを回復する](/docs/self-hosting/recover/)」を参照してください。
 
 ## サインインする {#sign-in}
 
@@ -128,6 +128,7 @@ Soloモードの一覧には、ネットワーク経由でサインインした�
 | `terminal:write` | ターミナルを開き、あらゆるコマンドを実行できます。`terminal:read`と`worker:exec`を含みます。 |
 | `worker:exec` | ターミナルを使用せずに、あらゆるプログラムを実行できます。 |
 | `agent:write` | エージェントにプロンプトを送り、エージェントの承認リクエストに応答できます。その結果、エージェントがアプリの指示でコマンドを実行できるようになります。 |
+| `automation:write` | アプリが接続していないときでも、後でエージェントを起動してコマンドを実行する[オートメーション](/docs/automations/)の作成や変更ができます。`automation:read`と`worker:exec`を含みます。 |
 | `file:write` | ファイルの作成や置き換えができます。`file:read`を含みます。 |
 | `browser:write` | ブラウザータブの操作を引き継ぎ、ページを操作できます。 |
 | `tunnel:open` | マシンのネットワークにある、あらゆるサービスに接続できます。 |

@@ -12,6 +12,7 @@ import {
   PermissionOptionKind,
   PermissionScope,
   PlanChoiceEffect,
+  RequestedFileOperation,
 } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire, ELICITATION_PICTURE_MAX_BYTES } from './controlPromptWire'
 
@@ -34,6 +35,55 @@ describe('controlPromptFromWire', () => {
     })
   })
 
+  it('reads each form of a requested file change, and keeps apart an empty text and none', () => {
+    const read = controlPromptFromWire(prompt({
+      case: 'permission',
+      value: {
+        fileChanges: {
+          changes: [
+            { path: 'a', operation: RequestedFileOperation.EDIT, text: { case: 'replacement', value: { before: '', after: 'x', everywhere: true } } },
+            { path: 'b', operation: RequestedFileOperation.WRITE, text: { case: 'whole', value: '' } },
+            { path: 'c', operation: RequestedFileOperation.ADD, text: { case: 'hunks', value: '@@' } },
+            { path: 'd', operation: RequestedFileOperation.EDIT, text: { case: 'part', value: 'cell' } },
+            { path: 'e', previousPath: 'f', operation: RequestedFileOperation.MOVE },
+            { path: 'g', operation: RequestedFileOperation.DELETE },
+            { path: 'h' },
+          ],
+          patch: '*** Begin Patch',
+          otherArgumentsJson: '{"line":1}',
+        },
+      },
+    }))
+    expect(read).toEqual({
+      kind: 'permission',
+      permission: {
+        options: [],
+        fileChanges: {
+          changes: [
+            { path: 'a', operation: 'edit', text: { kind: 'replacement', before: '', after: 'x', everywhere: true } },
+            { path: 'b', operation: 'write', text: { kind: 'whole', text: '' } },
+            { path: 'c', operation: 'add', text: { kind: 'hunks', hunks: '@@' } },
+            { path: 'd', operation: 'edit', text: { kind: 'part', text: 'cell' } },
+            { path: 'e', previousPath: 'f', operation: 'move' },
+            { path: 'g', operation: 'delete' },
+            { path: 'h', operation: 'unknown' },
+          ],
+          patch: '*** Begin Patch',
+          otherArguments: { line: 1 },
+        },
+      },
+    })
+    expect(controlPromptFromWire(prompt({ case: 'permission', value: { fileChanges: {} } })), 'a change without a file is a change').toEqual({ kind: 'permission', permission: { options: [], fileChanges: { changes: [] } } })
+  })
+
+  it('reads the call that a request leaves to its row', () => {
+    const permission = (call: { command?: string, inputJson?: string, incomplete?: boolean, reasonArgument?: string, isStandardReason?: boolean }) => controlPromptFromWire(prompt({ case: 'permission', value: { call } }))
+    expect(permission({ command: 'ls', inputJson: '{"timeout":5}' })).toEqual({ kind: 'permission', permission: { options: [], call: { command: 'ls', input: { timeout: 5 }, isIncomplete: false } } })
+    expect(permission({ inputJson: '{"why":"It is risky."}', reasonArgument: 'why' })).toEqual({ kind: 'permission', permission: { options: [], call: { input: { why: 'It is risky.' }, isIncomplete: false, reasonArgument: 'why' } } })
+    expect(permission({ inputJson: '{"why":"I always ask."}', reasonArgument: 'why', isStandardReason: true })).toEqual({ kind: 'permission', permission: { options: [], call: { input: { why: 'I always ask.' }, isIncomplete: false, reasonArgument: 'why', isStandardReason: true } } })
+    expect(permission({ incomplete: true })).toEqual({ kind: 'permission', permission: { options: [], call: { isIncomplete: true } } })
+  })
+
   it('reads a permission with its options, its input and only the text it states', () => {
     const read = controlPromptFromWire(prompt({
       case: 'permission',
@@ -51,6 +101,7 @@ describe('controlPromptFromWire', () => {
             scope: PermissionScope.PROJECT,
           },
           { optionId: 'no', kind: PermissionOptionKind.REJECT_ONCE, endsTurn: true },
+          { optionId: 'why', kind: PermissionOptionKind.REJECT_ONCE, endsTurnWithoutFeedback: true },
           { optionId: 'x', kind: PermissionOptionKind.OTHER, name: 'Ask later' },
         ],
       },
@@ -71,6 +122,7 @@ describe('controlPromptFromWire', () => {
             scope: 'project',
           },
           { optionId: 'no', kind: 'reject_once', endsTurn: true },
+          { optionId: 'why', kind: 'reject_once', endsTurnWithoutFeedback: true },
           { optionId: 'x', kind: 'other', name: 'Ask later' },
         ],
       },
@@ -134,6 +186,25 @@ describe('controlPromptFromWire', () => {
       kind: 'permission',
       permission: { input: 'not json', options: [] },
     })
+  })
+
+  // The views write these values again, and the reader approves what they show.
+  it('keeps each digit of a number in the arguments', () => {
+    const json = '{"channel_id":1234567890123456789,"limit":1e999,"price":1.50,"offset":-0,"list":[{"id":9007199254740993}],"text":"1e999","small":5}'
+    const permission = controlPromptFromWire(prompt({ case: 'permission', value: { inputJson: json, call: { inputJson: json }, fileChanges: { otherArgumentsJson: json } } }))
+    const elicitation = controlPromptFromWire(prompt({ case: 'elicitation', value: { argumentsJson: json } }))
+    expect.assert(permission.kind === 'permission' && elicitation.kind === 'elicitation')
+    const { input, call, fileChanges } = permission.permission
+    for (const value of [input, call?.input, fileChanges?.otherArguments, elicitation.elicitation.arguments]) {
+      expect(JSON.stringify(value)).toBe(json)
+      expect(value).toMatchObject({ text: '1e999', small: 5 })
+    }
+  })
+
+  // The form calculates with these numbers.
+  it('reads each number of a form as a number', () => {
+    const read = controlPromptFromWire(prompt({ case: 'elicitation', value: { schemaJson: '{"minimum":1.0,"maximum":1e3}' } }))
+    expect(read).toMatchObject({ elicitation: { schema: { minimum: 1, maximum: 1000 } } })
   })
 
   it('reads the effect of each plan choice, and an unstated effect as other', () => {

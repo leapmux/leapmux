@@ -29,6 +29,32 @@ test.describe('TabBar Improvements', () => {
     expect(await buttons.evaluate(el => getComputedStyle(el).borderLeft)).toBe(divider)
   })
 
+  // The fill is the only mark of the active tab, so the hover style must not remove it.
+  test('keeps the active tab filled while the pointer is on it', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await openAgentViaUI(page)
+    await expectAgentTabCount(page, 2)
+    const active = page.locator('[data-testid="tab"][aria-selected="true"]:visible')
+    const other = page.locator('[data-testid="tab"][aria-selected="false"]:visible')
+    /** The color that a variable of the theme gives on this page. */
+    const themeColor = (name: string) => page.evaluate((variable) => {
+      const sample = document.createElement('div')
+      sample.style.backgroundColor = `var(${variable})`
+      document.body.append(sample)
+      const color = getComputedStyle(sample).backgroundColor
+      sample.remove()
+      return color
+    }, name)
+
+    await composerEditor(page).hover()
+    await expect(active).toHaveCSS('background-color', await themeColor('--sidebar-selected'))
+    await active.hover()
+    await expect(active).toHaveCSS('background-color', await themeColor('--sidebar-selected-hover'))
+    await other.hover()
+    await expect(active).toHaveCSS('background-color', await themeColor('--sidebar-selected'))
+    await expect(other).toHaveCSS('background-color', await themeColor('--lm-bg-translucent'))
+  })
+
   test('new agent tab focuses editor and surfaces session ID after first turn', async ({ page, authenticatedWorkspace, modelScript }) => {
     const local = await openLocalDraft(page, 'Leave this draft open while starting an agent')
     await tabById(page, authenticatedWorkspace.agentId).click()

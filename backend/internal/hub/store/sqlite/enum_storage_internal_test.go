@@ -26,7 +26,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 	st, db := newSessionTestStore(t)
 	ctx := context.Background()
 	user := storetest.SeedUser(t, st, "enum-storage-user")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "enum-storage-ws")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	tileID := id.Generate()
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)
@@ -92,7 +92,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		{
 			column: "layout_tabs.file_view_mode",
 			valid:  int32(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF),
-			last:   int32(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF),
+			last:   int32(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_MERGE_BASE),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, file_view_mode)
@@ -104,7 +104,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		{
 			column: "layout_tabs.file_diff_base",
 			valid:  int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED),
-			last:   int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED),
+			last:   int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_MERGE_BASE_VS_HEAD),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, file_diff_base)
@@ -197,7 +197,7 @@ func TestLayoutTabsAttentionModeParentConstraint(t *testing.T) {
 	st, db := newSessionTestStore(t)
 	ctx := context.Background()
 	user := storetest.SeedUser(t, st, "attention-parent-user")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "attention-parent-ws")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	tileID := id.Generate()
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)

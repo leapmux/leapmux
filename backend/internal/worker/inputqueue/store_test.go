@@ -731,7 +731,7 @@ func TestStoreEnqueueReportsWhetherItAddedTheItem(t *testing.T) {
 
 	mutationFailed := errors.New("the mutation failed")
 	failing := NewItem{ID: "input-2", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "second"}
-	_, receipt, err = store.enqueue(ctx, failing, func(*sql.Tx) error { return mutationFailed })
+	_, receipt, err = store.enqueue(ctx, failing, effectOf(func(*sql.Tx) error { return mutationFailed }))
 	require.ErrorIs(t, err, mutationFailed)
 	assert.False(t, receipt.Added, "a failed mutation rolls the insert back")
 	snapshot, err = store.Snapshot(ctx, "agent-1")

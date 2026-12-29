@@ -49,6 +49,10 @@ type agentRow struct {
 	// effort (Effort is empty): the level of the agent's own configuration.
 	ConfiguredEffort string `json:"configured_effort,omitempty"`
 	PermissionMode   string `json:"permission_mode,omitempty"`
+	// Role is the name of the role. It is empty when no machine could give it.
+	Role                   string `json:"role,omitempty" table:"ROLE"`
+	RoleID                 string `json:"role_id,omitempty"`
+	WithoutWorkspaceMemory bool   `json:"without_workspace_memory,omitempty"`
 
 	// PermissionPresets lists the provider's standard presets. The session
 	// determines which of them can currently apply.
@@ -106,6 +110,9 @@ func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
 		Effort:           optionids.CurrentValue(groups, optionids.Effort),
 		ConfiguredEffort: optionids.GroupByID(groups, optionids.Effort).GetObservedValue(),
 		PermissionMode:   optionids.CurrentValue(groups, optionids.PermissionMode),
+
+		RoleID:                 a.GetRoleId(),
+		WithoutWorkspaceMemory: a.GetWithoutWorkspaceMemory(),
 
 		PermissionPresets:       presetNames,
 		PendingPermissionPreset: enumToken(a.GetPendingPermissionPreset()),

@@ -22,7 +22,9 @@ import (
 //     source seq): Pi and Oh My Pi read a dialog's question from it.
 //   - SpanRequest reads the request row of one tool call: an Agent Client
 //     Protocol permission states its tool call in a compact form, and the
-//     arguments live on that call's own row.
+//     arguments live on that call's own row. A model can give a later call the
+//     ID of an earlier one, so it finds a row only for the call that the
+//     request is certainly about (ControlRequest.SpanID).
 //
 // Each returns the row as ResolveMessageContent resolves it, with the
 // provider section of its supplement, and false when no such row exists.
@@ -288,6 +290,9 @@ func WithRefusal(options []*leapmuxv1.PermissionOption, refusal *leapmuxv1.Permi
 func (ProviderDefaults) ReadControlRequest(ControlRequestInput) *leapmuxv1.ControlPrompt {
 	return GenericPermissionPrompt()
 }
+
+// ShellCommandOf defaults to no command, so the user answers each request.
+func (ProviderDefaults) ShellCommandOf(ControlRequestInput) (string, bool) { return "", false }
 
 // AnswerControlRequest defaults to the answer of the generic permission
 // prompt: the neutral allow, which sends the request's input back unchanged,

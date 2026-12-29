@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
 
@@ -59,7 +60,7 @@ func TestMainControlGitWritesSendExactRequestsToTheSelectedWorker(t *testing.T) 
 	server, err := controlipc.Listen(controlipc.Options{
 		SocketURL: url, Token: token,
 		TokenInfo: controlipc.TokenInfo{UserID: owner, WorkerID: localWorker},
-		Router:    &controlipc.Router{WorkerID: localWorker, UserID: owner, Hub: hub, CrossWorker: peer},
+		Router:    &controlipc.Router{WorkerID: localWorker, UserID: owner, Hub: hub, CallSource: controlipctest.SourceOfToken, CrossWorker: peer},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = server.Close() })

@@ -83,6 +83,17 @@ describe('MobileLayout', () => {
     expect(screen.getByTestId('tab-sheet-overlay')).not.toHaveClass(styles.sheetOverlayOpen)
   })
 
+  it.each([
+    ['none', true, true],
+    ['left', false, true],
+    ['right', true, false],
+    ['sheet', true, true],
+  ] as const)('makes each closed drawer inert while the overlay is %s', (overlay, left, right) => {
+    renderMobile({ overlay })
+    expect(findSidebarPanel('left').hasAttribute('inert')).toBe(left)
+    expect(findSidebarPanel('right').hasAttribute('inert')).toBe(right)
+  })
+
   it('renders the sheet scrim inert while closed and active when the sheet is open', () => {
     const closed = renderMobile({})
     expect(screen.getByTestId('tab-sheet-overlay')).not.toHaveClass(styles.sheetOverlayOpen)
@@ -291,11 +302,14 @@ describe('MobileLayout', () => {
         const sidebarInput = screen.getByTestId('sidebar-input')
         const bgComposer = screen.getByTestId('bg-composer')
 
-        // Focus already inside the left drawer is not blurred when opening the left drawer.
+        // Focus already inside an open drawer is not blurred by the overlay-change effect.
         setSoftKeyboardVisible(false)
-        sidebarInput.focus()
         setOverlay('left')
+        sidebarInput.focus()
         expect(document.activeElement).toBe(sidebarInput)
+        setOverlay('sheet')
+        expect(document.activeElement).toBe(sidebarInput)
+        setOverlay('left')
 
         // Non-editable buttons inside the open drawer keep focus across visibilitychange.
         sidebarBtn.focus()

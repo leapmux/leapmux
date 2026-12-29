@@ -32,6 +32,16 @@ var extraTargetArguments = map[string]struct{}{
 	"window":     {},
 	"section":    {},
 	"group":      {},
+
+	"entry":        {},
+	"change":       {},
+	"level":        {},
+	"repository":   {},
+	"repository-a": {},
+	"repository-b": {},
+
+	"automation": {},
+	"run":        {},
 }
 
 // noTargetCompletion marks a flag that shares its name with an entry of

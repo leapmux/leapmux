@@ -17,6 +17,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   bufDescriptor,
   checkArtifactKinds,
+  checkAutomations,
   checkBackgroundTaskRoles,
   checkBrowserActivity,
   checkBrowserFiles,
@@ -29,6 +30,7 @@ import {
   checkGenerationTrace,
   checkHeaders,
   checkListen,
+  checkMemory,
   checkPagination,
   checkProviderProtocol,
   checkProviderProtocolDependencies,
@@ -56,6 +58,7 @@ import {
   DESKTOP_TS_BEHAVIOR_NAMES,
   emitGoArtifactKinds,
   emitGoArtifacts,
+  emitGoAutomations,
   emitGoBackgroundTaskRoles,
   emitGoBrowserActivity,
   emitGoBrowserFiles,
@@ -68,6 +71,7 @@ import {
   emitGoGenerationTrace,
   emitGoHeaders,
   emitGoListen,
+  emitGoMemory,
   emitGoPagination,
   emitGoProviderProtocol,
   emitGoProviders,
@@ -84,6 +88,7 @@ import {
   emitRsDesktop,
   emitTsArtifactKinds,
   emitTsArtifacts,
+  emitTsAutomations,
   emitTsBackgroundTaskRoles,
   emitTsBrowserActivity,
   emitTsBrowserFiles,
@@ -96,6 +101,7 @@ import {
   emitTsGenerationTrace,
   emitTsHeaders,
   emitTsListen,
+  emitTsMemory,
   emitTsPagination,
   emitTsProviderFrameKinds,
   emitTsProviderProtocol,
@@ -566,6 +572,115 @@ describe('checkBrowserFiles', () => {
   })
 })
 
+describe('checkMemory', () => {
+  const MEMORY = readContract('memory')
+  const PROVIDERS = readContract('providers')
+  const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
+  const check = memory => checkMemory(memory, agentEnum, PROVIDERS, WIRE)
+  const withLimits = limits => ({ ...MEMORY, limits: { ...MEMORY.limits, ...limits } })
+
+  it('accepts the shipped contract', () => {
+    expect(() => check(MEMORY)).not.toThrow()
+  })
+
+  it('rejects a limit that is no positive integer', () => {
+    for (const value of [0, -1, 1.5, 2 ** 53, '200', null]) {
+      for (const key of Object.keys(MEMORY.limits))
+        expectContractError(() => check(withLimits({ [key]: value })), `limits.${key} must be a positive safe integer`)
+    }
+  })
+
+  it('rejects limits that contradict each other', () => {
+    expectContractError(() => check(withLimits({ startEntriesMinBytes: MEMORY.limits.startTextMaxBytes })), 'startEntriesMinBytes must be less than startTextMaxBytes')
+    const entry = MEMORY.limits.entryTitleMaxBytes + MEMORY.limits.entryTextMaxBytes
+    expectContractError(() => check(withLimits({ updateBlockMaxBytes: entry })), 'limits.updateBlockMaxBytes must hold one entry')
+    expect(() => check(withLimits({ updateBlockMaxBytes: entry + 1 }))).not.toThrow()
+    expectContractError(() => check(withLimits({ entrySummaryMaxBytes: MEMORY.limits.entryInlineMaxBytes })), 'limits.entrySummaryMaxBytes must be less than entryInlineMaxBytes')
+    expectContractError(() => check(withLimits({ entryInlineMaxBytes: MEMORY.limits.entryTextMaxBytes })), 'limits.entryInlineMaxBytes must be less than entryTextMaxBytes')
+    expectContractError(() => check(withLimits({ importFileMaxBytes: WIRE.maxMessageSizeBytes })), 'limits.importFileMaxBytes must leave')
+  })
+
+  it('rejects a program that is unknown, listed twice, or without a label', () => {
+    for (const list of ['ownMemoryPrograms', 'importPrograms']) {
+      expectContractError(() => check({ ...MEMORY, [list]: [] }), `${list} must hold at least one program`)
+      expectContractError(() => check({ ...MEMORY, [list]: ['AGENT_PROVIDER_CODEX', 'AGENT_PROVIDER_CODEX'] }), `${list} holds one program twice`)
+      for (const name of ['AGENT_PROVIDER_UNSPECIFIED', 'AGENT_PROVIDER_ABSENT'])
+        expectContractError(() => check({ ...MEMORY, [list]: [name] }), `${list} holds ${name}, which is no AgentProvider value of an agent`)
+    }
+    const { AGENT_PROVIDER_CODEX: _codex, ...others } = PROVIDERS.providers
+    expectContractError(() => checkMemory(MEMORY, agentEnum, { ...PROVIDERS, providers: others }, WIRE), 'holds AGENT_PROVIDER_CODEX, which has no label')
+  })
+
+  it('rejects a text at the switch without exactly one place for the programs', () => {
+    for (const switchText of ['No programs.', '{programs} and {programs}'])
+      expectContractError(() => check({ ...MEMORY, switchText }), 'switchText must hold {programs} exactly once')
+  })
+
+  it('emits the limits, the lists and the texts for both languages', () => {
+    const go = emitGoMemory(MEMORY, PROVIDERS)
+    const ts = emitTsMemory(MEMORY, PROVIDERS)
+    expect(go).toMatch(/MemoryLimitsEntryTextMaxBytes +=\s4096\n/)
+    expect(ts).toContain('  entryTextMaxBytes: 4096,\n')
+    expect(go).toContain('leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,\n}')
+    expect(ts).toContain('AgentProvider.MUSE_CODE,\n]')
+    const text = 'While it is on, Claude Code, Codex, and Muse Code start without their own memories in LeapMux.'
+    expect(go).toContain(text)
+    expect(ts).toContain(text)
+    expect(go).toContain('const MemoryNoImportPrograms = ""\n')
+    expect(ts).toContain('export const MEMORY_NO_IMPORT_PROGRAMS: string = ""\n')
+  })
+
+  it('emits the no-import label when an own-memory program has no import', () => {
+    const memory = { ...MEMORY, ownMemoryPrograms: [...MEMORY.ownMemoryPrograms, 'AGENT_PROVIDER_GITHUB_COPILOT'] }
+    expect(emitGoMemory(memory, PROVIDERS)).toContain('const MemoryNoImportPrograms = "GitHub Copilot"\n')
+    expect(emitTsMemory(memory, PROVIDERS)).toContain('export const MEMORY_NO_IMPORT_PROGRAMS: string = "GitHub Copilot"\n')
+  })
+})
+
+describe('checkAutomations', () => {
+  const AUTOMATIONS = readContract('automations')
+  const within = (group, values) => ({ ...AUTOMATIONS, [group]: { ...AUTOMATIONS[group], ...values } })
+
+  it('accepts the shipped contract', () => {
+    expect(() => checkAutomations(AUTOMATIONS)).not.toThrow()
+  })
+
+  it('rejects a number that is no positive integer, also in a group', () => {
+    for (const value of [0, -1, 1.5, 2 ** 53]) {
+      expectContractError(() => checkAutomations({ ...AUTOMATIONS, eventsMax: value }), 'eventsMax must be a safe integer of at least 1')
+      expectContractError(() => checkAutomations(within('check', { timeoutSeconds: value })), 'check.timeoutSeconds must be a safe integer of at least 1')
+    }
+  })
+
+  it('rejects a default outside of its limits', () => {
+    const { run, keepRuns, check } = AUTOMATIONS
+    for (const defaultMs of [run.minMs - 1, run.maxMs + 1])
+      expectContractError(() => checkAutomations(within('run', { defaultMs })), 'run.defaultMs must lie between minMs and maxMs')
+    expectContractError(() => checkAutomations(within('keepRuns', { min: keepRuns.default + 1 })), 'keepRuns.default must lie between min and max')
+    for (const defaultIntervalSeconds of [check.minIntervalSeconds - 1, check.maxIntervalSeconds + 1])
+      expectContractError(() => checkAutomations(within('check', { defaultIntervalSeconds })), 'check.defaultIntervalSeconds must lie between')
+  })
+
+  it('rejects limits that contradict each other', () => {
+    const { check, run } = AUTOMATIONS
+    expectContractError(() => checkAutomations({ ...AUTOMATIONS, commandStartBytes: check.commandMaxBytes + 1 }), 'commandStartBytes must be at most')
+    for (const key of ['settleSeconds', 'limitStepMaxSeconds'])
+      expectContractError(() => checkAutomations({ ...AUTOMATIONS, [key]: run.minMs / 1000 }), 'settleSeconds and limitStepMaxSeconds must be shorter than run.minMs')
+    expectContractError(() => checkAutomations({ ...AUTOMATIONS, shellsWithoutMissingProgram: ['nu', 'nu'] }), 'shellsWithoutMissingProgram holds one shell twice')
+  })
+
+  it('emits each value for both languages', () => {
+    const go = emitGoAutomations(AUTOMATIONS)
+    const ts = emitTsAutomations(AUTOMATIONS)
+    expect(go).toMatch(/AutomationCheckTimeoutSeconds +=\s60\n/)
+    expect(go).toMatch(/AutomationWaitAfterRunSeconds +=\s1800\n/)
+    expect(go).toMatch(/AutomationKeepRunsDefault +=\s10\n/)
+    expect(go).toContain('var AutomationShellsWithoutMissingProgram = []string{\n\t"tcsh",\n')
+    expect(ts).toContain('    timeoutSeconds: 60,\n')
+    expect(ts).not.toContain('_readme')
+  })
+})
+
 describe('checkTabClose', () => {
   it('accepts the shipped contract', () => {
     expect(() => checkTabClose(TAB_CLOSE)).not.toThrow()
@@ -852,7 +967,7 @@ describe('emitters', () => {
     expect(go).toContain('SessionKeyMaxAge      = time.Duration(3600000) * time.Millisecond')
     // This output must remain a constant. desktop/go/frame.go uses the channel
     // limits in the constant expression for maxFrameSize.
-    expect(go).not.toContain('var ')
+    expect(go).not.toMatch(/^var /m)
   })
 
   it('emits the Hub session-cookie names to Go and TS', () => {
@@ -2283,6 +2398,7 @@ describe('generate', () => {
       'backend/generated/contracts/artifact-kinds.go',
       'backend/generated/contracts/artifacts.go',
       'backend/generated/contracts/attachment-media.go',
+      'backend/generated/contracts/automations.go',
       'backend/generated/contracts/background-task-roles.go',
       'backend/generated/contracts/browser-activity.go',
       'backend/generated/contracts/browser-documents.go',
@@ -2308,6 +2424,7 @@ describe('generate', () => {
       'backend/generated/contracts/hermes-protocol.go',
       'backend/generated/contracts/listen.go',
       'backend/generated/contracts/mcp-elicitation.go',
+      'backend/generated/contracts/memory.go',
       'backend/generated/contracts/muse-protocol.go',
       'backend/generated/contracts/ohmypi-protocol.go',
       'backend/generated/contracts/opencode-native-protocol.go',
@@ -2328,7 +2445,6 @@ describe('generate', () => {
       'backend/generated/contracts/user-settings.go',
       'backend/generated/contracts/validate.go',
       'backend/generated/contracts/wire.go',
-      'backend/generated/contracts/word-slugs.go',
       'backend/generated/contracts/worker-appearance.go',
       'backend/generated/contracts/worker-vocab.go',
       'backend/generated/contracts/workspace-trust.go',
@@ -2340,6 +2456,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/artifact-kinds.ts',
       'frontend/src/generated/contracts/artifacts.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
+      'frontend/src/generated/contracts/automations.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
       'frontend/src/generated/contracts/browser-activity.ts',
       'frontend/src/generated/contracts/browser-documents.ts',
@@ -2365,6 +2482,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/hermes-protocol.ts',
       'frontend/src/generated/contracts/listen.ts',
       'frontend/src/generated/contracts/mcp-elicitation.ts',
+      'frontend/src/generated/contracts/memory.ts',
       'frontend/src/generated/contracts/muse-protocol.ts',
       'frontend/src/generated/contracts/ohmypi-protocol.ts',
       'frontend/src/generated/contracts/opencode-native-protocol.ts',
@@ -4162,6 +4280,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   const workerVocab = overrides => ({
     backgroundTaskStatusTokens: readContract('worker-vocab').backgroundTaskStatusTokens,
     compactionEndOutcomes: readContract('worker-vocab').compactionEndOutcomes,
+    controlDecisionSources: readContract('worker-vocab').controlDecisionSources,
     notificationTypes: { AgentError: 'agent_error' },
     workerWrittenNotificationTypes: ['AgentError'],
     goalStatusTokens: { None: '', Running: 'running' },
@@ -4279,6 +4398,13 @@ describe('checkWorkerVocab / checkDesktop', () => {
     relayId: 'x-relay-id',
     requestId: 'x-request-id',
     sessionBinding: 'x-session-binding',
+  })
+
+  it('rejects two control decision sources with one token', () => {
+    expectContractError(
+      () => checkWorkerVocab(workerVocab({ controlDecisionSources: { LeapMux: 'leapmux', Other: 'leapmux' } }), backgroundTaskEnumValues),
+      'two control decision sources share one wire token',
+    )
   })
 
   it('rejects a missing IPC header table with a contract error', () => {

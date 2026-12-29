@@ -120,6 +120,9 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 		}
 		return nil, storeConnectError(err, "deregister worker")
 	}
+	if w.DeletedAt != nil {
+		return nil, connect.Errorf(connect.CodeNotFound, "worker %s not found or not active", req.GetId())
+	}
 	if err := refuseConnectedBundledWorker(&w.Worker, s.workers.OnlineForTrustedPath(w.ID)); err != nil {
 		return nil, err
 	}
@@ -135,6 +138,23 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 				return revErr
 			}
 		}
+		current, err := tx.Workers().GetAdmin(ctx, req.GetId())
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				notFound = true
+				return errWorkerDeregisterRollback
+			}
+			return err
+		}
+		if current.DeletedAt != nil {
+			notFound = true
+			return errWorkerDeregisterRollback
+		}
+		if hasOwner {
+			if err := refuseLastAccountCopy(ctx, tx, ownerUID, req.GetId(), time.Now(), req.GetAcceptLastCopy()); err != nil {
+				return err
+			}
+		}
 		n, err := tx.Workers().ForceDeregister(ctx, req.GetId())
 		if err != nil {
 			return err
@@ -148,6 +168,9 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 	}); err != nil {
 		if notFound {
 			return nil, connect.Errorf(connect.CodeNotFound, "worker %s not found or not active", req.GetId())
+		}
+		if errors.Is(err, store.ErrLastAccountCopy) {
+			return nil, err
 		}
 		return nil, storeConnectError(err, "deregister worker")
 	}

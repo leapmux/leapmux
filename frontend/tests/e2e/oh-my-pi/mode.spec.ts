@@ -11,7 +11,7 @@ import { currentNativeAgent, nativeModelContextText, nativeToolOutcome } from '.
 import { expectSettingsOptionsOffered } from '../helpers/nativeSettings'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
 ohMyPiTest('applies the native approval mode through a restart and a reload', async ({ native, page }) => {
@@ -36,7 +36,7 @@ ohMyPiTest('returns from Always Ask to Write and proves native approval behavior
   const { page } = native
   await waitForNativeSettingsHydrated(page)
   await expectSettingsOptionsOffered(page, 'permissionMode', ['always-ask', 'write', 'yolo'])
-  await expectSettingsChip(page, 'Yolo')
+  await expectSettingsOptionChosen(page, 'permissionMode-yolo')
   await sendNativeAnswer(native, 'Reply before the approval mode sequence.', 'The Oh My Pi mode sequence started.')
   const agent = await currentNativeAgent(native)
   expect(agent.workingDir).not.toBe('')
@@ -44,13 +44,12 @@ ohMyPiTest('returns from Always Ask to Write and proves native approval behavior
     { value: 'always-ask', label: 'Always Ask', previousLabel: 'Yolo' },
     { value: 'write', label: 'Write', previousLabel: 'Always Ask' },
   ]) {
-    const notice = await chooseNativeModeWithNotice(native, { groupId: 'permissionMode', ...mode, noticeLabel: 'Approval Mode' })
+    const notice = await chooseNativeModeWithNotice(native, { groupId: 'permissionMode', ...mode, noticeLabel: 'Approval Mode', chip: false })
     for (const reload of [false, true]) {
       if (reload) {
         await page.reload()
         await waitForNativeSettingsHydrated(page)
       }
-      await expectSettingsChip(page, mode.label)
       await expectSettingsOptionChosen(page, `permissionMode-${mode.value}`)
       const callId = `native-mode-${mode.value}-${reload}`
       const filename = `${callId}.txt`

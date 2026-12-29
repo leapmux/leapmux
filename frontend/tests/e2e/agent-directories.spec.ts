@@ -196,8 +196,7 @@ test('changing the inspected folder leaves the primary checkout intact and preve
           insertion: TabInsertion.LAST,
         },
       },
-      workingDir: a,
-      additionalDirs: roots,
+      launch: { workingDir: a, additionalDirs: roots },
     })).rejects.toThrow(/more than once/)
   }
   expect(realpathSync(b)).toBe(agent.additionalDirs[0])
@@ -252,7 +251,7 @@ test('switching drafts clears inspection of another checkout', async ({ page, se
   await page.reload()
   await waitForWorkspaceReady(page)
   const row = branchGroupRow(page)
-  await clickBranchMenuItem(page, row, 'Pin Checkout')
+  await clickBranchMenuItem(row, 'Pin Checkout')
   await expect(row.getByLabel('Pinned')).toBeVisible()
   await page.keyboard.press('Escape')
 
@@ -271,7 +270,7 @@ test('switching drafts clears inspection of another checkout', async ({ page, se
   await setWorkingDir(page, other)
 
   await firstDraft.and(page.locator(`[data-draft-id="${cssAttributeValue(firstId!)}"]`)).getByRole('tab').click()
-  await clickBranchMenuItem(page, row, 'Inspect Changes')
+  await clickBranchMenuItem(row, 'Inspect Changes')
   await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', repo)
   await secondDraft.getByRole('tab').click()
   await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', other)

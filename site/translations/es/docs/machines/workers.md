@@ -3,7 +3,7 @@ title: "Sus máquinas (Workers)"
 description: "Lea la lista Workers: vea qué máquina está en línea, vuelva a conectarla, deténgala, reiníciela o actualícela, y compruebe una máquina cuya clave cambió."
 type: docs
 weight: 2
-source_blob: 35e0d6f5b49434584aea3a3450bd020381a795e2
+source_blob: b982107df40137e838235af63c1465ef3fb4ef93
 ---
 
 Esta página explica la sección **Workers** de la barra lateral izquierda. Muestra las máquinas que ejecutan sus agentes, y desde ella puede controlar cada máquina.
@@ -19,9 +19,9 @@ Un Worker es el componente de LeapMux que se ejecuta en una máquina e inicia en
 - **Punto ámbar:** La máquina requiere su atención. La línea situada debajo del nombre indica el motivo.
 - **Distintivo SSH:** LeapMux se conecta a esta máquina [por SSH](/docs/machines/ssh-hosts/).
 
-Cada máquina recibe un icono correspondiente a su sistema operativo (Linux, macOS o Windows) y un color de la paleta del tema activo cuando se registra o se inicia por primera vez. Cuando tiene más de una máquina, LeapMux muestra el icono coloreado de la máquina en los checkouts, las carpetas y las pestañas para que pueda identificar a qué máquina pertenece cada elemento. Las pestañas situadas dentro de un checkout o una carpeta omiten el icono repetido de la máquina, salvo cuando una pestaña hija se ejecuta en una máquina diferente.
+Cada máquina recibe un icono correspondiente a su sistema operativo (Linux, macOS o Windows) y un color de la paleta del tema activo cuando se registra o se inicia por primera vez. Cuando tiene más de una máquina, LeapMux muestra el icono coloreado de la máquina en los checkouts, las carpetas y las pestañas para que pueda identificar a qué máquina pertenece cada elemento. En la fila de un espacio de trabajo con una sola ubicación, el icono aparece delante del título. Las pestañas situadas dentro de un checkout o una carpeta omiten el icono repetido de la máquina, salvo cuando una pestaña hija se ejecuta en una máquina diferente.
 
-Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones, incluida **Check Agents…**, que abre **Preferences → Agents** con esa máquina desplegada. Haga doble clic en el nombre para cambiarlo.
+Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones, incluidas **Check Agents…** (que abre **Preferences → Agents** con esa máquina desplegada) y **Automation Runs…** (que define cuántas [ejecuciones de automatizaciones](/docs/automations/runs/#cleanup-of-old-runs) terminadas se conservan en esa máquina). Haga doble clic en el nombre para cambiarlo.
 
 ### Cambiar el icono y el color de una máquina {#change-a-machines-icon-and-color}
 
@@ -145,7 +145,7 @@ leapmux worker pins remove <worker>
 
 Si el comando usó `--hub`, indique aquí el mismo `--hub`. La siguiente conexión guarda la clave nueva.
 
-Un Worker también recuerda las claves de otros Workers, por ejemplo, para un túnel que se inicia en una pestaña. Elimine una clave de este tipo en la máquina que inició la conexión:
+Un Worker también recuerda las claves de los demás Workers de usted. Las necesita para enviar los cambios de los títulos de sus espacios de trabajo y de la memoria compartida, y para un túnel que se inicia en una pestaña. Mientras la clave de una máquina sea distinta de la guardada, esa máquina no recibe ningún cambio, y **Preferences → Memory** lo indica. Después de comprobar la clave nueva, elimine la guardada. Hágalo en la máquina que rechaza la clave nueva:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -156,7 +156,9 @@ Para ver el valor SHA-256 de cada clave en la que confía esta aplicación o est
 
 ## Eliminar una máquina {#remove-a-machine}
 
-En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/) explica qué permanece en el disco de la máquina.
+En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/#remove-a-worker) explica qué permanece en el disco de la máquina.
+
+Si es su única máquina, pierde también [los títulos de sus espacios de trabajo y la memoria compartida](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). En ese caso, el cuadro de diálogo le pide que lo acepte.
 
 ## Páginas relacionadas {#related}
 

@@ -18,7 +18,7 @@ var nativeModes = []agent.OptionDef{
 
 var nativePermissions = []agent.OptionDef{
 	{Id: contracts.DeepseekHarnessPermissionPresetReadOnly, Name: "Read only", Description: "Keep file operations in the native read-only sandbox."},
-	{Id: contracts.DeepseekHarnessPermissionPresetWorkspaceWrite, Name: "Workspace write", Description: "Write inside the workspace. Ask before wider access.", Default: true},
+	{Id: contracts.DeepseekHarnessPermissionPresetWorkspaceWrite, Name: "Workspace write", Description: "Write inside the working folder. Ask before wider access.", Default: true},
 	{Id: contracts.DeepseekHarnessPermissionPresetDangerFullAccess, Name: "Full access", Description: "Run tools without a sandbox or permission questions."},
 	// The launch overlay loads the Auto review layer that offers this preset (auto_review.go).
 	{Id: contracts.DeepseekHarnessPermissionPresetAuto, Name: "Auto review", Description: "Experimental. The session's model reviews each tool call. An allowed call runs without a sandbox, and a denied call asks you."},
@@ -51,6 +51,7 @@ func permissionGroup(current string, autoReview bool) *leapmuxv1.AvailableOption
 // Registration keeps launch and fallback settings in one provider-owned source.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartNative},
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true},
 		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS,

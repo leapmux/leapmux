@@ -32,7 +32,7 @@ The *input queue* is the list of messages that wait. The first message starts a 
 
 LeapMux keeps the queue on the machine of the agent. The messages stay when you reload the page, open LeapMux on another device, or restart LeapMux.
 
-On the command line, `leapmux agent send` queues a message. Add `--steer` to put it into the running turn, or `--at +10m` to schedule it. `--preempt` interrupts the running turn and sends the message next. It works for every agent, and the work that the turn did not finish is lost.
+On the command line, `leapmux agent send` queues a message. Add `--steer` to put it into the running turn, or `--at +10m` to schedule it. `--preempt` interrupts the running turn and sends the message next. It works for every agent, and the work that the turn did not finish is lost. When the message waits, the output says why, and which command brings the message to the agent earlier.
 
 ## Change the messages that wait
 
@@ -77,6 +77,7 @@ LeapMux pauses the queue by itself in these cases, and a note above the composer
 - LeapMux restarted while the agent worked, for example for an update.
 - A message did not reach the agent, or possibly did not reach it.
 - The agent needs a new login. See [Recover a login](#recover-a-login).
+- An [Automation run](/docs/automations/runs/) ended. A message from another agent waits there until you resume the queue yourself.
 
 Read the reason, check the messages that wait, and click **Resume** in the note.
 

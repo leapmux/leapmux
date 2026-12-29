@@ -212,19 +212,21 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 	state := b.st
 
 	var openedAgents, openedTerms, openedFiles int
-	startPhase3BIPC(t,
-		func(method string, body []byte) (proto.Message, error) {
+	workspace := &leapmuxv1.Workspace{
+		Id: wsID, CreatedBy: hubChannelUser,
+	}
+	// A process in a tab cannot create a workspace, so the commands run outside a tab.
+	h := startHubChannelHarness(t,
+		&recordingHub{titles: map[string]string{wsID: "Dev Template"}, answer: func(method string, body []byte) (proto.Message, error) {
 			switch method {
+			case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
+				return &leapmuxv1.ListWorkersResponse{Workers: onlineWorkers("worker-A")}, nil
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
-				return &leapmuxv1.ListWorkspacesResponse{
-					Workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Dev Template"}},
-				}, nil
+				return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{workspace}}, nil
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
-				return &leapmuxv1.GetWorkspaceResponse{
-					Workspace: &leapmuxv1.Workspace{Id: wsID, Title: "Dev Template"},
-				}, nil
+				return &leapmuxv1.GetWorkspaceResponse{Workspace: workspace}, nil
 			case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:
-				return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: newWSID}, nil
+				return &leapmuxv1.CreateWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: newWSID}}, nil
 			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
 				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
@@ -245,8 +247,8 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 			default:
 				return &leapmuxv1.ListSectionsResponse{}, nil
 			}
-		},
-		func(method string, body []byte) (proto.Message, error) {
+		}},
+		&phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
 			switch method {
 			case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 				return &leapmuxv1.ListAgentsResponse{
@@ -324,8 +326,9 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 			default:
 				return nil, assert.AnError
 			}
-		},
+		}},
 	)
+	t.Setenv("LEAPMUX_HUB", h.url)
 
 	// Export to YAML file.
 	outFile := filepath.Join(t.TempDir(), "dev.yaml")
@@ -345,6 +348,7 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 	// Real apply creates workspace + opens agent, terminal, and file tabs.
 	applied := runControl(t, "workspace", "apply", outFile).Data(t)
 	assert.Equal(t, newWSID, applied["workspace_id"])
+	assert.Equal(t, "Dev Template", h.titles.title(newWSID))
 	assert.Equal(t, true, applied["created"])
 	assert.Equal(t, 1, openedAgents)
 	assert.Equal(t, 1, openedTerms)
@@ -414,13 +418,13 @@ func TestPhase4_AgentForkClonesSettingsAndOptions(t *testing.T) {
 
 	res := runControl(t, "agent", "fork", srcID, "--worktree", "alt-design", "--effort", "medium", "--no-focus").Data(t)
 	require.NotNil(t, capturedOpen)
-	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, capturedOpen.GetAgentProvider())
-	assert.Equal(t, "/src/leapmux", capturedOpen.GetWorkingDir())
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, capturedOpen.GetLaunch().GetAgentProvider())
+	assert.Equal(t, "/src/leapmux", capturedOpen.GetLaunch().GetWorkingDir())
 	assert.Equal(t, "Architect (fork)", capturedOpen.GetTitle())
-	assert.Equal(t, "gpt-5", capturedOpen.GetOptions()["model"])
-	assert.Equal(t, "medium", capturedOpen.GetOptions()["effort"])
-	assert.Equal(t, "workspace-write", capturedOpen.GetOptions()["sandbox"])
-	assert.Equal(t, "alt-design", capturedOpen.GetGitSetup().GetCreateWorktree().GetBranch())
+	assert.Equal(t, "gpt-5", capturedOpen.GetLaunch().GetOptions()["model"])
+	assert.Equal(t, "medium", capturedOpen.GetLaunch().GetOptions()["effort"])
+	assert.Equal(t, "workspace-write", capturedOpen.GetLaunch().GetOptions()["sandbox"])
+	assert.Equal(t, "alt-design", capturedOpen.GetLaunch().GetGitSetup().GetCreateWorktree().GetBranch())
 	assert.NotEmpty(t, res["request_id"], "fork auto-generates request_id receipt")
 }
 

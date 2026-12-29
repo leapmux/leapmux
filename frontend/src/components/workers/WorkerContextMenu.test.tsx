@@ -813,6 +813,46 @@ describe('WorkerContextMenu', () => {
       expect(onDevtools).toHaveBeenCalledOnce()
       unmount()
 
+      const onAutomationRuns = vi.fn()
+      const { unmount: unmountOnline } = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onAutomationRuns,
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const runsItem = screen.getByTestId('worker-menu-automation-runs')
+      expect(runsItem).toHaveTextContent('Automation Runs…')
+      runsItem.click()
+      expect(onAutomationRuns).toHaveBeenCalledOnce()
+      unmountOnline()
+
+      const { unmount: unmountOffline } = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: false,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onAutomationRuns: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      expect(screen.getByTestId('worker-menu-automation-runs')).toBeDisabled()
+      unmountOffline()
+
       render(() => (
         <WorkerContextMenu
           sshHost={{

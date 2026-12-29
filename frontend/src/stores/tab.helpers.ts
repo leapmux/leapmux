@@ -71,6 +71,8 @@ export function protoToTerminalTabFields(workerId: string, term: ProtoTerminal):
   assignDefined(fields, 'title', term.title || undefined)
   assignDefined(fields, 'workingDir', term.workingDir || undefined)
   assignDefined(fields, 'shellStartDir', term.shellStartDir || undefined)
+  // The reply knows that the terminal has no scratch folder, so the empty value stays.
+  fields.scratchId = term.scratchId
   assignDefined(fields, 'shell', term.shell || undefined)
   assignDefined(fields, 'screen', term.screen.length > 0
     ? term.screen
@@ -200,6 +202,9 @@ export function protoToAgentTabFields(
     acceptsInterrupt: agent.acceptsInterrupt,
     supportsFork: agent.supportsFork,
     supportsAgentRestart: agent.supportsAgentRestart,
+    roleId: agent.roleId,
+    withoutWorkspaceMemory: agent.withoutWorkspaceMemory,
+    quietTurnEnd: agent.quietTurnEnd,
     queuedInputDispatch: agent.queuedInputDispatch,
     permissionPresets: agent.permissionPresets,
     ...deriveOptionGroupTabFields(agent.optionGroups),
@@ -551,6 +556,8 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     queuedInputDispatch: tab.queuedInputDispatch ?? QueuedInputDispatch.NONE,
     rootAgentId: tab.rootAgentId ?? '',
     supportsAgentRestart: tab.supportsAgentRestart ?? false,
+    roleId: tab.roleId ?? '',
+    withoutWorkspaceMemory: tab.withoutWorkspaceMemory ?? false,
   } as AgentInfo
 }
 
@@ -675,6 +682,7 @@ export function planOptimisticRepoGit(
         toplevel,
         branch: from.branch,
         originUrl: from.originUrl,
+        repositoryKey: from.repositoryKey,
         isWorktree: from.isWorktree,
         ...(from.gitStatusSeen !== undefined
           ? { gitStatusSeen: from.gitStatusSeen }

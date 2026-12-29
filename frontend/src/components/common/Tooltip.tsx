@@ -896,26 +896,17 @@ export function Tooltip(props: TooltipProps) {
     })
   })
 
+  // The target owns its name. Without a name of the tooltip, this must not touch the attribute: the target can change
+  // its own name later, also in the flush of the first render.
   createEffect(() => {
-    const target = targetEl()
-    if (!target)
+    const [target, name] = [targetEl(), effectiveAriaLabel()]
+    if (!target || !name)
       return
-
-    const originalAriaLabel = target.getAttribute('aria-label')
-
-    createEffect(() => {
-      const nextAriaLabel = effectiveAriaLabel()
-      if (nextAriaLabel)
-        target.setAttribute('aria-label', nextAriaLabel)
-      else if (originalAriaLabel != null)
-        target.setAttribute('aria-label', originalAriaLabel)
-      else
-        target.removeAttribute('aria-label')
-    })
-
+    const ownName = target.getAttribute('aria-label')
+    target.setAttribute('aria-label', name)
     onCleanup(() => {
-      if (originalAriaLabel != null)
-        target.setAttribute('aria-label', originalAriaLabel)
+      if (ownName != null)
+        target.setAttribute('aria-label', ownName)
       else
         target.removeAttribute('aria-label')
     })

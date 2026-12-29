@@ -3,7 +3,7 @@ title: "Crear una aplicación basada en LeapMux"
 description: "Registre una aplicación, obtenga un token con el permiso de un usuario y haga su primera llamada a un Hub con curl. Vea también qué funciona por HTTPS y qué no."
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
 ---
 
 Esta guía le lleva desde cero hasta una llamada que funciona: una aplicación que muestra los espacios de trabajo de un usuario. Usa solo `curl` y `openssl`, de modo que puede ver cada solicitud.
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-La respuesta muestra sus espacios de trabajo:
+La respuesta muestra sus espacios de trabajo que no están archivados:
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
+
+La respuesta no contiene ningún título, porque [solo los Workers guardan los títulos](/docs/security/trust-model/#how-leapmux-protects-workspace-titles). Un Worker los devuelve a través del canal cifrado, con el método `ListWorkspaceInfo`. El comando `leapmux workspace list` hace esto por usted cuando uno de sus Workers está en línea.
 
 Todas las llamadas tienen esta forma ([protocolo Connect](https://connectrpc.com/docs/protocol/)):
 
@@ -103,10 +105,12 @@ El Hub responde solo a las llamadas que puede gestionar por sí mismo. Los agent
 
 | Permiso | Por HTTPS | A través del canal cifrado |
 | --- | --- | --- |
-| `account:read`, `account:write` | El perfil y las preferencias de la cuenta | |
-| `workspace:read`, `workspace:write` | Los espacios de trabajo, la disposición y qué pestañas existen | Las notificaciones y el texto de estado de una pestaña |
+| `account:read`, `account:write` | El perfil y las preferencias de la cuenta | Nada |
+| `workspace:read`, `workspace:write` | Los espacios de trabajo, la disposición y qué pestañas existen | Los títulos de los espacios de trabajo, las notificaciones y el texto de estado de una pestaña |
 | `worker:read` | La lista de Workers y cuáles están en línea | El nombre y el sistema de un Worker, y el propio canal |
 | `worker:admin` | Las claves de registro y la eliminación de un Worker | Un nombre nuevo, un reinicio y las máquinas por SSH |
+| `memory:read`, `memory:write` | Nada | La [memoria compartida](/docs/workspace/shared-memory/) y los roles |
+| `automation:read`, `automation:write` | Nada | Las [automatizaciones](/docs/automations/), sus eventos y sus ejecuciones |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Cerrar una pestaña de ese tipo, junto con `workspace:write` y `worker:read` | Todo lo demás |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nada | Todo |
 | `admin:*` | Todo, excepto [seis acciones](/docs/security/authentication/#elevation-on-the-command-line), como la creación de una cuenta. El usuario debe ser administrador, y la mayoría de las llamadas requieren [step-up](/docs/reference/oauth-api/#step-up) (una confirmación adicional de la identidad). | |

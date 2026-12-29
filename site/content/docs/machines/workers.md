@@ -18,9 +18,9 @@ A Worker is the part of LeapMux that runs on a machine and starts the agents, te
 - **Amber dot:** The machine needs your attention. The line below the name says why.
 - **SSH badge:** LeapMux connects to this machine [over SSH](/docs/machines/ssh-hosts/).
 
-Each machine gets an icon for its operating system (Linux, macOS, or Windows) and a color from the active theme palette when it registers or starts for the first time. When you have more than one machine, LeapMux shows the machine's colored icon on checkouts, folders, and tabs so you can tell which machine owns each one. Tabs inside a checkout or folder omit the repeated machine icon unless a child tab runs on a different machine.
+Each machine gets an icon for its operating system (Linux, macOS, or Windows) and a color from the active theme palette when it registers or starts for the first time. When you have more than one machine, LeapMux shows the machine's colored icon on checkouts, folders, and tabs so you can tell which machine owns each one. The row of a workspace with only one location shows the icon before its title. Tabs inside a checkout or folder omit the repeated machine icon unless a child tab runs on a different machine.
 
-Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open its `⋯` menu, or right-click the row, for its version, its operating system, and all actions — including **Check Agents…**, which opens **Preferences → Agents** with that machine expanded. Double-click the name to change it.
+Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open its `⋯` menu, or right-click the row, for its version, its operating system, and all actions — including **Check Agents…** (which opens **Preferences → Agents** with that machine expanded) and **Automation Runs…** (which sets how many finished [Automation runs](/docs/automations/runs/#cleanup-of-old-runs) stay on that machine). Double-click the name to change it.
 
 ### Change a machine's icon and color
 
@@ -144,7 +144,7 @@ leapmux worker pins remove <worker>
 
 If the command used `--hub`, pass the same `--hub` here. The next connection saves the new key.
 
-A Worker also remembers the keys of other Workers, for example for a tunnel that starts in a tab. Remove such a key on the machine that started the connection:
+A Worker also remembers the keys of your other Workers. It needs them to send changes of your workspace titles and of the shared memory, and for a tunnel that starts in a tab. While a key differs from the saved one, this other machine gets no change, and **Preferences → Memory** says so. After you checked the new key, remove the saved one on the machine that refuses it:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -155,7 +155,9 @@ To see the SHA-256 value of each key that this app or browser trusts, open **Pre
 
 ## Remove a machine
 
-**Deregister…** in the menu ends everything that runs on the machine and removes the machine from LeapMux. For an SSH machine, the menu has [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) instead. To use the machine again, add it again. [Manage Workers](/docs/self-hosting/managing-workers/) explains what stays on its disk.
+**Deregister…** in the menu ends everything that runs on the machine and removes the machine from LeapMux. For an SSH machine, the menu has [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) instead. To use the machine again, add it again. [Manage Workers](/docs/self-hosting/managing-workers/#remove-a-worker) explains what stays on its disk.
+
+When this is your only machine, you also lose [your workspace titles and the shared memory](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). The dialog then asks you to accept this.
 
 ## Related
 

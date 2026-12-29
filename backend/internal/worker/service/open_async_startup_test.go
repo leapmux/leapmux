@@ -37,7 +37,7 @@ func TestOpenAgent_ReturnsBeforeStartupCompletes(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	workingDir := t.TempDir()
 	startup := holdAgentStartup(t, svc)
-	request := &leapmuxv1.OpenAgentRequest{WorkingDir: workingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+	request := &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: workingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}
 	rpcDone := make(chan struct{})
 	go func() {
 		defer close(rpcDone)
@@ -127,8 +127,10 @@ func TestOpenAgent_DelayedStartupBroadcastsActive(t *testing.T) {
 
 	// Keep startup held until the watcher acknowledges its registration.
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    workingDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Len(t, w.responses, 1)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -181,7 +183,9 @@ func TestOpenAgent_ReplacesTheStartupCatalogForAnExistingWatcher(t *testing.T) {
 		return live, nil
 	})
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -307,8 +311,10 @@ func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -501,8 +507,10 @@ func TestOpenAgent_RawPermissionModeChangedDuringStartupSurvivesActiveBroadcast(
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -911,8 +919,11 @@ func TestOpenAgent_CodexUsesProviderDefaultPermissionMode(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:         t.TempDir(),
+			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			DefaultPermissions: true,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -957,8 +968,10 @@ func TestOpenAgent_ResponseHasNilGitStatus(t *testing.T) {
 	defer close(blocked)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    initRepo(t),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    initRepo(t),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -1190,8 +1203,10 @@ func TestOpenAgent_CatchUpReplaySurfacesStartupMessage(t *testing.T) {
 	defer close(blocked)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    initRepo(t),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    initRepo(t),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Len(t, w.responses, 1)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -1234,8 +1249,10 @@ func TestOpenAgent_ActiveBroadcastCarriesGitStatus(t *testing.T) {
 	startup := holdAgentStartup(t, svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Len(t, w.responses, 1)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -1374,8 +1391,10 @@ func TestOpenAgent_StartupFailurePhaseCarriesGitStatus(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    initRepo(t),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    initRepo(t),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Len(t, w.responses, 1)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -1412,7 +1431,9 @@ func TestOpenAgent_StartupFailureRetainsOpenRowAndError(t *testing.T) {
 		return nil, errors.New(failure)
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -1529,9 +1550,11 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 	repoDir := initRepo(t)
 	branchName := "feature/rollback-label"
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		GitSetup:      createWorktreeSetup(branchName, ""),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			GitSetup:      createWorktreeSetup(branchName, ""),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)

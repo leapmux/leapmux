@@ -1673,7 +1673,7 @@ func TestRunWhoami_OverTabIPCDoesNotCallGetCurrentUserAndEnrichesConcurrently(t 
 				})
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
 				return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-					Workspace: &leapmuxv1.Workspace{Id: "ws-1", Title: "Concurrent Workspace"},
+					Workspace: &leapmuxv1.Workspace{Id: "ws-1"},
 				})
 			default:
 				return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+proc)
@@ -1724,7 +1724,7 @@ func TestRunWhoami_OverTabIPCDoesNotCallGetCurrentUserAndEnrichesConcurrently(t 
 			WorkerID:        "worker-A",
 			UserID:          userid.MustNew("u-spawn"),
 			Hub:             hub,
-			LocalDispatcher: worker,
+			LocalDispatcher: titleDispatcher{titles: newFakeTitles(map[string]string{"ws-1": "Concurrent Workspace"}), next: worker},
 		},
 	})
 	require.NoError(t, err)
@@ -1761,7 +1761,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 			locateDone         atomic.Bool
 			workerCalls        atomic.Int32
 			workerBeforeLocate atomic.Bool
-			workspaceArrived   = make(chan struct{})
+			titlesArrived      = make(chan struct{})
 			workerArrived      = make(chan struct{})
 			workerOnce         sync.Once
 		)
@@ -1781,20 +1781,19 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 							Tab:         &leapmuxv1.TabIdent{TabId: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 						},
 					})
-				case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
-					close(workspaceArrived)
-					select {
-					case <-workerArrived:
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-					return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-						Workspace: &leapmuxv1.Workspace{Id: "ws-empty-wk", Title: "Located Workspace"},
-					})
 				default:
 					return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+proc)
 				}
 			},
+		}
+		titles := newFakeTitles(map[string]string{"ws-empty-wk": "Located Workspace"})
+		titles.before = func(ctx context.Context, _ string) *titleFailure {
+			close(titlesArrived)
+			select {
+			case <-workerArrived:
+			case <-ctx.Done():
+			}
+			return nil
 		}
 		worker := &whoamiConcurrentWorker{
 			onDispatch: func(ctx context.Context, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -1804,7 +1803,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				}
 				workerOnce.Do(func() { close(workerArrived) })
 				select {
-				case <-workspaceArrived:
+				case <-titlesArrived:
 				case <-ctx.Done():
 					_ = rw.SendError(4, ctx.Err().Error())
 					return
@@ -1843,7 +1842,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				WorkerID:        "worker-A",
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
-				LocalDispatcher: worker,
+				LocalDispatcher: titleDispatcher{titles: titles, next: worker},
 			},
 		})
 		require.NoError(t, err)
@@ -1901,7 +1900,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				WorkerID:        "worker-A",
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
-				LocalDispatcher: worker,
+				LocalDispatcher: titleDispatcher{titles: newFakeTitles(nil), next: worker},
 			},
 		})
 		require.NoError(t, err)

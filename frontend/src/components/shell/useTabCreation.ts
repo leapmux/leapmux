@@ -1,6 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor } from 'solid-js'
 import type { AgentInfo, OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { GitSetup } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { LayoutState } from '~/lib/layout'
 import type { DraftOrigin } from '~/stores/draftTabs.store'
@@ -160,8 +161,8 @@ interface CreationObserver {
   resolve: (observed: boolean) => void
 }
 
-function newWorktreeBranch(request: Pick<OpenAgentRequest, 'gitSetup'>): string | undefined {
-  const mode = request.gitSetup?.mode
+function newWorktreeBranch(gitSetup: GitSetup | undefined): string | undefined {
+  const mode = gitSetup?.mode
   return mode?.case === 'createWorktree' ? mode.value.branch : undefined
 }
 
@@ -252,7 +253,9 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
     request.initialAttachments = create(OpenAgentRequestSchema, { initialAttachments }).initialAttachments
   }
   request.creation = undefined
-  request.options = Object.fromEntries(Object.entries(request.options).sort(([left], [right]) => cmpStr(left, right)))
+  // A copy of the settings has no launch, because its source gives every setting.
+  if (request.launch)
+    request.launch.options = Object.fromEntries(Object.entries(request.launch.options).sort(([left], [right]) => cmpStr(left, right)))
   return request
 }
 
@@ -897,7 +900,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
   }
 
   function agentAttempt(input: AgentTabCreation, frame: CreationFrame, request: OpenAgentRequest, operation: CreationOperation): PreparedTabCreation {
-    const expectedWorktreeBranch = newWorktreeBranch(request)
+    const expectedWorktreeBranch = newWorktreeBranch(request.launch?.gitSetup)
     const seedFromActive = input.seedGitFromActiveTab !== false && !expectedWorktreeBranch
     return prepareAttempt({
       origin: input,
@@ -910,18 +913,19 @@ export function useTabCreation(options: UseTabCreationOptions) {
         prepared.expectedWorktreeBranch = expectedWorktreeBranch
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
+        const { launch } = request
         options.metadata.patch(prepared.creation.tabId, {
-          ...(request.agentProvider
-            ? { agentProvider: request.agentProvider }
+          ...(launch?.agentProvider
+            ? { agentProvider: launch.agentProvider }
             : {}),
-          ...(!request.gitSetup && request.workingDir
-            ? { workingDir: request.workingDir }
+          ...(launch && !launch.gitSetup && launch.workingDir
+            ? { workingDir: launch.workingDir }
             : {}),
           ...(request.title
             ? { title: request.title }
             : {}),
         })
-        seedGit(prepared, request.workingDir, seedFromActive)
+        seedGit(prepared, launch?.workingDir ?? '', seedFromActive)
         return async () => {
           const barrier = tileBarrier(prepared.creation.placement)
           if (barrier)
@@ -971,7 +975,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       : undefined
     try {
       const request = clone(OpenTerminalRequestSchema, create(OpenTerminalRequestSchema, input.request))
-      const expectedWorktreeBranch = newWorktreeBranch(request)
+      const expectedWorktreeBranch = newWorktreeBranch(request.gitSetup)
       const seedFromActive = input.seedGitFromActiveTab !== false && !expectedWorktreeBranch
       request.target = { case: undefined }
       const operation = getOperation({
@@ -1011,8 +1015,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
             const publication = validatePublication(prepared, response.publication)
             if (response.terminalId !== prepared.creation.tabId)
               throw new Error('The Worker returned a different terminal identity.')
-            if (preparedIsCurrent(prepared) && !attemptEnded(prepared) && options.metadata.get(prepared.creation.tabId)?.title === undefined)
-              options.metadata.patch(prepared.creation.tabId, { title: response.title })
+            if (preparedIsCurrent(prepared) && !attemptEnded(prepared)) {
+              options.metadata.patch(prepared.creation.tabId, {
+                scratchId: response.scratchId,
+                ...(options.metadata.get(prepared.creation.tabId)?.title === undefined
+                  ? { title: response.title }
+                  : {}),
+              })
+            }
             return publication
           }
         },

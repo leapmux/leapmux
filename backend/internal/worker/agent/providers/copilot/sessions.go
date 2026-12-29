@@ -128,7 +128,7 @@ func readCopilotSession(entry sessionstore.Entry, workingDir string) (agent.Stor
 		// `name` is the CLI's own label: the first prompt until the model
 		// renames the session, and whatever the user typed once `user_named`
 		// is set. Either way it is the string Copilot itself shows.
-		Title:     sessionstore.TrimTitle(ws.Name),
+		Title:     sessionstore.Title(ws.Name),
 		UpdatedAt: updated,
 	}, true
 }

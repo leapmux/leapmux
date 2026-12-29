@@ -38,8 +38,16 @@ import (
 // hooks run only from the next prompt anyway, and an interrupt of the turn
 // withdraws every control request that the turn published, so a question
 // published during the turn could vanish unanswered.
+//
+// ZCode grants each hook and each MCP server of one folder, and it states no
+// grant of another folder. So a new linked worktree of a trusted folder waits for
+// trust again, and a run of an Automation in a new folder works without them.
 
 const hookConfiguration = "hooks"
+
+// mcpConfiguration are the MCP servers of a project in the report of a run. The
+// question states each server with its command instead.
+const mcpConfiguration = "MCP servers"
 
 // zcodeHookReviewKind is the kind of a pending hook review.
 const zcodeHookReviewKind = "workspaceHookReview"
@@ -142,6 +150,23 @@ func (review *zcodeWorkspaceReview) WorkspaceTrusted() (bool, error) {
 		return true, nil
 	}
 	return review.hooks.Pending == 0 && len(review.servers) == 0, nil
+}
+
+// ListsWorkspace returns false, because ZCode states no trust of another folder.
+func (*zcodeWorkspaceReview) ListsWorkspace(string) (bool, error) { return false, nil }
+
+// WorkspaceConfiguration lists the parts of the project that wait for trust.
+func (review *zcodeWorkspaceReview) WorkspaceConfiguration() []string {
+	review.agent.Mu.Lock()
+	defer review.agent.Mu.Unlock()
+	var configuration []string
+	if review.hooks.Pending > 0 {
+		configuration = append(configuration, hookConfiguration)
+	}
+	if len(review.servers) > 0 {
+		configuration = append(configuration, mcpConfiguration)
+	}
+	return configuration
 }
 
 func (review *zcodeWorkspaceReview) TrustWorkspace() error {
@@ -313,6 +338,7 @@ func (a *Agent) readZCodeTrust(identity zcodeSessionObservationIdentity, ready c
 	}
 	review, configuration := buildWorkspaceReview(admissions, statuses, declinedMCP, declinedHooks)
 	review.agent, review.sessionID = a, identity.sessionID
+	review.question.Run = a.runTrust
 
 	a.Mu.Lock()
 	if !a.zcodeSessionLifetimeCurrentLocked(identity) || a.trustRead != ready || len(configuration) == 0 {
@@ -474,7 +500,7 @@ func (a *Agent) trustZCodeHooks(sessionID string, admission zcodeAdmission) erro
 		return err
 	}
 	if review.SessionID != sessionID || admission.Identity != "" && review.WorkspaceIdentity != admission.Identity {
-		return errors.New("ZCode returned a hook review for another workspace or session")
+		return errors.New("ZCode returned a hook review for another folder or session")
 	}
 	if ids := review.pendingItemIDs(); len(ids) > 0 {
 		ack, err = a.sendZCodeCommand(zcodeCommandEnvelope{

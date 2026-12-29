@@ -3,7 +3,7 @@ title: "Adicionar uma máquina por SSH"
 description: "Rode agentes e terminais em uma máquina Linux ou Mac que você acessa com ssh. O LeapMux copia a si mesmo para ela; não é preciso instalar nada nela antes."
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 Conecte uma máquina que você consegue acessar com `ssh` e rode agentes e terminais nela. Você não precisa instalar o LeapMux nela antes, porque o LeapMux copia a si mesmo para a máquina.
@@ -92,6 +92,8 @@ Escolha a ação no menu da máquina:
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** encerra os agentes e terminais em uma máquina conectada. Para mantê-los, desmarque **Deregister linked LeapMux Worker** na caixa de diálogo. Se a máquina não estiver conectada, os agentes dela continuam em execução onde você não pode vê-los. Selecione **Stop remote Worker daemon** para encerrá-los.
+
+Se esta for a sua única máquina, ao removê-la você também perderá [os títulos dos seus workspaces e a memória compartilhada](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 {{< /callout >}}
 
 ## Atualizar o LeapMux na máquina {#update-leapmux-on-the-machine}

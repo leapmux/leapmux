@@ -111,7 +111,7 @@ Publish files from a tab on the Worker that holds the group.`,
 
 func newArtifactGroupCreateCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
-		Use: "create", Short: "Create an empty artifact group or an empty subgroup", Mutates: true,
+		Use: "create", Aliases: []string{"new"}, Short: "Create an empty artifact group or an empty subgroup", Mutates: true,
 		Long: `Create an empty artifact group. Add artifacts to it later with the --group flag of
 "leapmux artifact publish", or with "leapmux artifact group revise".
 

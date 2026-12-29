@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	queries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
@@ -242,6 +244,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "CountAgentMessagesBySpanIDAndSource",
+			index: "idx_messages_span_id",
+			run: func(t *testing.T) {
+				count, err := q.CountAgentMessagesBySpanIDAndSource(t.Context(),
+					queries.CountAgentMessagesBySpanIDAndSourceParams{
+						AgentID: "agent", SpanID: "call",
+						Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+					})
+				require.NoError(t, err)
+				require.Zero(t, count)
+			},
+		},
+		{
 			name:  "ListLandmarksByAgentID",
 			index: "idx_messages_landmark",
 			run: func(t *testing.T) {
@@ -398,6 +413,94 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			forbid: "USE TEMP B-TREE FOR ORDER BY",
 			run: func(t *testing.T) {
 				rows, err := q.ListUnackedTabAttention(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:   "ListDueTabAttentionSnoozes",
+			index:  "idx_tab_attention_snoozed",
+			seek:   "SEARCH tab_attention USING INDEX idx_tab_attention_snoozed",
+			forbid: "SCAN tab_attention",
+			run: func(t *testing.T) {
+				rows, err := q.ListDueTabAttentionSnoozes(t.Context(), sqltime.SQLiteNullTimeOf(time.Now()))
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:   "NextTabAttentionSnoozeDeadline",
+			index:  "idx_tab_attention_snoozed",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run: func(t *testing.T) {
+				_, err := q.NextTabAttentionSnoozeDeadline(t.Context())
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
+		{
+			name:  "GetRunOfTab",
+			index: "idx_automation_runs_agent",
+			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_agent (agent_id=?)",
+			run: func(t *testing.T) {
+				_, err := q.GetRunOfTab(t.Context(), "tab")
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
+		{
+			name:  "ListRootAgentIDsForResume",
+			index: "idx_automation_runs_agent",
+			seek:  "SEARCH r USING INDEX idx_automation_runs_agent (agent_id=?)",
+			run: func(t *testing.T) {
+				_, err := q.ListRootAgentIDsForResume(t.Context())
+				require.NoError(t, err)
+			},
+		},
+		{
+			name:  "ListOpenRuns",
+			index: "idx_automation_runs_open",
+			seek:  "SCAN automation_runs USING INDEX idx_automation_runs_open",
+			run: func(t *testing.T) {
+				rows, err := q.ListOpenRuns(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListOpenRunsOfAutomation",
+			index: "idx_automation_runs_open",
+			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_open (automation_id=?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListOpenRunsOfAutomation(t.Context(), "automation")
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListRunsWithAlert",
+			index: "idx_automation_runs_alert",
+			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_alert (automation_id=?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListRunsWithAlert(t.Context(), "automation")
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListOpenAgentIDsOfAutomation",
+			index: "idx_automation_runs_agent",
+			seek:  "SEARCH r EXISTS USING INDEX idx_automation_runs_agent (agent_id=?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListOpenAgentIDsOfAutomation(t.Context(), "automation")
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListOpenTerminalIDsOfAutomation",
+			index: "idx_automation_runs_agent",
+			seek:  "SEARCH r EXISTS USING INDEX idx_automation_runs_agent (agent_id=?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListOpenTerminalIDsOfAutomation(t.Context(), "automation")
 				require.NoError(t, err)
 				require.Empty(t, rows)
 			},
@@ -616,7 +719,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, errors.Join(rows.Err(), rows.Close()))
-	require.Len(t, terms, 8, "the schema declares inequality-family partial indexes on eight tables")
+	require.Len(t, terms, 9, "the schema declares inequality-family partial indexes on nine tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

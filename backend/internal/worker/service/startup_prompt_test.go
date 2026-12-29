@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -152,8 +153,10 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		},
 	}, openWriter)
 	require.Empty(t, openWriter.errors)
 	require.Len(t, openWriter.responses, 1)
@@ -271,8 +274,10 @@ func TestStartupPrompt_CancelFailsStartup(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		},
 	}, openWriter)
 	require.Empty(t, openWriter.errors)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -386,8 +391,10 @@ func TestStartupPrompt_RejectsInvalidRequests(t *testing.T) {
 	}
 	openW := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		},
 	}, openW)
 	require.Empty(t, openW.errors)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -449,8 +456,10 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		}
 
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			},
 		}, openW)
 		require.Empty(t, openW.errors)
 		var openResp leapmuxv1.OpenAgentResponse
@@ -478,6 +487,13 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		defer drainAllInFlight(svc)
 		defer svc.AgentStartup.cancelPendingPromptsForShutdown()
 		var openStarts atomic.Int32
+		// The start of a program also publishes the activity of its agent, from a goroutine of its own.
+		activityPublished := make(chan string, 8)
+		publishActivity := svc.Output.onActivityPublished
+		svc.Output.SetActivityPublishedFunc(func(agentID string, decision activityPublishDecision) {
+			publishActivity(agentID, decision)
+			activityPublished <- agentID
+		})
 		openConfirmErr := make(chan error, 1)
 		coldConfirmErr := make(chan error, 1)
 		// The launch of the open agent waits for openProceed, so the test can hold the
@@ -515,8 +531,10 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 
 		// 1. OpenAgent parked in ConfirmStartupPrompt.
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			},
 		}, openW)
 		require.Empty(t, openW.errors)
 		var openResp leapmuxv1.OpenAgentResponse
@@ -528,6 +546,8 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		// The lock covers one of the stripes that every publish shares, so the test releases it
 		// before any other agent publishes.
 		<-openEntered
+		// The bus keeps the order, so this STARTING is in front of the prompt broadcast in the recorder.
+		require.Equal(t, openAgentID, testutil.Receive(t, activityPublished, "the activity of the open agent"))
 		releasePromptPublish := sync.OnceFunc(svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, openAgentID))
 		defer releasePromptPublish()
 		openProceed()
@@ -995,8 +1015,10 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		}
 
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+			},
 		}, openW)
 		require.Empty(t, openW.errors)
 		var openResp leapmuxv1.OpenAgentResponse
@@ -1636,8 +1658,10 @@ func TestStartupPrompt_ShutdownAfterResolveRefusesProceed(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		},
 	}, openWriter)
 	require.Empty(t, openWriter.errors)
 	var openResp leapmuxv1.OpenAgentResponse
@@ -1672,7 +1696,11 @@ func TestStartupPrompt_ShutdownAfterResolveRefusesProceed(t *testing.T) {
 		PromptId: pending.GetPromptId(),
 		Proceed:  true,
 	}, w)
-	require.Empty(t, w.errors)
+	// Another event of the agent can carry the prompt before the confirmer looked for an interruption. The
+	// confirmer then takes the prompt back by itself, and the answer finds none.
+	for _, answer := range w.errors {
+		require.Equal(t, errStartupPromptNotFound.Error(), answer.message)
+	}
 
 	res := <-resultCh
 	assert.False(t, res.proceed)
@@ -1746,7 +1774,8 @@ func TestStartupPrompt_RelaunchPostProceedCancelsContextOnClose(t *testing.T) {
 	assert.ErrorIs(t, restartErr, errAgentClosedDuringLaunch)
 }
 
-func TestAgentInputQueueDispatch_ClassifiesWorkerShuttingDownAsNotReady(t *testing.T) {
+// The input goes back to the queue without a pause, so the next Worker delivers it.
+func TestAgentInputQueueDispatch_ReturnsTheInputWhenTheWorkerStops(t *testing.T) {
 	t.Parallel()
 
 	for _, kind := range []leapmuxv1.AgentInputKind{
@@ -1785,8 +1814,7 @@ func TestAgentInputQueueDispatch_ClassifiesWorkerShuttingDownAsNotReady(t *testi
 			require.Error(t, err)
 			var deliveryErr *inputqueue.DeliveryError
 			require.ErrorAs(t, err, &deliveryErr, "errWorkerShuttingDown must be classified as a DeliveryError")
-			assert.Equal(t, inputqueue.DispatchNotReady, deliveryErr.Outcome,
-				"Worker shutdown must yield DispatchNotReady rather than DispatchFailed")
+			assert.Equal(t, inputqueue.DispatchPending, deliveryErr.Outcome)
 		})
 	}
 }

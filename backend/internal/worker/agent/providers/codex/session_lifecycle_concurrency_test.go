@@ -190,7 +190,7 @@ func TestCodexThreadPublicationUsesTheReplacementSession(t *testing.T) {
 	sink.onState = func() {
 		feedCodexLines(a, `{"method":"warning","params":{"threadId":"fresh-thread","message":"A new session warning"}}`)
 	}
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	notices := sink.PersistedNotifications()
 	require.Len(t, notices, 1)
@@ -329,7 +329,7 @@ func TestCodexRetryNeverSendsInputToAThreadThatAClearRetired(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- retry.Start() }()
 	<-sink.entered
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 	finish()
 	require.ErrorIs(t, <-done, errCodexTurnRetryCancelled)
@@ -383,7 +383,7 @@ func TestCodexRetryFailureCannotEnterAReplacementSession(t *testing.T) {
 		close(replied)
 	}()
 	<-pending.done
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 	unlock()
 	require.Error(t, <-done)
@@ -412,7 +412,7 @@ func TestCodexClearReturnsBeforeRetiredThreadCleanup(t *testing.T) {
 	a.threadID = "old-thread"
 	done := make(chan error, 1)
 	go func() {
-		_, err := a.ClearContext()
+		_, err := a.ClearContext("")
 		done <- err
 	}()
 	<-entered

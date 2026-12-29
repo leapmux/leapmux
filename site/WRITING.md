@@ -77,9 +77,14 @@ shows each command that its reader types, and it links to the owner for the rest
 | The permission mode of a new agent, for each agent | `site/data/agent_notes.yaml` |
 | The Hermes gateway | `agents/hermes-gateway.md` |
 | The folder in which a new tab starts | `workspace/tabs.md` |
+| The list of tabs that need the user, the snooze, and the turn-end sound | `workspace/attention.md` |
+| Where LeapMux keeps the memory and the titles, what a new machine needs, and what the removal of a machine loses | `workspace/shared-memory.md` |
+| The levels, the modes, the roles, and the import of the shared memory | `workspace/shared-memory.md` |
+| What the archive and the deletion of a workspace keep | `workspace/archive-and-delete.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Artifact groups, the gallery, and how to publish a folder | `workspace/artifact-groups.md` |
+| Creating Automations, checks and conditions, runs, cleanup, and agent edits | `automations/create-an-automation.md`, `automations/checks.md`, `automations/runs.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
 | Tunnels | `machines/tunnels.md` |
 | Registration of a Worker by its user, and what to do when it fails | `machines/outbound-worker.md` |
@@ -98,6 +103,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | A changed Worker key, and key pins | `machines/workers.md` |
 | Setup of the `leapmux` command and the skills (developer tools) | `cli/developer-tools.md` |
 | What an agent must know to use the `leapmux` command | `skills/leapmux/`: `SKILL.md` for the rules that each use needs, and `references/` for the rest |
+| How an agent writes, tests, and troubleshoots an Automation | `skills/leapmux-automations/`: `SKILL.md` for the workflow and rules, and `references/checks.md` for tested check commands and complete YAML files |
 | A difference of one agent | The feature matrix data (`frontend/tests/e2e/feature-matrix/checklist.json`), or `site/data/agent_notes.yaml` for a fact that belongs to no feature |
 
 Write a value that the build can supply with its shortcode, never by hand:
@@ -161,12 +167,15 @@ of the last column. Run it with `bun test scripts/site-prose.test.mjs`.
 | launcher | The form that opens an agent, a terminal, or a browser tab | |
 | composer | The message box below a chat. Define it where a new reader meets it first | "prompt box", "chat box" |
 | workspace, tab, tile, floating window | The parts of the window | "canvas", "tab kind" |
-| project folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder |
+| working folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder, "project folder" |
 | checkout | A directory with a working copy of a repository: the main checkout or a linked worktree | |
 | turn | The work of an agent from your message to its last reply | |
+| shared memory, entry, instructions | The memory of the agents in LeapMux, one fact in it, and the rules that only the user writes | "memory" alone where it can mean RAM, "note" for an entry |
+| role | A job that the user defines for agents | "persona", "profile" |
 | config file | The YAML file of a Hub or a Worker | "configuration file" |
 | approval prompt, question | What an agent asks you above the composer | "control banner", "control request" |
 | tab in LeapMux | Where an agent or a script runs with its own credentials | "managed tab", "spawned tab" |
+| Automation, branch prefix, condition, event, run | Recurring tasks on a Worker, their branch names, **Only if** commands, triggers, and executions | "hook", "bot" for an Automation |
 
 The check also rejects three words everywhere. "Playbook" is an idiom.
 "Zero-knowledge" is a wrong claim about the Hub. "Sidecar" is an internal word

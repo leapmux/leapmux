@@ -62,15 +62,6 @@ func registerArtifactHandler[T any, PT decodedRequest[T], R proto.Message](
 	})
 }
 
-type rpcStatusError struct {
-	code    codes.Code
-	message string
-	domain  leapmuxv1.RpcErrorDomain
-	reason  leapmuxv1.RpcErrorReason
-}
-
-func (e *rpcStatusError) Error() string { return e.message }
-
 func artifactInvalid(message string) error {
 	return &rpcStatusError{
 		code:    codes.InvalidArgument,

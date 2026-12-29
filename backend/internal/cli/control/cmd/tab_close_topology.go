@@ -291,7 +291,7 @@ func closePlannedTabs(s *session, lc *layoutCall, topology tabCloseTopology, nat
 	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		return nil, err
 	}
-	results := finishPlannedTabClose(s.ctx, lc, topology, string(action), review.BusyOverride)
+	results := finishPlannedTabClose(s.ctx, lc, topology, action.answer(), string(action), review.BusyOverride)
 	for _, row := range results {
 		if hint := nativeHints[row.ID]; hint != "" {
 			row.InspectHint = hint
@@ -530,7 +530,10 @@ func addNativeCloseDescendants(s *session, state *layoutSnapshot, selected []tab
 	return hints
 }
 
-func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabCloseTopology, action string, busyOverride bool) []*tabCloseResult {
+// finishPlannedTabClose closes the tabs on their Workers after the Hub accepted
+// the close. answer is what the user said about their worktrees, and shown is
+// what the result says about them.
+func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabCloseTopology, answer leapmuxv1.WorktreeAction, shown string, busyOverride bool) []*tabCloseResult {
 	refs := topology.all()
 	out := make([]*tabCloseResult, 0, len(refs))
 	results := make(map[string]*tabCloseResult, len(refs))
@@ -557,9 +560,9 @@ func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabClos
 					tabsGroup.Go(func() error {
 						resp, err := dispatchWorkerClose(ctx, func(method string, in, out proto.Message) error {
 							return w.Call(ctx, method, in, out)
-						}, watch, host, tab.TabID, tab.TabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+						}, watch, host, tab.TabID, tab.TabType, answer)
 						resultsMu.Lock()
-						results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, resp, err)
+						results[tab.TabID] = topologyCloseResult(tab, shown, busyOverride, resp, err)
 						resultsMu.Unlock()
 						return nil
 					})
@@ -569,7 +572,7 @@ func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabClos
 			if channelErr != nil {
 				resultsMu.Lock()
 				for _, tab := range tabs {
-					results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, nil, channelErr)
+					results[tab.TabID] = topologyCloseResult(tab, shown, busyOverride, nil, channelErr)
 				}
 				resultsMu.Unlock()
 			}
@@ -578,7 +581,7 @@ func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabClos
 	}
 	_ = workersGroup.Wait()
 	for _, tab := range workerless {
-		results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, nil, errors.New("the tab has no reachable Worker"))
+		results[tab.TabID] = topologyCloseResult(tab, shown, busyOverride, nil, errors.New("the tab has no reachable Worker"))
 	}
 	for _, tab := range topology.native {
 		results[tab.TabID] = &tabCloseResult{ID: tab.TabID, Type: resolve.TabTypeWireName(tab.TabType), Status: "ok", Tombstoned: true}
@@ -614,5 +617,6 @@ func submitStructuralTabClose(lc *layoutCall, topology tabCloseTopology, cmd *le
 	if err := lc.submitCloseCommand(cmd, topology.all()); err != nil {
 		return nil, err
 	}
-	return finishPlannedTabClose(lc.ctx, lc, topology, string(closeWorktreeKeep), busyOverride), nil
+	// These commands have no option for the worktrees. They stay, but the user did not say so.
+	return finishPlannedTabClose(lc.ctx, lc, topology, closeWorktreeUnspecified.answer(), string(closeWorktreeKeep), busyOverride), nil
 }

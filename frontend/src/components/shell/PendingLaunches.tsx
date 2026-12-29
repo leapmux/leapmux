@@ -20,8 +20,10 @@ export function PendingLaunches(props: { launcher: Launcher }) {
             const targetId = createUniqueId()
             const blocked = () => props.launcher.workspaceBlock(draft)
             const location = () => {
+              if (draft.scratch)
+                return 'Scratch'
               if (draft.mode === 'agent')
-                return draft.forms.agent.scratch ? 'Scratch' : draft.forms.agent.workingDir
+                return draft.forms.agent.workingDir
               if (draft.mode === 'terminal')
                 return draft.forms.terminal.workingDir
               if (draft.mode === 'browser')

@@ -1,6 +1,10 @@
 package qoder
 
 import (
+	"encoding/json"
+	"slices"
+	"strings"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -43,7 +47,123 @@ func (qoderProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	if elicitation, ok := qoderElicitation(input.Payload); ok {
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: elicitation}}
 	}
-	return providerkit.ClaudeShapedToolPrompt(input.Payload, qoderPermissionOptions())
+	prompt := providerkit.ClaudeShapedToolPrompt(input.Payload, qoderPermissionOptions())
+	if permission := prompt.GetPermission(); permission != nil {
+		rawRequest := providerkit.RawFields(input.Payload)["request"]
+		request := providerkit.RawFields(rawRequest)
+		permission.Reason = providerkit.ObjectString(request, "decision_reason")
+		permission.FileChanges = qoderFileChanges(permission, input.Payload)
+		qoderApplyRequestMetadata(permission, rawRequest)
+	}
+	return prompt
+}
+
+// qoderDetailsEdit and qoderDetailsExec are the known details types of a Qoder permission request.
+const (
+	qoderDetailsEdit = "edit"
+	qoderDetailsExec = "exec"
+)
+
+// qoderPermissionKnownFields are the routine envelope members of a Qoder can_use_tool request.
+var qoderPermissionKnownFields = []string{
+	"subtype", "tool_name", "input", "tool_use_id", "decision_reason",
+	"permission_suggestions", "permission_kind", "title", "description", "display_name",
+}
+
+// qoderExecDetailsFields are the routine members of a details.type == "exec" object that repeat
+// the parsed shell command summary.
+var qoderExecDetailsFields = []string{
+	"type", "title", "rootCommand", "rootCommands", "commands", "description", "systemMessage",
+}
+
+// qoderApplyRequestMetadata projects Qoder's exec details and any unknown request-level fields
+// into the permission prompt so security metadata and command mismatches stay visible.
+func qoderApplyRequestMetadata(permission *leapmuxv1.PermissionPrompt, rawRequest json.RawMessage) {
+	request := providerkit.RawFields(rawRequest)
+	rawDetails := request["details"]
+	details := providerkit.RawFields(rawDetails)
+	detailsType := providerkit.ObjectString(details, "type")
+
+	known := qoderPermissionKnownFields
+	var execExtra *providerkit.OrderedObject
+	switch detailsType {
+	case qoderDetailsEdit:
+		if providerkit.ObjectString(details, "filePath") != "" && providerkit.ObjectString(details, "fileDiff") != "" {
+			known = append(slices.Clip(known), "details")
+		}
+	case qoderDetailsExec:
+		known = append(slices.Clip(known), "details")
+		if msg := strings.TrimSpace(providerkit.ObjectString(details, "systemMessage")); msg != "" {
+			if permission.Reason == "" {
+				permission.Reason = msg
+			} else if permission.Reason != msg {
+				permission.Reason += " " + msg
+			}
+		}
+		rest := providerkit.ReadOrderedObject(rawDetails)
+		if cmd, isText := providerkit.RawString(rest.Get("command")); isText && (cmd == "" || cmd == permission.GetCommand()) {
+			rest.Delete("command")
+		}
+		rest.Delete(qoderExecDetailsFields...)
+		rest.DeleteEmpty()
+		if len(rest.Keys()) > 0 {
+			execExtra = rest
+		}
+	}
+
+	other := providerkit.OtherMembers(rawRequest, known...)
+	if execExtra != nil {
+		other.SetBeside("details", execExtra.Encode())
+	}
+	if len(other.Keys()) == 0 {
+		return
+	}
+	if permission.FileChanges != nil {
+		providerkit.AddToFileChanges(permission.FileChanges, nil, other)
+	} else {
+		permission.Call = &leapmuxv1.PermissionCall{InputJson: string(providerkit.PermissionInput(nil, json.RawMessage(permission.GetInputJson()), other))}
+	}
+}
+
+// qoderDetailsFields are the members of such details that the prompt shows, or that say nothing more than the difference:
+// other forms of the path, the two whole texts, and the numbers of the changed lines.
+var qoderDetailsFields = []string{"type", "title", "fileName", "filePath", "displayPath", "fileDiff", "originalContent", "newContent", "diffStat"}
+
+// qoderFileChanges puts the difference that Qoder made from the file on the disk in place of the texts of the arguments.
+// It also has the text that a write replaces, and the old text of a notebook cell. A request with such a difference
+// changes a file, whatever its tool is.
+func qoderFileChanges(permission *leapmuxv1.PermissionPrompt, payload []byte) *leapmuxv1.RequestedFileChanges {
+	requested := permission.GetFileChanges()
+	raw := providerkit.RawFields(providerkit.RawFields(payload)["request"])["details"]
+	details := providerkit.RawFields(raw)
+	path, hunks := providerkit.ObjectString(details, "filePath"), providerkit.ObjectString(details, "fileDiff")
+	if providerkit.ObjectString(details, "type") != qoderDetailsEdit || path == "" || hunks == "" {
+		return requested
+	}
+	shown := &leapmuxv1.RequestedFileChange_Hunks{Hunks: hunks}
+	difference := &leapmuxv1.RequestedFileChange{Path: path, Operation: leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT, Text: shown}
+	// A file that does not exist has null here, and an empty file has an empty text.
+	if providerkit.RawKindOf(details["originalContent"]) == providerkit.RawNull {
+		difference.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_ADD
+	}
+	// The arguments can be compared with the whole texts, and not with the hunks. The user sees the hunks.
+	if after, stated := providerkit.RawString(details["newContent"]); stated {
+		difference.Text = &leapmuxv1.RequestedFileChange_Replacement{Replacement: &leapmuxv1.TextReplacement{Before: providerkit.ObjectString(details, "originalContent"), After: after}}
+	}
+	requested = providerkit.FileChangesWithDifferences(requested, []*leapmuxv1.RequestedFileChange{difference}, json.RawMessage(permission.GetInputJson()))
+	difference.Text = shown
+	rest := providerkit.ReadOrderedObject(raw)
+	rest.Delete(qoderDetailsFields...)
+	rest.DeleteEmpty()
+	if text := rest.Text(); text != "" {
+		providerkit.AddOtherArgument(requested, "details", json.RawMessage(text))
+	}
+	return requested
+}
+
+// ShellCommandOf returns the command of the Bash tool.
+func (qoderProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
 }
 
 // qoderElicitation reads an MCP elicitation that Qoder relays on its control

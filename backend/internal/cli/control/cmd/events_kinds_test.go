@@ -21,12 +21,14 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 		"tab":          sourceHub,
 		"agent":        sourceWorker,
 		"terminal":     sourceWorker,
+		"automation":   sourceWorker,
 		"notification": sourceWorker,
 		"stream":       sourceStream,
 	}
-	workerTabKinds := map[string]bool{
-		kindTabRenamed: true,
-		kindTabStatus:  true,
+	workerKinds := map[string]bool{
+		kindWorkspaceRenamed: true,
+		kindTabRenamed:       true,
+		kindTabStatus:        true,
 	}
 	seen := map[string]bool{}
 	for _, k := range eventKinds {
@@ -34,7 +36,7 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 		assert.False(t, seen[k.name], "%s appears twice", k.name)
 		seen[k.name] = true
 		source, known := familySource[kindFamily(k.name)]
-		if workerTabKinds[k.name] {
+		if workerKinds[k.name] {
 			source = sourceWorker
 		}
 		if assert.True(t, known, "%s has an unknown family", k.name) {
@@ -45,7 +47,7 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 			assert.False(t, k.reconciled, "%s is the stream's own, which no gap loses", k.name)
 		}
 	}
-	assert.Equal(t, []string{"workspace", "tab", "agent", "terminal", "notification", "stream"}, eventFamilies())
+	assert.Equal(t, []string{"workspace", "tab", "agent", "terminal", "automation", "notification", "stream"}, eventFamilies())
 }
 
 // Every kind that the code prints is in the table, so the help, the
@@ -53,11 +55,12 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 func TestEventKinds_TheTableHoldsEveryKindThatTheStreamPrints(t *testing.T) {
 	t.Parallel()
 	printed := []string{
-		kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted,
+		kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceArchived, kindWorkspaceUnarchived, kindWorkspaceDeleted,
 		kindTabOpened, kindTabClosed, kindTabMoved, kindTabRenamed, kindTabStatus,
 		kindAgentActivity, kindAgentStatus, kindAgentTurnEnd, kindAgentRequest, kindAgentRequestEnded,
 		kindAgentTodos, kindAgentBackgroundTasks, kindAgentGoal, kindAgentQueue,
 		kindTerminalStatus, kindTerminalTitle, kindTerminalBell, kindTerminalNotification, kindTerminalProgress, kindTerminalExit,
+		kindAutomationCreated, kindAutomationRunStarted, kindAutomationRunEnded, kindAutomationCheckFailed, kindAutomationConditionFailed,
 		kindNotificationCreated, kindNotificationCleared,
 		kindStreamReady, kindStreamUnavailable, kindStreamGap, kindStreamHeartbeat, kindStreamRetired,
 	}
@@ -109,19 +112,20 @@ func TestParseKindFilter(t *testing.T) {
 }
 
 func TestLostKinds(t *testing.T) {
-	assert.Equal(t, []string{kindWorkspaceRenamed}, lostKinds(sourceHub, false),
-		"a snapshot restores the tabs and the workspaces, but not a title")
+	assert.Empty(t, lostKinds(sourceHub, false), "a snapshot restores the tabs and the workspaces")
 	assert.Equal(t, []string{
 		kindTabRenamed, kindTabStatus,
 		kindAgentTurnEnd, kindAgentRequest, kindAgentRequestEnded, kindAgentTodos, kindAgentBackgroundTasks,
 		kindAgentGoal, kindAgentQueue,
 		kindTerminalStatus, kindTerminalTitle, kindTerminalBell, kindTerminalNotification, kindTerminalProgress, kindTerminalExit,
+		kindAutomationCreated, kindAutomationRunStarted, kindAutomationRunEnded, kindAutomationCheckFailed, kindAutomationConditionFailed,
 		kindNotificationCreated, kindNotificationCleared,
 	}, lostKinds(sourceWorker, false))
 	withLevels := lostKinds(sourceWorker, true)
 	assert.Contains(t, withLevels, kindAgentActivity, "a failed read loses the activity too")
 	assert.Contains(t, withLevels, kindAgentStatus)
-	assert.Len(t, withLevels, len(lostKinds(sourceWorker, false))+2)
+	assert.Contains(t, withLevels, kindWorkspaceRenamed)
+	assert.Len(t, withLevels, len(lostKinds(sourceWorker, false))+3)
 }
 
 func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
@@ -137,12 +141,18 @@ func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
 
 func TestEventKinds_ReplayJournalCapabilities(t *testing.T) {
 	liveOnly := map[string]bool{
+		kindWorkspaceRenamed:    true,
+		kindWorkspaceArchived:   true,
+		kindWorkspaceUnarchived: true,
 		kindTabRenamed:          true,
 		kindTabStatus:           true,
 		kindAgentGoal:           true,
 		kindAgentQueue:          true,
 		kindNotificationCreated: true,
 		kindNotificationCleared: true,
+
+		kindAutomationCreated: true, kindAutomationRunStarted: true, kindAutomationRunEnded: true,
+		kindAutomationCheckFailed: true, kindAutomationConditionFailed: true,
 	}
 	for _, k := range eventKinds {
 		switch {
@@ -191,7 +201,7 @@ func TestValidateCheckpointFilters(t *testing.T) {
 		assert.Contains(t, kinds, kindAgentRequest)
 	})
 
-	for _, liveOnly := range []string{"tab.renamed", "tab.status", "notification", "notification.created", "agent.goal", "agent.queue"} {
+	for _, liveOnly := range []string{"workspace.renamed", "tab.renamed", "tab.status", "notification", "notification.created", "agent.goal", "agent.queue", "automation", "automation.run_ended"} {
 		t.Run("rejects live-only selection "+liveOnly+" across all checkpoint scopes", func(t *testing.T) {
 			f := mustFilter(t, liveOnly)
 			for _, err := range []error{

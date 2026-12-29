@@ -2,7 +2,7 @@
 title: "Artifact Groups"
 description: "Keep related screenshots, reports, and tables of an agent in one group. Step through its gallery, download it as a ZIP file, and publish a folder."
 type: docs
-weight: 11
+weight: 12
 ---
 
 An **artifact group** is a folder of related [artifacts](/docs/workspace/artifacts/), such as the screenshots and the report of one test run. It can hold subgroups, and each artifact in it keeps its own versions.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // proxyBehavior states what the test proxy does with the Hub's response.
@@ -191,7 +193,7 @@ func TestConnectorClient_FailsOnATruncatedResponse(t *testing.T) {
 func TestDeregister_SucceedsThroughAProxyThatForwardsOverHTTP1(t *testing.T) {
 	proxied := startProxiedHub(t, &connectorHub{}, forwardOverHTTP1)
 
-	require.NoError(t, Deregister(testutil.DeadlineContext(t), proxied.endpoint, "worker-token"))
+	require.NoError(t, Deregister(testutil.DeadlineContext(t), proxied.endpoint, "worker-token", false))
 	assert.Equal(t, []string{"application/proto"}, proxied.seenContentTypes())
 }
 
@@ -355,4 +357,55 @@ func TestConnectorPublicationCallsCarryImmutableDescriptor(t *testing.T) {
 	require.Len(t, call.tabs, 2)
 	assert.True(t, proto.Equal(file, call.tabs[0]))
 	assert.True(t, proto.Equal(agent, call.tabs[1]))
+}
+
+type automationWorkspacesHub struct {
+	leapmuxv1connect.UnimplementedWorkerConnectorServiceHandler
+	created, deleted []string
+	// parts has the number of workspaces of each list.
+	parts []int
+}
+
+func (h *automationWorkspacesHub) CreateAutomationWorkspace(_ context.Context, r *leapmuxv1.CreateAutomationWorkspaceRequest) (*emptypb.Empty, error) {
+	h.created = append(h.created, r.GetWorkspaceId())
+	return &emptypb.Empty{}, nil
+}
+
+func (h *automationWorkspacesHub) DeleteAutomationWorkspace(_ context.Context, r *leapmuxv1.DeleteAutomationWorkspaceRequest) (*emptypb.Empty, error) {
+	h.deleted = append(h.deleted, r.GetWorkspaceId())
+	return nil, connect.NewError(connect.CodeNotFound, "this user has no such workspace of an Automation")
+}
+
+func (h *automationWorkspacesHub) ListAutomationWorkspaces(_ context.Context, r *leapmuxv1.ListAutomationWorkspacesRequest) (*leapmuxv1.ListAutomationWorkspacesResponse, error) {
+	h.parts = append(h.parts, len(r.GetWorkspaceIds()))
+	return &leapmuxv1.ListAutomationWorkspacesResponse{Workspaces: []*leapmuxv1.AutomationWorkspace{{WorkspaceId: r.GetWorkspaceIds()[0]}}}, nil
+}
+
+// The Hub takes at most 1,000 workspaces in one list, and the Worker can have more.
+func TestAutomationWorkspaceCalls(t *testing.T) {
+	hub := &automationWorkspacesHub{}
+	proxy := startProxiedHub(t, hub, forwardOverHTTP1)
+	client := &Client{connector: newConnectorClient(proxy.endpoint)}
+	ctx := testutil.DeadlineContext(t)
+	require.NoError(t, client.CreateAutomationWorkspace(ctx, "worker-token", "one"))
+	assert.Equal(t, []string{"one"}, hub.created)
+	require.Equal(t, connect.CodeNotFound, connect.CodeOf(client.DeleteAutomationWorkspace(ctx, "worker-token", "two")))
+	assert.Equal(t, []string{"two"}, hub.deleted)
+
+	ids := make([]string, 2001)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+	}
+	listed, err := client.ListAutomationWorkspaces(ctx, "worker-token", ids)
+	require.NoError(t, err)
+	assert.Equal(t, []int{1000, 1000, 1}, hub.parts)
+	require.Len(t, listed, 3)
+	assert.Equal(t, "2000", listed[2].GetWorkspaceId())
+	for _, call := range []func() error{
+		func() error { return client.CreateAutomationWorkspace(ctx, "", "one") },
+		func() error { return client.DeleteAutomationWorkspace(ctx, "", "one") },
+		func() error { _, err := client.ListAutomationWorkspaces(ctx, "", ids); return err },
+	} {
+		require.ErrorContains(t, call(), "no Hub credential")
+	}
 }

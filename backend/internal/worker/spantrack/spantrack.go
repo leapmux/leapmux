@@ -91,6 +91,7 @@ type pendingSpan struct {
 }
 
 // SpanTracker manages hierarchical span state for an agent's message threading.
+// It also knows which tool calls run, and the row that opened each one (calls.go).
 type SpanTracker struct {
 	mu              sync.Mutex
 	spans           []ActiveSpan
@@ -101,6 +102,7 @@ type SpanTracker struct {
 	pending         *pendingSpan      // color reserved by ReserveSpanColor; consumed by matching OpenSpan.
 	rng             *rand.Rand        // lazy-initialized random source for color choice; tests inject directly.
 	deck            []int             // shuffled draw pile for primary-rule color selection; refilled when empty.
+	calls           map[string]*Call  // tool-call ID → the run of the call that did not end (calls.go).
 }
 
 // FrozenSpanTracker retains immutable geometry without retaining a random source.
@@ -406,6 +408,7 @@ func (t *SpanTracker) Reset() bool {
 	t.closedSpanTypes = nil
 	clear(t.parentMap)
 	t.closedParents = nil
+	clear(t.calls)
 	return wasNonEmpty
 }
 
@@ -549,10 +552,12 @@ func (t *SpanTracker) closeSpanLocked(spanID string) bool {
 //
 // A caller that takes a span back while its tool call KEEPS RUNNING -- a spawn
 // recognized late -- calls this too. The column is freed either way; nothing
-// downstream distinguishes "ended" from "given back".
+// downstream distinguishes "ended" from "given back". So the call of the span
+// counts as ended, and RunningCall no longer returns it.
 func (t *SpanTracker) CloseSpan(spanID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	delete(t.calls, spanID)
 	return t.closeSpanLocked(spanID)
 }
 

@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/controlprompt"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -15,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 )
 
 var errInvalidControlArgument = errors.New("invalid control argument")
@@ -49,32 +53,187 @@ func controlRequestPrompt(queries *db.Queries, plugin agent.Provider, agentID st
 }
 
 // controlRequestInput is the provider input of one stored control request:
-// its payload, and loaders for the two rows that a prompt can need. Each
-// loader reads the row when the provider asks for it, so a prompt that needs
-// neither costs no read.
+// its payload, and loaders for the row that a prompt can need. Each loader
+// reads the row when the provider asks for it, so a prompt that does not need
+// it costs no read.
+//
+// SpanRequest returns only the source row, and only for the call of that row.
+// It never looks for a row by the ID of the call. A model can give a later call
+// the ID of an earlier one, and the user would then allow the later call on the
+// text of the earlier one. The source row of a request is certain
+// (blockingControlRecord.sourceRow).
 func controlRequestInput(queries *db.Queries, plugin agent.Provider, agentID string, request agent.ControlRequest) agent.ControlRequestInput {
+	if queries == nil {
+		request.SourceSeq = 0
+	}
+	return controlRequestInputFrom(plugin, agentID, request, func() (db.Message, error) {
+		return queries.GetMessageByAgentIDAndSeq(bgCtx(), db.GetMessageByAgentIDAndSeqParams{AgentID: agentID, Seq: request.SourceSeq})
+	})
+}
+
+// controlRequestInputFrom is controlRequestInput with another reader of the source row.
+func controlRequestInputFrom(plugin agent.Provider, agentID string, request agent.ControlRequest, read func() (db.Message, error)) agent.ControlRequestInput {
 	input := agent.NewControlRequestInput(request.Payload)
 	input.AgentSessionID = request.AgentSessionID
-	if queries == nil {
+	if request.SourceSeq <= 0 {
 		return input
 	}
-	input.Source = func() (agent.MessageContent, bool) {
-		if request.SourceSeq <= 0 {
+	sourceRow := func(accepts func(db.Message) bool) (agent.MessageContent, bool) {
+		row, err := read()
+		if err == nil && !accepts(row) {
 			return agent.MessageContent{}, false
 		}
-		row, err := queries.GetMessageByAgentIDAndSeq(bgCtx(), db.GetMessageByAgentIDAndSeqParams{AgentID: agentID, Seq: request.SourceSeq})
 		return resolvedControlRow(plugin, agentID, row, err, "control request source", "seq", strconv.FormatInt(request.SourceSeq, 10))
+	}
+	input.Source = func() (agent.MessageContent, bool) {
+		return sourceRow(func(db.Message) bool { return true })
 	}
 	input.SpanRequest = func(spanID string) (agent.MessageContent, bool) {
 		if spanID == "" {
 			return agent.MessageContent{}, false
 		}
-		row, err := queries.GetAgentMessageBySpanIDAndSource(bgCtx(), db.GetAgentMessageBySpanIDAndSourceParams{
-			AgentID: agentID, AgentSessionID: request.AgentSessionID, SpanID: spanID, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		return sourceRow(func(row db.Message) bool {
+			return row.SpanID == spanID && row.AgentSessionID == request.AgentSessionID && row.Source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT
 		})
-		return resolvedControlRow(plugin, agentID, row, err, "control request tool call", "span_id", spanID)
 	}
 	return input
+}
+
+// runningCall returns the tool call that runs with this ID, or nil when the Worker knows of no such call, as after a
+// restart.
+func (h *OutputHandler) runningCall(agentID, callID string) *spantrack.Call {
+	tracker, _, _ := h.trackers.get(agentID)
+	return tracker.RunningCall(callID)
+}
+
+// callOfRequest returns the call that a new request about the tool call callID is about. It is unknownCall when the
+// program announced the running call again with other arguments, because the request can be about each of the two.
+func (h *OutputHandler) callOfRequest(agentID, callID string) *spantrack.Call {
+	call := h.runningCall(agentID, callID)
+	if call.IsUnclear() {
+		return unknownCall
+	}
+	return call
+}
+
+// noteRevisedCall ends the certainty about a running call when its row can state another call now
+// (agent.Provider.RevisesCall). It runs before the row changes, so the user never gets the new text under an old claim.
+func (s *agentOutputSink) noteRevisedCall(call *spantrack.Call, callID string, before, after agent.MessageContent) {
+	if !s.plugin.RevisesCall(before, after) {
+		return
+	}
+	call.MarkUnclear()
+	s.h.controls.beginCall(s.agentID, callID, unknownCall)
+	s.h.renewLostRequests(s.agentID)
+}
+
+// renewLostRequests gives a new claim to each request that lost the call which its prompt stated. A device can still show
+// the old prompt, and an answer to it must not count. A repeated call does nothing.
+func (h *OutputHandler) renewLostRequests(agentID string) {
+	h.renewRequests(agentID, func(record blockingControlRecord) bool { return record.lostRow != 0 }, func(plugin agent.Provider, record blockingControlRecord) (before, after *leapmuxv1.ControlPrompt) {
+		request := record.toStored().controlRequest()
+		after = controlRequestPrompt(h.queries, plugin, agentID, request)
+		request.SourceSeq = record.lostRow
+		return controlRequestPrompt(h.queries, plugin, agentID, request), after
+	})
+}
+
+// renewChangedPrompts gives a new claim to each request that waits for the user, when the new text of its source row
+// changes what the prompt says. The new prompt states no call, and an answer to the old one does not count.
+//
+// It runs after the row changed. A request that arrives at the same moment either shows the new text already, or it
+// waits here.
+func (h *OutputHandler) renewChangedPrompts(before, after db.Message) {
+	h.renewRequests(before.AgentID, func(record blockingControlRecord) bool { return record.sourceRow() == before.Seq }, func(plugin agent.Provider, record blockingControlRecord) (_, _ *leapmuxv1.ControlPrompt) {
+		promptOf := func(row db.Message) *leapmuxv1.ControlPrompt {
+			return agent.ReadControlPrompt(plugin, controlRequestInputFrom(plugin, before.AgentID, record.toStored().controlRequest(), func() (db.Message, error) { return row, nil }))
+		}
+		return promptOf(before), promptOf(after)
+	})
+}
+
+// renewRequests gives a new claim to each blocking request that matches and whose two prompts differ. The user keeps the
+// claim of a request whose prompt says the same, such as one that states every argument itself.
+func (h *OutputHandler) renewRequests(agentID string, match func(blockingControlRecord) bool, prompts func(agent.Provider, blockingControlRecord) (before, after *leapmuxv1.ControlPrompt)) {
+	if len(h.controls.blockingWhere(agentID, match)) == 0 {
+		return
+	}
+	st, scope, release := h.lockControlMutationRetainingEntry(agentID, "")
+	publication, renewed := controlPublication{}, false
+	for _, record := range h.controls.blockingWhere(agentID, match) {
+		if before, after := prompts(record.publisher.(*agentOutputSink).plugin, record); !samePrompt(before, after) {
+			renewed = h.renewControl(st, scope, record, &publication) || renewed
+			continue
+		}
+		h.controls.updateBlocking(agentID, record.RequestID, record.ClaimToken, func(record *blockingControlRecord) { record.lostRow = 0 })
+	}
+	if !renewed {
+		release()
+		return
+	}
+	h.finishControlPublication(st, agentID, "", publication, release)
+}
+
+// renewControl takes the call from a request, and shows the request to the user under a new claim. The caller holds the
+// control mutation. It returns false for a request that keeps its claim.
+//
+// A request with an answer keeps its claim, because the Worker finds the request by the claim of the answer. The answer
+// counts for the prompt that the user saw. When the delivery fails, the request waits again, and it gets its new claim
+// then (Service.processControlAnswer).
+func (h *OutputHandler) renewControl(st *agentActivity, scope *activityScope, record blockingControlRecord, publication *controlPublication) bool {
+	state, err := controlResponseState(bgCtx(), h, record.AgentID, record.RequestID, record.ClaimToken)
+	if err != nil {
+		publication.recordFailure("could not read the control response state", "agent_id", record.AgentID, "request_id", record.RequestID, "error", err)
+	}
+	if state != leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
+		h.controls.updateBlocking(record.AgentID, record.RequestID, record.ClaimToken, (*blockingControlRecord).loseCall)
+		return false
+	}
+	renewed, ok := h.controls.updateBlocking(record.AgentID, record.RequestID, record.ClaimToken, func(record *blockingControlRecord) {
+		record.call, record.lostRow, record.ClaimToken = unknownCall, 0, id.Generate()
+		// LeapMux answers only the command that it read.
+		record.hidden, record.answering = false, false
+	})
+	if !ok {
+		return false
+	}
+	scope = st.controlScope(record.RequestID, scope)
+	publication.enqueueCancellation(h, record.AgentID, record.RequestID, record.ClaimToken)
+	h.showControl(st, scope, renewed, publication)
+	return true
+}
+
+// samePrompt reports whether two prompts say the same. The spaces and the order of the members in a JSON text say
+// nothing, and a change of another part of the row can change both.
+func samePrompt(a, b *leapmuxv1.ControlPrompt) bool {
+	return proto.Equal(withJSONDigests(a), withJSONDigests(b))
+}
+
+// withJSONDigests returns a copy of a prompt with a digest in the place of each JSON text (agent.JSONCanonicalDigest).
+// The name of the field of such a text ends with "_json".
+func withJSONDigests(prompt *leapmuxv1.ControlPrompt) *leapmuxv1.ControlPrompt {
+	prompt = proto.CloneOf(prompt)
+	var visit func(message protoreflect.Message)
+	visit = func(message protoreflect.Message) {
+		message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+			switch {
+			case field.IsMap(): // No prompt has one.
+			case field.IsList():
+				for i := 0; field.Message() != nil && i < value.List().Len(); i++ {
+					visit(value.List().Get(i).Message())
+				}
+			case field.Message() != nil:
+				visit(value.Message())
+			case strings.HasSuffix(string(field.Name()), "_json"):
+				if digest, err := agent.JSONCanonicalDigest([]byte(value.String())); err == nil {
+					message.Set(field, protoreflect.ValueOfString(string(digest[:])))
+				}
+			}
+			return true
+		})
+	}
+	visit(prompt.ProtoReflect())
+	return prompt
 }
 
 // resolvedControlRow decodes one row that a prompt reads and resolves it
@@ -144,6 +303,11 @@ func unanswerableControlRequest() error {
 //   - A secret that the Worker cannot keep out of the stored answer
 //     (redactWorkerAnswer)
 func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest) (*leapmuxv1.AnswerControlResponse, error) {
+	return svc.answerControlBy(dbAgent, r, false)
+}
+
+// answerControlBy is answerControl. byLeapMux marks an answer that LeapMux gives in place of the user.
+func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, byLeapMux bool) (*leapmuxv1.AnswerControlResponse, error) {
 	if r.GetRequestId() == "" {
 		return nil, invalidControlArgument("the control request ID is missing")
 	}
@@ -166,7 +330,11 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		if readErr != nil {
 			return nil, readErr
 		}
-		return &leapmuxv1.AnswerControlResponse{State: state}, nil
+		answeredBefore, readErr := svc.answeredBefore(dbAgent, r, "")
+		if readErr != nil {
+			return nil, readErr
+		}
+		return &leapmuxv1.AnswerControlResponse{State: state, AnsweredBefore: answeredBefore}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -177,22 +345,22 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	}); answerErr == nil {
 		opErr := svc.resumeControlResponseFinalization(bgCtx(), existing)
 		state, errText := svc.reportControlResponseState(dbAgent, r.GetRequestId(), r.GetClaimToken(), opErr)
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText, AnsweredBefore: !svc.isStoredAnswer(dbAgent, existing, r)}, nil
 	} else if !errors.Is(answerErr, sql.ErrNoRows) {
 		return nil, answerErr
 	}
 	row, found, err := svc.Output.LookupControlRequest(bgCtx(), dbAgent.ID, r.GetRequestId())
 	if err != nil {
 		state, stateErr := controlResponseState(bgCtx(), svc.Output, dbAgent.ID, r.GetRequestId(), r.GetClaimToken())
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errors.Join(err, stateErr).Error()}, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errors.Join(err, stateErr).Error()), nil
 	}
 	if !found || row.ClaimToken != r.GetClaimToken() {
 		state, stateErr := controlResponseState(bgCtx(), svc.Output, dbAgent.ID, r.GetRequestId(), r.GetClaimToken())
-		response := &leapmuxv1.AnswerControlResponse{State: state}
+		errText := ""
 		if stateErr != nil {
-			response.Error = stateErr.Error()
+			errText = stateErr.Error()
 		}
-		return response, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errText), nil
 	}
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
 	// A payload that is no JSON object states its fault, which is the refusal.
@@ -203,7 +371,7 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	meta := storedControlRequestMetadata(row)
 	if refusal := storedControlRequestRefusal(plugin, dbAgent.ID, meta); refusal != nil {
 		state, errText := svc.reportControlResponseState(dbAgent, row.RequestID, row.ClaimToken, refusal)
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errText), nil
 	}
 	reqInput := controlRequestInput(svc.Queries, plugin, dbAgent.ID, row.controlRequest())
 	prompt := agent.ReadControlPrompt(plugin, reqInput)
@@ -213,7 +381,7 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	}
 	input := agent.ControlAnswerInput{
 		Request:   reqInput,
-		RequestID: row.RequestID,
+		RequestID: meta.RequestID,
 		Prompt:    prompt,
 		Decision:  r.GetDecision(),
 	}
@@ -224,26 +392,47 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	if err != nil {
 		// The request still waits, so its state lets the user answer without the files.
 		state, errText := svc.reportControlResponseState(dbAgent, row.RequestID, row.ClaimToken, err)
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errText), nil
 	}
 	if err := validateDecisionText(input.Decision); err != nil {
 		return nil, err
 	}
-	chosen := workerAnswer{
-		claimToken:      r.GetClaimToken(),
-		observedRequest: &meta,
-		originClientID:  r.GetClientId(),
-		uploadBatch:     uploadBatch,
+	chosen, err := chooseWorkerAnswer(plugin, meta, reqInput, prompt, r)
+	if err != nil {
+		return nil, err
 	}
+	// A batch has a directory only when the decision had files. A question states
+	// in its prompt whether it takes them, but a refusal can lose them here.
+	if uploadBatch.Dir() != "" && r.GetDecision().GetQuestion() == nil && controlFeedback(chosen.decision) == "" {
+		return nil, agent.InvalidControlDecision("this prompt does not accept refusal attachments")
+	}
+	chosen.deliveryID, chosen.observedRequest, chosen.uploadBatch, chosen.byLeapMux = id.Generate(), &meta, uploadBatch, byLeapMux
+	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
+	if err != nil {
+		return nil, err
+	}
+	return svc.controlAnswerResponse(dbAgent, r, chosen.deliveryID, state, errText), nil
+}
+
+// chooseWorkerAnswer builds the answer that the call r gives to the request of meta.
+func chooseWorkerAnswer(plugin agent.Provider, meta controlResponseRequestMetadata, request agent.ControlRequestInput, prompt *leapmuxv1.ControlPrompt, r *leapmuxv1.AnswerControlRequest) (workerAnswer, error) {
+	input := agent.ControlAnswerInput{
+		Request:   request,
+		RequestID: meta.RequestID,
+		Prompt:    prompt,
+		Decision:  r.GetDecision(),
+	}
+	chosen := workerAnswer{claimToken: r.GetClaimToken(), originClientID: r.GetClientId()}
 	var answer agent.ControlAnswer
-	if native != nil {
+	var err error
+	if native := r.GetNativeResponse(); native != nil {
 		answer, input.Decision, err = matchNativePermissionAnswer(plugin, input, native.GetContent())
 		chosen.nativeContent = native.GetContent()
 	} else {
 		answer, err = plugin.AnswerControlRequest(input)
 	}
 	if err != nil {
-		return nil, err
+		return workerAnswer{}, err
 	}
 	if answer.FollowUp != "" {
 		chosen.followUp = agent.FeedbackFollowUp(answer.FollowUp)
@@ -251,22 +440,13 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	chosen.planApproval = answer.PlanApproval
 	if controlprompt.AsksSecret(prompt) {
 		if err := redactWorkerAnswer(plugin, meta, input, answer, &chosen); err != nil {
-			return nil, err
+			return workerAnswer{}, err
 		}
 	} else {
 		chosen.content = answer.Content
 		chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
 	}
-	// A batch has a directory only when the decision had files. A question states
-	// in its prompt whether it takes them, but a refusal can lose them here.
-	if uploadBatch.Dir() != "" && r.GetDecision().GetQuestion() == nil && controlFeedback(chosen.decision) == "" {
-		return nil, agent.InvalidControlDecision("this prompt does not accept refusal attachments")
-	}
-	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
-	if err != nil {
-		return nil, err
-	}
-	return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+	return chosen, nil
 }
 
 var errControlGroupConflict = errors.New("one or more questions are no longer pending")
@@ -287,6 +467,35 @@ func unsentGroupAnswer(err error) *leapmuxv1.AnswerControlGroupResponse {
 		State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY,
 		Error: err.Error(),
 	}
+}
+
+// completedControlGroup returns the response for a group whose items all have a completed answer under
+// one shared input, and nil for every other group. The caller can repeat its own call, or somebody
+// else can have answered the group before.
+func (svc *Service) completedControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerControlGroupRequest) (*leapmuxv1.AnswerControlGroupResponse, error) {
+	sharedInput, answeredBefore := "", false
+	for _, item := range r.GetItems() {
+		existing, err := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
+			AgentID: dbAgent.ID, RequestID: item.GetRequestId(), ClaimToken: item.GetClaimToken(),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if existing.State != storedStateCompleted || existing.InputID == "" || sharedInput != "" && sharedInput != existing.InputID {
+			return nil, nil
+		}
+		sharedInput = existing.InputID
+		answeredBefore = answeredBefore || !svc.isStoredAnswer(dbAgent, existing, &leapmuxv1.AnswerControlRequest{
+			RequestId: item.GetRequestId(), ClaimToken: item.GetClaimToken(), Decision: item.GetDecision(), ClientId: r.GetClientId(),
+		})
+	}
+	return &leapmuxv1.AnswerControlGroupResponse{
+		State:          leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		AnsweredBefore: answeredBefore,
+	}, nil
 }
 
 // answerControlGroup answers one or more pending non-blocking question
@@ -314,7 +523,7 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		if err != nil {
 			return nil, err
 		}
-		return &leapmuxv1.AnswerControlGroupResponse{State: resp.GetState(), Error: resp.GetError()}, nil
+		return &leapmuxv1.AnswerControlGroupResponse{State: resp.GetState(), Error: resp.GetError(), AnsweredBefore: resp.GetAnsweredBefore()}, nil
 	}
 
 	seenRequestIDs := make(map[string]struct{}, len(items))
@@ -337,6 +546,9 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 
 	finish, err := svc.admitAgentMutation(bgCtx(), dbAgent)
 	if errors.Is(err, errAgentPublicationClosed) {
+		if completed, readErr := svc.completedControlGroup(dbAgent, r); completed != nil || readErr != nil {
+			return completed, readErr
+		}
 		return &leapmuxv1.AnswerControlGroupResponse{
 			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,
 			Error: errRetiredControlFollowUp.Error(),
@@ -347,35 +559,8 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 	}
 	defer finish()
 
-	// Check for an idempotent retry where every item already completed under one shared input.
-	allCompleted := true
-	sharedExistingInput := ""
-	for _, item := range items {
-		existing, answerErr := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
-			AgentID: dbAgent.ID, RequestID: item.GetRequestId(), ClaimToken: item.GetClaimToken(),
-		})
-		if errors.Is(answerErr, sql.ErrNoRows) {
-			allCompleted = false
-			break
-		}
-		if answerErr != nil {
-			return nil, answerErr
-		}
-		if existing.State != storedStateCompleted || existing.InputID == "" {
-			allCompleted = false
-			break
-		}
-		if sharedExistingInput == "" {
-			sharedExistingInput = existing.InputID
-		} else if sharedExistingInput != existing.InputID {
-			allCompleted = false
-			break
-		}
-	}
-	if allCompleted {
-		return &leapmuxv1.AnswerControlGroupResponse{
-			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
-		}, nil
+	if completed, err := svc.completedControlGroup(dbAgent, r); completed != nil || err != nil {
+		return completed, err
 	}
 
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
@@ -571,6 +756,7 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 				AgentSessionID:  entry.meta.AgentSessionID,
 				InputID:         sharedInputID,
 				Decision:        entry.storedDecision,
+				ClientID:        r.GetClientId(),
 			})
 			if err != nil {
 				return err

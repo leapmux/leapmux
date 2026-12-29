@@ -50,7 +50,7 @@ Four words describe how your work is organized:
 
 | Word | What it is | What ends it |
 | --- | --- | --- |
-| Workspace | The container for one piece of work, with its own tabs and layout. | You archive or delete it. |
+| Workspace | The container for one piece of work, with its own tabs and layout. The tabs can use any folder on any machine. | You archive or delete it. |
 | Tile | An area of the center with its own tab bar. You split tiles to see several tabs. | You close it, and its tabs can move to another tile. |
 | Tab | One agent, terminal, browser page, file, image, or artifact. The usage dashboard and the list of artifacts are tabs too. | You close it. |
 | Checkout | A folder with a working copy of a repository: your own folder, or a git worktree. Each agent works in one checkout. | You delete the folder. Closing a tab keeps it, unless you choose to delete the worktree. |
@@ -63,15 +63,15 @@ A workspace belongs to one account. Other people on the same Hub cannot open it,
 
 ## Where your data lives
 
-- **On the Worker:** your repositories, the conversations with your agents, the output of your terminals, and your artifacts.
-- **On the Hub:** accounts, workspace titles, layouts, and preferences.
-- **In your browser or the desktop app:** a copy of messages that you viewed, so that they open fast.
+- **On the Worker:** your repositories, the conversations with your agents, the output of your terminals, and your artifacts. Each Worker also holds the titles of all your workspaces and the [shared memory](/docs/workspace/shared-memory/) of your agents.
+- **On the Hub:** accounts, layouts, and preferences.
+- **In your browser or the desktop app:** a copy of messages that you viewed, and the last titles of your workspaces, so that they open fast.
 
 When you use LeapMux on one computer, all of this stays there. [Encryption and Data](/docs/security/encryption-and-data/) lists every file and how LeapMux protects it.
 
 ## What encryption protects
 
-The Frontend and the Worker encrypt everything that they send to each other. The Hub passes the encrypted messages on, so a Hub that only observes cannot read your chats, terminals, or files. It still sees names and times, such as the titles of your workspaces. The Hub also checks who you are, so encryption does not protect you from a Hub that an attacker controls. [Trust Model](/docs/security/trust-model/) states the exact limits.
+The Frontend and the Worker encrypt everything that they send to each other. The Hub passes the encrypted messages on, so a Hub that only observes cannot read your chats, terminals, or files. It also cannot read the titles of your workspaces and your shared memory, which it passes from one Worker to the others. It still sees names and times, such as your username and the time of each message. The Hub also checks who you are, so encryption does not protect you from a Hub that an attacker controls. [Trust Model](/docs/security/trust-model/) states the exact limits.
 
 ## What survives a restart
 

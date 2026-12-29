@@ -124,10 +124,10 @@ export type ChatRow
     | { kind: 'assistant-thinking', text: string }
     | { kind: 'assistant-plan', text: string }
     /**
-     * A message to the agent. `sender` states the agent that sent it, and is
-     * absent for the user's own message.
+     * A message to the agent. `sender` states the agent that sent it. `fromAutomation`
+     * is set when an Automation sent it. Both are absent for the user's own message.
      */
-    | { kind: 'user', text: string, attachments: UserMessageAttachment[], sender?: AgentMessageSender }
+    | { kind: 'user', text: string, attachments: UserMessageAttachment[], sender?: AgentMessageSender, fromAutomation?: true }
     | { kind: 'plan-execution', text: string }
     /**
      * A saved answer to a control request, already reduced to the words a reader

@@ -87,9 +87,9 @@ func TestPinReservation(t *testing.T) {
 
 	wsSvc := NewWorkspaceService(st, nil)
 	principal := &auth.UserInfo{ID: owner, Scopes: authscope.UnscopedGrant()}
-	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), &pb.CreateWorkspaceRequest{Title: "project"})
+	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), &pb.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	ws := created.GetWorkspaceId()
+	ws := created.GetWorkspace().GetId()
 
 	clock := testutil.NewQuartzMock(t)
 	broadcaster := syncbus.NewMemoryBroadcaster()
@@ -274,7 +274,7 @@ func TestWorkspaceMutationRefusesZeroOwner(t *testing.T) {
 	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "real-owner")
-	ws := storetest.SeedWorkspace(t, st, owner.ID, "workspace")
+	ws := storetest.SeedWorkspace(t, st, owner.ID)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{})
 	svc := NewWorkspaceService(st, nil)
 	_, err := svc.MoveWorkspace(ctx, &pb.MoveWorkspaceRequest{
@@ -282,6 +282,8 @@ func TestWorkspaceMutationRefusesZeroOwner(t *testing.T) {
 		ExpectedArchiveState: pb.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
 	})
 	require.Error(t, err)
-	_, err = svc.replayCreation(ctx, store.WorkspaceCreationRequest{RequestID: id.Generate()})
+	_, err = svc.createdWorkspace(ctx, store.CreateWorkspaceParams{ID: ws})
+	require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err), "a zero caller owns no workspace")
+	_, err = svc.SetWorkspacePinned(ctx, &pb.SetWorkspacePinnedRequest{WorkspaceId: ws, Pinned: true})
 	require.Error(t, err)
 }

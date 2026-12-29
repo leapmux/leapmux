@@ -99,7 +99,7 @@ export function createViewerPosition<K>(options: {
   // Capture under the outgoing key before Solid replaces the old DOM.
   function capture() {
     const root = options.root()
-    if (!root || shown === undefined || restoring())
+    if (!root || !root.isConnected || root.closest('[hidden]') || shown === undefined || restoring())
       return
     if (interrupted) {
       const baseline = interrupted.beforeScroll ?? interrupted.settledAfterPress
@@ -297,7 +297,8 @@ export function createViewerPosition<K>(options: {
     })
   })
   onCleanup(() => {
-    capture()
+    if (untrack(options.visible))
+      capture()
     resetRestore()
   })
   return {

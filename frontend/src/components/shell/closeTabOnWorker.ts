@@ -7,15 +7,23 @@ import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
 import { toastCloseFailure, warnWorktreeUnreachable } from './closeResultToast'
 
 /**
- * What a close asks for the worktree of its tab. A REMOVE carries the commit
- * that the user reviewed (`''` for an unborn HEAD): the Worker removes the
- * worktree only while HEAD still points at it.
+ * What the user answered about the worktree of a tab that closes. A REMOVE
+ * carries the commit that the user reviewed (`''` for an unborn HEAD): the
+ * Worker removes the worktree only while HEAD still points at it.
  */
 export type WorktreeCloseChoice
-  = | { action: WorktreeAction.KEEP }
+  = | { action: WorktreeAction.UNSPECIFIED }
+    | { action: WorktreeAction.KEEP }
     | { action: WorktreeAction.REMOVE, expectedHeadCommit: string, force?: boolean, reviewedForceReasons?: readonly string[] }
 
-/** Keeps the worktree. Every close that no user confirmed uses it. */
+/** The user gave no answer, so the worktree stays for now. */
+export const NO_WORKTREE_CHOICE: WorktreeCloseChoice = { action: WorktreeAction.UNSPECIFIED }
+
+/**
+ * The user answered that the worktree stays. The Worker then never deletes it
+ * in its cleanup of old Automation runs, so a close without such an answer
+ * must use `NO_WORKTREE_CHOICE`.
+ */
 export const KEEP_WORKTREE: WorktreeCloseChoice = { action: WorktreeAction.KEEP }
 
 /**

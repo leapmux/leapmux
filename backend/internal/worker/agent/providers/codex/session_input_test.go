@@ -30,9 +30,9 @@ func TestCodexRecoveryRefusesNewInputAdmission(t *testing.T) {
 	})
 	a.threadID = "main-thread"
 	a.markAuthenticationRecoveryRequired()
-	_, err := a.SendInput("hello", nil)
+	_, err := a.SendInput(agent.Input{Text: "hello"})
 	require.ErrorIs(t, err, agent.ErrInputProcessRestartRequired)
-	_, err = a.SendInputForSession("main-thread", "hello", nil)
+	_, err = a.SendInputForSession("main-thread", agent.Input{Text: "hello"})
 	require.ErrorIs(t, err, agent.ErrInputProcessRestartRequired)
 	assert.Empty(t, requests(), "no request reached the stale process")
 }
@@ -120,12 +120,12 @@ func TestCodexTurnStartAuthenticationRejectionMarksAndRefusesLaterInput(t *testi
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	a.threadID = "main-thread"
-	_, err := a.SendInput("first", nil)
+	_, err := a.SendInput(agent.Input{Text: "first"})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain, "an explicit rejection is a known failure")
 	require.Len(t, requests(), 1)
 	assert.True(t, recoveryRequired(a), "the rejection marks the process before the request settles")
-	_, err = a.SendInput("second", nil)
+	_, err = a.SendInput(agent.Input{Text: "second"})
 	require.ErrorIs(t, err, agent.ErrInputProcessRestartRequired)
 	assert.Len(t, requests(), 1, "the stale process receives no second turn/start")
 }
@@ -170,7 +170,7 @@ func TestCodexLateTurnStartRejectionMarksTheSharedProcess(t *testing.T) {
 	require.NotNil(t, pending)
 
 	// A context clear retires the pending turn/start and replaces the thread.
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	select {
 	case err := <-first:
@@ -213,7 +213,7 @@ func TestCodexMarkedProcessRefusesCompactionAndClear(t *testing.T) {
 
 	err := a.CompactContext()
 	require.ErrorIs(t, err, agent.ErrInputProcessRestartRequired)
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.ErrorIs(t, err, agent.ErrContextClearUnsupported,
 		"a context clear on a stale process routes through the restart fallback")
 	assert.Empty(t, requests(), "the stale process received no native request")

@@ -11,15 +11,16 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/launchspec"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
-	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
@@ -117,6 +118,12 @@ func isAgentEnvironment() bool {
 	return cli.NonInteractiveReason() != ""
 }
 
+// isAgentTab reports whether the command runs in the tab of an agent.
+func isAgentTab() bool {
+	kind, _ := resolve.ParseTabType(os.Getenv(controlenv.TabTypeVariable))
+	return kind == leapmuxv1.TabType_TAB_TYPE_AGENT
+}
+
 // workerPathForms states the forms of a directory on the Worker. The Worker
 // expands a leading "~/" to its own home directory. An unquoted "~/" never
 // reaches it, because the local shell expands it to the local home directory.
@@ -161,9 +168,10 @@ type placement struct {
 // ambient context leave them empty (for example, `tab open-image` falling back
 // to the source agent's placement without running Worker discovery).
 type placementDefaults struct {
-	WorkspaceID string
-	TileID      string
-	WorkerID    string
+	WorkspaceID      string
+	TileID           string
+	WorkerID         string
+	ExplicitWorkerID bool
 }
 
 // placement resolves the placement flags of a creation command.
@@ -251,6 +259,9 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 		return placement{}, err
 	}
 	in := exp.Inputs
+	if !in.ExplicitWorkerID && defaults.ExplicitWorkerID && defaults.WorkerID != "" {
+		in.WorkerID, in.ExplicitWorkerID = defaults.WorkerID, true
+	}
 	if !in.ExplicitWorkerID {
 		ambientAllowed := s.inv != nil && commandUsesAmbientWorker(s.inv.Command)
 		if ambientAllowed {
@@ -346,59 +357,26 @@ func addGitSetupFlags(fs *pflag.FlagSet) {
 // gitSetup reads the git flags of the invocation. It returns nil when none
 // is set.
 func gitSetup(inv *cli.Invocation) (*leapmuxv1.GitSetup, error) {
-	var set []string
-	for _, name := range []string{"worktree", "use-worktree", "checkout", "new-branch"} {
-		if inv.Changed(name) {
-			set = append(set, "--"+name)
-		}
-	}
-	base := stringFlag(inv, "base")
-	switch {
-	case len(set) > 1:
-		return nil, cli.Usagef("%s exclude each other", strings.Join(set, " and "))
-	case len(set) == 0 && inv.Changed("base"):
-		return nil, cli.Usagef("--base needs --worktree or --new-branch")
-	case len(set) == 0:
-		return nil, nil
-	}
-	rawValue := stringFlag(inv, strings.TrimPrefix(set[0], "--"))
-	value := gitutil.TrimRefPadding(rawValue)
-	if value == "" {
-		return nil, cli.Usagef("%s is empty", set[0])
-	}
-	if base != "" && set[0] != "--worktree" && set[0] != "--new-branch" {
-		return nil, cli.Usagef("--base applies only to --worktree and --new-branch")
-	}
-	switch set[0] {
-	case "--worktree":
-		return &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_CreateWorktree{CreateWorktree: &leapmuxv1.GitCreateWorktree{Branch: value, BaseBranch: base}}}, nil
-	case "--use-worktree":
-		selector, err := parseWorktreeSelector(rawValue)
-		if err != nil {
-			return nil, err
-		}
-		return &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: selector}}, nil
-	case "--checkout":
-		return &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_CheckoutBranch{CheckoutBranch: value}}, nil
-	default:
-		return &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_CreateBranch{CreateBranch: &leapmuxv1.GitCreateBranch{Name: value, BaseBranch: base}}}, nil
-	}
+	git := gitFlags(inv)
+	setup, err := git.Setup(launchFlagName)
+	return setup, specError(err)
 }
 
 // openedTab is the result of a creation command.
 type openedTab struct {
-	ID            string `json:"id"`
-	Type          string `json:"type"`
-	Title         string `json:"title,omitempty"`
-	WorkspaceID   string `json:"workspace_id"`
-	WorkerID      string `json:"worker_id"`
-	TileID        string `json:"tile_id"`
-	Position      string `json:"position"`
-	Pinned        bool   `json:"pinned,omitempty"`
-	Path          string `json:"path,omitempty"`
-	RequestID     string `json:"request_id,omitempty"`
-	ParentTabID   string `json:"parent_tab_id"`
-	AttentionMode string `json:"attention_mode"`
+	ID            string         `json:"id"`
+	Type          string         `json:"type"`
+	Title         string         `json:"title,omitempty"`
+	WorkspaceID   string         `json:"workspace_id"`
+	WorkerID      string         `json:"worker_id"`
+	TileID        string         `json:"tile_id"`
+	Position      string         `json:"position"`
+	Pinned        bool           `json:"pinned,omitempty"`
+	Path          string         `json:"path,omitempty"`
+	RequestID     string         `json:"request_id,omitempty"`
+	ParentTabID   string         `json:"parent_tab_id"`
+	AttentionMode string         `json:"attention_mode"`
+	Role          *openedTabRole `json:"role,omitempty"`
 }
 
 // RenderText prints a concise one-line creation summary with short IDs.
@@ -489,28 +467,25 @@ func readAgentOpenMessage(inv *cli.Invocation) (*userMessage, error) {
 	return &userMessage{text: text, attachments: attachments}, nil
 }
 
-const preferPermissionsFlag = "prefer-permissions"
-
 // agentLaunchFlags holds the validated CLI flags for `agent open` and
-// `agent fork`. Only `agent open` accepts a preferred permission preset.
+// `agent fork`.
 type agentLaunchFlags struct {
-	scratch                   bool
-	additionalDirs            []string
-	wait                      bool
-	all                       bool
-	timeout                   time.Duration
-	title                     string
-	opts                      map[string]string
-	permissionPreset          leapmuxv1.PermissionPresetKind
-	preferredPermissionPreset leapmuxv1.PermissionPresetKind
-	msg                       *userMessage
-	schemaSpec                *outputSchemaSpec
-	setup                     *leapmuxv1.GitSetup
-	requestID                 string
-	explicitRequestID         bool
-	atomicInitialMsg          *string
-	postOpenMsg               bool
-	focus                     bool
+	// spec is what the flags state about the new agent.
+	spec launchspec.Spec
+	// launch is spec as a launch, without the ID of the role that --role states. Only the Worker knows the roles.
+	launch            *leapmuxv1.AgentLaunch
+	roleAgent         int
+	wait              bool
+	all               bool
+	timeout           time.Duration
+	title             string
+	msg               *userMessage
+	schemaSpec        *outputSchemaSpec
+	requestID         string
+	explicitRequestID bool
+	atomicInitialMsg  *string
+	postOpenMsg       bool
+	focus             bool
 }
 
 func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
@@ -525,34 +500,35 @@ func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
 	return nil
 }
 
-func validateDirectoryList(primary string, extras []string) error {
-	seen := map[string]bool{primary: true}
-	for _, dir := range extras {
-		if strings.TrimSpace(dir) == "" {
-			return cli.Usagef("an additional directory is empty")
-		}
-		if seen[dir] {
-			return cli.Usagef("choose each directory only once")
-		}
-		seen[dir] = true
-	}
-	return nil
-}
-
 // parseAgentLaunchFlags validates launch flags before opening a connection.
 func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
-	scratch := boolFlag(inv, "scratch")
-	extras := inv.StringArray("add-dir")
-	primary := stringFlag(inv, "dir")
-	replaysEmptyDirectory := primary == "" && inv.Changed(launchReplayHashFlag)
-	if inv.Changed("dir") && strings.TrimSpace(primary) == "" && !replaysEmptyDirectory {
-		return nil, cli.Usagef("--dir is empty")
-	}
-	if scratch && (inv.Changed("dir") || len(extras) > 0 || inv.Changed("resume")) {
-		return nil, cli.Usagef("--scratch cannot be combined with --dir, --add-dir or --resume")
-	}
-	if err := validateDirectoryList(primary, extras); err != nil {
+	spec, err := launchSpecFlags(inv)
+	if err != nil {
 		return nil, err
+	}
+	launch, err := spec.BuildWithoutRole(launchFlagName)
+	if err != nil {
+		return nil, specError(err)
+	}
+	if spec.Scratch.V && inv.Changed("resume") {
+		return nil, cli.Usagef("--scratch cannot be combined with --resume")
+	}
+	var roleAgent int
+	if inv.Command.Flag(roleAgentFlag) != nil && inv.Changed(roleAgentFlag) {
+		n, nerr := inv.Command.Flags().GetInt(roleAgentFlag)
+		if nerr != nil {
+			return nil, cli.Wrap(cli.CodeUsage, nerr, "read --"+roleAgentFlag)
+		}
+		if n < 1 {
+			return nil, cli.Usagef("--%s must be at least 1", roleAgentFlag)
+		}
+		if !spec.Role.Set || strings.TrimSpace(spec.Role.V) == noRole {
+			return nil, cli.Usagef("--%s needs --%s", roleAgentFlag, roleFlag)
+		}
+		if inv.Changed("provider") {
+			return nil, cli.Usagef("--%s and --provider exclude each other", roleAgentFlag)
+		}
+		roleAgent = n
 	}
 	if err := validateFocusFlags(inv); err != nil {
 		return nil, err
@@ -569,29 +545,6 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		return nil, err
 	}
 	title := stringFlag(inv, "title")
-	opts, err := buildAgentSetOptions(
-		stringFlag(inv, "model"),
-		stringFlag(inv, "effort"),
-		stringFlag(inv, "permission-mode"),
-		inv.StringArray("option"),
-	)
-	if err != nil {
-		return nil, cli.Wrap(cli.CodeUsage, err, "")
-	}
-	permissionPreset, err := permissionPresetFlag(inv)
-	if err != nil {
-		return nil, err
-	}
-	var preferredPermissionPreset leapmuxv1.PermissionPresetKind
-	if inv.Changed(preferPermissionsFlag) {
-		if inv.Changed(permissionsFlag) {
-			return nil, cli.Usagef("choose either --permissions or --prefer-permissions")
-		}
-		if value := strings.TrimSpace(stringFlag(inv, preferPermissionsFlag)); value != "smart" {
-			return nil, cli.Usagef("--prefer-permissions is %q. Use smart.", value)
-		}
-		preferredPermissionPreset = leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART
-	}
 	msg, err := readAgentOpenMessage(inv)
 	if err != nil {
 		return nil, err
@@ -606,13 +559,6 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	schemaSpec, err := readOutputSchemaSpec(inv, wait, msg != nil, promptUsedStdin)
 	if err != nil {
 		return nil, err
-	}
-	setup, err := gitSetup(inv)
-	if err != nil {
-		return nil, err
-	}
-	if scratch && setup != nil {
-		return nil, cli.Usagef("--scratch cannot be combined with Git setup")
 	}
 	requestID, explicitRequestID, err := ensureRequestID(inv)
 	if err != nil {
@@ -632,22 +578,20 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		}
 	}
 	return &agentLaunchFlags{
-		scratch: scratch, additionalDirs: extras,
-		wait:                      wait,
-		all:                       all,
-		timeout:                   timeout,
-		title:                     title,
-		opts:                      opts,
-		permissionPreset:          permissionPreset,
-		preferredPermissionPreset: preferredPermissionPreset,
-		msg:                       msg,
-		schemaSpec:                schemaSpec,
-		setup:                     setup,
-		requestID:                 requestID,
-		explicitRequestID:         explicitRequestID,
-		atomicInitialMsg:          atomicInitialMsg,
-		postOpenMsg:               postOpenMsg,
-		focus:                     shouldFocusNewTab(inv),
+		spec:              spec,
+		launch:            launch,
+		roleAgent:         roleAgent,
+		wait:              wait,
+		all:               all,
+		timeout:           timeout,
+		title:             title,
+		msg:               msg,
+		schemaSpec:        schemaSpec,
+		requestID:         requestID,
+		explicitRequestID: explicitRequestID,
+		atomicInitialMsg:  atomicInitialMsg,
+		postOpenMsg:       postOpenMsg,
+		focus:             shouldFocusNewTab(inv),
 	}, nil
 }
 
@@ -655,11 +599,31 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 // and resolves the working directory (including --use-worktree lookup) for
 // `agent open` and `terminal open`.
 func prepareSpawnSession(inv *cli.Invocation, wait bool, setup *leapmuxv1.GitSetup) (stream, callSession *session, closeAll func(), p placement, dir string, err error) {
+	return prepareSpawnSessionWithRole(inv, wait, setup, "")
+}
+
+func prepareSpawnSessionWithRole(inv *cli.Invocation, wait bool, setup *leapmuxv1.GitSetup, roleHandle string) (stream, callSession *session, closeAll func(), p placement, dir string, err error) {
 	stream, callSession, closeAll, err = openWaitableSession(inv, wait)
 	if err != nil {
 		return nil, nil, nil, placement{}, "", err
 	}
-	p, err = callSession.placement()
+	var defaults placementDefaults
+	if roleHandle != "" && roleHandle != noRole && !callSession.hasActiveWorkerFilter() {
+		if roleName, onlyWorker := callSession.roleOnlyWorker(roleHandle); onlyWorker != "" {
+			target, werr := callSession.resolveOne(resolve.KindWorker, "name:"+onlyWorker)
+			if werr != nil {
+				closeAll()
+				base := cli.FromError(werr)
+				return nil, nil, nil, placement{}, "", cli.Wrap(base.Code, werr, fmt.Sprintf("role %q allows only Worker %q", roleName, onlyWorker))
+			}
+			defaults.WorkerID = target.ID
+			defaults.ExplicitWorkerID = true
+			callSession.targetIntent = workerTargetIntent{source: targetSourceExplicitWorkerFlag, value: "name:" + onlyWorker}
+			callSession.targetIntentSet = true
+			callSession.sshWorkerID = ""
+		}
+	}
+	p, err = callSession.placementWithDefaults(defaults)
 	if err != nil {
 		closeAll()
 		return nil, nil, nil, placement{}, "", err
@@ -704,6 +668,7 @@ func revealTabBestEffort(ctx context.Context, w workerCall, focus bool, tabID st
 type agentLaunchMeta struct {
 	verb    string
 	receipt agentLaunchReceipt
+	role    *openedTabRole
 }
 
 // finishAgentLaunch completes `agent open` or `agent fork` after the agent tab
@@ -728,6 +693,7 @@ func finishAgentLaunch(
 		TileID:        result.TileID,
 		Position:      result.Position,
 		RequestID:     flags.requestID,
+		Role:          meta.role,
 	}
 	agentTarget := tabTarget{
 		ID:          tab.ID,
@@ -766,9 +732,9 @@ func finishAgentLaunch(
 			_ = inv.Printer.Notice("%s agent %s", verb, cli.ShortID(result.Agent.GetId()))
 		}
 		if outcome == replyWaitSettled {
-			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID, AttentionMode: tab.AttentionMode}, nil
+			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID, AttentionMode: tab.AttentionMode, Role: meta.role}, nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, tab.AttentionMode, outcome, flags.timeout, meta.receipt)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, tab.AttentionMode, meta.role, outcome, flags.timeout, meta.receipt)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)
@@ -782,10 +748,11 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(flags.additionalDirs) > 0 && !inv.Changed("dir") {
-		return nil, cli.Usagef("--add-dir requires --dir")
+	roleHandle := ""
+	if flags.spec.Role.Set {
+		roleHandle = strings.TrimSpace(flags.spec.Role.V)
 	}
-	s, callSession, closeAll, p, dir, err := prepareSpawnSession(inv, flags.wait, flags.setup)
+	s, callSession, closeAll, p, dir, err := prepareSpawnSessionWithRole(inv, flags.wait, flags.launch.GetGitSetup(), roleHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +766,12 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{verb: "opened", receipt: receipt})
+	var roleSummary *openedTabRole
+	if result.RoleView != nil {
+		roleSummary = buildOpenedTabRole(callSession.ctx, s.c, p.WorkerID, result.RoleView, result)
+		_ = inv.Printer.Notice("%s", formatStartedRoleNote(roleSummary, result.Agent.GetAgentProvider()))
+	}
+	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{verb: "opened", receipt: receipt, role: roleSummary})
 }
 
 // awaitAgentDirectoryStartup reads the published agent until its provider
@@ -839,48 +811,63 @@ func awaitAgentDirectoryStartup(ctx context.Context, worker workerCall, agentID 
 // confirmed and the receipt of the launch. A failed launch returns its error
 // with that receipt.
 func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string, flags *agentLaunchFlags) (*openAgentResult, agentLaunchReceipt, error) {
-	provider := defaultProviderInput(inv)
+	extras := flags.launch.GetAdditionalDirs()
 	var (
-		result *openAgentResult
-		opened bool
+		result   *openAgentResult
+		roleView *leapmuxv1.MemoryRoleView
+		opened   bool
 	)
 	stage := retryStageBeforeSend
 	receipt := newAgentLaunchReceipt(s)
 	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
-		var resolvedProvider leapmuxv1.AgentProvider
-		var err error
-		if len(flags.additionalDirs) > 0 {
-			resolvedProvider, err = parseProviderFlag(provider)
-			if err != nil {
-				return err
-			}
-			providers, listErr := listAvailableProviders(call.ctx, w.Call)
-			if listErr != nil {
-				return listErr
-			}
-			resolvedProvider, err = directoryProvider(providers, resolvedProvider, stringFlag(inv, "resume") != "", false)
-		} else {
-			resolvedProvider, err = resolveProvider(call.ctx, provider, w.Call)
+		var cachedStore *leapmuxv1.GetAccountStoreResponse
+		launch, rv, err := launchWithRole(&flags.spec, launchFlagName, func(handle string) (*leapmuxv1.MemoryRoleView, error) {
+			view, store, err := call.roleOnWorker(func(method string, in, out proto.Message) error { return w.Call(call.ctx, method, in, out) }, roleDirForLaunch(dir, flags.launch), handle)
+			cachedStore = store
+			return view, err
+		})
+		if err != nil {
+			return err
 		}
+		roleView = rv
+		var selectedRoleAgent *leapmuxv1.RoleAgent
+		if flags.roleAgent > 0 {
+			agents := roleView.GetRole().GetAgents()
+			if flags.roleAgent > len(agents) {
+				return cli.Usagef("role %q has %d agent(s); --%s %d is out of range", roleView.GetRole().GetName(), len(agents), roleAgentFlag, flags.roleAgent)
+			}
+			selectedRoleAgent = proto.CloneOf(agents[flags.roleAgent-1])
+		}
+		rolePicksProvider := false
+		if selectedRoleAgent != nil {
+			rolePicksProvider = selectedRoleAgent.GetProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+		} else if roleView != nil {
+			rolePicksProvider = roleHasProvider(roleView.GetRole())
+		}
+		launch.WorkingDir = dir
+		launch.AgentProvider, err = resolveAgentLaunchProvider(call.ctx, w.Call, launchProviderRequest{
+			provider:        launch.GetAgentProvider(),
+			providerFlagSet: inv.Changed("provider"),
+			rolePicks:       rolePicksProvider,
+			resume:          stringFlag(inv, "resume") != "",
+			extraDirs:       len(extras) > 0,
+			agentTab:        isAgentTab(),
+			cachedStore:     cachedStore,
+		})
 		if err != nil {
 			return err
 		}
 		result, err = openAgentAndAddTab(call.ctx, s.c, w, openAgentArgs{
-			ParentTabID:               p.ParentTabID,
-			AttentionMode:             p.AttentionMode,
-			WorkspaceID:               p.WorkspaceID,
-			WorkerID:                  p.WorkerID,
-			TileID:                    p.TileID,
-			Provider:                  resolvedProvider,
-			Title:                     flags.title,
-			Options:                   flags.opts,
-			PermissionPreset:          flags.permissionPreset,
-			PreferredPermissionPreset: flags.preferredPermissionPreset,
-			WorkingDir:                dir,
-			Scratch:                   flags.scratch, AdditionalDirs: flags.additionalDirs,
+			ParentTabID:    p.ParentTabID,
+			AttentionMode:  p.AttentionMode,
+			WorkspaceID:    p.WorkspaceID,
+			WorkerID:       p.WorkerID,
+			TileID:         p.TileID,
+			Title:          flags.title,
+			Launch:         launch,
+			RoleAgent:      selectedRoleAgent,
 			InitialMessage: flags.atomicInitialMsg,
 			SessionID:      stringFlag(inv, "resume"),
-			GitSetup:       flags.setup,
 			Position:       p.Position,
 			RequestID:      flags.requestID,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
@@ -896,7 +883,7 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 		}
 		opened = true
 		revealTabBestEffort(call.ctx, w, flags.focus, result.Agent.GetId())
-		if len(flags.additionalDirs) > 0 {
+		if len(extras) > 0 {
 			if err := awaitAgentDirectoryStartup(call.ctx, w, result.Agent.GetId()); err != nil {
 				stage = retryStageDuringWait
 				return err
@@ -913,6 +900,7 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 	if err != nil {
 		return nil, receipt, receipt.finishLaunchError(err, stage, opened, flags)
 	}
+	result.RoleView = roleView
 	return result, receipt, nil
 }
 
@@ -967,6 +955,10 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	scratch := boolFlag(inv, "scratch")
+	if scratch && (inv.Changed("dir") || inv.Changed("start-dir") || setup != nil) {
+		return nil, cli.Usagef("--scratch cannot be combined with --dir, --start-dir or Git setup")
+	}
 	initialCommand, err := initialCommandOf(inv)
 	if err != nil {
 		return nil, err
@@ -990,6 +982,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			WorkerID:       p.WorkerID,
 			TileID:         p.TileID,
 			WorkingDir:     dir,
+			Scratch:        scratch,
 			Shell:          stringFlag(inv, "shell"),
 			ShellStartDir:  stringFlag(inv, "start-dir"),
 			Title:          stringFlag(inv, "title"),

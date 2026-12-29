@@ -1,7 +1,7 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
-import type { ControlAnswerGroupHandler, ControlAnswerHandler } from '~/components/chat/controls/types'
+import type { ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerResult } from '~/components/chat/controls/types'
 import type { ProviderSettingChange } from '~/components/chat/providerSettings'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -25,18 +25,20 @@ import { ControlResponseDeliveryError } from '~/components/chat/controls/control
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
 import { optionGroupLabel } from '~/components/chat/settingsGroups'
-import { showWarnToast } from '~/components/common/Toast'
-import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { closeTabOnWorker, NO_WORKTREE_CHOICE } from '~/components/shell/closeTabOnWorker'
 import { AgentOptionSettlementState, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { ChannelError } from '~/lib/channelError'
+import { resolveInstalledDefaultProvider } from '~/lib/launchDefaults'
 import { getLayoutBridge } from '~/lib/layout'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { getTabInstanceId } from '~/lib/sync/clientId'
+import { accountStore } from '~/stores/accountStore.store'
 import { goalActionToProto } from '~/stores/chatGoal'
-import { setOptionValue } from '~/stores/tab.helpers'
+import { setOptionValue, tabDisplayLabel } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
 import { resolveLaunchContext } from './launchContext'
 import { suggestedFolderHandlers } from './launchFolder'
@@ -95,6 +97,20 @@ export interface WorkspaceAgentOpen {
   onFolderGone?: (() => void) | undefined
 }
 
+/** What the response of the Worker says about the answer that the user sent. */
+function answerResultOf({ state, answeredBefore }: { state: ControlResponseState, answeredBefore?: boolean }): ControlAnswerResult {
+  switch (state) {
+    case ControlResponseState.COMPLETED:
+      return answeredBefore
+        ? 'answered-before'
+        : 'answered'
+    case ControlResponseState.CANCELED:
+      return 'answered-before'
+    default:
+      return 'failed'
+  }
+}
+
 /** How `handleOpenAgent` shows the agent that it opens. */
 export interface HandleOpenAgentOptions {
   /** See `TabCreationOrigin.select`. Default true. */
@@ -125,6 +141,10 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     if (available.length === 0)
       return null
 
+    const defaultProvider = resolveInstalledDefaultProvider(accountStore.launchDefaultForNewTab().provider, available)
+    if (defaultProvider !== undefined)
+      return defaultProvider
+
     const activeTab = props.selection.activeTabForWorkspace(props.getActiveWorkspaceId() ?? '')
     if (activeTab?.type === TabType.AGENT && activeTab.agentProvider && available.includes(activeTab.agentProvider))
       return activeTab.agentProvider
@@ -150,12 +170,14 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       workerId: open.workerId,
       retryKey: 'agent-operations',
       request: {
-        agentProvider: open.agentProvider,
-        workingDir: open.workingDir,
-        ...(open.checkoutPinId
-          ? { checkoutPinId: open.checkoutPinId }
-          : {}),
-        ...openAgentRequestOptions(open.agentProvider),
+        launch: {
+          agentProvider: open.agentProvider,
+          workingDir: open.workingDir,
+          ...(open.checkoutPinId
+            ? { checkoutPinId: open.checkoutPinId }
+            : {}),
+          ...openAgentRequestOptions(open.agentProvider),
+        },
         ...(open.sessionId
           ? {
               sessionSource: {
@@ -258,8 +280,14 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // runtime's own answer. A recording goes to RecordControlResponse, which saves
   // the response that the Worker already holds, or reports its state. Neither
   // RPC takes an answer that the browser wrote.
-  const handleControlAnswer: ControlAnswerHandler = async (request, answer) => {
-    props.forceScrollToBottom?.()
+  const handleControlAnswer = async (
+    request: Parameters<ControlAnswerHandler>[0],
+    answer: Parameters<ControlAnswerHandler>[1],
+    /** An answer from outside the chat leaves the chat where the reader left it. */
+    options: { scrollActiveChat: boolean } = { scrollActiveChat: true },
+  ): Promise<ControlAnswerResult> => {
+    if (options.scrollActiveChat)
+      props.forceScrollToBottom?.()
     const { agentId, requestId } = request
     notifyDirectInput(agentId)
     const workerId = getAgentWorkerId(agentId)
@@ -289,16 +317,15 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     props.controlStore.setResponseState(request, response.state)
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
+    const result = answerResultOf(response)
+    if (result !== 'failed')
       props.controlStore.removeRequest(agentId, requestId, request.claimToken)
-      return true
-    }
-    return false
+    return result
   }
 
   const handleControlAnswerGroup: ControlAnswerGroupHandler = async (entries) => {
     if (entries.length === 0)
-      return false
+      return 'failed'
     if (entries.length === 1) {
       const only = entries[0]!
       return handleControlAnswer(only.request, { kind: 'decision', decision: only.decision })
@@ -328,12 +355,12 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     }
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
+    const result = answerResultOf(response)
+    if (result !== 'failed') {
       for (const entry of entries)
         props.controlStore.removeRequest(entry.request.agentId, entry.request.requestId, entry.request.claimToken)
-      return true
     }
-    return false
+    return result
   }
 
   // Interrupt the given agent's current turn. The worker dispatches
@@ -488,6 +515,22 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       props.metadata.patch(agentId, { optionValues: reconciled })
   }
 
+  /** Give a running agent another role, or none with an empty ID. The state of the agent brings the change to its tab. */
+  const handleAgentRoleChange = async (agentId: string, roleId: string) => {
+    const agent = props.view.getAgentTab(agentId)
+    if (!agent?.workerId)
+      return
+    try {
+      await workerAgent.updateAgentSettings(agent.workerId, { agentId, settings: { roleId } })
+      showInfoToast(roleId === ''
+        ? `${tabDisplayLabel(agent)} works without a role from its next input on.`
+        : `${tabDisplayLabel(agent)} gets the role with its next input.`)
+    }
+    catch (err) {
+      showWarnToast('Failed to change the role', err)
+    }
+  }
+
   /**
    * The single entry point for each settings change.
    *
@@ -632,7 +675,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // the caller returns. The worker close RPC and Hub unregister are
   // fire-and-forget; failures are surfaced via toast without blocking
   // the UI or rolling back the local state — the tab is already gone.
-  const handleAgentClose = (agentId: string, worktree: WorktreeCloseChoice = KEEP_WORKTREE, committedWorkerId?: string): Promise<TabCloseOutcome | undefined> => {
+  const handleAgentClose = (agentId: string, worktree: WorktreeCloseChoice = NO_WORKTREE_CHOICE, committedWorkerId?: string): Promise<TabCloseOutcome | undefined> => {
     const workerId = committedWorkerId ?? getAgentWorkerId(agentId)
     const bridge = getLayoutBridge()
 
@@ -695,6 +738,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     handleRespondAgentStartupPrompt,
     handleRetryTurn,
     handleAgentSettingChange,
+    handleAgentRoleChange,
     handleAgentClose,
     retireAgentTabLocally,
   }

@@ -3,7 +3,7 @@ title: "Probleme mit Anmeldung und Daten beheben"
 description: "Hilfe bei abgelehntem Passwort, Passkey-Fehlern, gescheiterter Anmeldung über Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
 type: docs
 weight: 4
-source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
+source_blob: 5d1cef14b6621d53266047d14f934d143535ac6a
 ---
 
 Diese Seite hilft, wenn Sie sich nicht anmelden können, wenn eine App ihren Zugriff verliert oder wenn Daten fehlen. Für einige Lösungen benötigen Sie den Administrator des Hubs. Der Administrator führt Befehle mit `leapmux admin` auf einem beliebigen Computer aus, wie die Seite [Einen laufenden Hub verwalten](/docs/self-hosting/admin-cli/) zeigt.
@@ -176,13 +176,13 @@ Stellen Sie bei den ersten beiden Meldungen die richtige Schlüsseldatei wieder 
 2. Legen Sie die Datei in das Datenverzeichnis des Hubs oder an den Pfad in `encryption_key_path`. Im Solo-Modus ist das Datenverzeichnis des Hubs der Ordner `hub/` im Datenverzeichnis von LeapMux.
 3. Starten Sie den Hub.
 
-**Wenn keine Kopie des Schlüssels vorhanden ist,** kann niemand die verschlüsselten Daten in dieser Datenbank lesen, und der Hub startet mit ihr nicht. Verschieben Sie die alte Datenbank an einen anderen Ort und starten Sie den Hub mit einer leeren Datenbank. Legen Sie die Konten erneut an. Stoppen Sie jeden Worker, löschen Sie `credentials.json` in seinem Datenverzeichnis und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Die alten Workspaces und Tabs kommen nicht zurück.
+**Wenn keine Kopie des Schlüssels vorhanden ist,** kann niemand die verschlüsselten Daten in dieser Datenbank lesen, und der Hub startet mit ihr nicht. Verschieben Sie die alte Datenbank an einen anderen Ort und starten Sie den Hub mit einer leeren Datenbank. Legen Sie die Konten erneut an. Stoppen Sie jeden Worker, löschen Sie `credentials.json` in seinem Datenverzeichnis und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Die alten Workspaces und Tabs kommen nicht zurück, ebenso wenig das gemeinsame Gedächtnis der alten Konten. Ein Benutzer, der [eine exportierte Datei des Gedächtnisses](/docs/workspace/shared-memory/#keep-a-backup) hat, kann sie importieren.
 
 ## Der lokale Browser- oder App-Speicher ist beschädigt {#local-browser-or-app-storage-is-corrupted}
 
 Wenn der lokale IndexedDB-Speicher beschädigt ist, werden Einstellungen für dieses Gerät, Entwürfe oder zwischengespeicherte Inhalte möglicherweise nicht mehr geladen. Ihre Workspaces auf dem Hub, laufende Agents und Terminals bleiben erhalten.
 
-Beim Zurücksetzen werden rein lokale Daten für alle Konten in diesem Browser oder in LeapMux Desktop gelöscht, darunter nicht gesendete Nachrichtenentwürfe, Tab-Entwürfe, der Verlauf geschlossener Tabs, abweichende Einstellungen für dieses Gerät, das Layout der Seitenleiste sowie Worker-übergreifende Nutzungszuordnungen.
+Beim Zurücksetzen werden rein lokale Daten für alle Konten in diesem Browser oder in LeapMux Desktop gelöscht, darunter nicht gesendete Nachrichtenentwürfe, Tab-Entwürfe, der Verlauf geschlossener Tabs, abweichende Einstellungen für dieses Gerät, das Layout der Seitenleiste sowie Worker-übergreifende Nutzungszuordnungen. Auch der Titel eines neuen Workspaces geht verloren, wenn ihn noch kein Worker gespeichert hat. Die anderen Titel liest LeapMux erneut von Ihren Workern.
 
 1. Klicken Sie auf die Schaltfläche **Menu** (☰) und wählen Sie **Troubleshooting…** (unter macOS können Sie in LeapMux Desktop auch **LeapMux Desktop → Troubleshooting…** öffnen).
 2. Lassen Sie **Also delete trusted Worker keys** deaktiviert, es sei denn, der Speicher für vertrauenswürdige Worker-Schlüssel selbst ist beschädigt. Wenn Sie das Kontrollkästchen aktivieren, löscht LeapMux alle vertrauenswürdigen Worker-Schlüssel und vertraut jedem Worker beim ersten Kontakt erneut.

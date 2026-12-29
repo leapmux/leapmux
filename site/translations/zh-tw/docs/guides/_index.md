@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 每份指南都會帶您從頭到尾完成一項工作。如果您尚未在 LeapMux 中啟動過代理程式，請從[快速入門](/docs/getting-started/quick-start/)開始。
@@ -23,6 +23,8 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 ## 自動化與架設 {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="建立自動化" icon="clock" subtitle="依排程或在檢查失敗時，在您自己的機器上執行代理程式。" >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="使用角色將例行工作自動化" icon="sparkles" subtitle="結合儲存庫角色、啟動預設值、共享記憶與自動化，處理 CI、摘要與 pull request 分類。" >}}
   {{< card link="/docs/guides/run-in-ci/" title="從 CI 執行代理程式" icon="refresh" subtitle="在 CI 作業中使用您自己的機器進行建置，並由代理程式審查。" >}}
   {{< card link="/docs/guides/host-a-hub/" title="在自己的伺服器上架設 Hub" icon="server" subtitle="從一台全新的 Linux 伺服器開始，完成 HTTPS、管理員帳號與兩個 Worker 的設定。" >}}
   {{< card link="/docs/guides/build-an-app/" title="以 LeapMux 為基礎開發應用程式" icon="code" subtitle="註冊您自己的應用程式、取得權杖，並發出第一個呼叫。" >}}

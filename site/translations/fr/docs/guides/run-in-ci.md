@@ -3,12 +3,12 @@ title: "Exécuter des agents depuis la CI"
 description: "Compilez et testez un commit sur votre machine depuis un job de CI, faites relire la modification par un agent, et faites échouer le job en cas de problème."
 type: docs
 weight: 6
-source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
+source_blob: fd07e8750d5a4294b3e9d4146c60e515be7cfb98
 ---
 
 Ce guide montre comment créer un job GitHub Actions qui utilise l’une de vos propres machines. Le job y compile et teste un commit, puis un agent relit la modification. Le job échoue lorsque les tests échouent ou lorsque l’agent trouve un bug grave.
 
-Vous pouvez utiliser les mêmes commandes dans tout autre système de CI.
+Vous pouvez utiliser les mêmes commandes dans tout autre système de CI. Si vous souhaitez simplement exécuter un agent selon un calendrier ou lorsqu’une commande de vérification échoue sur votre propre machine, utilisez une [automatisation](/docs/automations/) plutôt qu’un exécuteur CI externe.
 
 ## Avant de commencer {#before-you-begin}
 

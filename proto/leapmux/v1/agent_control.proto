@@ -75,6 +75,89 @@ message PermissionPrompt {
   repeated PermissionOption options = 7;
   // Each option makes a distinct decision, and no scope combines them.
   bool independent_options = 8;
+  // The files that the call changes. Absent for a call that changes none, such
+  // as one that only reads.
+  RequestedFileChanges file_changes = 9;
+  // What a view without the chat needs beside the other fields. The chat
+  // shows the call in a row of its own. Absent when the other fields state
+  // the whole call.
+  PermissionCall call = 10;
+}
+
+// PermissionCall is the call that a permission prompt asks about, for a
+// runtime whose request does not state all of it.
+message PermissionCall {
+  // The command, when PermissionPrompt.command does not state it.
+  string command = 1;
+  // Every argument of the call as JSON text, in place of
+  // PermissionPrompt.input_json. Empty when that one states them.
+  string input_json = 2;
+  // The Worker does not know every argument of the call.
+  bool incomplete = 3;
+  // The argument that says why the runtime asks, or empty for none. It changes
+  // nothing about what an approval does, so a short view shows its text as a
+  // sentence and not as an argument. An argument of the model has never this
+  // role.
+  string reason_argument = 4;
+  // The reason says only that the settings of the runtime ask about such calls.
+  // It says nothing about this call, so a short view leaves it out. A view of
+  // the whole prompt shows it.
+  bool is_standard_reason = 5;
+}
+
+// RequestedFileChanges is what a call asks to change in files, as the call
+// itself says it. The files on the disk can differ from it by now.
+message RequestedFileChanges {
+  // The changes in the order of the call. Empty when the call states no file.
+  repeated RequestedFileChange changes = 1;
+  // A patch that states its files itself, as the agent sent it. The changes
+  // are empty then.
+  string patch = 2;
+  // The arguments that neither the changes nor the patch show, as JSON text,
+  // or empty for none.
+  string other_arguments_json = 3;
+}
+
+// RequestedFileChange is one operation on one file.
+message RequestedFileChange {
+  string path = 1;
+  // Where the file is before a move.
+  string previous_path = 2;
+  RequestedFileOperation operation = 3;
+  // What the operation does with the text. No case is set when the agent does
+  // not say it.
+  oneof text {
+    TextReplacement replacement = 4;
+    // The whole text that the file gets, or the whole text of a deleted file.
+    string whole = 5;
+    // The hunks of a unified diff.
+    string hunks = 6;
+    // The new text of a part of the file, such as a cell of a notebook. The
+    // agent does not say which text it replaces.
+    string part = 7;
+  }
+}
+
+enum RequestedFileOperation {
+  // Nobody knows what the tool does with the file.
+  REQUESTED_FILE_OPERATION_UNSPECIFIED = 0;
+  REQUESTED_FILE_OPERATION_EDIT = 1;
+  // Creates the file, or replaces the whole text of a file that exists.
+  REQUESTED_FILE_OPERATION_WRITE = 2;
+  // Creates a file that does not exist.
+  REQUESTED_FILE_OPERATION_ADD = 3;
+  REQUESTED_FILE_OPERATION_DELETE = 4;
+  REQUESTED_FILE_OPERATION_MOVE = 5;
+}
+
+// TextReplacement replaces one text of a file.
+message TextReplacement {
+  string before = 1;
+  string after = 2;
+  // The replacement holds for every place with the text, and not for one only.
+  bool everywhere = 3;
+  // The two texts are the whole file, and not a passage of it.
+  bool whole_file = 4;
 }
 
 // PermissionOption is one answer to a permission prompt.
@@ -88,13 +171,18 @@ message PermissionOption {
   // reaches, when the provider knows it.
   PermissionScope scope = 4;
   // Choosing the option also ends the agent's turn: the runtime stops the
-  // work that asked, rather than refusing only this call. A client names
-  // such a refusal Cancel, not Deny.
+  // work that asked, rather than refusing only this call. The name of such a
+  // refusal never reads Deny alone.
   bool ends_turn = 5;
   // A short label for the scope choice that selects this option, such as
   // "Host rule", when the runtime names its own scopes. Empty for the label
-  // of the option's scope.
+  // of the option's scope. At a one-time approval that lasts longer than its
+  // request, it says for how long, such as "this turn".
   string scope_label = 6;
+  // Choosing the option without feedback also ends the agent's turn. With
+  // feedback, the turn goes on: the runtime hands the feedback to the model as
+  // the result of the call. Never set beside ends_turn.
+  bool ends_turn_without_feedback = 7;
 }
 
 enum PermissionOptionKind {

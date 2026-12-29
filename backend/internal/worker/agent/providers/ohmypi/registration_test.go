@@ -25,10 +25,11 @@ func TestTheRegistrationStatesTheProvider(t *testing.T) {
 	assert.True(t, registration.FixedPermissionModes)
 	assert.Nil(t, registration.DefaultModels, "omp's models come from its own configuration")
 	assert.Equal(t, []string{agent.OptionIDEffort}, registration.AdditionalOptionIDs)
-	require.Len(t, registration.OptionGroups, 3)
-	assert.Equal(t, outputStyleGroup, registration.OptionGroups[1])
-	assert.Equal(t, fastModeGroup, registration.OptionGroups[2])
-	approval := registration.OptionGroups[0]
+	require.Len(t, registration.OptionGroups, 4)
+	assert.Equal(t, modeGroup, registration.OptionGroups[0])
+	assert.Equal(t, outputStyleGroup, registration.OptionGroups[2])
+	assert.Equal(t, fastModeGroup, registration.OptionGroups[3])
+	approval := registration.OptionGroups[1]
 	assert.Equal(t, agent.OptionIDPermissionMode, approval.GetId())
 	assert.Equal(t, approvalModes, optionIDs(approval), "the launch vocabulary and the offered modes are one list")
 	assert.Equal(t, registration.PermissionDefaults.Fallback, approval.GetDefaultValue(),

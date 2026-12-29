@@ -15,10 +15,9 @@ import './plugin'
 describe('codex provider capabilities', () => {
   const plugin = providerFor(AgentProvider.CODEX)!
 
-  it('seeds the default collaboration mode and permission profile as provider options on a new agent', () => {
+  it('seeds only the default collaboration mode on a new agent so launch default permissions still apply', () => {
     expect(plugin?.configuration?.defaultProviderOptions).toEqual({
       [CODEX_OPTION.CollaborationMode]: CODEX_OPTION_DEFAULT.CollaborationMode,
-      [CODEX_OPTION.PermissionProfile]: CODEX_OPTION_DEFAULT.PermissionProfile,
     })
   })
 

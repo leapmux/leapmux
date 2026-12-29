@@ -40,10 +40,11 @@ type recoveryHeldSendAgent struct {
 	release <-chan struct{}
 }
 
-func (a *recoveryHeldSendAgent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *recoveryHeldSendAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
 	close(a.entered)
 	<-a.release
-	return a.recoveryAgent.SendInput(content, attachments)
+	return a.recoveryAgent.SendInput(agent.Input{Text: content, Attachments: attachments})
 }
 
 func TestInputRecoveryApprovalRefusesUnsettledInputDelivery(t *testing.T) {

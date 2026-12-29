@@ -2,8 +2,8 @@
 title: "Groupes d’artefacts"
 description: "Conservez les captures d’écran, rapports et tableaux liés d’un agent dans un même groupe. Parcourez sa galerie, téléchargez-le en ZIP et publiez un dossier."
 type: docs
-weight: 11
-source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
+weight: 12
+source_blob: 09abc3f0854b61418b5707f74590221388b9e049
 ---
 
 Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artifacts/) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions.

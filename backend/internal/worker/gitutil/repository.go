@@ -74,6 +74,9 @@ type WorktreeEntry struct {
 	Path, Branch         string
 	IsMain, Bare, Locked bool
 	LockReason           string
+	// Head is the commit of the worktree. It is empty for a bare repository, and all zeros before the first
+	// commit.
+	Head string
 }
 
 func (repository Repository) Worktrees(ctx context.Context) ([]WorktreeEntry, error) {
@@ -107,6 +110,8 @@ func parseWorktrees(output []byte) ([]WorktreeEntry, error) {
 			return nil, errors.New("git returned a worktree field without a path")
 		}
 		switch {
+		case strings.HasPrefix(field, "HEAD "):
+			current.Head = strings.TrimPrefix(field, "HEAD ")
 		case strings.HasPrefix(field, "branch refs/heads/"):
 			current.Branch = strings.TrimPrefix(field, "branch refs/heads/")
 		case field == "bare":

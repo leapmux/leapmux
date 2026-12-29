@@ -85,6 +85,13 @@ describe('SetGoalDialog', () => {
     expect(editor.textContent).toBe('Keep this objective')
   })
 
+  it('leaves Escape in the editor to the dialog', async () => {
+    mount({ initialObjective: 'Keep this objective' })
+    const editor = await editorReady('Keep this objective')
+    // The browser closes the dialog only after a key that nobody canceled.
+    expect(fireEvent.keyDown(editor, { key: 'Escape', keyCode: 27 })).toBe(true)
+  })
+
   it('closes after asynchronous delivery succeeds', async () => {
     let finish!: () => void
     const pending = new Promise<void>(resolve => finish = resolve)

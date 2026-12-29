@@ -193,8 +193,9 @@ func (c *childState) rememberFinishedRowKeyLocked(subagentID, rowKey string) {
 
 // grokToolMeta is the part of a tool call's `_meta["x.ai/tool"]` that LeapMux reads.
 type grokToolMeta struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
 }
 
 // grokToolOf reads a tool call's own identity out of its `_meta`.

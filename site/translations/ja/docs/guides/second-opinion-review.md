@@ -3,7 +3,7 @@ title: "セカンドオピニオンを得る"
 description: "変更をマージする前に、別の会社のエージェントにレビューさせます。アプリ、/leapmux-reviewスキル、返信を検証するスクリプトのいずれかを使えます。"
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 エージェントが自分の変更を自分でレビューすると、同じ間違いをまた見落とすことがよくあります。このガイドでは、別の会社のモデルを使う2つ目のエージェントに変更を確認させ、問題を報告させる方法を説明します。
@@ -47,6 +47,12 @@ source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+使いたいレビュアーと指示を定義した[ロール](/docs/workspace/shared-memory/#give-an-agent-a-role)を使うには、`--role <role>`を指定してください（ロール内の利用可能なエージェントのうち起動する数の上限を指定するには、`--reviewers <n>`を併用します）。
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## スクリプトから実行する {#from-a-script}
 
 スクリプトには、読み取れる形式の返信が必要です。`--output-schema`を使うと、LeapMuxは返信をJSON Schemaで検証します。返信が一致しない場合、LeapMuxはエージェントに再度依頼します。再依頼は最大2回です。
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-コマンドは、JSON形式の返信を出力し、終了コード`0`で終了します。制限時間が過ぎた場合、レビュアーが承認を待っている場合、またはスキーマに一致する返信がなかった場合は、終了コード`6`で終了します。その場合は、レビュアーが必要としているものを確認してください。
+コマンドは、JSON形式の返信を出力し、終了コード`0`で終了します。`--provider`、`--model`、`--effort`、または`--permissions`を省略すると、`leapmux agent open`は[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)を使用します。制限時間が過ぎた場合、レビュアーが承認を待っている場合、またはスキーマに一致する返信がなかった場合は、終了コード`6`で終了します。その場合は、レビュアーが必要としているものを確認してください。
 
 ```sh
 leapmux agent requests title:change-review

@@ -1,8 +1,10 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { StripItem } from '~/stores/draftStrip'
 import type { DraftTab } from '~/stores/draftTabs.store'
+import type { RepoGitView } from '~/stores/repoGit'
 import type { FileTab, Tab } from '~/stores/tab.types'
-import { parentDirectory } from '~/lib/paths'
+import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
+import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 
 /** A machine and a folder on it. An empty field states that there is none. */
 export interface LaunchLocation {
@@ -36,6 +38,23 @@ export function tabLaunchLocation(
       ? parentDirectory(tab.filePath)
       : ''),
   }
+}
+
+/**
+ * Where a new Automation starts. Its runs use the folder for a long time, so this is never a folder that somebody deletes with its
+ * tab: the main checkout stands in the place of a linked worktree. For a scratch folder, it is the one that the launcher suggests
+ * without a tab.
+ */
+export function lastingLaunchLocation(
+  tab: Tab,
+  { git, homeDir }: { git: Pick<RepoGitView, 'isWorktree' | 'repoRoot'>, homeDir: string },
+  /** The scratch folders of the open tabs. A file can be open from one. */
+  scratchFolders: readonly LaunchLocation[],
+): LaunchLocation {
+  const { workerId, workingDir } = tabLaunchLocation(tab)
+  if (scratchFolders.some(folder => folder.workerId === workerId && relativeUnder(workingDir, folder.workingDir, detectFlavor(workingDir)) !== null))
+    return { workerId, workingDir: resolveDefaultWorkerDirectory(workerId, homeDir) }
+  return { workerId, workingDir: (git.isWorktree && git.repoRoot) || workingDir }
 }
 
 function draftLaunchLocation(draft: DraftTab): LaunchLocation {

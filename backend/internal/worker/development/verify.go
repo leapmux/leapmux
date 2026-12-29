@@ -777,14 +777,14 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 	go func() {
 		defer m.jobs.Done()
 		defer cancel()
-		result, executionCause := owned.wait(ctx, stop)
+		result, executionCause := owned.Wait(ctx, stop)
 		closeErr := file.Close()
 		m.records.Lock()
 		defer m.records.Unlock()
 		delete(m.running, path)
 		job.ExitCode = result.ExitCode
 		detail := result.Failure
-		if owned.cleanupUnconfirmed {
+		if owned.CleanupUnconfirmed() {
 			job.Cleanup = "unconfirmed"
 		} else if runtime.GOOS != "windows" {
 			// A detached child can leave the process tree between observations.

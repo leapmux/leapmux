@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -132,7 +131,7 @@ func TestManager_SendInputWaitsForRestartToFinish(t *testing.T) {
 
 	sendErr := make(chan error, 1)
 	go func() {
-		_, err := m.SendInput(agentID, "sent while the agent was restarting", nil)
+		_, err := m.SendInput(agentID, agent.Input{Text: "sent while the agent was restarting"})
 		sendErr <- err
 	}()
 
@@ -238,7 +237,7 @@ func TestManager_SendInputDoesNotHoldTheLifecycleLockAcrossTheWrite(t *testing.T
 
 	sendDone := make(chan error, 1)
 	go func() {
-		_, err := m.SendInput(agentID, "a message that blocks", nil)
+		_, err := m.SendInput(agentID, agent.Input{Text: "a message that blocks"})
 		sendDone <- err
 	}()
 
@@ -418,7 +417,7 @@ type blockingSendAgent struct {
 	release chan struct{}
 }
 
-func (a *blockingSendAgent) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *blockingSendAgent) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	close(a.entered)
 	<-a.release
 	return agent.NativeInputReceipt{}, nil

@@ -69,6 +69,18 @@ func TestGitToplevelAndExclude_RegularRepoAndSubdir(t *testing.T) {
 
 	// git check-ignore confirms Git actually ignores each category.
 	assertEachCategoryIgnored(t, repo)
+
+	wantRoles := filepath.Join(filepath.Clean(repo), ".leapmux", "conf", "roles.yaml")
+	gotRoles, ok := RolesFile(repo)
+	require.True(t, ok)
+	assert.Equal(t, wantRoles, gotRoles)
+
+	gotSubRoles, ok := RolesFile(sub)
+	require.True(t, ok)
+	assert.Equal(t, wantRoles, gotSubRoles)
+
+	_, ok = RolesFile(t.TempDir())
+	assert.False(t, ok)
 }
 
 func TestGitInfoExcludePathAndEnsureExcluded_LinkedWorktree(t *testing.T) {

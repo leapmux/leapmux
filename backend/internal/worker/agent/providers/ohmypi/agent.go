@@ -13,6 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -104,7 +105,18 @@ type Agent struct {
 	approvalMode    string
 	outputStyle     string
 	fastMode        bool
+	planMode        bool
 	availableModels []*agent.ModelInfo
+
+	// suppressPlanCommandOutput holds the exact command_output text ("Plan mode on."
+	// or "Plan mode off.") expected from an internal /plan toggle so LeapMux does not
+	// persist a duplicate notice beside its neutral settings_changed row.
+	suppressPlanCommandOutput string
+	// planApprovalPendingRefresh marks that a plan-approval dialog was answered so
+	// its matching tool_execution_end (or agent_end fallback) refreshes get_state
+	// after omp settles planModeEnabled.
+	planApprovalPendingRefresh bool
+	planApprovalRefreshCallID  string
 
 	sessionID   string
 	sessionFile string
@@ -181,14 +193,14 @@ func (a *Agent) rootConversation() *conversation {
 }
 
 // SendInput starts a turn with one user message.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, content, attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(nil, providerkit.JoinInertMemory(input, memory.AnyReference), input.Attachments, nil)
 }
 
 // SendInputForSession starts a turn with one user message, when the session it
 // states is still the current one.
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, content, attachments, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(&sessionID, providerkit.JoinInertMemory(input, memory.AnyReference), input.Attachments, nil)
 }
 
 // SupportsSteering always reports true. omp accepts a steering message during any
@@ -198,7 +210,7 @@ func (a *Agent) SupportsSteering() bool { return true }
 // SteerInput adds a message to the running turn. omp checks for steering between
 // tool calls, and it moves a long `bash` call to the background to take it.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInput(nil, request.Content, request.Attachments, &request)
+	_, err := a.sendInput(nil, providerkit.JoinInertMemory(request.Input(), memory.AnyReference), request.Attachments, &request)
 	return agent.NativeInputReceipt{}, err
 }
 
@@ -360,10 +372,14 @@ func (a *Agent) sendIdentifiedSteerLocked(sessionID string, req agent.SteerReque
 			return agent.NativeInputReceipt{}, fmt.Errorf("%w: deliver the prompt to omp: %w", agent.ErrDeliveryUncertain, result.err)
 		}
 		if !promptInvokesAgent(result.data) {
-			// Local commands such as /fast can change settings without a model-change event.
+			// Local commands such as /fast and /plan can change settings without a model-change event.
 			a.stateRefresh.schedule(a)
 			release()
 		} else {
+			if isSlashPromptPayload(payload) {
+				// Slash commands such as `/plan <task>` change session state and also start a turn.
+				a.stateRefresh.schedule(a)
+			}
 			a.acceptSteer(pending.id)
 		}
 		return receipt, nil
@@ -403,7 +419,7 @@ func (a *Agent) sendLegacySteerLocked(payload map[string]any) (agent.NativeInput
 			return agent.NativeInputReceipt{}, fmt.Errorf("deliver the prompt to omp: %w", result.err)
 		}
 		if !promptInvokesAgent(result.data) {
-			// Local commands such as /fast can change settings without a model-change event.
+			// Local commands such as /fast and /plan can change settings without a model-change event.
 			a.stateRefresh.schedule(a)
 			// A local slash command. omp answered it itself, and no run takes it.
 			// omp runs a built-in command before it reads the streaming behavior,
@@ -412,6 +428,9 @@ func (a *Agent) sendLegacySteerLocked(payload map[string]any) (agent.NativeInput
 			a.steers.Echo(ticket)
 			a.steers.Settle(a.sink)
 		} else {
+			if isSlashPromptPayload(payload) {
+				a.stateRefresh.schedule(a)
+			}
 			a.acceptSteer(pending.id)
 		}
 		return agent.NativeInputReceipt{}, nil
@@ -469,9 +488,12 @@ func (a *Agent) sendPromptLocked(sessionID string, trackReply bool, payload map[
 			return agent.NativeInputReceipt{}, fmt.Errorf("deliver the prompt to omp: %w", result.err)
 		}
 		if !promptInvokesAgent(result.data) {
-			// Local commands such as /fast can change settings without a model-change event.
+			// Local commands such as /fast and /plan can change settings without a model-change event.
 			a.stateRefresh.schedule(a)
 			a.disarmTurn(pending.id)
+		} else if isSlashPromptPayload(payload) {
+			// Slash commands such as `/plan <task>` change session state and also invoke the agent.
+			a.stateRefresh.schedule(a)
 		}
 		return receipt, nil
 	}
@@ -535,6 +557,12 @@ func (a *Agent) beginPrompt(payload map[string]any, id string, observe func(json
 		return nil
 	}
 	return pending, nil
+}
+
+// isSlashPromptPayload reports whether a prompt payload carries a slash command.
+func isSlashPromptPayload(payload map[string]any) bool {
+	message, _ := payload["message"].(string)
+	return strings.HasPrefix(strings.TrimSpace(message), "/")
 }
 
 // promptInvokesAgent reports whether an acknowledged prompt starts a run.

@@ -61,6 +61,9 @@ type Sink struct {
 	progressCount      agent.ProgressCounter
 	sessionIDs         []string
 	resumeHandles      []string
+	earlierCompactions int
+	memoryBlocksLost   int
+	untrustedFolders   []UntrustedFolder
 	sessionFact        atomic.Pointer[testSessionFact]
 	sessionObservation *sinkSessionObservationWriter
 	transcriptScope    *testTranscriptScope
@@ -1112,6 +1115,51 @@ func (s *Sink) CancelControlRequest(string)                      {}
 func (s *Sink) CancelControlRequestInstance(string, string)      {}
 func (s *Sink) UpdateSessionID(sessionID string) {
 	s.updateSessionID(sessionID, false)
+}
+
+func (s *Sink) NoteEarlierCompaction() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.earlierCompactions++
+}
+
+func (s *Sink) NoteMemoryBlocksLost() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.memoryBlocksLost++
+}
+
+// UntrustedFolder is one report of a folder that the program of the agent does not trust.
+type UntrustedFolder struct {
+	Path          string
+	Configuration []string
+}
+
+func (s *Sink) NoteUntrustedFolder(path string, configuration []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.untrustedFolders = append(s.untrustedFolders, UntrustedFolder{Path: path, Configuration: slices.Clone(configuration)})
+}
+
+// UntrustedFolders returns the reports of NoteUntrustedFolder in their order.
+func (s *Sink) UntrustedFolders() []UntrustedFolder {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.untrustedFolders)
+}
+
+// MemoryBlocksLost returns how often the provider reported that the conversation can lack a block.
+func (s *Sink) MemoryBlocksLost() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.memoryBlocksLost
+}
+
+// EarlierCompactions returns how often the provider reported a compaction that no row shows.
+func (s *Sink) EarlierCompactions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.earlierCompactions
 }
 
 func (s *Sink) UpdateSessionHandle(handle string) {

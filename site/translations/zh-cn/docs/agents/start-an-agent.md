@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
+source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -42,16 +42,18 @@ source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 
 消息输入框下方的控件决定智能体的运行方式。这些控件因智能体和模型而异：
 
-- **智能体和模型：**\ 在列表中搜索，或在列表顶部选择最近使用的模型。
-- **推理强度：**\ 模型在回答之前的思考深度。新的智能体使用自身配置中的推理强度。请参阅[推理强度](/docs/agents/chat/#effort)。
-- **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
+- **智能体和模型：**\ 在列表中搜索，或在列表顶部选择最近使用的模型。如果您在[启动默认值](/docs/agents/permissions/#launch-defaults)中设置了默认智能体和模型，只要目标 Worker 上已安装它们，新打开的启动器就会自动选中它们。
+- **推理强度：**\ 模型在回答之前的思考深度。如果已设置启动默认值的推理强度，新的智能体会使用该设置，否则使用自身配置中的推理强度。请参阅[推理强度](/docs/agents/chat/#effort)。
+- **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。新的智能体会使用您在[启动默认值](/docs/agents/permissions/#launch-defaults)中设置的权限启动。
 - **More Agent Options**（**…** 按钮）：**Smart permissions**、**Bypass permissions** 以及智能体的其他设置。在较窄的 tile 中，以及对于某些智能体，模式也位于此处。
 
-以上设置都可以稍后在聊天中更改，但智能体本身除外。
+消息输入框上方的 **No Role** 按钮用于为智能体分配来自您账户或仓库中 `.leapmux/conf/roles.yaml` 的[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如“Reviewer”（审查者）。只要至少有一个角色，或者共享记忆已开启，就会显示该按钮。角色包含给智能体的指令，并会选择列表中第一个在该机器上可用的智能体；在角色菜单中点击 **Agents of** `<role>` 下的某一项，即可选择该角色的其他智能体。
+
+以上所有设置都可以稍后更改，但智能体本身除外。角色在标签页的菜单中更改，其他设置在聊天中更改。
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空间。标题为 **Start a Workspace** 的首个启动器不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
+**Keep Draft** 需要有工作空间。用于创建工作空间的启动器（标题为 **Start Working**）不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
 
 1. 在发送之前选中 **Keep Draft**。
 2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。启动器保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。
@@ -76,9 +78,11 @@ Hermes、Pi 和 Grok Build 只能在一个文件夹中工作。如果在添加�
 
 ## 没有项目时如何工作 {#work-without-a-project}
 
-如果想在没有项目时做个试验，打开启动器的文件夹列表，然后选择 **Use Scratch Folder**。LeapMux 会为智能体新建一个 Scratch 文件夹，并取消选择您之前选中的文件夹。
+Scratch 文件夹是 LeapMux 为一个智能体或一个终端新建的文件夹。点击启动器中文件夹旁边的 **Scratch**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。如需重新使用自己的文件夹，请再次点击 **Scratch**。
 
-关闭智能体后，甚至在删除其工作空间后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
+关闭标签页后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭标签页时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。该列表会显示每个文件夹是多久以前创建的。
+
+对于您自己打开的标签页，只有在您要求时，LeapMux 才会删除 Scratch 文件夹。在 **Previous Scratch Folders** 中点击文件夹旁边的 **Delete**，或在[删除工作空间](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it)时选中相应的复选框。这两种方式都会删除该文件夹中的所有文件，且无法撤销。对于[自动化运行](/docs/automations/runs/#cleanup-of-old-runs)创建的 Scratch 文件夹，自动清理会随运行一起删除该文件夹，除非您接管或固定了该标签页。
 
 新文件夹中有一个名为 `.leapmux` 的子文件夹。下次打开时，LeapMux 会通过这个子文件夹识别原来的 Scratch 文件夹。如果某个工具需要空文件夹，就为该工具新建一个子文件夹。
 
@@ -93,8 +97,9 @@ Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中�
 - **Placement：**\ 选择 **Top-level**，或选择 **Child tab** 以在另一个标签页下打开智能体。
 - **Title：**\ 标签页的名称。LeapMux 会建议一个名称。
 - **Resume an existing session：**\ 继续之前的对话。请参阅[恢复旧会话](/docs/agents/restart-and-fork/#resume-an-old-session)。
+- **Start without the memory of the workspace：**\ 智能体不会收到该工作空间的指令和条目。如果需要独立的意见，请使用此选项。智能体仍会收到仓库、自身角色和 **You** 层级的指令和条目，并且可以通过命令读取其他指令和条目。该复选框仅在[共享记忆](/docs/workspace/shared-memory/)开启时显示，但不会出现在新工作空间的启动器中。
 
-Muse Code 还会在此处添加 **Workspace trust**，它决定是否加载项目的配置。
+Muse Code 还会在此处添加 **Folder trust**，它决定是否加载项目的配置。
 
 ## 从命令行启动智能体 {#start-an-agent-from-the-command-line}
 
@@ -112,7 +117,7 @@ leapmux agent providers --options
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-结果会显示智能体的 ID。其他命令（例如 `leapmux agent send`）会使用该 ID。所有标志请参阅 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
+添加 `--role <role>` 可以为智能体分配角色，添加 `--role-agent <number>` 可以从角色的列表中选择特定智能体。`leapmux agent open --role <role>` 会在标准错误中输出一条说明，列出实际启动的程序、模型、推理强度、权限、选项和机器。结果会显示智能体的 ID。其他命令（例如 `leapmux agent send`）会使用该 ID。所有标志请参阅 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
 
 ## 相关页面 {#related}
 

@@ -244,6 +244,19 @@ func TestClaudeLateModeRejectionStopsFurtherAutomaticApprovals(t *testing.T) {
 	})
 }
 
+func TestClaudeFailedAutomaticApprovalMarksThePrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, sink, _ := newPermissionAgent(t, false)
+		require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModeBypassPermissions}).AppliedLive)
+		require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
+		a.SetStdinForTest(agenttest.FailingStdin{})
+		a.HandleOutput(nativeToolPermission("first", "Bash"))
+		require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
+	})
+}
+
 func TestClaudeBypassPreservesNativeInputAndExcludesInteractions(t *testing.T) {
 	for _, testCase := range []struct {
 		name, request string

@@ -80,8 +80,6 @@ export const error = style({
   padding: 'var(--space-2) var(--space-3)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  borderInlineStartWidth: '3px',
-  borderInlineStartColor: 'var(--danger)',
   backgroundColor: 'var(--lm-danger-subtle)',
   color: 'var(--danger-text)',
   fontSize: 'var(--text-7)',

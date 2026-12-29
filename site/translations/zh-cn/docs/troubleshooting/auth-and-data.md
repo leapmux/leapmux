@@ -3,7 +3,7 @@ title: "解决登录与数据问题"
 description: "解决密码被拒绝、通行密钥无法使用、通过提供方登录失败、应用失去访问权限、工作空间丢失以及 Hub 无法启动等问题。"
 type: docs
 weight: 4
-source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
+source_blob: 5d1cef14b6621d53266047d14f934d143535ac6a
 ---
 
 如果您无法登录、应用失去访问权限，或者数据缺失，请参阅本页。有些解决方法需要由 Hub 的管理员执行。管理员可以在任意电脑上运行 `leapmux admin` 命令，具体方法请参阅[管理运行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -176,13 +176,13 @@ Hub 的日志会显示原因：
 2. 将其放入 Hub 的数据目录，或放到 `encryption_key_path` 指定的路径。在 Solo 模式下，该目录是数据目录中的 `hub/`。
 3. 启动 Hub。
 
-**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的工作空间和标签页不会恢复。
+**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的工作空间和标签页不会恢复，旧账户的共享记忆也不会恢复。如果用户有[记忆的导出文件](/docs/workspace/shared-memory/#keep-a-backup)，则可以将其导入。
 
 ## 浏览器或应用的本地存储已损坏 {#local-browser-or-app-storage-is-corrupted}
 
 当本地 IndexedDB 存储损坏时，此设备上的偏好设置、草稿或缓存内容可能无法加载。Hub 上的工作空间、正在运行的智能体和终端不会受到影响。
 
-此操作会删除此浏览器或 LeapMux Desktop 中所有账户的仅限本地数据，包括未发送的消息草稿、草稿标签页、已关闭标签页历史记录、此设备的偏好设置覆盖项、侧边栏布局以及跨 Worker 的用量关联。
+此操作会删除此浏览器或 LeapMux Desktop 中所有账户的仅限本地数据，包括未发送的消息草稿、草稿标签页、已关闭标签页历史记录、此设备的偏好设置覆盖项、侧边栏布局以及跨 Worker 的用量关联。如果还没有 Worker 保存新工作空间的标题，该标题也会丢失。其他标题由 LeapMux 从您的 Worker 重新读取。
 
 1. 点击 **Menu** 按钮（☰）并选择 **Troubleshooting…**（在 macOS 上的 LeapMux Desktop 中，也可以打开 **LeapMux Desktop → Troubleshooting…**）。
 2. 除非受信任的 Worker 密钥存储本身已损坏，否则不要勾选 **Also delete trusted Worker keys**。勾选后会清除受信任的 Worker 密钥，LeapMux 会在首次连接时重新信任每个 Worker。

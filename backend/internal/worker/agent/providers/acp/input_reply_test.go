@@ -57,7 +57,7 @@ func TestACPInputReplyUsesTheDispatchedPrompt(t *testing.T) {
 		b.HandleOutput(acptest.Chunk(sessionID, "agent_message_chunk", "before dispatch"))
 	}
 
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	require.Equal(t, sessionID, receipt.SessionID)
 	require.NotEmpty(t, receipt.InputID)
@@ -99,7 +99,7 @@ func TestACPInputReplyUsesTheDispatchedPrompt(t *testing.T) {
 func TestACPInputReplyCannotCompleteFromAnUnrecognizedResponse(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 
 	require.True(t, b.HandleJSONRPCResponseForTest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))))
@@ -123,7 +123,7 @@ func TestACPPromptSteerSharesOnlyOutputAfterItsEcho(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b, sink := newACPInputReplyBase(t)
-			lead, err := b.SendInput("ordinary prompt", nil)
+			lead, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 			require.NoError(t, err)
 			b.HandleOutput(acptest.Chunk(lead.SessionID, "agent_message_chunk", "before the echo"))
 			b.FlushBufferedOutput(agent.MessageCompletionComplete)
@@ -174,7 +174,7 @@ func TestACPPromptSteerSharesOnlyOutputAfterItsEcho(t *testing.T) {
 func TestACPInputReplyRecognizesAnExplicitCancellation(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	b.HandleOutput(acptest.Chunk(b.CurrentSessionID(), "agent_message_chunk", "partial answer"))
 	response := []byte(`{"jsonrpc":"2.0","id":1,"result":{"role":"result","content":{"stopReason":"cancelled"}}}`)
@@ -192,7 +192,7 @@ func TestACPInputReplyRecognizesAnExplicitCancellation(t *testing.T) {
 func TestACPAgentTurnKeepsItsReplyOutcomeUntilTheEarlierPromptEnds(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	lead, err := b.SendInput("ordinary prompt", nil)
+	lead, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	b.HandleOutput(acptest.Chunk(lead.SessionID, "agent_message_chunk", "ordinary reply"))
 	require.True(t, b.BeginAgentTurnWithReply("native-agent-turn"))
@@ -227,7 +227,7 @@ func TestACPAgentTurnKeepsItsReplyOutcomeUntilTheEarlierPromptEnds(t *testing.T)
 func TestACPInputReplyRetiresOnNativeRejection(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	response := []byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"provider refused to run the prompt"}}`)
 	require.True(t, b.HandleJSONRPCResponseForTest(providerkit.ParseLine(response)))
@@ -242,7 +242,7 @@ func TestACPInputReplyLeavesSessionLevelControlsUnbound(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
 	b.hooks.AnswerlessControlsOutliveTurns = true
-	_, err := b.SendInput("ordinary prompt", nil)
+	_, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	line := providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":"session-trust","method":"vendor/trust","params":{"sessionId":"session-1"}}`))
 	b.PublishSessionControlRequest(line, nil)
@@ -259,7 +259,7 @@ func TestACPInputReplyLeavesSessionLevelControlsUnbound(t *testing.T) {
 func TestACPInputReplyKeepsOutputOfAgentWorkWithoutADividerSeparate(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	sessionID := b.CurrentSessionID()
 	b.HandleOutput(acptest.Chunk(sessionID, "agent_message_chunk", "first owned answer"))
@@ -293,12 +293,12 @@ func TestACPSendInputForSessionReturnsReceiptAndTracksReply(t *testing.T) {
 	sessionID := b.CurrentSessionID()
 
 	for _, bad := range []string{"", "wrong-session"} {
-		receipt, err := b.SendInputForSession(bad, "rejected", nil)
+		receipt, err := b.SendInputForSession(bad, agent.Input{Text: "rejected"})
 		require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 		assert.Empty(t, receipt)
 	}
 
-	receipt, err := b.SendInputForSession(sessionID, "session-pinned prompt", nil)
+	receipt, err := b.SendInputForSession(sessionID, agent.Input{Text: "session-pinned prompt"})
 	require.NoError(t, err)
 	require.Equal(t, sessionID, receipt.SessionID)
 	require.NotEmpty(t, receipt.InputID)
@@ -339,7 +339,7 @@ func TestACPCancelledPromptResponseDrainsOnlyPromptToolsWithTargets(t *testing.T
 		}
 	}
 
-	_, err := b.SendInput("work", nil)
+	_, err := b.SendInput(agent.Input{Text: "work"})
 	require.NoError(t, err)
 	b.HandleOutput(toolCallFrame(`{"sessionUpdate":"tool_call","toolCallId":"prompt-tool","title":"Read","kind":"read","status":"in_progress"}`))
 	require.True(t, b.BeginAgentTurn())
@@ -402,7 +402,7 @@ func TestACPDiscardModeSuppressesProgressOnPromptResponseAndDroppedQueuedTurn(t 
 	t.Run("prompt response while discarding", func(t *testing.T) {
 		t.Parallel()
 		b, sink := newACPInputReplyBase(t)
-		_, err := b.SendInput("hi", nil)
+		_, err := b.SendInput(agent.Input{Text: "hi"})
 		require.NoError(t, err)
 		b.HandleOutput(acptest.Chunk(b.CurrentSessionID(), "agent_message_chunk", "buffered"))
 		beforeProgress := len(sink.ProgressUpdates())
@@ -418,7 +418,7 @@ func TestACPDiscardModeSuppressesProgressOnPromptResponseAndDroppedQueuedTurn(t 
 	t.Run("dropped queued agent turn while discarding", func(t *testing.T) {
 		t.Parallel()
 		b, sink := newACPInputReplyBase(t)
-		_, err := b.SendInput("hi", nil)
+		_, err := b.SendInput(agent.Input{Text: "hi"})
 		require.NoError(t, err)
 		require.True(t, b.BeginAgentTurn())
 		b.HandleOutput(acptest.Chunk(b.CurrentSessionID(), "agent_message_chunk", "queued text"))
@@ -436,7 +436,7 @@ func TestACPDiscardModeSuppressesProgressOnPromptResponseAndDroppedQueuedTurn(t 
 	t.Run("dropped queued agent turn when interrupted marks text interrupted", func(t *testing.T) {
 		t.Parallel()
 		b, sink := newACPInputReplyBase(t)
-		_, err := b.SendInput("hi", nil)
+		_, err := b.SendInput(agent.Input{Text: "hi"})
 		require.NoError(t, err)
 		require.True(t, b.BeginAgentTurn())
 		b.HandleOutput(acptest.Chunk(b.CurrentSessionID(), "agent_message_chunk", "interrupted work"))
@@ -456,7 +456,7 @@ func TestACPDiscardModeSuppressesProgressOnPromptResponseAndDroppedQueuedTurn(t 
 func TestACPEndAgentTurnPreservesEmptyFrameWhileQueued(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	_, err := b.SendInput("hi", nil)
+	_, err := b.SendInput(agent.Input{Text: "hi"})
 	require.NoError(t, err)
 	require.True(t, b.BeginAgentTurn())
 	b.EndAgentTurn(nil)
@@ -566,7 +566,7 @@ func TestACPRetireSharedInputsContinuesAfterFirstError(t *testing.T) {
 	sink := &failingFirstRetireSink{acpInputReplySink: baseSink, failInputID: "steer-1"}
 	b.sink = agent.NewProviderServices(sink)
 	sessionID := b.CurrentSessionID()
-	lead, err := b.SendInput("work", nil)
+	lead, err := b.SendInput(agent.Input{Text: "work"})
 	require.NoError(t, err)
 	require.NoError(t, b.CaptureRootSteer(sessionID, "steer-1", agent.SteerResolution{InputID: "q1", AttemptID: "a1", Outcome: agent.SteerOutcomeEchoed})())
 	require.NoError(t, b.CaptureRootSteer(sessionID, "steer-2", agent.SteerResolution{InputID: "q2", AttemptID: "a2", Outcome: agent.SteerOutcomeEchoed})())
@@ -584,7 +584,7 @@ func TestACPRetireSharedInputsContinuesAfterFirstError(t *testing.T) {
 func TestACPInputReplyInterruptOverridesEndTurnOutcome(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPInputReplyBase(t)
-	receipt, err := b.SendInput("ordinary prompt", nil)
+	receipt, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	b.HandleOutput(acptest.Chunk(b.CurrentSessionID(), "agent_message_chunk", "partial answer"))
 	require.NoError(t, b.Interrupt(agent.StopContext{}))
@@ -620,7 +620,7 @@ func TestACPCaptureRootSnapshotAllocatesAssistantTextKeyBeforeReconciliation(t *
 			return nil
 		}
 	}
-	_, err := b.SendInput("ordinary prompt", nil)
+	_, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	b.handleACPUpdate(specChunkUpdate(t, "agent_message_chunk", "final answer", "msg-1"))
 	require.True(t, b.HandleJSONRPCResponseForTest(promptResponse(1)))
@@ -645,7 +645,7 @@ func TestACPCaptureRootSnapshotCallsAssistantTextKeyOnceWhenEmpty(t *testing.T) 
 		calls++
 		return ""
 	}
-	_, err := b.SendInput("ordinary prompt", nil)
+	_, err := b.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	b.handleACPUpdate(specChunkUpdate(t, "agent_message_chunk", "final answer", "msg-1"))
 	require.True(t, b.HandleJSONRPCResponseForTest(promptResponse(1)))

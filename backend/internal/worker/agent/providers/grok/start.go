@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -100,6 +101,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 // before session/new, which states it, so configure also records the approval
 // mode that the launch asks for.
 func (a *Agent) configure(opts agent.Options) acp.Hooks {
+	a.runTrust = opts.RunTrust
 	hooks := a.baseHooks(opts.Get(contracts.GrokOptionApprovalMode))
 	bypass := Registration().PermissionPresets[agent.PermissionPresetBypass]
 
@@ -125,6 +127,8 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 	}
 	hooks.InitializeResponse = a.seedAvailableCommands
 	hooks.ForkSession = a.forkSession
+	// Grok reads the path of a file behind every "@", also behind "@ " and "/@", and it asks nobody.
+	hooks.MemoryReferences = memory.AnyReference
 	hooks.PromptParams = a.adjustPromptParams
 	hooks.ApplyLocalOption = a.applyLocalOption
 	hooks.ExtraMethod = a.handleExtraMethod

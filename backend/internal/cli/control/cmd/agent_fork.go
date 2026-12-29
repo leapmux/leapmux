@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -58,7 +59,11 @@ or override individual settings (--model, --effort, --permission-mode,
 --permissions, --option, --dir, --title).
 
 --permissions selects a standard permission preset in place of the source
-agent's settings for the axes that the preset sets.`,
+agent's settings for the axes that the preset sets. With --fresh,
+--permissions default starts with the provider's own default permissions.
+
+The fork keeps the role of the source agent. --role gives it another one, and the
+choices of that role replace the settings of the source agent.`,
 		Next: []string{
 			`leapmux agent send <id> "Try an alternative approach" --wait`,
 			`leapmux agent wait <id>`,
@@ -72,12 +77,13 @@ agent's settings for the axes that the preset sets.`,
 			fs.String("model", "", "override model id")
 			fs.String("effort", "", "override reasoning effort")
 			fs.String("permission-mode", "", "override permission mode")
-			addPermissionsFlag(fs)
+			addLaunchPermissionsFlag(fs)
 			fs.StringArray("option", nil, "override provider option as key=value; repeat for more than one")
 			fs.String("title", "", `tab title (default: "<source title> (fork)")`)
 			for _, name := range []string{"model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
 				cli.SetFlagGroup(fs, name, "Agent")
 			}
+			addRoleFlags(fs)
 			fs.Bool("fresh", false, "clone settings into a fresh empty session without copying conversation history")
 			fs.StringP("message", "m", "", `queue a first message on the forked agent ("-" reads stdin)`)
 			fs.String("file", "", `read the first message from this file ("-" reads stdin)`)
@@ -102,6 +108,7 @@ agent's settings for the axes that the preset sets.`,
 		},
 		FlagComplete: mergeFlagCompletions(
 			agentOptionFlagCompletions(),
+			map[string]cobra.CompletionFunc{roleFlag: completeRoleFlag},
 			gitSetupFlagCompletions(),
 			tabPositionFlagCompletions(),
 		),
@@ -145,6 +152,9 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 	flags, err := parseAgentLaunchFlags(inv)
 	if err != nil {
 		return nil, err
+	}
+	if !fresh && flags.launch.GetDefaultPermissions() {
+		return nil, cli.Usagef("--permissions default requires --fresh when forking")
 	}
 
 	s, timed, closeAll, err := openWaitableSession(inv, flags.wait)
@@ -194,14 +204,24 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		opts := clonedAgentOptions(info.GetOptionGroups())
 		// The preset replaces the source's value of each axis that it sets. An
 		// explicit flag for such an axis stays, so the Worker refuses a flag
-		// that contradicts the preset.
-		for id := range presetOptions(info.GetPermissionPresets(), flags.permissionPreset) {
+		// that contradicts the preset. With --permissions default, drop every
+		// permission axis cloned from the source so the provider starts with
+		// its own default.
+		if flags.launch.GetDefaultPermissions() {
+			delete(opts, "permissionMode")
+			for _, preset := range info.GetPermissionPresets() {
+				for id := range preset.GetOptions() {
+					delete(opts, id)
+				}
+			}
+		}
+		for id := range presetOptions(info.GetPermissionPresets(), flags.launch.GetPermissionPreset()) {
 			delete(opts, id)
 		}
-		maps.Copy(opts, flags.opts)
+		maps.Copy(opts, flags.launch.GetOptions())
 
 		var dir string
-		if selector := flags.setup.GetUseWorktree(); selector != nil {
+		if selector := flags.launch.GetGitSetup().GetUseWorktree(); selector != nil {
 			if !inv.Changed("dir") && selector.GetBranch() != "" && p.WorkerID == srcTarget.WorkerID && strings.TrimSpace(info.GetWorkingDir()) != "" {
 				dir = info.GetWorkingDir()
 			} else {
@@ -213,7 +233,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			}
 		} else if inv.Changed("dir") {
 			dir = stringFlag(inv, "dir")
-		} else if !flags.scratch {
+		} else if !flags.launch.GetScratch() {
 			dir = info.GetWorkingDir()
 		}
 		return launchTitle, opts, dir, nil
@@ -253,7 +273,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				return inputErr
 			}
 		}
-		if len(flags.additionalDirs) > 0 {
+		if len(flags.launch.GetAdditionalDirs()) > 0 {
 			if strings.TrimSpace(dir) == "" {
 				return cli.Usagef("--add-dir requires a primary directory")
 			}
@@ -265,6 +285,15 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				return err
 			}
 		}
+		roleID, roleAgent, err := timed.roleOfFork(w, dir, srcInfo, opts, flags, fresh)
+		if err != nil {
+			return err
+		}
+		launch := proto.CloneOf(flags.launch)
+		launch.AgentProvider, launch.Options, launch.WorkingDir, launch.RoleId = srcInfo.GetAgentProvider(), opts, dir, roleID
+		if launch.WithoutWorkspaceMemory == nil && srcInfo.GetWithoutWorkspaceMemory() {
+			launch.WithoutWorkspaceMemory = new(true)
+		}
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
 			if policy := srcInfo.GetForkCapabilities(); policy != nil {
@@ -272,7 +301,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 					return cli.Usagef("%s Pass --fresh to copy settings only.", policy.UnavailableReason)
 				}
 				// The Worker resolves existing selectors, symlinks and remote path syntax.
-				if flags.setup.GetCreateWorktree() != nil && !policy.NewWorktree {
+				if flags.launch.GetGitSetup().GetCreateWorktree() != nil && !policy.NewWorktree {
 					return cli.Usagef("this provider can copy history only in the source directory. Pass --fresh to copy settings only")
 				}
 			}
@@ -280,20 +309,16 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 		var openErr error
 		result, openErr = openAgentAndAddTab(timed.ctx, s.c, w, openAgentArgs{
-			ParentTabID:      p.ParentTabID,
-			AttentionMode:    p.AttentionMode,
-			WorkspaceID:      p.WorkspaceID,
-			WorkerID:         p.WorkerID,
-			TileID:           p.TileID,
-			Provider:         srcInfo.GetAgentProvider(),
-			Title:            launchTitle,
-			Options:          opts,
-			PermissionPreset: flags.permissionPreset,
-			WorkingDir:       dir,
-			Scratch:          flags.scratch, AdditionalDirs: flags.additionalDirs,
+			ParentTabID:    p.ParentTabID,
+			AttentionMode:  p.AttentionMode,
+			WorkspaceID:    p.WorkspaceID,
+			WorkerID:       p.WorkerID,
+			TileID:         p.TileID,
+			Title:          launchTitle,
+			Launch:         launch,
+			RoleAgent:      roleAgent,
 			InitialMessage: flags.atomicInitialMsg,
 			ForkSource:     forkSource,
-			GitSetup:       flags.setup,
 			Position:       p.Position,
 			RequestID:      flags.requestID,
 			RequestScope:   requestScopeAgentFork,
@@ -312,7 +337,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 		opened = true
 		revealTabBestEffort(timed.ctx, w, flags.focus, result.Agent.GetId())
-		if len(flags.additionalDirs) > 0 {
+		if len(flags.launch.GetAdditionalDirs()) > 0 {
 			if err := awaitAgentDirectoryStartup(timed.ctx, w, result.Agent.GetId()); err != nil {
 				stage = retryStageDuringWait
 				return err
@@ -339,8 +364,13 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 }
 
 func agentInfoOnChannel(ctx context.Context, w workerCall, agentID string) (*leapmuxv1.AgentInfo, error) {
+	return readAgentInfo(func(method string, in, out proto.Message) error { return w.Call(ctx, method, in, out) }, agentID)
+}
+
+// readAgentInfo reads the Worker's record of the agent agentID through call.
+func readAgentInfo(call workerCaller, agentID string) (*leapmuxv1.AgentInfo, error) {
 	var resp leapmuxv1.ListAgentsResponse
-	if err := w.Call(ctx, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, &resp); err != nil {
+	if err := call(leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, &resp); err != nil {
 		return nil, err
 	}
 	for _, a := range resp.GetAgents() {

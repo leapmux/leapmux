@@ -9,6 +9,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // Grok Build 2.0 records the reader's trust of a repository, but the session
@@ -25,14 +26,20 @@ import (
 // configuration loads. The end of a prompt, of a turn of Grok's own, and of
 // the last background task each try again (acp.Hooks.BackgroundTasksEnded). A
 // reopen that fails states its reason in the transcript.
+//
+// Grok Build 2.0 asks nothing in a linked worktree of a repository that it trusts:
+// its list has the main checkout, and it finds that checkout by itself. So an agent
+// of a run (agent.Options.RunTrust) needs no trust from LeapMux in a new worktree.
+// A request that still arrives is about a repository that the user never trusted,
+// and the agent rejects it at once (rejectTrustForRun).
 
 const (
 	// grokTrustWaitText tells the reader that the trusted configuration loads
 	// when the work of the session ends.
-	grokTrustWaitText = "Grok Build loads the configuration of the trusted workspace, such as its MCP servers, after the running turn and background tasks end."
+	grokTrustWaitText = "Grok Build loads the configuration of the trusted working folder, such as its MCP servers, after the running turn and background tasks end."
 	// grokTrustLoadedText tells the reader that the configuration that
 	// grokTrustWaitText announced loaded.
-	grokTrustLoadedText = "Grok Build loaded the configuration of the trusted workspace."
+	grokTrustLoadedText = "Grok Build loaded the configuration of the trusted working folder."
 )
 
 // trustState follows the repository trust of the current session. Guarded by
@@ -52,6 +59,24 @@ type trustState struct {
 	// work of the session. The reopen that ends the wait then says that the
 	// configuration loaded.
 	waitNoted bool
+}
+
+// grokRunConfiguration is what Grok does not load from an untrusted repository, in
+// the words of SessionServices.NoteUntrustedFolder.
+var grokRunConfiguration = []string{"Grok Build configuration"}
+
+// rejectTrustForRun answers a folder trust request of an agent of a run, and
+// reports false for every other agent. Grok keeps the rejection for the rest of
+// this process and stores nothing, so an agent that starts later asks again.
+//
+// The write does not wait, because the reader goroutine calls this.
+func (a *Agent) rejectTrustForRun(line *providerkit.ParsedLine) bool {
+	if a.runTrust == nil {
+		return false
+	}
+	a.SendResponseDetached(line.ID, map[string]string{contracts.GrokReplyFieldOutcome: contracts.GrokTrustOutcomeReject}, "reject the folder trust of a run")
+	a.Sink().NoteUntrustedFolder(grokTrustFolder(providerkit.RawFields(line.Params)), grokRunConfiguration)
+	return true
 }
 
 // rememberTrustRequest records a folder trust request of sessionID under its
@@ -239,5 +264,5 @@ func grokTrustReopenFailure(err error) string {
 	if errors.Is(err, acp.ErrSessionNotResumed) {
 		state = "Restart the agent before sending another message."
 	}
-	return fmt.Sprintf("Grok Build could not load the configuration of the trusted workspace: %v. %s", err, state)
+	return fmt.Sprintf("Grok Build could not load the configuration of the trusted working folder: %v. %s", err, state)
 }

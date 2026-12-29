@@ -17,7 +17,7 @@ import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
 import { escapeRegExp } from '../../../src/lib/regexp'
 import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
-import { callHub, getUserId, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
+import { callHub, createWorkspaceViaAPI, getUserId, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
 import { E2E_BROWSER_HOST } from './hubTransport'
@@ -561,9 +561,9 @@ export async function expectNoControlBanner(page: Page): Promise<void> {
  * - `stop`: the question button that refuses the question.
  * - `cancel`: the elicitation button that returns the MCP cancel action.
  * - `skip`: the question button that skips a question the agent asked without waiting.
- * - `yolo`: the question button that fills each unanswered question with the recommended option and sends the answers.
+ * - `use-recommended`: the question button that fills each unanswered question with the recommended option and sends the answers.
  */
-export type ControlAction = 'allow' | 'deny' | 'submit' | 'stop' | 'skip' | 'yolo' | 'cancel'
+export type ControlAction = 'allow' | 'deny' | 'submit' | 'stop' | 'skip' | 'use-recommended' | 'cancel'
 
 /** Locate every visible button of one control request action. */
 export function controlButton(page: Page, action: ControlAction): Locator {
@@ -2070,15 +2070,26 @@ export async function renameTabViaUI(page: Page, tab: Locator, newTitle: string)
  */
 export async function openRowMenu(row: Locator | null, trigger: Locator, item: Locator) {
   await expect(async () => {
-    if (!await item.isVisible()) {
+    if (!await item.isVisible() || !await isInOpenMenu(item)) {
       // A row menu's trigger is `opacity: 0` until its row is hovered. A
       // SECTION HEADER's trigger is always painted, so that caller passes
       // `null` rather than a row to hover.
       await row?.hover()
-      await trigger.click()
+      // Cap the trigger click wait when a row must stay hovered: a layout shift
+      // (such as a top banner or attention row appearing) can move `row` out
+      // from under the pointer between `hover` and `click`, dropping `:hover`
+      // and reverting `trigger` to `pointer-events: none`. A short timeout lets
+      // `toPass()` re-hover instead of stalling for the default 15 s timeout.
+      await trigger.click(row ? { timeout: 2_000 } : undefined)
     }
     await expect(item).toBeVisible()
+    await expect.poll(() => isInOpenMenu(item)).toBe(true)
   }).toPass()
+}
+
+/** Whether the menu of a visible item is open. A menu that closes still shows its items during its transition. */
+async function isInOpenMenu(item: Locator): Promise<boolean> {
+  return item.evaluate(el => el.closest('[popover]')?.matches(':popover-open') ?? true)
 }
 
 /**
@@ -2162,26 +2173,33 @@ export async function expectSidebarBadgeOverlay(row: Locator, badge: Locator, bu
 }
 
 /**
- * Locate the first visible branch-group row below `root`.
- * The sidebar has two mounted copies. An unfiltered first() can select a covered copy that rejects pointer actions.
- * Pass `workspaceChildren(page, id)` as the root when another workspace can also stay expanded, or when the row must
- * belong to one workspace. A page-level lookup selects the first expanded workspace in the whole sidebar.
- * Use aria-expanded to identify the menu trigger. A last-button lookup can instead select a hidden menu item inside the popover.
+ * Select the rows that show a place of one kind. A workspace with two or more places has a row for each one below its
+ * own row. A workspace with one place shows that place in its own row.
  */
-export function branchGroupRow(root: Page | Locator): Locator {
-  return root.locator(`[data-testid="tab-tree-branch-group"]${VISIBLE}`).first()
-}
-
-function branchMenuTrigger(row: Locator): Locator {
-  return row.locator('[data-dropdown-trigger]').first()
+function placeRows(groupTestId: string, kind: 'checkout' | 'directory', workspaceId: string | undefined): string {
+  const [group, item] = workspaceId === undefined
+    ? ['', '[data-testid^="workspace-item-"]']
+    : [`[data-testid="workspace-children-${workspaceId}"] `, `[data-testid="workspace-item-${workspaceId}"]`]
+  return `${group}[data-testid="${groupTestId}"]${VISIBLE}, ${item}[data-place-kind="${kind}"]${VISIBLE}`
 }
 
 /**
- * Locate the first visible non-git directory-group row below `root`.
- * Visibility filtering excludes the covered sidebar copy.
+ * Locate the first visible row that shows a checkout: a row below its workspace, or the workspace row when the checkout
+ * is the only place of the workspace.
+ * The sidebar has two mounted copies. An unfiltered first() can select a covered copy that rejects pointer actions.
+ * Pass `workspaceId` when another workspace can also show a checkout, or when the row must belong to one workspace. A
+ * lookup without it selects the first checkout in the whole sidebar.
  */
-export function directoryGroupRow(root: Page | Locator): Locator {
-  return root.locator(`[data-testid="tab-tree-directory-group"]${VISIBLE}`).first()
+export function branchGroupRow(root: Page | Locator, workspaceId?: string): Locator {
+  return root.locator(placeRows('tab-tree-branch-group', 'checkout', workspaceId)).first()
+}
+
+/**
+ * Locate the first visible row that shows a non-git folder: a row below its workspace, or the workspace row when the
+ * folder is the only place of the workspace. `workspaceId` limits the lookup to one workspace.
+ */
+export function directoryGroupRow(root: Page | Locator, workspaceId?: string): Locator {
+  return root.locator(placeRows('tab-tree-directory-group', 'directory', workspaceId)).first()
 }
 
 /**
@@ -2201,15 +2219,19 @@ export function needsAttentionRows(page: Page): Locator {
   return page.locator(`[data-testid="needs-attention-row"]${VISIBLE}`)
 }
 
+/** The menu of a checkout or a folder. In the workspace row of a workspace with one place, it is a submenu. */
+const PLACE_MENU = '[data-testid="branch-context-menu"], [data-testid="folder-context-menu"]'
+
 /**
- * One item of a checkout/branch row's menu, by its exact name.
+ * One item of the menu of a checkout or a folder, by its exact name.
  *
  * `exact`, because Playwright matches an accessible name by substring
  * otherwise -- and this menu carries `Copy repository URL` beside
  * `Copy repository path`, so a loose `Copy repository` matches both.
+ * The lookup stays inside the menu of the place, because the menu of a workspace has items with the same names.
  */
 export function branchMenuItem(row: Locator, name: string): Locator {
-  return row.getByRole('menuitem', { name, exact: true })
+  return row.locator(PLACE_MENU).getByRole('menuitem', { name, exact: true })
 }
 
 /**
@@ -2273,17 +2295,50 @@ export async function deleteWorkspaceViaUI(page: Page, workspaceId: string): Pro
 }
 
 /**
+ * Open the menu of the checkout or the folder that `row` shows, with `requiredItem` on screen.
+ * A row of its own has a three-dot trigger. The workspace row of a workspace with one place holds the menu as a submenu.
+ *
  * Wait for no visible `menu[popover]` before reopening the branch menu after a dialog closes.
- * The old menu stays open behind the modal dialog. `openRowMenu` can see its item and skip the trigger.
+ * The old menu stays open behind the modal dialog, so its item is visible and this function skips the trigger.
  * The item then disappears as the dialog closes. Waiting for zero visible menus prevents that stale click.
  */
-export async function openBranchMenu(page: Page, row: Locator, requiredItem = 'Switch to Branch…') {
-  await openRowMenu(row, branchMenuTrigger(row), page.getByRole('menuitem', { name: requiredItem }))
+export async function openBranchMenu(row: Locator, requiredItem = 'Switch to Branch…') {
+  const item = branchMenuItem(row, requiredItem)
+  await expect(async () => {
+    if (!await item.isVisible()) {
+      const submenu = row.locator('[data-testid="workspace-checkout-menu"], [data-testid="workspace-folder-menu"]')
+      const shared = await workspaceMenuTrigger(row).count() > 0
+      if (!shared || !await submenu.isVisible()) {
+        await row.hover()
+        await (shared ? workspaceMenuTrigger(row) : row.locator('[data-dropdown-trigger]').first()).click({ timeout: 2_000 })
+      }
+      if (shared)
+        await submenu.click()
+    }
+    await expect(item).toBeVisible()
+  }).toPass()
 }
 
-/** Open a branch group's three-dot menu and click one of its items. */
-export async function clickBranchMenuItem(page: Page, row: Locator, itemName: string) {
-  await clickRowMenuItem(row, branchMenuTrigger(row), page.getByRole('menuitem', { name: itemName }))
+/**
+ * Require that the checkout or the folder that `row` shows is pinned, and close its menu again.
+ * The menu says so in both forms of the row. Only a row of its own also has the pin sign.
+ */
+export async function expectPlacePinned(row: Locator) {
+  await openBranchMenu(row, 'Unpin')
+  await expect(async () => {
+    await row.page().keyboard.press('Escape')
+    await expect(row.locator(`menu[popover]${VISIBLE}`)).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  // Escape gives the focus to the menu button, which the row then shows in place of its tab count.
+  await row.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
+}
+
+/** Open the menu of the checkout or the folder that `row` shows, and click one of its items, as one retried attempt. */
+export async function clickBranchMenuItem(row: Locator, itemName: string) {
+  await expect(async () => {
+    await openBranchMenu(row, itemName)
+    await branchMenuItem(row, itemName).click()
+  }).toPass()
 }
 
 /**
@@ -2383,6 +2438,11 @@ export function workspaceRow(page: Page, workspaceId: string): Locator {
 export function workspaceChevron(page: Page, workspaceId: string): Locator {
   return workspaceRow(page, workspaceId)
     .locator(`[data-testid="workspace-chevron-${workspaceId}"]`)
+}
+
+/** The row of a workspace below the heading **Pinned**. Only the heading says that the workspace is pinned. */
+export function pinnedWorkspaceRow(page: Page, workspaceId: string): Locator {
+  return page.getByRole('group', { name: 'Pinned', exact: true }).getByTestId(`workspace-item-${workspaceId}`).filter({ visible: true })
 }
 
 /**
@@ -2509,6 +2569,11 @@ export async function useQueuedSendByDefault(page: Page, server: { hubUrl: strin
  */
 export async function openWorkspace(page: Page, workspaceId: string) {
   await page.goto('/')
+  await selectWorkspace(page, workspaceId)
+}
+
+/** Select a workspace in the app that the page already shows. The page keeps its state, because it does not load again. */
+export async function selectWorkspace(page: Page, workspaceId: string) {
   const row = workspaceRow(page, workspaceId)
   await row.waitFor()
   if (await row.getAttribute('data-active') !== 'true') {
@@ -2741,40 +2806,20 @@ export async function waitForAppPageReady(page: Page) {
 }
 
 /**
- * Open the "New Workspace" dialog by whichever route is available.
- *
- * The In-progress section header carries a MENU now, and "New Workspace..." is
- * an item inside it -- so the availability probe has to read the TRIGGER, not
- * the item. A closed `popover="auto"` is `display: none`, so probing the item
- * would answer "not visible" every single time, send every caller down the
- * empty-state fallback, and time out wherever that button does not exist.
- *
- * The left sidebar may still be collapsed (rail mode) or closed on mobile,
- * which hides the section header; expand/toggle it before opening the menu.
- *
- * Open-and-click is retried as one unit, following `clickRowMenuItem`: the
- * sidebar re-renders on workspace, worker and todo changes, so the menu can
- * vanish between opening it and clicking inside it.
+ * Show the launcher without a workspace, through the button beside the group In Progress.
+ * Its first tab creates a workspace.
  */
-export async function openNewWorkspaceDialog(page: Page) {
-  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
-  if (!await isMaybeVisible(sectionMenu)) {
+export async function openStartLauncher(page: Page): Promise<Locator> {
+  const button = page.locator('[data-testid="workspace-group-new-workspace"]:visible').first()
+  if (!await isMaybeVisible(button)) {
     const toggle = page.locator('[aria-label="Toggle Workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
     if (await isMaybeVisible(toggle))
       await toggle.click()
   }
-  await expect(sectionMenu).toBeVisible()
-  const item = page.locator('[data-testid="sidebar-new-workspace"]:visible')
-  await expect(async () => {
-    // Idempotent open, the way `ensureExpanded` does it: a second click on an
-    // already-open trigger CLOSES the menu, which is exactly what a naive
-    // retry would do.
-    if (!await item.isVisible())
-      await sectionMenu.click()
-    await expect(item).toBeVisible()
-    await item.click()
-  }).toPass()
-  await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeVisible()
+  await button.click()
+  const launcher = visibleLauncher(page)
+  await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+  return launcher
 }
 
 export function visibleLauncher(page: Page): Locator {
@@ -2830,12 +2875,17 @@ export function openTerminalLauncher(page: Page) {
   return openTabLauncher(page, 'New Terminal…')
 }
 
-export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher workspace') {
-  await openNewWorkspaceDialog(page)
-  await fillWorkspaceTitle(page, title)
-  await submitNewWorkspaceDialog(page, title)
+/**
+ * Create a workspace without a tab for the user of `page`, and select it. The app itself creates a
+ * workspace only with its first tab, so this one comes from the API. The page does not load again.
+ */
+export async function createEmptyWorkspace(page: Page, title = 'Launcher workspace'): Promise<string> {
+  const session = await readSessionCookie(page, 'the signed-in page')
+  const workspaceId = await createWorkspaceViaAPI(new URL(page.url()).origin, session, title)
+  await selectWorkspace(page, workspaceId)
   await expect(visibleLauncher(page)).toBeVisible()
   await expect(page.locator(`[data-testid="tab"]${VISIBLE}`)).toHaveCount(0)
+  return workspaceId
 }
 
 export async function reopenEmptyWorkspace(page: Page, workspaceId: string) {
@@ -2845,8 +2895,7 @@ export async function reopenEmptyWorkspace(page: Page, workspaceId: string) {
 }
 
 export async function createAndReopenEmptyWorkspace(page: Page, title: string) {
-  await createEmptyWorkspaceViaUI(page, title)
-  const workspaceId = await activeWorkspaceId(page)
+  const workspaceId = await createEmptyWorkspace(page, title)
   await reopenEmptyWorkspace(page, workspaceId)
   return workspaceId
 }
@@ -2855,19 +2904,9 @@ export async function createWorkspaceAndOpenLauncherAt(page: Page, token: string
   await loginViaToken(page, token)
   await page.goto('/')
   await waitForAppPageReady(page)
-  await createEmptyWorkspaceViaUI(page, title)
+  await createEmptyWorkspace(page, title)
   await waitForWorker(page)
   await setWorkingDir(page, dir)
-}
-
-/**
- * Replace the title that the New Workspace dialog generates with `title`.
- * By ROLE and NAME, not by placeholder. The placeholder became "Type a name" when the dialog started to generate a
- * title, so a lookup by the old placeholder matches nothing and waits out its whole timeout. `fill` replaces the
- * generated name.
- */
-export async function fillWorkspaceTitle(page: Page, title: string): Promise<void> {
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Title' }).fill(title)
 }
 
 /**
@@ -2881,18 +2920,6 @@ export async function chooseGitMode(page: Page, label: string): Promise<void> {
   const option = page.getByRole('menuitemradio', { name: label, exact: true })
   await expect(option).toBeVisible()
   await option.click()
-}
-
-/**
- * Submit the New Workspace dialog with its Create button, and wait until the dialog closes and the workspace titled
- * `title` is the active one. The dialog closes when the create RPC returns, and a new workspace activates in place,
- * so no URL changes.
- */
-export async function submitNewWorkspaceDialog(page: Page, title: string): Promise<void> {
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(dialog).not.toBeVisible()
-  await expect(activeWorkspaceRow(page)).toContainText(title)
 }
 
 /** Wait for a worker to be available (retry with backoff). */

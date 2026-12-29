@@ -119,9 +119,11 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 
 	// 1. Local agent tab caller without InitialMessage stamps spawned_by_agent_id.
 	respNoMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-		Title:         "Worker A",
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    workingDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		},
+		Title: "Worker A",
 	}))
 	workerAID := respNoMsg.GetAgent().GetId()
 	assert.Equal(t, spawnerID, respNoMsg.GetAgent().GetSpawnedByAgentId())
@@ -133,8 +135,10 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 
 	// 2. Local agent tab caller WITH InitialMessage stamps both spawned_by_agent_id and queue sender.
 	respWithMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       workingDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    workingDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		},
 		Title:            "Worker B",
 		InitialMessage:   new("Investigate failure"),
 		InitialMessageId: new("init-msg-1"),
@@ -157,9 +161,11 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	relayedResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
 		relayedCaller("remote-agent-9", codexAgent("remote-agent-9")),
 		&leapmuxv1.OpenAgentRequest{
-			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-			Title:         "Relayed Worker",
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    workingDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+			},
+			Title: "Relayed Worker",
 		}))
 	assert.Equal(t, "remote-agent-9", relayedResp.GetAgent().GetSpawnedByAgentId())
 
@@ -167,9 +173,11 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	browserResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
 		channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant()),
 		&leapmuxv1.OpenAgentRequest{
-			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-			Title:         "Browser Agent",
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    workingDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+			},
+			Title: "Browser Agent",
 		}))
 	assert.Empty(t, browserResp.GetAgent().GetSpawnedByAgentId())
 
@@ -177,9 +185,11 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	termResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
 		tabCaller("terminal-1"),
 		&leapmuxv1.OpenAgentRequest{
-			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
-			Title:         "Terminal Spawned Agent",
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    workingDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+			},
+			Title: "Terminal Spawned Agent",
 		}))
 	assert.Empty(t, termResp.GetAgent().GetSpawnedByAgentId())
 }
@@ -298,9 +308,11 @@ func TestOpenAgentForkSourceClonesTranscriptTodosAndChildren(t *testing.T) {
 
 	// Fork source into targetDir from spawnerID.
 	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    targetDir,
-		AgentProvider: provider,
-		Title:         "Forked Tab",
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    targetDir,
+			AgentProvider: provider,
+		},
+		Title: "Forked Tab",
 		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 			ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: sourceID},
 		},
@@ -465,8 +477,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "empty resume_session_id",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: ""},
 			},
 			wantCode:        codes.InvalidArgument,
@@ -475,8 +489,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "whitespace resume_session_id",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "   "},
 			},
 			wantCode:        codes.InvalidArgument,
@@ -485,8 +501,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "empty source_agent_id",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "   "},
 				},
@@ -497,8 +515,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "unknown source agent",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "does-not-exist"},
 				},
@@ -509,8 +529,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "virtual child source",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-child"},
 				},
@@ -521,8 +543,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "provider mismatch",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: unsupportedProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: unsupportedProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-ok"},
 				},
@@ -533,8 +557,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "busy working source",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-working"},
 				},
@@ -545,8 +571,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "busy waiting for user source",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-waiting"},
 				},
@@ -557,8 +585,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "missing native session id",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: forkableProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: forkableProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-no-session"},
 				},
@@ -569,8 +599,10 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 		{
 			name: "unsupported provider",
 			req: &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    workingDir,
-				AgentProvider: unsupportedProvider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    workingDir,
+					AgentProvider: unsupportedProvider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 					ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "src-unsupported"},
 				},
@@ -620,8 +652,10 @@ func TestAgentSupportsForkStaticAndDynamicCapability(t *testing.T) {
 
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
 	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    workingDir,
-		AgentProvider: staticFalse,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    workingDir,
+			AgentProvider: staticFalse,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 			ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "dyn-true"},
 		},
@@ -635,8 +669,10 @@ func TestAgentSupportsForkStaticAndDynamicCapability(t *testing.T) {
 	assert.False(t, listAgentInfo(t, dispatcher, "dyn-false").GetSupportsFork())
 
 	wRefused := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    workingDir,
-		AgentProvider: staticTrue,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    workingDir,
+			AgentProvider: staticTrue,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 			ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "dyn-false"},
 		},
@@ -714,7 +750,9 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 			publishedBytes, err := proto.Marshal(&leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Published{Published: published}})
 			require.NoError(t, err)
 			reqBytes, err := proto.Marshal(&leapmuxv1.OpenAgentRequest{
-				WorkingDir: targetDir, PermissionPreset: agent.PermissionPresetBypass,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir: targetDir, PermissionPreset: agent.PermissionPresetBypass,
+				},
 			})
 			require.NoError(t, err)
 
@@ -914,9 +952,11 @@ func TestOpenAgentForkSourceReadsSnapshotUnderTranscriptMutex(t *testing.T) {
 			writerCh := make(chan *testResponseWriter, 1)
 			go func() {
 				writerCh <- openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
-					WorkingDir:    targetDir,
-					AgentProvider: provider,
-					Title:         "Locked Fork",
+					Launch: &leapmuxv1.AgentLaunch{
+						WorkingDir:    targetDir,
+						AgentProvider: provider,
+					},
+					Title: "Locked Fork",
 					SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{
 						ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: sourceID},
 					},
@@ -1242,7 +1282,9 @@ func TestForkDestinationRefusedBeforePublication(t *testing.T) {
 	seedTranscriptSource(t, svc, "source", t.TempDir(), "session", provider, false)
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
 	w := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: t.TempDir(), AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: t.TempDir(), AgentProvider: provider,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}},
 	})
 	require.Len(t, w.errors, 1)
@@ -1269,7 +1311,9 @@ func TestNativeForkHoldsSourceInputUntilConfirmation(t *testing.T) {
 	}
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
 	response := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: dir, AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: dir, AgentProvider: provider,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}},
 	}))
 	select {
@@ -1324,7 +1368,7 @@ func TestForkRefusesSupersededNativeSource(t *testing.T) {
 	}
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
 	for range 2 {
-		w := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{WorkingDir: dir, AgentProvider: provider, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "previous"}}})
+		w := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: dir, AgentProvider: provider}, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "previous"}}})
 		if assert.Len(t, w.errors, 1) {
 			assert.Contains(t, w.errors[0].message, "newer tab")
 		}
@@ -1346,7 +1390,7 @@ func TestForkColdStartBeforeNativeConfirmation(t *testing.T) {
 		return nil, nil
 	}
 	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
-	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{WorkingDir: dir, AgentProvider: provider, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}}))
+	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: dir, AgentProvider: provider}, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}}))
 	svc.AgentStartup.WaitForInFlight()
 	require.NoError(t, svc.ensureAgentRunning(resp.Agent.Id, resumeStoredSession, interactiveStart))
 	require.Len(t, launches, 2)

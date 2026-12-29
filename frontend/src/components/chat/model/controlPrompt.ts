@@ -1,3 +1,4 @@
+import type { FileChangeOperation } from './fileEditDiff'
 import type { ControlQuestion } from './question'
 import { ACP_PERMISSION_KIND } from '~/generated/contracts/acp-protocol'
 import { assertNever } from '~/lib/assertNever'
@@ -50,6 +51,9 @@ export interface PermissionOption {
    * own scopes, such as Codex's "Host rule". Two options of one scope and different
    * labels keep different rules, so a remembered refusal pairs only with the pill of
    * its own scope and label.
+   *
+   * At a one-time approval, it says how long the approval lasts when this is longer than
+   * the request, such as "this turn". It completes the words "Allow for …".
    */
   scopeLabel?: string
   /**
@@ -57,6 +61,11 @@ export interface PermissionOption {
    * this call. The decision button names such a refusal Cancel.
    */
   endsTurn?: boolean
+  /**
+   * Choosing the option without feedback also ends the agent's turn. With feedback, the
+   * agent goes on. The chat offers the feedback, so its button keeps the name Deny.
+   */
+  endsTurnWithoutFeedback?: boolean
 }
 
 export const KIND_ALLOW_ALWAYS = ACP_PERMISSION_KIND.AllowAlways
@@ -168,14 +177,55 @@ export interface ElicitationRequest {
 }
 
 /**
- * One permission request, after its provider read its own wire format.
+ * What one operation of a call does with the text of a file, as the agent sent it:
  *
- * Every provider asks the same question -- may this call run -- and states it in a
- * shape of its own: Claude and ZCode state a tool and its input, Codex states a method
- * and a command, the Agent Client Protocol family sends a tool call and a list of
- * options. The fields below are what a reader needs, and each provider's plugin is
- * what fills them.
+ * - `replacement`: one text in place of another. `everywhere` means each place with the text, and not one only.
+ *   `wholeFile` means that the two texts are the whole file, and not a passage of it.
+ * - `whole`: the whole text of a written, a new, or a deleted file.
+ * - `hunks`: the hunks of a unified diff.
+ * - `part`: the new text of a part, such as a cell of a notebook. The agent does not send the old one.
  */
+export type RequestedFileText
+  = | { kind: 'replacement', before: string, after: string, everywhere: boolean, wholeFile?: boolean }
+    | { kind: 'whole', text: string }
+    | { kind: 'hunks', hunks: string }
+    | { kind: 'part', text: string }
+
+/** One operation on one file that a call asks for. */
+export interface RequestedFileChange {
+  path: string
+  /** Where the file is before a move. */
+  previousPath?: string
+  /** `write` creates the file or replaces all of its text. `unknown` is a tool that LeapMux does not know. */
+  operation: FileChangeOperation | 'write' | 'unknown'
+  /** Absent when the agent does not say it. */
+  text?: RequestedFileText
+}
+
+/** The files that a call asks to change. The files on the disk can differ from it by now. */
+export interface RequestedFileChanges {
+  /** Empty when the agent does not say which files change, and beside a patch. */
+  changes: RequestedFileChange[]
+  /** A patch that states its files itself. */
+  patch?: string
+  /** The arguments of the call that neither the changes nor the patch show. */
+  otherArguments?: unknown
+}
+
+/** The call of a permission request that does not state all of it. */
+export interface PermissionCall {
+  /** In place of the command of the prompt. */
+  command?: string
+  /** Every argument, in place of the input of the prompt. */
+  input?: unknown
+  /** The Worker does not know every argument. */
+  isIncomplete: boolean
+  /** The argument in which the runtime says why it asks. It changes nothing about what an approval does. */
+  reasonArgument?: string
+  /** This reason says nothing about the call, only that the settings of the runtime ask about such calls. */
+  isStandardReason?: true
+}
+
 export interface PermissionPrompt {
   /** The operation the reader approves: a tool name, or the runtime's own title. */
   title?: string
@@ -196,8 +246,15 @@ export interface PermissionPrompt {
    */
   command?: string
   workingDirectory?: string
-  /** The call's arguments, drawn as JSON. */
+  /** The call's arguments, drawn as JSON. A number that JavaScript would change is a `JsonNumber`. */
   input?: unknown
+  /** Absent for a call that changes no file. */
+  fileChanges?: RequestedFileChanges
+  /**
+   * What the request leaves to the row of its call. The chat shows that row, so it draws nothing of this. A view
+   * without the chat needs it. Absent when the other fields state the whole call.
+   */
+  call?: PermissionCall
   /**
    * The answers the runtime offers, in the order it sent them.
    *

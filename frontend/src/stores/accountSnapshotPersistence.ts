@@ -36,10 +36,13 @@ export interface AccountSnapshotPersistenceConfig<TSnapshot, TDecoded> {
  * - Clean page loads skip redundant rewrites to IndexedDB when nothing changed in flight.
  * - Corrupt non-empty IndexedDB payloads that decode to empty are dropped rather than retained.
  * - Serialization runs inside the debounce timer or unload flush, not synchronously on every mutation.
+ *
+ * Returns whether the snapshot of the present account is loaded. It is also true after a
+ * failed load, because nothing can replace the data in memory then.
  */
 export function createAccountSnapshotPersistence<TSnapshot, TDecoded>(
   cfg: AccountSnapshotPersistenceConfig<TSnapshot, TDecoded>,
-): void {
+): () => boolean {
   const [hydrated, setHydrated] = createSignal<{ account: StorageAccount, generation: number } | null>(null)
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -188,4 +191,9 @@ export function createAccountSnapshotPersistence<TSnapshot, TDecoded>(
     stopUnloadFlush()
     cfg.clearAccount()
   })
+
+  return () => {
+    const h = hydrated()
+    return h !== null && storageAccountId() === h.account && cfg.generation() === h.generation
+  }
 }

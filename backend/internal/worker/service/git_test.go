@@ -211,6 +211,7 @@ func TestGetGitFileStatus_ReturnsOriginUrlAndCurrentBranch(t *testing.T) {
 
 	assert.NotEmpty(t, resp.GetStatus().GetBranch())
 	assert.Equal(t, "https://github.com/test/repo.git", resp.GetStatus().GetOriginUrl())
+	assert.Equal(t, "github.com/test/repo", resp.GetStatus().GetRepositoryKey())
 	assert.NotEmpty(t, resp.GetFiles())
 }
 
@@ -379,7 +380,7 @@ func TestMergeGitFileStatusFromPathInfo_NilStatusBackfillsIdentity(t *testing.T)
 	info, err := queryGitPathInfo(context.Background(), dir)
 	require.NoError(t, err)
 
-	merged := mergeGitFileStatusFromPathInfo(nil, info, strings.TrimSpace(gitutil.GetOriginURL(context.Background(), dir)))
+	merged := mergeGitFileStatusFromPathInfo(nil, info, gitutil.ReadRemoteIdentity(t.Context(), dir))
 
 	assert.Equal(t, "feature-backfill", merged.GetBranch())
 	assert.Equal(t, "https://github.com/test/repo.git", merged.GetOriginUrl())
@@ -406,7 +407,7 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 
 	// Simulate a status summary that incorrectly identifies a linked worktree.
 	wrongMain := &leapmuxv1.GitRepoStatus{IsWorktree: true, Branch: "stale"}
-	mergedMain := mergeGitFileStatusFromPathInfo(wrongMain, mainInfo, "")
+	mergedMain := mergeGitFileStatusFromPathInfo(wrongMain, mainInfo, gitutil.RemoteIdentity{})
 	assert.False(t, mergedMain.GetIsWorktree(),
 		"path-info must override a false-positive IsWorktree from GetGitStatus")
 	assert.Equal(t, branchOrShortSHA(mainInfo), mergedMain.GetBranch(),
@@ -416,7 +417,7 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 
 	// Simulate a status summary that omits the linked worktree flag.
 	wrongWt := &leapmuxv1.GitRepoStatus{Branch: "stale"}
-	mergedWt := mergeGitFileStatusFromPathInfo(wrongWt, wtInfo, "")
+	mergedWt := mergeGitFileStatusFromPathInfo(wrongWt, wtInfo, gitutil.RemoteIdentity{})
 	assert.True(t, mergedWt.GetIsWorktree(),
 		"path-info must set IsWorktree when GetGitStatus omitted it")
 	assert.Equal(t, "wt-merge", mergedWt.GetBranch(),
@@ -438,7 +439,7 @@ func TestMergeGitFileStatusFromPathInfo_DoesNotMutateInput(t *testing.T) {
 		Behind:   1,
 		Modified: true,
 	}
-	merged := mergeGitFileStatusFromPathInfo(input, info, "")
+	merged := mergeGitFileStatusFromPathInfo(input, info, gitutil.RemoteIdentity{})
 
 	assert.Equal(t, "stale", input.GetBranch(), "merge must not mutate the caller's status pointer")
 	assert.True(t, input.GetModified(), "porcelain flags on the input must survive")
@@ -458,15 +459,17 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsStaleOriginUrl(t *testing.T) {
 	require.NoError(t, err)
 
 	stale := &leapmuxv1.GitRepoStatus{
-		OriginUrl: "https://github.com/test/stale.git",
-		Branch:    "stale",
+		OriginUrl:     "https://github.com/test/stale.git",
+		RepositoryKey: "github.com/test/stale",
+		Branch:        "stale",
 	}
-	merged := mergeGitFileStatusFromPathInfo(stale, info, strings.TrimSpace(gitutil.GetOriginURL(context.Background(), dir)))
+	merged := mergeGitFileStatusFromPathInfo(stale, info, gitutil.ReadRemoteIdentity(t.Context(), dir))
 
 	assert.Equal(t, "https://github.com/test/stale.git", stale.GetOriginUrl(),
 		"merge must not mutate the caller's origin_url")
 	assert.Equal(t, "https://github.com/test/correct.git", merged.GetOriginUrl(),
 		"path-info probe must override a stale origin_url from GetGitStatus")
+	assert.Equal(t, "github.com/test/correct", merged.GetRepositoryKey())
 }
 
 func TestGetGitFileStatus_BackfillsIdentityWhenGetGitStatusNil(t *testing.T) {
@@ -487,6 +490,7 @@ func TestGetGitFileStatus_BackfillsIdentityWhenGetGitStatusNil(t *testing.T) {
 
 	assert.Equal(t, "nil-status-branch", resp.GetStatus().GetBranch())
 	assert.Equal(t, "https://github.com/test/nil-status.git", resp.GetStatus().GetOriginUrl())
+	assert.Equal(t, "github.com/test/nil-status", resp.GetStatus().GetRepositoryKey())
 	assert.False(t, resp.GetStatus().GetIsWorktree())
 	expectedToplevel, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
@@ -4129,6 +4133,50 @@ func TestCheckoutBranch_RemoteTrackingCreatesLocal(t *testing.T) {
 	branch, err := gitutil.Output(context.Background(), repoDir, "rev-parse", "--abbrev-ref", "HEAD")
 	require.NoError(t, err)
 	assert.Equal(t, "tracked-feature", strings.TrimSpace(branch))
+}
+
+// A diff against the moving tip of the base shows the commits that only the base has as
+// changes of the branch, in reverse.
+func TestGetGitDiff_UsesMergeBaseWhenBaseBranchAdvances(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	commit := func(name string) {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o600))
+		run(t, repo, "git", "add", name)
+		run(t, repo, "git", "commit", "-m", name)
+	}
+	commit("shared.txt")
+	run(t, repo, "git", "switch", "-c", "feat")
+	commit("feature.go")
+	run(t, repo, "git", "switch", "main")
+	commit("unrelated.txt")
+	run(t, repo, "git", "switch", "feat")
+
+	svc, d, _ := setupTestService(t)
+	_ = svc
+	diff := func(request *leapmuxv1.GetGitDiffRequest) string {
+		w := newTestWriter()
+		request.Path = repo
+		dispatch(d, leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, request, w)
+		return decodeResponse(t, w, &leapmuxv1.GetGitDiffResponse{}).GetDiff()
+	}
+	got := diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main"})
+	assert.Contains(t, got, "feature.go")
+	assert.NotContains(t, got, "unrelated.txt")
+
+	got = diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main", ExactBase: true})
+	assert.Contains(t, got, "feature.go")
+	assert.Contains(t, got, "unrelated.txt")
+
+	// The index is the other side of a staged diff.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "staged.txt"), []byte("staged\n"), 0o600))
+	run(t, repo, "git", "add", "staged.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "shared.txt"), []byte("not staged\n"), 0o600))
+	got = diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main", Staged: true})
+	assert.Contains(t, got, "staged.txt")
+	assert.Contains(t, got, "feature.go")
+	assert.NotContains(t, got, "shared.txt")
+	assert.NotContains(t, got, "unrelated.txt")
 }
 
 func TestGitCommandsPreserveUnicodeRefs(t *testing.T) {

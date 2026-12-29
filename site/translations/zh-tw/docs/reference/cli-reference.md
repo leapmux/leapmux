@@ -3,7 +3,7 @@ title: "CLI 參考資料"
 description: "查詢適用於所有 leapmux 命令的資訊：簡稱、全域旗標、結束代碼、尋找 Hub 的方式、環境變數，以及命令所使用的檔案。"
 type: docs
 weight: 1
-source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
+source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 ---
 
 本頁列出適用於所有 `leapmux` 命令的資訊。如需單一命令的引數與旗標，請使用[命令參考資料](/docs/reference/commands/)。若要學習此命令的用法，請從[使用命令列](/docs/cli/cli-guide/)開始。
@@ -14,7 +14,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 
 | 群組 | 命令 | 參考資料 |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [工作空間與分頁](/docs/reference/commands/workspaces-and-tabs/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空間與分頁](/docs/reference/commands/workspaces-and-tabs/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享記憶與角色](/docs/reference/commands/memory/)、[自動化](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 與檔案](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [版面配置與視窗](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [驗證與工作階段](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開發者工具](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 | `overview`、`ps` | `tree` |
 | `ls`、`mv`、`cat` | `list`、`move`、`read` |
 | `rm` | `close`、`delete` 或 `remove`，視該群組提供哪一個而定 |
+| `new` | `create` |
 | `agent req`、`agent msg`、`agent q` | `agent requests`、`agent messages`、`agent queue` |
 | `file grep`、`file find` | `file search`、`file glob` |
 | `tunnel fwd`、`tunnel nc` | `tunnel forward`、`tunnel connect` |
@@ -124,7 +125,7 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 4. 您使用 `leapmux context use --ssh <host>` 或 `leapmux context use --worker <worker>` 儲存的機器
 5. 您唯一在線上的 Worker
 
-`file put` 與 `file get` 一律需要 `--worker` 或 `--ssh`。如果這兩個旗標都未指定，`agent search`、`usage` 與[搜尋 artifact 或群組的命令](/docs/workspace/artifacts/#read-from-another-worker)都會搜尋您所有在線上的 Worker。
+`file put` 與 `file get` 一律需要 `--worker` 或 `--ssh`。執行 `leapmux agent open --role <role>` 時，如果該角色是帳號角色、其中的每個代理程式都只允許同一個確切指定的 Worker，且既未指定 `--worker` 也未指定 `--ssh`，命令會使用該 Worker（儲存庫角色不會變更已選取的 Worker）。如果未指定 `--worker` 或 `--ssh`，`agent search`、`usage` 與[搜尋 artifact 或群組的命令](/docs/workspace/artifacts/#read-from-another-worker)都會搜尋您所有在線上的 Worker。
 
 ## 本機服務 {#local-services}
 
@@ -256,7 +257,7 @@ LeapMux 為您的作業系統帳號儲存的檔案，位於下列 5 個資料夾
 | `<data>/` | 預設為您帳號的資料目錄底下的 `<mode>` 資料夾。`--data-dir` 可以指定其他資料夾。 |
 | `<data>/hub.db` | 使用 SQLite 的 Hub 資料庫 |
 | `<data>/encryption.key` | Hub 的金鑰檔案。請妥善保密。 |
-| `<data>/worker.db` | Worker 的對話、佇列與終端機 |
+| `<data>/worker.db` | Worker 的對話、佇列與終端機，以及您所有工作空間的標題與共享記憶 |
 | `<data>/credentials.json` | Worker 的註冊資訊，包含其私密金鑰。請妥善保密。 |
 | `<data>/lifecycle/` | 鎖定檔案與執行中服務的狀態。請勿編輯。 |
 | `<state>/<mode>/service.yaml` | 服務已儲存的設定 |

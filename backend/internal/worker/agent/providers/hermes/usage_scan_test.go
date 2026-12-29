@@ -73,6 +73,16 @@ CREATE TABLE messages (
 
 func startRigWithProfile(t *testing.T, gateway *fakeGateway, profileDir string, opts agent.Options) *rig {
 	t.Helper()
+	r, opts := connectRigWithProfile(t, gateway, profileDir, opts)
+	require.NoError(t, r.agent.begin(testutil.WallClockContext(t), opts, nil))
+	r.settle()
+	return r
+}
+
+// connectRigWithProfile connects an agent of the profile home profileDir and opens
+// no session. It returns the options that begin takes.
+func connectRigWithProfile(t *testing.T, gateway *fakeGateway, profileDir string, opts agent.Options) (*rig, agent.Options) {
+	t.Helper()
 	if opts.AgentID == "" {
 		opts.AgentID = "agent-1"
 	}
@@ -96,9 +106,7 @@ func startRigWithProfile(t *testing.T, gateway *fakeGateway, profileDir string, 
 	ctx := testutil.WallClockContext(t)
 	require.NoError(t, r.agent.gateway.start(r.agent.ctx, ctx))
 	t.Cleanup(r.agent.Stop)
-	require.NoError(t, r.agent.begin(ctx, opts, nil))
-	r.settle()
-	return r
+	return r, opts
 }
 
 // modelUsage is what one request adds to a row of session_model_usage.

@@ -2,8 +2,8 @@
 title: "Worktrees e branches"
 description: "Dê a cada agente uma worktree Git própria, prepare-a para o trabalho, troque de branch ou crie um e faça commit e push do resultado."
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 Dois agentes que trabalham na mesma pasta sobrescrevem os arquivos um do outro. Esta página mostra como dar a cada agente uma worktree Git própria, como mudar de branch e como fazer push do trabalho. Quando o trabalho estiver concluído, consulte [Fechar e excluir worktrees](/docs/workspace/close-and-delete-worktrees/).
@@ -71,7 +71,7 @@ Você pode mudar o branch de uma pasta enquanto as abas dela estão abertas.
 2. Escolha **Switch to Branch…**, **Create New Branch…** ou **Create New Worktree…**.
 3. Escolha o branch e clique em **Apply**.
 
-{{< screenshot src="branch-context-menu" alt="Menu de um checkout na barra lateral com New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree e listas de agentes e shells" caption="Este é o menu de um checkout na barra lateral esquerda." >}}
+{{< screenshot src="branch-context-menu" alt="Menu de um checkout na barra lateral com New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree e listas de agentes e shells" caption="Este é o menu de um checkout na barra lateral esquerda." >}}
 
 Faça commit das suas alterações antes de trocar de branch. Se você não fizer isso, o Git recusa a troca ou leva as alterações para o outro branch.
 

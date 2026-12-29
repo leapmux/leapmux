@@ -430,7 +430,7 @@ func (r *rig) prompt(text string) (admission string) {
 func (r *rig) submit(text string) (agent.NativeInputReceipt, error) {
 	r.t.Helper()
 	r.acceptPrompts()
-	return r.agent.SendInput(text, nil)
+	return r.agent.SendInput(agent.Input{Text: text})
 }
 
 // acceptPrompts gives each prompt its own admission.

@@ -3,7 +3,7 @@ title: "CLI-Referenz"
 description: "Was für jeden leapmux-Befehl gilt: Kurznamen, globale Optionen, Exit-Codes, die Auswahl des Hubs, Umgebungsvariablen und die Dateien, die er verwendet."
 type: docs
 weight: 1
-source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
+source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 ---
 
 Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die Argumente und Optionen eines einzelnen Befehls finden Sie in der [Befehlsreferenz](/docs/reference/commands/). Um den Befehl kennenzulernen, beginnen Sie mit der Seite [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
@@ -14,7 +14,7 @@ Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die A
 
 | Gruppe | Befehle | Referenz |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Artefakte](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Artefakte](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/), [Gemeinsames Gedächtnis und Rollen](/docs/reference/commands/memory/), [Automatisierungen](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git und Dateien](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout und Fenster](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Anmeldung und Sitzung](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [Entwicklertools](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ Diese Namen bleiben gleich, ein Skript kann sie also verwenden. Ein Name, den Si
 | `overview`, `ps` | `tree` |
 | `ls`, `mv`, `cat` | `list`, `move`, `read` |
 | `rm` | `close`, `delete` oder `remove`, je nachdem, welchen dieser Befehle die Gruppe hat |
+| `new` | `create` |
 | `agent req`, `agent msg`, `agent q` | `agent requests`, `agent messages`, `agent queue` |
 | `file grep`, `file find` | `file search`, `file glob` |
 | `tunnel fwd`, `tunnel nc` | `tunnel forward`, `tunnel connect` |
@@ -124,7 +125,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 4. Den Rechner, den Sie mit `leapmux context use --ssh <host>` oder `leapmux context use --worker <worker>` gespeichert haben
 5. Den einzigen Ihrer Worker, der online ist
 
-`file put` und `file get` benötigen immer `--worker` oder `--ssh`. Ohne diese Optionen fragen `agent search`, `usage` und [Befehle für die Suche nach Artefakten oder Gruppen](/docs/workspace/artifacts/#read-from-another-worker) alle Ihre Worker ab, die online sind.
+`file put` und `file get` benötigen immer `--worker` oder `--ssh`. Wenn die Rolle bei `leapmux agent open --role <role>` eine Kontorolle ist, deren Agents alle nur einen einzigen Worker mit exaktem Namen zulassen, und weder `--worker` noch `--ssh` angegeben ist, verwendet der Befehl diesen Worker (Repository-Rollen ändern den ausgewählten Worker nicht). Ohne `--worker` oder `--ssh` fragen `agent search`, `usage` und [Befehle für die Suche nach Artefakten oder Gruppen](/docs/workspace/artifacts/#read-from-another-worker) alle Ihre Worker ab, die online sind.
 
 ## Lokale Dienste {#local-services}
 
@@ -256,7 +257,7 @@ LeapMux speichert seine Dateien für Ihr Betriebssystemkonto unterhalb von fünf
 | `<data>/` | Standardmäßig das Verzeichnis `<mode>` unterhalb des Datenverzeichnisses Ihres Kontos. `--data-dir` wählt ein anderes aus. |
 | `<data>/hub.db` | Die Datenbank eines Hubs mit SQLite |
 | `<data>/encryption.key` | Die Schlüsseldatei eines Hubs. Halten Sie sie geheim. |
-| `<data>/worker.db` | Die Unterhaltungen, die Warteschlangen und die Terminals eines Workers |
+| `<data>/worker.db` | Die Unterhaltungen, die Warteschlangen und die Terminals eines Workers, die Titel aller Ihrer Workspaces und das gemeinsame Gedächtnis |
 | `<data>/credentials.json` | Die Registrierung eines Workers mit seinen privaten Schlüsseln. Halten Sie die Datei geheim. |
 | `<data>/lifecycle/` | Sperren und der Zustand des laufenden Dienstes. Bearbeiten Sie dieses Verzeichnis nicht. |
 | `<state>/<mode>/service.yaml` | Die gespeicherten Einstellungen des Dienstes |

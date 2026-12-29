@@ -1,6 +1,6 @@
 import type { createRepoGitStore } from './repoGit.store'
 import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
-import type { GetGitFileStatusResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { GetGitFileStatusResponse, GitBranchChange } from '~/generated/proto/leapmux/v1/git_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { detectFlavor, relativeUnder } from '~/lib/paths'
 
@@ -12,7 +12,7 @@ export function hasDiffStats(stats: DiffStats | null | undefined): stats is Diff
   return Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
 }
 
-const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
+export const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
 
 export interface RepoGitState {
   workerId: string
@@ -20,6 +20,8 @@ export interface RepoGitState {
   toplevel: string
   branch: string
   originUrl: string
+  /** Which repository this is. Two clones of one repository have the same key. */
+  repositoryKey: string
   isWorktree: boolean
   ahead: number
   behind: number
@@ -46,6 +48,17 @@ export interface RepoGitState {
    * entry. Distinguishes a real status seed from an optimistic branch stamp.
    */
   gitStatusSeen?: boolean
+  /**
+   * Set when a GetGitFileStatus response wrote `files`. A git-status proto carries no file list, so
+   * without this mark, an empty `files` can also mean that nobody asked for it yet.
+   */
+  filesSeen?: boolean
+  /**
+   * How many events of the Worker came since `files` was loaded. An event carries no file list, so
+   * `files` can be old then. It is a number and not a flag, so a view also sees the next event after a
+   * load that failed.
+   */
+  filesBehind?: number
   /**
    * Set when a probe answered "not a git repository" and this entry kept its
    * last-good state instead. It makes that allowance ONE-SHOT: the next
@@ -79,6 +92,7 @@ export interface RepoGitView {
   untracked: boolean
   isWorktree: boolean | undefined
   originUrl: string | undefined
+  repositoryKey: string | undefined
   toplevel: string | undefined
   repoRoot: string | undefined
   files: GitFileStatusEntry[] | undefined
@@ -86,7 +100,38 @@ export interface RepoGitView {
   isGitRepo: boolean
 }
 
-export type GitFilterTab = 'all' | 'changed' | 'staged' | 'unstaged'
+export type GitFilterTab = 'all' | 'branch' | 'changed' | 'staged' | 'unstaged'
+
+/**
+ * What a reviewer reads first: a wrong schema or a wrong build damages more than one wrong source
+ * file, and a test or a document explains the rest. The first group that matches wins, and a file
+ * without a group is a source file.
+ */
+const SOURCE_GROUP = 2
+const REVIEW_GROUPS: readonly { group: number, pattern: RegExp }[] = [
+  { group: 0, pattern: /\.(?:sql|proto)$|(?:^|\/)contracts\// },
+  { group: 1, pattern: /(?:^|\/)(?:Taskfile|Dockerfile)[^/]*$|(?:^|\/)\.github\/|\.lock$|(?:^|\/)(?:go\.sum|bun\.lockb|package-lock\.json|pnpm-lock\.yaml|npm-shrinkwrap\.json)$/ },
+  { group: 3, pattern: /(?:^|\/)(?:tests?|__tests__|testdata|spec)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+\.py$/ },
+  { group: 4, pattern: /\.(?:mdx?|rst|adoc)$|(?:^|\/)docs?\// },
+]
+
+function reviewGroup(path: string): number {
+  return REVIEW_GROUPS.find(({ pattern }) => pattern.test(path))?.group ?? SOURCE_GROUP
+}
+
+/** Order the changed files of a branch for a review. In a group, more changed lines come first. */
+export function byReviewRisk(a: GitBranchChange, b: GitBranchChange): number {
+  return reviewGroup(a.path) - reviewGroup(b.path)
+    || (b.linesAdded + b.linesDeleted) - (a.linesAdded + a.linesDeleted)
+    || comparePaths(a.path, b.path)
+}
+
+/** By code unit, which gives the same order on every device. */
+function comparePaths(a: string, b: string): number {
+  return a < b
+    ? -1
+    : a > b ? 1 : 0
+}
 
 export type RepoGitStore = ReturnType<typeof createRepoGitStore>
 
@@ -215,6 +260,7 @@ const EMPTY_VIEW: RepoGitView = {
   untracked: false,
   isWorktree: undefined,
   originUrl: undefined,
+  repositoryKey: undefined,
   toplevel: undefined,
   repoRoot: undefined,
   files: undefined,
@@ -237,6 +283,7 @@ export function protoToRepoGitPatch(
       : {}),
     branch: status.branch,
     originUrl: status.originUrl,
+    repositoryKey: status.repositoryKey,
     isWorktree: status.isWorktree,
     ahead: status.ahead,
     behind: status.behind,
@@ -436,6 +483,8 @@ export function applyFullGitStatusUpsert(
     branch,
     branchPinnedUntilRefresh,
     gitStatusSeen: true,
+    filesSeen: true,
+    filesBehind: 0,
     // The repo answered, so give back the one-shot allowance that a previous
     // non-repo answer consumed. `upsert` merges, so this must be written and
     // not omitted.
@@ -468,7 +517,12 @@ export function upsertRepoGitFromProtoStatus(
   const prev = store.get(key)
   // `nonRepoProbeIgnored: false` for the same reason as in
   // `applyFullGitStatusUpsert`: a real status restores the one-shot allowance.
-  let next: Partial<RepoGitState> = { ...patch, gitStatusSeen: true, nonRepoProbeIgnored: false }
+  let next: Partial<RepoGitState> = {
+    ...patch,
+    gitStatusSeen: true,
+    nonRepoProbeIgnored: false,
+    filesBehind: (prev?.filesBehind ?? 0) + 1,
+  }
 
   if (prev?.branchPinnedUntilRefresh)
     next.branch = prev.branch
@@ -490,6 +544,7 @@ export function upsertRepoGitFromProtoStatus(
       diffDeleted: 0,
       diffUntracked: 0,
       files: [],
+      filesSeen: false,
       errorHint: '',
     }
   }
@@ -558,6 +613,7 @@ export function patchFromGetGitFileStatus(
       toplevel,
       branch: status?.branch ?? '',
       originUrl: status?.originUrl ?? '',
+      repositoryKey: status?.repositoryKey ?? '',
       isWorktree: status?.isWorktree ?? false,
       ahead: status?.ahead ?? 0,
       behind: status?.behind ?? 0,
@@ -595,6 +651,7 @@ export function patchFromNonRepoGetGitFileStatus(
       toplevel: '',
       branch: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -610,6 +667,7 @@ export function patchFromNonRepoGetGitFileStatus(
       diffDeleted: 0,
       diffUntracked: 0,
       files: [],
+      filesSeen: false,
       errorHint: resp.errorHint ?? '',
       gitStatusSeen: true,
       // A branch stamp may have set the pin before this probe returned
@@ -649,6 +707,7 @@ export function repoGitView(
     untracked: state.untracked,
     isWorktree: state.isWorktree,
     originUrl: state.originUrl || undefined,
+    repositoryKey: state.repositoryKey || undefined,
     toplevel: state.toplevel || undefined,
     repoRoot: state.repoRoot || undefined,
     files: state.files,

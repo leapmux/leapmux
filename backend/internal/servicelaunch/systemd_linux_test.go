@@ -123,6 +123,7 @@ func TestSystemdDefinitionArguments(t *testing.T) {
 		service, _, found = strings.Cut(service, "\n[Install]\n")
 		require.True(t, found)
 		assert.Contains(t, strings.Split(service, "\n"), "TimeoutStopSec=180", "systemd sends SIGKILL 180 seconds after SIGTERM")
+		assert.Contains(t, strings.Split(service, "\n"), "KillMode=mixed", "only LeapMux gets SIGTERM, and it stops its programs in order")
 	}
 }
 

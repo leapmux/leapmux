@@ -24,6 +24,8 @@ interface ConfirmDialogProps {
    * and the action that the user pressed shows a spinner.
    */
   'busy'?: boolean
+  /** Turns the primary action off, such as while the user must confirm something first. */
+  'confirmDisabled'?: boolean
   'onConfirm': () => void
   'onCancel': DialogCloseHandler
   'data-testid'?: string
@@ -49,7 +51,7 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
   // type="button" instead, so Enter doesn't bypass it.
   const handleSubmit = (e: SubmitEvent) => {
     e.preventDefault()
-    if (!props.busy && !props.danger) {
+    if (!props.busy && !props.confirmDisabled && !props.danger) {
       setPressed('primary')
       props.onConfirm()
     }
@@ -91,7 +93,7 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
           <Show
             when={props.danger}
             fallback={(
-              <button type="submit" disabled={props.busy} data-testid={props.confirmTestId}>
+              <button type="submit" disabled={props.busy || props.confirmDisabled} data-testid={props.confirmTestId}>
                 {busySpinner('primary')}
                 {props.confirmLabel ?? 'OK'}
               </button>
@@ -99,7 +101,7 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
           >
             <ConfirmButton
               data-variant="danger"
-              disabled={props.busy}
+              disabled={props.busy || props.confirmDisabled}
               data-testid={props.confirmTestId}
               onClick={() => {
                 setPressed('primary')

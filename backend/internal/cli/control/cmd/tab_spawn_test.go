@@ -47,7 +47,7 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		writeProtoResponse(w, &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true}}})
 		return
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
-		request = &leapmuxv1.OpenAgentRequest{}
+		request = &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{}}
 		kind = leapmuxv1.TabType_TAB_TYPE_AGENT
 	case leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:
 		request = &leapmuxv1.OpenTerminalRequest{}
@@ -141,7 +141,7 @@ func TestTabCreationCLI_PassesPlacementAndUsesTheWorkerReceipt(t *testing.T) {
 					var resultID, resultTile, resultPosition string
 					openErr := withWorkerChannel(t.Context(), client, "worker-A", func(worker workerCall) error {
 						if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
-							result, err := openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1", WorkingDir: "/src", Position: spec})
+							result, err := openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1", Launch: &leapmuxv1.AgentLaunch{WorkingDir: "/src"}, Position: spec})
 							if err == nil {
 								resultID, resultTile, resultPosition = result.Agent.GetId(), result.TileID, result.Position
 							}
@@ -206,7 +206,7 @@ func TestTabCreationCLI_PreservesAnUncertainWorkerOperation(t *testing.T) {
 			client, err := control.NewClientFromEnv(transport.start(t, hub, dispatcher))
 			require.NoError(t, err)
 			openErr := withWorkerChannel(t.Context(), client, "worker-A", func(worker workerCall) error {
-				_, err := openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1"})
+				_, err := openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1", Launch: &leapmuxv1.AgentLaunch{}})
 				return err
 			})
 			assert.Contains(t, failureOf(t, openErr).Error["message"], "publication outcome remains unknown")
@@ -228,7 +228,7 @@ func TestTabCreationCLI_SendsTheInitialMessageWithTheCreation(t *testing.T) {
 			var result *openAgentResult
 			err = withWorkerChannel(t.Context(), client, "worker-A", func(worker workerCall) error {
 				var openErr error
-				result, openErr = openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1", InitialMessage: new("inspect the workspace")})
+				result, openErr = openAgentAndAddTab(t.Context(), client, worker, openAgentArgs{WorkspaceID: "ws-1", WorkerID: "worker-A", TileID: "root-1", Launch: &leapmuxv1.AgentLaunch{}, InitialMessage: new("inspect the workspace")})
 				return openErr
 			})
 			require.NoError(t, err)
@@ -580,6 +580,7 @@ func TestOpenAgentAndAddTab_SessionSourceOneof(t *testing.T) {
 				WorkspaceID: "ws-1",
 				WorkerID:    "worker-A",
 				TileID:      "root-1",
+				Launch:      &leapmuxv1.AgentLaunch{},
 				SessionID:   "sess-resume-42",
 			})
 			return err
@@ -603,6 +604,7 @@ func TestOpenAgentAndAddTab_SessionSourceOneof(t *testing.T) {
 				WorkspaceID: "ws-1",
 				WorkerID:    "worker-A",
 				TileID:      "root-1",
+				Launch:      &leapmuxv1.AgentLaunch{},
 				ForkSource:  &leapmuxv1.AgentForkSource{SourceAgentId: "ag-src-1"},
 			})
 			return err
@@ -626,6 +628,7 @@ func TestOpenAgentAndAddTab_SessionSourceOneof(t *testing.T) {
 				WorkspaceID: "ws-1",
 				WorkerID:    "worker-A",
 				TileID:      "root-1",
+				Launch:      &leapmuxv1.AgentLaunch{},
 				SessionID:   "sess-1",
 				ForkSource:  &leapmuxv1.AgentForkSource{SourceAgentId: "ag-src-1"},
 			})

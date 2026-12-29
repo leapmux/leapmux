@@ -3,7 +3,7 @@ title: "Eine zweite Meinung einholen"
 description: "Lassen Sie einen Agent eines anderen Anbieters eine Änderung vor dem Merge prüfen: in der App, mit /leapmux-review oder per Skript mit geprüfter Antwort."
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 Ein Agent, der seine eigene Änderung prüft, übersieht denselben Fehler oft zweimal. Diese Anleitung zeigt, wie ein zweiter Agent, der ein Modell eines anderen Anbieters verwendet, die Änderung liest und Ihnen Fehler meldet.
@@ -47,6 +47,12 @@ Um zwei prüfende Agents unterschiedlicher Modellanbieter parallel auszuführen 
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+Um eine [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) zu verwenden, die Ihre bevorzugten prüfenden Agents und Anweisungen festlegt, übergeben Sie `--role <role>` (mit `--reviewers <n>`, um zu begrenzen, wie viele einsatzbereite Agents der Rolle geöffnet werden):
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## Aus einem Skript {#from-a-script}
 
 Ein Skript benötigt eine Antwort, die es lesen kann. Mit `--output-schema` prüft LeapMux die Antwort anhand eines JSON-Schemas. Wenn die Antwort nicht dazu passt, fragt LeapMux den Agent erneut, höchstens zweimal.
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-Der Befehl gibt die Antwort als JSON aus und endet mit Exit-Code `0`. Er endet mit Exit-Code `6`, wenn die Zeit abläuft, wenn der prüfende Agent auf Ihre Genehmigung wartet oder wenn keine Antwort zum Schema passt. Sehen Sie in diesem Fall nach, was der prüfende Agent benötigt:
+Der Befehl gibt die Antwort als JSON aus und endet mit Exit-Code `0`. Ohne `--provider`, `--model`, `--effort` oder `--permissions` verwendet `leapmux agent open` Ihre [Startstandards](/docs/agents/permissions/#launch-defaults). Er endet mit Exit-Code `6`, wenn die Zeit abläuft, wenn der prüfende Agent auf Ihre Genehmigung wartet oder wenn keine Antwort zum Schema passt. Sehen Sie in diesem Fall nach, was der prüfende Agent benötigt:
 
 ```sh
 leapmux agent requests title:change-review

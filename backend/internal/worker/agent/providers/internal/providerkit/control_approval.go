@@ -212,7 +212,7 @@ func (b *JSONRPCProcess) completeControlApproval(write controlApprovalWrite, err
 	}
 	record.pending = false
 	publish := record.publishOnFailure
-	record.publishOnFailure = false
+	record.publishOnFailure, record.automaticFailed = false, true
 	failedPublication := record.publicationErr != nil
 	if failedPublication {
 		delete(b.outstandingControls, write.requestID)

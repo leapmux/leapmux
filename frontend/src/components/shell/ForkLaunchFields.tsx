@@ -119,7 +119,10 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
     return undefined
   })
   const blockedReason = () => props.blockedReason?.() || (copy() === 'history'
-    ? historyBlocked()
+    // The history belongs to a folder on the Worker of the source, and a scratch folder is new.
+    ? (props.launch.draft.scratch
+        ? 'A copy of the conversation history cannot start in a scratch folder.'
+        : historyBlocked())
     : (!info()
         ? 'The source settings could not be loaded.'
         : undefined))
@@ -143,6 +146,8 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       onPickerClose={props.onPickerClose}
       defaultAgentProvider={info()?.agentProvider ?? props.source.agentProvider}
       initialOptions={initialOptions()}
+      initialRoleId={props.source.roleId}
+      initialWithoutWorkspaceMemory={props.source.withoutWorkspaceMemory}
       repoGitStore={props.repoGitStore}
       blockedReason={blockedReason}
       fixedWorkerId={() => copy() === 'history'
@@ -152,7 +157,15 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
         tabs: props.tabs,
         get defaultParentId() { return defaultParentId() },
       }}
-      forkHeader={(
+      formTitle="Fork Agent"
+      directorySupport={props.launch.form.history
+        ? 'fork'
+        : undefined}
+      providerLocked
+      // The menu offers one program, so it needs only the models of this one.
+      onRefreshProviders={refreshSelected => void refreshSelected()}
+      resumable={false}
+      header={(
         <section class={css.forkCard}>
           <p class={css.forkTitle}>
             <Icon icon={GitFork} size="xs" />
@@ -177,9 +190,9 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
               props.launch.edit({
                 history: value === 'history',
                 additionalDirs: [],
-                scratch: false,
                 resume: '',
               })
+              props.launch.setScratch(false)
               setCopy(value)
             }}
           />
@@ -193,9 +206,12 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
           ...input,
           request: {
             ...input.request,
-            ...(source
-              ? { agentProvider: source.agentProvider }
-              : {}),
+            launch: {
+              ...input.request.launch,
+              ...(source
+                ? { agentProvider: source.agentProvider }
+                : {}),
+            },
             sessionSource: copy() === 'history'
               ? {
                   case: 'forkSource' as const,

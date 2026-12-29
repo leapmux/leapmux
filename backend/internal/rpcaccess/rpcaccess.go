@@ -24,7 +24,7 @@ import (
 const Package protoreflect.FullName = "leapmux.v1"
 
 // MetadataOnlyLogging identifies procedures whose request contents, results,
-// and error diagnostics may contain private source bytes or paths.
+// and error diagnostics may contain private source bytes, paths, titles or keys.
 func MetadataOnlyLogging(procedure string) bool {
 	return procedure == leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure ||
 		procedure == leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure ||
@@ -33,13 +33,27 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerDevelopmentServiceName+"/") ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerMemoryServiceName+"/") ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerAutomationServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 }
 

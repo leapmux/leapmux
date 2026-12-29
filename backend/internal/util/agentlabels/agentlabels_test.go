@@ -140,3 +140,13 @@ func TestAliasesFor_CanonicalFirstThenSorted(t *testing.T) {
 func TestAliasesFor_UnspecifiedReturnsNil(t *testing.T) {
 	assert.Nil(t, AliasesFor(leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED))
 }
+
+// A message about an unknown provider lists these, so each one must work and none may be missing.
+func TestAllAliases_AreWhatParseProviderAccepts(t *testing.T) {
+	aliases := AllAliases()
+	assert.Len(t, aliases, len(contracts.ProviderParseAliases))
+	for _, alias := range aliases {
+		_, ok := ParseProvider(alias)
+		assert.True(t, ok, "%q", alias)
+	}
+}

@@ -113,7 +113,9 @@ func TestFailedAutomaticApprovalDoesNotRepeatForAnotherPermission(t *testing.T) 
 		}
 	}
 	require.Equal(t, 1, count, "a failed automatic answer leaves the request for the user")
+	require.NotContains(t, string(data), "decisionContext", "LeapMux claims no person for an answer")
 	require.Equal(t, 2, sink.PublishedControlCount())
+	require.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	require.Empty(t, sink.CanceledControls())
 }
 
@@ -374,7 +376,7 @@ func TestNativeCopilotRunsAnApprovedPlanOutsideThePlanModeOfTheNewSession(t *tes
 		t.Run(name, func(t *testing.T) {
 			a, _, _ := startCopilotWithPlan(t, allowAll)
 			planned := a.currentNativeSessionID()
-			executing, err := a.ClearContext()
+			executing, err := a.ClearContext("")
 			require.NoError(t, err)
 			require.NotEqual(t, planned, executing)
 			require.Equal(t, contracts.CopilotModePlan, a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode], "a clear keeps the settings of the session")

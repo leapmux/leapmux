@@ -32,7 +32,7 @@ ohMyPiTest('applies Oh My Pi settings, keeps them over a restart and a reload, a
   const { page, modelScript } = native
   await waitForSettingsHydrated(page)
   // The fixture opens the agent in omp's Yolo mode.
-  await expectSettingsChip(page, 'Yolo')
+  await expectSettingsOptionChosen(page, 'permissionMode-yolo')
 
   await chooseSettingsOption(page, 'effort-low')
   await waitForSettingsIdle(page)
@@ -41,12 +41,12 @@ ohMyPiTest('applies Oh My Pi settings, keeps them over a restart and a reload, a
   // A new approval mode restarts omp with the new `--approval-mode`.
   await chooseSettingsOption(page, 'permissionMode-always-ask')
   await waitForSettingsIdle(page)
-  await expectSettingsChip(page, 'Always Ask')
+  await expectSettingsOptionChosen(page, 'permissionMode-always-ask')
   await expectSettingsChip(page, 'Low')
 
   await page.reload()
   await waitForSettingsHydrated(page)
-  await expectSettingsChip(page, 'Always Ask')
+  await expectSettingsOptionChosen(page, 'permissionMode-always-ask')
   await expectSettingsChip(page, 'Low')
 
   // The thinking level reaches the model after the restart.

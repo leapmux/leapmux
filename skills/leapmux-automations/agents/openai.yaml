@@ -1,0 +1,4 @@
+interface:
+  display_name: "LeapMux Automations"
+  short_description: "Create, test, edit, and troubleshoot LeapMux Automations"
+  default_prompt: "Use the leapmux-automations skill to create, test, update, pause, or diagnose a LeapMux Automation."

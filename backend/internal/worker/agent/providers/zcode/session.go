@@ -649,7 +649,7 @@ func zcodeUsableSessionID(id string) bool {
 // arrives for a call the replaced session was still running, so without this a
 // spawn prompt is retained for the life of the process and a reused tool-call id
 // would open the next child transcript on the previous session's instruction.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	timeout := a.APITimeout()
 	a.Mu.Lock()
 	// The three axes the user currently runs on are the request for the fresh session.

@@ -857,3 +857,48 @@ func TestZCodeMCPRestartAfterFinalChild(t *testing.T) {
 	require.True(t, a.NativeTurnRestartRequired())
 	assert.Greater(t, len(sink.TurnActiveCalls), before)
 }
+
+// A run has nobody to ask, and ZCode states no trust of another folder. So the run
+// works without the hooks and the MCP servers of its new folder, also when the user
+// trusted the folder of the Automation, and it reports them.
+func TestZCodeOfARunAsksNothingAndTrustsNothing(t *testing.T) {
+	t.Parallel()
+	mcpAdmission := map[string]any{"pendingCount": 1, "bundleDigest": zcodeTestBundleDigest}
+	hookAdmission := map[string]any{"pendingCount": 1, "bundleDigest": zcodeTestBundleDigest}
+	for name, tc := range map[string]struct {
+		hooks, mcp any
+		want       []string
+	}{
+		"hooks":                 {hooks: hookAdmission, want: []string{"hooks"}},
+		"MCP servers":           {mcp: mcpAdmission, want: []string{"MCP servers"}},
+		"hooks and MCP servers": {hooks: hookAdmission, mcp: mcpAdmission, want: []string{"hooks", "MCP servers"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.ControlSink{}
+			a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+			a.runTrust = &agent.RunTrust{SameAs: "/work/trusted-project"}
+			frame := zcodeSnapshotFrame()
+			snapshot := frame["payload"].(map[string]any)["snapshot"].(map[string]any)
+			delete(snapshot, "workspaceHookAdmission")
+			if tc.hooks != nil {
+				snapshot["workspaceHookAdmission"] = tc.hooks
+			}
+			if tc.mcp != nil {
+				snapshot["workspaceMcpAdmission"] = tc.mcp
+			}
+			serveTrustSnapshot(t, a, frame, func(req zcodeSentRequest) json.RawMessage {
+				// Each other request, such as a trust, fails the test.
+				if assert.Equal(t, "mcp/list", req.Method) {
+					return json.RawMessage(`{"statuses":{"tools":{"status":"untrusted","workspaceTrust":{"display":"node server.js","sourcePaths":[".zcode/config.json"],"declarationDigest":"one","configuredEnabled":true}}}}`)
+				}
+				return json.RawMessage(`{}`)
+			})
+			a.HandleOutput(zcodeAdmissionLine(t, 1, 1))
+			waitForTrustRead(t, a)
+			assert.Equal(t, []agenttest.UntrustedFolder{{Path: "/tmp/zcode-workspace", Configuration: tc.want}}, sink.UntrustedFolders())
+			assert.Nil(t, a.currentReview(), "nothing waits for an answer")
+			assert.Zero(t, sink.PublishedControlCount())
+		})
+	}
+}

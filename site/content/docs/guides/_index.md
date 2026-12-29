@@ -22,6 +22,8 @@ Each guide completes one task from start to end. If you did not start an agent i
 ## Automate and host
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="Create an Automation" icon="clock" subtitle="Run an agent on a schedule or when a check fails on your own machines." >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="Automate Recurring Work with Roles" icon="sparkles" subtitle="Combine repository roles, launch defaults, shared memory, and Automations for CI, digests, and PR triage." >}}
   {{< card link="/docs/guides/run-in-ci/" title="Run Agents from CI" icon="refresh" subtitle="Build on your own machine and get a review from an agent in a CI job." >}}
   {{< card link="/docs/guides/host-a-hub/" title="Host a Hub on Your Server" icon="server" subtitle="From an empty Linux server to HTTPS, an administrator, and two Workers." >}}
   {{< card link="/docs/guides/build-an-app/" title="Build an App on LeapMux" icon="code" subtitle="Register your own app, get a token, and make a first call." >}}

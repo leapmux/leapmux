@@ -327,7 +327,7 @@ test.describe('Tab Pinning', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
     await expect(tabById(page, agent!.id)).toHaveAttribute('data-pinned', 'true')
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    await clickBranchMenuItem(branchGroupRow(page), 'Delete Worktree…')
     const pinnedAlert = page.getByTestId('branch-delete-pinned-alert')
     const forceWarning = page.getByTestId('force-delete-warning')
     await expect(pinnedAlert).toBeVisible()

@@ -3,7 +3,7 @@ title: "Agents parallel ausführen"
 description: "Teilen Sie eine Aufgabe auf zwei Agents mit eigenen Git-Worktrees auf, beantworten Sie Fragen, prüfen und mergen Sie beide Ergebnisse und räumen Sie auf."
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 In dieser Anleitung teilen Sie eine Aufgabe auf zwei Agents auf, die gleichzeitig arbeiten. Jeder Agent erhält einen eigenen Git-Worktree, also einen separaten Ordner mit eigenem Branch. Dadurch überschreiben sich die Agents nicht gegenseitig ihre Dateien.
@@ -63,7 +63,11 @@ Ein einzelner Agent kann diese Schritte für Sie ausführen. [Installieren Sie d
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-Die neuen Agents erscheinen als untergeordnete Tabs unter dem Koordinator. Er beantwortet ihre Routinefragen, prüft ihre Änderungen und fragt Sie, bevor er etwas Riskantes tut.
+Die neuen Agents erscheinen als untergeordnete Tabs unter dem Koordinator. Er beantwortet ihre Routinefragen, prüft ihre Änderungen und fragt Sie, bevor er etwas Riskantes tut. Wenn Sie eine [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) mit mehreren Agents definiert haben, können Sie diese Rolle auch verwenden, um mehrere Agents verschiedene Ansätze vergleichen zu lassen:
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="Ein Agent teilt seine Kachel in ein Raster und startet drei Agents als untergeordnete Tabs, jeden in einem eigenen Git-Worktree. Die untergeordneten Tabs erscheinen in der Seitenleiste unter ihm. Jeder dieser Agents bearbeitet eine Datei, und der erste Agent meldet ihre Ergebnisse." caption="Ein Agent startet drei andere, wartet auf sie und meldet die Ergebnisse." >}}
 
@@ -74,13 +78,13 @@ Die neuen Agents erscheinen als untergeordnete Tabs unter dem Koordinator. Er be
 Starten Sie beide Agents und speichern Sie deren IDs in Variablen:
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart` verringert die Zahl der Rückfragen. Die Seite [Berechtigungen und Genehmigungen](/docs/agents/permissions/) erklärt diese Option.
+Jeder Agent startet mit Ihren [Startstandards](/docs/agents/permissions/#launch-defaults) (standardmäßig **Smart**-Berechtigungen), was die Zahl der Rückfragen verringert. Die Seite [Berechtigungen und Genehmigungen](/docs/agents/permissions/) erklärt dies.
 
 Warten Sie, bis jeder Agent fertig ist oder eine Antwort benötigt:
 

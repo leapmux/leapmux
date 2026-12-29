@@ -27,7 +27,8 @@ import {
 } from '~/lib/layout'
 import { pinnedCloseBlockers } from '~/lib/layout/reducer'
 import { agentDescendants, descendantAgentTabs, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { closeCheckoutKey } from './CloseTabTreeDialog'
+import { KEEP_WORKTREE, NO_WORKTREE_CHOICE } from './closeTabOnWorker'
+import { asksAboutWorktree, closeCheckoutKey } from './CloseTabTreeDialog'
 import {
   closeCheckoutFingerprint,
   closeState,
@@ -297,8 +298,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             finish(false)
             return undefined
           }
-          const removedTabIds = new Set(removals.flatMap(row => row.review.tabs.map(t => t.tabId)))
-          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, undefined, {
+          const tabIdsOf = (rows: readonly CloseCheckout[]) => new Set(rows.flatMap(row => row.review.tabs.map(t => t.tabId)))
+          const removedTabIds = tabIdsOf(removals)
+          const keptTabIds = tabIdsOf(review.checkouts.filter(row => asksAboutWorktree(row.review) && !removals.includes(row)))
+          // The deletion runs after the close, and the Worker can still refuse it.
+          // So a tab of a worktree that goes must not carry a Keep.
+          const worktreeOf = (tabId: string) => keptTabIds.has(tabId) && !removedTabIds.has(tabId)
+            ? KEEP_WORKTREE
+            : NO_WORKTREE_CHOICE
+          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, worktreeOf, {
             excludeTabIds: removedTabIds,
             showUndoToast: false,
           })

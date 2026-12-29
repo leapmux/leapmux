@@ -149,7 +149,7 @@ func TestCopilotReadControlRequest_TheAutoModeSwitchHasThreeIndependentAnswers(t
 		Title:  "Copilot asks to switch to Auto",
 		Reason: "The current model reached its rate limit.",
 		Options: []*leapmuxv1.PermissionOption{
-			{OptionId: "once", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Switch this turn"},
+			{OptionId: "once", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Switch this turn", ScopeLabel: "this turn"},
 			{OptionId: "session", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Always switch"},
 			{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Decline"},
 		},
@@ -196,8 +196,9 @@ func TestCopilotReadControlRequest_AShellPermissionStatesItsCommandAndRequest(t 
 		"commands": []any{map[string]any{"identifier": "npm", "readOnly": false}}, "canOfferSessionApproval": true,
 	}
 	got := agenttest.ControlPromptOf(copilotPlugin(t), copilotPermissionFrame(t, request)).GetPermission()
-	assert.Equal(t, "Run command", got.GetTitle())
+	assert.Equal(t, "Run a command", got.GetTitle())
 	assert.Equal(t, "npm test -- --runInBand", got.GetCommand())
+	assert.JSONEq(t, `{"description":"Run command"}`, got.GetCall().GetInputJson())
 	want, err := json.Marshal(request)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(want), got.GetInputJson(), "the request's own fields are the detail")
@@ -214,14 +215,51 @@ func TestCopilotReadControlRequest_ThePermissionTitleFallsBackInOrder(t *testing
 		request map[string]any
 		title   string
 	}{
-		{map[string]any{"kind": "read", "intention": "Read it", "toolTitle": "Viewer", "toolName": "view"}, "Read it"},
+		{map[string]any{"kind": "read", "intention": "Read it", "toolTitle": "Viewer", "toolName": "view"}, "Viewer"},
 		{map[string]any{"kind": "read", "intention": "", "toolTitle": "Viewer", "toolName": "view"}, "Viewer"},
 		{map[string]any{"kind": "read", "toolName": "view"}, "view"},
-		{map[string]any{"kind": "read", "intention": 7}, "read"},
+		{map[string]any{"kind": "read", "intention": "Spoofed heading"}, "Read a file"},
+		{map[string]any{"kind": "shell", "intention": "Spoofed heading"}, "Run a command"},
+		{map[string]any{"kind": "write", "intention": "Spoofed heading"}, "Write a file"},
+		{map[string]any{"kind": "url"}, "Open a URL"},
+		{map[string]any{"kind": "memory"}, "Use memory"},
+		{map[string]any{"kind": "hook"}, "Run a hook"},
+		{map[string]any{"kind": "future_kind"}, "future_kind"},
 	} {
 		got := agenttest.ControlPromptOf(copilotPlugin(t), copilotPermissionFrame(t, tc.request))
 		assert.Equal(t, tc.title, got.GetPermission().GetTitle(), "%v", tc.request)
 	}
+}
+
+func TestCopilotReadControlRequest_SurfacesRequireApprovalAndManagedPolicyReason(t *testing.T) {
+	t.Parallel()
+	frame := func(promptReq map[string]any) []byte {
+		return copilotStoredFrame(t, contracts.CopilotEventPermissionRequested, map[string]any{
+			"requestId":         "native-1",
+			"permissionRequest": map[string]any{"kind": "shell", "fullCommandText": "ls -1", "intention": "List"},
+			"promptRequest":     promptReq,
+		})
+	}
+	benign := agenttest.ControlPromptOf(copilotPlugin(t), frame(map[string]any{
+		"assistedApproval": map[string]any{"recommendation": "approve", "reason": "Harmless read-only ls"},
+	})).GetPermission()
+	assert.Empty(t, benign.GetReason(), "benign approve recommendation stays out of the prompt")
+
+	judgeWarn := agenttest.ControlPromptOf(copilotPlugin(t), frame(map[string]any{
+		"assistedApproval": map[string]any{"recommendation": "requireApproval", "reason": "Command touches files outside scope."},
+	})).GetPermission()
+	assert.Equal(t, "Command touches files outside scope.", judgeWarn.GetReason())
+
+	managed := agenttest.ControlPromptOf(copilotPlugin(t), frame(map[string]any{
+		"managedApprovalRequired": true,
+	})).GetPermission()
+	assert.Equal(t, "Managed policy requires your approval.", managed.GetReason())
+
+	both := agenttest.ControlPromptOf(copilotPlugin(t), frame(map[string]any{
+		"managedApprovalRequired": true,
+		"assistedApproval":        map[string]any{"recommendation": "requireApproval", "reason": "Risky command."},
+	})).GetPermission()
+	assert.Equal(t, "Risky command. Managed policy requires your approval.", both.GetReason())
 }
 
 func TestCopilotReadControlRequest_OffersBothWiderScopesWhereTheRuleIsExpressible(t *testing.T) {
@@ -238,7 +276,7 @@ func TestCopilotReadControlRequest_OffersBothWiderScopesWhereTheRuleIsExpressibl
 				{OptionId: "once", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Allow once"},
 				{OptionId: "session", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this session"},
 				{OptionId: "project", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this project"},
-				{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject"},
+				{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject", EndsTurnWithoutFeedback: true},
 			},
 		}}}, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{Options: got.GetPermission().GetOptions()}}})
 	}
@@ -272,7 +310,7 @@ func TestCopilotReadControlRequest_ReadsAnUnreadablePermissionRequestAsABarePerm
 	agenttest.RequireProto(t, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{
 		Options: []*leapmuxv1.PermissionOption{
 			{OptionId: "once", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Allow once"},
-			{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject"},
+			{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject", EndsTurnWithoutFeedback: true},
 		},
 	}}}, agenttest.ControlPromptOf(copilotPlugin(t), copilotPermissionFrame(t, "not an object")))
 }
@@ -616,14 +654,14 @@ func TestCopilotReadControlRequest_APathQuestionDiffersFromTheCommandQuestion(t 
 		{"the prompt is absent", nil, []string{"once", "session", "project", "reject"}},
 	} {
 		prompt := agenttest.ControlPromptOf(copilotPlugin(t), frame(test.prompt)).GetPermission()
-		assert.Equal(t, "Run the probe", prompt.GetTitle(), test.name)
+		assert.Equal(t, "Run a command", prompt.GetTitle(), test.name)
 		assert.Equal(t, test.want, optionIDs(prompt), test.name)
 	}
 }
 
 func TestCopilotPathQuestionTitle(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "Allow access outside the workspace", copilotPathQuestionTitle(nil))
+	assert.Equal(t, "Allow access outside the working folder", copilotPathQuestionTitle(nil))
 	assert.Equal(t, "Allow access to /a", copilotPathQuestionTitle([]string{"/a"}))
 	assert.Equal(t, "Allow access to these paths: /a, /b", copilotPathQuestionTitle([]string{"/a", "/b"}))
 }

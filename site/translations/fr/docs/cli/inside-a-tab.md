@@ -3,7 +3,7 @@ title: "Commandes dans un onglet"
 description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
-source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
+source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
 ---
 
 Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
@@ -30,11 +30,12 @@ Un [terminal Quake](/docs/workspace/terminals/#quake-terminal) appartient à un 
 Les identifiants des onglets autorisent moins d’actions que votre propre authentification :
 
 - **Administration :** `leapmux admin` ne s’exécute pas dans un onglet.
-- **Espaces de travail :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un espace de travail.
+- **Espaces de travail :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un espace de travail ordinaire. La création, la modification ou la suppression d’une [automatisation](/docs/automations/) crée, renomme ou supprime son propre espace de travail par l’intermédiaire du Worker.
 - **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` et `leapmux worker email-instructions` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, il faut d’abord exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
 - **Un autre Hub :** `leapmux browser` et chaque commande qui publie un artefact refusent `--hub`, car elles agissent pour cet onglet. Il s’agit de `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` avec des fichiers ou un manifeste et `leapmux artifact group create`. Avec `--hub`, les autres commandes utilisent votre propre authentification.
 - **Machines SSH :** seules les commandes `leapmux ssh list` et `leapmux ssh get` fonctionnent. Une commande avec `--ssh` peut utiliser les machines qui sont déjà connectées.
-- **Ses propres autorisations :** un agent ne peut pas répondre à ses propres questions ni à ses propres demandes d’approbation. Il peut modifier son propre modèle et son propre niveau d’effort, mais pas ses autorisations. Il ne peut s’envoyer aucune commande slash, sauf `/clear` et `/compact`. Un terminal ou un agent qu’il a ouvert ne peut pas non plus contourner ces limites à sa place. En revanche, un agent peut faire tout cela pour un autre agent, sauf pour celui qui l’a ouvert.
+- **Ses propres autorisations :** un agent ne peut pas répondre à ses propres questions ni à ses propres demandes d’approbation. Il peut modifier son propre modèle et son propre niveau d’effort, mais pas ses autorisations. Il ne peut s’envoyer aucune commande slash, sauf `/clear` et `/compact`. Un terminal, un agent ou une automatisation qu’il a ouvert ou modifié ne peut pas non plus contourner ces limites à sa place. En revanche, un agent peut faire tout cela pour un autre agent, sauf pour celui qui l’a ouvert.
+- **Les règles de la mémoire partagée :** un agent peut lire la [mémoire partagée](/docs/workspace/shared-memory/) et modifier les entrées, les rôles, les instructions, les paramètres de la mémoire et les paramètres par défaut au démarrage. Les modifications d’entrées à fort impact ainsi que toute modification des rôles, des instructions, des paramètres de la mémoire ou des paramètres par défaut au démarrage s’appliquent immédiatement et publient une carte d’examen dans [Onglets qui ont besoin de vous](/docs/workspace/attention/), même lorsque la mémoire partagée est désactivée. Un agent ne peut ni retirer ni reporter une carte d’examen, ni répondre aux questions liées à un changement de dépôt distant ou à une correspondance de fichier, ni associer des dépôts, ni importer des notes.
 - **Lui-même :** un onglet ne peut se fermer ou redémarrer lui-même qu’avec `--allow-self`.
 
 La page [Modèle de confiance](/docs/security/trust-model/) explique à quoi ces identifiants donnent accès.
@@ -69,7 +70,7 @@ LeapMux utilise lui-même ces dossiers :
 | `uploads` | Les pièces jointes que LeapMux enregistre pour un agent | Oui |
 | `ledgers` | Les notes que les agents tiennent à jour pendant une longue tâche | Oui |
 | `tmp` | Les fichiers temporaires | Oui |
-| `conf` | Rien pour l’instant. LeapMux le réserve aux paramètres qu’une équipe valide dans le dépôt. | Non |
+| `conf` | Paramètres d’équipe validés dans Git, comme `roles.yaml` pour les [rôles de dépôt](/docs/workspace/shared-memory/#share-roles-in-a-repository) | Non |
 
 LeapMux ajoute les quatre premiers à `.git/info/exclude`, une liste de fichiers ignorés qui n’existe que dans votre copie du dépôt. Votre fichier `.gitignore` ne change pas.
 

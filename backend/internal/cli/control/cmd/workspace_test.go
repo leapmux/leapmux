@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -300,12 +303,8 @@ func TestRunWorkspaceList_InsideWorkerSpawn(t *testing.T) {
 	// The whole row, so a field that the struct drops or renames fails
 	// here. The stub sends no created_at, and an absent instant is omitted.
 	assert.Equal(t, map[string]any{"id": "ws-1", "created_by": "u-spawn", "title": "First"}, rows[0])
-	// ListWorkspaces and ListSections run concurrently, so check set equality.
-	assert.ElementsMatch(t, []string{
-		leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure,
-		leapmuxv1connect.SectionServiceListSectionsProcedure,
-	}, hub.called(),
-		"a session-scoped list reads workspaces and sections without resolving any entity-id env var")
+	assert.Equal(t, []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure}, hub.called(),
+		"a session-scoped list resolves no entity-id env var, and it does not ask for the archived workspaces")
 }
 
 // workerTabsFor builds the per-worker fan-out shape for tests that only care
@@ -323,9 +322,10 @@ func workerTabsFor(workerIDs ...string) []*leapmuxv1.WorkerTabs {
 // and omit it when the hub sends none.
 func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
+	titles := resolve.WorkspaceTitles{ByID: map[string]string{"ws-1": "First"}}
 	row := jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{
-		Id: "ws-1", CreatedBy: "u-1", Title: "First", CreatedAt: timestamppb.New(created),
-	}))
+		Id: "ws-1", CreatedBy: "u-1", CreatedAt: timestamppb.New(created),
+	}, titles))
 	assert.Equal(t, map[string]any{
 		"id":         "ws-1",
 		"created_by": "u-1",
@@ -333,7 +333,7 @@ func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 		"created_at": timefmt.Format(created),
 	}, row)
 
-	row = jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{Id: "ws-2"}))
+	row = jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{Id: "ws-2"}, titles))
 	assert.NotContains(t, row, "created_at", "an absent timestamp is omitted, not printed as the epoch")
 }
 
@@ -342,18 +342,36 @@ func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 // workspaceRowOf prints it, and an operator's script then reads an absent
 // key, not an error.
 func TestWorkspaceRowOf_CarriesEveryFieldOfWorkspace(t *testing.T) {
-	workspace := &leapmuxv1.Workspace{}
-	assertRowMapperCarriesEveryField(t, rowMapper{
-		name:   "workspaceRowOf",
-		msg:    workspace,
-		render: func() any { return workspaceRowOf(workspace) },
-		keys: map[string]string{
-			"id":         "id",
-			"created_by": "created_by",
-			"title":      "title",
-			"created_at": "created_at",
-		},
-	})
+	// The key that prints each field.
+	keys := map[string]string{
+		"id": "id", "created_by": "created_by", "pinned": "pinned", "archive_state": "archived", "created_at": "created_at", "for_automation": "for_automation",
+	}
+	fields := (&leapmuxv1.Workspace{}).ProtoReflect().Descriptor().Fields()
+	for i := range fields.Len() {
+		assert.Contains(t, keys, string(fields.Get(i).Name()), "add the new field to workspaceRowOf, or state here why no command prints it")
+	}
+	assert.Len(t, keys, fields.Len())
+
+	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
+	workspace := &leapmuxv1.Workspace{
+		Id: "ws-1", CreatedBy: "u-1", Pinned: true, CreatedAt: timestamppb.New(created),
+		ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, ForAutomation: true,
+	}
+	want := map[string]any{
+		"id": "ws-1", "created_by": "u-1", "title": "First", "pinned": true, "archived": true, "for_automation": true, "created_at": timefmt.Format(created),
+	}
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{ByID: map[string]string{"ws-1": "First"}})))
+
+	want["title"], want["title_available"] = "(title unavailable)", false
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{})))
+
+	workspace.Pinned = false
+	workspace.ArchiveState = leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
+	workspace.ForAutomation = false
+	delete(want, "pinned")
+	delete(want, "archived")
+	delete(want, "for_automation")
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{})))
 }
 
 func TestLiveTabsOfWorkspace_SortedDeterministicallyAndIncludesFloatingWindows(t *testing.T) {
@@ -416,12 +434,12 @@ func TestWorkspaceGet_ExplicitIDCallsGetWorkspaceOnce(t *testing.T) {
 		mu.Unlock()
 		if procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure {
 			return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-				Workspace: &leapmuxv1.Workspace{Id: wsID, Title: "Alpha"},
+				Workspace: &leapmuxv1.Workspace{Id: wsID},
 			})
 		}
 		return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+procedure)
 	})
-	startSpawnIPC(t, &recordingHub{}, nil, func(r *controlipc.Router) {
+	startSpawnIPC(t, &recordingHub{titles: map[string]string{wsID: "Alpha"}}, nil, func(r *controlipc.Router) {
 		r.Hub = customHub
 	})
 
@@ -828,4 +846,194 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 		assert.Equal(t, [][]string{{busy}}, worker.inspectedTabs, "only the ordinary tab gets a checkout inspection")
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
 	})
+}
+
+// The Hub and each Worker refuse a change of a workspace from a process in a tab. The command
+// says so before it calls one of them.
+func TestWorkspaceCommands_AProcessInATabCreatesAndRenamesNoWorkspace(t *testing.T) {
+	for _, args := range [][]string{
+		{"workspace", "create", "Alpha"},
+		{"workspace", "rename", "id:ws-1", "Alpha"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			hub := &recordingHub{}
+			startSpawnIPC(t, hub, nil)
+			failure := runControl(t, args...).requireFailure(t, cli.CodePermissionDenied)
+			assert.Contains(t, failure.Message, "a process in a LeapMux tab cannot")
+			assert.Contains(t, strings.Join(failure.Hints, "\n"), "--hub")
+			for _, procedure := range hub.called() {
+				assert.Contains(t, []string{
+					leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+				}, procedure)
+			}
+		})
+	}
+}
+
+// scratchWorker is a Worker whose tabs work in scratch folders.
+type scratchWorker struct {
+	mu sync.Mutex
+	// agents maps each agent to its scratch folder. An agent without an entry is unknown.
+	agents map[string]string
+	// folders holds the pages of ListScratchFolders.
+	folders    [][]*leapmuxv1.ScratchFolder
+	cleanupErr bool
+	deleteErr  string
+	calls      []string
+}
+
+func (w *scratchWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		var in leapmuxv1.ListAgentsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		resp := &leapmuxv1.ListAgentsResponse{}
+		for _, id := range in.GetTabIds() {
+			if scratchID, known := w.agents[id]; known {
+				resp.Agents = append(resp.Agents, &leapmuxv1.AgentInfo{Id: id, ScratchId: scratchID, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE})
+			}
+		}
+		writeProtoResponse(rw, resp)
+	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
+		var in leapmuxv1.InspectTabsCloseRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		items := make([]*leapmuxv1.TabCloseInspection, 0, len(in.GetTabs()))
+		for _, tab := range in.GetTabs() {
+			items = append(items, &leapmuxv1.TabCloseInspection{Tab: tab, GitState: &leapmuxv1.BranchGitState{}})
+		}
+		writeProtoResponse(rw, closeCheckoutFixture(items))
+	case leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure:
+		w.calls = append(w.calls, "cleanup")
+		if w.cleanupErr {
+			_ = rw.SendError(int32(codes.Unavailable), "the Worker stops")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.CleanupWorkspaceResponse{})
+	case leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure:
+		var in leapmuxv1.DeleteScratchFolderRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.calls = append(w.calls, "delete "+in.GetScratchId())
+		if w.deleteErr != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), w.deleteErr)
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.DeleteScratchFolderResponse{})
+	case leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure:
+		var in leapmuxv1.ListScratchFoldersRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		page := 0
+		if in.GetAfterId() != "" {
+			page = slices.IndexFunc(w.folders, func(page []*leapmuxv1.ScratchFolder) bool { return page[len(page)-1].GetScratchId() == in.GetAfterId() }) + 1
+		}
+		resp := &leapmuxv1.ListScratchFoldersResponse{}
+		if page < len(w.folders) {
+			resp.Folders = w.folders[page]
+		}
+		if page+1 < len(w.folders) {
+			resp.NextAfterId = resp.Folders[len(resp.Folders)-1].GetScratchId()
+		}
+		writeProtoResponse(rw, resp)
+	default:
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestWorkspaceDelete_DeletesTheScratchFoldersAfterTheTabs(t *testing.T) {
+	first, second, other := fullTestID("ag-first"), fullTestID("ag-second"), fullTestID("ag-other")
+	scratchA, scratchB := fullTestID("scratch-a"), fullTestID("scratch-b")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(first, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(second, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(other, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	run := func(t *testing.T, worker *scratchWorker, args ...string) (cliOutcome, *recordingHub) {
+		t.Helper()
+		if worker.agents == nil {
+			worker.agents = map[string]string{first: scratchA, second: scratchA, other: ""}
+		}
+		hub := &recordingHub{layout: state, workers: workerRows("worker-A")}
+		hub.deleteWorkspace = func(*leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
+			return &leapmuxv1.DeleteWorkspaceResponse{WorkerTabs: []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{
+				{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: first}, {TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: second}, {TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: other},
+			}}}}, nil
+		}
+		harness := startHubChannelHarness(t, hub, worker)
+		return runControl(t, append([]string{"workspace", "delete", "id:ws-1", "--hub", harness.url}, args...)...), hub
+	}
+	scratchRows := func(data map[string]any) []any {
+		rows, _ := data["scratch"].([]any)
+		return rows
+	}
+
+	t.Run("without the flag, the folder stays", func(t *testing.T) {
+		worker := &scratchWorker{}
+		out, _ := run(t, worker)
+		assert.Empty(t, scratchRows(out.Data(t)))
+		assert.Equal(t, []string{"cleanup"}, worker.calls)
+	})
+	t.Run("two tabs share one folder", func(t *testing.T) {
+		worker := &scratchWorker{}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.Equal(t, "ok", data["status"])
+		assert.Equal(t, []any{map[string]any{"scratch_id": scratchA, "worker_id": "worker-A", "status": "ok"}}, scratchRows(data))
+		assert.Equal(t, []string{"cleanup", "delete " + scratchA}, worker.calls)
+	})
+	t.Run("two folders", func(t *testing.T) {
+		worker := &scratchWorker{agents: map[string]string{first: scratchA, second: scratchB, other: ""}}
+		out, _ := run(t, worker, "--delete-scratch")
+		assert.Len(t, scratchRows(out.Data(t)), 2)
+		assert.ElementsMatch(t, []string{"cleanup", "delete " + scratchA, "delete " + scratchB}, worker.calls)
+		assert.Equal(t, "cleanup", worker.calls[0])
+	})
+	t.Run("the Worker refuses the folder", func(t *testing.T) {
+		worker := &scratchWorker{deleteErr: "a tab uses this folder"}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.Equal(t, "partial", data["status"])
+		row := scratchRows(data)[0].(map[string]any)
+		assert.Equal(t, "failed", row["status"])
+		assert.Contains(t, row["error"], "a tab uses this folder")
+	})
+	t.Run("after a failed cleanup, no folder is deleted", func(t *testing.T) {
+		worker := &scratchWorker{cleanupErr: true}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.NotEqual(t, "ok", data["status"])
+		assert.Equal(t, "failed", scratchRows(data)[0].(map[string]any)["status"])
+		assert.Equal(t, []string{"cleanup"}, worker.calls)
+	})
+	t.Run("a Worker that does not know a tab stops the deletion", func(t *testing.T) {
+		worker := &scratchWorker{agents: map[string]string{first: scratchA, other: ""}}
+		out, hub := run(t, worker, "--delete-scratch", "--allow-busy")
+		failure := out.requireFailure(t, cli.CodeWorkerOffline)
+		assert.Contains(t, strings.Join(failure.Hints, "\n"), "without --delete-scratch")
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, "the command changed nothing")
+		assert.Empty(t, worker.calls)
+	})
+}
+
+func TestWorkspaceScratch_ListAndDelete(t *testing.T) {
+	folder := func(id string) *leapmuxv1.ScratchFolder {
+		return &leapmuxv1.ScratchFolder{ScratchId: id, Path: "/data/scratch/" + id, CreatedAt: "2026-12-24T00:00:00Z"}
+	}
+	first, second, third := fullTestID("abcd-first"), fullTestID("abcd-second"), fullTestID("wxyz-third")
+	worker := &scratchWorker{folders: [][]*leapmuxv1.ScratchFolder{{folder(first), folder(second)}, {folder(third)}}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, worker)
+	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+
+	folders := runControl(t, "workspace", "scratch", "list").Data(t)["folders"].([]any)
+	require.Len(t, folders, 3, "the command reads every page")
+	assert.Equal(t, map[string]any{
+		"id": first, "worker_id": "worker-A", "path": "/data/scratch/" + first, "created_at": "2026-12-24T00:00:00Z",
+	}, folders[0])
+
+	assert.Equal(t, map[string]any{"id": third, "worker_id": "worker-A"}, runControl(t, "workspace", "scratch", "delete", third[:6]).Data(t))
+	assert.Equal(t, []string{"delete " + third}, worker.calls)
+	ambiguous := runControl(t, "workspace", "scratch", "delete", "abcd").requireFailure(t, cli.CodeAmbiguousTarget)
+	assert.Len(t, ambiguous.Candidates, 2)
+	runControl(t, "workspace", "scratch", "delete", "nothing").requireFailure(t, cli.CodeNotFound)
+	runControl(t, "workspace", "scratch", "delete", "a").requireFailure(t, cli.CodeUsage)
+	assert.Len(t, worker.calls, 1)
 }

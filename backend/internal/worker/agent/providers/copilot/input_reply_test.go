@@ -66,7 +66,7 @@ func TestCopilotReplyUsesTheAcknowledgedInputAndItsFinalIdle(t *testing.T) {
 					deliverCopilotReplyEvents(t, a, events)
 				}
 			})
-			receipt, err := h.agent.SendInput("Verify.", nil)
+			receipt, err := h.agent.SendInput(agent.Input{Text: "Verify."})
 			require.NoError(t, err)
 			assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "input", TurnID: "input"}, receipt)
 			if !test.before {
@@ -89,7 +89,7 @@ func TestCopilotReplyUsesTheAcknowledgedInputAndItsFinalIdle(t *testing.T) {
 func TestCopilotReplyRetiresWhenAnotherInputOverlaps(t *testing.T) {
 	t.Parallel()
 	h := newCopilotRuntimeHarness(t, map[string]string{"session.send": `{"messageId":"input"}`}, nil)
-	receipt, err := h.agent.SendInput("Verify.", nil)
+	receipt, err := h.agent.SendInput(agent.Input{Text: "Verify."})
 	require.NoError(t, err)
 	deliverCopilotReplyEvents(t, h.agent, []copilotReplyTestEvent{
 		{kind: contracts.CopilotEventUserMessage, id: "input-echo", data: map[string]any{"messageId": "input", "interactionId": "interaction"}},
@@ -197,7 +197,7 @@ func TestCopilotSteerSharesItsReceivingRunWithoutBorrowingEarlierText(t *testing
 func TestCopilotSendInputForSessionAndSteerInputReturnReceipts(t *testing.T) {
 	t.Parallel()
 	h := newCopilotRuntimeHarness(t, map[string]string{"session.send": `{"messageId":"lead-input"}`}, nil)
-	leadReceipt, err := h.agent.SendInputForSession("session-1", "Verify.", nil)
+	leadReceipt, err := h.agent.SendInputForSession("session-1", agent.Input{Text: "Verify."})
 	require.NoError(t, err)
 	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "lead-input", TurnID: "lead-input"}, leadReceipt)
 	deliverCopilotReplyEvents(t, h.agent, []copilotReplyTestEvent{

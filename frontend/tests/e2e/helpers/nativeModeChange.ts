@@ -11,7 +11,7 @@ import { isStoredMessageSeq, nativeMessageBody, readAllAgentMessages, sameAgentO
 import { currentNativeAgent } from './nativeScenario'
 import { copySettingsNotification } from './notificationCopy'
 import { thinkingIndicatorShownDuring } from './thinkingIndicatorWatch'
-import { chatScrollContainer, chooseSettingsOption, expectSettingsChip, scrollChatRowIntoView, visibleOnly, waitForSettingsIdle } from './ui'
+import { chatScrollContainer, chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, scrollChatRowIntoView, visibleOnly, waitForSettingsIdle } from './ui'
 
 /** The initial rendered notice and a later check of its exact stored entry. */
 export interface NativeModeNotice extends Locator {
@@ -78,7 +78,7 @@ async function storedModeMessages(context: ManagedNativeScenarioContext, owner: 
 /** Select one native mode and require its single notice without a model turn. */
 export async function chooseNativeModeWithNotice(
   context: ManagedNativeScenarioContext,
-  change: { groupId: string, value: string, label: string, previousLabel: string, noticeLabel: string },
+  change: { groupId: string, value: string, label: string, previousLabel: string, noticeLabel: string, chip?: boolean },
 ): Promise<NativeModeNotice> {
   const { page, modelScript } = context
   const owner = {
@@ -92,7 +92,10 @@ export async function chooseNativeModeWithNotice(
   const shown = await thinkingIndicatorShownDuring(page, async () => {
     await chooseSettingsOption(page, `${change.groupId}-${change.value}`)
     await waitForSettingsIdle(page)
-    await expectSettingsChip(page, change.label)
+    if (change.chip === false)
+      await expectSettingsOptionChosen(page, `${change.groupId}-${change.value}`)
+    else
+      await expectSettingsChip(page, change.label)
   })
   expect(shown).toBe(false)
   expect((await modelScript.status()).requests).toHaveLength(before)

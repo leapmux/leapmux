@@ -220,11 +220,19 @@ describe('checkoutPins', () => {
       isGitRepo: true,
       repoRoot: '/repo',
       currentBranch: 'restored',
+      originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
     }))
     setVisible(true)
     await settle()
     const [restored] = pins.forWorkspace(workspaceId)
-    expect(restored).toMatchObject({ state: 'ready', path: '/repo', branchName: 'restored' })
+    expect(restored).toMatchObject({
+      state: 'ready',
+      path: '/repo',
+      branchName: 'restored',
+      originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
+    })
     expect(restored).not.toHaveProperty('mismatch')
     expect(pins.ready(pinId)).toBe(true)
   }))
@@ -608,4 +616,40 @@ describe('pin inspection', () => {
       vi.useRealTimers()
     }
   })
+
+  it('resolves worker pins in collapsed workspaces and returns only live paths for that worker', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
+    const workerA = generateId()
+    const workerB = generateId()
+    const pinReady = generateId()
+    const pinMissing = generateId()
+    const pinOtherWorker = generateId()
+    addConfirmedPin(harness, workspaceId, pinReady, workerA)
+    addConfirmedPin(harness, workspaceId, pinMissing, workerA)
+    addConfirmedPin(harness, workspaceId, pinOtherWorker, workerB)
+
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId: pinReady, state: CheckoutPinState.READY, path: '/work/wt-1' },
+        { pinId: pinMissing, state: CheckoutPinState.MISSING, path: '/work/wt-gone' },
+      ],
+    }))
+    vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(create(GetGitInfoResponseSchema, { isGitRepo: true, currentBranch: 'feat' }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => false,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+
+    await settle()
+    expect(pins.pinnedPathsForWorker(workerA)).toEqual([])
+
+    pins.resolveWorkerPins(workerA)
+    await settle()
+    expect(pins.pinnedPathsForWorker(workerA)).toEqual(['/work/wt-1'])
+    expect(pins.pinnedPathsForWorker(workerB)).toEqual([])
+  }))
 })

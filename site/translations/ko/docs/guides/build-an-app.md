@@ -3,7 +3,7 @@ title: "LeapMux를 활용한 앱 만들기"
 description: "앱을 등록하고, 사용자의 허가를 받아 토큰을 얻고, curl로 LeapMux Hub에 첫 호출을 보냅니다. 그런 다음 HTTPS로 할 수 있는 것과 할 수 없는 것을 알아봅니다."
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
 ---
 
 이 가이드에서는 아무것도 없는 상태에서 시작해 실제로 작동하는 호출 하나를 완성합니다. 사용자의 워크스페이스를 나열하는 앱을 만듭니다. `curl`과 `openssl`만 사용하므로 모든 요청을 직접 볼 수 있습니다.
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-워크스페이스 목록이 표시됩니다.
+보관하지 않은 워크스페이스 목록이 표시됩니다.
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
+
+응답에는 제목이 없습니다. [제목은 Worker에만 저장](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)되기 때문입니다. Worker는 암호화된 채널을 통해 `ListWorkspaceInfo` 메서드로 제목을 반환합니다. 자신의 Worker가 하나라도 온라인이면 `leapmux workspace list` 명령이 이 과정을 대신 처리해 줍니다.
 
 모든 호출은 다음 형식을 따릅니다([Connect 프로토콜](https://connectrpc.com/docs/protocol/)).
 
@@ -103,10 +105,12 @@ Hub는 스스로 처리할 수 있는 호출에만 응답합니다. 에이전트
 
 | 권한 | HTTPS로 가능한 것 | 암호화된 채널로 가능한 것 |
 | --- | --- | --- |
-| `account:read`, `account:write` | 계정의 프로필과 환경설정 | |
-| `workspace:read`, `workspace:write` | 워크스페이스, 레이아웃, 어떤 탭이 있는지 | 알림, 탭의 상태 텍스트 |
+| `account:read`, `account:write` | 계정의 프로필과 환경설정 | 없음 |
+| `workspace:read`, `workspace:write` | 워크스페이스, 레이아웃, 어떤 탭이 있는지 | 워크스페이스 제목, 알림, 탭의 상태 텍스트 |
 | `worker:read` | Worker 목록과 온라인 여부 | Worker의 이름과 시스템, 채널 자체 |
 | `worker:admin` | 등록 키, Worker 제거 | 이름 바꾸기, 다시 시작, SSH로 추가한 컴퓨터 |
+| `memory:read`, `memory:write` | 없음 | [공유 메모리](/docs/workspace/shared-memory/)와 역할 |
+| `automation:read`, `automation:write` | 없음 | [자동화](/docs/automations/), 이벤트, 실행 |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | 해당 유형의 탭 닫기(`workspace:write`와 `worker:read`도 필요) | 나머지 모두 |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | 없음 | 모두 |
 | `admin:*` | 계정 만들기 같은 [여섯 가지 작업](/docs/security/authentication/#elevation-on-the-command-line)을 제외한 모든 작업. 사용자가 관리자여야 하며, 대부분의 호출에 [step-up](/docs/reference/oauth-api/#step-up)(추가 본인 확인)이 필요합니다. | |

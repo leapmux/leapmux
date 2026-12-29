@@ -136,6 +136,13 @@ describe('parsePersistedControlResponse', () => {
 
   // The metadata is stored data that a newer Worker may extend, so a field that this
   // build does not know is no reason to drop the decision.
+  it('reads who decided in place of the user', () => {
+    const source = (value: unknown) => parsePersistedControlResponse(withMetadata({ [MESSAGE_METADATA_FIELD.ControlDecisionSource]: value }))
+    expect(source('leapmux')?.byLeapMux).toBe(true)
+    for (const value of [undefined, '', 'user', true, { leapmux: true }])
+      expect(source(value)).not.toHaveProperty('byLeapMux')
+  })
+
   it('ignores a field of the decision that this build does not know', () => {
     const parsed = parsePersistedControlResponse(withMetadata({
       [MESSAGE_METADATA_FIELD.ControlDecision]: {
@@ -234,6 +241,13 @@ describe('resolveControlResponseSummary', () => {
 
   // The answer bytes beside the metadata never word the row, so a row that states no
   // decision reads the generic word even when its bytes are a readable answer.
+  it('says that LeapMux allowed the command, also without the words of the prompt', () => {
+    const text = 'Allowed by LeapMux: it only uses the shared memory'
+    const prompt = controlPromptFromWire(ONCE_OR_NO_PROMPT)
+    expect(resolveControlResponseSummary(saved({ prompt, decision: permissionDecision('once'), byLeapMux: true }), undefined)).toEqual({ kind: 'label', text })
+    expect(resolveControlResponseSummary(saved({ byLeapMux: true }), undefined)).toEqual({ kind: 'label', text })
+  })
+
   it('reads the generic word for a row that states no decision or no prompt', () => {
     const response = {
       response: {

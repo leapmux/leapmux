@@ -355,6 +355,7 @@ test.describe('open registration', () => {
 
     const meta = await page.request.get(`${hubUrl}/.well-known/oauth-authorization-server`)
     const doc = await meta.json() as Record<string, unknown>
+    // The Hub has no public_url here, so it uses the address of the request.
     expect(doc.registration_endpoint).toBe(`${hubUrl}/oauth/register`)
 
     // The registered app is authorizable, and the consent screen labels it

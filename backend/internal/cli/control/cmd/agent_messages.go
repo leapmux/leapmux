@@ -280,6 +280,8 @@ type agentMessage struct {
 	// Sender is the agent tab that sent the message, on the user row of a
 	// message from another agent.
 	Sender *messageSender `json:"sender,omitempty"`
+	// FromAutomation marks the input that started a run of an Automation.
+	FromAutomation bool `json:"from_automation,omitempty"`
 	// PreviousSeq marks a live reseq broadcast (notification-thread
 	// consolidation), which re-emits an already-seen id at a new higher
 	// seq. It is a MOVE from that older seq, so a --follow consumer can
@@ -319,7 +321,8 @@ func (m agentMessage) TextLine() string {
 	return m.formatText(messageFormatOptions{})
 }
 
-// formatText prints the message as "#<seq> <source> [HH:MM:SS] [from <sender>]: <text>"
+// formatText prints the message as "#<seq> <source> [HH:MM:SS] [from <sender>]: <text>",
+// where an input of an Automation has "From the Automation" in the place of the sender
 // (or as a Markdown section when opts.markdown is set). Unless opts.raw is set, it
 // prefers Worker-extracted ReplyText before falling back to plain text or compact JSON.
 func (m agentMessage) formatText(opts messageFormatOptions) string {
@@ -329,6 +332,9 @@ func (m agentMessage) formatText(opts messageFormatOptions) string {
 	}
 	if m.Sender != nil {
 		header += " from " + m.Sender.TextValue()
+	}
+	if m.FromAutomation {
+		header += " From the Automation"
 	}
 	if m.ContentError != "" {
 		errText := "[content decode error: " + oneLine(m.ContentError) + "]"
@@ -507,19 +513,21 @@ func (l agentMessageList) RenderText(w io.Writer) error {
 // what's in `content` after decompression.
 func renderAgentMessage(m *leapmuxv1.AgentChatMessage) agentMessage {
 	out := agentMessage{
-		ID:           m.GetId(),
-		Seq:          m.GetSeq(),
-		CreatedAt:    m.GetCreatedAt(),
-		Source:       enumToken(m.GetSource()),
-		Provider:     agentlabels.CLIAlias(m.GetAgentProvider()),
-		Sender:       messageSenderOfRow(m),
-		PreviousSeq:  m.GetPreviousSeq(),
-		Depth:        m.GetDepth(),
-		ParentSpanID: m.GetParentSpanId(),
-		SpanID:       m.GetSpanId(),
-		SpanType:     m.GetSpanType(),
-		SpanColor:    m.GetSpanColor(),
-		ReplyText:    m.GetReplyText(),
+		ID:        m.GetId(),
+		Seq:       m.GetSeq(),
+		CreatedAt: m.GetCreatedAt(),
+		Source:    enumToken(m.GetSource()),
+		Provider:  agentlabels.CLIAlias(m.GetAgentProvider()),
+		Sender:    messageSenderOfRow(m),
+
+		FromAutomation: isAutomationInputRow(m),
+		PreviousSeq:    m.GetPreviousSeq(),
+		Depth:          m.GetDepth(),
+		ParentSpanID:   m.GetParentSpanId(),
+		SpanID:         m.GetSpanId(),
+		SpanType:       m.GetSpanType(),
+		SpanColor:      m.GetSpanColor(),
+		ReplyText:      m.GetReplyText(),
 	}
 	if raw := m.GetContent(); len(raw) > 0 {
 		decoded, err := msgcodec.Decompress(raw, m.GetContentCompression())

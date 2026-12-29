@@ -2,8 +2,8 @@
 title: "Fichiers et diffs"
 description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
-weight: 7
-source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
+weight: 8
+source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 ---
 
 La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
@@ -30,15 +30,28 @@ Le filtre que vous choisissez en haut de la section détermine ce qu’un clic o
 | Filtre | Fichiers de la liste | Ce qu’un clic ouvre |
 | --- | --- | --- |
 | **All** | Tous les fichiers | Le fichier tel qu’il est sur le disque |
+| **Branch** | Les fichiers qui diffèrent de la branche de base : commits, modifications non validées et nouveaux fichiers | La version qui a servi de point de départ à la branche, comparée au fichier sur le disque |
 | **Changed** | Les fichiers modifiés, quelle que soit la modification, et les nouveaux fichiers | `HEAD` comparé au fichier sur le disque |
 | **Staged** | Les fichiers avec des modifications indexées | `HEAD` comparé à la copie indexée |
 | **Unstaged** | Les fichiers avec des modifications non indexées | `HEAD` comparé au fichier sur le disque |
 
-Dans l’onglet, **HEAD** affiche la dernière version validée, et **Working** affiche le fichier sur le disque.
+Dans l’onglet, **Base** affiche la version qui a servi de point de départ à la branche, **HEAD** affiche la dernière version validée, et **Working** affiche le fichier sur le disque.
 
 Lorsqu’un fichier contient à la fois des modifications indexées et non indexées, deux autres boutons apparaissent. **vs Working** compare `HEAD` au fichier sur le disque. **vs Staged** compare `HEAD` à la copie indexée, c’est-à-dire au contenu du prochain commit.
 
-{{< screenshot src="file-browser-split-diff" alt="Un diff dans la vue Split. La barre d’outils au-dessus affiche HEAD, Working, Unified, Split, vs Working et vs Staged." caption="Les boutons au-dessus d’un fichier permettent de choisir la version, la présentation et la comparaison." >}}
+{{< screenshot src="file-browser-split-diff" alt="Un diff dans la vue Split. La barre d’outils au-dessus affiche Base, HEAD, Working, Unified, Split, vs Working, vs Staged et Mark Viewed." caption="Les boutons au-dessus d’un fichier permettent de choisir la version, la présentation et la comparaison." >}}
+
+### Toutes les modifications d’une branche {#everything-that-a-branch-changes}
+
+Choisissez **Branch** lorsqu’un agent valide son travail dans des commits. Le texte au-dessus de la liste indique le nombre de fichiers et la branche de base, par exemple **4 changed since main**. Cliquez dessus pour [choisir une autre branche de base](/docs/guides/review-a-change/#choose-the-base-branch).
+
+- **Mark Viewed**, au-dessus d’un diff, marque un fichier que vous avez lu. Ce marquage vaut pour le contenu actuel du fichier. Après la modification suivante, l’onglet du fichier indique **Changed since last review**, et **Since Last Review** n’affiche que cette modification.
+- La liste affiche chaque fichier avec son chemin dans le dépôt, sans arborescence de dossiers, dans un ordre adapté à une relecture : d’abord les schémas de base de données et les définitions d’API, puis les fichiers de build et les fichiers de verrouillage (lock files), puis le code source, les tests et la documentation. **Tree View** affiche les dossiers.
+- **Comment**, dans la barre d’outils d’une sélection, permet d’écrire un brouillon de commentaire sur les lignes. Le bouton sous le fichier envoie les brouillons de tous les fichiers en un seul message.
+
+Vos marquages et vos brouillons appartiennent à la branche. Vous les voyez sur tous vos appareils, et `leapmux git review` utilise les mêmes. Une modification faite sur un autre appareil ou en ligne de commande s’affiche immédiatement. Une relecture nécessite une branche : vous ne pouvez donc ni marquer un fichier ni écrire un commentaire tant que le checkout a une HEAD détachée.
+
+{{< screenshot src="branch-review-comments" alt="La section Files avec le filtre Branch affichant 3 changed since main et 1 of 3 viewed, à côté d’un diff de backoff.go avec Mark Viewed, un brouillon de commentaire de relecture aux lignes 18-19 et le bouton Send 2 Review Comments." caption="Branch répertorie tous les fichiers modifiés sur la branche, suit les marques Viewed et met en attente les brouillons de commentaires de relecture pour les envoyer ensemble." >}}
 
 ## Envoyer des lignes à un agent {#send-lines-to-an-agent}
 

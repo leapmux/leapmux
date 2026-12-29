@@ -3,7 +3,7 @@ title: "Redémarrage, reprise et fork"
 description: "Redémarrez un agent après une mise à jour ou une nouvelle authentification, reprenez une session, créez un fork et dépannez un agent qui ne démarre pas."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
 ---
 
 Cette page explique comment charger une nouvelle version d’un agent, comment poursuivre une ancienne conversation et comment explorer une seconde piste à partir de la même conversation.
@@ -15,7 +15,7 @@ Cette page explique comment charger une nouvelle version d’un agent, comment p
 | Explorer une autre piste et conserver la première | [Créez un fork](#fork-a-conversation) | Un nouvel onglet avec une copie de la conversation |
 | Oublier la conversation et recommencer | Envoyez `/clear` | Le même onglet avec un contexte vide |
 
-LeapMux reprend aussi de lui-même les conversations des agents. Lorsqu’il redémarre après un arrêt, chaque onglet d’agent affiche sa discussion, et l’agent poursuit sa conversation à votre prochain message. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) explique ce qui arrête un agent.
+LeapMux reprend aussi de lui-même les conversations des agents. Lorsqu’il redémarre après un arrêt, chaque onglet d’agent affiche sa discussion, et l’agent poursuit sa conversation à votre prochain message — sauf pour l’agent d’une [exécution d’automatisation](/docs/automations/runs/) terminée, que LeapMux ne reprend pas automatiquement. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) explique ce qui arrête un agent.
 
 ## Redémarrer un agent {#restart-an-agent}
 
@@ -75,7 +75,7 @@ Un fork ouvre un second agent qui connaît la même conversation. Ensuite, les d
 4. Pour donner au fork ses propres fichiers, cliquez sur le bouton qui indique le mode Git et choisissez **Create New Worktree**.
 5. Saisissez le premier message et envoyez-le.
 
-Le fork conserve le contexte de l’agent et peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le lanceur.
+Le fork conserve le contexte et le [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role) de l’agent, et il peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le lanceur.
 
 Certains agents ne peuvent copier une conversation que dans le même dossier. Le lanceur l’indique lorsque vous choisissez un autre dossier ou un nouveau worktree. Pour y démarrer un agent, choisissez **Settings only**.
 

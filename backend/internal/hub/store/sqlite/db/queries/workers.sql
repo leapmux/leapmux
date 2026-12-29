@@ -43,7 +43,7 @@ WHERE id = sqlc.arg(id) AND registered_by = sqlc.arg(registered_by) AND deleted_
 UPDATE workers SET deleted_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
--- name: MarkWorkerDeleted :exec
+-- name: MarkWorkerDeleted :execresult
 UPDATE workers SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: MarkAllWorkersDeletedByUser :exec

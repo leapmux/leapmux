@@ -2,8 +2,8 @@
 title: "Artefakt-Gruppen"
 description: "Bündeln Sie Screenshots, Berichte und Tabellen eines Agents in einer Gruppe: Galerie durchblättern, als ZIP-Datei herunterladen und Ordner veröffentlichen."
 type: docs
-weight: 11
-source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
+weight: 12
+source_blob: 09abc3f0854b61418b5707f74590221388b9e049
 ---
 
 Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/docs/workspace/artifacts/), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Sie kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen.

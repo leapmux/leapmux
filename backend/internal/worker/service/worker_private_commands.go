@@ -23,6 +23,7 @@ func registerWorkerPrivateCommandHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListTabStatusesProcedure, dispatchPlain, svc.handleListTabStatuses)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, dispatchPlain, svc.handleCloseTabTunnelSession)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, dispatchPlain, svc.handleAckTabAttention)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure, dispatchTracked, svc.handleSnoozeTabAttention)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, dispatchPlain, svc.handleListTabAttention)
 }
 

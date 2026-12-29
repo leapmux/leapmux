@@ -17,6 +17,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/validate"
+	"google.golang.org/grpc/codes"
 )
 
 const (
@@ -88,8 +89,17 @@ func (svc *Service) handleGetGitDiff(ctx context.Context, _ channel.Caller, r *l
 	if r.GetStaged() {
 		args = append(args, "--cached")
 	}
-	if baseRef != "" {
+	switch {
+	case baseRef == "":
+	case r.GetExactBase():
 		args = append(args, baseRef)
+	default:
+		base, err := resolveMergeBase(ctx, dirPath, baseRef)
+		if err != nil {
+			sendStatusError(sender, err)
+			return
+		}
+		args = append(args, base.oid)
 	}
 	args = append(args, "--")
 	args = append(args, filePaths...)
@@ -399,48 +409,90 @@ func (svc *Service) handleRemoveReviewedWorktree(_ context.Context, caller chann
 	sendProtoResponse(sender, svc.removeReviewedWorktree(bgCtx(), caller, r, dirPath))
 }
 
+// handleRemoveGitWorktree removes the worktree on bgCtx, so a caller that disconnects does not end it.
 func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
-	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+	response, err := svc.removeGitWorktree(bgCtx(), r)
 	if err != nil {
-		sendPermissionDenied(sender, "access denied")
+		sendStatusError(sender, err)
 		return
 	}
+	sendProtoResponse(sender, response)
+}
 
-	ctx, cancel := context.WithTimeout(bgCtx(), branchMutationTimeout)
+// removeGitWorktree removes the linked worktree of a request (see removeLinkedWorktree).
+func (svc *Service) removeGitWorktree(ctx context.Context, r *leapmuxv1.RemoveGitWorktreeRequest) (*leapmuxv1.RemoveGitWorktreeResponse, error) {
+	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+	if err != nil {
+		return nil, &rpcStatusError{code: codes.PermissionDenied, message: "access denied", cause: err}
+	}
+	return svc.removeLinkedWorktree(ctx, worktreeRemoval{path: dirPath, force: r.GetForce(), keepBranch: r.GetKeepBranch()})
+}
+
+// worktreeRemoval is one removal of a linked worktree.
+type worktreeRemoval struct {
+	path string
+	// force removes the worktree although work goes with it. keepBranch keeps its branch.
+	force, keepBranch bool
+	// checkTarget refuses a worktree that is not the one that the caller means, because the path can hold another one
+	// now. It runs before everything else, and again directly before the removal, under the index lock. Nil accepts the
+	// worktree at the path.
+	checkTarget func(*gitPathInfo) error
+	// dropIgnoredCheckouts removes the checkouts in ignored folders also without force (see checkoutsWithOwnWork).
+	dropIgnoredCheckouts bool
+	// trash is a free path beside the worktree, for a removal that nobody waits for. The worktree then moves there in one
+	// step, and Git forgets it. The caller deletes the files, also after an error (see finishWorktree). So the deletion
+	// of many files holds no lock, and a stop in the middle leaves no worktree with missing files. Empty lets Git delete
+	// the files.
+	trash string
+}
+
+// keepsCommits reports whether the commits of the worktree stay with its branch. A detached HEAD has no branch to keep.
+func (r worktreeRemoval) keepsCommits(info *gitPathInfo) bool {
+	return r.keepBranch && info.BranchName != ""
+}
+
+// removeLinkedWorktree removes a linked worktree, and its branch unless the caller keeps the branch.
+//
+// An error without a status is a failure of Git or of the database, and it can pass. The cause of a refusal
+// says what lifts it: *folderInUseError passes with time, and *worktreeForceRequiredError needs force. Every
+// other refusal stays until the caller or the worktree changes.
+func (svc *Service) removeLinkedWorktree(ctx context.Context, r worktreeRemoval) (*leapmuxv1.RemoveGitWorktreeResponse, error) {
+	dirPath, checkTarget := r.path, r.checkTarget
+	if checkTarget == nil {
+		checkTarget = func(*gitPathInfo) error { return nil }
+	}
+	ctx, cancel := context.WithTimeout(ctx, branchMutationTimeout)
 	defer cancel()
 
 	info, err := queryGitPathInfo(ctx, dirPath)
 	if err != nil {
 		if errors.Is(err, errNotGitRepo) {
-			sendInvalidArgument(sender, fmt.Sprintf("%s is not inside a git repository", dirPath))
-			return
+			return nil, &rpcStatusError{code: codes.InvalidArgument, message: fmt.Sprintf("%s is not inside a git repository", dirPath), cause: err}
 		}
-		sendInternalError(sender, err.Error())
-		return
+		return nil, err
 	}
 	if !info.IsWorktree {
-		sendInvalidArgument(sender, "cannot remove the main git working tree; pass a linked worktree path")
-		return
+		return nil, withStatus(codes.InvalidArgument, errors.New("cannot remove the main git working tree; pass a linked worktree path"))
+	}
+	if err := checkTarget(info); err != nil {
+		return nil, err
 	}
 
 	// Capture the canonical path BEFORE deletion so DB tracking cleanup matches
 	// even through symlinked roots (e.g. macOS /var -> /private/var).
 	paths, err := verifiedWorktreePaths(info)
 	if err != nil {
-		sendFailedPrecondition(sender, err.Error())
-		return
+		return nil, withStatus(codes.FailedPrecondition, err)
 	}
 	canonicalPath := paths.Path
 	guards, err := guardDirectories(paths.Path, paths.GitDir, paths.CommonDir)
 	if err != nil {
-		sendFailedPrecondition(sender, err.Error())
-		return
+		return nil, withStatus(codes.FailedPrecondition, err)
 	}
 	defer guards.close()
 	common, err := openRemovalCommon(info.CommonDir)
 	if err != nil {
-		sendFailedPrecondition(sender, err.Error())
-		return
+		return nil, withStatus(codes.FailedPrecondition, err)
 	}
 	defer func() { _ = common.Close() }()
 
@@ -449,147 +501,96 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	unlock := svc.worktreeLifecycle.remove(canonicalPath)
 	defer unlock()
 
-	// A detached HEAD has no branch to keep, so its commits go also with
-	// keep_branch.
-	keepsCommits := func(info *gitPathInfo) bool { return r.GetKeepBranch() && info.BranchName != "" }
-
 	_, statErr := os.Lstat(canonicalPath)
 	if !errors.Is(statErr, os.ErrNotExist) {
 		if err := guards.verify(); err != nil {
-			sendFailedPrecondition(sender, err.Error())
-			return
+			return nil, withStatus(codes.FailedPrecondition, err)
 		}
-		if usage, refErr := svc.liveWorktreeUsage(ctx, canonicalPath); refErr != nil {
-			sendInternalError(sender, fmt.Sprintf("check live tabs in worktree: %v", refErr))
-			return
-		} else if usage.secondaryOnly > 0 {
-			sendFailedPrecondition(sender, secondaryCheckoutBlock)
-			return
-		} else if usage.primary > 0 {
-			sendFailedPrecondition(sender, fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, usage.primary))
-			return
-		}
-
-		retiring, err := svc.retiringWorktreeTabs(ctx)
-		if err != nil {
-			sendInternalError(sender, err.Error())
-			return
-		}
-		if retiringUsage, err := classifyWorktreeUsers(retiring, canonicalPath); err != nil {
-			sendInternalError(sender, err.Error())
-			return
-		} else if retiringUsage.primary > 0 || retiringUsage.secondaryOnly > 0 {
-			sendFailedPrecondition(sender, "a tab in this worktree is still stopping")
-			return
+		if err := svc.checkWorktreeUnused(ctx, canonicalPath); err != nil {
+			return nil, err
 		}
 
 		// Run the read-only containment walk and removal policy check before
 		// taking the repository-wide index lock so large working trees do not block
 		// concurrent Git operations across sibling worktrees.
-		policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
-			hardBlocksOnly:    r.GetForce(),
-			needStatusDetails: false,
-			skipCommitLoss:    keepsCommits(info),
-		})
-		if policyErr != nil {
-			sendInternalError(sender, policyErr.Error())
-			return
+		if err := svc.checkWorktreeRemovable(ctx, info, r); err != nil {
+			return nil, err
 		}
-		if policy.hardBlock != "" {
-			sendFailedPrecondition(sender, policy.hardBlock)
-			return
-		}
-		if !r.GetForce() && len(policy.forceReasons) > 0 {
-			sendForceRequired(sender, worktreeRemoveForceMessage(policy.forceReasons))
-			return
-		}
-
 	}
-	var (
-		preconditionErr error
-		internalErr     error
-		forceReasons    []worktreeForceReason
-		response        leapmuxv1.RemoveGitWorktreeResponse
-	)
+
+	response := &leapmuxv1.RemoveGitWorktreeResponse{}
 	// Hold the index lock from the live check through branch cleanup to
 	// serialize these steps with other LeapMux Git mutations.
-	_ = svc.withGitIndexLock(info.CommonDir, func() error {
+	if err := svc.withGitIndexLock(info.CommonDir, func() error {
 		wt := db.Worktree{WorktreePath: paths.Path, RepoRoot: info.RepoRoot, RepoGitDir: paths.CommonDir}
 		if svc.confirmWorktreeAbsent(ctx, wt, common) {
 			return nil
 		}
 		if err := guards.verify(); err != nil {
-			preconditionErr = errSelectedWorktreeChanged
-			return nil
+			return withStatus(codes.FailedPrecondition, errSelectedWorktreeChanged)
 		}
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
-			internalErr = probeErr
-			return nil
+			return probeErr
 		}
 		current, err := verifiedWorktreePaths(liveInfo)
 		if err != nil || paths != current {
-			preconditionErr = errSelectedWorktreeChanged
-			return nil
+			return withStatus(codes.FailedPrecondition, errSelectedWorktreeChanged)
 		}
 		if lockReason, lockErr := svc.worktreeRemovalBlockedReason(ctx, liveInfo.TopLevel, liveInfo); lockErr != nil {
-			internalErr = lockErr
-			return nil
+			return lockErr
 		} else if lockReason != "" {
-			preconditionErr = errors.New(lockReason)
-			return nil
+			return withStatus(codes.FailedPrecondition, errors.New(lockReason))
 		}
 		if _, err := svc.verifyFinalWorktreeContainment(ctx, paths.Path, ownedTabKey{}); err != nil {
-			preconditionErr = err
-			return nil
+			return withStatus(codes.FailedPrecondition, err)
 		}
 		// The inventory can wait on external processes. Recheck the attachment
 		// and tip before deciding which commits this operation could remove.
 		finalInfo, probeErr := queryGitPathInfo(ctx, paths.Path)
 		if probeErr != nil {
-			internalErr = probeErr
-			return nil
+			return probeErr
 		}
 		finalPaths, err := verifiedWorktreePaths(finalInfo)
 		if err != nil || finalPaths != paths || finalInfo.BranchName != liveInfo.BranchName || finalInfo.HeadSHA != liveInfo.HeadSHA {
-			preconditionErr = errSelectedWorktreeChanged
-			return nil
+			return withStatus(codes.FailedPrecondition, errSelectedWorktreeChanged)
 		}
 		repository := gitutil.Repository{GitDir: finalInfo.CommonDir}
-		if !r.GetForce() && !keepsCommits(finalInfo) {
+		if !r.force && !r.keepsCommits(finalInfo) {
 			loss, lossErr := readCommitLoss(ctx, repository, finalInfo.BranchName, finalInfo.HeadSHA)
 			if lossErr != nil {
-				internalErr = lossErr
-				return nil
+				return lossErr
 			}
 			if loss != nil {
-				forceReasons = []worktreeForceReason{{kind: worktreeForceReasonCommitLoss, loss: *loss}}
-				return nil
+				return needsForce(&worktreeForceRequiredError{[]worktreeForceReason{{kind: worktreeForceReasonCommitLoss, loss: *loss}}})
 			}
 		}
 
-		if err := errors.Join(common.Verify(), guards.verify()); err != nil {
-			preconditionErr = err
-			return nil
+		if err := checkTarget(finalInfo); err != nil {
+			return err
 		}
-		if removeErr := repository.Run(ctx, worktreeRemoveArgs(finalInfo.TopLevel, r.GetForce())...); removeErr != nil {
-
+		if err := errors.Join(common.Verify(), guards.verify()); err != nil {
+			return withStatus(codes.FailedPrecondition, err)
+		}
+		if r.trash != "" {
+			if err := moveWorktreeAway(ctx, finalInfo.TopLevel, r); err != nil {
+				return err
+			}
+		}
+		if removeErr := repository.Run(ctx, worktreeRemoveArgs(finalInfo.TopLevel, r.force)...); removeErr != nil {
 			if !svc.confirmWorktreeAbsent(ctx, wt, common) {
-				msg := removeErr.Error()
 				if native := nativeGitExit(removeErr); native != nil && native.ExitCode() == 128 {
 					lower := strings.ToLower(string(native.Stderr))
 					if strings.Contains(lower, "contains modified or untracked files") ||
 						strings.Contains(lower, "working trees containing submodules") {
-						preconditionErr = errors.New(msg)
-						return nil
+						return withStatus(codes.FailedPrecondition, removeErr)
 					}
 				}
-				internalErr = errors.New(msg)
-				return nil
+				return removeErr
 			}
 			if finalInfo.BranchName == "" {
 				response.DetachedHeadCommit = finalInfo.HeadSHA
-			} else if !r.GetKeepBranch() {
+			} else if !r.keepBranch {
 				response.BranchCleanup = observeRemovedWorktreeBranch(ctx, common, worktreeRemovalCheckpoint{Branch: finalInfo.BranchName, Commit: finalInfo.HeadSHA}, branchKeptUnconfirmed)
 			}
 			return nil
@@ -603,22 +604,12 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		// moved stays. A kept branch is reported, not a failed RPC.
 		if finalInfo.BranchName == "" {
 			response.DetachedHeadCommit = finalInfo.HeadSHA
-		} else if !r.GetKeepBranch() {
-			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, finalInfo.BranchName, finalInfo.HeadSHA, func(commitLoss) bool { return r.GetForce() })
+		} else if !r.keepBranch {
+			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, finalInfo.BranchName, finalInfo.HeadSHA, func(commitLoss) bool { return r.force })
 		}
 		return nil
-	})
-	if len(forceReasons) > 0 {
-		sendForceRequired(sender, worktreeRemoveForceMessage(forceReasons))
-		return
-	}
-	if preconditionErr != nil {
-		sendFailedPrecondition(sender, preconditionErr.Error())
-		return
-	}
-	if internalErr != nil {
-		sendInternalError(sender, internalErr.Error())
-		return
+	}); err != nil {
+		return nil, err
 	}
 
 	if svc.GitRepos != nil {
@@ -626,8 +617,79 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		// the surviving repository root (refreshing its worktree status).
 		svc.GitRepos.TriggerDirs([]string{dirPath, info.RepoRoot})
 	}
-	sendProtoResponse(sender, &response)
+	return response, nil
 }
+
+// checkWorktreeRemovable refuses the removal of a worktree that something keeps in place, such as a lock of Git, or that
+// loses work without a force. It changes nothing.
+func (svc *Service) checkWorktreeRemovable(ctx context.Context, info *gitPathInfo, r worktreeRemoval) error {
+	policy, err := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
+		hardBlocksOnly:    r.force,
+		needStatusDetails: false,
+		skipCommitLoss:    r.keepsCommits(info),
+
+		dropIgnoredCheckouts: r.dropIgnoredCheckouts,
+	})
+	if err != nil {
+		return err
+	}
+	if policy.hardBlock != "" {
+		return withStatus(codes.FailedPrecondition, errors.New(policy.hardBlock))
+	}
+	if !r.force && len(policy.forceReasons) > 0 {
+		return needsForce(&worktreeForceRequiredError{policy.forceReasons})
+	}
+	return nil
+}
+
+// moveWorktreeAway moves a worktree to its trash. "git worktree remove" does not look at the files of a worktree that is
+// not at its path, so this makes the same check before.
+func moveWorktreeAway(ctx context.Context, path string, r worktreeRemoval) error {
+	if !r.force {
+		status, err := gitutil.Bytes(ctx, path, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+		if err != nil {
+			return err
+		}
+		if len(status) > 0 {
+			return needsForce(&worktreeForceRequiredError{[]worktreeForceReason{{kind: worktreeForceReasonUncommittedChanges}}})
+		}
+	}
+	return os.Rename(path, r.trash)
+}
+
+// checkWorktreeUnused refuses the removal of a worktree that a tab uses or still leaves. The
+// caller holds the exclusive lock of the worktree.
+func (svc *Service) checkWorktreeUnused(ctx context.Context, canonicalPath string) error {
+	inUse := func(message string) error {
+		return withStatus(codes.FailedPrecondition, &folderInUseError{message})
+	}
+	usage, err := svc.liveWorktreeUsage(ctx, canonicalPath)
+	switch {
+	case err != nil:
+		return fmt.Errorf("check live tabs in worktree: %w", err)
+	case usage.secondaryOnly > 0:
+		return inUse(secondaryCheckoutBlock)
+	case usage.primary > 0:
+		return inUse(fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, usage.primary))
+	}
+	retiring, err := svc.retiringWorktreeTabs(ctx)
+	if err != nil {
+		return err
+	}
+	usage, err = classifyWorktreeUsers(retiring, canonicalPath)
+	if err != nil {
+		return err
+	}
+	if usage.primary > 0 || usage.secondaryOnly > 0 {
+		return inUse("a tab in this worktree is still stopping")
+	}
+	return nil
+}
+
+// worktreeForceRequiredError refuses a removal that loses work, because the caller does not set force.
+type worktreeForceRequiredError struct{ reasons []worktreeForceReason }
+
+func (e *worktreeForceRequiredError) Error() string { return worktreeRemoveForceMessage(e.reasons) }
 
 // worktreeRemoveForceMessage refuses `worktree remove` for reasons, and states
 // the flags that allow it.

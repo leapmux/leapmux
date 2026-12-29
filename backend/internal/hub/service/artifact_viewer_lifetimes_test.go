@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -70,9 +71,9 @@ func testArtifactViewerCloseProof(t *testing.T, artifactKind leapmuxv1.TabType) 
 			direct := auth.WithUser(ctx, sessionCaller(user.ID))
 
 			createWS := func(title string) (string, string) {
-				resp, err := wsSvc.CreateWorkspace(direct, &leapmuxv1.CreateWorkspaceRequest{Title: title})
+				resp, err := wsSvc.CreateWorkspace(direct, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 				require.NoError(t, err)
-				wsRow, err := st.Workspaces().GetByID(ctx, resp.GetWorkspaceId())
+				wsRow, err := st.Workspaces().GetByID(ctx, resp.GetWorkspace().GetId())
 				require.NoError(t, err)
 				return wsRow.ID, wsRow.RootNodeID
 			}
@@ -302,7 +303,7 @@ func testArtifactViewerCloseProof(t *testing.T, artifactKind leapmuxv1.TabType) 
 			foreignUser := storetest.SeedUser(t, st, "other-viewer-owner")
 			foreignOwner := userid.MustNew(foreignUser.ID)
 			foreignWorker, foreignToken := hubtestutil.CreateTestWorker(t, st, foreignUser.ID)
-			foreignWorkspace := storetest.SeedWorkspace(t, st, foreignUser.ID, "Foreign")
+			foreignWorkspace := storetest.SeedWorkspace(t, st, foreignUser.ID)
 			require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 				if _, err := store.LockArtifactViewerWorkspaces(ctx, tx, foreignOwner, []string{foreignWorkspace}); err != nil {
 					return err
@@ -385,8 +386,8 @@ func TestArtifactViewerReceiptCloseIsIdempotentAfterWorkspaceMoveAndDelete(t *te
 	user := storetest.SeedUser(t, st, "viewer-owner")
 	owner := userid.MustNew(user.ID)
 	worker := storetest.SeedWorker(t, st, user.ID)
-	source := storetest.SeedWorkspace(t, st, user.ID, "Source")
-	target := storetest.SeedWorkspace(t, st, user.ID, "Target")
+	source := storetest.SeedWorkspace(t, st, user.ID)
+	target := storetest.SeedWorkspace(t, st, user.ID)
 	const tabID = "viewer"
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 		if _, err := store.LockArtifactViewerWorkspaces(ctx, tx, owner, []string{source}); err != nil {

@@ -45,7 +45,7 @@ import { activeXterm, getTerminalText, typeInTerminal, waitForTerminalReady, wai
 import { installRpcListeners } from './helpers/timingFixture'
 import {
   closeDraftTab,
-  createEmptyWorkspaceViaUI,
+  createEmptyWorkspace,
   expandSidebarSection,
   expectAssistantAnswer,
   expectKeyMaterialPresentation,
@@ -165,7 +165,7 @@ async function connectSshHostViaDialog(
  * a terminal tab in it and wait for the remote shell.
  */
 async function openTerminalOnSshWorker(page: Page, hostLabel: string, workspaceTitle: string, workingDir: string): Promise<void> {
-  await createEmptyWorkspaceViaUI(page, workspaceTitle)
+  await createEmptyWorkspace(page, workspaceTitle)
   const wsDialog = visibleLauncher(page)
   await openMenu(wsDialog, 'worker-select-menu')
   const sshOption = wsDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: hostLabel }).first()
@@ -880,7 +880,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     expect(stagingHostId).toBeTruthy()
 
     // Create an empty workspace and inspect the launcher’s Worker selector.
-    await createEmptyWorkspaceViaUI(page, 'SSH Remote Workspace')
+    await createEmptyWorkspace(page, 'SSH Remote Workspace')
     const wsDialog = visibleLauncher(page)
     await openMenu(wsDialog, 'worker-select-menu')
     const menu = wsDialog.getByTestId('worker-select-menu')
@@ -1346,7 +1346,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
       await page.keyboard.press('Escape')
 
       // 3. WorkerSelector displays `Second GW Host · via Second Gateway`.
-      await createEmptyWorkspaceViaUI(page)
+      await createEmptyWorkspace(page)
       const wsDialog = visibleLauncher(page)
       await openMenu(wsDialog, 'worker-select-menu')
       const selectorMenu = wsDialog.getByTestId('worker-select-menu')
@@ -1445,7 +1445,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(registerDialog).toHaveCount(0)
 
     // The inline launcher keeps Worker setup compact when no Workers are online.
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
     const workspaceDialog = visibleLauncher(page).getByTestId('worker-launch-panel')
     await expect(workspaceDialog.getByTestId('worker-setup-panel')).toBeVisible()
     await expect(workspaceDialog.getByRole('button', { name: 'Create' })).toHaveCount(0)
@@ -1586,7 +1586,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(page.locator('[data-testid="worker-list-local-starting"]:visible').first()).toContainText('Starting local Worker…')
 
     // The compact setup panel shows the same local Worker progress without excessive padding.
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
     const wsDialog = visibleLauncher(page).getByTestId('worker-launch-panel')
     await expect(wsDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker…')
     const wsBox = await wsDialog.boundingBox()

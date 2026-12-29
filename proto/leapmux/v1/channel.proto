@@ -3,6 +3,7 @@ package leapmux.v1;
 
 import "leapmux/v1/access.proto";
 import "leapmux/v1/agent.proto";
+import "leapmux/v1/automation.proto";
 import "leapmux/v1/scope.proto";
 
 // ChannelService manages end-to-end encrypted channels between Frontend and Worker.
@@ -290,12 +291,30 @@ message CallSource {
   // receiving Worker holds no row for an agent of a sibling Worker, so the
   // relaying Worker states them.
   repeated CallingAgent agents = 2;
+  // The run of an Automation that the call belongs to, when one of the agents is the agent
+  // of a run on the relaying Worker. The nearest agent counts.
+  CallingRun run = 3;
 }
 
 // CallingAgent is one agent that a call acts for.
 message CallingAgent {
   string agent_id = 1;
   AgentProvider agent_provider = 2;
+  string title = 3;
+  string workspace_id = 4;
+}
+
+// CallingRun states where a call comes from, for the family and for the chain of runs.
+message CallingRun {
+  // The Automation of the run and its ancestors, the nearest one last. A new Automation
+  // stores this list.
+  repeated AutomationAncestor creators = 1;
+  // The Automations whose runs led to this one, with the one of this run. RunAutomation refuses each
+  // of them, and it gives this list to a new run.
+  repeated string caused_by = 2;
+  // The agents that created or changed the Automation of this run or one of its ancestors. The call
+  // cannot decide about one of them.
+  repeated string agent_ids = 3;
 }
 
 // RpcErrorDomain identifies which subsystem produced a refusal when one RPC
@@ -324,6 +343,8 @@ enum RpcErrorReason {
   // The call would lose work, and it did not set its force field. The call
   // changed nothing. The message states what the call would lose.
   RPC_ERROR_REASON_FORCE_REQUIRED = 10;
+  // The removal would delete the last machine with the titles and the shared memory.
+  RPC_ERROR_REASON_LAST_ACCOUNT_COPY = 11;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

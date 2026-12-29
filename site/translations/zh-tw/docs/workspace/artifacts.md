@@ -2,8 +2,8 @@
 title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
-weight: 10
-source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
+weight: 11
+source_blob: c52db540b15c652774445af678147f019c817ba1
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。

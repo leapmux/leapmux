@@ -408,6 +408,12 @@ func TestDesktopBoolKeysDefaultOff(t *testing.T) {
 	assert.Equal(t, false, KeyStartOnLogin.Default())
 }
 
+// TestCompactIndentationDefaultsOff pins a product decision: every tree keeps
+// its usual indent until the user asks for less.
+func TestCompactIndentationDefaultsOff(t *testing.T) {
+	assert.Equal(t, false, KeyCompactIndentation.Default())
+}
+
 // TestTerminalSeeThroughDefaultsOn pins a product decision as well: the effect
 // is on until the user turns it off, on every operating system.
 func TestTerminalSeeThroughDefaultsOn(t *testing.T) {

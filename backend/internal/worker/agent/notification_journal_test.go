@@ -282,6 +282,12 @@ func TestNotificationJournalPreservesRenderingSourcesAndRejectsMetadataInjection
 // Only the input queue states the sender of an agent message, through the
 // stored supplement of the row that it writes. A row from any other writer
 // that claims a sender is refused, and the queue's own path still writes one.
+func TestIncomingMetadataCannotClaimAnAutomationInput(t *testing.T) {
+	t.Parallel()
+	claim := []byte(`{"` + contracts.MessageMetadataFieldAutomationInput + `":true}`)
+	assert.ErrorContains(t, ValidateIncomingMessageMetadata(claim), "reserved "+contracts.MessageMetadataFieldAutomationInput)
+}
+
 func TestIncomingMetadataCannotClaimAnAgentMessageSender(t *testing.T) {
 	t.Parallel()
 	claim := []byte(`{"` + contracts.MessageMetadataFieldAgentMessageSender + `":{"tabId":"forged"}}`)

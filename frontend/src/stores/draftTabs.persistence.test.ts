@@ -1,3 +1,4 @@
+import type { AgentDraftForm } from './draftTabs.store'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -10,7 +11,8 @@ import {
   serializeDraftTabs,
   useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
-import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty } from './draftTabs.store'
+import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { newMemoryTask } from './memoryTask'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -483,6 +485,7 @@ describe('draftTabs.persistence', () => {
           workingDir: '/term-a',
           directoryChoice: 'selected',
           checkoutPinId: '',
+          scratch: false,
           initialGitMode: GitMode.Current,
           shell: '/bin/zsh',
           initialShell: '/bin/zsh',
@@ -539,6 +542,7 @@ describe('draftTabs.persistence', () => {
           workingDir: '/term-custom',
           directoryChoice: 'selected',
           checkoutPinId: '',
+          scratch: false,
           initialGitMode: GitMode.Current,
           shell: '/bin/fish',
           initialShell: '/bin/zsh',
@@ -579,5 +583,135 @@ describe('draftTabs.persistence', () => {
       directoryChoice: 'suggested',
       shell: '/bin/sh',
     })
+  })
+
+  it('round-trips the scratch choice, the pending workspace, and the target section', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID, mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    store.update(d.id, { scratch: true, pendingWorkspaceId: 'ws-new', targetSectionId: 'section', phase: 'sending' })
+    const plain = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(plain.id, 'agent', { prompt: 'Other' })
+
+    const [restored, other] = deserializeDraftTabs(serializeDraftTabs(store)).items
+    expect(restored).toMatchObject({ scratch: true, pendingWorkspaceId: 'ws-new', targetSectionId: 'section' })
+    expect(restored!.forms.agent.prompt).toBe('Prompt')
+    expect(other).toMatchObject({ scratch: false })
+    expect(other!.pendingWorkspaceId).toBeUndefined()
+    expect(other!.targetSectionId).toBeUndefined()
+  })
+
+  it('stores only the repository of a task of the shared memory, and no text of an entry', () => {
+    const store = createDraftTabStore()
+    const text = 'Write facts into AGENTS.md. --task task-1\n\n[8f2k] The staging Hub\nIts password is on the wall.'
+    const memoryTask = { repository: 'github.com/acme/app', workerId: 'w1', workingDir: '/app', taskId: 'task-1', text }
+    const open = (tileId: string, workspaceId = 'ws-1') => store.openDraft({ workspaceId, tileId, mode: 'agent' }).id
+    store.editForm(open('tile-1'), 'agent', { prompt: `Be short.\n\n${text}\n\nAsk me first.`, memoryTask })
+    store.editForm(open('tile-2'), 'agent', { prompt: `Be short.\n\n${text.replace('the wall', 'the door')}`, memoryTask })
+    store.editForm(open('tile-3'), 'agent', { prompt: 'Be short.', memoryTask: newMemoryTask('github.com/acme/app') })
+    store.editForm(open('tile-4'), 'agent', { prompt: 'The user deleted the task.', memoryTask })
+    // The text of a deleted workspace is what the user wrote.
+    store.editForm(open('tile-5', 'ws-2'), 'agent', { prompt: `Recover me.\n\n${text}`, memoryTask })
+    store.deleteWorkspace('ws-2')
+
+    const saved = JSON.stringify(serializeDraftTabs(store))
+    expect(saved).not.toMatch(/staging|password|8f2k|task-1/)
+    const { items, recovered } = deserializeDraftTabs(JSON.parse(saved))
+    const asksAgain = newMemoryTask('github.com/acme/app')
+    expect(items.map(({ forms: { agent } }) => [agent.prompt, agent.memoryTask])).toEqual([
+      ['Be short.\n\nAsk me first.', asksAgain],
+      ['Be short.', asksAgain],
+      ['Be short.', asksAgain],
+      ['The user deleted the task.', undefined],
+    ])
+    expect(recovered.map(row => row.text)).toEqual(['Recover me.'])
+    // The launcher on the screen keeps its task.
+    expect(store.all()[0]!.forms.agent.memoryTask).toEqual(memoryTask)
+  })
+
+  it('ignores a damaged task of the shared memory', () => {
+    const store = createDraftTabStore()
+    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' }).id, 'agent', { memoryTask: newMemoryTask('acme/app') })
+    const saved = serializeDraftTabs(store)
+    Object.assign(saved.items[0]!.forms.agent.memoryTask!, { repository: 5 })
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.memoryTask).toBeUndefined()
+  })
+
+  it('saves no draft whose launch does not wait for a workspace', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    store.update(d.id, { phase: 'sending' })
+    expect(serializeDraftTabs(store).items).toEqual([])
+  })
+
+  it('ignores a pending workspace, a target section, and a scratch choice of the wrong type', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    const raw = structuredClone(serializeDraftTabs(store)) as unknown as { items: Record<string, unknown>[] }
+    Object.assign(raw.items[0]!, { scratch: 'yes', pendingWorkspaceId: 3, targetSectionId: null })
+    const restored = deserializeDraftTabs(raw).items[0]!
+    expect(restored.scratch).toBe(false)
+    expect(restored.pendingWorkspaceId).toBeUndefined()
+    expect(restored.targetSectionId).toBeUndefined()
+  })
+})
+
+describe('the stored form of an agent', () => {
+  /** Every field of the form, so a new one fails the type check here until somebody decides about it. */
+  const form: Required<{ [K in keyof AgentDraftForm]: AgentDraftForm[K] }> = {
+    workerId: 'w1',
+    workingDir: '/repo',
+    checkoutPinId: 'pin',
+    parent: { placement: 'child', status: 'selected', tabId: 'p1' },
+    title: 'Title',
+    generatedTitle: false,
+    directoryChoice: 'selected',
+    optionsOpen: true,
+    git: { mode: GitMode.Current },
+    initialGitMode: GitMode.Current,
+    error: 'Failed',
+    stateByWorker: {},
+    additionalDirs: ['/extra'],
+    prompt: 'Prompt',
+    provider: AgentProvider.CODEX,
+    lastProvider: AgentProvider.CODEX,
+    options: { model: 'gpt-6' },
+    startupOptions: { trust: 'yes' },
+    attachments: [{ id: 'a', filename: 'a.png', mimeType: 'image/png', size: 1 }],
+    resume: 'session',
+    history: true,
+    memoryTask: newMemoryTask('r'),
+    roleId: 'on-call',
+    roleAgentNumber: 2,
+    withoutWorkspaceMemory: true,
+  }
+  /** The fields that a reload loses, each with its reason. */
+  const NOT_STORED: Partial<Record<keyof AgentDraftForm, string>> = {
+    optionsOpen: 'The panel opens again for a child tab, and it stays closed otherwise.',
+    error: 'The attempt that failed is over.',
+    attachments: 'Their content stands only in the memory of the browser.',
+  }
+
+  it('has each field of the form, and gives it back after a reload', () => {
+    const store = createDraftTabStore()
+    const { id } = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(id, 'agent', form)
+    const saved = serializeDraftTabs(store)
+    const kept = Object.fromEntries(Object.entries(form).filter(([field]) => !(field in NOT_STORED)))
+    expect(Object.keys(saved.items[0]!.forms.agent).sort()).toEqual(Object.keys(kept).sort())
+    expect(deserializeDraftTabs(JSON.parse(JSON.stringify(saved))).items[0]!.forms.agent).toMatchObject(kept)
+  })
+
+  it('tells No Role from no choice, and ignores a damaged one', () => {
+    const store = createDraftTabStore()
+    for (const [tileId, roleId] of [['tile-1', ''], ['tile-2', undefined]] as const)
+      store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId, mode: 'agent' }).id, 'agent', { prompt: 'x', roleId })
+    const saved = serializeDraftTabs(store)
+    expect(deserializeDraftTabs(saved).items.map(item => item.forms.agent.roleId)).toEqual(['', undefined])
+    Object.assign(saved.items[0]!.forms.agent, { roleId: 5, withoutWorkspaceMemory: 'yes' })
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.roleId).toBeUndefined()
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.withoutWorkspaceMemory).toBeUndefined()
   })
 })

@@ -2,7 +2,7 @@
 title: "LeapMux 與 Orca"
 description: "比較 LeapMux 與 Orca（可平行執行程式開發代理程式的開放原始碼桌面應用程式）：遠端機器、代理程式、中繼伺服器，以及各自更適合的使用情境。"
 weight: 2
-source_blob: d5ae464054c2f4102e58e12b2a9b2465575626a7
+source_blob: d7e9bab88d689f649e172200c66b512462d342c6
 ---
 
 Orca 是開放原始碼的桌面應用程式，可以並排執行多個程式開發代理程式，每個代理程式都在各自的 Git worktree 中工作。LeapMux 的用途相同。主要差異在於中繼伺服器：使用 LeapMux 時，中繼伺服器由您自行架設，並將位於 NAT 後方的機器連接至桌面應用程式與任何瀏覽器。
@@ -25,7 +25,7 @@ LeapMux 則更專注於代理程式與機器本身。在單一電腦上使用時
 
 - 您需要更多代理程式。Orca 支援設定 42 種代理程式，並為其中 20 種提供結構化聊天。LeapMux 支援 {{< agent-provider-count >}} 種代理程式。
 - 您需要支援推播通知與聽寫的 iOS 與 Android 應用程式。Orca 的應用程式處於 Beta 階段。LeapMux 沒有手機應用程式，但可以在手機的瀏覽器中使用。
-- 您希望使用機器人，從 Slack、Discord、Telegram、GitHub、Linear 或 webhook 接收工作，或依排程執行工作。
+- 您希望使用機器人，從 Slack、Discord、Telegram、GitHub、Linear 或 webhook 接收工作。LeapMux 提供依排程與檢查觸發的[自動化](/docs/automations/)，但沒有聊天整合功能或 webhook。
 - 您希望在同一個應用程式中使用編輯器、差異行的附註、pull request 或外掛程式。
 - 您希望新的 worktree 能執行設定指令碼，或取得 `.env` 等 Git 忽略的檔案。LeapMux 只會根據 Git 的內容建立 worktree。
 - 您需要開放原始碼授權。Orca 採用 MIT 授權，LeapMux 則是[原始碼可用（source-available）](/docs/reference/legal/)。

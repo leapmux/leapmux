@@ -150,11 +150,7 @@ func (h *creationArchiveHarness) awaitConvergence(t *testing.T) {
 // and require a retry that the mock clock must drive explicitly.
 func (h *creationArchiveHarness) awaitRecoveryIdle(t *testing.T) {
 	t.Helper()
-	testutil.RequireEventually(t, func() bool {
-		h.svc.creations.mu.Lock()
-		defer h.svc.creations.mu.Unlock()
-		return !h.svc.creations.recoveryRunning
-	}, "archived creation recovery did not become idle")
+	awaitCreationRecovery(t, h.svc)
 }
 
 func (h *creationArchiveHarness) awaitStart(t *testing.T, expected int32) {

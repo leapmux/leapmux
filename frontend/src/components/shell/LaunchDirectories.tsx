@@ -16,6 +16,8 @@ import Plus from 'lucide-solid/icons/plus'
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { workerPrivate } from '~/api/workerRpc'
+import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
+import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -32,6 +34,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import { scratchFormPatch } from '~/stores/draftTabs.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { breakpoints } from '~/styles/tokens'
 import { DirectorySelector } from './DirectorySelector'
@@ -97,6 +100,10 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
       const hasCustomGit = Boolean(previousGit && previousGit.mode !== GitMode.Current)
       let restored = false
       let nextWorkingDir: string
+      // A new Worker keeps the choice of a scratch folder, which has no path before the launch.
+      const suggestedDir = () => binding.draft.origin.showInventory || binding.draft.scratch
+        ? ''
+        : resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
       if (binding.mode === 'agent') {
         const agentForm = binding.form
         const shouldCachePrevious = Boolean(
@@ -104,7 +111,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             previousWorkingDir
             || agentForm.directoryChoice !== 'suggested'
             || hasCustomGit
-            || agentForm.scratch
+            || binding.draft.scratch
             || agentForm.additionalDirs.length > 0
             || agentForm.resume !== ''
             || Object.keys(agentForm.options).length > 0
@@ -122,7 +129,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
                   checkoutPinId: agentForm.checkoutPinId,
                   git: previousGit,
                   initialGitMode: agentForm.initialGitMode,
-                  scratch: agentForm.scratch,
+                  scratch: binding.draft.scratch,
                   additionalDirs: [...agentForm.additionalDirs],
                   ...(agentForm.provider !== undefined
                     ? { provider: agentForm.provider }
@@ -159,7 +166,6 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             git: restoredGit,
             initialGitMode: saved.initialGitMode,
             stateByWorker,
-            scratch: saved.scratch,
             additionalDirs: [...saved.additionalDirs],
             provider: saved.provider,
             lastProvider: saved.lastProvider,
@@ -167,11 +173,10 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             startupOptions: { ...saved.startupOptions },
             resume: saved.resume,
           }, user)
+          binding.setScratch(saved.scratch, user)
         }
         else {
-          nextWorkingDir = !binding.draft.origin.showInventory
-            ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
-            : ''
+          nextWorkingDir = suggestedDir()
           reset(user)
           binding.edit({
             workerId: nextId,
@@ -179,7 +184,6 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             directoryChoice: 'suggested',
             stateByWorker,
             additionalDirs: [],
-            scratch: false,
             options: {},
             startupOptions: {},
             provider: undefined,
@@ -194,6 +198,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             previousWorkingDir
             || termForm.directoryChoice !== 'suggested'
             || hasCustomGit
+            || binding.draft.scratch
             || termForm.shell !== ''
             || termForm.shellStartDir !== ''
           ),
@@ -208,6 +213,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
                   checkoutPinId: termForm.checkoutPinId,
                   git: previousGit,
                   initialGitMode: termForm.initialGitMode,
+                  scratch: binding.draft.scratch,
                   shell: termForm.shell,
                   ...(termForm.initialShell !== undefined
                     ? { initialShell: termForm.initialShell }
@@ -239,11 +245,10 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
             initialShell: saved.initialShell,
             shellStartDir: saved.shellStartDir,
           }, user)
+          binding.setScratch(saved.scratch, user)
         }
         else {
-          nextWorkingDir = !binding.draft.origin.showInventory
-            ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
-            : ''
+          nextWorkingDir = suggestedDir()
           reset(user)
           binding.edit({
             workerId: nextId,
@@ -322,9 +327,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
     const workerId = worker.workerId()
     const workingDir = worker.workingDir()
     const { checkoutPinId } = form
-    const scratch = binding.mode === 'agent'
-      ? binding.form.scratch
-      : false
+    const { scratch } = binding.draft
     const additionalDirs = binding.mode === 'agent'
       ? [...binding.form.additionalDirs]
       : []
@@ -335,9 +338,8 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
         return 'The selected Worker is offline.'
       if (worker.workerId() !== workerId)
         return 'The selected Worker changed. Review the draft before opening the tab.'
-      const agentFoldersChanged = binding.mode === 'agent'
-        && (binding.form.scratch !== scratch || !shallowEqualArrays(binding.form.additionalDirs, additionalDirs))
-      if (worker.workingDir() !== workingDir || form.checkoutPinId !== checkoutPinId || agentFoldersChanged)
+      const extraFoldersChanged = binding.mode === 'agent' && !shallowEqualArrays(binding.form.additionalDirs, additionalDirs)
+      if (worker.workingDir() !== workingDir || form.checkoutPinId !== checkoutPinId || binding.draft.scratch !== scratch || extraFoldersChanged)
         return 'The selected folders changed. Review them before opening the tab.'
       return undefined
     }
@@ -367,9 +369,8 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
           directoryChoice: 'selected',
           ...patch,
         })
-        if (binding.mode === 'agent')
-          binding.edit({ scratch: false })
-        else
+        binding.setScratch(false)
+        if (binding.mode === 'terminal')
           binding.edit({ shellStartDir: '' })
         worker.setWorkingDir(workingDir)
       })
@@ -391,9 +392,9 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
           git: restoredGit,
           initialGitMode: snapshot.initialGitMode,
         })
+        binding.setScratch(snapshot.scratch)
         if (binding.mode === 'agent') {
           binding.edit({
-            scratch: snapshot.scratch,
             additionalDirs: [...snapshot.additionalDirs],
             resume: snapshot.resume,
           })
@@ -419,6 +420,11 @@ export const LaunchDirectories: Component<{
   additionalDirectoryCapability?: AdditionalDirectoryCapability
   retryProviderDiscovery?: () => void
   refreshScratchRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
+  /**
+   * What happens with a scratch folder of this host, when it is not the one of a tab. Such a host does not offer the
+   * previous folders, because LeapMux deletes them.
+   */
+  scratchNote?: string | undefined
   onClose?: () => void
 }> = (props) => {
   const [picker, setPicker] = createSignal<'primary' | 'extra'>()
@@ -427,6 +433,8 @@ export const LaunchDirectories: Component<{
   const [error, setError] = createSignal('')
   const [inventory, setInventory] = createSignal<ScratchFolder[]>()
   const [afterId, setAfterId] = createSignal('')
+  /** The folder whose deletion waits for the confirmation. */
+  const [deleting, setDeleting] = createSignal<ScratchFolder>()
   const [busy, setBusy] = createSignal(false)
   const [showAllPins, setShowAllPins] = createSignal(false)
   const [showAllRecent, setShowAllRecent] = createSignal(false)
@@ -446,9 +454,9 @@ export const LaunchDirectories: Component<{
   const agentBinding = () => (props.binding.mode === 'agent'
     ? props.binding
     : undefined)
-  const isScratch = () => agentBinding()?.form.scratch ?? false
+  const isScratch = () => props.binding.draft.scratch
   const additionalDirs = () => agentBinding()?.form.additionalDirs ?? []
-  const showAddFolder = () => props.agent && !!form().workingDir && form().directoryChoice !== 'retained'
+  const showAddFolder = () => props.agent && !isScratch() && !!form().workingDir && form().directoryChoice !== 'retained'
   const pinnedPaths = createMemo(() => new Set(props.binding.pins.map(pin => pin.path)))
   const recentDirs = createMemo(() => props.binding.recent.filter(dir => !pinnedPaths().has(dir)))
   const hasQuickFolders = () => props.binding.pins.length > 0 || recentDirs().length > 0
@@ -534,7 +542,7 @@ export const LaunchDirectories: Component<{
     }
   }
   createEffect(on(() => props.location.workerId(), (id) => {
-    if (props.agent && props.binding.draft.origin.showInventory && id && id === props.binding.draft.origin.workerId)
+    if (props.binding.draft.origin.showInventory && id && id === props.binding.draft.origin.workerId)
       void list()
   }))
   const captureUndoSnapshot = (): LocationUndoSnapshot => {
@@ -639,16 +647,53 @@ export const LaunchDirectories: Component<{
       : '')
   }
   const scratch = () => {
-    if (disposed || !props.binding.isEditing())
+    const { binding } = props
+    if (disposed || !binding.isEditing())
       return
     const snapshot = captureUndoSnapshot()
     clearScratchUndo()
     closePicker()
     batch(() => {
       props.location.setLocation('')
-      agentBinding()?.edit({ scratch: true, additionalDirs: [] })
+      binding.setScratch(true)
+      if (binding.mode === 'agent')
+        binding.edit(scratchFormPatch('agent'))
+      else
+        binding.edit(scratchFormPatch('terminal'))
     })
     offerScratchUndo(snapshot, false)
+  }
+  // Without a scratch folder, the launcher suggests a folder again.
+  const leaveScratch = () => {
+    if (disposed || !props.binding.isEditing())
+      return
+    clearScratchUndo()
+    batch(() => {
+      props.binding.setScratch(false)
+      props.binding.edit({ directoryChoice: 'suggested' })
+    })
+  }
+  const deleteFolder = async (folder: ScratchFolder) => {
+    const workerId = props.location.workerId()
+    setBusy(true)
+    setError('')
+    try {
+      await workerPrivate.deleteScratchFolder(workerId, { scratchId: folder.scratchId }, { waitWhileConnected: true, retryUnavailable: false })
+      if (!disposed && props.location.workerId() === workerId) {
+        setInventory(rows => rows?.filter(row => row.scratchId !== folder.scratchId))
+        // A launch in the deleted folder fails, so the launcher suggests a folder again.
+        if (props.binding.isEditing() && form().workingDir === folder.path)
+          props.location.setLocation('', { directoryChoice: 'suggested' })
+      }
+    }
+    catch (e) {
+      if (!disposed && props.location.workerId() === workerId)
+        setError(formatErrorMessage(e, 'Cannot delete the scratch folder'))
+    }
+    finally {
+      if (!disposed && props.location.workerId() === workerId)
+        setBusy(false)
+    }
   }
   const reloadScratchInventory = (closeFirst: boolean): Promise<void> => {
     if (closeFirst)
@@ -658,7 +703,7 @@ export const LaunchDirectories: Component<{
     return list()
   }
   useActionRef(() => props.refreshScratchRef, async () => {
-    if (props.agent && (inventory() !== undefined || error() !== undefined) && props.location.workerId())
+    if ((inventory() !== undefined || error() !== undefined) && props.location.workerId())
       await reloadScratchInventory(false)
   })
   const isFolderSelected = (dir: string, pinId = '') => (
@@ -802,19 +847,21 @@ export const LaunchDirectories: Component<{
     )
   }
   const canShowScratchButton = () => {
+    if (isScratch())
+      return false
+    // An agent that resumes a session or forks with its history keeps the folder of that session.
     const ab = agentBinding()
-    return Boolean(props.agent && ab && !ab.form.scratch && !ab.form.resume && !(props.binding.draft.origin.forkId && ab.form.history))
+    return !ab || (!ab.form.resume && !(props.binding.draft.origin.forkId && ab.form.history))
   }
   const primaryChipLabel = () => {
-    if (isScratch())
-      return 'Scratch'
     const dir = form().workingDir
     if (!dir)
       return 'Choose Folder'
     return splitQuickFolderLabel(dir).name || dir
   }
+  const offersPreviousFolders = () => props.scratchNote === undefined
   const renderScratchTriggers = (closeFirst: boolean, variant: 'rail' | 'bar' | 'inline') => (
-    <Show when={props.agent}>
+    <Show when={canShowScratchButton() || offersPreviousFolders()}>
       <Show
         when={variant === 'rail'}
         fallback={(
@@ -828,15 +875,17 @@ export const LaunchDirectories: Component<{
                 Use Scratch Folder
               </button>
             </Show>
-            <button
-              type="button"
-              class={css.subtleGhostAction}
-              disabled={busy()}
-              onClick={() => reloadScratchInventory(closeFirst)}
-            >
-              <Icon icon={Clock} size="xs" />
-              Previous Scratch Folders
-            </button>
+            <Show when={offersPreviousFolders()}>
+              <button
+                type="button"
+                class={css.subtleGhostAction}
+                disabled={busy()}
+                onClick={() => reloadScratchInventory(closeFirst)}
+              >
+                <Icon icon={Clock} size="xs" />
+                Previous Scratch Folders
+              </button>
+            </Show>
           </div>
         )}
       >
@@ -847,15 +896,17 @@ export const LaunchDirectories: Component<{
               Use Scratch Folder
             </button>
           </Show>
-          <button
-            type="button"
-            class={css.quickRailScratchAction}
-            disabled={busy()}
-            onClick={() => reloadScratchInventory(closeFirst)}
-          >
-            <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
-            Previous Scratch Folders
-          </button>
+          <Show when={offersPreviousFolders()}>
+            <button
+              type="button"
+              class={css.quickRailScratchAction}
+              disabled={busy()}
+              onClick={() => reloadScratchInventory(closeFirst)}
+            >
+              <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
+              Previous Scratch Folders
+            </button>
+          </Show>
         </div>
       </Show>
     </Show>
@@ -875,23 +926,24 @@ export const LaunchDirectories: Component<{
       </div>
     </Show>
   )
+  // With Scratch, the button has only its arrow, and it belongs to the Scratch chip beside it. So the word stands there
+  // once, one click on it returns to a folder, and the menu selects another one.
   const renderPrimaryChipButton = (triggerProps?: DropdownTriggerProps) => (
     <Tooltip text={isScratch()
-      ? 'Scratch on this Worker'
+      ? 'Choose Folder'
       : form().workingDir}
     >
       <button
         type="button"
-        class={showAddFolder()
-          ? `${contextCss.chip} ${contextCss.chipJoinedStart}`
-          : contextCss.chip}
+        class={isScratch()
+          ? contextCss.chipScratchMenu
+          : showAddFolder()
+            ? `${contextCss.chip} ${contextCss.chipJoinedStart}`
+            : contextCss.chip}
         data-testid="choose-primary"
         data-full-path={form().workingDir || undefined}
-        data-active={isScratch()
-          ? 'true'
-          : undefined}
         aria-label={isScratch()
-          ? 'Scratch Folder'
+          ? 'Choose Folder'
           : `Folder: ${form().workingDir}`}
         aria-expanded={triggerProps
           ? triggerProps['aria-expanded']
@@ -902,22 +954,18 @@ export const LaunchDirectories: Component<{
           ? triggerProps.onClick()
           : openPhonePicker())}
       >
-        <Icon
-          icon={isScratch()
-            ? Box
-            : Folder}
-          size="xs"
-          class={contextCss.chipIcon}
-        />
-        <span
-          class={contextCss.chipLabel}
-          data-testid={form().workingDir
-            ? 'primary-directory'
-            : undefined}
-          data-full-path={form().workingDir || undefined}
-        >
-          {primaryChipLabel()}
-        </span>
+        <Show when={!isScratch()}>
+          <Icon icon={Folder} size="xs" class={contextCss.chipIcon} />
+          <span
+            class={contextCss.chipLabel}
+            data-testid={form().workingDir
+              ? 'primary-directory'
+              : undefined}
+            data-full-path={form().workingDir || undefined}
+          >
+            {primaryChipLabel()}
+          </span>
+        </Show>
         <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
       </button>
     </Tooltip>
@@ -925,6 +973,23 @@ export const LaunchDirectories: Component<{
 
   return (
     <div class={contextCss.chipSection}>
+      <Show when={deleting()} keyed>
+        {folder => (
+          <ConfirmDialog
+            title="Delete Scratch Folder"
+            confirmLabel="Delete"
+            danger
+            onConfirm={() => {
+              setDeleting(undefined)
+              void deleteFolder(folder)
+            }}
+            onCancel={() => setDeleting(undefined)}
+          >
+            <p>This deletes every file in the folder. You cannot undo it.</p>
+            <PathTail path={folder.path} class={css.path} mutedPrefix strongName tooltip />
+          </ConfirmDialog>
+        )}
+      </Show>
       <div class={contextCss.chipItem}>
         <Show
           when={form().workingDir || isScratch()}
@@ -1058,6 +1123,19 @@ export const LaunchDirectories: Component<{
             </DropdownMenu>
           </Show>
         </Show>
+        <Show when={isScratch()}>
+          <button
+            type="button"
+            class={`${contextCss.chip} ${contextCss.chipJoinedStart}`}
+            data-testid="launcher-scratch"
+            aria-pressed={true}
+            data-active="true"
+            onClick={leaveScratch}
+          >
+            <Icon icon={Box} size="xs" class={contextCss.chipIcon} />
+            <span class={contextCss.chipLabel}>Scratch</span>
+          </button>
+        </Show>
         <Show when={showAddFolder()}>
           <Tooltip text="Add Folder" ariaLabel>
             <button
@@ -1071,6 +1149,20 @@ export const LaunchDirectories: Component<{
           </Tooltip>
         </Show>
       </div>
+      <Show when={canShowScratchButton()}>
+        <div class={contextCss.chipItem}>
+          <button
+            type="button"
+            class={contextCss.chip}
+            data-testid="launcher-scratch"
+            aria-pressed={false}
+            onClick={scratch}
+          >
+            <Icon icon={Box} size="xs" class={contextCss.chipIcon} />
+            <span class={contextCss.chipLabel}>Scratch</span>
+          </button>
+        </div>
+      </Show>
 
       <Show when={additionalDirs().length > 0}>
         <div class={contextCss.secondaryRow}>
@@ -1097,7 +1189,7 @@ export const LaunchDirectories: Component<{
         </div>
       </Show>
 
-      <Show when={(!form().workingDir && !isScratch()) || picker() === 'extra' || isScratch() || (props.agent && additionalDirs().length > 0 && (props.additionalDirectoryCapability === 'unsupported' || props.additionalDirectoryCapability === 'startup' || props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (showAddFolder() && (props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (props.agent && inventory()) || (error() && picker() !== 'primary')}>
+      <Show when={(!form().workingDir && !isScratch()) || picker() === 'extra' || isScratch() || (props.agent && additionalDirs().length > 0 && (props.additionalDirectoryCapability === 'unsupported' || props.additionalDirectoryCapability === 'startup' || props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (showAddFolder() && (props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || inventory() || (error() && picker() !== 'primary')}>
         <div class={`${contextCss.attachedPanel} ${contextCss.attachedFolder}`}>
           <Show when={isScratch()}>
             <div class={css.scratchBanner}>
@@ -1105,18 +1197,20 @@ export const LaunchDirectories: Component<{
                 <Icon icon={Box} size="sm" />
                 Scratch on this Worker
               </div>
-              <p class={css.subtleNote}>Start in a new folder on this Worker. Files remain after you close the tab.</p>
-              <div class={css.folderActions}>
-                <button
-                  type="button"
-                  class={`outline ${css.compactActionButton}`}
-                  disabled={busy()}
-                  onClick={() => reloadScratchInventory(false)}
-                >
-                  <Icon icon={Clock} size="xs" />
-                  Previous Scratch Folders
-                </button>
-              </div>
+              <p class={css.subtleNote}>{props.scratchNote ?? 'Start in a new folder on this Worker. Files remain after you close the tab.'}</p>
+              <Show when={offersPreviousFolders()}>
+                <div class={css.folderActions}>
+                  <button
+                    type="button"
+                    class={`outline ${css.compactActionButton}`}
+                    disabled={busy()}
+                    onClick={() => reloadScratchInventory(false)}
+                  >
+                    <Icon icon={Clock} size="xs" />
+                    Previous Scratch Folders
+                  </button>
+                </div>
+              </Show>
             </div>
           </Show>
 
@@ -1182,7 +1276,7 @@ export const LaunchDirectories: Component<{
             </Show>
           </Show>
 
-          <Show when={props.agent && inventory()}>
+          <Show when={inventory()}>
             {rows => (
               <div class={css.section}>
                 <p class={css.subtleNote}>These folders stay on this Worker after close. Open a folder to view its files in Files.</p>
@@ -1193,7 +1287,18 @@ export const LaunchDirectories: Component<{
                         <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
                         <span>{folder.path}</span>
                       </button>
+                      <span class={css.inventoryAge}><RelativeTimeAgo timestamp={folder.createdAt} /></span>
                       <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy Path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy Path</button>
+                      <button
+                        type="button"
+                        class={`outline ${css.compactActionButton}`}
+                        data-variant="danger"
+                        disabled={busy()}
+                        aria-label={`Delete ${folder.path}`}
+                        onClick={() => setDeleting(folder)}
+                      >
+                        Delete
+                      </button>
                     </div>
                   )}
                 </For>

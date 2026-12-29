@@ -114,6 +114,6 @@ func AnswerWorkspaceTrust(input agent.ControlAnswerInput) (agent.ControlAnswer, 
 	case WorkspaceTrustOptionReject:
 		return agent.ControlAnswer{Content: agent.ControlResponseEnvelope(input.RequestID, map[string]any{"behavior": contracts.ControlAnswerBehaviorDeny})}, nil
 	default:
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("the workspace-trust question offers no option %q", option.GetOptionId())
+		return agent.ControlAnswer{}, agent.InvalidControlDecision("the folder-trust question offers no option %q", option.GetOptionId())
 	}
 }

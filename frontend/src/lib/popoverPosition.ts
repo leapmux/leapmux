@@ -6,6 +6,8 @@ export { readViewportRect, type ViewportRect } from '~/lib/visualViewport'
 export interface PopoverPositionOptions {
   /** 'auto' = flip upward if clipped; 'above' = always position above trigger */
   placement?: 'auto' | 'above'
+  /** The edge of the anchor that the same edge of the popover lines up with: its left ('start', the default) or its right ('end'). */
+  align?: 'start' | 'end'
   /** Pixel gap between trigger and popover (default: 0) */
   offset?: number
   /** Additional horizontal shift in pixels after base positioning. */
@@ -20,14 +22,15 @@ export interface PopoverPositionOptions {
  * row's vertical band at the pointer's x.
  *
  * `DOMRect` satisfies this shape structurally, so an element anchor and a
- * pointer anchor run the same flip and clamp arithmetic below. Only these three
- * edges are read: the popover goes below `bottom` (flipping above `top` when
- * clipped), left-aligned to `left`.
+ * pointer anchor run the same flip and clamp arithmetic below. The popover goes
+ * below `bottom` (flipping above `top` when clipped), and it is aligned with
+ * `left`, or with `right` for `align: 'end'`.
  */
 export interface PopoverAnchorRect {
   top: number
   bottom: number
   left: number
+  right: number
 }
 
 export type PopoverAnchor = Element | PopoverAnchorRect
@@ -49,7 +52,7 @@ export function calcPopoverPosition(
   popover: HTMLElement,
   options: PopoverPositionOptions = {},
 ): { top: number, left: number, flipped: boolean } {
-  const { placement = 'auto', offset = 0, xOffset = 0, yOffset = 0 } = options
+  const { placement = 'auto', align = 'start', offset = 0, xOffset = 0, yOffset = 0 } = options
   const triggerRect = 'getBoundingClientRect' in anchor
     ? anchor.getBoundingClientRect()
     : anchor
@@ -98,8 +101,11 @@ export function calcPopoverPosition(
   }
 
   // --- Horizontal positioning ---
-  // Start aligned with trigger's left edge, then clamp to the visible viewport.
-  let left = clampToSpan(triggerRect.left, width, viewport.left, viewport.right)
+  // Start aligned with an edge of the trigger, then clamp to the visible viewport.
+  const alignedLeft = align === 'end'
+    ? triggerRect.right - width
+    : triggerRect.left
+  let left = clampToSpan(alignedLeft, width, viewport.left, viewport.right)
 
   top = clampToSpan(top + yOffset, height, viewport.top, viewport.bottom)
   left = clampToSpan(left + xOffset, width, viewport.left, viewport.right)

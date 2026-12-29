@@ -45,12 +45,14 @@ To start an agent at once with its default settings, open the arrow menu beside 
 
 The controls below the message box set how the agent runs. They depend on the agent and on the model:
 
-- **Agent and model:** search in the list, or select a recent model at its top.
-- **Effort:** how much the model thinks before it answers. A new agent uses the effort of its own configuration. See [effort](/docs/agents/chat/#effort).
-- **Mode:** how the agent works, for example a plan mode. For most agents, the mode also decides what the agent does without a question. See [the mode of a new agent](/docs/agents/permissions/#what-a-new-agent-can-do).
+- **Agent and model:** search in the list, or select a recent model at its top. If you set a default agent and model in [launch defaults](/docs/agents/permissions/#launch-defaults), a fresh launcher selects them automatically when installed on the target Worker.
+- **Effort:** how much the model thinks before it answers. A new agent uses your launch default effort when set, or its own configuration otherwise. See [effort](/docs/agents/chat/#effort).
+- **Mode:** how the agent works, for example a plan mode. For most agents, the mode also decides what the agent does without a question. A new agent starts with your [launch defaults](/docs/agents/permissions/#launch-defaults) permissions.
 - **More Agent Options** (the **…** button): **Smart permissions**, **Bypass permissions**, and the other settings of the agent. In a narrow tile, and for some agents, the mode is here too.
 
-You can change all of these later in the chat, except the agent itself.
+The button **No Role**, above the message box, gives the agent a [role](/docs/workspace/shared-memory/#give-an-agent-a-role), such as "Reviewer", from your account or from `.leapmux/conf/roles.yaml` in the repository. The button appears when at least one role exists, or while the shared memory is on. A role has instructions for the agent and picks the first listed agent that works on the machine; click an entry under **Agents of** `<role>` in the role menu to choose another agent of the role.
+
+You can change all of these later, except the agent itself. The role is in the menu of the tab, and the other settings are in the chat.
 
 ## Start several agents from one draft
 
@@ -58,7 +60,7 @@ You can change all of these later in the chat, except the agent itself.
 Turn on Keep Draft in the launcher to start several agents in the background, one after another, from the same folder and settings.
 {{< /tip-of-the-day >}}
 
-**Keep Draft** needs a workspace. The first launcher, with the heading **Start a Workspace**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
+**Keep Draft** needs a workspace. The launcher that creates a workspace, with the heading **Start Working**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
 
 1. Select **Keep Draft** before you send.
 2. Type the first task, and click **Send**. The agent starts in a tab in the background. The launcher stays open with an empty message box, and it keeps the folder, the agent, and the settings.
@@ -88,12 +90,14 @@ Hermes, Pi, and Grok Build work in one folder only. When you select Hermes or Pi
 ## Work without a project
 
 {{< tip-of-the-day >}}
-Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.
+Click Scratch in the launcher to give an agent or a terminal a new folder for a quick experiment.
 {{< /tip-of-the-day >}}
 
-To try something without a project, open the launcher's folder list and choose **Use Scratch Folder**. LeapMux creates a new scratch folder for the agent and clears your previous folder selection.
+A scratch folder is a new folder that LeapMux creates for one agent or one terminal. Click **Scratch** beside the folder in the launcher. This clears the folders that you selected. If you had added folders or changed the Git mode, a message offers **Undo**. To use a folder of your own again, click **Scratch** a second time.
 
-The files stay on that machine after you close the agent, and also after you delete its workspace. To find them again, click **View Folders** in the message that appears when you close the agent, or choose **Previous Scratch Folders** in the folder list. LeapMux never deletes these files. Delete the folder yourself when you no longer need it.
+The files stay on that machine after you close the tab. To find them again, click **View Folders** in the message that appears when you close the tab, or choose **Previous Scratch Folders** in the folder list. The list shows the age of each folder.
+
+For tabs that you open yourself, LeapMux deletes a scratch folder only when you ask for it. Click **Delete** beside the folder in **Previous Scratch Folders**, or select the checkbox when you [delete the workspace](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it). Both delete every file in the folder, and you cannot undo it. For a scratch folder created by an [Automation run](/docs/automations/runs/#cleanup-of-old-runs), automatic cleanup deletes the folder with the run unless you took over or pinned the tab.
 
 The new folder contains a `.leapmux` folder. LeapMux uses it to recognize the scratch folder when you reopen it. If a tool needs an empty folder, create a subfolder for it.
 
@@ -108,8 +112,9 @@ Click **Options** in the row above the message box for the settings that most la
 - **Placement:** **Top-level**, or **Child tab** to open the agent under another tab.
 - **Title:** the name of the tab. LeapMux suggests one.
 - **Resume an existing session:** continue an earlier conversation. See [Resume an old session](/docs/agents/restart-and-fork/#resume-an-old-session).
+- **Start without the memory of the workspace:** the agent gets neither the instructions nor the entries of this workspace. Use it for an independent opinion. The agent still gets those of the repository, of its role, and of the level **You**, and it can read the others with a command. The checkbox appears while the [shared memory](/docs/workspace/shared-memory/) is on, but not in the launcher of a new workspace.
 
-Muse Code adds **Workspace trust** here, which decides whether it loads the configuration of the project.
+Muse Code adds **Folder trust** here, which decides whether it loads the configuration of the project.
 
 ## Start an agent from the command line
 
@@ -127,7 +132,7 @@ This command creates a worktree of the repository `~/src/shop` for the branch `f
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-The result shows the ID of the agent. Other commands, such as `leapmux agent send`, take this ID. See [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) for all flags.
+Add `--role <role>` to give the agent a role, and `--role-agent <number>` to pick a specific agent from its list. `leapmux agent open --role <role>` prints a note on stderr with the program, model, effort, permissions, options, and machine that started. The result shows the ID of the agent. Other commands, such as `leapmux agent send`, take this ID. See [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) for all flags.
 
 ## Related
 

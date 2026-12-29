@@ -3,9 +3,10 @@ import type { Component } from 'solid-js'
 /**
  * Where a setting's value lives. `dual` settings have a browser-tier
  * override over an account-tier default (the scope chip picks the tier the
- * control edits). Hub rows use admin RPCs. Destination rows edit the selected OS accounts.
+ * control edits). Hub rows use admin RPCs. Destination rows edit the selected OS accounts. An action
+ * row holds no value, so it shows no tier.
  */
-export type SettingScope = 'browser' | 'account' | 'dual' | 'hub' | 'destination'
+export type SettingScope = 'browser' | 'account' | 'dual' | 'hub' | 'destination' | 'action'
 
 /**
  * The bespoke editors that render a whole setting beyond one scalar control.
@@ -34,6 +35,7 @@ export const CUSTOM_EDITOR_IDS = [
   'theme',
   'terminalTheme',
   'syntaxTheme',
+  'launchDefaults',
   'agents',
   'devtools',
   'desktopLocalWorker',
@@ -41,6 +43,10 @@ export const CUSTOM_EDITOR_IDS = [
   'desktopSshAuth',
   'usageWorkerConfig',
   'usagePriceOverrides',
+  'memorySwitch',
+  'memoryImport',
+  'memoryMachines',
+  'memoryEntries',
 ] as const
 
 export type CustomEditorId = typeof CUSTOM_EDITOR_IDS[number]
@@ -211,7 +217,7 @@ export interface SettingRowModel {
   binding: SettingBinding
 }
 
-export type CategoryId = 'agents' | 'devtools' | 'appearance' | 'notifications' | 'chat' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
+export type CategoryId = 'agents' | 'devtools' | 'appearance' | 'notifications' | 'chat' | 'memory' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
 
 /**
  * A component rendering the whole-setting editor for a CustomEditorId.

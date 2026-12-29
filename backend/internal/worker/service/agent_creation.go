@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
@@ -172,45 +174,51 @@ func (svc *Service) prepareForkSource(
 // agentFromSettings builds a fresh launch from one snapshot of the source row.
 // The picker omits private options such as Pi's underlying model provider.
 // Keep the original request intact so a publication retry keeps its identity.
-func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) *leapmuxv1.OpenAgentRequest {
+func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) (*leapmuxv1.OpenAgentRequest, sql.NullString) {
 	sourceID := strings.TrimSpace(r.GetSettingsSourceAgentId())
 	if sourceID == "" {
 		sendInvalidArgument(sender, "settings_source_agent_id is required")
-		return nil
+		return nil, sql.NullString{}
 	}
 	if !proto.Equal(r, &leapmuxv1.OpenAgentRequest{Creation: r.Creation, SessionSource: r.SessionSource}) {
 		sendInvalidArgument(sender, "cannot combine a settings source with other launch settings or initial input")
-		return nil
+		return nil, sql.NullString{}
 	}
 	source, err := svc.readOpenAgentForLaunch(sourceID)
 	if errors.Is(err, errAgentClosedDuringLaunch) || errors.Is(err, errAgentArchivedDuringLaunch) {
 		sendCreationRefused(sender, "the source agent is unavailable")
-		return nil
+		return nil, sql.NullString{}
 	}
 	if err != nil {
 		slog.Error("failed to read source agent settings", "agent_id", sourceID, "error", err)
 		sendInternalError(sender, "failed to read source agent settings")
-		return nil
+		return nil, sql.NullString{}
 	}
 	if source.ParentAgentID.Valid {
 		sendCreationRefused(sender, "a subagent transcript has no independent launch settings")
-		return nil
+		return nil, sql.NullString{}
 	}
 	dirs, err := storedAgentDirectories(source)
 	if err != nil {
 		sendCreationRefused(sender, err.Error())
-		return nil
+		return nil, sql.NullString{}
 	}
 	return &leapmuxv1.OpenAgentRequest{
-		Creation:       r.Creation,
-		AgentProvider:  source.AgentProvider,
-		WorkingDir:     dirs.WorkingDir,
-		AdditionalDirs: dirs.AdditionalDirs,
-		Options:        svc.optionValuesForAgent(&source),
-	}
+		Creation: r.Creation,
+		Launch: &leapmuxv1.AgentLaunch{
+			AgentProvider:          source.AgentProvider,
+			WorkingDir:             dirs.WorkingDir,
+			AdditionalDirs:         dirs.AdditionalDirs,
+			Options:                svc.optionValuesForAgent(&source),
+			RoleId:                 &source.RoleID,
+			WithoutWorkspaceMemory: &source.WithoutWorkspaceMemory,
+		},
+	}, source.RepositoryRoleInstructions
 }
 
-func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter, op *creationOperation) {
+// prepareAgentCreation validates a creation and stores it. firstInput is the kind of the first input,
+// which no request can state (see openAgentWithInput).
+func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, firstInput leapmuxv1.AgentInputKind, sender channel.ResponseWriter, op *creationOperation) {
 	if svc.refuseIfShuttingDown(sender) {
 		return
 	}
@@ -222,12 +230,68 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, "the launch request exceeds the Worker message size limit")
 		return
 	}
-	if _, copySettings := r.GetSessionSource().(*leapmuxv1.OpenAgentRequest_SettingsSourceAgentId); copySettings {
-		r = svc.agentFromSettings(r, sender)
+	_, copySettings := r.GetSessionSource().(*leapmuxv1.OpenAgentRequest_SettingsSourceAgentId)
+	if r.Launch == nil && !copySettings {
+		sendInvalidArgument(sender, "launch is required")
+		return
+	}
+	if r.GetRoleAgent() != nil && r.GetLaunch().GetRoleId() == "" {
+		sendInvalidArgument(sender, "role_agent requires launch.role_id")
+		return
+	}
+	// A role that the request states must exist. An agent can also get the role of its source, and that
+	// one can be gone, because a role without an object gives nothing.
+	var (
+		role                 *leapmuxv1.MemoryRole
+		repoRoleInstructions sql.NullString
+	)
+	if roleID := r.GetLaunch().GetRoleId(); roleID != "" {
+		var err error
+		roleDir := svc.roleDirectoryForLaunch(ctx, caller.UserID, r.GetLaunch())
+		if role, err = svc.memoryRole(ctx, roleID, roleDir); err != nil {
+			sendMemoryError(sender, "read the role of a new agent", err)
+			return
+		}
+		if memory.RepositoryRoleName(roleID) != "" {
+			repoRoleInstructions = sql.NullString{String: role.GetInstructions(), Valid: true}
+		}
+	}
+	applyDefaults := !copySettings && r.GetSessionSource() == nil && firstInput != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION
+	var (
+		launchDef        *leapmuxv1.LaunchDefault
+		fallbackProvider leapmuxv1.AgentProvider
+	)
+	getHere := svc.lazyRoleWorker(ctx)
+	if applyDefaults {
+		launchDef = svc.launchDefault(ctx, caller, launchDefaultNewAgent)
+		if r.GetLaunch().GetAgentProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+			fallbackProvider = resolveDefaultProvider(launchDef, getHere)
+		}
+	}
+	var rolePreset leapmuxv1.PermissionPresetKind
+	var roleSetsPermissions bool
+	var roleCatalog *cachedProviderCatalog
+	clonedRequest := false
+	if copySettings {
+		r, repoRoleInstructions = svc.agentFromSettings(r, sender)
 		if r == nil {
 			return
 		}
+	} else if role != nil {
+		// An Automation stores its permissions when saved; a later role change never adds permissions to a run.
+		ignoreRolePermissions := firstInput == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION
+		choices, err := svc.choicesOfRole(ctx, role, r.GetLaunch(), r.GetRoleAgent(), ignoreRolePermissions, fallbackProvider, getHere)
+		if err != nil {
+			sendMemoryError(sender, "read the choices of a role", err)
+			return
+		}
+		r = proto.CloneOf(r)
+		clonedRequest = true
+		roleSetsPermissions = choices.setsPermissions
+		roleCatalog = choices.catalog
+		r.Launch.AgentProvider, r.Launch.Options, rolePreset = choices.provider, mergeOptions(r.Launch.Options, choices.options), choices.preset
 	}
+	launch := r.GetLaunch()
 	hasInitialInput := r.InitialMessage != nil || len(r.GetInitialAttachments()) > 0
 	if !hasInitialInput && strings.TrimSpace(r.GetInitialMessageId()) != "" {
 		sendInvalidArgument(sender, "initial_message_id requires initial_message or initial_attachments")
@@ -248,18 +312,27 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// The provider resolves this handle once. Its canonical value is
 	// the pending claim and the provider's resume argument. The confirmed
 	// session column stays empty until the provider reports its identity.
-	agentProvider := agent.ProviderOrDefault(r.GetAgentProvider())
-	if kind := r.GetPreferredPermissionPreset(); kind != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
-		if kind != agent.PermissionPresetSmart {
-			sendInvalidArgument(sender, "Smart is the only preferred permission preset")
-			return
-		}
-		if r.GetPermissionPreset() != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
-			sendInvalidArgument(sender, "choose either a required or preferred permission preset")
-			return
+	agentProvider := agent.ProviderOrDefault(cmp.Or(launch.GetAgentProvider(), fallbackProvider))
+	if applyDefaults {
+		if withDefaults, changed := svc.applyDefaultModelAndEffort(ctx, launchDef, agentProvider, launch.GetOptions(), nil, launch.GetDefaultOptions(), roleCatalog); changed {
+			if !clonedRequest {
+				r = proto.CloneOf(r)
+				launch = r.GetLaunch()
+			}
+			launch.Options = withDefaults
 		}
 	}
-	if r.Scratch && (r.WorkingDir != "" || len(r.AdditionalDirs) > 0 || r.CheckoutPinId != "" || r.GitSetup != nil || r.SessionSource != nil) {
+	if launch.GetDefaultPermissions() && (launch.GetPermissionPreset() != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED || hasPermissionOption(svc.Agents.Registry(), agentProvider, launch.GetOptions())) {
+		sendInvalidArgument(sender, "choose either default permissions or an explicit permission setting")
+		return
+	}
+	var preferredPreset leapmuxv1.PermissionPresetKind
+	if applyDefaults && !launch.GetDefaultPermissions() &&
+		launch.GetPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED &&
+		!hasPermissionOption(svc.Agents.Registry(), agentProvider, launch.GetOptions()) && !roleSetsPermissions {
+		preferredPreset = defaultPermissionToPreset(launchDef.GetPermission())
+	}
+	if launch.GetScratch() && (launch.WorkingDir != "" || len(launch.AdditionalDirs) > 0 || launch.CheckoutPinId != "" || launch.GitSetup != nil || r.SessionSource != nil) {
 		sendInvalidArgument(sender, "new Scratch folders cannot use a directory, pin, Git setup or existing session")
 		return
 	}
@@ -302,8 +375,11 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// name, so it joins the requested options before the defaults fill the
 	// rest and before the validation below reads them. A preset that the
 	// provider does not offer fails the request before any work starts.
-	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), r.GetOptions())
+	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, cmp.Or(launch.GetPermissionPreset(), rolePreset), launch.GetOptions())
 	if err != nil {
+		if rolePreset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+			err = fmt.Errorf("the role %q: %w", role.GetName(), err)
+		}
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
@@ -342,12 +418,19 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	agentID := r.GetCreation().GetTabId()
 	agent.TraceStartupPhase(agentID, "handler_begin")
 
-	pin, err := svc.verifyCheckoutPin(ctx, caller.UserID, r.GetCheckoutPinId(), r.GetWorkingDir())
+	statedRun, err := svc.encodeStatedRun(ctx, caller)
+	if err != nil {
+		slog.Error("failed to resolve automation run of caller", "agent_id", agentID, "error", err)
+		sendInternalError(sender, "failed to verify the caller")
+		return
+	}
+
+	pin, err := svc.verifyCheckoutPin(ctx, caller.UserID, launch.GetCheckoutPinId(), launch.GetWorkingDir())
 	if err != nil {
 		sendCreationRefused(sender, err.Error())
 		return
 	}
-	roots, err := svc.resolveAgentDirectories(ctx, caller, r, pin)
+	roots, err := svc.resolveAgentDirectories(ctx, caller, r, agentProvider, pin)
 	if err != nil {
 		sendValidationError(sender, err)
 		return
@@ -363,7 +446,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// Branch changes and worktree creation run in runAgentStartup.
 	destination := &directoryGuards{}
 	defer func() { destination.close() }()
-	plan, gmErr := svc.validateLaunchGitMode(ctx, roots.WorkingDir, r.GetGitSetup(), roots.guards, destination)
+	plan, gmErr := svc.validateLaunchGitMode(ctx, roots.WorkingDir, launch.GetGitSetup(), roots.guards, destination)
 	if gmErr != nil {
 		sendGitCreationValidationError(sender, gmErr)
 		return
@@ -374,8 +457,8 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// permission preset), filled with provider defaults for any missing
 	// well-known and provider-specific ids.
 	hasExistingSession := resumeSessionID != "" || forkSourceAgentID != ""
-	launch := resolveLaunchOptions(svc.Agents.Registry(), requested, agentProvider, hasExistingSession)
-	options := launch.Options
+	resolved := resolveLaunchOptions(svc.Agents.Registry(), requested, agentProvider, hasExistingSession)
+	options := resolved.Options
 	// Reject a spawn whose EXPLICITLY-requested permission mode isn't valid for the provider, so a
 	// typo'd --permission-mode fails fast with a clear error instead of reaching the provider and
 	// dying at startup (Claude fails startup on a bad set_permission_mode). Model and effort are
@@ -394,7 +477,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			sendInvalidArgument(sender, attachErr.Error())
 			return
 		}
-		if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, r.GetInitialMessage(), stagedAttachments); err != nil {
+		if err := inputqueue.ValidateContent(firstInput, r.GetInitialMessage(), stagedAttachments); err != nil {
 			sendInvalidArgument(sender, err.Error())
 			return
 		}
@@ -433,12 +516,13 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		return
 	}
 	var scratch *scratchAllocation
-	if r.Scratch {
+	if launch.GetScratch() {
 		scratch, err = svc.createScratchFolder(ctx, caller.UserID)
 		if err != nil {
 			sendCreationRefused(sender, err.Error())
 			return
 		}
+		op.scratch = scratch
 		defer scratch.finish(op)
 		roots.ScratchID = scratch.row.ScratchID
 		plan.WorkingDir = scratch.path
@@ -529,11 +613,13 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sessionInit = agent.ResumeSession(resumeSessionID)
 	}
 	runtime := &agentCreationRuntime{
-		Startup:      intent,
-		Directories:  roots.Selection,
-		Session:      sessionInit,
-		Options:      options,
-		DefaultedIDs: launch.DefaultedIDs,
+		Startup:         intent,
+		Directories:     roots.Selection,
+		Session:         sessionInit,
+		Options:         options,
+		DefaultedIDs:    resolved.DefaultedIDs,
+		RolePreset:      rolePreset,
+		PreferredPreset: preferredPreset,
 	}
 
 	if forkPrep != nil {
@@ -561,18 +647,25 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
 			OpenedByAgents:        caller.Agents,
+			OpenedByRun:           statedRun,
+			WorkspaceID:           r.GetCreation().GetPlacement().GetWorkspaceId(),
+
+			RoleID:                     launch.GetRoleId(),
+			RepositoryRoleInstructions: repoRoleInstructions,
+			WithoutWorkspaceMemory:     launch.GetWithoutWorkspaceMemory(),
 		}
 		if forkPrep != nil {
+			// An absent field means the one of the source. A present one counts also when it is empty or false.
+			if launch.RoleId == nil {
+				params.RoleID = forkPrep.source.RoleID
+				params.RepositoryRoleInstructions = forkPrep.source.RepositoryRoleInstructions
+			}
+			params.WithoutWorkspaceMemory = *cmp.Or(launch.WithoutWorkspaceMemory, &forkPrep.source.WithoutWorkspaceMemory)
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
 				return err
 			}
 		} else {
 			if err := svc.createAgentRecordWithTranscriptUsing(ctx, q, params, resumeSessionID); err != nil {
-				return err
-			}
-		}
-		if scratch != nil {
-			if err := q.InsertScratchFolder(ctx, scratch.row); err != nil {
 				return err
 			}
 		}
@@ -590,10 +683,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		if !hasInitialInput {
 			return nil
 		}
-		return svc.InputQueue.StageInitialMessage(ctx, tx, agentID, r.GetInitialMessageId(), r.GetInitialMessage(), stagedAttachments, initialSender)
+		return svc.InputQueue.StageInitialMessage(ctx, tx, agentID, r.GetInitialMessageId(), firstInput, r.GetInitialMessage(), stagedAttachments, initialSender)
 	}); err != nil {
 		// A commit failure leaves the outcome unknown. Retry through the durable creation record.
-		if errors.Is(err, errNativeSessionAlreadyOpen) {
+		if _, ended := errors.AsType[*rpcStatusError](err); ended || errors.Is(err, errNativeSessionAlreadyOpen) {
 			sendCreationRefused(sender, err.Error())
 			return
 		}
@@ -644,11 +737,24 @@ type agentCreationRuntime struct {
 	Session        agent.SessionInit
 	Options        OptionMap
 	DefaultedIDs   map[string]bool
+	// RolePreset is the permission preset of the role, when the request states no permissions.
+	RolePreset leapmuxv1.PermissionPresetKind `json:",omitempty"`
+	// PreferredPreset is the user's preferred permission preset, when neither the request nor the
+	// role states permissions.
+	PreferredPreset leapmuxv1.PermissionPresetKind `json:",omitempty"`
 }
 
 func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) {
+	svc.openAgentWithInput(ctx, caller, r, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, sender)
+}
+
+// openAgentWithInput is handleOpenAgent with the kind of the first input. Only the Worker itself states
+// one: the engine of the Automations opens the agent of a run with AGENT_INPUT_KIND_AUTOMATION. The
+// kind is a parameter and no member of OpenAgentRequest, so no client can choose it. The stored creation
+// does not need it, because the agent and its first input enter the database together.
+func (svc *Service) openAgentWithInput(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, firstInput leapmuxv1.AgentInputKind, sender channel.ResponseWriter) {
 	svc.coordinateCreation(ctx, caller, r, r.GetCreation(), leapmuxv1.TabType_TAB_TYPE_AGENT, sender, func(op *creationOperation, writer channel.ResponseWriter) {
-		svc.prepareAgentCreation(op.coordinator.ctx, caller, op.request.(*leapmuxv1.OpenAgentRequest), writer, op)
+		svc.prepareAgentCreation(op.coordinator.ctx, caller, op.request.(*leapmuxv1.OpenAgentRequest), firstInput, writer, op)
 	})
 }
 
@@ -776,12 +882,16 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 		opts.ForkSourceAgentID = row.ForkedFromAgentID
 	}
 	opts.Options = runtime.Options
-	request := op.request.(*leapmuxv1.OpenAgentRequest)
-	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())
-	opts.PreferredPermissionPreset = svc.Agents.Registry().PreferredPermissionPreset(row.AgentProvider, request.GetPreferredPermissionPreset(), request.GetOptions())
+	launch := op.request.(*leapmuxv1.OpenAgentRequest).GetLaunch()
+	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, cmp.Or(launch.GetPermissionPreset(), runtime.RolePreset))
+	opts.PreferredPermissionPreset = svc.Agents.Registry().PreferredPermissionPreset(row.AgentProvider, runtime.PreferredPreset, launch.GetOptions())
 	opts.NewSessionDefaultOptionIDs = runtime.DefaultedIDs
 	opts.ExtraEnv = remoteEnvs
-	response := &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication}
+	response := &leapmuxv1.OpenAgentResponse{
+		Agent:            svc.agentToProto(&row, svc.agentLivenessOf(&row), nil),
+		Publication:      publication,
+		PermissionPreset: cmp.Or(opts.RequiredPermissionPreset.GetKind(), opts.PreferredPermissionPreset.GetKind()),
+	}
 	if err := op.handoff(handle, func() { go svc.runAgentStartup(startupCtx, row, runtime.Startup.Plan, opts, handle) }); err != nil {
 		sendCreationError(sender, err)
 		return

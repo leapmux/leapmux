@@ -100,7 +100,7 @@ rows:
     cmux: "`cmux` CLI, a socket API, an MCP server, automations, and SDKs"
     t3-code: "`t3 thread` CLI, an MCP server, webhooks, scheduled tasks, and workflows (Labs)"
     paseo: "`paseo` CLI, a TypeScript SDK, an MCP server, plugins, schedules, and Paseo Hub triggers"
-    leapmux: "`leapmux` CLI with waits, JSON output, and an event stream, and Agent Skills"
+    leapmux: "`leapmux` CLI with waits, JSON output, and an event stream, scheduled and check-driven Automations, and Agent Skills"
   - concept: "Agents"
     tmux: "Any CLI in a pane"
     orca: "42 agents set up in advance, 20 of them with a structured chat, and any CLI in a terminal"

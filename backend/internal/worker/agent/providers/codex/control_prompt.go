@@ -21,6 +21,9 @@ const (
 	codexDecisionCancel  = "cancel"
 )
 
+// codexApprovalKindCommand is the kind of a command approval that asks to run a command.
+const codexApprovalKindCommand = "command"
+
 // The keys of the two decisions that carry a policy amendment. Such a decision
 // is an object with exactly one of these keys, and the answer sends the object
 // back as Codex offered it.
@@ -162,8 +165,148 @@ func (codexProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	case request.toolName == contracts.CodexControlToolPlanModePrompt:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{}}}
 	default:
-		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: codexPermissionPrompt(request)}}
+		permission := codexPermissionPrompt(request)
+		switch request.method {
+		case contracts.CodexMethodFileChangeRequestApproval:
+			permission.FileChanges = codexFileChanges(input, request)
+		case contracts.CodexMethodPermissionsRequestApproval:
+			permission.Call = codexPermissionsCall(permission.GetInputJson(), request.rawParams)
+		default:
+			// The prompt of a method that nobody knows shows a command also, when the params have one.
+			permission.Call = codexCommandCall(request.rawParams)
+		}
+		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 	}
+}
+
+// codexApprovalFields are the params of an approval that say nothing about what it allows, or that the options show.
+var codexApprovalFields = []string{"threadId", "turnId", "itemId", "approvalId", "startedAtMs", "availableDecisions"}
+
+// codexOtherParams returns the params of an approval that its prompt does not show. The caller takes the ones that only
+// its own method has.
+func codexOtherParams(params json.RawMessage) *providerkit.OrderedObject {
+	rest := providerkit.ReadOrderedObject(params)
+	rest.Delete(codexApprovalFields...)
+	for _, shown := range []string{"reason", "cwd"} {
+		rest.TakeString(shown)
+	}
+	if environment, _ := providerkit.RawString(rest.Get("environmentId")); environment == codexLocalEnvironment {
+		rest.Delete("environmentId")
+	}
+	rest.DeleteEmpty()
+	return rest
+}
+
+// codexCommandCall returns what a command approval states beside its command, such as the host that a network approval
+// is about, or nil when it states nothing else.
+func codexCommandCall(params json.RawMessage) *leapmuxv1.PermissionCall {
+	rest := codexOtherParams(params)
+	if kind, _ := providerkit.RawString(rest.Get("kind")); kind == codexApprovalKindCommand {
+		rest.Delete("kind")
+	}
+	// They are the rules about a host that an option can remember.
+	rest.Delete("proposedNetworkPolicyAmendments")
+	command, _ := rest.TakeString("command")
+	if command != "" {
+		// They repeat the command.
+		rest.Delete("commandActions", "proposedExecpolicyAmendment")
+	}
+	text := rest.Text()
+	return providerkit.PermissionCall("", text, command == "" && text == "")
+}
+
+// codexPermissionsCall returns the requested permissions with everything else that the request states, or nil when it
+// states nothing else.
+func codexPermissionsCall(permissions string, params json.RawMessage) *leapmuxv1.PermissionCall {
+	rest := codexOtherParams(params)
+	// An answer grants only the permissions that the prompt shows (codexRequestedPermissions).
+	rest.TakeObject("permissions")
+	if len(rest.Keys()) == 0 {
+		return nil
+	}
+	all := providerkit.ReadOrderedObject(json.RawMessage(permissions))
+	all.MergeBeside(rest)
+	return &leapmuxv1.PermissionCall{InputJson: string(all.Encode())}
+}
+
+// codexLocalEnvironment is the environment of a call that runs on the machine of the agent.
+const codexLocalEnvironment = "local"
+
+// codexFileItemFields are the members of the item of a file change that say nothing about the change.
+var codexFileItemFields = []string{"type", "id", "status", "startedAtMs", "completedAtMs"}
+
+// codexFileChanges returns the changes that a file approval asks about. The approval states only the ID of its item, so
+// they come from the row of that item. The other params of the approval stand beside them, such as `grantRoot`: the
+// folder that the approval also opens for writes until the session ends.
+func codexFileChanges(input agent.ControlRequestInput, request codexControlRequest) *leapmuxv1.RequestedFileChanges {
+	rest := codexOtherParams(request.rawParams)
+	row, found := input.SpanRequest(providerkit.ObjectString(request.params, "itemId"))
+	if !found {
+		return &leapmuxv1.RequestedFileChanges{OtherArgumentsJson: rest.Text()}
+	}
+	item := providerkit.ReadOrderedObject(providerkit.RawFields(row.Original)[contracts.CodexItemEnvelope])
+	changes, isComplete := providerkit.ListedChanges(item.Get("changes"), codexFileChange)
+	if isComplete {
+		item.Delete("changes")
+	}
+	item.Delete(codexFileItemFields...)
+	item.DeleteEmpty()
+	rest.MergeBeside(item)
+	return &leapmuxv1.RequestedFileChanges{Changes: changes, OtherArgumentsJson: rest.Text()}
+}
+
+// codexFileChange reads one file of a file change: `{path, kind: {type, move_path}, diff}`. Codex sends the hunks of an
+// update, and the whole text of an added and of a deleted file. It does not check whether an added file exists, so an add
+// is a write.
+func codexFileChange(stated *providerkit.OrderedObject) *leapmuxv1.RequestedFileChange {
+	path, _ := stated.TakeString("path")
+	text, hasText := stated.TakeString("diff")
+	kind, _ := stated.TakeObject("kind")
+	change := &leapmuxv1.RequestedFileChange{Path: path}
+	operation, _ := kind.TakeString("type")
+	isWhole := operation == "add" || operation == "delete"
+	switch operation {
+	case "add":
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_WRITE
+	case "delete":
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_DELETE
+	case "update":
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT
+		if target, _ := kind.TakeString("move_path"); target != "" {
+			change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_MOVE
+			change.PreviousPath, change.Path = change.GetPath(), target
+		}
+	default:
+		// Nobody knows what this operation does, so its name must stay visible.
+		kind.Set("type", providerkit.JSONText(operation))
+	}
+	stated.KeepRest("kind", kind)
+	// An absent text is not an empty one, so the change then states none.
+	if isWhole && hasText {
+		change.Text = &leapmuxv1.RequestedFileChange_Whole{Whole: text}
+	} else if !isWhole && text != "" {
+		change.Text = &leapmuxv1.RequestedFileChange_Hunks{Hunks: text}
+	}
+	return change
+}
+
+// ShellCommandOf returns the command of a command approval, without the login shell that Codex puts
+// around it (codexCommandOfShell).
+//
+// A request with `networkApprovalContext` asks about a host, and a `kind` other than a command asks
+// about the input of a running command. An older Codex states no kind.
+func (codexProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	request := readCodexControlRequest(input.Payload)
+	if request.method != contracts.CodexMethodCommandExecutionRequestApproval || providerkit.RawPresent(request.params["networkApprovalContext"]) {
+		return "", false
+	}
+	if kind := request.params["kind"]; providerkit.RawPresent(kind) && providerkit.ObjectString(request.params, "kind") != codexApprovalKindCommand {
+		return "", false
+	}
+	if env := request.params["environmentId"]; providerkit.StatesValue(env) && providerkit.ObjectString(request.params, "environmentId") != codexLocalEnvironment {
+		return "", false
+	}
+	return codexCommandOfShell(providerkit.ObjectString(request.params, "command"))
 }
 
 // codexQuestionPrompt states questions.
@@ -319,7 +462,11 @@ func codexPermissionPrompt(request codexControlRequest) *leapmuxv1.PermissionPro
 // the requested set for the turn, grant it for the session, or grant nothing.
 func codexPermissionGrantOptions() []*leapmuxv1.PermissionOption {
 	return []*leapmuxv1.PermissionOption{
-		{OptionId: codexPermissionOptionTurn, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: codexLabelAllow},
+		{
+			OptionId: codexPermissionOptionTurn, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE,
+			// The grant also holds for the later calls of the turn, which its name does not say.
+			Name: codexLabelAllow, ScopeLabel: "this turn",
+		},
 		{
 			OptionId: codexPermissionOptionSession, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS,
 			Name: codexLabelAllowForSession, Scope: leapmuxv1.PermissionScope_PERMISSION_SCOPE_SESSION,

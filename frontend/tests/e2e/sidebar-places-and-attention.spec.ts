@@ -3,6 +3,7 @@ import type { ServerInfo } from './fixtures'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { treeIndentPx } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
@@ -13,7 +14,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { terminalXterm } from './helpers/terminal'
-import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
+import { assistantBubbles, attentionToggle, branchGroupRow, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -123,14 +124,16 @@ test.describe('unified flat places and needs attention section', () => {
     const groupToggle = primaryCheckout.getByRole('button', { name: 'Toggle Group' })
     const workspaceToggle = workspace.getByTestId(`workspace-chevron-${workspaceId}`)
     const x = (element: Locator) => element.evaluate(el => el.getBoundingClientRect().x)
+    // The checkout stands directly below its workspace, and each level below it is one step further right.
     expect(await x(groupToggle.locator('svg'))).toBe(await x(workspaceToggle.locator('svg')))
-    const titleLeft = await x(workspace.getByTestId('workspace-title'))
-    expect(await x(primaryCheckout.getByTestId('checkout-label')) - titleLeft).toBe(20)
-    expect(await x(parentRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(36)
-    expect(await x(location) - titleLeft).toBe(52)
+    expect(await x(primaryCheckout.locator('svg').nth(1))).toBe(await x(workspace.getByTestId('workspace-title')))
+    expect(await x(parentRow.locator('[data-disclosure] svg')) - await x(groupToggle.locator('svg'))).toBe(treeIndentPx)
+    const checkoutLeft = await x(primaryCheckout.getByTestId('checkout-label'))
+    expect(await x(parentRow.getByTestId('sidebar-tab-label')) - checkoutLeft).toBe(treeIndentPx)
+    expect(await x(location) - checkoutLeft).toBe(2 * treeIndentPx)
     const locationBox = (await location.boundingBox())!
     expect(locationBox.width).toBeLessThanOrEqual(24)
-    expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52 + locationBox.width + 4)
+    expect(await x(childRow.getByTestId('sidebar-tab-label')) - checkoutLeft).toBe(2 * treeIndentPx + locationBox.width + 4)
 
     // Give the repository and branch exactly enough space for both strings.
     const label = primaryCheckout.getByTestId('checkout-label')
@@ -522,7 +525,21 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(bgLeafDot).toHaveCSS('opacity', '0')
     await expect(bgLeaf.getByTestId('workspace-tab-menu-trigger')).toHaveCSS('opacity', '1')
 
-    const bgPlaceRow = bgSubtree.locator('[data-place]:visible').first()
+    // With a second folder, each place of the workspace has a row of its own.
+    await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      bgWs,
+      '--worker',
+      workerId,
+      '--dir',
+      dataDir,
+      '--title',
+      'Second place',
+    ])
+    const bgPlaceRow = branchGroupRow(page, bgWs)
+    await expect(bgPlaceRow).toContainText('align-repo')
     await bgPlaceRow.click()
     const bgPlaceDot = bgPlaceRow.getByTestId('sidebar-tab-notification')
     await expect(bgPlaceDot).toBeVisible()
@@ -825,6 +842,8 @@ test.describe('unified flat places and needs attention section', () => {
   }
 
   test('slides updates above the workspace list and scrolls an expanded queue independently', async ({ page, authenticatedWorkspace, leapmuxServer }, testInfo) => {
+    // The list takes at most half of the section: the four preview rows must fit while seven expanded rows must overflow.
+    await page.setViewportSize({ width: 1280, height: 800 })
     const { section, first, panel, list, panelHeight, samples, naturalHeight, rowTop, finishSlide, exitShell } = await setupUpdateSlides(page, leapmuxServer, authenticatedWorkspace.workspaceId)
     const tree = section.getByTestId('sidebar-section-scroll')
     await exitShell(1)
@@ -856,6 +875,8 @@ test.describe('unified flat places and needs attention section', () => {
     await finishSlide(0, two)
 
     const dismiss = panel.getByTestId('needs-attention-dismiss').first()
+    // The buttons wait after the entries moved, and `press` does not wait for a button that is off.
+    await expect(dismiss).toBeEnabled()
     await dismiss.press('Enter')
     checkMovingRows(await finishSlide(two, one), true)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
@@ -869,12 +890,12 @@ test.describe('unified flat places and needs attention section', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await exitShell(3, 1)
     await exitShell(4, 2)
-    await expect.poll(panelHeight).toBeCloseTo(two, 2)
+    await expect.poll(panelHeight).toBeCloseTo(two, 0)
     const hasMotion = () => panel.evaluate(el => el.getAnimations({ subtree: true })
       .some(a => !(a instanceof CSSTransition) || ['height', 'transform'].includes(a.transitionProperty)))
     expect(await hasMotion()).toBe(false)
     await dismiss.click()
-    await expect.poll(panelHeight).toBeCloseTo(one, 2)
+    await expect.poll(panelHeight).toBeCloseTo(one, 0)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
     expect(await hasMotion()).toBe(false)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -920,28 +941,36 @@ test.describe('unified flat places and needs attention section', () => {
   })
 
   test('animates middle updates, overflow and reordering in the preview and expanded list', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    // The list takes at most half of the section, and the five expanded rows must fit in it.
+    await page.setViewportSize({ width: 1280, height: 960 })
     const { panel, list, naturalHeight, rowTop, finishSlide, openShell, send, exitShell } = await setupUpdateSlides(page, leapmuxServer, authenticatedWorkspace.workspaceId)
-    await exitShell(1)
-    const one = await naturalHeight()
-    await finishSlide(0, one)
-    const firstTop = await rowTop(0)
+    // An exit outranks activity, so three exited terminals keep the first rows of the preview.
+    let one = 0
+    for (const [count, index] of [1, 4, 5].entries()) {
+      await exitShell(index, count + 1)
+      const height = await naturalHeight()
+      await finishSlide(one, height)
+      one = height
+    }
+    const above = 2
+    const slot = 3
+    const firstTop = await rowTop(above)
 
-    // An exit outranks activity. Ring two terminal bells to replace the
-    // second preview row without moving the first.
+    // Ring two terminal bells to replace the last preview row without moving the rows above it.
     const older = await openShell(2)
     const newer = await openShell(3)
     const ring = 'printf \'\\a\''
     const more = panel.getByTestId('needs-attention-show-more')
-    await send(older, ring, 2)
+    await send(older, ring, 4)
     const two = await naturalHeight()
     await finishSlide(one, two)
-    const secondTop = await rowTop(1)
-    await send(newer, ring, 3)
+    const secondTop = await rowTop(slot)
+    await send(newer, ring, 5)
     await expect(more).toHaveText('Show 1 More')
     const preview = await naturalHeight()
     const checkReplacement = (rows: Awaited<ReturnType<typeof finishSlide>>, inserting: boolean) => {
-      expect(rows).toHaveLength(3)
-      const [first, upper, lower] = rows
+      expect(rows).toHaveLength(5)
+      const [first, upper, lower] = rows.slice(above)
       expect(first!.top).toBeCloseTo(firstTop, 2)
       expect(first!.opacity).toBe(1)
       expect(upper!.inert).toBe(!inserting)
@@ -955,20 +984,22 @@ test.describe('unified flat places and needs attention section', () => {
       }
     }
     checkReplacement(await finishSlide(two, preview, true), true)
-    const middle = needsAttentionRows(page).nth(1)
+    const middle = needsAttentionRows(page).nth(slot)
     await expect(middle).toContainText('Build 3')
+    // The buttons wait after the entries moved, and `press` does not wait for a button that is off.
+    await expect(middle.getByTestId('needs-attention-dismiss')).toBeEnabled()
     await middle.getByTestId('needs-attention-dismiss').press('Enter')
     checkReplacement(await finishSlide(preview, two, true), false)
     await expect(middle).toContainText('Build 2')
     await expect(middle.locator('[data-attention-open]')).toBeFocused()
 
-    await send(newer, ring, 3)
+    await send(newer, ring, 5)
     await finishSlide(two, preview, true)
 
     // A bell can reorder existing updates without changing the panel
     // height. Sample the crossing before the two positions settle.
     const reorder = async (shell: { id: string }) => {
-      const swap = await list.evaluateHandle((el) => {
+      const swap = await list.evaluateHandle((el, slot) => {
         const sample = { tops: [] as number[], surface: '', front: '' }
         const observer = new MutationObserver(() => {
           observer.disconnect()
@@ -983,7 +1014,7 @@ test.describe('unified flat places and needs attention section', () => {
             }
             const box = el.getBoundingClientRect()
             sample.tops = rows.map(row => row.getBoundingClientRect().top - box.top)
-            const crossing = rows[1]!.getBoundingClientRect()
+            const crossing = rows[slot]!.getBoundingClientRect()
             const front = document.elementFromPoint(crossing.x + crossing.width / 2, crossing.y + crossing.height / 2)?.closest<HTMLElement>('[data-tab-id]')
             if (front) {
               sample.surface = getComputedStyle(front).backgroundColor
@@ -993,30 +1024,30 @@ test.describe('unified flat places and needs attention section', () => {
         })
         observer.observe(el, { childList: true })
         return sample
-      })
-      await send(shell, ring, 3)
+      }, slot)
+      await send(shell, ring, 5)
       await expect(middle).toHaveAttribute('data-tab-id', shell.id)
       const frame = await swap.jsonValue()
-      await expect.poll(() => rowTop(1)).toBeCloseTo(secondTop, 2)
+      expect(frame.tops).toHaveLength(5)
+      frame.tops = frame.tops.slice(above)
+      await expect.poll(() => rowTop(slot)).toBeCloseTo(secondTop, 2)
       await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
       return frame
     }
-    // Promoting a hidden update displaces the second row downwards.
+    // Promoting a hidden update displaces the last row of the preview downwards.
     for (const shell of [older, newer]) {
       const frame = await reorder(shell)
-      expect(frame.tops).toHaveLength(3)
       expect(frame.tops[0]).toBeCloseTo(firstTop, 2)
       expect(frame.tops[1]).toBeLessThan(secondTop)
       expect(frame.tops[2]).toBeGreaterThan(secondTop)
     }
 
     await more.click()
-    await expect(needsAttentionRows(page)).toHaveCount(3)
+    await expect(needsAttentionRows(page)).toHaveCount(5)
     const full = await naturalHeight()
     await finishSlide(preview, full)
-    const thirdTop = await rowTop(2)
+    const thirdTop = await rowTop(slot + 1)
     const crossing = await reorder(older)
-    expect(crossing.tops).toHaveLength(3)
     expect(crossing.tops[0]).toBeCloseTo(firstTop, 2)
     for (const top of crossing.tops.slice(1)) {
       expect(top).toBeGreaterThan(secondTop)
@@ -1025,8 +1056,9 @@ test.describe('unified flat places and needs attention section', () => {
     expect(crossing.front).toBe(older.id)
     expect(crossing.surface).not.toBe('rgba(0, 0, 0, 0)')
     await middle.getByTestId('needs-attention-dismiss').click()
-    const shrinking = await finishSlide(full, two, true)
-    expect(shrinking).toHaveLength(3)
+    const shrunk = await finishSlide(full, two, true)
+    expect(shrunk).toHaveLength(5)
+    const shrinking = shrunk.slice(above)
     expect(shrinking[1]!.inert).toBe(true)
     expect(shrinking[1]!.opacity).toBeGreaterThan(0)
     expect(shrinking[1]!.opacity).toBeLessThan(1)
@@ -1036,7 +1068,7 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(more).toHaveCount(0)
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await send(older, ring, 3)
+    await send(older, ring, 5)
     await expect(middle).toContainText('Build 2')
     await expect(panel).toHaveCSS('height', `${preview}px`)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)

@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 各ガイドでは、1つのタスクの手順を最初から最後まで説明します。LeapMuxでまだエージェントを起動したことがない場合は、「[クイックスタート](/docs/getting-started/quick-start/)」から始めてください。
@@ -23,6 +23,8 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 ## 自動化と運用 {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="オートメーションを作成する" icon="clock" subtitle="自分のマシンで、スケジュールに従って、またはチェックが失敗したときにエージェントを実行します。" >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="ロールを使って定期作業を自動化する" icon="sparkles" subtitle="リポジトリのロール、起動時のデフォルト、共有メモリ、オートメーションを組み合わせて、CI対応、ダイジェスト送信、プルリクエストのトリアージを自動化します。" >}}
   {{< card link="/docs/guides/run-in-ci/" title="CIからエージェントを実行する" icon="refresh" subtitle="CIジョブで、自分のマシンを使ってビルドし、エージェントからレビューを受けます。" >}}
   {{< card link="/docs/guides/host-a-hub/" title="自分のサーバーでHubを運用する" icon="server" subtitle="初期状態のLinuxサーバーから始めて、HTTPS、管理者、2つのWorkerを用意します。" >}}
   {{< card link="/docs/guides/build-an-app/" title="LeapMuxと連携するアプリを作る" icon="code" subtitle="独自のアプリを登録し、トークンを取得して、最初のAPI呼び出しを行います。" >}}

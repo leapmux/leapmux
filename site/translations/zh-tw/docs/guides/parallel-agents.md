@@ -3,7 +3,7 @@ title: "平行執行代理程式"
 description: "將一項工作分配給兩個代理程式，為每個代理程式提供專屬的 Git worktree，回答其問題、審查兩份結果、進行合併，最後完成清理。"
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 本指南將一項工作分配給兩個同時工作的代理程式。每個代理程式都有專屬的 Git worktree，也就是有自己分支的獨立資料夾，因此代理程式不會覆寫彼此的檔案。
@@ -63,7 +63,11 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-新的代理程式會以子分頁的形式，在協調代理程式下方開啟。協調代理程式會回答這些代理程式的一般問題、審查其變更，並在執行有風險的操作之前徵求您的同意。
+新的代理程式會以子分頁的形式，在協調代理程式下方開啟。協調代理程式會回答這些代理程式的一般問題、審查其變更，並在執行有風險的操作之前徵求您的同意。如果您定義了包含多個代理程式的[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，也可以使用該角色進行多方討論，比較不同方案：
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="一個代理程式將自己的 tile 分割為網格，並以子分頁啟動 3 個代理程式，各自使用專屬的 Git worktree。子分頁在側邊欄中顯示於該代理程式下方。每個子分頁中的代理程式都編輯一個檔案，第一個代理程式再回報其結果。" caption="一個代理程式啟動另外 3 個代理程式，等待其完成，並回報結果。" >}}
 
@@ -74,13 +78,13 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 啟動兩個代理程式，並儲存其 ID：
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart` 會減少代理程式提問的次數。如需說明，請參閱[權限與核准](/docs/agents/permissions/)。
+每個代理程式都會以您的[啟動預設值](/docs/agents/permissions/#launch-defaults)（預設為 **Smart** 權限）啟動，這會減少代理程式提問的次數。如需說明，請參閱[權限與核准](/docs/agents/permissions/)。
 
 等到每個代理程式完成工作，或需要您回應為止：
 

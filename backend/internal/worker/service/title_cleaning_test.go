@@ -143,8 +143,10 @@ func openAgentWithTitle(t *testing.T, title string) string {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		Title:      title,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+		},
+		Title: title,
 	}, w)
 
 	require.Empty(t, w.errors, "a title must never fail the RPC")

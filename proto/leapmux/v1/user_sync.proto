@@ -60,7 +60,8 @@ message UserSyncBootstrap {
 message UserSyncDelta {
   uint64 rev = 1;
   map<string, uint64> acked_client_seqs = 2;
-  // Present only for domains that changed since the subscriber's last delivered rev.
+  // Present for domains that changed since the subscriber's last delivered rev
+  // (sections may also accompany workspaces or layout changes).
   optional WorkspacesDelta workspaces = 3;
   optional SectionsDelta sections = 4;
   optional LayoutStateSnapshot layout = 5;

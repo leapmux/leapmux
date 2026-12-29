@@ -20,6 +20,7 @@ import { attachTerminalIme } from '~/lib/terminalIme'
 import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarStore } from '~/lib/terminalKeyBar'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
+import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { forgetTerminalInput, installTerminalTestHooks, recordTerminalInput } from './terminalTestHooks'
@@ -667,6 +668,8 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     notifyTerminalDeactivated(props.terminalId)
   }))
 
+  /** Somebody else has the focus on purpose: an open rename, or the place that selected this terminal. */
+  const leavesFocus = () => props.tabEditing?.() === true || contentYieldsFocus(props.terminalId)
   createEffect(on([onScreen, tileFocused], ([visible]) => {
     if (!visible)
       return
@@ -676,7 +679,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     let handedOff = false
     const tryClaimSoftKeyboard = () => {
-      if (!tileFocused() || props.tabEditing?.() || !hasPendingSoftKeyboardTransfer())
+      if (!tileFocused() || leavesFocus() || !hasPendingSoftKeyboardTransfer())
         return false
       // A modal creation dialog makes elements outside it inert while open.
       if (ref?.closest('dialog[open]') === null && document.querySelector('dialog[open]') !== null)
@@ -695,7 +698,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     // instead of dropping it before the next animation frame. If a modal
     // creation dialog is still tearing down in the same Solid batch, retry in
     // a microtask right after the batch closes the dialog.
-    if (!tryClaimSoftKeyboard() && tileFocused() && !props.tabEditing?.() && hasPendingSoftKeyboardTransfer()) {
+    if (!tryClaimSoftKeyboard() && tileFocused() && !leavesFocus() && hasPendingSoftKeyboardTransfer()) {
       let cancelled = false
       queueMicrotask(() => {
         if (!cancelled && onScreen())
@@ -708,7 +711,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     onCleanup(scheduleDeferredFrame(() => {
       // A rename can open after this frame is scheduled. Taking focus would commit it.
-      if (syncTerminalSize(instance) && !handedOff && tileFocused() && !props.tabEditing?.())
+      if (syncTerminalSize(instance) && !handedOff && tileFocused() && !leavesFocus())
         instance.terminal.focus()
     }))
   }))

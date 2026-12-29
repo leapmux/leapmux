@@ -3,7 +3,7 @@ title: "解決機器與網路問題"
 description: "解決機器顯示離線、Worker 無法註冊、SSH 連線失敗，以及 Hub 在反向代理後方無法運作的問題。"
 type: docs
 weight: 3
-source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
+source_blob: 1d51752091f28ba7c8454146abee1de3d23904e3
 ---
 
 如果 LeapMux 無法連線至您的某台機器，或 Hub 在反向代理後方無法運作，請參閱本頁。每個區段都從您看到的情況開始說明。
@@ -61,6 +61,8 @@ Worker 會保留其註冊資料，並再次嘗試。請先找出拒絕 Worker �
 2. **在機器上：**\ 執行 `leapmux daemon worker stop`。
 3. **在機器上：**\ 刪除資料目錄中的 `credentials.json`。資料目錄預設為 `~/.local/share/leapmux/worker`。
 4. 重新[註冊機器](/docs/machines/outbound-worker/)。
+
+請勿刪除 `worker.db`。此檔案包含您的工作空間標題與共享記憶。如果 LeapMux 在步驟 1 中要求您確認移除唯一的副本，請接受：您重新註冊該機器之後，該機器就會帶回其副本。
 
 ### Worker 未註冊 {#the-worker-is-unregistered}
 

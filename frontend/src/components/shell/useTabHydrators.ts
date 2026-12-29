@@ -25,9 +25,9 @@ const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()
  *
  * 1. `FILE` / `BROWSER` checkout roots (`readCheckoutRoots`), coalesced per
  *    `(workerId, workingDir)` once the tab payload has hydrated `workingDir`.
- * 2. `AGENT` `optionGroups` (`ListAgents`), loaded lazily only when an agent
- *    composer is visible (`isAgentOnScreen`) and `optionGroups` has not yet
- *    been populated by `AgentOptionGroupsChanged` on `FULL` `WatchEvents`.
+ * 2. `AGENT` `optionGroups` (`ListAgents`), loaded lazily only when something
+ *    on the screen needs them (`needsOptionCatalog`) and `optionGroups` has not
+ *    yet been populated by `AgentOptionGroupsChanged` on `FULL` `WatchEvents`.
  *
  * Agent metadata, terminal metadata, and file/image/artifact/browser payloads
  * are bootstrapped and maintained by `WatchWorkerPrivateEvents` (`M1-24`), so
@@ -51,10 +51,11 @@ export interface UseTabHydratorsOpts {
    */
   onlineWorkerIds?: () => ReadonlySet<string>
   /**
-   * Whether an agent tab is currently visible in a composer (`FULL`).
-   * When provided, lazy `optionGroups` loading runs only for visible agents.
+   * Whether something on the screen needs the option catalog of an agent: its
+   * composer, or an entry of the sidebar that offers its permission presets.
+   * When provided, lazy `optionGroups` loading runs only for these agents.
    */
-  isAgentOnScreen?: (tab: AgentTab) => boolean
+  needsOptionCatalog?: (tab: AgentTab) => boolean
   /**
    * In-flight settings axes for an agent, so a lazy `ListAgents` reply cannot
    * overwrite an optimistic edit the user made while the reply was in flight.
@@ -111,7 +112,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     if (tab.type !== TabType.AGENT || !tab.workerId || opts.metadata.get(tab.id)?.optionGroups !== undefined)
       return undefined
     const replayId = opts.catalogFallbackReplayId(tab.id, tab.workerId)
-    if (replayId === undefined || resolvedCatalogs[tabCatalogKey(tab)] === replayId || opts.isAgentOnScreen?.(tab) === false)
+    if (replayId === undefined || resolvedCatalogs[tabCatalogKey(tab)] === replayId || opts.needsOptionCatalog?.(tab) === false)
       return undefined
     return { tab, replayId }
   }

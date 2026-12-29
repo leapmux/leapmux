@@ -222,6 +222,31 @@ func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv
 	return prompt
 }
 
+// ShellCommandOf returns the command of an approval of the bash tool, from the start frame of its call.
+// The title of the approval can hold a shortened command, so it does not count.
+//
+// The approval itself must state its call. An older omp states none, and LeapMux then takes the one
+// call that runs (approvalCall), which can be another one than the call of the approval.
+func (ompProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	payload := readOmpControlPayload(input.Payload)
+	if !payload.isApproval() || approvalToolName(payload) != contracts.OhMyPiToolBash || strings.Contains(payload.text("title"), approvalSafetyChecks) {
+		return "", false
+	}
+	callID := payload.text(contracts.OhMyPiFrameFieldToolCallID)
+	frame := approvedCall(payload, input)
+	arguments, _, ok := approvalArgs(frame, contracts.OhMyPiToolBash)
+	if !ok || callID == "" || callID != rawText(frame[contracts.OhMyPiFrameFieldToolCallID]) {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(arguments)
+}
+
+// approvalToolName is the tool of a tool approval, from the first line of its title.
+func approvalToolName(payload ompControlPayload) string {
+	first, _, _ := strings.Cut(payload.text("title"), "\n")
+	return strings.TrimSpace(strings.TrimPrefix(first, contracts.OhMyPiApprovalDialogTitlePrefix))
+}
+
 // askInstruction is the instruction of the `ask` call that asks the form of
 // markup: the `i` argument of the call's start frame, which is the request's
 // source (dialogSource). It is "" when the source is no start frame of an `ask`
@@ -336,34 +361,82 @@ func approvalOptions() []*leapmuxv1.PermissionOption {
 // The Worker points the request at the start frame of the call when exactly
 // one call of the tool runs (approvalCall). The frame's arguments are
 // then the call's input, and its command wins over the title's, which omp
-// shortens.
+// shortens. Only `bash` runs a command: another tool can have an argument
+// `command`, or a text with such a line, and it can change a file.
 func approvalPrompt(payload ompControlPayload, input agent.ControlRequestInput) *leapmuxv1.PermissionPrompt {
-	first, body, _ := strings.Cut(payload.text("title"), "\n")
-	toolName := strings.TrimSpace(strings.TrimPrefix(first, contracts.OhMyPiApprovalDialogTitlePrefix))
-	command, rest := splitApprovalCommand(body)
+	_, body, _ := strings.Cut(payload.text("title"), "\n")
+	toolName := approvalToolName(payload)
+	isCommand := toolName == contracts.OhMyPiToolBash
+	command, rest := "", body
+	if isCommand {
+		command, rest = splitApprovalCommand(body)
+	}
 	permission := &leapmuxv1.PermissionPrompt{
 		Title:   toolName,
 		Reason:  strings.TrimSpace(rest),
 		Command: command,
 		Options: approvalOptions(),
 	}
-	if args, fields, ok := approvalArgs(input, toolName); ok {
+	args, fields, ok := approvalArgs(approvedCall(payload, input), toolName)
+	if ok {
 		permission.InputJson = string(args)
-		if argCommand := rawText(fields["command"]); argCommand != "" {
+		if argCommand := rawText(fields["command"]); isCommand && argCommand != "" {
 			permission.Command = argCommand
+		}
+	} else {
+		// omp shortens the command in the title, and it leaves arguments out.
+		permission.Call = &leapmuxv1.PermissionCall{Incomplete: true}
+	}
+	if permission.GetCommand() == "" {
+		permission.FileChanges = approvalFileTools.ChangesOf(toolName, args)
+		// Without the arguments, the title is the only place with the path.
+		if path := approvalPath(body); path != "" && permission.GetFileChanges() != nil && !ok {
+			permission.FileChanges.Changes = []*leapmuxv1.RequestedFileChange{{Path: path, Operation: leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT}}
 		}
 	}
 	return permission
 }
 
-// approvalArgs returns the arguments of the call that an approval asks
-// about, from the call's own start frame, and false when the request's
-// source is no start frame of the tool or states no arguments object.
-func approvalArgs(input agent.ControlRequestInput, toolName string) (json.RawMessage, map[string]json.RawMessage, bool) {
-	frame := providerkit.ReadSourceObject(input)
-	if frame == nil {
-		return nil, nil, false
+// approvalFileTools are omp's tools that work with files.
+var approvalFileTools = providerkit.FileTools{
+	Reads: []string{
+		contracts.OhMyPiToolRead, contracts.OhMyPiToolGlob, contracts.OhMyPiToolGrep, contracts.OhMyPiToolFind, contracts.OhMyPiToolAstGrep,
+	},
+	Changes: []string{contracts.OhMyPiToolEdit, contracts.OhMyPiToolApplyPatch, contracts.OhMyPiToolWrite},
+}
+
+// approvalPath returns the path that the first detail of an approval title states, as `File: <path>` for an edit and
+// as `Path: <path>` for a write.
+func approvalPath(body string) string {
+	first, _, _ := strings.Cut(body, "\n")
+	for _, label := range []string{"File: ", "Path: "} {
+		if path, found := strings.CutPrefix(first, label); found {
+			return path
+		}
 	}
+	return ""
+}
+
+// approvedCall returns the start frame of the call that an approval asks about, or nil when nobody knows it. The source
+// of the request is the one call of the tool that runs, which can be another one, so the call that the approval states
+// wins. The Worker returns the row of that call only when the request is certainly about it (agent.ControlRequestInput).
+func approvedCall(payload ompControlPayload, input agent.ControlRequestInput) map[string]json.RawMessage {
+	source := providerkit.ReadSourceObject(input)
+	callID := payload.text(contracts.OhMyPiFrameFieldToolCallID)
+	if callID == "" || callID == rawText(source[contracts.OhMyPiFrameFieldToolCallID]) {
+		return source
+	}
+	row, found := input.SpanRequest(callID)
+	if !found {
+		return nil
+	}
+	return providerkit.RawFields(row.Original)
+}
+
+// approvalArgs returns the arguments of the call that an approval asks
+// about, from the call's own start frame, and false when the frame is no
+// start frame of the tool or states no arguments object.
+func approvalArgs(frame map[string]json.RawMessage, toolName string) (json.RawMessage, map[string]json.RawMessage, bool) {
 	if rawText(frame["type"]) != contracts.OhMyPiEventToolExecutionStart ||
 		rawText(frame[contracts.OhMyPiFrameFieldToolName]) != toolName {
 		return nil, nil, false

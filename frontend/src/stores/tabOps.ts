@@ -2,7 +2,7 @@ import type { ArtifactViewerTabType, ArtifactViewMode, BaseTab, FileDiffBase, Fi
 import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutState } from '~/lib/layout'
+import type { LayoutCommandOutcome, LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch, createComputed, untrack } from 'solid-js'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -484,6 +484,17 @@ export function emitMoveTabToWorkspace(
       onDetachedLinks(detachedCount)
   })
   return 1
+}
+
+/**
+ * Move one tab to the end of a tile, also in another workspace, and wait for the answer of
+ * the Hub. The move clears each parent link that then crosses two workspaces.
+ */
+export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string): Promise<LayoutCommandOutcome> {
+  const bridge = getLayoutBridge()
+  if (!bridge)
+    return { kind: 'rejected', reason: new Error('The layout is not connected.') }
+  return bridge.commit(makeMoveTabCommand(tab.type, tab.id, tileId, true))
 }
 
 export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {

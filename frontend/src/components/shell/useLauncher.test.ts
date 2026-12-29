@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import { createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
@@ -12,12 +13,13 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { GitMode } from '~/hooks/useGitModeState'
+import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
+import { newMemoryTask } from '~/stores/memoryTask'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
@@ -90,6 +92,7 @@ function setup(first: string, tile: string) {
   })
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
+  const [activeWorkspace, setActiveWorkspace] = createSignal<string | null>(first)
   const onDraftClosed = vi.fn()
   const closedTabs = createClosedTabStore()
   const onDismissUndoToast = vi.fn()
@@ -104,7 +107,7 @@ function setup(first: string, tile: string) {
     layout: stores.layoutStore,
     focusTile,
     creation,
-    activeWorkspace: () => first,
+    activeWorkspace,
     writable: id => sectionStore.state.items.some(item => item.workspaceId === id && item.sectionId === 'live'),
     ready: () => sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error,
     retry: () => void loader.loadSections(),
@@ -145,6 +148,7 @@ function setup(first: string, tile: string) {
     list,
     browser,
     ensureWorkspace,
+    setActiveWorkspace,
     onDraftClosed,
     closedTabs,
     onDismissUndoToast,
@@ -630,6 +634,22 @@ describe('launch eligibility', () => {
     )
   }))
 
+  it.each([
+    ['selects the first tab of the workspace that the launch opened', (first: string) => first, true],
+    ['leaves the user in the workspace that they opened during the creation', () => 'other', false],
+    ['leaves the user in the launcher that they opened during the creation', () => null, false],
+  ])('%s', (_label, activeAfter, select) => withLauncher(async ({ first, launcher, drafts, browser, ensureWorkspace, setActiveWorkspace }) => {
+    ensureWorkspace.mockImplementationOnce(async () => {
+      setActiveWorkspace(activeAfter(first))
+      return { workspaceId: first, tileId: 'tile-new' }
+    })
+    const welcome = launcher.welcomeDraft()
+    launcher.changeMode(welcome, 'browser')
+    drafts.edit(welcome.id, { url: 'https://example.org' })
+    expect(await launcher.submit(welcome)).toBe(true)
+    expect(browser).toHaveBeenCalledExactlyOnceWith(welcome, expect.objectContaining({ workspaceId: first, select }))
+  }))
+
   it('restores the welcome draft for retry when auto-creating a workspace fails', () => withLauncher(async ({ launcher, drafts, browser, ensureWorkspace }) => {
     ensureWorkspace.mockRejectedValueOnce(new Error('Hub unavailable'))
     const welcome = launcher.welcomeDraft()
@@ -641,6 +661,22 @@ describe('launch eligibility', () => {
     expect(welcome.phase).toBe('editing')
     expect(welcome.forms.browser.error).toContain('Hub unavailable')
     expect(browser).not.toHaveBeenCalled()
+  }))
+
+  it('opens a retry in the workspace that the first launch created', () => withLauncher(async ({ first, launcher, drafts, browser, ensureWorkspace }) => {
+    const welcome = launcher.welcomeDraft()
+    browser.mockImplementationOnce(async () => {
+      drafts.fail(welcome.id, 'The Worker refused the tab.', true)
+      return false
+    })
+    launcher.changeMode(welcome, 'browser')
+    drafts.edit(welcome.id, { url: 'https://example.org' })
+    expect(await launcher.submit(welcome)).toBe(false)
+    expect(welcome).toMatchObject({ phase: 'editing', workspaceId: first })
+    expect(await launcher.submit(welcome)).toBe(true)
+    expect(ensureWorkspace).toHaveBeenCalledOnce()
+    expect(browser).toHaveBeenCalledTimes(2)
+    expect(browser).toHaveBeenLastCalledWith(welcome, expect.objectContaining({ workspaceId: first }))
   }))
 
   it('expands a draft into center Full view and auto-dismisses when navigation moves away', () => withLauncher(async ({ a, launcher, drafts, layout, windows }) => {
@@ -679,6 +715,30 @@ describe('launch eligibility', () => {
       onError,
     })).toBe(false)
     expect(onError).toHaveBeenCalledOnce()
+  }))
+
+  // An old page can still offer the launch. Without the refusal, the agent would start by itself
+  // when the workspace returns.
+  it('shows the refusal of an archived workspace, and the next launch gets a new tab', () => withLauncher(async ({ a, drafts, launcher }) => {
+    const refusal = 'the Hub rejected tab creation: The workspace is archived. Unarchive it first.'
+    const openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new ChannelError('rpc', refusal, { code: Code.Aborted }))
+    launcher.changeMode(a, 'agent')
+    drafts.edit(a.id, { workingDir: '/selected', prompt: 'Fix the build' })
+    const onError = vi.fn()
+    const submit = () => launcher.submit(a, {
+      workerId: 'host',
+      request: { workingDir: '/selected' },
+      onError,
+    })
+    expect(await submit()).toBe(false)
+    expect(a.forms.agent.error).toBe(refusal)
+    expect(a.forms.agent.prompt).toBe('Fix the build')
+    expect(a.phase).toBe('editing')
+
+    expect(await submit()).toBe(false)
+    const tabIds = openAgent.mock.calls.map(([, request]) => request.creation?.tabId)
+    expect(tabIds).toHaveLength(2)
+    expect(new Set(tabIds).size).toBe(2)
   }))
 
   it('does not promote an implicit draft when validate fails or when changeMode targets the current mode', () => withLauncher(async ({ first, drafts, launcher, windows }) => {
@@ -1111,18 +1171,21 @@ describe('launch eligibility', () => {
       directoryChoice: 'selected',
     })
 
-    // Scratch folder is Agent-only and must not carry into Terminal, which
-    // keeps the folder that its launcher opened with.
+    // The scratch choice holds for both modes. The Worker refuses a scratch launch with a
+    // folder, so the folder and the Git choice of the other mode disappear.
     const scratchDraft = launcher.open('agent', {}, a.tileId)!
-    drafts.editForm(scratchDraft.id, 'agent', {
-      workerId: 'w-2',
-      workingDir: '',
-      scratch: true,
-    })
+    drafts.editForm(scratchDraft.id, 'agent', { workerId: 'w-2', workingDir: '' })
+    drafts.editForm(scratchDraft.id, 'terminal', { git: initialIntentForMode(GitMode.CreateWorktree) })
+    drafts.update(scratchDraft.id, { scratch: true })
     launcher.changeMode(scratchDraft, 'terminal')
-    expect(scratchDraft.forms.terminal.workingDir).toBe('/srv/project')
+    expect(scratchDraft.scratch).toBe(true)
+    expect(scratchDraft.forms.terminal).toMatchObject({ workerId: 'w-2', workingDir: '', checkoutPinId: '' })
+    expect(scratchDraft.forms.terminal.git).toBeUndefined()
+    launcher.changeMode(scratchDraft, 'agent')
+    expect(scratchDraft.scratch).toBe(true)
+    expect(scratchDraft.forms.agent.workingDir).toBe('')
 
-    // Retained Scratch folder is Agent-only and must not carry into Terminal.
+    // A previous scratch folder is not an ordinary folder, so it does not carry into Terminal.
     const retainedDraft = launcher.open('agent', {}, a.tileId)!
     drafts.editForm(retainedDraft.id, 'agent', {
       workerId: 'w-2',
@@ -1130,7 +1193,7 @@ describe('launch eligibility', () => {
       directoryChoice: 'retained',
     })
     launcher.changeMode(retainedDraft, 'terminal')
-    expect(retainedDraft.forms.terminal.workingDir).toBe('/srv/project')
+    expect(retainedDraft.forms.terminal.workingDir).toBe('')
 
     // Terminal -> Agent carries location when Agent is untouched, and never overwrites a dirty target.
     const termDraft = launcher.open('terminal', {}, a.tileId)!
@@ -1154,6 +1217,64 @@ describe('launch eligibility', () => {
     })
     launcher.changeMode(termDraft, 'terminal')
     expect(termDraft.forms.terminal.workingDir).toBe('/srv/term-repo')
+  }))
+
+  // The Worker refuses a scratch launch that also has one of these fields, and Scratch hides
+  // the field of the session, so the user could not see the cause.
+  it('clears each field that a scratch launch cannot carry when Scratch crosses a mode switch', () => withLauncher(async ({ launcher, drafts, a }) => {
+    const noFolder = { workingDir: '', checkoutPinId: '', directoryChoice: 'suggested', initialGitMode: GitMode.Current } as const
+    const folder = {
+      workerId: 'w-2',
+      workingDir: '/srv/repo',
+      checkoutPinId: 'pin-2',
+      directoryChoice: 'selected',
+      git: initialIntentForMode(GitMode.CreateWorktree),
+      initialGitMode: GitMode.CreateWorktree,
+    } as const
+
+    // Agent, with a folder, an extra folder, and a session. Then Terminal, Scratch, and Agent again.
+    const agentFirst = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(agentFirst.id, 'agent', { ...folder, additionalDirs: ['/srv/lib'], resume: 'session-1', prompt: 'Fix the parser' })
+    launcher.changeMode(agentFirst, 'terminal')
+    // Nothing leaves the agent form before Scratch reaches it.
+    expect(agentFirst.forms.agent).toMatchObject({ additionalDirs: ['/srv/lib'], resume: 'session-1' })
+    drafts.editForm(agentFirst.id, 'terminal', { workingDir: '' })
+    drafts.update(agentFirst.id, { scratch: true })
+    launcher.changeMode(agentFirst, 'agent')
+    expect(agentFirst.forms.agent).toMatchObject({ ...noFolder, workerId: 'w-2', additionalDirs: [], resume: '', prompt: 'Fix the parser' })
+    expect(agentFirst.forms.agent.git).toBeUndefined()
+
+    // The same from the other side, with the folder in which the shell starts.
+    const terminalFirst = launcher.open('terminal', {}, a.tileId)!
+    drafts.editForm(terminalFirst.id, 'terminal', { ...folder, shellStartDir: '/srv/repo/sub', initialCommand: 'task test' })
+    launcher.changeMode(terminalFirst, 'agent')
+    drafts.editForm(terminalFirst.id, 'agent', { workingDir: '' })
+    drafts.update(terminalFirst.id, { scratch: true })
+    launcher.changeMode(terminalFirst, 'terminal')
+    expect(terminalFirst.forms.terminal).toMatchObject({ ...noFolder, workerId: 'w-2', shellStartDir: '', initialCommand: 'task test' })
+    expect(terminalFirst.forms.terminal.git).toBeUndefined()
+  }))
+
+  // The Browser form has no folder and no scratch choice, but the choice of the draft stays on.
+  it('clears the same fields when Scratch reaches a form through the mode Browser', () => withLauncher(async ({ launcher, drafts, a }) => {
+    const folder = { workerId: 'w-2', workingDir: '/srv/repo', checkoutPinId: 'pin-2', directoryChoice: 'selected' } as const
+    const noFolder = { workerId: 'w-2', workingDir: '', checkoutPinId: '', directoryChoice: 'suggested' } as const
+
+    const agentFirst = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(agentFirst.id, 'agent', { ...folder, additionalDirs: ['/srv/lib'], resume: 'session-1', prompt: 'Fix the parser' })
+    launcher.changeMode(agentFirst, 'terminal')
+    drafts.update(agentFirst.id, { scratch: true })
+    launcher.changeMode(agentFirst, 'browser')
+    launcher.changeMode(agentFirst, 'agent')
+    expect(agentFirst.forms.agent).toMatchObject({ ...noFolder, additionalDirs: [], resume: '', prompt: 'Fix the parser' })
+
+    const terminalFirst = launcher.open('terminal', {}, a.tileId)!
+    drafts.editForm(terminalFirst.id, 'terminal', { ...folder, shellStartDir: '/srv/repo/sub', initialCommand: 'task test' })
+    launcher.changeMode(terminalFirst, 'agent')
+    drafts.update(terminalFirst.id, { scratch: true })
+    launcher.changeMode(terminalFirst, 'browser')
+    launcher.changeMode(terminalFirst, 'terminal')
+    expect(terminalFirst.forms.terminal).toMatchObject({ ...noFolder, shellStartDir: '', initialCommand: 'task test' })
   }))
 
   it('salvages multiple unused authored modes and welcome-screen drafts after workspace adoption', () => withLauncher(async ({ launcher, drafts, creation, onDraftClosed, first }) => {
@@ -1285,6 +1406,15 @@ describe('launch eligibility', () => {
     expect(targeted.forms.agent.workerId).toBe('other')
     expect(getAttachments(draftAttachmentKey(targeted.id))).toHaveLength(1)
 
+    // A targeted draft gets the words of the user, and it asks for the task of the shared memory for its own folder.
+    const task = { repository: 'acme/app', workerId: 'host', workingDir: '/saved-repo', taskId: 'task-1', text: 'Write facts. --task task-1' }
+    const withTask = structuredClone(savedSnap)
+    Object.assign(withTask.forms.agent, { prompt: `Be short.\n\n${task.text}`, memoryTask: task, attachments: [] })
+    closedTabs.push({ workspaceId: first, label: 'Be short.', items: [{ kind: 'draft', label: 'Be short.', draft: withTask }] })
+    const again = launcher.open('agent', { workerId: 'other', workingDir: '/targeted-repo' }, a.tileId)!
+    expect(launcher.restoreSavedDraft(again)).toBe(true)
+    expect(again.forms.agent).toMatchObject({ prompt: 'Be short.', memoryTask: newMemoryTask('acme/app') })
+
     // Targeted Browser restore populates only url.
     const savedBrowser = drafts.openDraft({
       workspaceId: first,
@@ -1335,5 +1465,24 @@ describe('launch eligibility', () => {
     expect(drafts.selected('tile-b')?.id).toBe(fg.id)
     expect(selectWorkspace).toHaveBeenCalledWith('other')
     expect(focusTile).toHaveBeenCalledWith('tile-b', 'other')
+  }))
+
+  it('does not record a launch directory write when submitting a scratch draft', () => withLauncher(async ({ a, launcher, drafts, publisher }) => {
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+    vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+      const id = request.creation!.tabId!
+      return create(OpenAgentResponseSchema, {
+        agent: { workerId, id, workingDir: '/data/scratch/s-1', scratchId: 's-1' },
+        publication: publisher.publish(TabType.AGENT, id, { workerId }),
+      })
+    })
+    launcher.changeMode(a, 'agent')
+    drafts.update(a.id, { scratch: true })
+    expect(await launcher.submit(a, {
+      workerId: 'host',
+      request: { scratch: true },
+      onError: vi.fn(),
+    })).toBe(true)
+    expect(launchDirectoryWrites(write)).toEqual([])
   }))
 })

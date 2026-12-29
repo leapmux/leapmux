@@ -175,7 +175,9 @@ func TestQueuedClearResetFailureKeepsReclaimedSelection(t *testing.T) {
 
 	w := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		AgentProvider: provider, WorkingDir: dir, SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: session},
+		Launch: &leapmuxv1.AgentLaunch{
+			AgentProvider: provider, WorkingDir: dir,
+		}, SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: session},
 	}, w)
 	require.Len(t, w.errors, 1)
 	assert.Contains(t, w.errors[0].message, "already open")
@@ -432,7 +434,7 @@ func TestRestartAgentDeferredSettingsSurfaces(t *testing.T) {
 				assert.Equal(t, model, optionids.CurrentValue(status.GetOptionGroups(), agent.OptionIDModel))
 				info := listAgentInfo(t, d, id)
 				assert.Equal(t, model, optionids.CurrentValue(info.GetOptionGroups(), agent.OptionIDModel))
-				private := svc.agentStateLevelWithTurns(t.Context(), &current, agentLevelInputs{}, nil)
+				private := svc.agentStateLevelWithFacts(t.Context(), &current, agentLevelInputs{}, nil)
 				assert.Equal(t, model, private.GetOptionValues()[agent.OptionIDModel])
 				w := newTestWriter()
 				svc.replayAgentCatchUp(newReplaySink(w, 1, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: id}, current)
@@ -543,14 +545,15 @@ type uncertainResumeInput struct {
 	sent  chan string
 }
 
-func (p *uncertainResumeInput) SendInput(text string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (p *uncertainResumeInput) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	text := input.Text
 	p.sent <- text
 	<-p.proof.Done()
 	return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
 }
 
-func (p *uncertainResumeInput) SendInputForSession(_ string, text string, a []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return p.SendInput(text, a)
+func (p *uncertainResumeInput) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return p.SendInput(agent.Input{Text: input.Text, Attachments: input.Attachments})
 }
 
 func TestRestartAgentContinuityDoesNotReplayUncertainFirstInput(t *testing.T) {

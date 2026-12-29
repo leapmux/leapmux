@@ -1,0 +1,342 @@
+import type { PaletteActions } from './commandPalette'
+import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
+import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { MemoryEntryView, MemoryLevel } from '~/generated/proto/leapmux/v1/memory_pb'
+import type { ResolvedPin } from '~/stores/checkoutPins.store'
+import type { ControlRequest } from '~/stores/control.store'
+import type { RepoGitStore } from '~/stores/repoGit'
+import type { AgentTab, Tab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal, Show } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GitFileStatusEntrySchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { MemoryEntryViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
+import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
+import { resetContext, setContext } from '~/lib/shortcuts/context'
+import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { repoKey } from '~/stores/repoGit'
+import { createRepoGitStore } from '~/stores/repoGit.store'
+import { levels } from '~/test-support/fakeMemoryWorker'
+import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
+import { paletteContent } from './commandPalette'
+import { CommandPaletteDialog } from './CommandPaletteDialog'
+
+function agent(id: string, title: string, workspaceId = 'ws-1', fields: Partial<AgentTab> = {}): AgentTab {
+  return { type: TabType.AGENT, id, title, workspaceId, workerId: 'w1', ...fields }
+}
+
+function waiting(tab: AgentTab, prompt: ControlRequest['prompt'], workspaceTitle = 'Auth PKCE'): AttentionItem {
+  return {
+    kind: 'tab',
+    key: `${tab.type}:${tab.id}`,
+    title: tab.title ?? '',
+    tab,
+    workspaceId: tab.workspaceId,
+    workspaceTitle,
+    tier: 'action',
+    reasonLabel: 'Needs answer',
+    subtitle: '',
+    pendingCount: 1,
+    timestamp: 0,
+    dismissable: false,
+    request: { requestId: 'r', agentId: tab.id, prompt, editorRole: 'none', payload: {} },
+  }
+}
+
+function memoryQuestionItem(): AttentionItem {
+  return { kind: 'memory', key: 'memory:q', title: 'Change an entry', tier: 'question', reasonLabel: 'Codex asks', subtitle: '', timestamp: 0, dismissable: false, question: {} as MemoryQuestion }
+}
+
+const BASH: ControlRequest['prompt'] = { kind: 'permission', permission: { title: 'Bash', command: 'task  test-backend-fast\n-- -short', options: [] } }
+
+let actions: { [K in keyof PaletteActions]: ReturnType<typeof vi.fn<PaletteActions[K]>> }
+const run = vi.fn()
+const onClose = vi.fn()
+const onOpenPreferences = vi.fn()
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  resetCommands()
+  resetContext()
+  registerCommand({ id: 'app.openPreferences', title: 'Open Preferences', handler: () => run('app.openPreferences') })
+  registerCommand({ id: 'app.closeActiveTab', title: 'Close Active Tab', handler: () => run('app.closeActiveTab') })
+  registerCommand({ id: 'chat.sendMessage', title: 'Send Message', handler: () => run('chat.sendMessage') })
+  registerCommand({ id: 'app.commandPalette', title: 'Command Palette', handler: () => {} })
+  registerCommand({ id: 'terminal.lineStart', title: 'Go to Line Start', handler: () => {} })
+  activateBindings([
+    { key: '$mod+Comma', command: 'app.openPreferences' },
+    { key: '$mod+Shift+a', command: 'app.nextAttentionTab' },
+    { key: 'Control+a', command: 'terminal.lineStart', when: 'terminalFocused' },
+  ], 'workspace')
+  actions = { openPrompt: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openMemory: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
+})
+afterEach(() => {
+  unbindAll()
+  fireEvent(window, new Event('blur'))
+})
+
+function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[], memory?: MemoryEntryView[], automations?: Record<string, string | undefined> } = {}) {
+  const workspaces = sources.workspaces ?? {}
+  const repoGitStore = createRepoGitStore()
+  repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
+  const files = (sources.files ?? []).map(path => create(GitFileStatusEntrySchema, { path, linesAdded: 46, linesDeleted: 9 }))
+  return paletteContent({
+    attentionItems: sources.approvals ?? [],
+    workspaces: Object.keys(workspaces).map(id => titledWorkspace(id, id)),
+    titleOf: fakeTitleOf,
+    activeWorkspaceId: Object.keys(workspaces)[0] ?? null,
+    tabsOf: id => workspaces[id] ?? [],
+    pinsOf: id => sources.pins?.[id] ?? [],
+    workerInfoFn: () => null,
+    repoGitStore: {
+      ...repoGitStore,
+      focusedKey: () => 'w1\0/repo',
+      branches: { get: () => ({}) },
+      getChangedFiles: () => files,
+    } as unknown as RepoGitStore,
+    automationStateOf: id => sources.automations && id in sources.automations ? { text: sources.automations[id] } : undefined,
+    memoryEntries: sources.memory ?? [],
+    levelName: key => key === 'user:' ? 'You' : key.replace('repository:github.com/', ''),
+  }, actions)
+}
+
+function open(shown: ReturnType<typeof content>, doubleTapShift = true) {
+  const [visible, setVisible] = createSignal(true)
+  onClose.mockImplementation(() => setVisible(false))
+  render(() => (
+    <Show when={visible()}>
+      <CommandPaletteDialog content={shown} doubleTapShift={doubleTapShift} onOpenPreferences={onOpenPreferences} onClose={onClose} />
+    </Show>
+  ))
+  const search = screen.getByTestId('command-palette-search')
+  return {
+    type: (text: string) => fireEvent.input(search, { target: { value: text } }),
+    press: (key: string) => fireEvent.keyDown(search, { key }),
+    highlighted: () => {
+      const id = search.getAttribute('aria-activedescendant')
+      return id === null
+        ? undefined
+        : document.getElementById(id)?.textContent
+    },
+  }
+}
+
+const rows = () => screen.queryAllByRole('menuitemradio').map(row => row.textContent)
+
+describe('the entries of the palette', () => {
+  it('stand in a fixed order: prompts, workspaces and tabs, files, commands', () => {
+    const asks = agent('a1', 'PKCE verifier')
+    open(content({
+      approvals: [waiting(asks, BASH), waiting(agent('a2', 'Planner'), { kind: 'question', questions: [] })],
+      workspaces: { 'Auth PKCE': [asks], 'Token store': [] },
+      files: ['backend/scope.go'],
+    }))
+    expect(rows()).toEqual([
+      expect.stringMatching(/^Auth PKCE · Approval: task test-backend-fast -- -short.*A$/),
+      'Auth PKCE · Needs answer: Planner',
+      'Workspace · Auth PKCEActive',
+      'Workspace · Token store',
+      'Tab · PKCE verifierAuth PKCE',
+      'backend/scope.go+46 -9',
+      expect.stringMatching(/^Open Preferences.*,$/),
+      'Close Active Tab',
+    ])
+    expect(screen.getByTestId('command-palette')).toHaveTextContent('Workspaces and tabs (1 open)')
+  })
+
+  it('show the place of a workspace only when its title does not say it', () => {
+    const inRepo = (id: string) => agent(id, id, 'ws-1', { gitToplevel: '/repo' })
+    const inNotes = (id: string) => agent(id, id, 'ws-1', { workingDir: '~/meeting-notes' })
+    const inScratch = (id: string) => agent(id, id, 'ws-1', { workingDir: '/data/scratch/V1StGXR8', scratchId: 'V1StGXR8' })
+    open(content({
+      workspaces: {
+        'feat/pkce': [inRepo('a1')],
+        'Auth PKCE': [inRepo('a2')],
+        '~/meeting-notes': [inNotes('a3')],
+        'Notes': [inNotes('a4')],
+        'Try an idea': [inScratch('a5')],
+        'Scratch': [inScratch('a6')],
+        // The row in the sidebar shows both places on a second level, so no single place is that of the workspace.
+        'Two places': [inRepo('a7'), inNotes('a8')],
+        'Another repository': [agent('a9', 'a9', 'ws-1', { gitToplevel: '/unborn' })],
+        'Pinned only': [],
+      },
+      pins: { 'Pinned only': [{ pinId: 'pin', workerId: 'w1', path: '/repo', gitToplevel: '/repo', branchName: 'main', state: 'ready' }] },
+    }))
+    expect(rows().filter(row => row?.startsWith('Workspace · '))).toEqual([
+      'Workspace · feat/pkceActive',
+      'Workspace · Auth PKCE (feat/pkce)',
+      'Workspace · ~/meeting-notes',
+      'Workspace · Notes (~/meeting-notes)',
+      'Workspace · Try an idea (Scratch)',
+      'Workspace · Scratch',
+      'Workspace · Two places',
+      'Workspace · Another repository (no branch)',
+      'Workspace · Pinned only (main)',
+    ])
+  })
+
+  it('say what an Automation does now, in the place of where its workspace is', () => {
+    const inRepo = agent('a1', 'Run 4', 'ws', { gitToplevel: '/repo' })
+    open(content({
+      workspaces: { 'Watch CI': [inRepo], 'Clean up': [], 'Auth': [] },
+      automations: { 'Watch CI': 'Paused', 'Clean up': undefined },
+    }))
+    expect(rows().slice(0, 3)).toEqual(['Automation · Watch CIPaused', 'Automation · Clean up', 'Workspace · Auth'])
+    const [watch, , auth] = screen.getAllByRole('menuitemradio')
+    expect(watch!.querySelector('.lucide-zap')).not.toBeNull()
+    expect(auth!.querySelector('.lucide-zap')).toBeNull()
+    fireEvent.click(watch!)
+    expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Watch CI')
+  })
+
+  it('stand below a search field that shows the key to leave', () => {
+    open(content())
+    const header = screen.getByTestId('command-palette-search').parentElement!
+    expect(header.querySelector('svg')).toHaveClass('lucide-search')
+    expect(header.querySelector('kbd')).toHaveTextContent('Esc')
+  })
+
+  // The browser says that the pointer entered a row when the list appears or changes below it.
+  it('keep the first match when the pointer only rests on another entry', () => {
+    const { press, highlighted, type } = open(content({ workspaces: { 'Auth PKCE': [], 'Token store': [] } }))
+    const command = screen.getByRole('menuitemradio', { name: /^Close Active Tab/ })
+    fireEvent.mouseOver(command)
+    fireEvent.mouseEnter(command)
+    expect(highlighted()).toContain('Auth PKCE')
+    type('token')
+    fireEvent.mouseEnter(screen.getAllByRole('menuitemradio').at(-1)!)
+    press('Enter')
+    expect(run).not.toHaveBeenCalled()
+    expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Token store')
+  })
+
+  it('follow the pointer when it moves', () => {
+    const { highlighted } = open(content({ workspaces: { 'Auth PKCE': [], 'Token store': [] } }))
+    fireEvent.mouseMove(screen.getByRole('menuitemradio', { name: /Token store/ }))
+    expect(highlighted()).toContain('Token store')
+  })
+
+  // A frame later, the first letters of a fast user would go nowhere.
+  it('have a search field with the focus from the start', () => {
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
+    open(content())
+    expect(screen.getByTestId('command-palette-search')).toHaveFocus()
+    frame.mockRestore()
+  })
+
+  it('hold no command that answers a prompt, and none that has no effect here', () => {
+    open(content())
+    expect(rows()).toHaveLength(2)
+    setContext('terminalFocused', true)
+    expect(content().commands.map(({ label }) => label)).toContain('Go to Line Start')
+    expect(content().commands.map(({ id }) => id)).not.toContain('command:chat.sendMessage')
+  })
+
+  it('show the first ten files, and all of them in a search', () => {
+    const palette = open(content({ files: Array.from({ length: 30 }, (_, i) => `src/file-${i}.ts`) }))
+    expect(rows().filter(row => row?.startsWith('src/'))).toHaveLength(10)
+    palette.type('file-29')
+    expect(rows()).toEqual(['src/file-29.ts+46 -9'])
+  })
+})
+
+describe('Enter in the palette', () => {
+  it.each([
+    ['a workspace', 'token', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Token store')],
+    ['a workspace by its folder', 'meeting', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Notes')],
+    ['a tab beyond the ninth', 'agent 12', () => expect(actions.openTab.mock.calls[0]?.[0].id).toBe('t12')],
+    ['a file', 'scope', () => expect(actions.openFile).toHaveBeenCalledExactlyOnceWith('backend/scope.go')],
+    ['a command', 'prefer', () => expect(actions.runCommand).toHaveBeenCalledExactlyOnceWith('app.openPreferences')],
+  ])('opens %s that the search finds', (_, query, check) => {
+    const palette = open(content({
+      workspaces: {
+        'Auth PKCE': Array.from({ length: 14 }, (_, i) => agent(`t${i}`, `Agent ${i}`)),
+        'Token store': [],
+        'Notes': [agent('n1', 'Writer', 'ws-3', { workingDir: '~/meeting-notes' })],
+      },
+      files: ['backend/scope.go'],
+    }))
+    palette.type(query)
+    palette.press('Enter')
+    check()
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('command-palette')).toBeNull()
+  })
+
+  it('find an entry of the memory only in a search, between the workspaces and the files', () => {
+    const entry = (entryId: string, title: string, level: MemoryLevel) => create(MemoryEntryViewSchema, { entryId, entry: { title, text: 'Never shown here.', level } })
+    const shown = content({
+      workspaces: { Docker: [] },
+      files: ['docker/Dockerfile'],
+      memory: [entry('e1', 'The tests need Docker', levels.repository('github.com/acme/app')), entry('e2', 'Docker for the user', levels.user()), entry('e3', 'Something else', levels.user())],
+      approvals: [memoryQuestionItem()],
+    })
+    const palette = open(shown)
+    expect(screen.queryByText('Memory')).toBeNull()
+    expect(screen.queryByText(/Docker for the user/)).toBeNull()
+    palette.type('docker')
+    expect(rows()).toEqual([expect.stringContaining('Workspace'), 'The tests need Dockeracme/app', 'Docker for the userYou', expect.stringContaining('docker/Dockerfile')])
+    expect(screen.getByText('Memory')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('menuitemradio')[1]!)
+    expect(actions.openMemory).toHaveBeenCalledExactlyOnceWith({ level: 'repository:github.com/acme/app', entryId: 'e1' })
+    expect(actions.openPrompt).not.toHaveBeenCalled()
+  })
+
+  it('show no question about the memory, because no entry answers one', () => {
+    open(content({ approvals: [memoryQuestionItem()] }))
+    expect(screen.queryByText('Needs attention')).toBeNull()
+    expect(screen.queryByText(/Change an entry/)).toBeNull()
+  })
+
+  it('opens the prompt of an approval and closes first, and it answers nothing', () => {
+    const item = waiting(agent('a1', 'PKCE verifier'), BASH)
+    const palette = open(content({ approvals: [item], workspaces: { 'Auth PKCE': [] } }))
+    actions.openPrompt.mockImplementation(() => expect(screen.queryByTestId('command-palette')).toBeNull())
+    expect(palette.highlighted()).toContain('Approval: task test-backend-fast')
+    palette.press('Enter')
+    expect(actions.openPrompt).toHaveBeenCalledExactlyOnceWith(item)
+    expect(run).not.toHaveBeenCalled()
+    // The prompt has a button that a held key would press.
+    const button = document.body.appendChild(document.createElement('button'))
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
+    button.remove()
+  })
+
+  it('starts on the first workspace without an approval', () => {
+    const palette = open(content({ workspaces: { 'Auth PKCE': [] } }))
+    expect(palette.highlighted()).toContain('Workspace · Auth PKCE')
+  })
+
+  it('does nothing while only commands are there, until the user moves or types', () => {
+    const palette = open(content())
+    expect(palette.highlighted()).toBeUndefined()
+    palette.press('Enter')
+    expect(actions.runCommand).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    palette.type('close')
+    expect(palette.highlighted()).toContain('Close Active Tab')
+    palette.type('')
+    expect(palette.highlighted()).toBeUndefined()
+    palette.press('ArrowDown')
+    palette.press('Enter')
+    expect(actions.runCommand).toHaveBeenCalledExactlyOnceWith('app.openPreferences')
+  })
+})
+
+describe('the footer of the palette', () => {
+  it('says how to open the palette, and opens its setting', () => {
+    activateBindings([{ key: '$mod+Shift+p', command: 'app.commandPalette' }], 'workspace')
+    open(content())
+    expect(screen.getByTestId('command-palette')).toHaveTextContent(/Open withShiftShiftor\S*P/)
+    fireEvent.click(screen.getByTestId('command-palette-preferences'))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onOpenPreferences).toHaveBeenCalledOnce()
+  })
+
+  it('leaves out the two taps while the setting is off', () => {
+    open(content(), false)
+    expect(screen.getByTestId('command-palette')).not.toHaveTextContent('Shift')
+  })
+})

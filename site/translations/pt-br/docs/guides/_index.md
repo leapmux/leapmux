@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 Cada guia mostra como concluir uma tarefa do início ao fim. Se você ainda não iniciou um agente no LeapMux, comece pela página [Início rápido](/docs/getting-started/quick-start/).
@@ -23,6 +23,8 @@ Cada guia mostra como concluir uma tarefa do início ao fim. Se você ainda não
 ## Automatizar e hospedar {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="Criar uma automação" icon="clock" subtitle="Rode um agente em um horário programado ou quando uma verificação falhar nas suas próprias máquinas." >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="Automatizar tarefas recorrentes com funções" icon="sparkles" subtitle="Combine funções de repositório, padrões de inicialização, memória compartilhada e automações para CI, resumos e triagem de PRs." >}}
   {{< card link="/docs/guides/run-in-ci/" title="Rodar agentes a partir da CI" icon="refresh" subtitle="Compile na sua própria máquina e obtenha a revisão de um agente em um job de CI." >}}
   {{< card link="/docs/guides/host-a-hub/" title="Hospedar um Hub no seu servidor" icon="server" subtitle="De um servidor Linux vazio até HTTPS, um administrador e dois Workers." >}}
   {{< card link="/docs/guides/build-an-app/" title="Criar um aplicativo integrado ao LeapMux" icon="code" subtitle="Registre seu próprio aplicativo, obtenha um token e faça uma primeira chamada." >}}

@@ -3,7 +3,7 @@ title: "Anmeldung und erhöhte Berechtigung"
 description: "Wer sich an einem LeapMux-Hub anmelden kann, warum er erneut nach Ihrem Passwort fragt, welche Zugangsdaten in Ihrem Namen handeln und wie lange sie gelten."
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
 ---
 
 Diese Seite beantwortet drei Fragen: Wer kann sich anmelden? Warum fragt LeapMux manchmal erneut nach Ihrem Passwort? Und was kann in Ihrem Namen handeln, und wie lange?
@@ -109,6 +109,8 @@ Eine App erhält einen Teil Ihrer eigenen Rechte, aber nie ein Recht, das Sie se
 Eine App mit einer `admin:`-Berechtigung handelt für einen Administrator und kann daher auf dem Hub mehr tun. Zum Beispiel kann eine solche App andere Apps außer Betrieb nehmen, Konten löschen oder einen Anmeldeanbieter entfernen.
 
 Ihr Passwort steht nicht auf dieser Liste. Eine App mit der Berechtigung `account:write` kann es ändern, wenn ihre Registrierung eine erhöhte Berechtigung zulässt und Sie im Browser bestätigen. Wenn Sie den Zugriff der App beenden, bleibt das neue Passwort bestehen. Erlauben Sie `account:write` zusammen mit einer erhöhten Berechtigung nur einer App, der Sie Ihr gesamtes Konto anvertrauen.
+
+Bei den Berechtigungen `memory:write` und `automation:write` ist dieselbe Vorsicht geboten. Eine App mit `memory:write` kann die [Anweisungen](/docs/workspace/shared-memory/) schreiben, die Ihre Agents auf jedem Rechner befolgen, und eine App mit `automation:write` kann [Automatisierungen](/docs/automations/) planen, die Befehle ausführen und Agents starten, selbst nachdem sich die App getrennt hat.
 
 Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, schreibt er Ihnen jedes Mal, wenn eine App Zugangsdaten für Ihr Konto erhält, und jedes Mal, wenn ein Worker registriert wird. Ein Worker behält seinen Zugriff, auch wenn Sie Ihr Passwort ändern. [Melden Sie daher jeden Worker ab](/docs/machines/workers/#remove-a-machine), den Sie nicht kennen.
 

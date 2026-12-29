@@ -2,7 +2,9 @@ package service
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -19,6 +21,8 @@ import (
 //   - A message from another agent comes back as a message from the same
 //     sender, with the text that the sender wrote, which the recipient reads
 //     as it stands, as it read the original.
+//   - An input of an Automation comes back as one, so the chat still says where
+//     it comes from.
 //   - Every other input comes back as a user message with the text that the
 //     model would have read. For the user's own message, that is the message.
 //     A control reply answered a request of the turn that it steered into,
@@ -38,11 +42,17 @@ func (svc *Service) requeueDroppedInput(agentID string, dropped agent.SteerReque
 	if err != nil {
 		return false, fmt.Errorf("requeue dropped input %q: read the steered input: %w", dropped.InputID, err)
 	}
+	// The model read no block with this input, whether the queue accepted the input or not.
+	dropBlock := func(tx *sql.Tx) error { return inputqueue.DropMemoryBlock(bgCtx(), tx, agentID, dropped.InputID) }
 	if origin.Held {
-		return false, nil
+		return false, svc.inTransaction(bgCtx(), dropBlock)
 	}
-	_, added, err := svc.InputQueue.EnqueueReportingAdded(bgCtx(), droppedInputItem(agentID, dropped, origin))
-	return added, err
+	_, added, err := svc.InputQueue.EnqueueReportingAdded(bgCtx(), droppedInputItem(agentID, dropped, origin), dropBlock)
+	if err != nil {
+		// Also without a copy, such as in a full queue, the session did not read the block.
+		return added, errors.Join(err, svc.inTransaction(bgCtx(), dropBlock))
+	}
+	return added, nil
 }
 
 // droppedInputItem returns the queue item that takes back the dropped steer
@@ -57,6 +67,10 @@ func droppedInputItem(agentID string, dropped agent.SteerRequest, origin inputqu
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: dropped.Content,
 		Attachments:      queueAttachments(dropped.Attachments),
 		ReclassifyOnEdit: true,
+	}
+	if origin.Automation {
+		item.Kind, item.Text, item.ReclassifyOnEdit = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, origin.Text, false
+		return item
 	}
 	if origin.Sender == nil {
 		return item

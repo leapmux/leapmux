@@ -3,7 +3,7 @@ title: "常見問題"
 description: "LeapMux 常見問題的簡短解答：費用、訂閱方案、遙測資料、支援的電腦與代理程式、worktree、手機、其他機器，以及資料。"
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 本頁提供常見問題的簡短解答。每則解答都附有詳細說明頁面的連結。
@@ -86,7 +86,7 @@ LeapMux Desktop 不會自行更新。請直接安裝新版本以覆蓋舊版本�
 
 ### 如何將變更的評論傳送給代理程式？ {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-開啟差異、選取程式碼行，然後將這些內容引用至訊息中，並附上備註。如需各步驟的說明，請參閱[審查變更並傳送評論](/docs/guides/review-a-change/)。
+開啟差異、選取程式碼行、按一下 **Comment**，然後撰寫評論。只需一個按鈕，即可將您的所有評論傳送給代理程式。如需各步驟的說明，請參閱[審查變更並傳送評論](/docs/guides/review-a-change/)。
 
 ### 如何讓代理程式看到無法運作的按鈕？ {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux 沒有 pull request 功能。請要求代理程式建立，或在終端�
 
 ### 如何知道代理程式需要我處理？ {#how-do-i-know-that-an-agent-needs-me}
 
-左側邊欄會列出每個等待您處理的分頁，按 `⇧⌘A` / `Ctrl+Shift+A` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[管理工作空間](/docs/workspace/workspaces/#see-which-tabs-need-you)。
+左側邊欄會列出每個等待您處理的分頁，按 `⇧⌘A` / `Ctrl+Shift+A` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[需要您處理的分頁](/docs/workspace/attention/)。
 
 ### 如何移除占滿磁碟的舊 worktree？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

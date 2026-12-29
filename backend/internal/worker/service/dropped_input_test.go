@@ -194,6 +194,29 @@ func TestRequeueDroppedInputKeepsTheSenderOfAnAgentMessage(t *testing.T) {
 	}
 }
 
+// A dropped input of an Automation comes back as one, so the chat never says that the user wrote it.
+func TestRequeueDroppedInputKeepsAnInputOfAnAutomation(t *testing.T) {
+	t.Parallel()
+	for _, order := range dropOrders {
+		t.Run(order.name, func(t *testing.T) {
+			t.Parallel()
+			svc, sink, provider := newDropFixture(t)
+			request := steerDropped(t, svc, provider, order, inputqueue.NewItem{
+				ID: "events", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, Text: "Two events arrived.",
+			})
+			if !order.inside {
+				require.NoError(t, sink.RequeueDroppedInput(request))
+			}
+			items := queuedItems(t, svc)
+			require.Len(t, items, 1)
+			assert.Equal(t, droppedInputID("agent-1", "events"), items[0].ID)
+			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, items[0].Kind)
+			assert.Equal(t, "Two events arrived.", items[0].TextPreview)
+			assert.False(t, items[0].ReclassifyOnEdit)
+		})
+	}
+}
+
 // A dropped message of the user comes back as the user's message, with its
 // text and its attachments, behind what the queue holds. One row states why it
 // appears again, and a repeat of the same drop adds neither.

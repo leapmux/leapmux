@@ -121,7 +121,7 @@ func TestAdditionalRootAdmissionAndRemoval(t *testing.T) {
 				return nil, errors.New("no process for this test")
 			}
 			primary := t.TempDir()
-			req := &pb.OpenAgentRequest{Creation: creationIntent("secondary-agent"), WorkingDir: primary, AdditionalDirs: []string{fx.wtDir}}
+			req := &pb.OpenAgentRequest{Creation: creationIntent("secondary-agent"), Launch: &pb.AgentLaunch{WorkingDir: primary, AdditionalDirs: []string{fx.wtDir}}}
 			ctx := testutil.WallClockContext(t)
 			entered, release, admission := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var unblock sync.Once
@@ -244,7 +244,8 @@ func TestAdditionalRootAdmittedAfterReviewedProof(t *testing.T) {
 				t.Helper()
 				w := newTestWriter()
 				dispatchRecoveryRequest(ctx, svc, dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-					Creation: hub.intent(id), WorkingDir: primary, AdditionalDirs: extra,
+					Creation: hub.intent(id),
+					Launch:   &pb.AgentLaunch{WorkingDir: primary, AdditionalDirs: extra},
 				}, w)
 				requireNoRejection(t, w)
 			}
@@ -367,7 +368,8 @@ func TestArchivedAdditionalRootBlocksRemoval(t *testing.T) {
 	}
 	writer := newTestWriter()
 	dispatch(fx.d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-		Creation: creationIntent("archived-secondary"), WorkingDir: t.TempDir(), AdditionalDirs: []string{fx.wtDir},
+		Creation: creationIntent("archived-secondary"),
+		Launch:   &pb.AgentLaunch{WorkingDir: t.TempDir(), AdditionalDirs: []string{fx.wtDir}},
 	}, writer)
 	requireNoRejection(t, writer)
 	svc.AgentStartup.WaitForInFlight()

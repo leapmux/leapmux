@@ -33,7 +33,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, user.ID, "WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID:      userid.MustNew(user.ID),
@@ -58,7 +58,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-no-section")
 		owner := userid.MustNew(user.ID)
-		wsID := SeedWorkspace(t, st, user.ID, "Unassigned")
+		wsID := SeedWorkspace(t, st, user.ID)
 		items := st.WorkspaceSectionItems()
 		require.NoError(t, items.Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: owner, WorkspaceID: wsID, Position: "p",
@@ -88,8 +88,8 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-list-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		ws1 := SeedWorkspace(t, st, user.ID, "WS 1")
-		ws2 := SeedWorkspace(t, st, user.ID, "WS 2")
+		ws1 := SeedWorkspace(t, st, user.ID)
+		ws2 := SeedWorkspace(t, st, user.ID)
 
 		for i, wsID := range []string{ws1, ws2} {
 			err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -120,8 +120,8 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-deleted-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
-		live := SeedWorkspace(t, st, user.ID, "Live")
-		gone := SeedWorkspace(t, st, user.ID, "Gone")
+		live := SeedWorkspace(t, st, user.ID)
+		gone := SeedWorkspace(t, st, user.ID)
 
 		for i, wsID := range []string{live, gone} {
 			require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -166,7 +166,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		const N = 8
 		seeded := make([]string, 0, N)
 		for range N {
-			wsID := SeedWorkspace(t, st, user.ID, "WS")
+			wsID := SeedWorkspace(t, st, user.ID)
 			err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 				UserID:      userid.MustNew(user.ID),
 				WorkspaceID: wsID,
@@ -218,7 +218,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-del-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, user.ID, "WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID:      userid.MustNew(user.ID),
@@ -246,8 +246,8 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		user := SeedUser(t, st, "wsi-arch-user")
 		archSec := seedSection(t, st, user.ID, "Archive", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
 		ipSec := seedSection(t, st, user.ID, "In Progress", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsArch := SeedWorkspace(t, st, user.ID, "Archived WS")
-		wsIP := SeedWorkspace(t, st, user.ID, "Active WS")
+		wsArch := SeedWorkspace(t, st, user.ID)
+		wsIP := SeedWorkspace(t, st, user.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(user.ID), WorkspaceID: wsArch, SectionID: archSec, Position: "a0",
@@ -277,7 +277,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-getnf-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, user.ID, "WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, SectionID: secID, Position: "a0",
@@ -308,7 +308,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 	t.Run("set overwrites existing section assignment", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-overwrite-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Overwrite WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 		sec1 := seedSection(t, st, user.ID, "Workspaces", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		sec2 := seedSection(t, st, user.ID, "Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
 
@@ -342,7 +342,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-posonly-user")
 		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, user.ID, "WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		// Initial assignment.
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -371,7 +371,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		owner := SeedUser(t, st, "wsi-own-a")
 		other := SeedUser(t, st, "wsi-own-b")
 		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
+		wsID := SeedWorkspace(t, st, owner.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(other.ID), WorkspaceID: wsID, SectionID: ownerSection, Position: "a0",
@@ -393,7 +393,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		owner := SeedUser(t, st, "wsi-rewrite-a")
 		other := SeedUser(t, st, "wsi-rewrite-b")
 		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
+		wsID := SeedWorkspace(t, st, owner.ID)
 		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(owner.ID), WorkspaceID: wsID, SectionID: ownerSection, Position: "old",
 		}))
@@ -416,7 +416,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		owner := SeedUser(t, st, "wsi-foreign-sec-a")
 		other := SeedUser(t, st, "wsi-foreign-sec-b")
 		otherSection := seedSection(t, st, other.ID, "B's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
+		wsID := SeedWorkspace(t, st, owner.ID)
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(owner.ID), WorkspaceID: wsID, SectionID: otherSection, Position: "a0",
@@ -433,7 +433,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		user := SeedUser(t, st, "wsi-one-placement")
 		first := seedSection(t, st, user.ID, "First", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		second := seedSection(t, st, user.ID, "Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
-		wsID := SeedWorkspace(t, st, user.ID, "WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		for _, sectionID := range []string{first, second} {
 			require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{

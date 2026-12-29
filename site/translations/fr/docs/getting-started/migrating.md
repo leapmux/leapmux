@@ -3,7 +3,7 @@ title: "Migrer depuis tmux ou un autre outil"
 description: "Passez de tmux à LeapMux en six étapes avec vos agents, shells et scripts, retrouvez vos tâches tmux et reprenez vos worktrees d’Orca, de Herdr ou de Paseo."
 type: docs
 weight: 6
-source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
+source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 ---
 
 Cette page vous aide à transférer vers LeapMux le travail que vous effectuez dans `tmux`, une session à la fois. Vous pouvez garder `tmux` ouvert pendant la migration. Si vous utilisez Orca, Herdr, cmux, T3 Code ou Paseo, passez à la section [Migrer depuis un autre outil](#move-from-another-tool).
@@ -28,9 +28,9 @@ Le changement le plus important concerne l’affichage des agents. Dans `tmux`, 
 
 {{% steps %}}
 
-### Créer un espace de travail {#create-a-workspace}
+### Ouvrir le lanceur {#open-the-launcher}
 
-Appuyez sur `⌥⌘N` / `Ctrl+Alt+N`, ou ouvrez le menu **`⋯`** à côté de **Workspaces** dans la barre latérale gauche et sélectionnez **New Workspace…**. Saisissez le nom de votre session `tmux`, puis cliquez sur **Create**. L’espace de travail s’ouvre avec une seule tuile vide. Cette tuile affiche le lanceur, c’est-à-dire le formulaire qui permet d’ouvrir un onglet.
+Appuyez sur `⌥⌘N` / `Ctrl+Alt+N`, ou cliquez sur **New Workspace** (**+**) à côté de **In Progress** dans la barre latérale gauche. Le lanceur s’ouvre : c’est le formulaire qui permet d’ouvrir un onglet. LeapMux crée un espace de travail pour le premier onglet que vous y ouvrez.
 
 ### Arrêter l’agent dans tmux {#end-the-agent-in-tmux}
 
@@ -45,6 +45,8 @@ Laissez l’agent terminer son tour, puis quittez-le dans `tmux`. L’agent cons
 5. Saisissez un message comme `What did we do last?`, puis cliquez sur **Send**.
 
 L’agent répond à partir de la conversation précédente. La discussion peut commencer sans les anciens messages, mais l’agent s’en souvient toujours.
+
+La barre latérale gauche affiche le nouvel espace de travail. Double-cliquez sur son titre, puis saisissez le nom de votre session `tmux`.
 
 ### Ouvrir vos shells {#open-your-shells}
 

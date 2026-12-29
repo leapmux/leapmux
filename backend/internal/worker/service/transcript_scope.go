@@ -188,7 +188,7 @@ func (owner *transcriptOwner) TranscriptFrameSpans() agent.SpanServices {
 // SnapshotTranscriptFrame takes geometry with the frame's original authority.
 func (owner *transcriptOwner) SnapshotTranscriptFrame(span agent.SpanInfo) agent.TranscriptPublication {
 	exact := owner.withFrameAuthority()
-	return &transcriptPublication{owner: exact.withSpanSnapshot(exact.tracker, span)}
+	return &transcriptPublication{owner: exact.withSpanSnapshot(exact.tracker, span).trackCalls()}
 }
 
 func (owner *transcriptOwner) withFrameAuthority() transcriptOwner {

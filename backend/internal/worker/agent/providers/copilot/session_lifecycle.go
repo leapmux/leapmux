@@ -16,7 +16,7 @@ import (
 // ClearContext suspends the current session and creates a replacement.
 // If initialization fails, it attempts to resume the previous session with pending work interrupted.
 // Suspension preserves stored session data, but it can interrupt pending controls.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(memoryStartText string) (string, error) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	if a.IsStopped() {
@@ -36,7 +36,9 @@ func (a *Agent) ClearContext() (string, error) {
 	}
 	opts := a.sessionLaunchOptions()
 	a.forgetNativeSessionState(id.String())
-	_, err = a.openSession(opts, id.String(), false, a.APITimeout())
+	next := opts
+	next.MemoryStartText = memoryStartText
+	_, err = a.openSession(next, id.String(), false, a.APITimeout())
 	if err == nil {
 		// A new identity starts with no confirmed setting. The restore below is what
 		// fills the snapshot again, so a value the replacement refuses cannot survive
@@ -61,6 +63,8 @@ func (a *Agent) ClearContext() (string, error) {
 		}
 		return "", errors.Join(err, suspendErr, restoreErr)
 	}
+	// Only now: the restore above opens the previous session with its own text.
+	a.memoryStartText = memoryStartText
 	a.sink.UpdateSessionID(id.String())
 	a.sink.ResetSpans()
 	a.sink.ReportProgress(agent.ResetProgress())
@@ -204,9 +208,10 @@ func (a *Agent) requestNativeSession(method string, values map[string]any) (json
 }
 
 // sessionLaunchOptions snapshots the launch options with the CONFIRMED option set
-// the running session reported.
+// the running session reported, and with the start text of the shared memory that this
+// session got.
 //
-// It takes stateMu itself, and no caller holds it here. Both session-replacement
+// The caller holds sessionMu. It takes stateMu itself, and no caller holds it here. Both session-replacement
 // paths need the same four lines, and they must agree exactly: the reopened session
 // is configured from this snapshot, so a divergence would open it with settings
 // nobody chose.
@@ -216,6 +221,7 @@ func (a *Agent) requestNativeSession(method string, values map[string]any) (json
 // mode that replaced a refused default, and neither one may fall back again.
 func (a *Agent) sessionLaunchOptions() agent.Options {
 	opts := a.opts
+	opts.MemoryStartText = a.memoryStartText
 	a.stateMu.Lock()
 	opts.Options = a.options.Clone()
 	a.stateMu.Unlock()

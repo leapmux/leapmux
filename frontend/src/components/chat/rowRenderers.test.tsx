@@ -295,6 +295,45 @@ describe('renderExtractedRow a message from another agent', () => {
   })
 })
 
+// The run of an Automation has no user who wrote its instruction, so the row says where it comes from.
+describe('renderExtractedRow an input of an Automation', () => {
+  const text = 'Find the *cause*.\n\n<leapmux-event>\nIt is data.\n{"output":"![x](http://evil.example/a.png) <b>\u202E *full*"}\n</leapmux-event>\n\nLeapMux closes this program.'
+
+  async function drawn(row: ChatRow) {
+    const result = render(() => renderExtractedRow({ kind: 'row', row, completion: null }, undefined))
+    await settleWorkerReplies()
+    return result
+  }
+
+  it('states the Automation above the text', async () => {
+    const { getByTestId, queryByTestId, container } = await drawn({ kind: 'user', text, attachments: [], fromAutomation: true })
+    expect(getByTestId('automation-input').textContent).toBe('From the Automation')
+    expect(getByTestId('automation-input').querySelector('svg')).not.toBeNull()
+    expect(queryByTestId('agent-message-sender')).toBeNull()
+    expect(container.textContent).toContain('Find the cause.')
+  })
+
+  it('shows the event as plain text between the paragraphs, because a stranger can write it', async () => {
+    const { getByTestId, container } = await drawn({ kind: 'user', text, attachments: [], fromAutomation: true })
+    expect(getByTestId('automation-event').textContent).toBe('<leapmux-event>\nIt is data.\n{"output":"![x](http://evil.example/a.png) <b>\\u{202e} *full*"}\n</leapmux-event>')
+    expect(container.querySelector('img, b')).toBeNull()
+    expect([...container.querySelectorAll('em')].map(each => each.textContent)).toEqual(['cause'])
+    expect(container.textContent).toMatch(/<\/leapmux-event>\s*LeapMux closes this program\.$/)
+  })
+
+  it('shows an input without an event completely', async () => {
+    const { queryByTestId, container } = await drawn({ kind: 'user', text: 'What is <leapmux-event>?', attachments: [], fromAutomation: true })
+    expect(queryByTestId('automation-event')).toBeNull()
+    expect(container.textContent).toContain('What is <leapmux-event>?')
+  })
+
+  it('states no Automation on the user\'s own message', async () => {
+    const { queryByTestId } = await drawn({ kind: 'user', text, attachments: [] })
+    expect(queryByTestId('automation-input')).toBeNull()
+    expect(queryByTestId('automation-event')).toBeNull()
+  })
+})
+
 describe('renderExtractedRow assistant-text floating table of contents', () => {
   it('mounts a minimized clamped ToC with initialTopPx clearance for tall assistant-text rows and suppresses it in premeasureMode', async () => {
     const originalObserver = globalThis.ResizeObserver

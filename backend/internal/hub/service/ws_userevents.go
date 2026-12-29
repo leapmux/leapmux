@@ -626,23 +626,35 @@ func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store
 	return rev, acked, nil
 }
 
-func readAuthorizedWorkspaces(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) ([]store.Workspace, error) {
-	rows, err := tx.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
-		UserID: user.ID,
-	})
+// readWorkspacesDeltaFromTx returns the workspaces that a subscription receives: every
+// active workspace, or the requested ones, active or archived. A client loads the other
+// archived workspaces on demand (WorkspaceService.ListArchivedWorkspaces).
+func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.WorkspacesDelta, []store.Workspace, error) {
+	params := store.ListAccessibleWorkspacesParams{UserID: user.ID}
+	active, err := tx.Workspaces().ListActive(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("list workspaces: %w", err)
+		return nil, nil, fmt.Errorf("list workspaces: %w", err)
 	}
-	if len(requested) > 0 {
-		filtered := make([]store.Workspace, 0, len(rows))
-		for _, ws := range rows {
-			if requested[ws.ID] {
-				filtered = append(filtered, ws)
-			}
+	if len(requested) == 0 {
+		return &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(active, false)}, active, nil
+	}
+	isActive := make(map[string]bool, len(active))
+	for _, workspace := range active {
+		isActive[workspace.ID] = true
+	}
+	all, err := tx.Workspaces().ListAccessible(ctx, params)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list requested workspaces: %w", err)
+	}
+	delta := &leapmuxv1.WorkspacesDelta{}
+	rows := make([]store.Workspace, 0, len(requested))
+	for _, workspace := range all {
+		if requested[workspace.ID] {
+			rows = append(rows, workspace)
+			delta.Workspaces = append(delta.Workspaces, workspaceToProto(&workspace, !isActive[workspace.ID]))
 		}
-		rows = filtered
 	}
-	return rows, nil
+	return delta, rows, nil
 }
 
 func (h *UserEventsHandler) resolveWorkerOnlyRev(ctx context.Context, userID userid.UserID, noteRev uint64) uint64 {
@@ -760,11 +772,11 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 				b.ActiveClientId = h.layoutEngine.Presence().Active(user.ID)
 			}
 			if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
-				allowedWorkspaces, err := readAuthorizedWorkspaces(ctx, tx, user, req.requested)
+				wsDelta, allowedWorkspaces, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
 				if err != nil {
 					return err
 				}
-				b.Workspaces = &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(allowedWorkspaces)}
+				b.Workspaces = wsDelta
 
 				secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
 				if err != nil {
@@ -861,6 +873,13 @@ func (h *UserEventsHandler) handleSyncNotification(
 		if wantWSRead {
 			wantSQLDomains |= dirtyState & (syncbus.DomainWorkspaces | syncbus.DomainSections | syncbus.DomainLayout)
 		}
+		// Each delta with workspaces or with the layout also holds the sections. A client
+		// needs the items to tell an archived workspace, which leaves the snapshot, from a
+		// deleted one. The domains of the notification alone do not decide it, because
+		// the read below can see an archive whose own notification arrives later.
+		if wantSQLDomains&(syncbus.DomainWorkspaces|syncbus.DomainLayout) != 0 {
+			wantSQLDomains |= syncbus.DomainSections
+		}
 		if wantAccountRead {
 			wantSQLDomains |= dirtyState & syncbus.DomainUserSettings
 		}
@@ -883,12 +902,13 @@ func (h *UserEventsHandler) handleSyncNotification(
 
 					var allowedWorkspaces []store.Workspace
 					if wantSQLDomains&(syncbus.DomainWorkspaces|syncbus.DomainLayout) != 0 {
-						allowedWorkspaces, err = readAuthorizedWorkspaces(ctx, tx, user, req.requested)
+						wsDelta, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
 						if err != nil {
 							return err
 						}
+						allowedWorkspaces = rows
 						if wantSQLDomains&syncbus.DomainWorkspaces != 0 {
-							delta.Workspaces = &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(allowedWorkspaces)}
+							delta.Workspaces = wsDelta
 							populated = true
 						}
 					}

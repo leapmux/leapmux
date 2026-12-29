@@ -23,11 +23,13 @@ import {
   TRUSTED_LINK_DEFAULT_DOMAINS,
 } from '~/generated/contracts/trusted-links'
 import {
+  SETTING_COMPACT_INDENTATION_DEFAULT,
   SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT,
   SETTING_DIFF_VIEW_DEFAULT,
   SETTING_DIFF_VIEW_VALUES,
   SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
   SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
+  SETTING_KEY_COMPACT_INDENTATION,
   SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
   SETTING_KEY_DEBUG_LOGGING,
   SETTING_KEY_DIFF_VIEW,
@@ -155,6 +157,8 @@ export interface PreferencesState {
   uiFontFamily: () => string | undefined
   /** Resolved diff view preference. */
   diffView: () => DiffViewPreference
+  /** Whether the levels of every tree stand closer to each other. `app.tsx` puts it on the page. */
+  compactIndentation: () => boolean
   /** Resolved turn end sound preference. */
   turnEndSound: () => TurnEndSoundPreference
   /** Resolved turn end sound volume (0-100). */
@@ -243,6 +247,9 @@ export interface PreferencesState {
    */
   desktopNotifications: () => boolean
   setDesktopNotifications: (value: boolean) => void
+  /** Whether two quick taps of Shift open the command palette (browser-only, default on). */
+  doubleTapShiftCommandPalette: () => boolean
+  setDoubleTapShiftCommandPalette: (value: boolean) => void
   /** Whether the ambient Usage quota strip is shown in the left sidebar footer (browser-only, default on). */
   showSidebarUsageStrip: () => boolean
   setShowSidebarUsageStrip: (value: boolean) => void
@@ -279,6 +286,7 @@ export interface PreferencesState {
     uiFonts: DualPreference<FontTier>
     monoFonts: DualPreference<FontTier>
     diffView: DualPreference<DiffViewPreference>
+    compactIndentation: DualPreference<boolean>
     turnEndSound: DualPreference<TurnEndSoundPreference>
     turnEndSoundVolume: DualPreference<number>
     terminalFontSize: DualPreference<number>
@@ -743,6 +751,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // --- Browser-only preferences ---
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
+  const [doubleTapShiftCommandPalette, setDoubleTapShiftCommandPalette] = createBrowserToggle('doubleTapShiftCommandPalette', true)
   const [showSidebarUsageStrip, setShowSidebarUsageStrip] = createBrowserToggle('showSidebarUsageStrip', true)
   const [usageRedactPii, setUsageRedactPii] = createBrowserToggle('usageRedactPii', false)
 
@@ -1263,6 +1272,12 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: SETTING_DIFF_VIEW_DEFAULT,
       parse: oneOf(...SETTING_DIFF_VIEW_VALUES),
     }),
+    compactIndentation: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_COMPACT_INDENTATION,
+      browserPrefKey: 'compactIndentation',
+      fallback: SETTING_COMPACT_INDENTATION_DEFAULT,
+      parse: parseBoolean,
+    }),
     turnEndSound: createDualSetting<TurnEndSoundPreference>({
       protoKey: SETTING_KEY_TURN_END_SOUND,
       browserPrefKey: 'turnEndSound',
@@ -1641,6 +1656,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       uiFonts,
       monoFonts,
       diffView: dualSettings.diffView.resolved,
+      compactIndentation: dualSettings.compactIndentation.resolved,
       turnEndSound: dualSettings.turnEndSound.resolved,
       turnEndSoundVolume: dualSettings.turnEndSoundVolume.resolved,
       quakeOrientation: dualSettings.quakeOrientation.resolved,
@@ -1687,6 +1703,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       addTrustedLinkDomains,
       desktopNotifications,
       setDesktopNotifications,
+      doubleTapShiftCommandPalette,
+      setDoubleTapShiftCommandPalette,
       showSidebarUsageStrip,
       setShowSidebarUsageStrip,
       usagePaceMode,

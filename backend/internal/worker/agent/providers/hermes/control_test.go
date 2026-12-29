@@ -16,7 +16,7 @@ import (
 func approval(promptID string) object {
 	return object{
 		"kind": "approval", "prompt_id": promptID, "execution_generation": 5, "command": "rm -rf ./x",
-		"description": "deletes files", "choices": []string{"once", "session", "always", "deny"}, "timeout_seconds": 300,
+		"description": "deletes files", "choices": []string{"once", "session", "always", "deny"}, "timeout_s": 300,
 	}
 }
 
@@ -210,6 +210,7 @@ func TestYoloApprovesWhatWaits(t *testing.T) {
 	r.emit("approval.request", "a1", approval("p3"))
 	r.settle()
 	assert.Equal(t, 3, r.sink.PublishedControlCount(), "the user must see a request that LeapMux could not answer")
+	assert.True(t, r.sink.LastPublishedControl().AutomaticAnswerFailed)
 	r.gateway.reply(methodApprovalRespond, object{})
 	require.NoError(t, r.answer("hermes:prompt:p3", object{"choice": "deny"}))
 }
@@ -240,4 +241,30 @@ func TestTwoAnswersAtOnce(t *testing.T) {
 	close(finish)
 	require.NoError(t, testutil.Receive(t, done, "the result of the first answer"))
 	assert.Len(t, r.gateway.called(methodApprovalRespond), 1)
+}
+
+func TestAnsweringABatchedScheduleApproval(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	card := func(promptID string) object {
+		return object{
+			"kind": "approval", "prompt_id": promptID, "execution_generation": 5,
+			"approval_kind": "schedule", "choices": []string{"once", "deny"},
+			"jobs": []object{
+				{"index": 1, "name": "Pack"},
+				{"index": 2, "name": "Backup"},
+				{"index": 1, "name": "Duplicate"},
+			},
+		}
+	}
+	r.emit("approval.request", "a1", card("p1"))
+	require.NoError(t, r.answer("hermes:prompt:p1", object{"choice": "once"}))
+
+	r.emit("approval.request", "a1", card("p2"))
+	require.NoError(t, r.answer("hermes:prompt:p2", object{"choice": "deny"}))
+
+	assert.Equal(t, []map[string]any{
+		{"session_id": testSession, "prompt_id": "p1", "execution_generation": float64(5), "choice": "once", "include": []any{float64(1), float64(2)}},
+		{"session_id": testSession, "prompt_id": "p2", "execution_generation": float64(5), "choice": "deny"},
+	}, r.gateway.called(methodApprovalRespond))
 }

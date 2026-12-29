@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 
@@ -127,6 +128,70 @@ func TestUpdateAgentSessionHandlePreservesSessionStartSeq(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "session-uuid-2", agentRow.AgentSessionID)
 	assert.Empty(t, agentRow.ResumeHandle, "new session ID must clear stale resume_handle")
+}
+
+func TestAgentRepositoryRoleInstructionsCheck(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	_, q := openMigratedWorkerDB(t)
+	dir := t.TempDir()
+
+	// Repository role without instructions is rejected by the CHECK constraint.
+	err := q.CreateAgent(ctx, queries.CreateAgentParams{
+		ID:            "repo-null",
+		WorkingDir:    dir,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		RoleID:        "repository:Reviewer",
+	})
+	require.Error(t, err)
+
+	// Non-repository role with repository_role_instructions is rejected.
+	err = q.CreateAgent(ctx, queries.CreateAgentParams{
+		ID:                         "user-with-instr",
+		WorkingDir:                 dir,
+		AgentProvider:              leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		RoleID:                     "user-role-1",
+		RepositoryRoleInstructions: sql.NullString{String: "rules", Valid: true},
+	})
+	require.Error(t, err)
+
+	// No role with repository_role_instructions is rejected.
+	err = q.CreateAgent(ctx, queries.CreateAgentParams{
+		ID:                         "none-with-instr",
+		WorkingDir:                 dir,
+		AgentProvider:              leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		RepositoryRoleInstructions: sql.NullString{String: "", Valid: true},
+	})
+	require.Error(t, err)
+
+	// Repository role with empty (non-NULL) instructions is accepted.
+	require.NoError(t, q.CreateAgent(ctx, queries.CreateAgentParams{
+		ID:                         "repo-empty",
+		WorkingDir:                 dir,
+		AgentProvider:              leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		RoleID:                     "repository:Reviewer",
+		RepositoryRoleInstructions: sql.NullString{String: "", Valid: true},
+	}))
+	row, err := q.GetAgentByID(ctx, "repo-empty")
+	require.NoError(t, err)
+	assert.Equal(t, "repository:Reviewer", row.RoleID)
+	assert.True(t, row.RepositoryRoleInstructions.Valid)
+	assert.Empty(t, row.RepositoryRoleInstructions.String)
+
+	// SetAgentRole enforces the same invariant in both directions.
+	require.Error(t, q.SetAgentRole(ctx, queries.SetAgentRoleParams{
+		ID:     "repo-empty",
+		RoleID: "repository:Other",
+	}))
+	require.NoError(t, q.SetAgentRole(ctx, queries.SetAgentRoleParams{
+		ID:     "repo-empty",
+		RoleID: "",
+	}))
+	row, err = q.GetAgentByID(ctx, "repo-empty")
+	require.NoError(t, err)
+	assert.Empty(t, row.RoleID)
+	assert.False(t, row.RepositoryRoleInstructions.Valid)
 }
 
 func TestAgentRestartResumeIntent(t *testing.T) {

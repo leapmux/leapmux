@@ -3,7 +3,7 @@ title: "계정과 연결된 앱"
 description: "LeapMux에 로그인하고, 패스키를 추가하고, 비밀번호나 이메일을 바꾸고, 잃어버린 계정을 복구하고, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 이 페이지에서는 로그인하는 방법, 계정을 보호하고 복구하는 방법, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다.
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hub는 브라우저와 컴퓨터를 연결하는 서버입니다.
 
-Solo 모드에서는 **Preferences → Account**에 **Password**와 **Sessions**만 표시됩니다. 이 페이지에서 이메일, 패스키, 복구를 다루는 부분은 팀용 Hub에 해당합니다. `solo` 계정의 비밀번호를 잊었으면 [접근 권한 복구하기](/docs/self-hosting/recover/)를 참고하세요.
+Solo 모드에서는 **Preferences → Account**에 **Password**와 **Sessions**만 표시됩니다. 이 페이지에서 이메일, 패스키, 계정 복구를 다루는 부분은 팀용 Hub에 해당합니다. `solo` 계정의 비밀번호를 잊었으면 [접근 권한 복구하기](/docs/self-hosting/recover/)를 참고하세요.
 
 ## 로그인하기 {#sign-in}
 
@@ -128,6 +128,7 @@ Solo 모드에서는 네트워크를 통해 로그인한 브라우저와 휴대�
 | `terminal:write` | 터미널을 열고 어떤 명령이든 실행합니다. `terminal:read`와 `worker:exec`를 포함합니다. |
 | `worker:exec` | 터미널 없이 어떤 프로그램이든 실행합니다. |
 | `agent:write` | 에이전트에 프롬프트를 보내고 승인 요청에 응답합니다. 그러면 에이전트가 앱을 위해 명령을 실행할 수 있습니다. |
+| `automation:write` | 앱이 연결되어 있지 않을 때도 나중에 에이전트를 시작하고 명령을 실행하는 [자동화](/docs/automations/)를 만들고 변경합니다. `automation:read`와 `worker:exec`를 포함합니다. |
 | `file:write` | 파일을 만들고 기존 파일을 바꿉니다. `file:read`를 포함합니다. |
 | `browser:write` | 브라우저 탭을 조작하고, 탭의 제어권을 가져옵니다. |
 | `tunnel:open` | 컴퓨터가 있는 네트워크의 모든 서비스에 연결합니다. |

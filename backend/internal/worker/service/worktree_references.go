@@ -30,6 +30,12 @@ type liveWorktreeTab struct {
 
 const secondaryCheckoutBlock = "an agent uses this checkout as an additional directory. Close that agent before removing the checkout"
 
+// folderInUseError refuses to remove a folder that a tab uses, or that a tab still leaves. It passes with time,
+// so a caller can try again.
+type folderInUseError struct{ message string }
+
+func (e *folderInUseError) Error() string { return e.message }
+
 func (tab liveWorktreeTab) referenceDirs() []string {
 	dirs := []string{tab.workingDir}
 	if tab.linkDir != tab.workingDir {

@@ -139,9 +139,19 @@ export function isRenderedTag(html: string, source: string): boolean {
     && new RegExp(`<${name}[\\s>][\\s\\S]*</${name}\\s*>`, 'i').test(source)
 }
 
-/** Whether a link is only its URL. The chat shows it as a link, and it is the text that the user typed. */
+/**
+ * Whether Markdown makes this link of `text` alone, as it does for `https://…`, `www.…`, and an email address. The chat
+ * shows it as a link, and it is the text that the user typed. The link `[a.md](a.md)` is none, although its text and its
+ * target are equal: the text `a.md` alone has no target.
+ */
 export function isBareUrl(url: string, text: string): boolean {
-  return url === text || url === `http://${text}` || url === `mailto:${text}`
+  if (url !== text && url !== `http://${text}` && url !== `mailto:${text}`)
+    return false
+  const [block] = parser.parse(text).children
+  const [link, ...others] = block?.type === 'paragraph'
+    ? block.children
+    : []
+  return link?.type === 'link' && link.url === url && others.length === 0
 }
 
 function trimLines(text: string): string {
@@ -327,7 +337,10 @@ function writeTypedCharacters(source: string, choices: readonly Choice[]): { tex
   for (const choice of choices) {
     const isTyped = choice.short === '\\'
     text += source.slice(from, choice.start)
-    const isLetter = source[choice.start] === '&' && choice.short.trim() !== ''
+    // A letter touching `_` cannot be decoded eagerly because CommonMark forbids intraword
+    // `_` emphasis (`X_em_` and `X__b__` lose formatting); leave it for `needlessChoices`.
+    const touchesUnderscore = source[choice.start - 1] === '_' || source[choice.end] === '_'
+    const isLetter = source[choice.start] === '&' && choice.short.trim() !== '' && !touchesUnderscore
     if (isTyped || isLetter || choice.short === '!' || choice.start === typedEnd) {
       text += choice.short
       typedEnd = isTyped

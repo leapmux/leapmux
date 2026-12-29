@@ -2,7 +2,7 @@
 
 Use this reference for the rarer commands and target forms, for the causes of an exit code, and for a command that LeapMux refuses. `leapmux <command> --help` prints the flags of each command.
 
-`leapmux skill list` lists the other LeapMux skills, for parallel work, reviews, handoffs, and artifacts. `leapmux skill show <name>` prints one.
+`leapmux skill list` lists the other LeapMux skills, for parallel work, reviews, handoffs, Automations, and artifacts. `leapmux skill show <name>` prints one.
 
 ## Your own tab and work in progress
 
@@ -45,7 +45,7 @@ A close that keeps the worktree deletes no commit, so this rule does not stop it
 
 Outside a tab, `leapmux context use` saves the default Hub, Worker, workspace, and provider. A command that needs a single Worker or workspace can use the only online Worker or the only active workspace. Artifact and group searches ignore saved Worker defaults. A local Hub counts only when no sign-in is saved. With several saved sign-ins and no default, the command fails: pass `--hub`.
 
-**Command names.** Write full names. A prefix such as `ag s` can become ambiguous in a later release. Stable aliases (`lmx`, `ag`, `term`, `br`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `fwd`, `nc`, `grep`, `find`, `overview`, `ps`, `ls`, `rm`, `mv`, `cat`) do not change.
+**Command names.** Write full names. A prefix such as `ag s` can become ambiguous in a later release. Stable aliases (`lmx`, `ag`, `term`, `br`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `fwd`, `nc`, `grep`, `find`, `overview`, `ps`, `ls`, `rm`, `mv`, `cat`, `new`) do not change.
 
 **Which `leapmux` runs.** In a tab, it is the CLI of the Worker that runs you, so it matches the version of the Worker. When a shell profile puts another `leapmux` first on `PATH`, that one hands each control command to `$LEAPMUX_CONTROL_CLI`, the CLI of the Worker.
 
@@ -55,7 +55,7 @@ Your tab gives each command its own credentials. They do not cover everything:
 
 - **Account and Workers:** `settings`, `auth`, `worker key`, `worker email-instructions`, `worker rename`, `worker deregister`, and `artifact close-view` do not use these credentials. They need `leapmux auth login` from the user, or LeapMux in solo mode on the same machine.
 - **SSH hosts:** in a tab, only `ssh list` and `ssh get` work.
-- **Workspaces:** a tab cannot create, rename, archive, or delete a workspace.
+- **Workspaces:** a tab cannot create, rename, pin, archive, or delete an ordinary workspace. Creating, editing, or deleting an Automation manages its own workspace through the Worker. A tab also cannot run `workspace move-checkout` or `workspace scratch delete`.
 - **Administration:** `admin` commands never run in a tab.
 
 Do not unset `$LEAPMUX_CONTROL_SOCK` to run one of them. Ask the user to run it in a shell outside LeapMux.
@@ -120,6 +120,8 @@ leapmux agent tasks "$A"
 leapmux agent usage "$A"
 ```
 
+`agent send`, `agent clear`, `agent compact`, and `agent request-status` print `delivery`: `delivered`, or why the message waits (`waits_for_turn`, `waits_for_time`, `waits_for_resume`, `waits_for_queue`, `waits_for_start`, or `waits_for_user`: the run of an Automation ended, and only the user can continue it). The text output also gives the command that brings the message to the agent earlier.
+
 ### Fork an agent, change it, or recover it
 
 ```sh
@@ -154,6 +156,19 @@ leapmux worktree create feat/cli
 leapmux worktree list
 ```
 
+`leapmux git review` is the branch review of the user, and the app shows the same marks and comments. You can read it, but you cannot change it:
+
+```sh
+leapmux git review status --base main
+leapmux git review diff
+leapmux git review comment list
+```
+
+- `status` lists each file that differs from the base branch, and whether the user viewed it.
+- `diff` shows what changed in a file after the user viewed it.
+- `comment list` shows the comments that the user did not send yet. Do not act on them before the user sends them.
+- `mark`, `unmark`, `comment create`, `comment delete`, and `send` belong to the user. The Worker refuses them from an agent.
+
 A new worktree is at `<parent>/<repository>-worktrees/<branch>`, beside the main checkout. `leapmux worktree remove` refuses a worktree with an open tab and a locked worktree, also with `--force`. Close the tab first, or run `git worktree unlock`.
 
 ### Search and forward on another Worker
@@ -167,7 +182,7 @@ A tunnel ends when the command ends or the tab closes. Inside a tab, it listens 
 
 ### Follow events
 
-`leapmux events` prints each event of agents, terminals, tabs, and workspaces until Ctrl-C. A checkpoint file saves the position, so that the next run continues there. `--snapshot` prints the events since that position and exits.
+`leapmux events` prints each event of agents, terminals, tabs, workspaces, and Automations (`automation.*`) until Ctrl-C. A checkpoint file saves the position, so that the next run continues there (live-only kinds such as `automation.*` do not support `--checkpoint`). `--snapshot` prints the events since that position and exits.
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"

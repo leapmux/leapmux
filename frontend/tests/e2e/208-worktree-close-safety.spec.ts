@@ -226,13 +226,14 @@ test.describe('worktree close safety', () => {
     await openWorkspace(page, workspaceId)
 
     const groups = page.getByTestId('tab-tree-branch-group').filter({ visible: true })
+    // The remote is a folder of this machine, so the row shows the name of the main checkout.
     const mainRow = groups.filter({
-      has: page.getByText('pinned-main-safety-bare · main', { exact: true }),
+      has: page.getByText('pinned-main-safety · main', { exact: true }),
     })
     const linkedRow = groups.filter({
-      has: page.getByText(`pinned-main-safety-bare · ${branch}`, { exact: true }),
+      has: page.getByText(`pinned-main-safety · ${branch}`, { exact: true }),
     })
-    await clickBranchMenuItem(page, mainRow, 'Pin Checkout')
+    await clickBranchMenuItem(mainRow, 'Pin Checkout')
     await expect(mainRow.getByLabel('Pinned')).toBeVisible()
     await clickClose(page, mainAgentId)
     await expect(tabById(page, mainAgentId)).toHaveCount(0)
@@ -251,7 +252,7 @@ test.describe('worktree close safety', () => {
       [mainRow, repoDir, false],
       [linkedRow, worktree, true],
     ] as const) {
-      await clickBranchMenuItem(page, row, 'New Tab Here')
+      await clickBranchMenuItem(row, 'New Tab Here')
       const launcher = visibleLauncher(page)
       await expectPrimaryDirectory(launcher, path)
       await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
@@ -278,7 +279,7 @@ test.describe('worktree close safety', () => {
       await retryUntilPass(async () => expect(await terminals()).toHaveLength(0))
     }
 
-    await clickBranchMenuItem(page, linkedRow, 'Delete Worktree…')
+    await clickBranchMenuItem(linkedRow, 'Delete Worktree…')
     const deleteDialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(deleteDialog.getByText('Open a tab in this checkout to push changes.')).toBeVisible()
     await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)

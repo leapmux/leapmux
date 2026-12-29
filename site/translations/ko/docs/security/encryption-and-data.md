@@ -3,7 +3,7 @@ title: "암호화와 데이터"
 description: "LeapMux가 Hub, Worker, 브라우저에 저장하는 데이터, 그중 암호화하는 것, 키 파일을 보호하는 방법, 키를 교체하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: fdce946509838703157214bf0f68522c36732ebd
 ---
 
 이 페이지에서는 LeapMux가 디스크에 저장하는 데이터의 목록과 각 데이터를 보호하는 방법, 그리고 Hub의 키를 바꾸는 방법을 설명합니다. Hub를 거쳐 전송되는 데이터에 대해서는 [신뢰 모델](/docs/security/trust-model/)을 참고하세요.
@@ -18,12 +18,19 @@ Hub는 데이터를 데이터베이스 하나에 저장합니다. 기본적으�
 
 - 비밀번호 해시, 패스키의 공개 키, 계정 환경설정
 - 각 세션의 IP 주소와 브라우저
-- 워크스페이스 제목, 레이아웃 변경 내역
+- 레이아웃 변경 내역
 - 로그인 제공자와 그 클라이언트 시크릿, 등록된 앱
 - 앱 자격 증명의 이름과 권한
 - Hub의 모든 설정
 
 Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합니다.
+
+**사용자의 컴퓨터가 암호화하는 데이터:** Hub는 `encryption.key`가 있어도 이 데이터를 열 수 없습니다. Hub는 {{< duration account-store-retention >}}이 지나면 이 데이터를 삭제합니다. 단, [한 가지 예외](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)가 있습니다.
+
+- 워크스페이스 제목이나 [공유 메모리](/docs/workspace/shared-memory/)의 각 변경 사항. 사용자의 모든 컴퓨터가 받을 때까지 저장합니다.
+- 전체 사본을 기다리는 컴퓨터에 보낼 사본. 모든 제목과 모든 항목, 그리고 이전 버전이 들어 있습니다.
+
+이 암호화의 한계는 [LeapMux가 워크스페이스 제목을 보호하는 방법](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)에서 설명합니다.
 
 **다이제스트로만 저장하는 데이터:** 아무도 원래의 시크릿을 알아낼 수 없습니다. 다이제스트는 `encryption.key`의 페퍼(pepper)를 사용한 HMAC-SHA256입니다.
 
@@ -36,8 +43,9 @@ Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합�
 - 사용자 이름, 표시 이름, 이메일 주소, 연결된 제공자의 계정 식별 정보
 - ID, 시각, 카운터, Worker의 공개 키
 - 현재 레이아웃: 각 탭의 종류·Worker·위치, 파일 탭과 아티팩트 탭의 보기 방식, 타일과 창의 크기
+- 각 제목의 ID와 버전 번호, 그리고 공유 메모리에 있는 각 객체의 ID와 버전 번호. 삭제한 뒤에도 기간 제한 없이 남습니다.
 
-기기 코드, 새 Worker의 코드, 완료되지 않은 로그인은 메모리에만 있으며, Hub를 다시 시작하면 사라집니다.
+기기 코드, 새 Worker의 코드, 완료되지 않은 로그인은 시스템 메모리에만 있으며, Hub를 다시 시작하면 사라집니다.
 
 한 번만 쓸 수 있는 시크릿 두 가지는 페퍼 없이 다이제스트(SHA-256)로 저장합니다. 계정 복구 링크와, Worker가 이미 사용한 등록 키입니다. 둘 다 긴 무작위 값입니다.
 
@@ -45,11 +53,11 @@ Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합�
 
 | 데이터 | 파일 | 보호 |
 | --- | --- | --- |
-| 대화, 터미널 출력, 아티팩트, 워크트리 기록, 사용량, SSH 컴퓨터 목록 | 데이터 디렉터리의 `worker.db` | 암호화하지 않습니다. Worker의 계정만 파일을 읽을 수 있습니다(모드 `0600`). |
+| 대화, 터미널 출력, 아티팩트, 워크트리 기록, 사용량, SSH 컴퓨터 목록, **모든** 워크스페이스의 제목, 공유 메모리 전체 | 데이터 디렉터리의 `worker.db` | 암호화하지 않습니다. Worker의 계정만 파일을 읽을 수 있습니다(모드 `0600`). |
 | Worker의 키와 Hub 자격 증명 | 데이터 디렉터리의 `credentials.json` | 암호화하지 않으며, 모드는 `0600`입니다. 비밀번호처럼 다루세요. |
 | 위와 같은 시크릿(등록이 완료되지 않은 동안) | 상태 디렉터리의 `pending-registration.json` | 암호화하지 않으며, 모드는 `0600`입니다. 등록이 완료되거나 Hub가 등록을 거부하면 LeapMux가 파일을 삭제합니다. |
 
-대화와 터미널 출력에는 소스 코드와 비밀번호가 들어 있을 수 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 켜세요.
+대화와 터미널 출력에는 소스 코드와 비밀번호가 들어 있을 수 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 켜세요. [메모리와 제목이 저장되는 위치](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)에서 설명하듯이, 모든 Worker에는 계정 전체의 제목과 공유 메모리도 저장됩니다.
 
 LeapMux가 SSH로 연결해 Worker를 시작한 컴퓨터는 같은 파일을 `~/.local/share/leapmux/ssh-worker/` 아래에 저장합니다. SSH 컴퓨터 목록에는 주소, 옵션, 키 파일의 경로가 있습니다. 이 목록에는 개인 키, 암호 문구(passphrase), 비밀번호가 전혀 저장되지 않습니다.
 
@@ -71,7 +79,7 @@ LeapMux가 SSH로 연결해 Worker를 시작한 컴퓨터는 같은 파일을 `~
 | --- | --- |
 | 이미 본 메시지와 코드 | 7일, 또는 세션이 끝나거나 다른 계정으로 로그인할 때까지 |
 | 보내지 않은 메시지 | 7일 |
-| 탭 제목, 닫은 탭, 새 탭의 초안, Worker 이름, 열었던 폴더, 사용량 수치 | 30일 |
+| 탭과 워크스페이스의 제목, 워크스페이스의 저장소, 닫은 탭, 새 탭의 초안, Worker 이름, 열었던 폴더, 사용량 수치 | 30일 |
 | Worker의 키와 이 브라우저의 설정 | 1년 |
 
 세션이 끝나거나 다른 계정으로 로그인하면 LeapMux는 이미 본 메시지와 코드를 삭제합니다. 그 밖의 항목은 기간이 지날 때까지 남아 있습니다. LeapMux는 열려 있는 동안에만 데이터를 삭제할 수 있습니다. 따라서 LeapMux를 다시 열지 않는 브라우저에는 모든 데이터가 더 오래 남아 있습니다.
@@ -89,7 +97,7 @@ LeapMux가 SSH로 연결해 Worker를 시작한 컴퓨터는 같은 파일을 `~
 
 LeapMux는 사용자가 직접 로그아웃할 때만 묻습니다. 세션이 만료되거나 다른 기기에서 세션을 종료하면 이미 본 메시지와 코드만 삭제됩니다.
 
-키와 설정까지 삭제하려면 브라우저에서 Hub의 사이트 데이터를 지우세요. LeapMux Desktop의 경우 창 데이터가 있는 폴더를 삭제하세요. 폴더 목록은 [제거](/docs/getting-started/installation/#remove)에 있습니다.
+설정과 Worker의 키까지 삭제하려면 브라우저에서 Hub의 사이트 데이터를 지우세요. LeapMux Desktop의 경우 창 데이터가 있는 폴더를 삭제하세요. 폴더 목록은 [제거](/docs/getting-started/installation/#remove)에 있습니다.
 
 ## Hub의 키 파일 {#the-key-file-of-the-hub}
 
@@ -172,7 +180,7 @@ leapmux daemon hub restart
 그런 다음 모든 것을 복구하세요.
 
 1. 브라우저와 `leapmux auth login`으로 다시 로그인하고, 다른 사용자에게도 똑같이 하도록 알리세요. 비밀번호와 패스키는 그대로 작동합니다.
-2. 각 Worker를 다시 등록하세요. `leapmux admin worker deregister <worker>`로 이전 항목을 제거하고 Worker를 중지하세요. 그 컴퓨터에서 `credentials.json`을 삭제하고 [다시 등록하세요](/docs/machines/outbound-worker/). 그러면 새 ID가 부여됩니다. Solo 모드와 LeapMux Desktop의 Worker는 이 과정을 스스로 처리합니다.
+2. 각 Worker를 다시 등록하세요. `leapmux admin worker deregister <worker>`로 이전 항목을 제거하고 Worker를 중지하세요. 계정에 이 컴퓨터밖에 없으면 명령에 `--remove-only-copy`를 추가하세요. 이 계정의 워크스페이스 제목과 공유 메모리는 컴퓨터를 다시 등록하면 함께 복원되므로, 그 컴퓨터의 `worker.db`를 남겨 두세요. 그 컴퓨터에서 `credentials.json`을 삭제하고 [다시 등록하세요](/docs/machines/outbound-worker/). 그러면 새 ID가 부여됩니다. Solo 모드와 LeapMux Desktop의 Worker는 이 과정을 스스로 처리합니다.
 3. [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script)로 스크립트에 쓸 새 토큰을 발급하세요.
 4. Confidential 앱은 시크릿이 무효가 되었으므로 하나씩 다시 등록하세요.
 

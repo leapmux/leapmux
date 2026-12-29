@@ -1,10 +1,19 @@
 # Choosing Agents
 
-Use these steps to pick providers, models, and efforts before you open child tabs. Steps 2 (count rules), 4 (contrast), and 5 (depth) apply only to **leapmux-review** and **leapmux-council**. For **leapmux-delegate** and **leapmux-handoff**, follow only step 1 (what the user states) and step 3 (readiness).
+Use these steps to pick roles, providers, models, and efforts before you open child tabs. Steps 2 (count rules), 4 (contrast), and 5 (depth) apply only to **leapmux-review** and **leapmux-council**. For **leapmux-delegate** and **leapmux-handoff**, follow only step 1 (what the user states) and step 3 (readiness).
 
 ## 1. The user decides first
 
-Use the providers, the models, the efforts, and the number that the user states.
+For **leapmux-review** and **leapmux-council**, choose agents in this priority order:
+
+1. **Stated providers:** use explicit `--provider` flags or providers the user specified, in the user's order.
+2. **Stated role (`--role <role>`):** use that role. Check `leapmux role list --json`; if the role does not exist, say so and list the available roles. Never substitute another role.
+3. **Match by "When to use it":** when the user states neither providers nor a role, read `leapmux role list --json`. If a role's `"When to use it"` fits the task, use that role and say so in your report.
+4. **Candidate fallback:** when no provider and no role match, fill places with contrasting candidates in steps 2 to 5. For single-agent commands such as **leapmux-delegate** and **leapmux-handoff**, omitting `--provider`, `--model`, `--effort`, or `--permissions` inherits the user's `opened-by-agents` launch defaults (`leapmux agent defaults --context opened-by-agents`) when installed on the target Worker, ahead of your own provider.
+
+For a role, `--reviewers <n>` and `--members <n>` cap how many ready agents of that role open.
+
+When the user states providers, models, efforts, or a count directly:
 
 - Take stated providers in the order of the user.
 - When a stated number is smaller than the stated providers, open the first ones that are ready.
@@ -16,7 +25,7 @@ Use the providers, the models, the efforts, and the number that the user states.
 
 ## 2. Fill remaining places with candidates
 
-Use candidates for places that are still free:
+When no role is chosen, use candidates for places that are still free:
 
 - Without a stated provider, fill up to the stated or default number.
 - With stated providers, fill only up to a larger stated number, or up to the two members that a council always needs.
@@ -27,14 +36,17 @@ Read your own provider, model, and vendor with `leapmux agent get self --options
 
 ## 3. Check readiness
 
-Run `leapmux doctor --provider <name> --worker <worker> --json` for each stated provider and each candidate before you open a tab.
+Run `leapmux doctor --provider <name> --worker <worker> --json` for each stated provider, candidate, or role agent before you open a tab.
 
 - Pass the Worker on which the agent will open. `self` is your own Worker, inside a tab only.
+- **For a chosen role:** read `leapmux role get "$ROLE" --json`, then check each agent of the role with `can_start: true` using `leapmux doctor --provider <provider> --worker <worker> --json` and keep only agents whose readiness is `ready`, because `can_start` means only installed and allowed on this Worker, not signed in or ready to start. Report any skipped agent with its `reason` or diagnostic `hint`.
 - Use only an agent whose readiness is `ready`.
 - For another result, take the next agent that steps 1 and 2 allow, and give the user the `hint` from the diagnostic.
 - A check also stores the live models of the agent, which step 4 reads. Many agents list no model before their first check.
 
 ## 4. Pick contrasting vendors
+
+Skip this step for agents from a role: do not apply vendor-contrast filtering or overrides to a role's agents, because the user chose them explicitly.
 
 Read the models of each ready agent — stated or candidate — with:
 

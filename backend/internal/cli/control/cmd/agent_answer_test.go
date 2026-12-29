@@ -685,6 +685,26 @@ func TestControlAnswerResultOf(t *testing.T) {
 		assert.False(t, e.Retryable(), "the same answer to the same handle cannot succeed")
 	}
 
+	// The Worker keeps the first answer, so this command decided nothing.
+	for state, token := range map[leapmuxv1.ControlResponseState]string{
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED: "completed",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED: "delivered",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING:   "pending",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN: "uncertain",
+	} {
+		// With an error text, the Worker can also mean that it does not know whose answer counts.
+		for errText, want := range map[string]string{
+			"":                    "request c1 already has another answer (" + token + "), so the agent does not get this one",
+			"storage unavailable": "request c1 can have another answer (" + token + "), and the Worker cannot confirm this one: storage unavailable",
+		} {
+			_, err = controlAnswerResultOf("ag-1", "c1", &leapmuxv1.AnswerControlResponse{State: state, AnsweredBefore: true, Error: errText})
+			e := cli.FromError(err)
+			assert.Equal(t, cli.CodeConflict, e.Code, token)
+			assert.Equal(t, want, e.Message)
+			assert.False(t, e.Retryable())
+		}
+	}
+
 	_, err = controlAnswerResultOf("ag-1", "c1", &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, Error: "the agent's process ended"})
 	e := cli.FromError(err)
 	assert.Equal(t, cli.CodeUnavailable, e.Code, "an answer that was not sent can be sent again")
@@ -738,6 +758,169 @@ func TestAgentApproveOverIPC_SendsTheOneTimeApproval(t *testing.T) {
 	assert.Equal(t, "req-claim-1", answers[0].GetRequestId())
 	assert.Equal(t, "claim-1", answers[0].GetClaimToken(), "the answer identifies the instance that the caller read")
 	assert.Equal(t, "once", answers[0].GetDecision().GetPermission().GetOptionId())
+}
+
+const presetApplied = leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_APPLIED
+
+// approvalWorker serves one agent, whose provider offers Smart and Bypass, and
+// its request with prompt.
+func approvalWorker(t *testing.T, agentID string, prompt *leapmuxv1.ControlPrompt) *controlWorker {
+	t.Helper()
+	w := &controlWorker{
+		requests:   map[string][]*leapmuxv1.AgentControlRequest{agentID: {pendingRequest("claim-1", prompt)}},
+		agents:     []*leapmuxv1.AgentInfo{presetSourceInfo(agentID)},
+		settlement: presetApplied,
+	}
+	startAgentWorker(t, agentID, w)
+	return w
+}
+
+func TestAgentApproveOverIPC_PermissionsApprovesOnceAndThenSelectsThePreset(t *testing.T) {
+	id := fullTestID("ag-2")
+	for name, preset := range map[string]leapmuxv1.PermissionPresetKind{"smart": smartPreset, "bypass": bypassPreset} {
+		t.Run(name, func(t *testing.T) {
+			w := approvalWorker(t, id, permissionPrompt())
+			data := runControl(t, "agent", "approve", id, "claim-1", "--permissions", name).Data(t)
+			assert.Equal(t, map[string]any{"id": "claim-1", "agent_id": id, "state": "completed", "permission_preset_status": "applied"}, data)
+			answers := w.recordedAnswers()
+			require.Len(t, answers, 1)
+			assert.Equal(t, "once", answers[0].GetDecision().GetPermission().GetOptionId(), "the approval stays a one-time approval")
+			require.Len(t, w.settings, 1)
+			assert.Equal(t, id, w.settings[0].GetAgentId())
+			assert.Equal(t, preset, w.settings[0].GetSettings().GetPermissionPreset())
+			assert.Empty(t, w.settings[0].GetSettings().GetOptions())
+			assert.Equal(t, []int{1}, w.answersBeforeSettings, "a provider can restart for the preset, so the answer comes first")
+		})
+	}
+
+	t.Run("the only request of the agent, without its handle", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		runControl(t, "agent", "approve", id, "--permissions", "smart").Data(t)
+		assert.Len(t, w.settings, 1)
+	})
+	t.Run("without the flag", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		data := runControl(t, "agent", "approve", id, "claim-1").Data(t)
+		assert.NotContains(t, data, "permission_preset_status")
+		assert.Empty(t, w.settings)
+	})
+}
+
+func TestAgentApproveOverIPC_PermissionsRefusesBeforeTheApproval(t *testing.T) {
+	id := fullTestID("ag-2")
+	independent := permissionPrompt()
+	independent.GetPermission().IndependentOptions = true
+	for _, tt := range []struct {
+		name     string
+		prompt   *leapmuxv1.ControlPrompt
+		wantText string
+		planHint bool
+	}{
+		{"a plan", planPrompt(), "applies to a permission prompt, not to a request of the kind plan", true},
+		{"a question", questionPrompt(databaseQuestion()), "not to a request of the kind question", false},
+		{"a dialog", &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Dialog{Dialog: &leapmuxv1.DialogPrompt{Variant: leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM}}}, "not to a request of the kind dialog", false},
+		{"independent options", independent, "each of its options is a separate decision", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := approvalWorker(t, id, tt.prompt)
+			f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeUsage)
+			assert.Contains(t, f.Message, tt.wantText)
+			assert.Equal(t, tt.planHint, strings.Contains(strings.Join(f.Hints, "\n"), "--permission-mode"))
+			assert.Empty(t, w.recordedAnswers())
+			assert.Empty(t, w.settings)
+		})
+	}
+
+	t.Run("a provider without the preset", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		w.agents[0].PermissionPresets = w.agents[0].PermissionPresets[1:]
+		f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "smart").requireFailure(t, cli.CodeInvalidArgument)
+		assert.Equal(t, "the provider of agent "+id+" has no Smart permissions", f.Message)
+		assert.Contains(t, strings.Join(f.Hints, "\n"), "leapmux agent providers")
+		assert.Empty(t, w.recordedAnswers())
+	})
+	t.Run("a subagent, whose settings nobody can change", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		w.agents[0].ParentAgentId = fullTestID("ag-1")
+		f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "smart").requireFailure(t, cli.CodeInvalidArgument)
+		assert.Contains(t, f.Message, "is a subagent")
+		assert.Empty(t, w.recordedAnswers())
+	})
+	t.Run("the calling agent", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", id)
+		f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "cannot answer its own requests")
+		assert.Empty(t, w.recordedAnswers())
+		assert.Empty(t, w.settings)
+	})
+	// The Worker knows who opened whom, so it refuses the approval, and nothing changed yet.
+	t.Run("an agent that the target opened", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		w.refuseAnswer = "an agent cannot answer the agent that opened it"
+		f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeInvalidArgument)
+		assert.Contains(t, f.Message, "the agent that opened it")
+		assert.Empty(t, w.settings)
+	})
+	t.Run("a preset that does not exist", func(t *testing.T) {
+		w := approvalWorker(t, id, permissionPrompt())
+		runControl(t, "agent", "approve", id, "claim-1", "--permissions", "plan").requireFailure(t, cli.CodeUsage)
+		assert.Empty(t, w.recordedAnswers())
+	})
+}
+
+func TestAgentApproveOverIPC_PermissionsKeepsThePresetWhenTheApprovalFails(t *testing.T) {
+	id := fullTestID("ag-2")
+	for name, response := range map[string]*leapmuxv1.AnswerControlResponse{
+		"the agent withdrew the request": {State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED},
+		"another client answered it":     {State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, AnsweredBefore: true},
+	} {
+		w := approvalWorker(t, id, permissionPrompt())
+		w.answerResponse = response
+		runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeConflict)
+		assert.Len(t, w.recordedAnswers(), 1, name)
+		assert.Empty(t, w.settings, "%s, so nobody approved with Bypass", name)
+	}
+}
+
+// A pending answer can still fail, and then the agent never gets the approval.
+func TestAgentApproveOverIPC_PermissionsKeepsThePresetWithoutAConfirmedApproval(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := approvalWorker(t, id, permissionPrompt())
+	w.answerResponse = &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING}
+	f := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "the permissions did not change")
+	assert.Contains(t, strings.Join(f.Hints, "\n"), "leapmux agent requests "+id)
+	assert.Empty(t, w.settings)
+}
+
+func TestAgentApproveOverIPC_PermissionsSaysThatTheApprovalWasSent(t *testing.T) {
+	id := fullTestID("ag-2")
+	const sent = "The approval was sent, but the agent did not confirm the Smart permissions."
+	for _, tt := range []struct {
+		name string
+		fail func(*controlWorker)
+		want string
+	}{
+		{"a failed call", func(w *controlWorker) { w.refuseSettings = "the agent is starting" }, sent + " the agent is starting"},
+		{"a preset that the agent refused", func(w *controlWorker) {
+			w.settlement = leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_NOT_APPLIED
+		}, sent},
+		{"a preset that the agent did not confirm", func(w *controlWorker) {
+			w.settlement = leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_UNRESOLVED
+		}, sent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := approvalWorker(t, id, permissionPrompt())
+			tt.fail(w)
+			run := runControl(t, "agent", "approve", id, "claim-1", "--permissions", "smart")
+			f := run.requireFailure(t, cli.CodeInternal)
+			assert.Equal(t, cli.ExitFailure, run.Code)
+			assert.Equal(t, tt.want, f.Message)
+			assert.Contains(t, strings.Join(f.Hints, "\n"), "leapmux agent set "+id+" --permissions smart")
+			assert.Len(t, w.recordedAnswers(), 1)
+		})
+	}
 }
 
 func TestAgentApproveOverIPC_PreflightsWorker(t *testing.T) {

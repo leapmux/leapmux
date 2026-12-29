@@ -290,7 +290,7 @@ Create an empty artifact group. Add artifacts to it later with the `--group` fla
 
 With `--parent`, the new group is a subgroup of an existing group. Run this command where `leapmux artifact publish` runs. It refuses `--hub`, `--ssh`, and `--via-worker`.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux artifact group create [flags]

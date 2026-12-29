@@ -2573,7 +2573,7 @@ describe('useWorkspaceConnection replay ownership', () => {
           },
           view: tabs.view,
           metadata: tabs.metadata,
-          isAgentOnScreen: tab => isTabOnScreen(tab, WS, visibleKeyForTile),
+          needsOptionCatalog: tab => isTabOnScreen(tab, WS, visibleKeyForTile),
         })
       }
       useWorkspaceConnection({

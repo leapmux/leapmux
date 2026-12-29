@@ -226,7 +226,7 @@ func TestStartDevinForksAStoredSession(t *testing.T) {
 
 func TestStartDevinReleasesTheSessionThatAContextClearReplaces(t *testing.T) {
 	f := startFakeDevin(t, agent.Options{Session: agent.ResumeSession("dusty-heron")})
-	sessionID, err := f.agent.ClearContext()
+	sessionID, err := f.agent.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "suave-muskox", sessionID)
 	assert.Equal(t, "suave-muskox", f.agent.CurrentSessionID())

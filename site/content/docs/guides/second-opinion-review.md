@@ -50,6 +50,12 @@ To run two reviewers from contrasting model vendors in parallel and merge their 
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+To use a [role](/docs/workspace/shared-memory/#give-an-agent-a-role) that defines your preferred reviewers and instructions, pass `--role <role>` (with `--reviewers <n>` to cap how many ready agents of the role open):
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## From a script
 
 A script needs a reply that it can read. With `--output-schema`, LeapMux checks the reply against a JSON Schema. When the reply does not match, LeapMux asks the agent again, at most two times.
@@ -90,7 +96,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-The command prints the JSON reply and exits with `0`. It exits with `6` when the time runs out, when the reviewer waits for your approval, or when no reply matched the schema. In that case, look at what the reviewer needs:
+The command prints the JSON reply and exits with `0`. Without `--provider`, `--model`, `--effort`, or `--permissions`, `leapmux agent open` uses your [launch defaults](/docs/agents/permissions/#launch-defaults). It exits with `6` when the time runs out, when the reviewer waits for your approval, or when no reply matched the schema. In that case, look at what the reviewer needs:
 
 ```sh
 leapmux agent requests title:change-review

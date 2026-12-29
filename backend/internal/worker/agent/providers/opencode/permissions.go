@@ -69,6 +69,7 @@ const (
 	openCodeEffectDeny  = "deny"
 	openCodeEffectAsk   = "ask"
 
+	openCodeActionRead              = "read"
 	openCodeActionEdit              = "edit"
 	openCodeActionShell             = "shell"
 	openCodeActionExternalDirectory = "external_directory"
@@ -79,7 +80,7 @@ const (
 // each action that is missing here, so a tool that LeapMux does not know asks: a
 // tool of an MCP server, or a tool of a later OpenCode.
 var openCodeActionsWithoutChanges = []string{
-	"read", "glob", "grep", "webfetch", "websearch", "skill", "todowrite",
+	openCodeActionRead, "glob", "grep", "webfetch", "websearch", "skill", "todowrite",
 	"opencode_list_mcp_resources", "opencode_read_mcp_resource", "opencode_list_mcp_events",
 	// The tool shows its own form, so a permission request would ask twice.
 	"question",

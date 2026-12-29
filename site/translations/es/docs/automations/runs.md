@@ -1,0 +1,75 @@
+---
+title: "Ejecuciones, limpieza y cambios hechos por agentes"
+description: "Cómo funcionan las ejecuciones de automatizaciones: límites de tiempo, notificaciones, limpieza de worktrees y ramas, confianza en carpetas y restauración."
+type: docs
+weight: 3
+source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+---
+
+Cada vez que se inicia una automatización, LeapMux abre una ejecución en el espacio de trabajo de esa automatización. Esta página explica qué pertenece a una ejecución, cómo trata la limpieza sus archivos y ramas, cómo funcionan las notificaciones y cómo revisar o deshacer los cambios que un agente haya hecho en una automatización.
+
+## Inspeccionar las ejecuciones {#inspect-runs}
+
+En la barra lateral izquierda, cada automatización tiene su propia fila de espacio de trabajo. Abra el menú **`⋯`** del espacio de trabajo y seleccione **Show Runs…** (o haga clic en **Show Runs** en una tarjeta de automatización en [Pestañas que requieren su atención](/docs/workspace/attention/)) para abrir el cuadro de diálogo de ejecuciones.
+
+{{< screenshot src="automations-in-the-sidebar" alt="La barra lateral izquierda con una fila de espacio de trabajo de una automatización, sus pestañas de ejecución y una tarjeta de alerta de automatización debajo de Workspaces" caption="Cada automatización tiene su propio espacio de trabajo en la barra lateral y muestra alertas debajo de Workspaces." >}}
+
+{{< screenshot src="automation-runs" alt="El cuadro de diálogo Automation Runs con la lista de ejecuciones recientes, su estado, el tiempo transcurrido y botones para abrir, detener, pausar o ejecutar ahora" caption="Inspeccione las ejecuciones recientes, pause o reanude la automatización, o inicie una ejecución ahora." >}}
+
+Cada fila muestra el estado de la ejecución, qué la inició, cuánto tiempo duró y cualquier carpeta o rama que la limpieza haya conservado. También puede listar e inspeccionar ejecuciones con `leapmux automation runs <automation>`.
+
+## Qué pertenece a una ejecución y cuándo termina {#what-belongs-to-a-run-and-when-it-ends}
+
+Una ejecución posee su pestaña de agente principal y todas las pestañas de agente o de terminal que abre en el mismo Worker, directamente o mediante otra pestaña hija. Un agente que una ejecución abre en otra máquina funciona por su cuenta y no pertenece a la ejecución.
+
+- **Límite de tiempo:** **A run stops after** limita cuánto tiempo trabaja una ejecución. El temporizador se pausa mientras la ejecución espera su respuesta a una solicitud de aprobación o a una pregunta. Si usted pausa manualmente la cola del agente, el temporizador sigue avanzando.
+- **Después de terminar una ejecución:** Una ejecución terminada mantiene abierto el programa de su agente hasta que venza su límite de tiempo, para que usted pueda leer su estado o continuarla. Pasado el límite de tiempo, LeapMux detiene el programa.
+- **Alarmas dentro de una ejecución:** Si un agente programa un seguimiento con su propia alarma integrada o con una espera en segundo plano, esa alarma se ejecuta dentro del proceso del agente y desaparece cuando la ejecución se detiene al llegar a su límite de tiempo. Use `leapmux agent send <agent> "<message>" --at <time>` en su lugar: LeapMux guarda los mensajes programados en la cola y considera un mensaje programado pendiente como trabajo activo de la ejecución.
+- **Asumir el control de una ejecución:** Cuando usted envía un mensaje al agente de una ejecución, LeapMux cancela el límite de tiempo de la ejecución y la excluye de la limpieza automática. Si usted continuó una ejecución que estaba trabajando, esta retiene las nuevas ejecuciones de la misma automatización hasta que termine.
+- **Mensajes de otro agente:** Un mensaje que otro agente envía a una ejecución terminada espera en la cola hasta que usted la reanude, porque solo usted puede continuar una ejecución terminada.
+- **Anclar una pestaña:** Seleccionar **Pin Tab** en una pestaña de ejecución evita que esa ejecución se elimine con la limpieza automática.
+
+## Notificaciones y atención {#notifications-and-attention}
+
+En [Pestañas que requieren su atención](/docs/workspace/attention/):
+
+- Las preguntas, las solicitudes de aprobación, las ejecuciones fallidas y las ejecuciones que alcanzan su límite de tiempo llegan a usted tanto si la automatización está configurada en **Quiet** como en **Tell Me**.
+- Una ejecución que espera su respuesta aparece en **Tabs That Need You** incluso cuando su pestaña está silenciada.
+- Una ejecución fallida aparece en la entrada propia de la automatización, no en la pestaña de la ejecución. Esa entrada se borra solo cuando usted abre la ejecución desde la entrada, descarta la entrada, envía un mensaje para continuar la ejecución, cierra la pestaña de la ejecución o elimina la automatización.
+- Tres ejecuciones fallidas seguidas pausan la automatización, y tres ejecuciones sin resolver seguidas pausan un evento de comprobación.
+- Tres errores de comprobación seguidos muestran una alerta en **Tabs That Need You** mientras la comprobación mantiene su intervalo. Un error de **Only if** muestra una alerta de inmediato sin pausar la automatización.
+
+## Limpieza de ejecuciones antiguas {#cleanup-of-old-runs}
+
+Cada Worker tiene un ajuste de retención que controla cuántas ejecuciones terminadas se conservan por automatización. Abra el menú **`⋯`** de una máquina debajo de **Workers** y seleccione **Automation Runs…** para elegir **Keep a number** o **Keep all**.
+
+Cuando la limpieza elimina una ejecución antigua, cierra las pestañas de la ejecución y elimina las carpetas que la ejecución creó, según estas reglas:
+
+- **Los cambios sin confirmar y los commits únicos se conservan:** La limpieza conserva un worktree cuando tiene archivos rastreados modificados o nuevos, archivos sin rastrear o commits que ninguna otra rama local, etiqueta o rama de seguimiento remoto contiene. El cuadro de diálogo de ejecuciones indica por qué se conservó la carpeta.
+- **Los archivos que Git ignora se eliminan con el worktree:** La limpieza elimina los archivos ignorados junto con un worktree limpio sin preguntar, incluidos los planes y los ledgers en `.leapmux`. Un clon de Git dentro de una carpeta ignorada también se elimina, junto con sus commits.
+- **Ramas:** Para **Create New Worktree**, la limpieza elimina la rama de la ejecución cuando no se perdería ningún commit único. Para **Create New Branch**, la limpieza aplica la misma regla y elimina la rama de la ejecución cuando el checkout ya no está en ella y no se perdería ningún commit único.
+- **Carpetas Scratch:** La limpieza elimina una carpeta Scratch creada por la ejecución, a menos que usted haya asumido el control de la ejecución, haya anclado su pestaña o haya elegido **Keep** al cerrar la última pestaña.
+- **Carpetas que no pertenecen a la ejecución:** La limpieza nunca elimina el checkout principal, una carpeta que un agente solo seleccionó ni un worktree que un agente creó directamente con `git worktree add` o `leapmux worktree create`.
+
+## Confianza en carpetas para una ejecución {#folder-trust-for-a-run}
+
+Algunos agentes (GitHub Copilot, Hermes, Grok Build y ZCode) preguntan si confiar en cada carpeta nueva antes de cargar servidores MCP, skills o hooks del proyecto. Como cada ejecución crea un worktree nuevo o una carpeta Scratch nueva, LeapMux nunca detiene una ejecución para hacer esa pregunta:
+
+- Si la carpeta de la ejecución es un worktree de un repositorio en cuya carpeta superior usted ya confió en ese programa de agente, LeapMux confía automáticamente en el nuevo worktree dentro de ese programa.
+- En caso contrario — incluidas las carpetas **Scratch**, o cuando solo se confió en una subcarpeta — LeapMux no confía en la carpeta nueva. La ejecución continúa sin los elementos del proyecto que requieren confianza, y la lista de ejecuciones muestra un aviso con la carpeta en la que debe confiar una vez en una pestaña normal.
+- Confiar en el worktree de una ejecución añade una entrada a la lista de confianza propia de ese programa de agente. La limpieza elimina la entrada cuando el programa admite eliminarla; en caso contrario, la entrada permanece después en la lista de configuración de ese programa.
+
+## Cuando un agente cambia una automatización {#when-an-agent-changes-an-automation}
+
+Un agente en una pestaña puede crear, editar, pausar o eliminar de inmediato cualquier automatización de sus Workers, incluidas las automatizaciones que usted creó.
+
+- Cada cambio hecho por un agente aparece en **Tabs That Need You** como **New Automation**, **Changed Automation** o **Deleted Automation**.
+- Haga clic en **Review…** (o en **Restore…** cuando una automatización eliminada tenía varias versiones) para ver cada campo modificado, incluidos **Changes since version 1** y **Load Earlier Versions** cuando un agente editó una automatización varias veces.
+- Haga clic en **Restore** — o ejecute `leapmux automation restore <automation>` — para recuperar una versión anterior o una automatización eliminada.
+- Haga clic en **Dismiss** para aceptar el estado actual. Descartar borra la alerta y elimina las versiones anteriores guardadas de ese cambio.
+
+## Páginas relacionadas {#related}
+
+- [Crear una automatización](/docs/automations/create-an-automation/): configure programaciones, comprobaciones y opciones de ejecución.
+- [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/): cómo se compara la eliminación manual de worktrees con la limpieza de automatizaciones.
+- [Modelo de confianza](/docs/security/trust-model/): qué pueden y qué no pueden hacer los agentes con las automatizaciones.

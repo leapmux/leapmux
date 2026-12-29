@@ -102,6 +102,10 @@ export interface SharedMeta {
   attentionExitCode?: number | null | undefined
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
+  /** Epoch milliseconds until which the user or an agent hides the entry. Zero while no snooze runs. */
+  attentionSnoozedUntilMs?: bigint | undefined
+  /** An agent asked for this snooze, and not the user. */
+  attentionSnoozedByAgent?: boolean | undefined
 }
 
 export interface AgentMeta {
@@ -140,6 +144,12 @@ export interface AgentMeta {
   acceptsInterrupt?: boolean | undefined
   supportsFork?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
+  /** The role of the agent. Empty without one. */
+  roleId?: string | undefined
+  /** The agent started without the entries and the instructions of its workspace. */
+  withoutWorkspaceMemory?: boolean | undefined
+  /** Nobody hears that a turn or the program of this agent ends (`AgentInfo.quiet_turn_end`). */
+  quietTurnEnd?: boolean | undefined
   /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
   queuedInputDispatch?: QueuedInputDispatch | undefined
   providerChildKey?: string | undefined
@@ -166,6 +176,7 @@ export interface TerminalMeta {
   isQuake?: boolean | undefined
   terminalStatus?: TerminalStatus | undefined
   exitCode?: number | null | undefined
+  scratchId?: string | undefined
   shellStartDir?: string | undefined
   shell?: string | undefined
   shellInstanceId?: string | undefined
@@ -228,6 +239,8 @@ export interface FileMeta {
   displayMode?: string | undefined
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
+  /** The base branch of the payload. It is private, so the Worker holds it and not the Hub. */
+  fileBaseRef?: string | undefined
   /**
    * Client-local pending anchor/line navigation target with a monotonic nonce (`null` clears).
    * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
@@ -367,6 +380,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
     case 'file':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       assignDefined(shared, 'filePath', payload.filePath || undefined)
+      assignDefined(shared, 'fileBaseRef', payload.baseRef || undefined)
       return shared
     case 'image':
       assignDefined(shared, 'title', payload.title || undefined)
@@ -523,6 +537,8 @@ function sameStoredValue(prev: unknown, next: unknown): boolean {
  * Exact-match (a singleton), not a templated prefix family: see `KEY_TAB_MRU`.
  */
 function loadMru(): { stamps: Record<string, number>, max: number } {
+  if (storageAccountId() === null)
+    return { stamps: {}, max: 0 }
   const raw = localStorageGet<unknown>(KEY_TAB_MRU)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     return { stamps: {}, max: 0 }
@@ -591,6 +607,11 @@ function createMruPersister(readMap: () => ReadonlyMap<string, number>, onFlushe
 
   function flushNow(): void {
     cancelPending()
+    if (storageAccountId() === null) {
+      mirrorDirty = false
+      onFlushed?.()
+      return
+    }
     const mru = mruSnapshot(readMap())
     const now = Date.now()
     if (Object.keys(mru).length === 0) {
@@ -610,6 +631,8 @@ function createMruPersister(readMap: () => ReadonlyMap<string, number>, onFlushe
   function schedulePersist(): void {
     cancelPending()
     const account = storageAccountId()
+    if (account === null)
+      return
     activeMruCancelers.add(cancelPending)
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined
@@ -633,6 +656,8 @@ function createMruPersister(readMap: () => ReadonlyMap<string, number>, onFlushe
      * refresh interval has not elapsed.
      */
     refreshHeadIfDue(): void {
+      if (storageAccountId() === null)
+        return
       if (
         !mirrorDirty
         && debounceTimer === undefined
@@ -734,6 +759,9 @@ export function agentStateLevelMetadata(
     forkedFromAgentId: level.forkedFromAgentId,
     supportsFork: level.supportsFork,
     supportsAgentRestart: level.supportsAgentRestart,
+    roleId: level.roleId,
+    withoutWorkspaceMemory: level.withoutWorkspaceMemory,
+    quietTurnEnd: level.quietTurnEnd,
     backgroundTaskStatus: level.backgroundTaskStatus,
     resumeHandle: level.resumeHandle,
     permissionPresets: [...level.permissionPresets],
@@ -782,6 +810,7 @@ export function terminalStateLevelMetadata(
     ptyTitle: level.ptyTitle,
     workingDir: level.workingDir,
     shellStartDir: level.shellStartDir,
+    scratchId: level.scratchId,
     gitToplevel: level.gitToplevel,
     shell: level.shell,
     startupError: level.startupError,
@@ -808,6 +837,8 @@ export function tabAttentionStateMetadata(attention: TabAttentionState): TabMeta
     attentionKind: attention.kind,
     attentionExitCode: attention.exitCode ?? null,
     attentionOccurredAtMs: attention.occurredAtMs,
+    attentionSnoozedUntilMs: attention.snoozedUntilMs ?? 0n,
+    attentionSnoozedByAgent: attention.snoozedByAgent,
   }
 }
 
@@ -817,6 +848,8 @@ const CLEARED_ATTENTION_METADATA: TabMetadata = {
   attentionKind: ProtoTabAttentionKind.UNSPECIFIED,
   attentionExitCode: null,
   attentionOccurredAtMs: 0n,
+  attentionSnoozedUntilMs: 0n,
+  attentionSnoozedByAgent: false,
 }
 
 export interface ReconcileWorkerSnapshotResult {

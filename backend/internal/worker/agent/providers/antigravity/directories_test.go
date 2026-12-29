@@ -95,7 +95,7 @@ func TestAntigravityClearContextPreservesAdditionalDirs(t *testing.T) {
 		a.streamWG.Wait()
 	})
 
-	newID, err := a.ClearContext()
+	newID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "fresh-cascade", newID)
 	assert.Equal(t, []any{fileURI(primary), fileURI(extra)}, gotURIs)

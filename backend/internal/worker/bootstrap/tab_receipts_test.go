@@ -104,7 +104,7 @@ func newReceiptWorker(t *testing.T) *receiptWorker {
 	}
 	t.Cleanup(w.engine.Close)
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
-		ID: w.workspaceID, OwnerUserID: w.owner, Title: "Receipts", RootNodeID: "root",
+		ID: w.workspaceID, OwnerUserID: w.owner, RootNodeID: "root",
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
 		UserID: w.owner, NodeID: "root", WorkspaceID: w.workspaceID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,

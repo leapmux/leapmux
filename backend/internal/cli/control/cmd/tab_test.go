@@ -20,26 +20,9 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
-
-// TestSpawnOptions_SeedsPermissionModeWithModelAndEffort guards S6: the permission mode rides into
-// the OpenAgent options alongside model and effort (applied at launch), instead of a redundant
-// post-spawn UpdateAgentSettings round-trip. Empty flags are omitted so the worker fills defaults.
-func TestSpawnOptions_SeedsPermissionModeWithModelAndEffort(t *testing.T) {
-	assert.Equal(t, map[string]string{
-		optionids.Model:          "opus",
-		optionids.Effort:         "high",
-		optionids.PermissionMode: "plan",
-	}, spawnOptions("opus", "high", "plan"))
-
-	// Each flag is independent and an empty one is omitted (no "no change" sentinel leaks through).
-	assert.Empty(t, spawnOptions("", "", ""))
-	assert.Equal(t, map[string]string{optionids.PermissionMode: "plan"}, spawnOptions("", "", "plan"))
-	assert.Equal(t, map[string]string{optionids.Model: "sonnet"}, spawnOptions("sonnet", "", ""))
-}
 
 // TestFilterTabsByType_DropsNonMatchingRows pins the central guarantee
 // of `tab list --tab-type X`: only rows whose tab_type matches the
@@ -463,20 +446,23 @@ func TestResolvePositionSpec_LastExcludesMovingTab(t *testing.T) {
 }
 
 // TestParseTabCloseWorktree_KnownValues pins keep / push / discard as the
-// accepted --worktree values for `tab close`.
+// accepted --worktree values for `tab close`, and what the close tells the
+// Worker for each one.
 func TestParseTabCloseWorktree_KnownValues(t *testing.T) {
 	for _, c := range []struct {
-		in   string
-		want tabCloseWorktree
+		in     string
+		want   tabCloseWorktree
+		answer leapmuxv1.WorktreeAction
 	}{
-		{"", closeWorktreeUnspecified},
-		{"keep", closeWorktreeKeep},
-		{"push", closeWorktreePush},
-		{"discard", closeWorktreeDiscard},
+		{"", closeWorktreeUnspecified, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED},
+		{"keep", closeWorktreeKeep, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP},
+		{"push", closeWorktreePush, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP},
+		{"discard", closeWorktreeDiscard, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED},
 	} {
 		got, err := parseTabCloseWorktree(c.in)
 		require.NoErrorf(t, err, "parseTabCloseWorktree(%q)", c.in)
 		assert.Equalf(t, c.want, got, "parseTabCloseWorktree(%q)", c.in)
+		assert.Equalf(t, c.answer, got.answer(), "what the Worker hears for %q", c.in)
 	}
 }
 
@@ -1603,7 +1589,7 @@ func TestTabSetAttentionAndMoveAckWorkerAttentionOnPromotion(t *testing.T) {
 		layout:             b.st,
 		canonicalPlacement: true,
 		workers:            workerRows("worker-A"),
-		workspaces:         []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}, {Id: "ws-2", Title: "Two"}},
+		workspaces:         []*leapmuxv1.Workspace{{Id: "ws-1"}, {Id: "ws-2"}},
 	}
 	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
 		switch cmd := env.GetCommand().GetKind().(type) {
@@ -1802,6 +1788,10 @@ func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
 	}
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "idle"}, []string{"req-1"}, inputAttention))
 	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil, inputAttention), "an answered request needs no attention")
+
+	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, []string{"req-1"}, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, SnoozedUntilMs: new(int64(1)),
+	}), "a snoozed tab does not need the user, also when it waits for an answer")
 
 	// Acked persisted state (attention_seq <= ack_seq) suppresses exited and
 	// startup-failed fallback reasons, while live pending requests still win.

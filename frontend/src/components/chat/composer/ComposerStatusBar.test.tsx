@@ -149,6 +149,18 @@ describe('ComposerStatusBar', () => {
     expect(screen.getByTestId('composer-mode-trigger')).toHaveTextContent('plan')
   })
 
+  it('draws the Mode axis of Oh My Pi as the mode chip, leaving Approval Mode in the menu', () => {
+    renderBar(agent({
+      agentProvider: AgentProvider.OH_MY_PI,
+      optionGroups: [
+        group('mode', 'Mode', ['default', 'plan'], 'plan'),
+        group('permissionMode', 'Approval Mode', ['always-ask', 'write', 'yolo'], 'write'),
+      ],
+    } as Partial<AgentInfo>))
+
+    expect(screen.getByTestId('composer-mode-trigger')).toHaveTextContent('plan')
+  })
+
   it('draws the effort chip from the provider-declared effort axis', () => {
     // Devin reports its reasoning axis under its own id, and the chip follows it.
     renderBar(agent({

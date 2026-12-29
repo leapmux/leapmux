@@ -18,7 +18,7 @@ import (
 
 func TestAntigravityExactInputReplyUsesNativeExecutionAndStepOrder(t *testing.T) {
 	a, sink, requests := rpcTestAgent(t)
-	receipt, err := a.SendInput("identical prompt", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "identical prompt"})
 	require.NoError(t, err)
 	require.NotEmpty(t, receipt.InputID)
 	require.Equal(t, "cascade", receipt.SessionID)
@@ -40,14 +40,14 @@ func TestAntigravityExactInputReplyUsesNativeExecutionAndStepOrder(t *testing.T)
 		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "antigravity:cascade:1"}, {Ordinal: 3, MessageKey: "antigravity:cascade:2"}},
 	}}, sink.NativeReplyTurns())
 	assert.Empty(t, sink.NativeReplyRetirements())
-	next, err := a.SendInput("identical prompt", nil)
+	next, err := a.SendInput(agent.Input{Text: "identical prompt"})
 	require.NoError(t, err)
 	assert.NotEqual(t, receipt.InputID, next.InputID)
 }
 
 func TestAntigravityExactReplySkipsBlankPlannerRows(t *testing.T) {
 	a, sink, _ := rpcTestAgent(t)
-	receipt, err := a.SendInput("report readiness", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "report readiness"})
 	require.NoError(t, err)
 	feedUpdate(t, a, inputReplyUpdate(cascadeStatusIdle, "trajectory", 3, []int{0, 1, 2},
 		replyInputStep(receipt.InputID, "execution"),
@@ -61,7 +61,7 @@ func TestAntigravityExactReplySkipsBlankPlannerRows(t *testing.T) {
 
 func TestAntigravityUnreadSteerKeepsItsReceiptForTheNextExecution(t *testing.T) {
 	a, sink, requests := rpcTestAgent(t)
-	first, err := a.SendInput("original prompt", nil)
+	first, err := a.SendInput(agent.Input{Text: "original prompt"})
 	require.NoError(t, err)
 	feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 1, []int{0}, replyInputStep(first.InputID, "first")))
 	steer, err := a.SteerInput(agent.SteerRequest{Content: "revision"})
@@ -77,7 +77,7 @@ func TestAntigravityUnreadSteerKeepsItsReceiptForTheNextExecution(t *testing.T) 
 	assert.Equal(t, []agent.NativeReplyBoundary{{InputID: first.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
 	assert.Empty(t, sink.NativeReplyRetirements())
 
-	next, err := a.SendInput("continue", nil)
+	next, err := a.SendInput(agent.Input{Text: "continue"})
 	require.NoError(t, err)
 	feedUpdate(t, a, inputReplyUpdate(cascadeStatusIdle, "trajectory", 5, []int{2, 3, 4},
 		replyInputStep(steer.InputID, "second"),
@@ -139,7 +139,7 @@ func TestAntigravityChildReplyUsesItsOwnCascade(t *testing.T) {
 	a, sink, child := childLifecycleTestAgent(t)
 	rpc, requests := fakeAntigravityRPC(t)
 	a.rpc = rpc
-	rootReceipt, err := a.SendInput("identical prompt", nil)
+	rootReceipt, err := a.SendInput(agent.Input{Text: "identical prompt"})
 	require.NoError(t, err)
 	result, err := a.SendChildInput(child.id, agent.ChildInput{Content: "identical prompt"})
 	require.NoError(t, err)
@@ -211,7 +211,7 @@ func TestAntigravityExactReplyRequiresUnambiguousNativeEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, sink, _ := rpcTestAgent(t)
-			receipt, err := a.SendInput("check readiness", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "check readiness"})
 			require.NoError(t, err)
 			feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 1, []int{0}, replyInputStep(receipt.InputID, tc.echoExecution)))
 			plannerStatus := tc.plannerStatus
@@ -235,7 +235,7 @@ func TestAntigravityExactReplyRequiresUnambiguousNativeEvidence(t *testing.T) {
 
 func TestAntigravityExactReplyRetiresAnInputWhenTheProcessEndsBeforeEcho(t *testing.T) {
 	a, sink, _ := rpcTestAgent(t)
-	receipt, err := a.SendInput("check readiness", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "check readiness"})
 	require.NoError(t, err)
 	a.finishCascades([]*cascadeState{a.root}, agent.MessageCompletionError, bgtask.StatusFailed)
 	assert.Empty(t, sink.NativeReplyTurns())
@@ -258,7 +258,7 @@ func TestAntigravityExactReplyRequiresNativeEvidenceOfAnAbortedExecution(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, sink, _ := rpcTestAgent(t)
-			receipt, err := a.SendInput("check readiness", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "check readiness"})
 			require.NoError(t, err)
 			feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 1, []int{0}, replyInputStep(receipt.InputID, "execution")))
 			step := json.RawMessage(fmt.Sprintf(`{"type":%q,"status":%q,"metadata":{"executionId":%q},"errorMessage":{}}`,
@@ -312,11 +312,11 @@ func TestAntigravityLateInputRefusalKeepsTheNextInputInFlight(t *testing.T) {
 	receiveTestValue(t, firstSent)
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
-	receipt, err := a.SendInput("next", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "next"})
 	require.NoError(t, err)
 	refuse()
 	require.Error(t, receiveTestValue(t, done))
-	_, err = a.SendInput("must stay queued", nil)
+	_, err = a.SendInput(agent.Input{Text: "must stay queued"})
 	assert.ErrorIs(t, err, agent.ErrAgentBusy)
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -553,7 +553,7 @@ func TestAntigravityLeadAndSteerInFailedOrCanceledExecutionBothRetire(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, sink, _ := rpcTestAgent(t)
-			lead, err := a.SendInput("initial prompt", nil)
+			lead, err := a.SendInput(agent.Input{Text: "initial prompt"})
 			require.NoError(t, err)
 			feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 1, []int{0}, replyInputStep(lead.InputID, "execution")))
 			steer, err := a.SteerInput(agent.SteerRequest{Content: "follow-up steer"})

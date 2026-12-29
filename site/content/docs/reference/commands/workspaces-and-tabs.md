@@ -30,12 +30,16 @@ leapmux workspace list [flags]
 | Flag | Description |
 |---|---|
 | `--archived` | include archived workspaces |
+| `--by-repository` | group the workspaces by the repositories of their tabs and of their pinned folders, which each online Worker reports |
 
 ```sh
 leapmux workspace list
 
 # Include archived workspaces.
 leapmux workspace list --archived
+
+# Print the groups that the sidebar shows for each repository.
+leapmux workspace list --by-repository
 
 # Print only the ids.
 leapmux workspace list -q
@@ -60,7 +64,7 @@ leapmux workspace get "title:Release 1.4"
 
 Create a workspace.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux workspace create <title> [flags]
@@ -84,7 +88,39 @@ leapmux workspace rename <workspace> <title> [flags]
 _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux workspace rename self "Release 1.5"
+leapmux workspace rename 9f3kQ2aB "Release 1.5"
+```
+
+### `leapmux workspace pin`
+
+Pin a workspace, so the sidebar shows it first.
+
+_Mutates state._
+
+```text
+leapmux workspace pin <workspace> [flags]
+```
+
+_Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux workspace pin 9f3kQ2aB
+```
+
+### `leapmux workspace unpin`
+
+Unpin a workspace.
+
+_Mutates state._
+
+```text
+leapmux workspace unpin <workspace> [flags]
+```
+
+_Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux workspace unpin 9f3kQ2aB
 ```
 
 ### `leapmux workspace archive`
@@ -151,7 +187,7 @@ leapmux workspace move 9f3kQ2aB --first
 
 ### `leapmux workspace delete`
 
-Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. Hub retirement and Worker teardown may still be pending after the workspace is deleted.
+Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. Hub retirement and Worker teardown may still be pending after the workspace is deleted. The entries of the shared memory that belong to the workspace go to the deleted ones, where LeapMux keeps them for 30 days. To keep an entry, move it first with `leapmux memory move <entry> --to repository`. The workspace of an Automation goes with the Automation, which its Worker deletes. While this Worker is offline, the command needs `--force`, and the Automation then pauses there.
 
 _Aliases: `rm` · Mutates state._
 
@@ -161,6 +197,8 @@ leapmux workspace delete <workspace> [flags]
 
 | Flag | Description |
 |---|---|
+| `--delete-scratch` | also delete the scratch folders of its tabs, or of the runs of its Automation, with every file in them |
+| `--force` | delete the workspace of an Automation also while its Worker is offline |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | delete the workspace even when this tab lives in it, which ends this tab's process too |
 
@@ -168,11 +206,44 @@ _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-f
 
 ```sh
 leapmux workspace delete 9f3kQ2aB
+
+# Also delete the scratch folders that its tabs used.
+leapmux workspace delete 9f3kQ2aB --delete-scratch
+```
+
+### `leapmux workspace move-checkout`
+
+Create a workspace, and move the tabs of one checkout to it. The new workspace has the branch as its title, or the folder of the repository when the checkout is on the default branch or has a detached HEAD. A tab moves together with the tabs that belong to it.
+
+`--archive` also archives the new workspace after every tab moved, which stops its agents and terminals. When a tab does not move, the command archives nothing.
+
+_Mutates state._
+
+```text
+leapmux workspace move-checkout <workspace> <path> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<path>` | The checkout, or a file or a folder in it: an absolute path on the Worker. |
+
+| Flag | Description |
+|---|---|
+| `--archive` | archive the new workspace after every tab moved, which stops its agents and terminals |
+| `--worker string` | the Worker of the checkout, when more than one Worker has the path: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
+
+_Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux workspace move-checkout 9f3kQ2aB ~/src/app-worktrees/pkce
+
+# Put finished work away.
+leapmux workspace move-checkout 9f3kQ2aB ~/src/app-worktrees/pkce --archive
 ```
 
 ### `leapmux workspace export`
 
-Export a workspace's main tile tree, floating windows, and live tab definitions (agents with provider/model/options/working_dir, terminals, and file viewers) into a declarative YAML or JSON template that "workspace apply" can reproduce.
+Export a workspace's main tile tree, floating windows, and live tab definitions (agents with role/provider/model/options/working_dir, terminals, and file viewers) into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
 A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit pinned checkouts and local drafts.
 
@@ -201,9 +272,23 @@ Apply a declarative workspace template produced by "workspace export" (or writte
 
 Creates a new workspace unless `--workspace` targets an existing one, applies the main tile layout and any floating windows, and opens each declared agent, terminal, and file tab in its mapped tile.
 
-For agent tabs only, choose scratch or working_dir. Each application of scratch creates a different retained folder. An ordered additional_dirs list requires working_dir. Use distinct, nonblank paths on the selected Worker. A Worker override changes where the paths must exist. A later launch failure can leave the workspace and earlier tabs in place. Inspect the partial result before applying the template again.
+For an agent or a terminal tab, choose scratch or working_dir. Each application of scratch creates a different retained folder. An agent tab also accepts an ordered additional_dirs list, which requires working_dir. Use distinct, nonblank paths on the selected Worker. A Worker override changes where the paths must exist. A later launch failure can leave the workspace and earlier tabs in place. Inspect the partial result before applying the template again.
 
-A tab with pinned: true gets its pin after all tabs are open.
+An agent tab takes the choices of "agent open":
+
+- role: the name of a role, its id, or a unique prefix of its id. "none" means no role. The role fills each choice that the tab leaves out.
+- provider, model, effort, permission_mode, and options. options holds every other option by its id.
+- permissions: smart or bypass
+- working_dir and additional_dirs, or scratch
+- One of worktree and new_branch with the name of a new branch, checkout with an existing branch, or use_worktree with a path, path:&lt;path&gt;, or branch:&lt;branch&gt;. base_branch is the start of the new branch.
+- workspace_memory: false starts the agent without the instructions and the entries of the workspace.
+- initial_message
+
+A terminal tab takes working_dir or scratch, the same Git keys, shell, and initial_command. A file tab takes path, working_dir, display_mode, view_mode, and diff_base.
+
+Every tab also takes tile_ref, title, worker_id, and pinned. A tab with pinned: true gets its pin after all tabs are open.
+
+The file holds one document. An unknown key, a key that a tab of this type does not use, or a choice that contradicts another one stops the command before it changes something, and the message gives the line.
 
 _Mutates state._
 
@@ -215,8 +300,9 @@ leapmux workspace apply <file> [flags]
 |---|---|
 | `--workspace string` | apply the template onto this existing workspace instead of creating a new one |
 | `--title string` | override the workspace title from the template |
-| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--dry-run` | validate the template and print the planned layout and tabs without mutating anything |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux workspace apply workspace.yaml
@@ -226,8 +312,52 @@ leapmux workspace apply workspace.yaml --dry-run
 # Apply a YAML template with a new Scratch folder.
 printf '%s\n' 'tabs: [{type: agent, scratch: true}]' | leapmux workspace apply -
 
-# Apply a JSON template with two project folders.
+# Open a reviewer on a new worktree.
+printf '%s\n' 'tabs: [{type: agent, role: reviewer, working_dir: /src/api, worktree: review/api, base_branch: main}]' | leapmux workspace apply -
+
+# Apply a JSON template with two working folders.
 printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -
+```
+
+### `leapmux workspace scratch`
+
+List and delete the scratch folders of a Worker.
+
+#### `leapmux workspace scratch list`
+
+List the scratch folders of a Worker. A scratch folder stays on the Worker after its tabs close, until you delete it.
+
+_Aliases: `ls`._
+
+```text
+leapmux workspace scratch list [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux workspace scratch list
+leapmux workspace scratch list --worker "name:build-box"
+```
+
+#### `leapmux workspace scratch delete`
+
+Delete a scratch folder with every file in it. You cannot undo it. The Worker refuses a folder that a tab uses, also a tab of an archived workspace.
+
+_Aliases: `rm` · Mutates state._
+
+```text
+leapmux workspace scratch delete <scratch> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<scratch>` | The id of a scratch folder, or a unique prefix of it, as `leapmux workspace scratch list` prints it. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux workspace scratch delete 7Hq2mX4d
 ```
 
 ## `leapmux section`
@@ -274,7 +404,7 @@ leapmux section move "Workspaces" --sidebar right --last
 
 ## `leapmux tab`
 
-List, close, pin, rename, move and reveal tabs of every type, and set their status.
+List, close, pin, rename, move, reveal and snooze tabs of every type, and set their status.
 
 ### `leapmux tab list`
 
@@ -300,7 +430,7 @@ leapmux tab list
 # List the agent tabs of the workspace that this tab lives in.
 leapmux tab list --workspace self --type agent
 
-# List only tabs waiting for user attention (pending requests, errors, exited, completed, activity).
+# List only tabs waiting for user attention (pending requests, errors, exited, completed, activity). A snoozed tab does not wait.
 leapmux tab list --attention
 ```
 
@@ -529,7 +659,6 @@ leapmux tab open-image <agent> <seq> [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
 | `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
 | `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
@@ -540,6 +669,8 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--attention string` | notification policy for the new tab (default: delegated with `--child` or `--parent`, normal otherwise) (one of: normal, delegated, muted) |
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux tab open-image 87a19d5f 42
@@ -636,6 +767,43 @@ leapmux tab status list
 leapmux tab status list 87a19d5f
 ```
 
+### `leapmux tab snooze`
+
+Hide a tab from the list of tabs that need attention, in the app and in `leapmux tab list --attention`. The tab returns after the time, or earlier when something new happens in it. The agent or the terminal does not notice the snooze.
+
+_Mutates state._
+
+```text
+leapmux tab snooze <tab> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--duration duration` | how long to hide the tab, at most 7 days (default: 30m0s) |
+
+_Common: `<tab>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab snooze 87a19d5f
+leapmux tab snooze 87a19d5f --duration 2h
+```
+
+### `leapmux tab dismiss`
+
+Remove tabs from the list of tabs that need attention, as the dismiss button of the app does. A tab returns to the list when something new happens in it. A tab that waits for an answer cannot be dismissed.
+
+_Mutates state._
+
+```text
+leapmux tab dismiss <tab>... [flags]
+```
+
+_Common: `<tab>...`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab dismiss 87a19d5f 4cbb3f34
+```
+
 ## `leapmux tree`
 
 Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files.
@@ -681,5 +849,6 @@ Several commands on this page take these arguments and flags. The section of eac
 | Argument or flag | Description |
 |---|---|
 | `<workspace>` | A workspace id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the workspace of the tab that runs this command. |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `<tab>` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the tab that runs this command. |
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |

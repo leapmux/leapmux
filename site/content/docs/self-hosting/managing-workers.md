@@ -52,7 +52,7 @@ The Worker keeps these files in its data directory, `~/.local/share/leapmux/work
 | File | Contents | Protect it | Back it up |
 | --- | --- | --- | --- |
 | `credentials.json` | The address of the Hub, the token of the Worker, and its private keys | Yes. A copy can act as this Worker. | Yes |
-| `worker.db` | The conversations and the terminal output, without encryption | Yes. They can contain source code and passwords. | To keep the history |
+| `worker.db` | The conversations, the terminal output, the titles of all workspaces, and the shared memory, without encryption | Yes. They can contain source code and passwords. | To keep the history. When you have only one machine, this file is also the only copy of the titles and the memory. |
 | `scratch/` | Retained scratch folders and their markers | Yes. The folders can contain personal files. | With `worker.db` and both markers |
 | `lifecycle/` | Locks | Do not change it | No |
 
@@ -87,19 +87,28 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+To take your shared memory to another Hub, [save it to a file](/docs/workspace/shared-memory/#keep-a-backup) first, and import it there.
+
 `deregister` must reach the old Hub. If the old Hub does not exist any more, or if it does not know the Worker, delete `credentials.json` in the data directory in place of the second command. If the old Hub still shows the Worker, remove it there too.
 
 ## Remove a Worker
 
-When you deregister a Worker, the Hub ends everything that runs on it and closes its access immediately. You cannot undo this. The file `worker.db` stays on the machine.
+When you deregister a Worker, the Hub ends everything that runs on it and closes its access immediately. You cannot undo this. The file `worker.db` stays on the machine, with its copy of the workspace titles and the [shared memory](/docs/workspace/shared-memory/). The machine gets no later change of them.
 
 - **In the app:** Open the menu of the Worker in the **Workers** section, and choose **Deregister…**.
+- **On the command line,** for one of your Workers: Run `leapmux worker deregister <worker>`.
 - **On the machine:** Run `leapmux daemon worker stop`, and then `leapmux daemon worker deregister`.
 - **As an administrator,** for the Worker of any user: Run `leapmux admin worker deregister <worker>`.
 
 A Worker that is online deletes its registration and ends. A Worker that is offline does the same at its next connection, if it connects within seven days. After that, the Hub does not know it any more, and the Worker [keeps trying to connect](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) until you stop it.
 
 To remove the background service too, run `leapmux daemon worker disable` on the machine.
+
+{{< callout type="warning" >}}
+When you remove the only machine of an account, the account loses its workspace titles and its shared memory. LeapMux therefore asks you to accept this. On the command line, add `--remove-only-copy`.
+{{< /callout >}}
+
+You can bring them back as long as `worker.db` exists: register the same machine again with the same account, and it brings its copy with it. The app and the commands also say when the machine has changes that it did not send yet.
 
 Two kinds of Workers are different:
 
@@ -137,6 +146,7 @@ With the option off, the Worker refuses every command and every tunnel from an a
 - **Your own use:** You can still use this Worker in the app, and with the `leapmux` command outside LeapMux.
 - **A program that uses your own sign-in:** This Worker cannot tell such a program from you. So do not run `leapmux auth login` on a machine whose agents must stay away from this Worker.
 - **The end of a tab:** The Hub closes tabs, so an agent or a terminal on another Worker can still close a tab of this Worker. The agent or the shell in that tab then ends.
+- **The titles and the shared memory:** The machine still gets them, because every machine of the account holds them. An agent on another machine can therefore save an entry that the agents on this machine read and follow.
 - **The other direction:** The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
 
 A Worker that LeapMux started over SSH does not have this option.

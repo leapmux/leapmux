@@ -234,6 +234,10 @@ func TestAWaitingPreemptionEndsWithItsInputOrWithAPause(t *testing.T) {
 			_, err := manager.Pause(t.Context(), "agent-1", leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED)
 			require.NoError(t, err)
 		}},
+		{name: "the end of the Automation run", cancel: func(t *testing.T, manager *Manager) {
+			_, err := manager.EndAgentWork(t.Context(), "agent-1", nil, nil)
+			require.NoError(t, err)
+		}},
 		{name: "a planned restart", cancel: func(t *testing.T, manager *Manager) {
 			restart, err := manager.BeginPlannedRestart(t.Context(), "agent-1")
 			require.NoError(t, err)

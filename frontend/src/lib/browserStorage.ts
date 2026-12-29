@@ -131,6 +131,8 @@ export const KEY_MRU_AGENT_PROVIDERS = 'mru-agent-providers'
 export const KEY_MRU_LAUNCHER_MODELS = 'mru-launcher-models'
 /** The width of the tree pane in an artifact group tab, in pixels. */
 export const KEY_ARTIFACT_GROUP_TREE_WIDTH = 'artifact-group-tree-width'
+/** The base branch that the user chose for a review, by checkout. See `~/stores/reviewBases`. */
+export const KEY_REVIEW_BASES = 'review-bases'
 export const KEY_KEY_PINS = 'key-pins'
 /**
  * The key pin store's removal revision: a counter that every pin removal
@@ -145,6 +147,10 @@ export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
 export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
+/** The last known repository of each tab and each pin, while the sidebar groups the workspaces. See workspaceRepositories.ts. */
+export const KEY_WORKSPACE_REPOSITORIES = 'workspace-repositories'
+/** The groups of the sidebar that the user closed. See workspaceRepositories.ts. */
+export const KEY_COLLAPSED_WORKSPACE_GROUPS = 'collapsed-workspace-groups'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
 export const KEY_LAYOUT_CHECKPOINT = 'layout-checkpoint'
@@ -155,6 +161,8 @@ export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
 export const KEY_TAB_MRU = 'tab-mru'
 /** Per-tab display title cache (`Record<tabId, string>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_TITLES = 'tab-titles'
+/** The workspace titles, with the position of the account store that they belong to, single blob. See workspaceTitles.store. */
+export const KEY_WORKSPACE_TITLES = 'workspace-titles'
 /** Per-Worker display name cache (`Record<workerId, string>`), single blob. See workerInfo.store. */
 export const KEY_WORKER_NAMES = 'worker-names'
 /** Per-Worker appearance cache (`Record<workerId, { icon: string, color: WorkerColor }>`), single blob. See workerInfo.store. */
@@ -418,6 +426,13 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: YEAR_MS,
     access: 'sync',
   },
+  // `sync`: each read of a branch review asks for the base inside a memo.
+  [KEY_REVIEW_BASES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
   // The worker key pin map. `async`: the pin gateway (readKeyPinState /
   // updateKeyPinState) reads and writes it in strict transactions -- no
   // mirror, no write-behind queue -- so a value a caller sees is a value that
@@ -512,6 +527,15 @@ export const LOCAL_KEY_SPECS = {
   // so tabs render their last-known title on frame 0 and while their Worker is
   // offline, until live Worker metadata hydrates.
   [KEY_TAB_TITLES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // The workspace titles. The Hub does not have them, so this copy gives the
+  // sidebar its titles on frame 0 and while no Worker is online. A title that a
+  // launch gave its workspace also waits here until a Worker has it.
+  [KEY_WORKSPACE_TITLES]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,
@@ -693,6 +717,19 @@ export const LOCAL_KEY_SPECS = {
   // full-pane viewers. `sync` so `MarkdownToc` reads it synchronously on first
   // paint without flashing expanded then collapsed.
   [KEY_MARKDOWN_TOC_EXPANDED]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Both hold the names of repositories, so **Delete Data** removes them.
+  [KEY_WORKSPACE_REPOSITORIES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [KEY_COLLAPSED_WORKSPACE_GROUPS]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

@@ -1,20 +1,32 @@
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import { create } from '@bufbuild/protobuf'
-import { createMemo, createRoot } from 'solid-js'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { createEffect, createMemo, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitFileStatusCode, GitRepoStatusSchema } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListGitBranchesResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { KEY_REVIEW_BASES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
+import { refLabel } from '~/lib/gitRefs'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
+import { deferred, settle } from '~/test-support/async'
 
 const mockGetGitFileStatus = vi.fn()
+const mockListGitBranchChanges = vi.fn()
+const mockListGitBranches = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
     getGitFileStatus: (...args: unknown[]) => mockGetGitFileStatus(...args),
+    listGitBranchChanges: (...args: unknown[]) => mockListGitBranchChanges(...args),
+    listGitBranches: (...args: unknown[]) => mockListGitBranches(...args),
   },
 }))
 
 beforeEach(() => {
   mockGetGitFileStatus.mockReset()
+  mockListGitBranchChanges.mockReset()
+  mockListGitBranches.mockReset()
 })
 
 function makeEntry(overrides: Partial<GitFileStatusEntry> & { path: string }): GitFileStatusEntry {
@@ -1129,6 +1141,315 @@ describe('createRepoGitStore', () => {
       store.applyWorkerGitRepo('w1', '/repo', undefined)
       store.applyWorkerGitRepo('', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'other' }))
       expect(store.get(key)?.branch).toBe('feat/optimistic')
+    })
+  })
+
+  describe('ensureFiles', () => {
+    const key = repoKey('w1', '/repo')
+    const repoAnswer = () => create(GetGitFileStatusResponseSchema, { repoRoot: '/repo', status: { toplevel: '/repo', branch: 'main' } })
+
+    it('loads the files of a checkout once, also when they are empty', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      store.ensureFiles(key)
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+      store.ensureFiles(key)
+      expect(mockGetGitFileStatus).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
+      expect(store.focusedKey()).toBeUndefined()
+    })
+
+    it('loads the files after an event that states only the branch, and after a failure', async () => {
+      const store = createRepoGitStore()
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      expect(store.get(key)).toMatchObject({ gitStatusSeen: true, files: [], filesSeen: false })
+      mockGetGitFileStatus.mockRejectedValueOnce(new Error('offline'))
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledOnce())
+      await settle()
+      expect(store.loading()).toBe(false)
+      expect(store.get(key)?.filesSeen).toBe(false)
+
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+      // A later event keeps the files, and the mark with them.
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'next' }))
+      expect(store.get(key)?.filesSeen).toBe(true)
+    })
+
+    it('loads the files once more after an event that arrives while they load', async () => {
+      const answers = [deferred<ReturnType<typeof repoAnswer>>(), deferred<ReturnType<typeof repoAnswer>>()]
+      let asked = 0
+      mockGetGitFileStatus.mockImplementation(async () => answers[asked++]!.promise)
+      const store = createRepoGitStore()
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      event()
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(asked).toBe(1))
+      // The first answer can be older than these events, and two events need only one more request.
+      event()
+      store.ensureFiles(key)
+      event()
+      store.ensureFiles(key)
+      answers[0]!.resolve(repoAnswer())
+      await vi.waitFor(() => expect(asked).toBe(2))
+      answers[1]!.resolve(repoAnswer())
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+      store.ensureFiles(key)
+      expect(store.get(key)).toMatchObject({ filesSeen: true, filesBehind: 0 })
+      expect(asked).toBe(2)
+    })
+
+    it('writes and asks nothing more for an account that the user left while the files loaded', async () => {
+      const answer = deferred<ReturnType<typeof repoAnswer>>()
+      mockGetGitFileStatus.mockImplementation(async () => answer.promise)
+      const store = createRepoGitStore()
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      event()
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledOnce())
+      event()
+      store.ensureFiles(key)
+      store.clearAll()
+      answer.resolve(repoAnswer())
+      await settle()
+      expect(store.get(key)).toBeUndefined()
+      expect(mockGetGitFileStatus).toHaveBeenCalledOnce()
+
+      // The same checkout loads again for the next account.
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+    })
+
+    it('loads the files again for the next event after a request that failed', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      await store.refresh('w1', '/repo')
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      await createRoot(async (dispose) => {
+        createEffect(() => store.ensureFiles(key))
+        mockGetGitFileStatus.mockRejectedValueOnce(new Error('offline'))
+        event()
+        await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledTimes(2))
+        await settle()
+        expect(store.get(key)?.filesBehind, 'a failure asks for nothing by itself').toBe(1)
+        event()
+        await vi.waitFor(() => expect(store.get(key)?.filesBehind).toBe(0))
+        expect(mockGetGitFileStatus).toHaveBeenCalledTimes(3)
+        dispose()
+      })
+    })
+
+    it('forgets the files of a repository that is gone', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      await store.refresh('w1', '/repo')
+      mockGetGitFileStatus.mockImplementation(async () => create(GetGitFileStatusResponseSchema, { errorHint: 'not a git repository' }))
+      await store.refresh('w1', '/repo', { repoKey: key })
+      expect(store.get(key)?.filesSeen, 'the first answer can be transient').toBe(true)
+      await store.refresh('w1', '/repo', { repoKey: key })
+      expect(store.get(key)).toMatchObject({ toplevel: '', files: [], filesSeen: false })
+    })
+  })
+
+  describe('branch changes', () => {
+    const key = repoKey('w1', '/repo')
+    const answer = (...paths: string[]) => create(ListGitBranchChangesResponseSchema, {
+      branch: 'feat',
+      baseRef: 'main',
+      files: paths.map((path, i) => ({ path, blobOid: `blob-${path}`, status: GitFileStatusCode.MODIFIED, linesAdded: i + 1, linesDeleted: 1 })),
+    })
+
+    /** A store in a root, so its effects end with the test. */
+    function withStore(body: (store: ReturnType<typeof createRepoGitStore>) => Promise<void>): Promise<void> {
+      return createRoot(async (dispose) => {
+        try {
+          const store = createRepoGitStore()
+          await body(store)
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+
+    it('loads the changes of a watched checkout once, and again after each event of its files', () => withStore(async (store) => {
+      mockListGitBranchChanges.mockResolvedValue(answer('a.ts'))
+      store.branches.watch(new Set([key]))
+      await settle()
+      expect(mockListGitBranchChanges).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo', baseRef: '' })
+      expect(store.branches.get(key)).toMatchObject({ branch: 'feat', baseRef: 'main', truncated: false, error: '' })
+      store.branches.watch(new Set([key]))
+      await settle()
+      expect(mockListGitBranchChanges).toHaveBeenCalledTimes(1)
+
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'feat' }))
+      await settle()
+      expect(mockListGitBranchChanges).toHaveBeenCalledTimes(2)
+
+      mockGetGitFileStatus.mockResolvedValue(create(GetGitFileStatusResponseSchema, { repoRoot: '/repo', status: { toplevel: '/repo', branch: 'feat' } }))
+      await store.refresh('w1', '/repo/src')
+      await settle()
+      expect(mockListGitBranchChanges).toHaveBeenCalledTimes(3)
+    }))
+
+    it('does nothing for a checkout without an open tab', () => withStore(async (store) => {
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'feat' }))
+      await settle()
+      expect(mockListGitBranchChanges).not.toHaveBeenCalled()
+      expect(store.branches.get(key)).toBeUndefined()
+    }))
+
+    it('keeps the last files beside the reason of a failed load', () => withStore(async (store) => {
+      mockListGitBranchChanges.mockResolvedValueOnce(answer('a.ts'))
+      store.branches.watch(new Set([key]))
+      await settle()
+      mockListGitBranchChanges.mockRejectedValueOnce(new ConnectError('This branch and main have no common history.', Code.FailedPrecondition))
+      await store.branches.load(key)
+      expect(store.branches.get(key)).toMatchObject({ baseRef: 'main', files: [{ path: 'a.ts' }], error: 'This branch and main have no common history.' })
+      mockListGitBranchChanges.mockResolvedValueOnce(answer('b.ts'))
+      await store.branches.load(key)
+      expect(store.branches.get(key)).toMatchObject({ files: [{ path: 'b.ts' }], error: '' })
+    }))
+
+    it('forgets a checkout with its last tab, and ignores a late answer for it', () => withStore(async (store) => {
+      const late = deferred<ReturnType<typeof answer>>()
+      mockListGitBranchChanges.mockReturnValueOnce(late.promise)
+      store.branches.watch(new Set([key]))
+      await settle()
+      store.branches.watch(new Set())
+      late.resolve(answer('a.ts'))
+      await settle()
+      expect(store.branches.get(key)).toBeUndefined()
+
+      mockListGitBranchChanges.mockResolvedValue(answer('a.ts'))
+      store.branches.watch(new Set([key]))
+      await settle()
+      store.clearAll()
+      expect(store.branches.get(key)).toBeUndefined()
+    }))
+
+    it('shows the files of the focused branch in the order of a review', () => withStore(async (store) => {
+      mockListGitBranchChanges.mockResolvedValue(answer('README.md', 'src/app.ts', 'src/app.test.ts', 'db/schema.sql'))
+      expect(store.getChangedFiles('branch')).toEqual([])
+      store.branches.watch(new Set([key]))
+      store.setFocusedKey(key)
+      await settle()
+      expect(store.getChangedFiles('branch').map(file => file.path)).toEqual(['db/schema.sql', 'src/app.ts', 'src/app.test.ts', 'README.md'])
+      expect(store.getChangedFiles('branch')[1]).toMatchObject({ unstagedStatus: GitFileStatusCode.MODIFIED, linesAdded: 2, linesDeleted: 1 })
+      expect(store.getChangedFiles('changed')).toEqual([])
+    }))
+
+    describe('the base branch', () => {
+      const other = repoKey('w1', '/other')
+      const release = 'refs/heads/release/1.4'
+
+      /** The Worker of these tests: the default base is main, and each base has its own file. */
+      function answerByBase(bases: Record<string, string>) {
+        mockListGitBranchChanges.mockImplementation(async (_workerId: string, { baseRef }: { baseRef: string }) => {
+          const file = bases[baseRef]
+          if (!file)
+            throw new ConnectError(`This branch and ${refLabel(baseRef)} have no common history.`, Code.FailedPrecondition)
+          return create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: baseRef || 'main', files: [{ path: file }] })
+        })
+      }
+
+      beforeEach(() => {
+        setStorageAccountForTests('reviewer')
+        resetReviewBases()
+        mockListGitBranches.mockResolvedValue(create(ListGitBranchesResponseSchema, {
+          branches: [{ name: 'main' }, { name: 'release/1.4' }, { name: 'origin/release/1.4', isRemote: true }],
+        }))
+      })
+
+      it('loads only the checkout of a choice again, and goes back to the default base', () => withStore(async (store) => {
+        answerByBase({ '': 'default.ts', [release]: 'release.ts' })
+        store.branches.watch(new Set([key, other]))
+        await settle()
+        mockListGitBranchChanges.mockClear()
+
+        setReviewBase(key, release)
+        await settle()
+        expect(mockListGitBranchChanges).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo', baseRef: release })
+        expect(store.branches.get(key)).toMatchObject({ baseRef: release, defaultBaseRef: 'main', files: [{ path: 'release.ts' }] })
+        expect(store.branches.get(other)).toMatchObject({ baseRef: 'main', files: [{ path: 'default.ts' }] })
+
+        // The same choice again changes nothing.
+        setReviewBase(key, release)
+        await settle()
+        expect(mockListGitBranchChanges).toHaveBeenCalledOnce()
+
+        setReviewBase(key, '')
+        await settle()
+        expect(store.branches.get(key)).toMatchObject({ baseRef: 'main', files: [{ path: 'default.ts' }] })
+      }))
+
+      it('keeps the choice after a reload of the page', () => withStore(async (store) => {
+        answerByBase({ [release]: 'release.ts' })
+        setReviewBase(key, release)
+        resetReviewBases()
+        expect(reviewBaseOf(key)).toBe(release)
+        expect(reviewBaseOf(other)).toBe('')
+        store.branches.watch(new Set([key]))
+        await settle()
+        expect(mockListGitBranchChanges).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo', baseRef: release })
+        expect(store.branches.get(key)).toMatchObject({ baseRef: release, defaultBaseRef: '' })
+      }))
+
+      it('replaces the choice of a deleted branch with an empty entry, and loads the default base', () => withStore(async (store) => {
+        answerByBase({ '': 'default.ts' })
+        setReviewBase(key, 'refs/heads/gone')
+        store.branches.watch(new Set([key]))
+        await settle()
+        expect(mockListGitBranches).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
+        // Without the entry, an open file tab would go back to the base of its opening.
+        expect(reviewBases()).toEqual({ [key]: '' })
+        expect(store.branches.get(key)).toMatchObject({ baseRef: 'main', files: [{ path: 'default.ts' }], error: '' })
+      }))
+
+      it('keeps the choice of a branch that exists, and shows the reason without the files of the last base', () => withStore(async (store) => {
+        answerByBase({ '': 'default.ts' })
+        store.branches.watch(new Set([key]))
+        await settle()
+        setReviewBase(key, release)
+        await settle()
+        expect(reviewBaseOf(key)).toBe(release)
+        expect(store.branches.get(key)).toEqual({
+          repoRoot: '',
+          branch: 'feat',
+          baseRef: release,
+          chosenBase: release,
+          defaultBaseRef: 'main',
+          files: [],
+          truncated: false,
+          error: 'This branch and release/1.4 have no common history.',
+        })
+        // The menu stays usable, so another choice still loads.
+        setReviewBase(key, '')
+        await settle()
+        expect(store.branches.get(key)).toMatchObject({ baseRef: 'main', files: [{ path: 'default.ts' }], error: '' })
+      }))
+
+      it('keeps the choice while the Worker cannot list its branches', () => withStore(async (store) => {
+        answerByBase({})
+        mockListGitBranches.mockRejectedValue(new Error('offline'))
+        setReviewBase(key, release)
+        store.branches.watch(new Set([key]))
+        await settle()
+        expect(reviewBaseOf(key)).toBe(release)
+        expect(store.branches.get(key)?.error).not.toBe('')
+      }))
+
+      it('ignores a stored value that is not a map of refs', () => {
+        localStorageSet(KEY_REVIEW_BASES, { [key]: 7, [other]: release })
+        resetReviewBases()
+        expect(reviewBaseOf(key)).toBe('')
+        expect(reviewBaseOf(other)).toBe(release)
+        localStorageSet(KEY_REVIEW_BASES, 'main')
+        resetReviewBases()
+        expect(reviewBaseOf(other)).toBe('')
+      })
     })
   })
 })

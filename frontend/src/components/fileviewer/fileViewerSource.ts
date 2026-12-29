@@ -3,6 +3,7 @@ import type { FilePreviewState } from '~/components/artifacts/ArtifactHtmlPrevie
 import type { ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import type { FileViewMode } from '~/lib/fileType'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
+import type { FileDiffBase } from '~/stores/tab.types'
 import { Code } from '@connectrpc/connect'
 import { createSignal } from 'solid-js'
 import { workerFile, workerGit } from '~/api/workerRpc'
@@ -18,12 +19,65 @@ import { readSelectedGitBlob } from '~/lib/readGitBlob'
 import { readWorkerFile } from '~/lib/readWorkerFile'
 import { ABSENT_VERSION, compareVersions } from './versionDiff'
 
-export type DiffSourceMode = 'working' | 'head' | 'staged' | 'diff:head-vs-working' | 'diff:head-vs-staged'
+type RefMode = 'head' | 'staged' | 'merge-base'
+/** `reviewed` is the version that the user marked as viewed. No tab stores this mode. */
+type DiffMode = `diff:${FileDiffBase | 'reviewed-vs-working'}`
+export type DiffSourceMode = 'working' | RefMode | DiffMode
 
 export interface ViewerSource {
   workerId: string
   filePath: string
   mode: DiffSourceMode
+  /** The base branch of a merge base. Empty means the default base. */
+  baseRef: string
+  /** The blob of the reviewed version. Empty for a deletion, or outside the diff that shows it. */
+  reviewedBlobOid: string
+}
+
+const REF_OF_MODE: Record<RefMode, GitFileRef> = {
+  'head': GitFileRef.HEAD,
+  'staged': GitFileRef.STAGED,
+  'merge-base': GitFileRef.MERGE_BASE,
+}
+
+/** The two versions that each diff compares. A missing ref on the right is the working file. */
+const SIDES_OF_DIFF: Record<DiffMode, { left: GitFileRef, right?: GitFileRef }> = {
+  'diff:head-vs-working': { left: GitFileRef.HEAD },
+  'diff:head-vs-staged': { left: GitFileRef.HEAD, right: GitFileRef.STAGED },
+  'diff:merge-base-vs-working': { left: GitFileRef.MERGE_BASE },
+  'diff:merge-base-vs-head': { left: GitFileRef.MERGE_BASE, right: GitFileRef.HEAD },
+  'diff:reviewed-vs-working': { left: GitFileRef.REVIEWED },
+}
+
+const NAME_OF_REF: Record<GitFileRef, string> = {
+  [GitFileRef.UNSPECIFIED]: 'the file',
+  [GitFileRef.HEAD]: 'HEAD',
+  [GitFileRef.STAGED]: 'the staged file',
+  [GitFileRef.MERGE_BASE]: 'the merge base',
+  [GitFileRef.REVIEWED]: 'the reviewed version',
+}
+
+/** Whether the mode shows one Git version, and not a diff. */
+export function isRefMode(mode: DiffSourceMode): mode is RefMode {
+  return mode in REF_OF_MODE
+}
+
+export function isDiffSourceMode(mode: DiffSourceMode): mode is DiffMode {
+  return mode in SIDES_OF_DIFF
+}
+
+/** The version on the left of a diff, or the one version of a ref mode. */
+export function leftRefOf(mode: DiffSourceMode): GitFileRef | undefined {
+  return isDiffSourceMode(mode)
+    ? SIDES_OF_DIFF[mode].left
+    : isRefMode(mode)
+      ? REF_OF_MODE[mode]
+      : undefined
+}
+
+/** Whether the mode shows the working file, alone or on the right of a diff. */
+export function showsWorkingFile(mode: DiffSourceMode): boolean {
+  return mode === 'working' || (isDiffSourceMode(mode) && SIDES_OF_DIFF[mode].right === undefined)
 }
 
 function previewState() {
@@ -73,8 +127,11 @@ export type GitModeContent
 
 export interface GitModeLoad {
   content: GitModeContent
-  head?: GitVersionRead | null
-  staged?: GitVersionRead | null
+  /** The version on the left of a diff. */
+  left?: GitVersionRead | null
+  /** The version on the right of a diff, when it comes from Git. */
+  right?: GitVersionRead | null
+  /** The version on the right of a diff, when it is the working file. */
   working?: VerifiedSnapshot | null
 }
 
@@ -261,8 +318,35 @@ async function checkVerifiedSnapshot(source: ViewerSource, old: VerifiedSnapshot
     : { ...old, modTime: reply.modTime }
 }
 
+/** What a request about `ref` states as its base branch. Only a merge base has one. */
+function baseOf(source: ViewerSource, ref: GitFileRef): { baseRef?: string } {
+  return ref === GitFileRef.MERGE_BASE
+    ? { baseRef: source.baseRef }
+    : {}
+}
+
+/** The Worker does not find the base branch that a request stated. */
+export class BaseBranchGoneError extends ChannelError {
+  override readonly name = 'BaseBranchGoneError'
+  constructor(readonly baseRef: string, reason: ChannelError) {
+    super(reason.source, reason.message, { code: reason.code })
+  }
+}
+
+async function readGitFile(source: ViewerSource, ref: GitFileRef, range: { limit: bigint, expectedBlobOid?: string }, signal: AbortSignal) {
+  try {
+    return await workerGit.readGitFile(source.workerId, { path: source.filePath, ref, ...baseOf(source, ref), ...range }, { signal })
+  }
+  catch (error) {
+    // A file that the merge base does not have is no error. It answers `exists: false`.
+    if (ref === GitFileRef.MERGE_BASE && source.baseRef !== '' && error instanceof ChannelError && error.source === 'rpc' && error.code === Code.NotFound)
+      throw new BaseBranchGoneError(source.baseRef, error)
+    throw error
+  }
+}
+
 async function checkGitVersion(source: ViewerSource, ref: GitFileRef, signal: AbortSignal): Promise<GitStamp> {
-  const reply = await workerGit.readGitFile(source.workerId, { path: source.filePath, ref, limit: 1n }, { signal })
+  const reply = await readGitFile(source, ref, { limit: 1n }, signal)
   signal.throwIfAborted()
   return reply
 }
@@ -271,18 +355,16 @@ async function readGitVersion(source: ViewerSource, ref: GitFileRef, signal: Abo
   if (stamp && !stamp.exists)
     return null
   const { workerId, filePath: path, mode } = source
-  const html = isHtmlExt(extname(path)) && (mode === 'head' || mode === 'staged')
+  const html = isHtmlExt(extname(path)) && isRefMode(mode)
   const limit = html
     ? BigInt(MAX_ARTIFACT_MARKUP_BYTES)
     : GIT_READ_LIMIT
-  const response = await workerGit.readGitFile(workerId, {
-    path,
-    ref,
+  const response = await readGitFile(source, ref, {
     limit,
     ...(stamp
       ? { expectedBlobOid: stamp.blobOid }
       : {}),
-  }, { signal })
+  }, signal)
   signal.throwIfAborted()
   if (stamp && (!response.exists || response.blobOid !== stamp.blobOid || response.totalSize !== stamp.totalSize))
     throw new ChannelError('rpc', 'The selected Git file changed.', { code: Code.Aborted })
@@ -292,6 +374,7 @@ async function readGitVersion(source: ViewerSource, ref: GitFileRef, signal: Abo
     workerId,
     path,
     ref,
+    ...baseOf(source, ref),
     oid: response.blobOid,
     totalSize: response.totalSize,
   }
@@ -315,29 +398,46 @@ async function readGitVersion(source: ViewerSource, ref: GitFileRef, signal: Abo
   }
 }
 
+/** The user viewed a version that Git deleted since then, so nothing can show what changed. */
+const REVIEWED_VERSION_GONE = 'The version that you reviewed is no longer available.'
+
 export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | undefined, parentSignal: AbortSignal, resume: boolean, changed: () => void, retained: WorkingSnapshot | undefined): Promise<GitModeLoad> {
   const pairController = new AbortController()
   const signal = AbortSignal.any([parentSignal, pairController.signal])
+  const { mode } = source
+  const sides = isDiffSourceMode(mode)
+    ? SIDES_OF_DIFF[mode]
+    : undefined
+  const rightRef = sides?.right
 
-  const staged = source.mode === 'diff:head-vs-staged'
-  const metadata = staged && previous?.head !== undefined && previous.staged !== undefined
-    ? await workerGit.getGitFileMetadata(source.workerId, { path: source.filePath }, { signal })
+  // One request checks both Git versions of a diff. It answers a merge base only for a stated base.
+  const metadata = sides && rightRef !== undefined && previous?.left !== undefined && previous.right !== undefined
+    && (sides.left !== GitFileRef.MERGE_BASE || source.baseRef !== '')
+    ? await workerGit.getGitFileMetadata(source.workerId, { path: source.filePath, ...baseOf(source, sides.left) }, { signal })
     : undefined
   signal.throwIfAborted()
+
+  async function stampOf(ref: GitFileRef): Promise<GitStamp> {
+    if (!metadata)
+      return checkGitVersion(source, ref, signal)
+    const stamp = ref === GitFileRef.HEAD
+      ? metadata.head
+      : ref === GitFileRef.STAGED
+        ? metadata.staged
+        : metadata.mergeBase
+    if (!stamp) {
+      // The metadata say nothing about the reason, such as a base branch that is gone.
+      if (ref === GitFileRef.MERGE_BASE)
+        return checkGitVersion(source, ref, signal)
+      throw new Error(`Could not check ${NAME_OF_REF[ref]}.`)
+    }
+    return stamp
+  }
 
   async function version(ref: GitFileRef, old: GitVersionRead | null | undefined) {
     if (old === undefined)
       return readGitVersion(source, ref, signal)
-    const stamp = metadata
-      ? ref === GitFileRef.HEAD
-        ? metadata.head
-        : metadata.staged
-      : await checkGitVersion(source, ref, signal)
-    if (!stamp) {
-      throw new Error(ref === GitFileRef.HEAD
-        ? 'Could not check HEAD.'
-        : 'Could not check the staged file.')
-    }
+    const stamp = await stampOf(ref)
     if (old === null
       ? !stamp.exists
       : stamp.exists && stamp.blobOid === old.selection.oid && stamp.totalSize === old.selection.totalSize && !old.filePreview?.retired) {
@@ -352,20 +452,30 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
     changed()
     return readGitVersion(source, ref, signal, stamp)
   }
-  if (source.mode === 'head' || source.mode === 'staged') {
-    const ref = source.mode === 'head'
-      ? GitFileRef.HEAD
-      : GitFileRef.STAGED
+
+  /** The version that the user viewed. A viewed deletion has no blob, and null then compares as an empty file. */
+  async function reviewedVersion() {
+    if (source.reviewedBlobOid === '')
+      return null
+    const reviewed = await version(GitFileRef.REVIEWED, previous?.left)
+    if (!reviewed)
+      throw new Error(REVIEWED_VERSION_GONE)
+    return reviewed
+  }
+
+  if (isRefMode(mode)) {
     const old = previous?.content.kind === 'ref'
       ? previous.content.version
       : undefined
-    const selected = await version(ref, old)
+    const selected = await version(REF_OF_MODE[mode], old)
     if (previous && selected === old)
       return previous
     return {
       content: { kind: 'ref', version: selected },
     }
   }
+  if (!sides)
+    throw new Error('The working file has no Git version.')
   if (isLikelyBinaryExt(extname(source.filePath))) {
     return {
       content: { kind: 'binary' },
@@ -408,63 +518,65 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
       return { status: 'rejected', reason }
     }
   }
-  const [left, right] = await Promise.all([
-    readSide(version(GitFileRef.HEAD, previous?.head)),
-    staged
-      ? readSide(version(GitFileRef.STAGED, previous?.staged))
-      : readSide(workingSide()),
+  const [leftResult, rightResult] = await Promise.all([
+    readSide(sides.left === GitFileRef.REVIEWED
+      ? reviewedVersion()
+      : version(sides.left, previous?.left)),
+    rightRef === undefined
+      ? readSide(workingSide())
+      : readSide(version(rightRef, previous?.right)),
   ])
   signal.throwIfAborted()
-  const head = left.status === 'fulfilled'
-    ? left.value
+  const left = leftResult.status === 'fulfilled'
+    ? leftResult.value
     : undefined
-  const other = right.status === 'fulfilled'
-    ? right.value
+  const right = rightResult.status === 'fulfilled'
+    ? rightResult.value
     : undefined
   const pair = {
-    ...(head !== undefined
-      ? { head }
+    ...(left !== undefined
+      ? { left }
       : {}),
-    ...(other === undefined
+    ...(right === undefined
       ? {}
-      : other === null
-        ? staged
-          ? { staged: null }
-          : { working: null }
-        : 'selection' in other
-          ? { staged: other }
-          : { working: other }),
+      : right === null
+        ? rightRef === undefined
+          ? { working: null }
+          : { right: null }
+        : 'selection' in right
+          ? { right }
+          : { working: right }),
   }
-  if ((head && isBinaryContent(head.bytes)) || (other?.bytes && isBinaryContent(other.bytes))) {
+  if ((left && isBinaryContent(left.bytes)) || (right?.bytes && isBinaryContent(right.bytes))) {
     return {
       ...pair,
       content: { kind: 'binary' },
     }
   }
-  if (left.status === 'rejected')
-    throw left.reason
-  if (right.status === 'rejected')
-    throw right.reason
-  if (previous && head === previous.head && (staged
-    ? other === previous.staged
-    : other?.bytes === previous.working?.bytes && other !== undefined && previous.working !== undefined)) {
-    return other === previous.working || staged
+  if (leftResult.status === 'rejected')
+    throw leftResult.reason
+  if (rightResult.status === 'rejected')
+    throw rightResult.reason
+  if (previous && left === previous.left && (rightRef === undefined
+    ? right?.bytes === previous.working?.bytes && right !== undefined && previous.working !== undefined
+    : right === previous.right)) {
+    return right === previous.working || rightRef !== undefined
       ? previous
       : {
           ...previous,
           ...pair,
         }
   }
-  const next = !other
+  const next = !right
     ? ABSENT_VERSION
-    : 'selection' in other
-      ? other
-      : limitedVersion({ content: other.bytes, totalSize: other.totalSize })
+    : 'selection' in right
+      ? right
+      : limitedVersion({ content: right.bytes, totalSize: right.totalSize })
   return {
     ...pair,
     content: {
       kind: 'diff',
-      versions: compareVersions(head ?? ABSENT_VERSION, next),
+      versions: compareVersions(left ?? ABSENT_VERSION, next),
     },
   }
 }

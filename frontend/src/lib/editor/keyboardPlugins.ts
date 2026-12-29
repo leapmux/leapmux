@@ -115,6 +115,22 @@ export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
   })
 }
 
+/**
+ * Leaves Escape to the page. ProseMirror cancels each Escape that no plugin handles, so a form does not see an open key,
+ * and the browser does not close the dialog around the editor. An Escape of an input method stays with ProseMirror.
+ */
+export function createLeaveEscapePlugin() {
+  return $prose(() => new Plugin({
+    key: new PluginKey('leave-escape'),
+    props: {
+      handleDOMEvents: {
+        // True tells ProseMirror that the event is handled. It then cancels nothing.
+        keydown: (view, event) => event.key === 'Escape' && !view.composing && !isImeKeyEvent(event),
+      },
+    },
+  }))
+}
+
 /** The chord of a send key press: Alt (Option) makes it the alternate one. */
 function chordOf(event: KeyboardEvent): SendChord {
   return event.altKey

@@ -170,6 +170,9 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 			result.Rollback.CreatedWorktree = nil
 			return result, errPinChanged
 		}
+		if err := markWorktree(ctx, result.WorkingDir, op.key().tabID); err != nil {
+			return result, err
+		}
 	}
 	intent.Result = &result
 	if err := op.checkpointPhase0(ctx, result); err != nil {

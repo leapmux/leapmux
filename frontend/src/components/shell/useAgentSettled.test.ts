@@ -1,5 +1,6 @@
 import type { UseAgentSettledOpts } from './useAgentSettled'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { useAgentSettled } from './useAgentSettled'
 
@@ -54,8 +55,10 @@ function makeHandlers(overrides: Partial<UseAgentSettledOpts> = {}) {
   })
 }
 
+/** The handler of a settle, for the end of a turn. */
 function makeHandler(overrides: Partial<UseAgentSettledOpts> = {}) {
-  return makeHandlers(overrides).onAgentSettled
+  const { onAgentSettled } = makeHandlers(overrides)
+  return (agentId: string, numToolUses?: number) => onAgentSettled(agentId, AgentSettleCause.TURN_ENDED, numToolUses)
 }
 
 describe('useAgentSettled', () => {
@@ -118,6 +121,18 @@ describe('useAgentSettled', () => {
 
       expect(play).toHaveBeenCalledTimes(1)
       expect(rang.map(e => e.detail.agentId)).toEqual(['root-1'])
+    })
+
+    it('asks with the cause of the settle, so a quiet agent rings only for its prompt', () => {
+      const { onAgentSettled } = makeHandlers({
+        canNotify: (_, cause) => cause === AgentSettleCause.INPUT_REQUIRED,
+      })
+      onAgentSettled('quiet-1', AgentSettleCause.TURN_ENDED, 3)
+      onAgentSettled('quiet-1', AgentSettleCause.PROCESS_EXIT)
+      expect(rang).toEqual([])
+
+      onAgentSettled('quiet-1', AgentSettleCause.INPUT_REQUIRED)
+      expect(rang.map(e => e.detail.agentId)).toEqual(['quiet-1'])
     })
 
     it('stays quiet until the canonical tab placement arrives', () => {
@@ -322,7 +337,7 @@ describe('useAgentSettled', () => {
         isAgentClosing: id => id === 'closing-1',
       })
 
-      handlers.onAgentSettled('delegated-1')
+      handlers.onAgentSettled('delegated-1', AgentSettleCause.TURN_ENDED)
       expect(play).not.toHaveBeenCalled()
 
       handlers.playAlertSound('closing-1')

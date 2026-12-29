@@ -16,14 +16,32 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
+// Native /plan commands and the exact command_output strings omp emits when toggling
+// plan mode in rpc-ui mode.
+const (
+	planCommandOn     = "/plan on"
+	planCommandOff    = "/plan off"
+	planCommandOutOn  = "Plan mode on."
+	planCommandOutOff = "Plan mode off."
+)
+
+// modeValueLocked returns the current Mode option value. The caller holds Process.Mu.
+func (a *Agent) modeValueLocked() string {
+	if a.planMode {
+		return contracts.OhMyPiModePlan
+	}
+	return contracts.OhMyPiModeDefault
+}
+
 // OptionGroups returns the model group, the current model's thinking-level group,
-// the approval-mode group, the output-style group, and the fast-mode group.
+// the mode group, the approval-mode group, the output-style group, and the fast-mode group.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	model, effort, approval := a.model, a.thinkingLevel, a.approvalMode
 	configured := a.configuredThinking
 	style := a.outputStyle
 	fastMode := strconv.FormatBool(a.fastMode)
+	mode := a.modeValueLocked()
 	models := a.availableModels
 	a.Mu.Unlock()
 
@@ -37,7 +55,12 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	// An effort that nobody chose reports the level that omp is configured to, omp's own
 	// auto included, without making it a value.
 	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, configured)
-	return append(groups, providerkit.LiveGroup(approvalModeGroup, approval), providerkit.LiveGroup(outputStyleGroup, style), providerkit.LiveGroup(fastModeGroup, fastMode))
+	return append(groups,
+		providerkit.LiveGroup(modeGroup, mode),
+		providerkit.LiveGroup(approvalModeGroup, approval),
+		providerkit.LiveGroup(outputStyleGroup, style),
+		providerkit.LiveGroup(fastModeGroup, fastMode),
+	)
 }
 
 // modelOffersEffortLocked reports whether the running model offers effort. A model that
@@ -132,6 +155,19 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 			}
 		}
 	}
+	var planModeErr error
+	if value := options[contracts.OhMyPiOptionMode]; value != "" {
+		a.Mu.Lock()
+		current := a.modeValueLocked()
+		a.Mu.Unlock()
+		if value != current {
+			planModeErr = a.applyPlanMode(value, timeout)
+			if planModeErr != nil {
+				slog.Warn("omp plan-mode change failed", "agent_id", a.AgentID(), "error", planModeErr)
+				a.stateRefresh.schedule(a)
+			}
+		}
+	}
 	a.Mu.Lock()
 	settings := a.currentSettingsLocked()
 	a.Mu.Unlock()
@@ -140,7 +176,52 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if value := options[OptionFastMode]; value != "" && (fastModeErr != nil || result.SurfacedOptions[OptionFastMode] != value) {
 		result.Settlements[OptionFastMode] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
 	}
+	if value := options[contracts.OhMyPiOptionMode]; value != "" && (planModeErr != nil || result.SurfacedOptions[contracts.OhMyPiOptionMode] != value) {
+		result.Settlements[contracts.OhMyPiOptionMode] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
+	}
 	return result
+}
+
+// applyPlanMode switches native plan mode through omp's `/plan on` and `/plan off`
+// commands and confirms the settled state via get_state.
+//
+// The caller holds sessionMu so an older state read cannot replace this reply.
+// omp emits a `command_output` frame ("Plan mode on." / "Plan mode off.") before the
+// prompt response; suppressPlanCommandOutput drops only that matching echo so LeapMux's
+// own settings_changed notice is not duplicated while keeping any refusal warning visible.
+func (a *Agent) applyPlanMode(value string, timeout time.Duration) (err error) {
+	var command, expectedOutput string
+	switch value {
+	case contracts.OhMyPiModePlan:
+		command, expectedOutput = planCommandOn, planCommandOutOn
+	case contracts.OhMyPiModeDefault:
+		command, expectedOutput = planCommandOff, planCommandOutOff
+	default:
+		return fmt.Errorf("unsupported Oh My Pi mode value %q", value)
+	}
+	a.Mu.Lock()
+	a.suppressPlanCommandOutput = expectedOutput
+	a.Mu.Unlock()
+	defer func() {
+		// During resumed startup, command_output stays held in resumeFrames until
+		// Release(), so start.go clears any remaining suppression right after Release().
+		if err != nil || !a.startupSnapshot.Load() {
+			a.Mu.Lock()
+			if a.suppressPlanCommandOutput == expectedOutput {
+				a.suppressPlanCommandOutput = ""
+			}
+			a.Mu.Unlock()
+		}
+	}()
+	if _, err = a.sendCommand(CommandPrompt, map[string]any{"message": command}, timeout); err != nil {
+		return err
+	}
+	stateRaw, err := a.sendCommand(CommandGetState, nil, timeout)
+	if err != nil {
+		return err
+	}
+	a.applyState(stateRaw)
+	return nil
 }
 
 // applyFastMode records the state that the native command acknowledges.
@@ -176,6 +257,7 @@ func (a *Agent) applyFastMode(value string, timeout time.Duration) error {
 func (a *Agent) currentSettingsLocked() map[string]string {
 	settings := map[string]string{
 		agent.OptionIDModel:          a.model,
+		contracts.OhMyPiOptionMode:   a.modeValueLocked(),
 		agent.OptionIDPermissionMode: a.approvalMode,
 		OptionOutputStyle:            a.outputStyle,
 		OptionFastMode:               strconv.FormatBool(a.fastMode),
@@ -406,11 +488,11 @@ func (r *stateRefresher) stop() {
 func (a *Agent) applyRefreshedState(raw json.RawMessage) {
 	a.Mu.Lock()
 	prevModel, prevEffort := a.model, a.thinkingLevel
-	prevFastMode := a.fastMode
+	prevFastMode, prevPlanMode := a.fastMode, a.planMode
 	a.Mu.Unlock()
 	update := a.applyState(raw)
 	a.publishSettings(func() bool {
-		return a.model != prevModel || a.thinkingLevel != prevEffort || a.fastMode != prevFastMode
+		return a.model != prevModel || a.thinkingLevel != prevEffort || a.fastMode != prevFastMode || a.planMode != prevPlanMode
 	})
 	update.publish(a.sink)
 }

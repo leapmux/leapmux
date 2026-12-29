@@ -3,7 +3,7 @@ import type { ContextMenuPress } from './contextMenuGesture'
 import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPosition'
 import type { VisualViewportChange } from '~/lib/visualViewport'
 import Check from 'lucide-solid/icons/check'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { createStableContext } from '~/lib/createStableContext'
 import { calcPopoverPosition } from '~/lib/popoverPosition'
@@ -20,6 +20,9 @@ import { dismissActiveTooltip, focusWithoutTooltip } from './Tooltip'
 
 export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
 export const DropdownMenuClose = createStableContext<(() => void) | undefined>('common/DropdownMenuClose')
+
+/** Ends the menu that encloses a nested one, after a command of the nested menu ran. */
+const DropdownMenuEnd = createStableContext<(() => void) | undefined>('common/DropdownMenuEnd')
 
 /**
  * Marks a dropdown's trigger element. An enclosing popover's dismiss handler
@@ -164,8 +167,10 @@ export interface DropdownMenuProps {
   'trigger'?: JSX.Element | ((props: DropdownTriggerProps) => JSX.Element) | undefined
 
   /**
-   * Anchor for positioning when the caller gives no trigger.
-   * Used for programmatic popovers (e.g. CodeLanguagePopover).
+   * Anchor for positioning in place of the trigger. A programmatic popover
+   * without a trigger needs one (e.g. CodeLanguagePopover). The menu of a split
+   * button gives the whole button, because its trigger is only the chevron. The
+   * trigger still gets `aria-expanded` and the focus after the menu closes.
    */
   'anchorRef'?: Accessor<PopoverAnchor | undefined> | undefined
 
@@ -348,6 +353,8 @@ export interface DropdownMenuCheckableItemProps {
   'highlighted'?: boolean | undefined
   /** Optional mouse-enter handler to sync keyboard highlight with pointer hover. */
   'onMouseEnter'?: (() => void) | undefined
+  /** The same for a pointer that moves. A row that appears below a pointer that rests gets `mouseenter`, but no `mousemove`. */
+  'onMouseMove'?: (() => void) | undefined
   /** Optional focus handler to sync keyboard highlight when DOM focus moves onto this row. */
   'onFocus'?: (() => void) | undefined
   /**
@@ -460,6 +467,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
         ? 'true'
         : undefined}
       onMouseEnter={() => props.onMouseEnter?.()}
+      onMouseMove={() => props.onMouseMove?.()}
       onFocus={() => props.onFocus?.()}
       // The guard is unreachable while the button carries the native `disabled`
       // attribute above -- no engine dispatches a click on a disabled element,
@@ -548,6 +556,8 @@ export interface DropdownMenuHeaderProps {
     'inputRef'?: ((el: HTMLInputElement) => void) | undefined
     'data-testid'?: string | undefined
   } | undefined
+  /** Optional mark before the search input, such as a search icon. */
+  leading?: JSXElement | undefined
   /** Optional trailing header actions (such as a RefreshButton). */
   actions?: JSXElement | undefined
   class?: string | undefined
@@ -568,6 +578,7 @@ export function DropdownMenuHeader(props: DropdownMenuHeaderProps) {
         : menuStyles.menuHeader}
       onClick={e => e.stopPropagation()}
     >
+      {props.leading}
       <Show
         when={props.search}
         fallback={(
@@ -712,6 +723,17 @@ export function DropdownMenu(props: DropdownMenuProps) {
     el.setAttribute(TRIGGER_ATTR, '')
   }
 
+  // For the JSX-element trigger path, triggerEl is the display:contents wrapper
+  // whose bounding rect is zero. Fall back to its first visible child element.
+  const getTriggerElement = (): HTMLElement | undefined => {
+    if (!triggerEl)
+      return undefined
+    const rect = triggerEl.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0 && triggerEl.firstElementChild)
+      return triggerEl.firstElementChild as HTMLElement
+    return triggerEl
+  }
+
   // Resolve the positioning anchor. A press anchor wins while it is set, because
   // the menu the user just opened by right-click or long-press must point at that
   // press and not at the kebab they never touched.
@@ -719,25 +741,21 @@ export function DropdownMenu(props: DropdownMenuProps) {
     const press = pressAnchor()
     if (press)
       return pressAnchorRect(press)
-    // For the JSX-element trigger path, triggerEl is the display:contents wrapper
-    // whose bounding rect is zero. Fall back to its first visible child element.
-    if (triggerEl) {
-      const rect = triggerEl.getBoundingClientRect()
-      if (rect.width === 0 && rect.height === 0 && triggerEl.firstElementChild) {
-        return triggerEl.firstElementChild as HTMLElement
-      }
-      return triggerEl
-    }
-    return props.anchorRef?.()
+    return props.anchorRef?.() ?? getTriggerElement()
   }
 
-  // `aria-expanded` is an element concern; a press anchor is a bare rect and has no
-  // attributes to carry it.
   const getAnchorElement = (): Element | undefined => {
     const anchor = getAnchor()
     return anchor instanceof Element
       ? anchor
       : undefined
+  }
+
+  // The trigger carries `aria-expanded`, and the anchor does it for a menu without
+  // a trigger. A press anchor is a bare rect and has no attributes to carry it.
+  const setAriaExpanded = (expanded: boolean) => {
+    if (!pressAnchor())
+      (getTriggerElement() ?? getAnchorElement())?.setAttribute('aria-expanded', String(expanded))
   }
 
   /**
@@ -1177,7 +1195,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     cancelOpenTimers()
     detachOpenListeners()
 
-    getAnchorElement()?.setAttribute('aria-expanded', 'false')
+    setAriaExpanded(false)
     // Drop the press so the next kebab click anchors to the kebab again. A menu
     // opened by a press has no element anchor to clear `aria-expanded` on -- the
     // trigger's own copy is reactive on `isOpen()` and falls with it.
@@ -1226,6 +1244,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
       finishClose(document.activeElement === document.body)
   }
 
+  const endEnclosing = useContext(DropdownMenuEnd)
+  const dismissesOnClick = () => props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
+  const end = () => {
+    // A card, or a menu that stays open after a click, also stays open around a menu inside it.
+    if (!dismissesOnClick())
+      return
+    close()
+    endEnclosing?.()
+  }
+
   const handleToggle = (_e: Event) => {
     // Read the post-transition state from the popover element rather than
     // ToggleEvent.newState. Spec-wise both are equivalent (the toggle event
@@ -1265,7 +1293,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     // a long list, or a filter box that shrinks it once it renders.
     scheduleRelayout(false)
 
-    getAnchorElement()?.setAttribute('aria-expanded', 'true')
+    setAriaExpanded(true)
 
     // Put focus INSIDE the popover, so the keys below reach it.
     //
@@ -1286,13 +1314,21 @@ export function DropdownMenu(props: DropdownMenuProps) {
     // focus; calling `.focus()` on a card container is a no-op in browsers
     // and wrongly focuses the unfocusable `<div>` in happy-dom.
     if (props.as !== 'card') {
-      openFocusRafId = requestAnimationFrame(() => {
-        openFocusRafId = undefined
+      const focusPopover = () => {
         if (holdIsOverMenu())
           return
         if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
           popoverEl.focus({ preventScroll: true })
-      })
+      }
+      // Focus synchronously so fast keystrokes right after open are not dropped,
+      // and retry on the next frame in case the browser ignores focus before layout.
+      focusPopover()
+      if (popoverEl && !popoverEl.contains(document.activeElement)) {
+        openFocusRafId = requestAnimationFrame(() => {
+          openFocusRafId = undefined
+          focusPopover()
+        })
+      }
     }
 
     props.onToggle?.(true)
@@ -1566,24 +1602,30 @@ export function DropdownMenu(props: DropdownMenuProps) {
         onKeyDown={handleMenuKeyDown}
         onClick={(e: MouseEvent) => {
           e.stopPropagation()
-          const shouldDismiss = props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
-          if (!shouldDismiss)
+          if (!dismissesOnClick())
             return
           // A click on a nested dropdown's trigger opens that submenu; it must
           // not also dismiss this popover, which would close the submenu with
           // it. Every other click inside a menu is an activation, so it closes
           // the menu as usual.
-          if ((e.target as Element | null)?.closest?.(`[${TRIGGER_ATTR}]`))
+          const target = e.target as Element | null
+          if (target?.closest?.(`[${TRIGGER_ATTR}]`))
             return
           // The item's own handler runs first and may have closed this popover
           // already. `hidePopover()` on a popover that is not showing throws
           // InvalidStateError, so read the native state before the call.
           close()
+          // A command ends the whole menu. A choice, such as a radio item, keeps the
+          // enclosing menu open, so the user can change another setting there.
+          if (target?.closest?.('[role="menuitem"]'))
+            endEnclosing?.()
         }}
       >
         <DropdownMenuOpen.Provider value={isOpen}>
           <DropdownMenuClose.Provider value={close}>
-            {props.children}
+            <DropdownMenuEnd.Provider value={end}>
+              {props.children}
+            </DropdownMenuEnd.Provider>
           </DropdownMenuClose.Provider>
         </DropdownMenuOpen.Provider>
       </Dynamic>

@@ -17,6 +17,17 @@ export interface TerminalCommandInputProps {
   disabled?: boolean | undefined
   onInput: (value: string) => void
   inputRef?: ((el: HTMLTextAreaElement) => void) | undefined
+  /** What stands in the empty field. */
+  placeholder?: string | undefined
+  /** The accessible name of the field. */
+  label?: string | undefined
+  /** The test ID of the field. */
+  testId?: string | undefined
+  /** The height in pixels at which the field starts to scroll. */
+  maxHeight?: number | undefined
+  /** The ID of the element that describes the field, such as an error below it. */
+  ariaDescribedBy?: string | undefined
+  ariaInvalid?: boolean | undefined
 }
 
 interface HighlightSnapshot {
@@ -40,6 +51,7 @@ interface CursorSplit {
 }
 
 const PLACEHOLDER_TEXT = 'Run a command on start (optional)'
+const MAX_HEIGHT_PX = 160
 
 const GRAPHEME_SEGMENTER = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -141,6 +153,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
     }
   })
 
+  const placeholder = () => props.placeholder ?? PLACEHOLDER_TEXT
   const promptGlyph = createMemo(() => shellPromptGlyph(props.shell))
   const highlightLang = createMemo(() => shellHighlightLanguage(props.shell))
 
@@ -346,6 +359,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
         '--term-cmd-cursor': terminalSurface().theme.cursor,
         '--term-cmd-selection': terminalSurface().theme.selectionBackground,
         '--term-cmd-selection-fg': terminalSurface().theme.selectionForeground,
+        '--term-cmd-max-height': `${props.maxHeight ?? MAX_HEIGHT_PX}px`,
       }}
       onMouseDown={handleBoxMouseDown}
     >
@@ -370,7 +384,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
               <>
                 <Show
                   when={props.value.length > 0}
-                  fallback={<span class={css.placeholderNoCursor}>{PLACEHOLDER_TEXT}</span>}
+                  fallback={<span class={css.placeholderNoCursor}>{placeholder()}</span>}
                 >
                   <For each={segments()}>{renderSegment}</For>
                   {needsTrailingLineSentinel()
@@ -416,7 +430,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
             </Show>
             <For each={cursorSplit().after}>{renderSegment}</For>
             <Show when={props.value.length === 0}>
-              <span class={css.placeholder}>{PLACEHOLDER_TEXT}</span>
+              <span class={css.placeholder}>{placeholder()}</span>
             </Show>
             <Show when={props.value.endsWith('\n') && cursorSplit().after.length > 0}>
               {'\u200B'}
@@ -434,12 +448,14 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
           }}
           rows={3}
           class={css.textarea}
-          data-testid="terminal-initial-command"
+          data-testid={props.testId ?? 'terminal-initial-command'}
           data-native-caret={composing()
             ? 'true'
             : undefined}
-          aria-label="Initial command"
-          placeholder={PLACEHOLDER_TEXT}
+          aria-label={props.label ?? 'Initial command'}
+          aria-invalid={props.ariaInvalid ? 'true' : undefined}
+          aria-describedby={props.ariaDescribedBy}
+          placeholder={placeholder()}
           spellcheck={false}
           autocomplete="off"
           autocapitalize="off"

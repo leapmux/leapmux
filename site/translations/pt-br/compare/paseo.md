@@ -2,7 +2,7 @@
 title: "LeapMux e Paseo"
 description: "Compare o LeapMux com o Paseo, o ambiente de código aberto para agentes de programação: contas, retransmissão, SSH, agentes e quando escolher cada um."
 weight: 6
-source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
+source_blob: e79b0caf241fb407aa574742f53db92066fa140a
 ---
 
 O Paseo é um ambiente de desenvolvimento de código aberto para agentes de programação. Um daemon roda na máquina em que está o seu código. Um aplicativo para desktop, um aplicativo web, aplicativos para celular e uma ferramenta de linha de comando se conectam a ele. Entre as ferramentas destas páginas, o Paseo é a mais próxima do LeapMux: ambos mantêm os agentes em máquinas que você escolhe e têm um servidor de retransmissão que transporta tráfego com criptografia de ponta a ponta.
@@ -28,7 +28,7 @@ Nenhuma das duas ferramentas envia relatórios de uso.
 - Você quer acesso remoto sem hospedar nada. O Paseo opera um servidor de retransmissão que não exige conta.
 - Você quer que os colegas de equipe vejam e usem os mesmos workspaces. Os workspaces do LeapMux são sempre privados.
 - Você quer um editor, comentários em diffs e pull requests na mesma janela do agente.
-- Você quer agentes que sejam iniciados a partir do GitHub, do Linear, do Slack, do Discord ou de um horário programado, ou quer plugins ou um SDK para TypeScript.
+- Você quer agentes que sejam iniciados a partir do GitHub, do Linear, do Slack ou do Discord, ou quer plugins ou um SDK para TypeScript. O LeapMux tem [Automações](/docs/automations/) programadas e disparadas por verificações nas suas máquinas, mas não tem webhooks nem integrações de chat.
 - Você quer que uma nova worktree rode um script de preparação ou receba arquivos ignorados, como `.env`. O LeapMux cria a worktree somente a partir do Git.
 - Você precisa de uma licença de código aberto. O Paseo usa a licença Apache 2.0, e o LeapMux tem [código-fonte disponível (source-available)](/docs/reference/legal/).
 

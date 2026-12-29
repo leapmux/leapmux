@@ -571,34 +571,6 @@ func TestAwaitAgents_ReturnsTheFailureOfAQueueRead(t *testing.T) {
 	assert.ErrorIs(t, err, refused)
 }
 
-func TestQueuedForDispatch(t *testing.T) {
-	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
-	item := func(state leapmuxv1.AgentInputState, scheduledAt string) *leapmuxv1.QueuedAgentInput {
-		return &leapmuxv1.QueuedAgentInput{Id: "in-1", State: state, ScheduledAt: scheduledAt}
-	}
-	for name, tc := range map[string]struct {
-		snapshot *leapmuxv1.AgentInputQueueSnapshot
-		want     bool
-	}{
-		"no queue":                 {nil, false},
-		"an empty queue":           {&leapmuxv1.AgentInputQueueSnapshot{}, false},
-		"a queued message":         {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, "")}}, true},
-		"a dispatching message":    {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, "")}}, true},
-		"a steer awaiting echo":    {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO, "")}}, true},
-		"a failed message":         {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, "")}}, false},
-		"an uncertain delivery":    {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, "")}}, false},
-		"a message for later":      {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, "2026-11-19T13:00:00Z")}}, false},
-		"a message that is due":    {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, "2026-11-19T12:00:00Z")}}, true},
-		"a time that cannot parse": {&leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, "noon")}}, true},
-		"a paused queue": {&leapmuxv1.AgentInputQueueSnapshot{
-			PauseReason: leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL,
-			Items:       []*leapmuxv1.QueuedAgentInput{item(leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, "")},
-		}, true},
-	} {
-		assert.Equal(t, tc.want, queuedForDispatch(tc.snapshot, now), name)
-	}
-}
-
 func TestQueueWatch_SaysOnceWhyAPausedQueueKeepsTheWaitGoing(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	paused := &leapmuxv1.AgentInputQueueSnapshot{
@@ -622,6 +594,10 @@ func TestQueueWatch_SaysOnceWhyAPausedQueueKeepsTheWaitGoing(t *testing.T) {
 	busy, err := q.blocksWait(ctx, "a-2", true)
 	require.NoError(t, err)
 	assert.False(t, busy, "a paused queue with nothing in it holds nothing back")
+	snapshots["a-3"] = &leapmuxv1.AgentInputQueueSnapshot{PauseReason: pausedByRunEnd, Items: paused.GetItems()}
+	busy, err = q.blocksWait(ctx, "a-3", true)
+	require.NoError(t, err)
+	assert.False(t, busy, "only the user continues an ended run, so no wait stays for its input")
 	assert.Equal(t, []string{"the input queue of agent a-1 is paused (manual); the wait goes on until the agent reads its messages"}, notices)
 
 	refused := errors.New("the worker refused")
@@ -817,8 +793,9 @@ func TestResolveWaitTargets_MemoizesDiscoveryAcrossMultipleTargets(t *testing.T)
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-1", CreatedBy: "u-spawn", Title: "Main"},
+			{Id: "ws-1", CreatedBy: "u-spawn"},
 		},
+		titles: map[string]string{"ws-1": "Main"},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: idA}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
 			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: idB}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},

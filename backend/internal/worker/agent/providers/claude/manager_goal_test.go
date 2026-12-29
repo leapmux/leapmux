@@ -41,7 +41,7 @@ func TestManagerGoal_SendInputObservesADeliveredClaudeGoalCommand(t *testing.T) 
 	m := agent.NewManager(claudeTestRegistry, nil)
 	m.PutAgentForTest("root", provider)
 
-	_, err := m.SendInput("root", "/goal ship the release", nil)
+	_, err := m.SendInput("root", agent.Input{Text: "/goal ship the release"})
 	require.NoError(t, err)
 
 	goal, ok := sink.LastGoal()
@@ -59,7 +59,7 @@ func TestManagerGoal_SendInputDoesNotObserveARefusedCommand(t *testing.T) {
 	m := agent.NewManager(claudeTestRegistry, nil)
 	m.PutAgentForTest("root", provider)
 
-	_, err := m.SendInput("root", "/goal ship the release", nil)
+	_, err := m.SendInput("root", agent.Input{Text: "/goal ship the release"})
 	assert.Error(t, err)
 	assert.Empty(t, sink.Goals())
 }

@@ -3,7 +3,7 @@ title: "Von tmux oder einem anderen Tool umsteigen"
 description: "Von tmux zu LeapMux in sechs Schritten: Agents, Shells und Skripte übertragen, tmux-Aufgaben nachschlagen und Worktrees aus Orca, Herdr oder Paseo mitnehmen."
 type: docs
 weight: 6
-source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
+source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 ---
 
 Diese Seite zeigt, wie Sie Ihre Arbeit aus `tmux` in LeapMux übertragen, eine Sitzung nach der anderen. Sie können `tmux` dabei geöffnet lassen. Wenn Sie Orca, Herdr, cmux, T3 Code oder Paseo verwenden, gehen Sie zu [Von einem anderen Tool umsteigen](#move-from-another-tool).
@@ -28,9 +28,9 @@ Am meisten ändert sich, wie Sie einen Agent sehen. In `tmux` sehen Sie das Term
 
 {{% steps %}}
 
-### Einen Workspace erstellen {#create-a-workspace}
+### Den Launcher öffnen {#open-the-launcher}
 
-Drücken Sie `⌥⌘N` / `Ctrl+Alt+N`, oder öffnen Sie in der linken Seitenleiste das Menü **`⋯`** neben **Workspaces** und wählen Sie **New Workspace…** aus. Geben Sie den Namen Ihrer `tmux`-Sitzung ein und klicken Sie auf **Create**. Der Workspace öffnet sich mit einer leeren Kachel. Die Kachel zeigt den Launcher, das Formular, mit dem Sie einen Tab öffnen.
+Drücken Sie `⌥⌘N` / `Ctrl+Alt+N` oder klicken Sie in der linken Seitenleiste neben **In Progress** auf **New Workspace** (**+**). Es öffnet sich der Launcher, das Formular, mit dem Sie einen Tab öffnen. Für den ersten Tab, den Sie dort öffnen, erstellt LeapMux einen Workspace.
 
 ### Den Agent in tmux beenden {#end-the-agent-in-tmux}
 
@@ -45,6 +45,8 @@ Lassen Sie den Agent seinen Durchgang abschließen und beenden Sie ihn dann in `
 5. Geben Sie eine Nachricht wie `What did we do last?` ein und klicken Sie auf **Send**.
 
 Der Agent antwortet auf der Grundlage der früheren Unterhaltung. Der Chat kann ohne die alten Nachrichten beginnen, aber der Agent erinnert sich weiterhin an sie.
+
+Die linke Seitenleiste zeigt den neuen Workspace. Doppelklicken Sie auf seinen Titel und geben Sie den Namen Ihrer `tmux`-Sitzung ein.
 
 ### Ihre Shells öffnen {#open-your-shells}
 

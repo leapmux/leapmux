@@ -129,7 +129,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	// replace the request under the same ID in it. So the answer states the
 	// instance that it answers, and the provider refuses it when that instance
 	// is no longer current (agent.RawInput.ControlInstanceID).
-	return svc.sendControlResponseFn(ownerID, agent.RawInput{Data: plan.resolution.Content, ControlInstanceID: plan.requestMeta.ClaimToken})
+	return svc.sendControlResponseFn(ownerID, agent.RawInput{Data: plan.resolution.Content, ControlInstanceID: plan.requestMeta.InstanceID})
 }
 
 func (svc *Service) executePlanPromptResponse(agentID string, currentAgent db.Agent, plan controlResponsePlan) error {

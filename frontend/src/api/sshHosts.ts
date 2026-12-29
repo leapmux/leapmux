@@ -366,13 +366,15 @@ export async function deleteSshHost(params: {
   workerId?: string
   deregisterWorker?: boolean
   stopRemoteWorker?: boolean
+  /** The user accepts the loss of the only machine with the titles and the shared memory. */
+  acceptLastCopy?: boolean
 }): Promise<void> {
   sshKeyLifecycle.cancelHost(params.gatewayWorkerId, params.id)
   const deregisterWorker = params.deregisterWorker ?? true
   const stopRemoteWorker = params.stopRemoteWorker ?? false
   if (deregisterWorker && params.workerId) {
     try {
-      await workerClient.deregisterWorker({ workerId: params.workerId })
+      await workerClient.deregisterWorker({ workerId: params.workerId, acceptLastCopy: params.acceptLastCopy ?? false })
     }
     catch (err) {
       if (!(err instanceof ConnectError && err.code === Code.NotFound))

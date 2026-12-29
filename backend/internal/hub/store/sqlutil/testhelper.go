@@ -44,37 +44,6 @@ func SetLastActiveAt(ctx context.Context, exec func(context.Context, string, ...
 	return SetEntityColumnValue(ctx, exec, dialect, store.EntitySessions, "last_active_at", id, lastActiveAt)
 }
 
-// CopyWorkspaceTitleCiphertext copies the raw encrypted workspaces.title bytes
-// from srcWorkspaceID to dstWorkspaceID to verify AAD tampering detection.
-// Uses two separate queries and closes *sql.Rows before calling exec so
-// SQLite's SetMaxOpenConns(1) cannot deadlock and MySQL 8 avoids Error 1093
-// on self-referencing UPDATE subqueries.
-func CopyWorkspaceTitleCiphertext(ctx context.Context, db DBQuery, exec func(context.Context, string, ...any) error, dialect Dialect, srcWorkspaceID, dstWorkspaceID string) error {
-	if err := validateDialect(dialect); err != nil {
-		return err
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT title FROM workspaces WHERE id = %s", paramPlaceholder(dialect, 1)), srcWorkspaceID) //nolint:rowserrcheck // closeRows checks the error.
-	if err != nil {
-		return err
-	}
-	var raw []byte
-	found := false
-	if rows.Next() {
-		if scanErr := rows.Scan(&raw); scanErr != nil {
-			_ = rows.Close()
-			return scanErr
-		}
-		found = true
-	}
-	if err := closeRows(rows); err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("CopyWorkspaceTitleCiphertext: source workspace %q not found", srcWorkspaceID)
-	}
-	return exec(ctx, fmt.Sprintf("UPDATE workspaces SET title = %s WHERE id = %s", paramPlaceholder(dialect, 1), paramPlaceholder(dialect, 2)), raw, dstWorkspaceID)
-}
-
 // SetSettingSecretRaw overwrites hub_settings.secret with raw ciphertext bytes
 // for a single key, used by tests simulating partial-column key skew.
 func SetSettingSecretRaw(ctx context.Context, exec func(context.Context, string, ...any) error, dialect Dialect, key string, raw []byte) error {

@@ -12,7 +12,9 @@ import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSec
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
@@ -30,9 +32,11 @@ import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/Files
 import { UsageRefreshButton } from '~/components/usage/UsageRefreshButton'
 import { UsageSidebarFooter, UsageSidebarRailTrigger } from '~/components/usage/UsageSidebarFooter'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
+import { ArchiveStatus } from '~/components/workspace/ArchiveStatus'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { NeedsAttentionPanel } from '~/components/workspace/NeedsAttentionSection'
 import { bell } from '~/components/workspace/needsAttentionSection.css'
+import { TitlesOfflineNotice } from '~/components/workspace/TitlesOfflineNotice'
 import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
@@ -82,6 +86,8 @@ export interface SectionDefContext
   Getterized<SidebarSectionWiringProps>,
   SidebarDerivedTabContextProps {
   wsOps: WorkspaceOperations
+  archive: ArchivedWorkspacesStore
+  workspaceTitles: WorkspaceTitlesStore
   /** See `SidebarWorkspaceListProps.isSyncConnected`. */
   isSyncConnected?: (() => boolean) | undefined
   getWorkspacesForGroup: (sectionId: string) => readonly Workspace[]
@@ -199,7 +205,14 @@ export function buildSectionDef(
     let menuTrigger: HTMLElement | undefined
     return {
       id: sectionId,
-      title: section.name,
+      // The archive starts closed, so its header says how many workspaces it holds. A getter, because
+      // a change of the number must not build the section again.
+      get title() {
+        const size = archived ? ctx.wsOps.archivedWorkspaceIds().length : 0
+        return size > 0
+          ? `${section.name} (${size})`
+          : section.name
+      },
       railIcon: getSectionIcon(section),
       railTitle: section.name,
       defaultOpen: !archived,
@@ -261,7 +274,7 @@ export function buildSectionDef(
             }}
             onCollapseAll={() => setWorkspacesExpanded(workspaceIds(), false)}
             onExpandAll={() => setWorkspacesExpanded(workspaceIds(), true)}
-            onNewWorkspace={startPoint => ctx.onNewWorkspace(sectionId, startPoint)}
+            onStartWorkspace={args => ctx.onStartWorkspace({ sectionId, ...args })}
             hasArchivedWorkspaces={() => ctx.wsOps.archivedWorkspaceIds().length > 0}
             onUnarchiveAll={() => void ctx.wsOps.unarchiveAll()}
             onEmptyArchive={() => void ctx.wsOps.emptyArchive()}
@@ -279,52 +292,84 @@ export function buildSectionDef(
               onFocusAfterEmpty={() => menuTrigger?.focus()}
               onSelect={item => ctx.onSelectAttentionItem?.(item)}
               onDismiss={item => ctx.onDismissAttentionItem?.(item)}
+              actions={ctx.attentionActions}
             />
           ),
       content: pane => (
-        <WorkspaceSectionContent
-          scroller={pane?.scroller}
-          isSynced={ctx.isSyncConnected?.() ?? true}
-          workspaces={ctx.getWorkspacesForGroup(sectionId)}
-          sectionId={sectionId}
-          sectionName={liveSection().name}
-          activeWorkspaceId={ctx.activeWorkspaceId}
-          onSelect={ctx.onSelectWorkspace}
-          onRename={ctx.wsOps.renameWorkspace}
-          onArchive={ctx.wsOps.archiveWorkspace}
-          onUnarchive={ctx.wsOps.unarchiveWorkspace}
-          onDelete={ctx.wsOps.deleteWorkspace}
-          isArchived={ctx.wsOps.isWorkspaceArchived}
-          isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
-          getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
-          getTabMru={getTabMru}
-          displayedTabKey={ctx.displayedTabKey ?? null}
-          getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
-          onTabClick={ctx.onTabClick ?? (() => {})}
-          {...(ctx.tabItemOps !== undefined
-            ? { tabItemOps: ctx.tabItemOps }
-            : {})}
-          workerInfoFn={ctx.workerInfoFn}
-          isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
-          {...(ctx.resolvePendingReason !== undefined
-            ? { resolvePendingReason: ctx.resolvePendingReason }
-            : {})}
-          {...(ctx.pendingActions !== undefined
-            ? { pendingActions: ctx.pendingActions }
-            : {})}
-          // Derived here, beside the liveness predicate and exactly the same
-          // way: one line off `ctx.workers` and one flag, rather than a prop
-          // threaded down the whole sidebar chain.
-          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
-          isWorkerStreamOnline={ctx.isWorkerStreamOnline}
-          {...(ctx.workspaceStartActions !== undefined
-            ? { startActions: ctx.workspaceStartActions }
-            : {})}
-          {...(ctx.branchActions !== undefined
-            ? { branchActions: ctx.branchActions }
-            : {})}
-          repoGitStore={ctx.gitStatusStore}
-        />
+        <>
+          <Show when={archived}>
+            <ArchiveStatus archive={ctx.archive} visible={() => pane?.visible() ?? true} />
+          </Show>
+          {/* Once, in the section that every user has, because it speaks of every workspace. */}
+          <Show when={sectionType === SectionType.WORKSPACES_IN_PROGRESS && ctx.workspaceTitles.noneAvailable()}>
+            {missing => <TitlesOfflineNotice missing={missing()} />}
+          </Show>
+          <WorkspaceSectionContent
+            scroller={pane?.scroller}
+            isSynced={ctx.isSyncConnected?.() ?? true}
+            attentionSettled={ctx.attentionSettled}
+            repositories={ctx.workspaceRepositories}
+            workspaces={ctx.getWorkspacesForGroup(sectionId)}
+            // Once, in the section that every user has, because it counts every workspace.
+            reviewDebt={sectionType === SectionType.WORKSPACES_IN_PROGRESS
+              ? ctx.reviewDebt()
+              : undefined}
+            reviewDebtActions={ctx.reviewDebtActions}
+            rowsLoading={archived && (ctx.archive.loading() || ctx.archive.error() !== undefined)}
+            titleOf={ctx.workspaceTitles.titleOf}
+            automationOf={ctx.workspaceTitles.automationOf}
+            renameBlockedReason={ctx.wsOps.renameBlockedReason}
+            sectionId={sectionId}
+            sectionName={liveSection().name}
+            activeWorkspaceId={ctx.activeWorkspaceId}
+            onSelect={ctx.onSelectWorkspace}
+            onRename={ctx.wsOps.renameWorkspace}
+            onArchive={ctx.wsOps.archiveWorkspace}
+            onUnarchive={ctx.wsOps.unarchiveWorkspace}
+            onDelete={ctx.wsOps.deleteWorkspace}
+            onSetPinned={(id, pinned) => void ctx.wsOps.setWorkspacePinned(id, pinned)}
+            newWorkspaceActions={archived
+              ? undefined
+              : {
+                  onNewScratch: () => ctx.onStartWorkspace({ sectionId, mode: 'agent', scratch: true }),
+                  onNewWorkspace: () => ctx.onStartWorkspace({ sectionId }),
+                }}
+            checkoutTabActions={{
+              onMoveToNewWorkspace: (id, place) => void ctx.wsOps.moveCheckoutTabs(id, place),
+              onArchiveTabs: (id, place) => void ctx.wsOps.archiveCheckoutTabs(id, place),
+            }}
+            isArchived={ctx.wsOps.isWorkspaceArchived}
+            isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
+            getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
+            getTabMru={getTabMru}
+            displayedTabKey={ctx.displayedTabKey ?? null}
+            getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
+            onTabClick={ctx.onTabClick ?? (() => {})}
+            {...(ctx.tabItemOps !== undefined
+              ? { tabItemOps: ctx.tabItemOps }
+              : {})}
+            workerInfoFn={ctx.workerInfoFn}
+            isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
+            {...(ctx.resolvePendingReason !== undefined
+              ? { resolvePendingReason: ctx.resolvePendingReason }
+              : {})}
+            {...(ctx.pendingActions !== undefined
+              ? { pendingActions: ctx.pendingActions }
+              : {})}
+            // Derived here, beside the liveness predicate and exactly the same
+            // way: one line off `ctx.workers` and one flag, rather than a prop
+            // threaded down the whole sidebar chain.
+            isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
+            isWorkerStreamOnline={ctx.isWorkerStreamOnline}
+            {...(ctx.workspaceStartActions !== undefined
+              ? { startActions: ctx.workspaceStartActions }
+              : {})}
+            {...(ctx.branchActions !== undefined
+              ? { branchActions: ctx.branchActions }
+              : {})}
+            repoGitStore={ctx.gitStatusStore}
+          />
+        </>
       ),
     }
   }
@@ -397,6 +442,8 @@ export function buildSectionDef(
               ? { turnEndTrigger: ctx.turnEndTrigger }
               : {})}
             enabled={ctx.activeTabReady}
+            branchReview={ctx.branchReview}
+            onBranchReviewHandled={ctx.onBranchReviewHandled}
             directoryReveal={ctx.directoryReveal}
             onDirectoryRevealHandled={ctx.onDirectoryRevealHandled}
             ref={ctx.setFilesSectionHandle}

@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: 54ee6d73c0e2749b9bf3bc91c830a42dfda428c6
+source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -31,14 +31,15 @@ La ligne en pointillés représente le canal chiffré. Il passe par le Hub, mais
 
 ## Ce que le Hub peut voir ou non {#what-the-hub-can-and-cannot-see}
 
-Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoire, ses journaux, ou sa base de données avec son fichier de clés.
+Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoire vive, ses journaux, ou sa base de données avec son fichier de clés.
 
 | Le Hub **peut** voir | Le Hub **ne peut pas** voir |
 | --- | --- |
 | Votre nom d’utilisateur, votre nom d’affichage, votre adresse e-mail et le hachage de votre mot de passe | Vos discussions avec les agents : les prompts, les réponses, les appels d’outils et leurs résultats |
 | Vos authentifications : l’heure, l’adresse IP, et le navigateur ou l’application | Ce que vous saisissez dans un terminal, et sa sortie |
 | Vos clés d’accès (partie publique), les fournisseurs d’identité associés, les applications connectées et leurs autorisations | Le contenu des fichiers et des diffs |
-| Les titres de vos espaces de travail | Les titres des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
+| L’ID, le numéro de version, l’heure et la classe de taille de chaque modification d’un titre d’espace de travail ou de la mémoire partagée, ainsi que la machine qui l’a effectuée | Les titres des espaces de travail et des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
+| L’objet d’une telle modification : un titre ou la mémoire partagée | Les entrées, les instructions et les rôles de la [mémoire partagée](/docs/workspace/shared-memory/) |
 | Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tuiles et des fenêtres | Les pages de vos onglets de navigateur |
 | La vue qu’affiche un onglet de fichier ou d’artefact, par exemple un diff | Vos artefacts et leurs titres |
 | Vos Workers : ID, clés publiques, adresse IP, état de connexion et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
@@ -46,7 +47,16 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
 
-Les titres des espaces de travail peuvent en révéler plus que vous ne le pensez. N’indiquez ni secret ni nom de projet confidentiel dans un titre.
+### Comment LeapMux protège les titres des espaces de travail {#how-leapmux-protects-workspace-titles}
+
+Chacune de vos machines conserve les titres de tous vos espaces de travail et la totalité de la [mémoire partagée](/docs/workspace/shared-memory/). Le Hub ne conserve ni les uns ni l’autre. Il se contente de transmettre les modifications : la machine qui effectue une modification la chiffre pour vos autres machines, et elles seules peuvent la déchiffrer. Le Hub supprime la modification chiffrée lorsque toutes les machines l’ont reçue, ou au bout de {{< duration account-store-retention >}}. Le Hub conserve une modification plus longtemps lorsqu’aucune des machines actuellement enregistrées ne la possède, car une machine qui se reconnecte peut encore en avoir besoin.
+
+Ce chiffrement protège les titres et la mémoire partagée contre un Hub qui se contente de lire sa propre mémoire vive, sa base de données et son trafic. Il a les limites suivantes :
+
+- **Un Hub qui agit contre vous peut se faire passer pour vous,** et donc lire, modifier et supprimer toutes ces données. Certaines méthodes ne laissent aucune trace : une fausse heure, une fausse liste d’espaces de travail supprimés, un ancien texte qui réapparaît et une copie incomplète.
+- **Il peut donner à vos machines une fausse clé** pour une machine qu’elles n’ont encore jamais vue, puis lire ce qu’elles envoient à cette machine. Il peut aussi enregistrer en votre nom une machine qui lui appartient et qui reçoit alors toutes les données. L’application ne peut pas vous signaler qu’une clé est fausse. Pour vérifier une nouvelle machine, comparez sa ligne `Key SHA-256` dans `leapmux daemon worker status` avec la sortie de `leapmux daemon worker cross-worker-pins list` sur une autre machine.
+- **Une machine que vous avez supprimée** conserve la copie qu’elle possède. Elle ne reçoit aucune modification ultérieure.
+- **Chaque machine contient tout.** LeapMux conserve une discussion uniquement sur la machine de son agent, mais il conserve les titres et la mémoire partagée sur toutes vos machines. L’option qui [refuse les commandes de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) n’y change rien.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}
 
@@ -56,7 +66,7 @@ Le Worker ne peut pas vérifier qui ouvre un canal. C’est le Hub qui vous auth
 - **Un administrateur du Hub.** Un administrateur peut réinitialiser votre mot de passe et se connecter sous votre identité, ou émettre un jeton pour votre compte.
 - **Votre fournisseur d’identité.** Toute personne qui contrôle votre compte chez GitHub, Google ou un autre fournisseur associé peut se connecter sous votre identité.
 - **Une session ou des identifiants volés.** Une personne qui copie le cookie de session de votre navigateur, ou le fichier d’identifiants de la commande `leapmux`, peut agir en votre nom jusqu’à ce que vous [mettiez fin à cet accès](/docs/security/end-access/).
-- **Une personne qui a accès à la machine du Worker.** Le Worker conserve vos conversations et la sortie de vos terminaux dans un [fichier non chiffré](/docs/security/encryption-and-data/#on-a-worker).
+- **Une personne qui a accès à la machine du Worker.** Le Worker conserve vos conversations et la sortie de vos terminaux dans un [fichier non chiffré](/docs/security/encryption-and-data/#on-a-worker). Ce fichier contient aussi les titres de tous vos espaces de travail et la mémoire partagée.
 
 LeapMux Desktop et la commande `leapmux` éliminent l’un de ces risques. Ils exécutent le code que vous avez installé : un Hub ne peut donc pas leur envoyer de code modifié. Les autres risques subsistent.
 
@@ -76,6 +86,7 @@ Un agent est un programme sur la machine du Worker. Il s’exécute avec le comp
 
 - Il peut lire et modifier tous les fichiers de ce compte, y compris en dehors des dossiers que vous avez sélectionnés. Les [autorisations](/docs/agents/permissions/) déterminent quand il vous demande d’abord votre accord.
 - Il peut lire les identifiants de ce compte : les clés SSH, les jetons Git, le fichier de clés du Worker et les identifiants de connexion enregistrés de la commande `leapmux`.
+- Il peut lire la base de données du Worker. Cette base de données contient aussi les titres de tous vos espaces de travail et la totalité de la mémoire partagée, y compris les entrées que vos agents ont enregistrées sur d’autres machines.
 - Il peut devenir `root` lorsque ce compte peut utiliser `sudo` sans mot de passe, ou lorsque ce compte appartient au groupe `docker`.
 - En [mode Solo](#solo-mode), il peut aussi se connecter au socket local de LeapMux sans authentification, et il est alors administrateur.
 
@@ -93,16 +104,19 @@ Avec la première commande, `sudo` oublie un mot de passe que vous avez saisi au
 Dans un onglet d’agent ou de terminal, la commande `leapmux` ne nécessite aucune authentification. Le Worker détient les mêmes identifiants pour tous ses onglets, sous la forme d’un jeton de délégation, et les utilise pour ces commandes. Ce jeton agit au nom du propriétaire du Worker :
 
 - **Il donne accès à** tous les espaces de travail du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire. Un onglet peut aussi [lire des artefacts sur un autre Worker](/docs/workspace/artifacts/#read-from-another-worker), les masquer, les réafficher et modifier le titre ou le résumé d’un groupe.
-- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un espace de travail.
-- **Il ne permet pas à un agent de décider de ses propres autorisations.** Un agent ne peut ni répondre à ses propres demandes, ni modifier ses autorisations, ni s’envoyer une commande slash que son fournisseur exécute. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place, quel que soit le Worker. En revanche, un agent peut décider pour tous les autres agents, sauf pour ceux qui l’ont ouvert, directement ou par l’intermédiaire d’un autre agent : il peut répondre aux demandes d’un agent qu’il a ouvert et modifier les autorisations de cet agent, et il peut faire de même pour un agent que vous avez ouvert vous-même.
-- **Il permet à un agent d’ouvrir un autre agent avec des autorisations plus étendues que les siennes,** par exemple **Bypass permissions**. La demande d’approbation de la commande `leapmux` est votre seule occasion de le refuser : ne choisissez donc pas une autorisation qui laisse toutes les commandes `leapmux` s’exécuter sans demande d’approbation.
+- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer vos espaces de travail ordinaires. Par l’intermédiaire du Worker, un agent **peut** créer, renommer et supprimer l’espace de travail d’une [automatisation](/docs/automations/).
+- **Il ne permet pas à un agent de décider de ses propres autorisations.** Un agent ne peut ni répondre à ses propres demandes, ni modifier ses autorisations, ni s’envoyer une commande slash que son fournisseur exécute. Un terminal, un agent ou une automatisation qu’il a ouvert ou modifié ne peut pas non plus le faire à sa place, quel que soit le Worker. En revanche, un agent peut décider pour tous les autres agents, sauf pour ceux qui l’ont ouvert, directement ou par l’intermédiaire d’un autre agent : il peut répondre aux demandes d’un agent qu’il a ouvert et modifier les autorisations de cet agent, et il peut faire de même pour un agent que vous avez ouvert vous-même.
+- **Il permet à un agent de modifier immédiatement les rôles, les instructions, les paramètres de la mémoire et les paramètres par défaut au démarrage, avec examen après modification et restauration.** LeapMux n’autorise pas ces commandes automatiquement : un agent en mode **Smart** demande donc d’abord l’autorisation d’exécuter la commande shell, tandis qu’un agent disposant de **Bypass permissions** les applique immédiatement. Chaque modification publie une carte d’examen dans [Onglets qui ont besoin de vous](/docs/workspace/attention/) (même lorsque la mémoire partagée est désactivée), avec les diffs cumulés, les versions antérieures récupérables pendant {{< duration account-store-retention >}} et un bouton **Restore** en un clic (qui restaure aussi les entrées supprimées avec un rôle). Un agent ne peut ni retirer ni reporter une carte d’examen.
+- **Il permet à un agent de créer ou de modifier des automatisations immédiatement.** Un agent peut créer, modifier, mettre en pause ou supprimer n’importe quelle automatisation sur vos Workers — y compris des automatisations que vous avez créées — et peut doter une automatisation d’une commande de vérification ou de **Bypass permissions**. Une commande de vérification s’exécute avec votre compte du système d’exploitation et sans demande d’approbation, même lorsqu’un agent l’a créée ; une vérification qui appelle `gh` utilise votre authentification habituelle de `gh` sur cette machine. Une telle modification prend effet avant que vous ne la relisiez. La page [Onglets qui ont besoin de vous](/docs/workspace/attention/) affiche chaque **New Automation**, **Changed Automation** et **Deleted Automation** avec ses versions antérieures, afin que vous puissiez voir ce qu’un agent a fait et restaurer une version antérieure.
+- **Une automatisation de nettoyage de la mémoire** a le droit d’exécuter `leapmux memory check` et `leapmux memory tidy-next`, et d’examiner les entrées de tous les dépôts sur ce Worker. Un agent peut aussi créer une telle automatisation. Un message provenant d’un autre agent peut parvenir à une exécution de nettoyage en cours de travail, qui détient ces droits.
+- **Il permet à un agent d’ouvrir un autre agent avec des autorisations plus étendues que les siennes,** par exemple **Bypass permissions**. La demande d’approbation de la commande `leapmux` est votre seule occasion de le refuser : ne choisissez donc pas une autorisation qui laisse toutes les commandes `leapmux` s’exécuter sans demande d’approbation. Vous n’avez pas besoin d’une telle autorisation pour la mémoire partagée : lorsqu’elle est activée, LeapMux autorise lui-même les commandes `leapmux memory` simples, comme `leapmux memory list`. Une demande d’approbation apparaît tout de même pour une commande qui contient un pipe, une variable, l’option `--file` ou une seconde commande. Pour un agent sur une machine Windows, toutes les demandes d’approbation apparaissent.
 - **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton ne donne accès à aucun autre Worker, et personne ne peut le renouveler.
 
 Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser des identifiants que vous avez enregistrés sur la machine, ou saisir du texte dans un terminal que vous avez ouvert. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
 
 Pour empêcher les agents de vos autres Workers d’accéder à une machine, [désactivez leur accès](/docs/self-hosting/managing-workers/#refuse-your-other-workers) sur cette machine.
 
-Si deux projets ne doivent pas pouvoir accéder l’un à l’autre, attribuez à chacun son propre compte LeapMux et son propre Worker, exécuté avec son propre compte du système d’exploitation.
+Si deux projets ne doivent pas pouvoir accéder l’un à l’autre, attribuez à chacun son propre compte LeapMux et son propre Worker, exécuté avec son propre compte du système d’exploitation. Deux Workers d’un même compte ne suffisent pas, car chacun d’eux contient les titres et la mémoire partagée des deux projets.
 
 ## Mode Solo {#solo-mode}
 
@@ -139,6 +153,12 @@ Sur un Worker qui ne se connecte à aucune autre machine, désactivez la passere
 
 - **Dépôts Git.** Git peut exécuter des programmes définis dans le fichier `.git/config` d’un dépôt. Lorsque LeapMux lit un dépôt, il désactive le moniteur du système de fichiers et les programmes de diff externes. Il ne désactive pas les filtres, et les agents et les terminaux exécutent Git sans cette protection. N’ouvrez donc pas un dossier de dépôt que vous avez reçu sous forme d’archive d’une personne à laquelle vous ne faites pas confiance. Un `git clone` normal ne copie pas ce fichier.
 - **Artefacts HTML.** LeapMux affiche un artefact HTML sans ses scripts. Lorsque vous cliquez sur **Run Preview**, le script s’exécute de manière isolée, sans accès au réseau, à vos fichiers ni à LeapMux. La page [Artefacts](/docs/workspace/artifacts/) décrit l’aperçu.
+- **Mémoire partagée.** Un agent qui suit le texte d’un inconnu, comme une issue ou une page web, peut enregistrer ce texte sous forme d’entrée, que d’autres agents lisent ensuite. Les modifications à fort impact (comme les entrées **You**, **Role** et **Confirmed**) publient une carte d’examen dans [Onglets qui ont besoin de vous](/docs/workspace/attention/). Les portées de la mémoire n’isolent pas vos agents les uns des autres : un agent qui peut exécuter des commandes peut aussi lire et modifier les entrées d’un autre dépôt. Chaque entrée indique quel agent l’a écrite, et vous pouvez annuler ou restaurer chaque modification pendant {{< duration account-store-retention >}}. Consultez la section [Examiner ce que les agents modifient](/docs/workspace/shared-memory/#review-what-agents-change).
+- **Rôles de dépôt (`.leapmux/conf/roles.yaml`).**
+  - Un rôle défini dans `.leapmux/conf/roles.yaml` peut démarrer un agent avec **Bypass permissions**, même si quelqu’un d’autre a écrit le fichier. LeapMux ne demande aucune confirmation supplémentaire.
+  - Le lanceur affiche les autorisations avant le démarrage, et `leapmux role get` les affiche aussi. `leapmux agent open --role <role>` n’affiche sa note qu’après le démarrage de l’agent ; les démarrages effectués depuis `leapmux workspace apply`, un fork ou une automatisation n’affichent aucune note.
+  - Un agent peut écrire `.leapmux/conf/roles.yaml`, puis démarrer un autre agent avec un rôle issu de ce fichier. La demande d’approbation de cette commande affiche le nom du rôle, et non ses autorisations.
+- **Automatisations.** La sortie d’une commande de vérification et le texte de **Run Now with Text…** parviennent à l’agent marqués comme données. Cette marque ne protège pas l’agent contre une instruction dissimulée dans un texte non fiable : une vérification ne doit donc pas afficher de texte provenant d’inconnus. Consultez la page [Vérifications et conditions](/docs/automations/checks/).
 - **Pages web.** Un onglet de navigateur s’exécute sur la machine du Worker et a accès au réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Pages associées {#related}

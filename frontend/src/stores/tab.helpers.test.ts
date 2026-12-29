@@ -985,6 +985,7 @@ describe('planOptimisticRepoGit', () => {
       toplevel: '/r',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       gitStatusSeen: true,
       ...extra,
     })
@@ -997,6 +998,7 @@ describe('planOptimisticRepoGit', () => {
 
     expect(store.get(repoKey('w2', '/r'))?.branch).toBe('main')
     expect(store.get(repoKey('w2', '/r'))?.originUrl).toBe('git@example.com:o/r.git')
+    expect(store.get(repoKey('w2', '/r'))?.repositoryKey).toBe('example.com/o/r')
   })
 
   it('does nothing when the new tab shares the active store key', () => {
@@ -1918,6 +1920,7 @@ describe('withoutClientHeldTerminalFields', () => {
     expect(kept).toEqual({
       workerId: 'w1',
       terminalStatus: TerminalStatus.READY,
+      scratchId: '',
       startupError: '',
       startupMessage: '',
       title: 'zsh',
@@ -1961,6 +1964,7 @@ describe('keepLiveTerminalStatus', () => {
     expect(kept).toEqual({
       workerId: 'w1',
       title: 'zsh',
+      scratchId: '',
       workingDir: '/repo',
       shellStartDir: '/repo',
       cols: 132,

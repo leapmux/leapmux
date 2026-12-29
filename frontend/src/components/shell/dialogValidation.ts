@@ -1,4 +1,4 @@
-/** Shared validation logic for New Workspace / Agent / Terminal dialogs. */
+/** Shared validation logic for Agent and Terminal launchers. */
 
 import type { GitModeIntent } from '~/hooks/useGitModeState'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -35,13 +35,7 @@ interface BaseDialogState {
 }
 
 /**
- * The state of a dialog that opens an AGENT tab.
- *
- * New Workspace uses it too: its submit spawns the workspace's first agent, so
- * it renders the same provider picker and the same resume field, and it
- * restricts submit by exactly the same three things. The two had separate
- * interfaces and separate functions with identical bodies, which is one rule
- * written twice.
+ * The state of a launcher that opens an agent tab.
  */
 interface AgentDialogState extends BaseDialogState {
   scratch?: boolean
@@ -51,6 +45,7 @@ interface AgentDialogState extends BaseDialogState {
 }
 
 interface TerminalDialogState extends BaseDialogState {
+  scratch?: boolean
   shell: string
 }
 
@@ -77,7 +72,7 @@ export function isGitModeInvalid(intent: GitModeIntent | undefined): boolean {
     case GitMode.CreateWorktree:
       return !intent.worktreeBranch || !!intent.worktreeBranchError
     case GitMode.UseWorktree:
-      return !intent.useWorktreePath
+      return !intent.useWorktreePath && !intent.useWorktreeBranch
   }
 }
 
@@ -104,7 +99,7 @@ export function isAgentCreateDisabled(state: AgentDialogState): boolean {
 }
 
 export function isTerminalCreateDisabled(state: TerminalDialogState): boolean {
-  return isBaseDialogInvalid(state)
+  return isBaseDialogInvalid(state, state.scratch)
     || !state.shell
 }
 

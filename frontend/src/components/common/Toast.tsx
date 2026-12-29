@@ -5,6 +5,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { clippedText } from '~/styles/shared.css'
+import { placeToasts } from './toastLayer'
 
 const log = createLogger('toast')
 
@@ -388,6 +389,7 @@ function renderToast(
   if (!mounted) {
     return noop
   }
+  placeToasts()
 
   if (sticky) {
     liveSticky.set(message, mounted)

@@ -29,11 +29,12 @@ A [Quake terminal](/docs/workspace/terminals/#quake-terminal) belongs to a folde
 The credential of the tabs allows less than your own sign-in:
 
 - **Administration:** `leapmux admin` does not run in a tab.
-- **Workspaces:** A tab cannot create, rename, archive, or delete a workspace.
+- **Workspaces:** A tab cannot create, rename, archive, or delete an ordinary workspace. Creating, editing, or deleting an [Automation](/docs/automations/) creates, renames, or deletes its own workspace through the Worker.
 - **Your account:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`, and `leapmux worker email-instructions` do not use the credential of the tabs. They work where LeapMux runs in solo mode. On another machine, they need `leapmux auth login` there. After that, the agents on the machine can use this sign-in too.
 - **Another Hub:** `leapmux browser` and each command that publishes an artifact refuse `--hub`, because they act for this tab. These are `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` with files or a manifest, and `leapmux artifact group create`. Other commands with `--hub` use your own sign-in.
 - **SSH machines:** Only `leapmux ssh list` and `leapmux ssh get` work. A command with `--ssh` can use the machines that are connected already.
-- **Its own permissions:** An agent cannot answer its own questions and approval prompts. It can change its own model and effort, but not its permissions. It cannot send itself a slash command, except `/clear` and `/compact`. A terminal or an agent that it opened cannot do any of this for it either. An agent can do all of this for another agent that did not open it.
+- **Its own permissions:** An agent cannot answer its own questions and approval prompts. It can change its own model and effort, but not its permissions. It cannot send itself a slash command, except `/clear` and `/compact`. A terminal, an agent, or an Automation that it opened or changed cannot do any of this for it either. An agent can do all of this for another agent that did not open it.
+- **The rules of the shared memory:** An agent can read the [shared memory](/docs/workspace/shared-memory/) and change entries, roles, instructions, memory settings, and launch defaults. High-impact entry changes and every change to roles, instructions, memory settings, or launch defaults apply right away and post a review card in [Tabs That Need You](/docs/workspace/attention/), even while the shared memory is off. An agent cannot dismiss or snooze a review card, answer remote-change or file-match questions, link repositories, or import notes.
 - **Itself:** A tab closes or restarts itself only with `--allow-self`.
 
 [Trust Model](/docs/security/trust-model/) explains what this credential can reach.
@@ -72,7 +73,7 @@ LeapMux uses these folders itself:
 | `uploads` | Attachments that LeapMux saves for an agent | Yes |
 | `ledgers` | Notes that agents keep during a long task | Yes |
 | `tmp` | Scratch files | Yes |
-| `conf` | Nothing now. LeapMux reserves it for settings that a team commits. | No |
+| `conf` | Team settings committed to Git, such as `roles.yaml` for [repository roles](/docs/workspace/shared-memory/#share-roles-in-a-repository) | No |
 
 LeapMux adds the first four to `.git/info/exclude`, a list of ignored files that only your copy of the repository has. Your `.gitignore` does not change.
 

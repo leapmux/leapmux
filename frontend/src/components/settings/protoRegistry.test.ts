@@ -793,6 +793,7 @@ describe('buildProtoRows', () => {
     const declared: Record<CategoryId, true> = {
       'agents': true,
       'devtools': true,
+      'memory': true,
       'desktop': true,
       'appearance': true,
       'apps': true,

@@ -44,6 +44,27 @@ func messageSenderOf(sender *leapmuxv1.AgentMessageSender) *messageSender {
 // message. It returns nil for any other row, and for a supplement that does
 // not decode: the sender is a detail of the row, and the row still prints.
 func messageSenderOfRow(m *leapmuxv1.AgentChatMessage) *messageSender {
+	encoded, ok := messageMetadataOfRow(m)[contracts.MessageMetadataFieldAgentMessageSender]
+	if !ok {
+		return nil
+	}
+	sender := &leapmuxv1.AgentMessageSender{}
+	// A Worker of a later version may state more of the sender.
+	if (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, sender) != nil {
+		return nil
+	}
+	return messageSenderOf(sender)
+}
+
+// isAutomationInputRow reports whether the Worker marked a row as an input of an
+// Automation: the instruction with the event that started the run.
+func isAutomationInputRow(m *leapmuxv1.AgentChatMessage) bool {
+	return string(messageMetadataOfRow(m)[contracts.MessageMetadataFieldAutomationInput]) == "true"
+}
+
+// messageMetadataOfRow returns the Worker metadata of a transcript row, or nil
+// for a row without one and for one that does not decode.
+func messageMetadataOfRow(m *leapmuxv1.AgentChatMessage) map[string]json.RawMessage {
 	raw := m.GetSupplementalContent()
 	if len(raw) == 0 {
 		return nil
@@ -60,14 +81,5 @@ func messageSenderOfRow(m *leapmuxv1.AgentChatMessage) *messageSender {
 	if json.Unmarshal(envelope[contracts.MessageSupplementFieldMetadata], &metadata) != nil {
 		return nil
 	}
-	encoded, ok := metadata[contracts.MessageMetadataFieldAgentMessageSender]
-	if !ok {
-		return nil
-	}
-	sender := &leapmuxv1.AgentMessageSender{}
-	// A Worker of a later version may state more of the sender.
-	if (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, sender) != nil {
-		return nil
-	}
-	return messageSenderOf(sender)
+	return metadata
 }

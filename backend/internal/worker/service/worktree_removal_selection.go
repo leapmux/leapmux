@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -202,6 +203,9 @@ type policyEvalOptions struct {
 	// skipCommitLoss leaves out the commits that the removal loses. It is for a
 	// removal that keeps the branch, and for a review that offers no removal.
 	skipCommitLoss bool
+	// dropIgnoredCheckouts leaves out each checkout in a folder that Git ignores (see checkoutsWithOwnWork). It is for a
+	// removal that nobody can ask about.
+	dropIgnoredCheckouts bool
 }
 
 func (p worktreeRemovalPolicy) firstUninspectedReason() string {
@@ -401,6 +405,11 @@ func (svc *Service) evaluateWorktreeRemovalPolicyWithOptions(ctx context.Context
 			nestedCheckouts = append(nestedCheckouts, nestedRel)
 		}
 	}
+	if opts.dropIgnoredCheckouts {
+		if nestedCheckouts, err = checkoutsWithOwnWork(ctx, top, nestedCheckouts); err != nil {
+			return worktreeRemovalPolicy{}, err
+		}
+	}
 
 	cfg, cfgErr := readLocalGitConfigRegexp(ctx, top, `^(filter\..*\.(clean|process)|core\.sparsecheckout|index\.sparse)$`)
 	if cfgErr != nil {
@@ -484,6 +493,39 @@ func (svc *Service) evaluateWorktreeRemovalPolicyWithOptions(ctx context.Context
 		policy.forceReasons = append(policy.forceReasons, policy.uninspectedReasons...)
 	}
 	return policy, nil
+}
+
+// checkoutsWithOwnWork leaves out each checkout in a folder that Git ignores, because it is only one more ignored file. A
+// build clones its libraries into such a folder.
+//
+// Two of them stay in the result, because the removal would take work that belongs to something outside of top: a checkout
+// whose repository is outside, and a repository with a worktree outside. nested has paths below top.
+func checkoutsWithOwnWork(ctx context.Context, top string, nested []string) ([]string, error) {
+	var own []string
+	for _, rel := range nested {
+		err := gitutil.Run(ctx, top, "check-ignore", "--quiet", "--", rel)
+		if native := nativeGitExit(err); err != nil && (native == nil || native.ExitCode() != 1) {
+			return nil, fmt.Errorf("ask Git whether it ignores %s: %w", rel, err)
+		}
+		if err != nil || reachesOutside(ctx, top, filepath.Join(top, filepath.FromSlash(rel))) {
+			own = append(own, rel)
+		}
+	}
+	return own, nil
+}
+
+// reachesOutside reports whether the repository of a checkout is outside of top, or has a worktree there. It says yes when
+// it cannot tell.
+func reachesOutside(ctx context.Context, top, checkout string) bool {
+	repository, err := gitutil.QueryCommonGitDir(ctx, checkout)
+	if err != nil {
+		return true
+	}
+	// The first one of the list is the place of the repository itself.
+	worktrees, err := listRepositoryWorktrees(ctx, gitutil.Repository{GitDir: repository})
+	return err != nil || slices.ContainsFunc(worktrees, func(worktree *leapmuxv1.GitWorktreeEntry) bool {
+		return !pathutil.HasPathPrefix(pathutil.CanonicalizeAbsent(worktree.GetPath()), top)
+	})
 }
 
 func (svc *Service) observeReviewedCheckout(ctx context.Context, top string, dirs, reviewRoots []string) (worktreeContainment, error) {
@@ -624,6 +666,9 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	if err := svc.awaitClosingTabs(ctx, caller.UserID, selection, request.GetClosingTabs()); err != nil {
 		return refuse(err)
 	}
+	if len(caller.Agents) == 0 {
+		svc.automations.forgetKeptWorktree(ctx, selection.identity.Path)
+	}
 	ctx, cancel := context.WithTimeout(ctx, branchMutationTimeout)
 	defer cancel()
 	unlock := svc.worktreeLifecycle.remove(canonical)
@@ -696,31 +741,34 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 // Worker shuts down or a read fails.
 func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, selection worktreeRemovalSelection, closing []*leapmuxv1.TabIdent) error {
 	deadline := svc.Clock.Now().Add(svc.reviewedRemovalTeardownWait())
-	waitWhile := func(busy func() (bool, error)) error {
-		for {
-			if svc.shuttingDown.Load() {
-				return errors.New("the Worker is shutting down")
-			}
-			waiting, err := busy()
-			if err != nil || !waiting || svc.Clock.Now().After(deadline) {
-				return err
-			}
-			timer := svc.Clock.NewTimer(reviewedRemovalTeardownPoll, reviewedRemovalPollTag)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
-		}
-	}
-	if err := waitWhile(func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
+	if err := svc.waitWhile(ctx, deadline, func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
 		return err
 	}
 	if err := svc.reapCheckoutQuakeShells(ctx, selection); err != nil {
 		return err
 	}
-	return waitWhile(func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, selection.identity.Path) })
+	return svc.waitWhile(ctx, deadline, func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, selection.identity.Path) })
+}
+
+// waitWhile polls busy until it reports false or until deadline passes. It returns nil in
+// both cases, and an error when the Worker shuts down, ctx ends, or a read fails.
+func (svc *Service) waitWhile(ctx context.Context, deadline time.Time, busy func() (bool, error)) error {
+	for {
+		if svc.shuttingDown.Load() {
+			return errors.New("the Worker is shutting down")
+		}
+		waiting, err := busy()
+		if err != nil || !waiting || svc.Clock.Now().After(deadline) {
+			return err
+		}
+		timer := svc.Clock.NewTimer(reviewedRemovalTeardownPoll, reviewedRemovalPollTag)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // closingTabsRemain reports whether a tab of closing is live, or is in a

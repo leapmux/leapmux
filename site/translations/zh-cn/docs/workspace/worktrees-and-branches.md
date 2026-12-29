@@ -2,8 +2,8 @@
 title: "Worktree 与分支"
 description: "为每个智能体提供单独的 Git worktree，做好 worktree 的准备工作，切换或创建分支，并提交和推送成果。"
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 在同一个文件夹中工作的两个智能体会相互覆盖文件。本页介绍如何为每个智能体提供单独的 Git worktree、如何更改分支，以及如何推送工作成果。工作完成后，请参阅[关闭与删除 worktree](/docs/workspace/close-and-delete-worktrees/)。
@@ -71,7 +71,7 @@ LeapMux 不会复制这些文件，也不会运行任何设置命令。运行项
 2. 选择 **Switch to Branch…**、**Create New Branch…** 或 **Create New Worktree…**。
 3. 选择分支，然后点击 **Apply**。
 
-{{< screenshot src="branch-context-menu" alt="侧边栏中 checkout 的菜单，其中有 New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Delete Worktree，以及智能体和 shell 的列表" caption="左侧边栏中 checkout 的菜单。" >}}
+{{< screenshot src="branch-context-menu" alt="侧边栏中 checkout 的菜单，其中有 New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Move Checkout to New Workspace、Archive Checkout Tabs、Delete Worktree，以及智能体和 shell 的列表" caption="左侧边栏中 checkout 的菜单。" >}}
 
 切换到另一个分支之前，请先提交更改。否则，Git 会拒绝切换，或者将更改移到另一个分支。
 

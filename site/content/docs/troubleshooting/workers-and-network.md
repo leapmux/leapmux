@@ -61,6 +61,8 @@ If the Hub does not know the token any more, register the Worker again:
 3. **On the machine:** Delete `credentials.json` in the data directory, `~/.local/share/leapmux/worker` by default.
 4. [Register the machine](/docs/machines/outbound-worker/) again.
 
+Do not delete `worker.db`. It holds your workspace titles and the shared memory. When LeapMux asks you in step 1 to accept the removal of the only copy, accept it: the machine brings its copy back after you register it again.
+
 ### The Worker is unregistered
 
 `start` or `run` says "the Worker is unregistered". The machine has no registration in the data directory that the command uses.

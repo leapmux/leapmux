@@ -251,7 +251,7 @@ function layOutJsonText(text: string, indentWidth: number): string | undefined {
 }
 
 /** The index of the first character at or after `from` that is not JSON whitespace. */
-function skipWhitespace(text: string, from: number): number {
+export function skipWhitespace(text: string, from: number): number {
   const end = text.length
   let i = from
   while (i < end) {
@@ -268,7 +268,7 @@ function skipWhitespace(text: string, from: number): number {
  * no valid string starts there: it has a bad escape, an unescaped control
  * character, or no closing quote.
  */
-function scanString(text: string, start: number): number {
+export function scanString(text: string, start: number): number {
   const end = text.length
   let i = start + 1
   while (i < end) {
@@ -330,7 +330,7 @@ function scanLiteral(text: string, start: number): number {
 }
 
 /** The index after the JSON number at `start`, or -1 when no valid number starts there. */
-function scanNumber(text: string, start: number): number {
+export function scanNumber(text: string, start: number): number {
   let i = start
   if (text.charCodeAt(i) === MINUS)
     i++

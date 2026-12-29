@@ -107,7 +107,7 @@ func TestOpenAgentRejectsInvalidSettingsSource(t *testing.T) {
 		{"closed", "unavailable", codeFailedPrecondition, nil},
 		{"archived", "unavailable", codeFailedPrecondition, nil},
 		{"child", "subagent", codeFailedPrecondition, nil},
-		{"root", "other launch settings", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{Options: map[string]string{"model": "other"}}},
+		{"root", "other launch settings", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{Options: map[string]string{"model": "other"}}}},
 		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialMessage: new("do not send")}},
 		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("input.png")}}},
 	} {
@@ -133,6 +133,22 @@ func TestOpenAgentRejectsInvalidSettingsSource(t *testing.T) {
 	}
 }
 
+func TestOpenAgentRejectsMissingLaunch(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	ctx := t.Context()
+
+	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{}, writer)
+
+	require.Len(t, writer.errors, 1)
+	assert.Equal(t, codeInvalidArgument, writer.errors[0].code)
+	assert.Contains(t, writer.errors[0].message, "launch is required")
+	assert.Empty(t, writer.responses)
+	ids, err := svc.Queries.ListAllAgentIDs(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+}
+
 func testPNGAttachment(name string) *leapmuxv1.Attachment {
 	return &leapmuxv1.Attachment{
 		Filename: name,
@@ -153,8 +169,10 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 		msg := "Inspect this screenshot"
 		msgID := "init-attach-1"
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:         repoDir,
-			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    repoDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 			InitialMessage:     &msg,
 			InitialMessageId:   &msgID,
 			InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("screen.png")},
@@ -192,8 +210,10 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 
 		msgID := "attach-only-agent-1"
 		req := &leapmuxv1.OpenAgentRequest{
-			WorkingDir:         repoDir,
-			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    repoDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 			InitialMessageId:   &msgID,
 			InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("diagram.png")},
 		}
@@ -230,8 +250,10 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 		defer drainAllInFlight(svc)
 
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    repoDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    repoDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
+			},
 			InitialAttachments: []*leapmuxv1.Attachment{
 				{
 					Filename: "spec.pdf",
@@ -257,8 +279,10 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 		oversized := make([]byte, inputqueue.MaxItemBytes+1)
 		copy(oversized, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    repoDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    repoDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 			InitialAttachments: []*leapmuxv1.Attachment{
 				{
 					Filename: "huge.png",
@@ -286,8 +310,10 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 			many[i] = testPNGAttachment("a.png")
 		}
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:         repoDir,
-			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    repoDir,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 			InitialAttachments: many,
 		}, w)
 
@@ -318,9 +344,11 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 		const agentID = "recovery-attach-1"
 		msgID := "recovery-msg-1"
 		req := &leapmuxv1.OpenAgentRequest{
-			Creation:           hub.intent(agentID),
-			WorkingDir:         primary,
-			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Creation: hub.intent(agentID),
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    primary,
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 			InitialMessageId:   &msgID,
 			InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("recovered.png")},
 		}

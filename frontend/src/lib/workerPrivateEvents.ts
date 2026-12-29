@@ -9,6 +9,8 @@
 
 import type { Message } from '@bufbuild/protobuf'
 import type { ArtifactHistoryTarget } from '~/components/artifacts/artifactHistory'
+import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
+import type { Automation } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UsageLiveActivityLevel, UsageQuotaStateLevel } from '~/generated/proto/leapmux/v1/usage_pb'
@@ -23,6 +25,7 @@ import type {
   NotificationDestination,
   ProviderPresets,
   QuakePanelAction,
+  ReviewChanged,
   TabAttentionState,
   TabTunnelInfo,
   TerminalSignalEvent,
@@ -133,12 +136,21 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onTabAttention?: (evt: TabAttentionState, meta: WorkerPrivateEventMeta) => void
   /** Authoritative Git repository metadata level for one toplevel. */
   onGitRepo?: (evt: GitRepoStateLevel, meta: WorkerPrivateEventMeta) => void
+  /** A review mark or a draft comment of a branch changed. No bootstrap replays it. */
+  onReviewChanged?: (evt: ReviewChanged, meta: WorkerPrivateEventMeta) => void
   /** Authoritative input queue revision for one agent. */
   onAgentInputQueueRevision?: (evt: AgentInputQueueRevisionLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative usage quota snapshots and accounts for this Worker (bootstrap and live updates). */
   onUsageQuota?: (evt: UsageQuotaStateLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative live burning tabs and scheduled usage-limit retries for this Worker. */
   onUsageLiveActivity?: (evt: UsageLiveActivityLevel, meta: WorkerPrivateEventMeta) => void
+  /** Where the account store of this Worker stands (bootstrap and live updates). It has no content. */
+  onAccountStore?: (evt: AccountStoreLevel, meta: WorkerPrivateEventMeta) => void
+  /** One Automation of this Worker (bootstrap and live updates). A bootstrap has all of them. */
+  onAutomation?: (evt: Automation, meta: WorkerPrivateEventMeta) => void
+  onAutomationRemoved?: (automationId: string, meta: WorkerPrivateEventMeta) => void
+  /** The runs of one Automation changed. No bootstrap replays it. */
+  onAutomationRunsChanged?: (automationId: string, meta: WorkerPrivateEventMeta) => void
   /**
    * Optional callback for `TabPayloadRegistered` events — fires both
    * during the bootstrap replay and on live updates. Idempotent on the
@@ -486,6 +498,9 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
               case 'gitRepo':
                 opts.onGitRepo?.(u.value, meta)
                 break
+              case 'reviewChanged':
+                opts.onReviewChanged?.(u.value, meta)
+                break
               case 'tabPayloadRegistered': {
                 const r = u.value
                 const payload = tabPayloadView(r.payload, r.artifactDetails, r.artifactGroupDetails)
@@ -548,6 +563,18 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
               case 'usageLiveActivity':
                 opts.onUsageLiveActivity?.(u.value, meta)
                 break
+              case 'accountStore':
+                opts.onAccountStore?.(u.value, meta)
+                break
+              case 'automation':
+                opts.onAutomation?.(u.value, meta)
+                break
+              case 'automationRemoved':
+                opts.onAutomationRemoved?.(u.value.automationId, meta)
+                break
+              case 'automationRunsChanged':
+                opts.onAutomationRunsChanged?.(u.value.automationId, meta)
+                break
               case undefined:
                 throw new Error('Missing private state update')
             }
@@ -596,6 +623,8 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
               case 'terminalSignal':
                 opts.onTerminalSignal?.(c.value, meta)
                 break
+              // For `leapmux events`. The app learns the same from the levels.
+              case 'automationNotice':
               case undefined:
                 break
             }

@@ -293,6 +293,21 @@ describe('TerminalLaunchFields git setup', () => {
     })
   })
 
+  it('asks the Worker for a scratch folder, and sends no folder', async () => {
+    const launch = testLaunch('terminal', 'w-1', '')
+    launch.setScratch(true)
+    renderDialog(undefined, launch)
+
+    const createButton = await findCreateButton()
+    await waitFor(() => expect(createButton).not.toBeDisabled())
+    fireEvent.click(createButton)
+
+    await waitFor(() => expect(openTerminalMock).toHaveBeenCalledOnce())
+    const [, req] = openTerminalMock.mock.calls[0] ?? []
+    expect(req).toMatchObject({ scratch: true, workingDir: '' })
+    expect(req.gitSetup).toBeUndefined()
+  })
+
   it('sends no git setup for a directory outside a repository', async () => {
     renderDialog()
 

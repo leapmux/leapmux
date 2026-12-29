@@ -142,7 +142,7 @@ func TestSteerClearReportsDroppedInputsOnlyAfterNativeSuccess(t *testing.T) {
 					return nil
 				}
 			})
-			_, err := r.agent.ClearContext()
+			_, err := r.agent.ClearContext("")
 			if cancelled {
 				require.ErrorIs(t, err, agent.ErrContextClearCancelled)
 				assert.Empty(t, r.sink.SteerEchoReports())
@@ -237,7 +237,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 		r.agent.sessionID = "active-id"
 		r.agent.Mu.Unlock()
 
-		lead, err := r.agent.SendInput("Lead prompt.", nil)
+		lead, err := r.agent.SendInput(agent.Input{Text: "Lead prompt."})
 		require.NoError(t, err)
 		r.emit(`{"type":"agent_start"}`)
 
@@ -268,7 +268,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					r := newRig(t)
-					lead, err := r.agent.SendInput("First prompt.", nil)
+					lead, err := r.agent.SendInput(agent.Input{Text: "First prompt."})
 					require.NoError(t, err)
 					r.emit(
 						`{"type":"agent_start"}`,
@@ -303,7 +303,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 func TestObserveOMPAssistantBoundaryMessageStartClearsStopReason(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	_, err := r.agent.SendInput("Lead prompt.", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Lead prompt."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,

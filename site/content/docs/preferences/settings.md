@@ -41,7 +41,7 @@ You can also give an account setting a different value on one device:
 
 The setting now shows **Overridden on this device**. To use the value of your account again, click **Reset** below the setting.
 
-The categories **Account**, **Apps**, and **Keyboard Shortcuts** always apply to the whole account. You cannot override them on one device.
+The categories **Account**, **Apps**, **Agents**, **Memory**, and **Keyboard Shortcuts** always apply to the whole account. You cannot override them on one device.
 
 When you delete the site data of a browser, you also delete the values of that device. The values of your account stay.
 
@@ -61,6 +61,7 @@ The app, terminals, and code can each use a different color theme. Set all three
 | **Terminal theme** | Account | **Default (Dimidium)**, **Dark** | Sets the colors of terminals. **Match UI** follows the theme of the app. |
 | **Syntax theme** | Account | **Match UI** | Sets the colors of code in chats, diffs, and files. |
 | **Diff view** | Account | **Unified** | Shows a diff as one column (**Unified**) or two columns (**Side by side**), in a chat and in a file tab that you open. A file tab that is already open keeps its layout. |
+| **Compact indentation** | Account | Off | Indents each level of the trees in the sidebars by 8 pixels instead of 16, so that long titles get more room. |
 | **Custom UI fonts** | Account | Off | Uses your own fonts for the app. |
 | **UI font stack** | Account | Empty | Lists those fonts. It appears when **Custom UI fonts** is on. |
 | **Custom monospace fonts** | Account | Off | Uses your own fonts for terminals and code. |
@@ -120,9 +121,23 @@ You can also change these settings where you use them:
 
 ## Agents
 
-This category checks whether each coding agent can start on each of your machines (**Agents on your Workers**).
+This category sets your default agent, model, effort, and permissions for new agents and checks whether each coding agent can start on your machines.
 
-{{< screenshot src="preferences-agents" alt="The Agents panel in Preferences showing an online machine with Claude Code ready, Codex signed out with its hint and details expanded, a Not installed list, and an offline machine" caption="Expand an online machine to check its installed agents and see what stops one." >}}
+{{< screenshot src="preferences-agents" alt="The Agents panel in Preferences showing Launch defaults at the top with rows for New agent tabs, Agents that an agent opens, and New automations, followed by Agents on your Workers with an online machine and an offline machine" caption="Set launch defaults at the top, and expand an online machine below to check its installed agents." >}}
+
+### Launch defaults
+
+**Launch defaults** sets the starting agent, model, effort, and permissions for new agents across all your machines. Your machines store these values in the shared account store, so one machine must be online to change them. See [Launch defaults](/docs/agents/permissions/#launch-defaults).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **New agent tabs** | **Smart** permissions | Sets the default agent, model, effort, and permissions for agents that you open from the launcher or with `leapmux agent open`. |
+| **Agents that an agent opens** | **Smart** permissions | Sets the defaults for child agents and reviewers that another agent opens. |
+| **New automations** | **Smart** permissions | Pre-fills the agent, model, effort, and permissions in the **New Automation** form. Existing Automations do not change. |
+
+Each row offers an optional agent and model picker, an optional effort chip (enabled once an agent is chosen), and **Agent’s Default**, **Smart**, or **Bypass** permissions. When two or more machines are online, **Models from** lets you inspect models from another machine. Programs without a **Smart** mode start in their own default when **Smart** is selected.
+
+### Agents on your Workers
 
 - Expand an online machine to check its installed agents, or click **Check All** to check every online machine.
 - Each agent row shows its readiness, version, shell alias or executable paths, sign-in state, relevant environment variables, available models, and a hint when something blocks it.
@@ -130,6 +145,16 @@ This category checks whether each coding agent can start on each of your machine
 
 A check starts the program of each agent and stops it again without sending a message to a model. A check of Hermes can start its gateway, which then stays running.
 
+## Memory
+
+These settings control the [shared memory](/docs/workspace/shared-memory/) of your agents. Your machines keep them, so one machine must be online to change them. They apply to the whole account.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Shared memory** | Off | Gives the agents in LeapMux one memory. Claude Code, Codex, and Muse Code then start without their own memories in LeapMux. |
+| **Their own memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
+| **Where LeapMux keeps it** | | Shows each machine, and whether its copy is up to date. |
+| **Entries** | | Opens the memory. |
 ## Developer Tools
 
 This category installs two things on each of your machines:

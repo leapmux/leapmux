@@ -147,7 +147,6 @@
 .lm-mermaid-error {
   padding: 0.625rem 0.875rem;
   border-bottom: 1px solid var(--lm-theme-border);
-  border-inline-start: 3px solid var(--lm-theme-danger);
   background-color: var(--lm-theme-danger-subtle);
   color: var(--lm-danger-text);
   font-size: 0.8125rem;

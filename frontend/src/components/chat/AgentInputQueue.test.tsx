@@ -954,6 +954,12 @@ describe('AgentInputQueue a message from another agent', () => {
     expect(screen.getByTestId('queued-input-user')).toHaveTextContent('Message · Queued')
   })
 
+  it('states the Automation for its own input, and the user can edit it', () => {
+    renderQueue({ items: [item('run', { kind: AgentInputKind.AUTOMATION })] })
+    expect(screen.getByTestId('queued-input-run')).toHaveTextContent('Automation · Queued')
+    expect(screen.queryByTestId('queue-sender-run')).toBeNull()
+  })
+
   it('states the tab id when the browser holds no title for the sender', () => {
     renderQueue({
       items: [

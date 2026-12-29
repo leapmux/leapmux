@@ -38,6 +38,8 @@ type openCodeToolState struct {
 	opened    bool
 	closed    bool
 	spawns    bool
+	// calledAgain is true when OpenCode called the open tool a second time with other arguments.
+	calledAgain bool
 }
 
 type openCodeToolStreams struct {
@@ -116,7 +118,7 @@ func (s *openCodeToolStreams) enrichOpening(tool *openCodeToolState) error {
 	if err := s.sink.OutputQueue().Flush(); err != nil {
 		return err
 	}
-	if !tool.opened || tool.closed || len(tool.progress) == 0 {
+	if !tool.opened || tool.closed || len(tool.progress) == 0 && !tool.calledAgain {
 		return nil
 	}
 	captured := s.sink.CaptureMessage(agent.MessageContent{AgentSessionID: s.sessionID}, agent.SpanInfo{SpanID: tool.spanID})

@@ -163,6 +163,10 @@ WHERE agent_id = ?
 ORDER BY seq DESC
 LIMIT ?;
 
+-- GetLastAcceptedInput gives the ID of the last input that an agent took from its queue.
+-- name: GetLastAcceptedInput :one
+SELECT id FROM messages WHERE agent_id = ? AND from_input_queue = 1 ORDER BY seq DESC LIMIT 1;
+
 -- name: GetMessageByAgentAndID :one
 SELECT * FROM messages WHERE id = ? AND agent_id = ?;
 
@@ -189,6 +193,13 @@ WHERE agent_id = ? AND agent_session_id = ? AND span_id = ? AND source = ?
   AND span_id <> ''
 ORDER BY seq ASC
 LIMIT 1;
+
+-- CountAgentMessagesBySpanIDAndSource counts the messages of one span. It
+-- repeats the predicate of the partial index, as the query above does.
+-- name: CountAgentMessagesBySpanIDAndSource :one
+SELECT COUNT(*) FROM messages
+WHERE agent_id = ? AND agent_session_id = ? AND span_id = ? AND source = ?
+  AND span_id <> '';
 
 -- name: UpdateNotificationThread :one
 -- Reseq moves a consolidated notification row to the tail. Like CreateMessage it

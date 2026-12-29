@@ -2,8 +2,8 @@
 title: "關閉與刪除 worktree"
 description: "決定關閉 Git worktree 的最後一個分頁時如何處理工作成果、在不遺失提交的情況下刪除 worktree，以及清理舊的 worktree。"
 type: docs
-weight: 6
-source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
+weight: 7
+source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 ---
 
 本頁說明關閉或刪除 [worktree](/docs/workspace/worktrees-and-branches/) 時可能遺失的內容，以及如何尋找並刪除不再需要的 worktree。
@@ -78,7 +78,7 @@ LeapMux 會先關閉 worktree 的分頁，再刪除資料夾及其分支。
 
 ## 清理舊的 worktree {#clean-up-old-worktrees}
 
-LeapMux 不會自行刪除舊的 worktree。使用 **Close Anyway** 關閉分頁後，或刪除工作空間後，worktree 都會留在磁碟上。側邊欄只會顯示含有分頁或已釘選的 worktree。
+對於您自己開啟的分頁，LeapMux 不會自行刪除舊的 worktree。使用 **Close Anyway** 關閉分頁後，或刪除工作空間後，worktree 都會留在磁碟上。側邊欄只會顯示含有分頁或已釘選的 worktree。對於[自動化執行](/docs/automations/runs/#cleanup-of-old-runs)，自動清理會保留含有已變更檔案、新增檔案或唯一提交的 worktree，並將乾淨的 worktree 連同被 Git 忽略的檔案（包括 `.leapmux` 中的計畫與日誌）一併刪除。
 
 若要在應用程式中刪除一個舊的 worktree：
 
@@ -140,5 +140,5 @@ LeapMux 無法得知 Git 是否已完成工作。再試一次之前，請先查�
 ## 相關頁面 {#related}
 
 - [Worktree 與分支](/docs/workspace/worktrees-and-branches/)：建立 worktree，並提交與推送工作成果。
-- [封存或刪除工作空間](/docs/workspace/workspaces/#archive-or-delete-a-workspace)：工作空間會在磁碟上保留哪些內容。
+- [封存或刪除工作空間](/docs/workspace/archive-and-delete/)：工作空間會在磁碟上保留哪些內容。
 - [Git 與檔案命令](/docs/reference/commands/git-and-files/)：透過指令碼檢查並移除 worktree。

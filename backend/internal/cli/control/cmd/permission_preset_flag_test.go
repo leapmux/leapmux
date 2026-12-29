@@ -152,8 +152,8 @@ func TestAgentOpen_PermissionsSendsThePresetToTheWorker(t *testing.T) {
 	runControl(t, "agent", "open", "--provider", "claude", "--permissions", "bypass", "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS, req.GetPermissionPreset())
-	assert.NotContains(t, req.GetOptions(), optionids.PermissionMode, "the Worker, not the CLI, states what the preset sets")
+	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS, req.GetLaunch().GetPermissionPreset())
+	assert.NotContains(t, req.GetLaunch().GetOptions(), optionids.PermissionMode, "the Worker, not the CLI, states what the preset sets")
 }
 
 func TestAgentOpen_WithoutPermissionsSendsNoPreset(t *testing.T) {
@@ -162,19 +162,19 @@ func TestAgentOpen_WithoutPermissionsSendsNoPreset(t *testing.T) {
 	runControl(t, "agent", "open", "--provider", "claude", "--permission-mode", "plan", "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, req.GetPermissionPreset())
-	assert.Equal(t, "plan", req.GetOptions()[optionids.PermissionMode])
+	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, req.GetLaunch().GetPermissionPreset())
+	assert.Equal(t, "plan", req.GetLaunch().GetOptions()[optionids.PermissionMode])
 }
 
-func TestAgentOpen_PrefersSmartWithoutRequiringIt(t *testing.T) {
+func TestAgentOpen_DefaultPermissionsFlag(t *testing.T) {
 	w := startPresetIPC(t, fullTestID("self-ag"), nil)
 
-	runControl(t, "agent", "open", "--provider", "claude", "--prefer-permissions", "smart", "--no-focus").Data(t)
+	runControl(t, "agent", "open", "--provider", "claude", "--permissions", "default", "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, smartPreset, req.GetPreferredPermissionPreset())
-	assert.Zero(t, req.GetPermissionPreset())
-	assert.NotContains(t, req.GetOptions(), optionids.PermissionMode)
+	assert.True(t, req.GetLaunch().GetDefaultPermissions())
+	assert.Zero(t, req.GetLaunch().GetPermissionPreset())
+	assert.NotContains(t, req.GetLaunch().GetOptions(), optionids.PermissionMode)
 }
 
 func TestAgentProviders_ListsPresetsBeforeOpeningATab(t *testing.T) {
@@ -203,9 +203,9 @@ func TestAgentFork_PermissionsReplacesTheClonedValuesOfThePreset(t *testing.T) {
 	runControl(t, "agent", "fork", selfID, "--permissions", "smart", "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART, req.GetPermissionPreset())
-	assert.NotContains(t, req.GetOptions(), optionids.PermissionMode, "the source's Default mode yields to the preset")
-	assert.Equal(t, "opus", req.GetOptions()[optionids.Model], "an axis that the preset does not set keeps the source's value")
+	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART, req.GetLaunch().GetPermissionPreset())
+	assert.NotContains(t, req.GetLaunch().GetOptions(), optionids.PermissionMode, "the source's Default mode yields to the preset")
+	assert.Equal(t, "opus", req.GetLaunch().GetOptions()[optionids.Model], "an axis that the preset does not set keeps the source's value")
 }
 
 // An explicit flag for an axis of the preset stays, so the Worker can refuse
@@ -217,8 +217,8 @@ func TestAgentFork_PermissionsKeepsAnExplicitFlagForTheWorkerToJudge(t *testing.
 	runControl(t, "agent", "fork", selfID, "--permissions", "bypass", "--permission-mode", "plan", "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS, req.GetPermissionPreset())
-	assert.Equal(t, "plan", req.GetOptions()[optionids.PermissionMode])
+	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS, req.GetLaunch().GetPermissionPreset())
+	assert.Equal(t, "plan", req.GetLaunch().GetOptions()[optionids.PermissionMode])
 }
 
 func TestAgentFork_WithoutPermissionsClonesEveryValue(t *testing.T) {
@@ -228,8 +228,8 @@ func TestAgentFork_WithoutPermissionsClonesEveryValue(t *testing.T) {
 	runControl(t, "agent", "fork", selfID, "--no-focus").Data(t)
 
 	req := w.lastOpen(t)
-	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, req.GetPermissionPreset())
-	assert.Equal(t, "default", req.GetOptions()[optionids.PermissionMode])
+	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, req.GetLaunch().GetPermissionPreset())
+	assert.Equal(t, "default", req.GetLaunch().GetOptions()[optionids.PermissionMode])
 }
 
 func TestAgentSet_PermissionsAloneReportsThePresetSettlement(t *testing.T) {
@@ -294,15 +294,14 @@ func TestPermissionsFlag_RefusesAnInvalidValue(t *testing.T) {
 		args    []string
 		message string
 	}{
-		"agent set with an unknown preset":    {[]string{"agent", "set", agID, "--permissions", "yolo"}, `--permissions is "yolo"; use smart or bypass`},
-		"agent set with an empty preset":      {[]string{"agent", "set", agID, "--permissions", " "}, "--permissions is empty"},
-		"agent set with a capitalized word":   {[]string{"agent", "set", agID, "--permissions", "Bypass"}, `--permissions is "Bypass"`},
-		"agent open with an unknown preset":   {[]string{"agent", "open", "--permissions", "unspecified"}, `--permissions is "unspecified"`},
-		"agent open with both preset flags":   {[]string{"agent", "open", "--permissions", "smart", "--prefer-permissions", "smart"}, "choose either"},
-		"agent open preferring bypass":        {[]string{"agent", "open", "--prefer-permissions", "bypass"}, `--prefer-permissions is "bypass"`},
-		"agent open with an empty preference": {[]string{"agent", "open", "--prefer-permissions", ""}, `--prefer-permissions is ""`},
-		"agent fork with an unknown preset":   {[]string{"agent", "fork", agID, "--permissions", "ask"}, `--permissions is "ask"`},
-		"agent set with nothing else to set":  {[]string{"agent", "set", agID}, "nothing to set"},
+		"agent set with an unknown preset":            {[]string{"agent", "set", agID, "--permissions", "yolo"}, `--permissions is "yolo"; use smart or bypass`},
+		"agent set with an empty preset":              {[]string{"agent", "set", agID, "--permissions", " "}, "--permissions is empty"},
+		"agent set with a capitalized word":           {[]string{"agent", "set", agID, "--permissions", "Bypass"}, `--permissions is "Bypass"`},
+		"agent open with an unknown preset":           {[]string{"agent", "open", "--permissions", "unspecified"}, `--permissions is "unspecified"`},
+		"agent open with default and permission mode": {[]string{"agent", "open", "--permissions", "default", "--permission-mode", "plan"}, "--permissions default cannot be combined with --permission-mode"},
+		"agent fork with default without fresh":       {[]string{"agent", "fork", agID, "--permissions", "default"}, "--permissions default requires --fresh"},
+		"agent fork with an unknown preset":           {[]string{"agent", "fork", agID, "--permissions", "ask"}, `--permissions is "ask"`},
+		"agent set with nothing else to set":          {[]string{"agent", "set", agID}, "nothing to set"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := runControl(t, append(tc.args, "--hub", "https://stub.invalid")...).requireFailure(t, cli.CodeUsage)
@@ -312,11 +311,14 @@ func TestPermissionsFlag_RefusesAnInvalidValue(t *testing.T) {
 }
 
 func TestPermissionsFlag_HelpListsThePresets(t *testing.T) {
-	for _, command := range [][]string{{"agent", "open"}, {"agent", "fork"}, {"agent", "set"}} {
+	for _, command := range [][]string{{"agent", "open"}, {"agent", "fork"}} {
 		cmd, _, err := NewCommand().Find(command)
 		require.NoError(t, err)
-		assert.Equalf(t, []string{"smart", "bypass"}, cli.EnumOf(cmd.Flags().Lookup(permissionsFlag)), "%v", command)
+		assert.Equalf(t, []string{"smart", "bypass", "default"}, cli.EnumOf(cmd.Flags().Lookup(permissionsFlag)), "%v", command)
 	}
+	cmd, _, err := NewCommand().Find([]string{"agent", "set"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"smart", "bypass"}, cli.EnumOf(cmd.Flags().Lookup(permissionsFlag)))
 }
 
 func TestAgentGet_ListsThePermissionPresets(t *testing.T) {

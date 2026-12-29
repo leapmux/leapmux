@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
+source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -30,11 +30,12 @@ Um [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertence a uma pa
 A credencial das abas permite menos do que o seu próprio login:
 
 - **Administração:** `leapmux admin` não roda em uma aba.
-- **Workspaces:** Uma aba não pode criar, renomear, arquivar nem excluir um workspace.
+- **Workspaces:** Uma aba não pode criar, renomear, arquivar nem excluir um workspace comum. Criar, editar ou excluir uma [automação](/docs/automations/) cria, renomeia ou exclui o workspace próprio dela por meio do Worker.
 - **A sua conta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` e `leapmux worker email-instructions` não usam a credencial das abas. Eles funcionam onde o LeapMux roda no modo Solo. Em outra máquina, precisam de um `leapmux auth login` nela. Depois disso, os agentes dessa máquina também podem usar esse login.
 - **Outro Hub:** `leapmux browser` e cada comando que publica um artefato recusam `--hub`, porque agem em nome desta aba. São eles: `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` com arquivos ou um manifesto e `leapmux artifact group create`. Outros comandos com `--hub` usam o seu próprio login.
 - **Máquinas SSH:** Somente `leapmux ssh list` e `leapmux ssh get` funcionam. Um comando com `--ssh` pode usar as máquinas que já estão conectadas.
-- **As próprias permissões:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação. Ele pode alterar o próprio modelo e o próprio nível de esforço, mas não as próprias permissões. Também não pode enviar a si mesmo um comando de barra (slash command), exceto `/clear` e `/compact`. Um terminal ou um agente que ele abriu também não pode fazer nada disso por ele. Mas um agente pode fazer tudo isso por outro agente que não o tenha aberto.
+- **As próprias permissões:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação. Ele pode alterar o próprio modelo e o próprio nível de esforço, mas não as próprias permissões. Também não pode enviar a si mesmo um comando de barra (slash command), exceto `/clear` e `/compact`. Um terminal, um agente ou uma automação que ele abriu ou alterou também não pode fazer nada disso por ele. Mas um agente pode fazer tudo isso por outro agente que não o tenha aberto.
+- **As regras da memória compartilhada:** Um agente pode ler a [memória compartilhada](/docs/workspace/shared-memory/) e alterar entradas, funções, instruções, configurações da memória e padrões de inicialização. Alterações de alto impacto em entradas e toda alteração em funções, instruções, configurações da memória ou padrões de inicialização são aplicadas imediatamente e geram um cartão de revisão em [Abas que precisam de você](/docs/workspace/attention/), mesmo enquanto a memória compartilhada está desativada. Um agente não pode descartar nem adiar um cartão de revisão, responder a perguntas sobre alteração de repositório remoto ou correspondência em arquivo, vincular repositórios nem importar anotações.
 - **A própria aba:** Uma aba fecha ou reinicia a si mesma somente com `--allow-self`.
 
 A página [Modelo de confiança](/docs/security/trust-model/) explica o que essa credencial pode acessar.
@@ -69,7 +70,7 @@ O próprio LeapMux usa estas pastas:
 | `uploads` | Anexos que o LeapMux salva para um agente | Sim |
 | `ledgers` | Anotações que os agentes mantêm durante uma tarefa longa | Sim |
 | `tmp` | Arquivos temporários | Sim |
-| `conf` | Nada no momento. O LeapMux a reserva para configurações das quais uma equipe faz commit. | Não |
+| `conf` | Configurações de equipe com commit no Git, como `roles.yaml` para [funções de repositório](/docs/workspace/shared-memory/#share-roles-in-a-repository) | Não |
 
 O LeapMux adiciona as quatro primeiras a `.git/info/exclude`, uma lista de arquivos ignorados que existe apenas na sua cópia do repositório. O seu `.gitignore` não é alterado.
 

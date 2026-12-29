@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 각 가이드에서는 작업 하나를 처음부터 끝까지 진행합니다. 아직 LeapMux에서 에이전트를 시작해 보지 않았다면 [빠른 시작](/docs/getting-started/quick-start/)부터 진행하세요.
@@ -23,6 +23,8 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 ## 자동화와 운영 {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="자동화 만들기" icon="clock" subtitle="내 컴퓨터에서 일정에 따라 또는 검사가 실패할 때 에이전트를 실행합니다." >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="역할로 반복 작업 자동화하기" icon="sparkles" subtitle="저장소 역할, 시작 기본값, 공유 메모리, 자동화를 조합해 CI, 요약, 풀 리퀘스트 분류를 처리합니다." >}}
   {{< card link="/docs/guides/run-in-ci/" title="CI에서 에이전트 실행하기" icon="refresh" subtitle="CI 작업에서 내 컴퓨터로 빌드하고 에이전트의 검토를 받습니다." >}}
   {{< card link="/docs/guides/host-a-hub/" title="내 서버에서 Hub 운영하기" icon="server" subtitle="빈 Linux 서버에서 시작해 HTTPS, 관리자 계정, Worker 두 개까지 설정합니다." >}}
   {{< card link="/docs/guides/build-an-app/" title="LeapMux를 활용한 앱 만들기" icon="code" subtitle="앱을 등록하고, 토큰을 받고, 첫 호출을 보냅니다." >}}

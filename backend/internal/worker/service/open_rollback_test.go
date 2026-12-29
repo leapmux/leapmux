@@ -53,8 +53,10 @@ func TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup(branchName, ""),
+		},
 	}, w)
 
 	require.Empty(t, w.errors)
@@ -91,8 +93,10 @@ func TestOpenAgent_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createBranchSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createBranchSetup(branchName, ""),
+		},
 	}, w)
 
 	require.Empty(t, w.errors)
@@ -123,8 +127,10 @@ func TestOpenAgent_RollsBackCreatedBranchToDetachedHEADOnStartFailure(t *testing
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createBranchSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createBranchSetup(branchName, ""),
+		},
 	}, w)
 
 	require.Empty(t, w.errors)
@@ -256,8 +262,10 @@ func TestOpenAgent_NoWorktreeMutationOnCreateRecordFailure(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup(branchName, ""),
+		},
 	}, w)
 
 	require.Len(t, w.errors, 1)
@@ -286,8 +294,10 @@ func TestOpenAgent_NoBranchMutationOnCreateRecordFailure(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createBranchSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createBranchSetup(branchName, ""),
+		},
 	}, w)
 
 	require.Len(t, w.errors, 1)

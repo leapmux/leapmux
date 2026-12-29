@@ -104,7 +104,8 @@ differences:
         SSH, or on a machine behind NAT. A hybrid post-quantum handshake encrypts the
         traffic between your screen and that machine. A relay server that only observes
         the traffic cannot read it. The relay server still handles sign-in, and it sees
-        data such as workspace titles and the time of each message.
+        data such as your layout and the time of each message. It cannot read the titles
+        of your workspaces or the shared memory of your agents.
       points:
         - "Add a machine over SSH, and LeapMux installs itself there"
         - "Let a machine behind NAT connect out to your relay server, with no open inbound port"
@@ -122,6 +123,7 @@ differences:
         cell states behavior that a test observed.
       points:
         - "One chat interface for {agents} agents"
+        - "One shared memory, so that Claude Code knows what Codex found out"
         - "A matrix of {cells} cells, each backed by an end-to-end test"
         - "Each gap states whether the agent or LeapMux causes it"
       link:
@@ -202,7 +204,7 @@ phone:
   alt: "LeapMux in a phone browser: an agent asks which jitter strategy to use, the user answers with two taps, and the agent edits the code, builds the module, and ends its answer with a diagram of the backoff"
 
 cli:
-  eyebrow: "Automation"
+  eyebrow: "Command line"
   title: "Script the whole workspace"
   body: >-
     Every workspace, agent, terminal, browser, artifact, and git workflow has a `leapmux`
@@ -212,7 +214,7 @@ cli:
     - "Wait for one agent or for the first of several, with `--wait` and `--any`"
     - "Require a JSON schema for the reply of an agent"
     - "Resume an event stream from a checkpoint"
-    - "Seven built-in Agent Skills teach your agents these commands"
+    - "Eight built-in Agent Skills teach your agents these commands"
   link:
     label: "Read the CLI guide"
     href: "/docs/cli/cli-guide/"

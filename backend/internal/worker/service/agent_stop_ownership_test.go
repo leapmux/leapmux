@@ -924,3 +924,54 @@ func TestRegistryOnlyChildInterruptKeepsControlsStoppedAndSpans(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, requests, "registry-only child must keep suppressing blocking controls on the stopped scope")
 }
+
+type interruptibleOwner struct{ agenttest.IdleAgent }
+
+func (interruptibleOwner) InterruptChild(string, agent.StopContext) error { return nil }
+
+// ignoringOwner proved that its program ignores a stop.
+type ignoringOwner struct{ interruptibleOwner }
+
+func (ignoringOwner) InterruptEscalationReady() bool { return true }
+
+func TestInterruptAgentTurn_SaysWhatTheStopDid(t *testing.T) {
+	t.Parallel()
+	svc, _, childID, rootID := setupChildAgentTest(t)
+	ctx := t.Context()
+
+	outcome, err := svc.interruptAgentTurn(ctx, rootID)
+	require.ErrorIs(t, err, agent.ErrAgentNotFound, "an agent without a program has nothing to stop")
+	assert.Zero(t, outcome)
+	_, err = svc.interruptAgentTurn(ctx, childID)
+	require.ErrorIs(t, err, agent.ErrAgentNotFound)
+
+	svc.Agents.PutAgentForTest(rootID, interruptibleOwner{})
+	for _, id := range []string{rootID, childID} {
+		outcome, err = svc.interruptAgentTurn(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, interruptDelivered, outcome)
+		snapshot, err := svc.InputQueue.Snapshot(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snapshot.PauseReason)
+	}
+
+	svc.Agents.PutAgentForTest(rootID, ignoringOwner{})
+	restarts := 0
+	svc.startAgentFn = mockAgentStarter(t, svc, func(agent.Options) { restarts++ })
+	outcome, err = svc.interruptAgentTurn(ctx, rootID)
+	require.NoError(t, err)
+	assert.Equal(t, interruptReplaced, outcome)
+	assert.Equal(t, 1, restarts)
+	assert.True(t, svc.Agents.HasAgent(rootID), "a new process runs after this stop")
+
+	_, err = svc.interruptAgentTurn(ctx, "unknown")
+	status, ok := errors.AsType[*rpcStatusError](err)
+	require.True(t, ok)
+	assert.Equal(t, codes.NotFound, status.code)
+	assert.Equal(t, "agent not found", status.message)
+
+	_, err = svc.Queries.CloseAgent(ctx, rootID)
+	require.NoError(t, err)
+	_, err = svc.interruptAgentTurn(ctx, rootID)
+	require.ErrorIs(t, err, errAgentPublicationClosed)
+}

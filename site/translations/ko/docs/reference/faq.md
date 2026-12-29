@@ -3,7 +3,7 @@ title: "자주 묻는 질문"
 description: "LeapMux에 대해 자주 묻는 질문에 짧게 답합니다. 비용, 구독, 텔레메트리, 지원하는 컴퓨터와 에이전트, 워크트리, 휴대폰, 다른 컴퓨터, 데이터를 다룹니다."
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 이 페이지에서는 자주 묻는 질문에 짧게 답합니다. 각 답변에는 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -86,7 +86,7 @@ LeapMux Desktop은 스스로 업데이트하지 않습니다. 기존 버전 위�
 
 ### 변경 사항에 대한 의견은 에이전트에 어떻게 보냅니까? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-diff를 열고, 줄을 선택하고, 메모와 함께 메시지에 인용하세요. 각 단계는 [변경 사항을 검토하고 의견 보내기](/docs/guides/review-a-change/)에서 설명합니다.
+diff를 열고, 줄을 선택하고, **Comment**를 클릭해 의견을 쓰세요. 모든 의견은 버튼 하나로 에이전트에 보낼 수 있습니다. 각 단계는 [변경 사항을 검토하고 의견 보내기](/docs/guides/review-a-change/)에서 설명합니다.
 
 ### 제대로 작동하지 않는 버튼은 에이전트에 어떻게 보여 줍니까? {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux에는 풀 리퀘스트 기능이 없습니다. 에이전트에 풀 리�
 
 ### 에이전트가 응답을 기다리는지 어떻게 알 수 있습니까? {#how-do-i-know-that-an-agent-needs-me}
 
-왼쪽 사이드바에 사용자를 기다리는 탭이 모두 표시되며, `⇧⌘A` / `Ctrl+Shift+A`를 누르면 사용자를 기다리는 다음 탭으로 이동합니다. 에이전트가 작업을 마치거나 무언가를 물으면 LeapMux가 소리도 재생합니다. 휴대폰으로 푸시 메시지를 보내지는 않습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#see-which-tabs-need-you)를 참고하세요.
+왼쪽 사이드바에 사용자를 기다리는 탭이 모두 표시되며, `⇧⌘A` / `Ctrl+Shift+A`를 누르면 사용자를 기다리는 다음 탭으로 이동합니다. 에이전트가 작업을 마치거나 무언가를 물으면 LeapMux가 소리도 재생합니다. 휴대폰으로 푸시 메시지를 보내지는 않습니다. [확인이 필요한 탭](/docs/workspace/attention/)을 참고하세요.
 
 ### 디스크를 차지하는 오래된 워크트리는 어떻게 제거합니까? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

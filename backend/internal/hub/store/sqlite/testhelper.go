@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -98,6 +99,16 @@ func (h *sqliteTestHelper) setEntityColumn(ctx context.Context, entity store.Tes
 	return sqlutil.SetEntityColumnValue(ctx, h.exec, sqlutil.DialectSQLite, entity, column, id, value)
 }
 
+// TestDB returns the database of a testable store. A test of another package uses it to put
+// back the rows of a backup, which no method of the store can do.
+func TestDB(st store.TestableStore) (*sql.DB, error) {
+	ts, ok := st.(*testableSQLiteStore)
+	if !ok {
+		return nil, fmt.Errorf("TestDB: not a sqlite testable store: %T", st)
+	}
+	return ts.conn.shared.db, nil
+}
+
 // CheckCanonicalTimestamps asserts every DATETIME column of every table
 // currently holds only canonical 24-char 'T'-separated values on disk
 // (see sqlitedb.FindNonCanonicalDatetimes for the discovery and probe
@@ -187,10 +198,6 @@ func (h *sqliteTestHelper) WithKeystore(ks *keystore.Keystore) store.TestableSto
 		},
 		borrowed: true,
 	}
-}
-
-func (h *sqliteTestHelper) CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error {
-	return sqlutil.CopyWorkspaceTitleCiphertext(ctx, h.shared.db, h.exec, sqlutil.DialectSQLite, srcWorkspaceID, dstWorkspaceID)
 }
 
 func (h *sqliteTestHelper) SetSettingSecretRaw(ctx context.Context, key string, raw []byte) error {

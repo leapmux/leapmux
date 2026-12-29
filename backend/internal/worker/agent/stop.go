@@ -32,6 +32,8 @@ type agentRegistration struct {
 	instanceID string
 	done       chan struct{}
 	exiting    bool
+	// withoutOwnMemory says that the program started without its own memory (Options.SharedMemory).
+	withoutOwnMemory bool
 }
 
 func newAgentRegistration(provider Agent, done chan struct{}) *agentRegistration {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -133,6 +134,68 @@ func effortListed(eg *leapmuxv1.AvailableOptionGroup, effort string) bool {
 		}
 	}
 	return false
+}
+
+func hasPerModelEffortSubGroups(groups []*leapmuxv1.AvailableOptionGroup) bool {
+	mg := optionids.GroupByID(groups, OptionIDModel)
+	for _, opt := range mg.GetOptions() {
+		if optionids.GroupByID(opt.GetSubGroups(), OptionIDEffort) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveLaunchDefaultModelAndEffort decides which of defModel and defEffort apply to provider
+// given a persisted cached catalog, already-chosen options, role options (for Automations where
+// role model/effort stay outside options), and explicit defaultOptions opt-outs.
+//
+// Read-only cached model stubs (!Mutable) are ignored to match PreLaunchOptionGroups. For
+// providers that use per-model effort axes (ManagesEffort or per-model effort sub-groups), an
+// unlisted or account-default model passes defEffort through for the running session to validate
+// rather than checking against an unrelated fallback model's effort list.
+func (r *Registry) ResolveLaunchDefaultModelAndEffort(
+	provider leapmuxv1.AgentProvider,
+	cached []*leapmuxv1.AvailableOptionGroup,
+	options map[string]string,
+	roleOptions map[string]string,
+	defaultOptions []string,
+	defModel, defEffort string,
+) (model, effort string) {
+	needModel := options[OptionIDModel] == "" && roleOptions[OptionIDModel] == "" &&
+		!slices.Contains(defaultOptions, OptionIDModel) && defModel != ""
+	needEffort := options[OptionIDEffort] == "" && roleOptions[OptionIDEffort] == "" &&
+		!slices.Contains(defaultOptions, OptionIDEffort) && defEffort != "" &&
+		r.KnownOptionIDs(provider)[OptionIDEffort]
+	if !needModel && !needEffort {
+		return "", ""
+	}
+	if mg := optionids.GroupByID(cached, OptionIDModel); mg != nil && !mg.GetMutable() {
+		cached = nil
+	}
+	if needModel {
+		models := optionids.GroupByID(cached, OptionIDModel)
+		if len(models.GetOptions()) == 0 || r.ModelGroupContains(models, provider, defModel) {
+			model = defModel
+		}
+	}
+	if needEffort {
+		selectedModel := cmp.Or(options[OptionIDModel], model, roleOptions[OptionIDModel])
+		preLaunch := r.PreLaunchOptionGroups(provider, cached, selectedModel)
+		effectiveModel := cmp.Or(selectedModel, r.ResolvePreLaunchModel(preLaunch, provider, ""), r.DefaultModel(provider))
+		if r.ManagesEffort(provider) || hasPerModelEffortSubGroups(preLaunch) {
+			if !r.ModelEffortKnown(preLaunch, provider, effectiveModel) || r.EffortSupportedByModel(preLaunch, provider, effectiveModel, defEffort) {
+				effort = defEffort
+			}
+		} else if effGroup := optionids.GroupByID(preLaunch, OptionIDEffort); len(effGroup.GetOptions()) > 0 {
+			if effortListed(effGroup, defEffort) {
+				effort = defEffort
+			}
+		} else {
+			effort = defEffort
+		}
+	}
+	return model, effort
 }
 
 // ValidateLaunchOptions reports an error when the user-supplied PERMISSION MODE in a spawn request is

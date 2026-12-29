@@ -94,7 +94,7 @@ func TestBulkCloses_IgnoreTheCommitsThatARemovalLoses(t *testing.T) {
 			assert.NotContains(t, data, "busy_override", "the close needed no override")
 			assert.Len(t, hub.submitted, 1)
 			require.Len(t, worker.recordedCloseReqs(), 1)
-			assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, worker.recordedCloseReqs()[0].GetWorktreeAction())
+			assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, worker.recordedCloseReqs()[0].GetWorktreeAction(), "nobody asked the user")
 			assert.Empty(t, worker.recordedRemoveReqs())
 		})
 	}

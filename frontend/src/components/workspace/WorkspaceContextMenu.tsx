@@ -1,26 +1,29 @@
 import type { Component } from 'solid-js'
 import type { RepoStartPoint } from './repoStartPoints'
 import type { WorkspaceStartActions, WorkspaceStartAt } from './workspaceStartActions'
-import type { PendingReason } from './workspaceTabTree.model'
+import type { CheckoutPlace, DirectoryPlace, MergeablePlace, ScratchPlace, TabTree } from './workspaceTabTree.model'
+import type { AutomationRef } from '~/components/automation/automationShell'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, Show, useContext } from 'solid-js'
+import { createMemo, createSignal, Match, Show, Switch } from 'solid-js'
+import { AutomationMenuItems } from '~/components/automation/AutomationMenuItems'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
-import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { SubMenuTrigger } from '~/components/common/SubMenu'
 import { repoGitView } from '~/stores/repoGit'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
+import { CheckoutBranchMenu, DirectoryMenu, usePlaceActions } from './placeMenus'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { RepositoryTargetMenu } from './RepositoryTargetMenu'
 import { listRepoStartPoints } from './repoStartPoints'
 import { workspaceInfoJson, workspaceInfoRows } from './workspaceMenuInfo'
 import { menuItem } from './workspaceMenuItem'
-import { buildTree } from './workspaceTabTree.model'
+import { mergedPlace } from './workspaceTabTree.model'
 import { isWorkspaceTreeRowCollapsed, setWorkspaceTreeRowsCollapsed } from './workspaceTabTreeCollapse'
 
 interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
@@ -36,7 +39,10 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   repoGitStore: RepoGitStore
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerOnline?: (workerId: string) => boolean
-  resolvePendingReason?: (workerId: string) => PendingReason
+  /** The places of the workspace, as its row shows them. */
+  tree: TabTree
+  /** The Automation that this workspace belongs to. Its menu starts no tab, because a tab of the user is no run. */
+  automation?: AutomationRef | undefined
   /**
    * Whether a worker runs on THIS machine. See `~/lib/workerLocality`.
    *
@@ -49,9 +55,25 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   /** Open a new agent / terminal at one of this workspace's checkouts. */
   startActions?: WorkspaceStartActions
   onRename: () => void
+  /** Why nobody can rename the workspace now, or undefined when the user can. */
+  renameBlockedReason?: string | undefined
+  isPinned: boolean
+  onSetPinned: (pinned: boolean) => void
   onArchive: () => void
   onUnarchive: () => void
   onDelete: () => void
+}
+
+function checkoutOf(place: MergeablePlace): CheckoutPlace | undefined {
+  return place.kind === 'checkout'
+    ? place
+    : undefined
+}
+
+function folderOf(place: MergeablePlace): DirectoryPlace | ScratchPlace | undefined {
+  return place.kind === 'checkout'
+    ? undefined
+    : place
 }
 
 /**
@@ -59,8 +81,9 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  *
  * It composes rather than owning: the info projection is pure
  * (`workspaceMenuInfo`), the repository actions are
- * {@link RepositoryMenuItems}, and the "which repository" shape is
- * {@link RepositoryTargetMenu}. What stays here is the menu's own shape:
+ * {@link RepositoryMenuItems}, the "which repository" shape is
+ * {@link RepositoryTargetMenu}, and the menu of a place that shares the row is
+ * the one of `./placeMenus`. What stays here is the menu's own shape:
  * which blocks appear, in what order, and which of them an ARCHIVED workspace
  * keeps.
  *
@@ -71,7 +94,8 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  * others.
  */
 export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props) => {
-  const pins = useContext(CheckoutPinsContext)
+  const actions = usePlaceActions()
+  const merged = () => mergedPlace(props.tree)
   // Deferred for the same reason `BranchContextMenu` defers its two worker
   // lists, with more force: one of these mounts per workspace ROW, and it
   // serves the right-click menu as well.
@@ -89,26 +113,10 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
     })
   })
 
-  /** Every Depth-1 Place key in this workspace, for Collapse/Expand all groups. */
-  const placeKeys = createMemo((): string[] => {
-    if (!menuOpen())
-      return []
-    const onlineFn = props.isWorkerOnline
-    const reasonFn = props.resolvePendingReason
-      ?? (onlineFn
-        ? (id: string): PendingReason => (onlineFn(id)
-            ? 'loading'
-            : 'offline')
-        : undefined)
-    return buildTree(
-      props.getTabs(),
-      props.repoGitStore,
-      undefined,
-      props.workerInfoFn,
-      reasonFn,
-      pins?.forWorkspace(props.workspaceId),
-    ).places.filter(p => p.nodes.length > 0).map(p => p.key)
-  })
+  /** The key of every group, for Collapse All Groups. A merged row has no group. */
+  const placeKeys = createMemo((): string[] => (menuOpen() && !merged()
+    ? props.tree.places.filter(p => p.nodes.length > 0).map(p => p.key)
+    : []))
   const allGroupsCollapsed = () => placeKeys().length > 0 && placeKeys().every(k => isWorkspaceTreeRowCollapsed(props.workspaceId, k))
   const allGroupsExpanded = () => placeKeys().length > 0 && placeKeys().every(k => !isWorkspaceTreeRowCollapsed(props.workspaceId, k))
 
@@ -229,6 +237,12 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
     )
   }
 
+  const renameItem = () => (
+    <DisabledReasonMenuItem reason={props.renameBlockedReason} onClick={() => props.onRename()}>
+      Rename
+    </DisabledReasonMenuItem>
+  )
+
   return (
     <DropdownMenu
       trigger={rowContextMenuTrigger({ 'data-testid': 'workspace-row-menu-trigger' })}
@@ -238,54 +252,102 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
       onToggle={setMenuOpen}
       data-testid="workspace-context-menu"
     >
-      <MenuInfoButton
-        rows={infoRows()}
-        copyText={() => workspaceInfoJson(info())}
-        toastMessage="Workspace info copied to clipboard"
-        data-testid="workspace-info-button"
-      />
-      <Show when={infoRows().length > 0}>
-        <hr />
-      </Show>
+      <Show
+        when={props.automation}
+        fallback={(
+          <>
+            <MenuInfoButton
+              rows={infoRows()}
+              copyText={() => workspaceInfoJson(info())}
+              toastMessage="Workspace info copied to clipboard"
+              data-testid="workspace-info-button"
+            />
+            <Show when={infoRows().length > 0}>
+              <hr />
+            </Show>
 
-      {/* A workspace with no checkout yet -- a freshly created one has no tabs
-          -- is exactly the row that most needs a way in, so the two items
-          still open with no target. */}
-      <Show when={repos().length === 0 && !props.isArchived}>
-        {menuItem('New Agent…', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
-        {menuItem('New Terminal…', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
-        {menuItem('New Browser…', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
-      </Show>
+            {/* A workspace with no checkout yet -- a freshly created one has no tabs
+                -- is exactly the row that most needs a way in, so the two items
+                still open with no target. */}
+            <Show when={repos().length === 0 && !props.isArchived}>
+              {menuItem('New Agent…', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
+              {menuItem('New Terminal…', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
+              {menuItem('New Browser…', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
+            </Show>
 
-      <RepositoryTargetMenu
-        targets={repos}
-        labelOf={repo => repo.label}
-        header="Repositories"
-        testIdPrefix="workspace-repository"
+            <RepositoryTargetMenu
+              targets={repos}
+              labelOf={repo => repo.label}
+              header="Repositories"
+              testIdPrefix="workspace-repository"
+            >
+              {repoActions}
+            </RepositoryTargetMenu>
+
+            <Show when={placeKeys().length > 0}>
+              <hr />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="workspace-collapse-all-groups"
+                disabled={allGroupsCollapsed()}
+                onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), true)}
+              >
+                Collapse All Groups
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="workspace-expand-all-groups"
+                disabled={allGroupsExpanded()}
+                onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), false)}
+              >
+                Expand All Groups
+              </button>
+            </Show>
+
+            {/* The whole menu of the place that shares this row. Each one loads its lists when it
+                opens, so it mounts only with this menu. */}
+            <Show when={menuOpen()
+              ? merged()
+              : undefined}
+            >
+              {place => (
+                <Switch>
+                  <Match when={checkoutOf(place())}>
+                    {checkout => (
+                      <Show when={!props.isArchived && actions.branchActions}>
+                        {branchActions => (
+                          <>
+                            <hr />
+                            <CheckoutBranchMenu
+                              checkout={checkout()}
+                              branchActions={branchActions()}
+                              trigger={triggerProps => <SubMenuTrigger label="Checkout" data-testid="workspace-checkout-menu" triggerProps={triggerProps} />}
+                            />
+                          </>
+                        )}
+                      </Show>
+                    )}
+                  </Match>
+                  <Match when={folderOf(place())}>
+                    {folder => (
+                      <>
+                        <hr />
+                        <DirectoryMenu
+                          place={folder()}
+                          trigger={triggerProps => <SubMenuTrigger label="Folder" data-testid="workspace-folder-menu" triggerProps={triggerProps} />}
+                        />
+                      </>
+                    )}
+                  </Match>
+                </Switch>
+              )}
+            </Show>
+          </>
+        )}
       >
-        {repoActions}
-      </RepositoryTargetMenu>
-
-      <Show when={placeKeys().length > 0}>
-        <hr />
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="workspace-collapse-all-groups"
-          disabled={allGroupsCollapsed()}
-          onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), true)}
-        >
-          Collapse All Groups
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="workspace-expand-all-groups"
-          disabled={allGroupsExpanded()}
-          onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), false)}
-        >
-          Expand All Groups
-        </button>
+        {automation => <AutomationMenuItems automation={automation()} isOnline={isOnline(automation().workerId)} isArchived={props.isArchived} open={menuOpen()} />}
       </Show>
 
       <hr />
@@ -295,10 +357,15 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           This row was the one surface ignoring the rule its own predicate
           states. */}
       <Show when={!props.isArchived}>
-        {menuItem('Rename', () => props.onRename())}
-      </Show>
-
-      <Show when={!props.isArchived}>
+        {props.automation && renameItem()}
+        {menuItem(
+          props.isPinned
+            ? 'Unpin Workspace'
+            : 'Pin Workspace',
+          () => props.onSetPinned(!props.isPinned),
+          'workspace-set-pinned',
+        )}
+        {!props.automation && renameItem()}
         {menuItem('Archive', () => props.onArchive())}
       </Show>
 
@@ -308,7 +375,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
 
       <hr />
       <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onDelete()}>
-        Delete
+        {props.automation ? 'Delete Automation…' : 'Delete'}
       </button>
     </DropdownMenu>
   )

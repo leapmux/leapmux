@@ -33,7 +33,7 @@ leapmux agent providers
 leapmux worker list
 ```
 
-When the user states a provider, model, or effort, or before opening another provider on a Worker, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`.
+When the user states a provider, model, or effort, or before opening another provider on a Worker, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`. A role that fits the work gives the agent its instructions, its program, and its permissions.
 
 ## 2. Write the brief
 
@@ -107,6 +107,8 @@ Show `Copying files` only during a transfer. Show `Opening agent` when you open 
 
 Open it at the top level with `--top-level`, because it takes over the task and does not report to you.
 
+Pass no permission. LeapMux uses the preference of the user. Use `--permissions bypass` only when the user asks for it.
+
 **Same provider, clean session:**
 
 ```sh
@@ -122,7 +124,7 @@ Omit `--worktree` to continue in the same directory, for example with uncommitte
 
 ```sh
 leapmux agent open --top-level \
-  --provider codex --prefer-permissions smart \
+  --provider codex \
   --worktree feat/next-phase \
   --title handoff-impl \
   --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
@@ -140,7 +142,7 @@ leapmux agent fork self --fresh --top-level \
   --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
 
-- **Your provider is not in the list, or the user wants another one:** replace `agent fork self --fresh` with `agent open`, and add `--provider codex --prefer-permissions smart`.
+- **Your provider is not in the list, or the user wants another one:** replace `agent fork self --fresh` with `agent open`, and add `--provider codex`.
 - **You run with the Bypass preset:** the fork copies it. Add `--permissions smart`, unless the user authorized Bypass on that Worker.
 
 For unpublished files, including attachments that a published plan links by local path, get the user's authorization for the transfer. Follow the remote execution reference of the **leapmux** skill. Copy these files before opening the new agent.

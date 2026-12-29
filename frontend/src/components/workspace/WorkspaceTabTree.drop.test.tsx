@@ -9,8 +9,8 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { TestWorkspaceTabTree } from '~/test-support/TestWorkspaceTabTree'
 import { directoryPlaceKey } from './branchKeys'
-import { WorkspaceTabTree } from './WorkspaceTabTree'
 
 it('registers a populated place with the drag provider until its last tab leaves', async () => {
   const workspaceId = 'workspace'
@@ -52,7 +52,7 @@ it('registers a populated place with the drag provider until its last tab leaves
       <DragDropProvider>
         <ObserveDrop />
         <CheckoutPinsContext.Provider value={pins}>
-          <WorkspaceTabTree
+          <TestWorkspaceTabTree
             tabs={tabs()}
             workspaceId={workspaceId}
             activeTabKey={null}

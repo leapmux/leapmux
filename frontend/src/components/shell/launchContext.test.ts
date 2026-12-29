@@ -1,8 +1,10 @@
 import type { Tab } from '~/stores/tab.types'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
-import { resolveLaunchContext, shownLaunchLocation, tabLaunchLocation } from './launchContext'
+import { lastingLaunchLocation, resolveLaunchContext, shownLaunchLocation, tabLaunchLocation } from './launchContext'
 
 const NOWHERE = { workerId: '', workingDir: '' }
 const ACTIVE = { workerId: 'laptop', workingDir: '/repo-worktrees/feature' }
@@ -28,6 +30,38 @@ describe('tabLaunchLocation', () => {
     { name: 'a tab without a machine', tab: {}, want: NOWHERE },
   ])('reads $name', ({ tab, want }) => {
     expect(tabLaunchLocation(tab)).toEqual(want)
+  })
+})
+
+describe('lastingLaunchLocation', () => {
+  const NO_REPOSITORY = { isWorktree: false, repoRoot: undefined }
+  const scratch = [{ workerId: 'laptop', workingDir: '/home/kim/scratch/s-1' }]
+  const start = (tab: Partial<Tab>, git: { isWorktree: boolean, repoRoot: string | undefined } = NO_REPOSITORY) =>
+    lastingLaunchLocation({ type: TabType.AGENT, id: 'tab', workspaceId: 'ws', workerId: 'laptop', ...tab } as Tab, { git, homeDir: '/home/kim' }, scratch).workingDir
+
+  beforeEach(() => setStorageAccountForTests('user-1'))
+
+  it('keeps an ordinary folder, and a folder below the main checkout', () => {
+    expect(start({ workingDir: '/notes' })).toBe('/notes')
+    expect(start({ workingDir: '/repo/web' }, { isWorktree: false, repoRoot: '/repo' })).toBe('/repo/web')
+  })
+
+  it('takes the main checkout for a linked worktree, because the worktree can go away', () => {
+    expect(start({ workingDir: '/repo-worktrees/feature/web' }, { isWorktree: true, repoRoot: '/repo' })).toBe('/repo')
+    expect(start({ filePath: '/repo-worktrees/feature/a.ts' }, { isWorktree: true, repoRoot: '/repo' }), 'a file').toBe('/repo')
+    expect(start({ workingDir: '/repo-worktrees/feature' }, { isWorktree: true, repoRoot: undefined }), 'not known yet').toBe('/repo-worktrees/feature')
+  })
+
+  it('takes the folder that the launcher suggests in the place of a scratch folder', () => {
+    expect(start({ workingDir: '/home/kim/scratch/s-1' })).toBe('/home/kim')
+    rememberLastWorkerDirectory('laptop', '/repo')
+    expect(start({ workingDir: '/home/kim/scratch/s-1/deep' })).toBe('/repo')
+    expect(start({ filePath: '/home/kim/scratch/s-1/plan.md' }), 'a file of the agent').toBe('/repo')
+  })
+
+  it('knows a scratch folder only at its machine, and by the complete name', () => {
+    expect(start({ workerId: 'server', workingDir: '/home/kim/scratch/s-1' })).toBe('/home/kim/scratch/s-1')
+    expect(start({ workingDir: '/home/kim/scratch/s-10' })).toBe('/home/kim/scratch/s-10')
   })
 })
 

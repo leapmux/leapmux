@@ -261,7 +261,7 @@ describe('native CI validation', () => {
     const backendTests = native.filter(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))
     expect(backendTests).toHaveLength(1)
     const backendTask = tasks['test-native'].cmds.find(cmd => cmd.task === 'test-backend-no-docker-run')
-    expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}35m{{end}}')
+    expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}')
     expect(native.some(cmd => cmd.includes('cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
     expect(native).toContain('cd desktop/rust && cargo test --locked')
     expect(native).toContain('cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings')
@@ -319,7 +319,7 @@ describe('native CI validation', () => {
       },
       {
         task: 'test-backend-no-docker-run',
-        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' },
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' },
       },
     ])
   })

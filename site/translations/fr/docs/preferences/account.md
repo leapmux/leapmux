@@ -3,7 +3,7 @@ title: "Compte et applications connectées"
 description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’adresse e-mail, récupérez un compte et contrôlez l’accès des applications."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 Cette page explique comment vous connecter, comment protéger et récupérer votre compte, et comment contrôler les applications qui peuvent l’utiliser.
@@ -20,7 +20,7 @@ Un compte est privé. Personne d’autre ne peut ouvrir vos espaces de travail, 
 
 Un Hub est le serveur qui relie vos navigateurs à vos machines.
 
-En mode Solo, **Preferences → Account** affiche uniquement **Password** et **Sessions**. Les sections de cette page sur l’adresse e-mail, les clés d’accès et la récupération concernent un Hub destiné à une équipe. Si vous oubliez le mot de passe du compte `solo`, consultez la page [Récupérer l’accès](/docs/self-hosting/recover/).
+En mode Solo, **Preferences → Account** affiche uniquement **Password** et **Sessions**. Les sections de cette page sur l’adresse e-mail, les clés d’accès et la récupération d’un compte concernent un Hub destiné à une équipe. Si vous oubliez le mot de passe du compte `solo`, consultez la page [Récupérer l’accès](/docs/self-hosting/recover/).
 
 ## Se connecter {#sign-in}
 
@@ -128,6 +128,7 @@ Lorsqu’un programme demande l’accès, votre Hub affiche cette page dans le n
 | `terminal:write` | Ouvrir des terminaux et exécuter n’importe quelle commande. Cette autorisation inclut `terminal:read` et `worker:exec`. |
 | `worker:exec` | Exécuter n’importe quel programme sans terminal. |
 | `agent:write` | Envoyer des prompts à vos agents et répondre à leurs demandes d’approbation. Un agent peut alors exécuter des commandes pour l’application. |
+| `automation:write` | Créer et modifier des [automatisations](/docs/automations/) qui démarrent des agents et exécutent des commandes ultérieurement, même lorsque l’application n’est pas connectée. Cette autorisation inclut `automation:read` et `worker:exec`. |
 | `file:write` | Créer et remplacer des fichiers. Cette autorisation inclut `file:read`. |
 | `browser:write` | Agir dans vos onglets de navigateur et en prendre le contrôle. |
 | `tunnel:open` | Accéder à n’importe quel service du réseau de votre machine. |

@@ -31,6 +31,7 @@ type PublicationReach func(context.Context, store.Store, ...string) (bool, error
 const (
 	cancelAdmitted = leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED
 	cancelHosted   = leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED
+	cancelPinned   = leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_PINNED
 )
 
 func captureTabPublication(request *leapmuxv1.TabPublication) (*leapmuxv1.TabPublication, []byte, error) {
@@ -67,6 +68,9 @@ func decodePublishTabResponse(payload []byte) (*leapmuxv1.PublishTabResponse, er
 // PublishTab commits a Worker's already-persisted resource into layout_tabs
 // atomically with its durable worker_tab_publications receipt, optional
 // artifact_viewer_lifetimes row, and layout_event_entries fact.
+//
+// A refusal has a receipt also, except the one for a workspace that is archived or
+// does not exist. This state can change, so the same tab ID works later.
 func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID string, request *leapmuxv1.TabPublication, reach PublicationReach) (*leapmuxv1.PublishTabResponse, error) {
 	if workerID == "" || owner.IsZero() {
 		return nil, errors.New("tab publication requires an owner and Worker")
@@ -100,7 +104,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 				return layoutTxResult{}, nil
 			}
 			if !bytes.Equal(hash, previous.RequestHash) {
-				return layoutTxResult{}, errors.New("the tab ID was already used by a different creation request")
+				return layoutTxResult{}, ErrTabPublicationConflict
 			}
 			resp, decErr := decodePublishTabResponse(previous.ResponsePayload)
 			if decErr != nil {
@@ -113,6 +117,10 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return layoutTxResult{}, err
 		}
 
+		reject := func(reason leapmuxv1.LayoutCommandRejectionReason, message string) (layoutTxResult, error) {
+			finalResp = tabPublicationRejection(reason, message)
+			return layoutTxResult{}, nil
+		}
 		rejectAndStore := func(reason leapmuxv1.LayoutCommandRejectionReason, message string) (layoutTxResult, error) {
 			resp := tabPublicationRejection(reason, message)
 			payload, mErr := proto.Marshal(resp)
@@ -156,10 +164,19 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 		placement := captured.GetCreation().GetPlacement()
 		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, placement.GetWorkspaceId())
 		if errors.Is(err, store.ErrNotFound) || (err == nil && (ws.DeletedAt != nil || !owner.Matches(ws.OwnerUserID))) {
-			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "the destination workspace no longer exists")
+			return reject(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNKNOWN_WORKSPACE, "The workspace no longer exists.")
 		}
 		if err != nil {
 			return layoutTxResult{}, err
+		}
+		// Without this check, the program of the tab would start by itself when the
+		// workspace returns, perhaps days later.
+		archived, err := workspaceArchived(ctx, tx, owner, ws.ID)
+		if err != nil {
+			return layoutTxResult{}, err
+		}
+		if archived {
+			return reject(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, "The workspace is archived. Unarchive it first.")
 		}
 
 		parentID := placement.GetParentTabId()
@@ -411,8 +428,9 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	return result, nil
 }
 
-// CancelTabPublication fences an unpublished tab or retires a lost resource in
-// one SQL transaction.
+// CancelTabPublication fences an unpublished tab, or retires a hosted one in one
+// SQL transaction. LOST_RESOURCE retires a pinned tab also, because its Worker does
+// not have the resource any more. CLOSED_BY_WORKER keeps a pinned tab.
 func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, workerID string, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 	if workerID == "" || owner.IsZero() {
 		return 0, errors.New("tab cancellation requires an owner and Worker")
@@ -420,7 +438,8 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 	switch mode {
 	case leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY,
 		leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT,
-		leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE:
+		leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE,
+		leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_CLOSED_BY_WORKER:
 	default:
 		return 0, errors.New("tab cancellation requires a valid mode")
 	}
@@ -507,13 +526,24 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 			}
 			return layoutTxResult{}, errors.New("the publication no longer owns this tab")
 		}
-		if mode != leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE {
+		switch mode {
+		case leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE:
+		case leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_CLOSED_BY_WORKER:
+			blockers, err := pinnedCloseBlockers(ctx, tx, owner, []store.LayoutTab{*current})
+			if err != nil {
+				return layoutTxResult{}, err
+			}
+			if len(blockers) > 0 {
+				outcome = cancelPinned
+				return layoutTxResult{}, nil
+			}
+		default:
 			outcome = cancelHosted
 			return layoutTxResult{}, nil
 		}
 
-		// LOST_RESOURCE: lock workspace (+ artifact viewer), retire tab and any
-		// same-worker native views, detach surviving ordinary children across all Workers.
+		// Lock workspace (+ artifact viewer), retire tab and any same-worker native
+		// views, detach surviving ordinary children across all Workers.
 		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, current.WorkspaceID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return layoutTxResult{}, err
@@ -1028,11 +1058,9 @@ func (e *Engine) CloseArtifactViewer(ctx context.Context, owner userid.UserID, w
 		}
 		// The archive check comes before the pin check, because nobody can unpin a tab
 		// of an archived workspace.
-		archived, err := tx.WorkspaceSectionItems().IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{
-			UserID: owner, WorkspaceID: tab.WorkspaceID,
-		})
+		archived, err := workspaceArchived(ctx, tx, owner, tab.WorkspaceID)
 		if err != nil {
-			return layoutTxResult{}, fmt.Errorf("check workspace archived %s: %w", tab.WorkspaceID, err)
+			return layoutTxResult{}, err
 		}
 		if archived {
 			return layoutTxResult{}, ErrWorkspaceArchived
@@ -1239,8 +1267,9 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 // stale, detaches ALL surviving ordinary children across every Worker, deletes
 // stale rows from layout_tabs, and appends sorted TabClosedFacts.
 //
-// It retires a pinned tab also. A pin refuses a close command, but the Worker no
-// longer has the resource of this tab, so the tab could never load again.
+// It retires a pinned tab also. A pin refuses a close command, but the Worker of a
+// lost tab no longer has its resource, so the tab could never load again. A caller
+// that must keep a pinned tab asks pinnedCloseBlockers first.
 func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID string, stale map[string]store.LayoutTab, newRev uint64, observedMS int64) error {
 	if len(stale) == 0 {
 		return nil

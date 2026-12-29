@@ -41,6 +41,7 @@ export interface WorkerContextMenuWorker {
   onEditAppearance?: (() => void) | undefined
   onCheckAgents?: () => void
   onDevtools?: () => void
+  onAutomationRuns?: () => void
   onDeregister: () => void
 }
 
@@ -229,6 +230,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     || props.worker?.onEditAppearance
     || props.worker?.onCheckAgents
     || props.worker?.onDevtools
+    || props.worker?.onAutomationRuns
     || props.worker?.onRestartHermesGateway
     || clientAction(),
   )
@@ -326,6 +328,17 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           >
             Developer Tools…
           </button>
+        )}
+      </Show>
+      <Show when={props.worker?.onAutomationRuns && props.worker}>
+        {worker => (
+          <DisabledReasonMenuItem
+            reason={worker().online ? undefined : 'The Worker is offline.'}
+            data-testid="worker-menu-automation-runs"
+            onClick={() => worker().onAutomationRuns?.()}
+          >
+            Automation Runs…
+          </DisabledReasonMenuItem>
         )}
       </Show>
       <Show when={props.worker?.onRestartHermesGateway}>

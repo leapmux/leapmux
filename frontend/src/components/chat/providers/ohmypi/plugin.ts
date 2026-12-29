@@ -1,5 +1,7 @@
 import type { ProviderPlugin } from '../capabilities'
+import { OH_MY_PI_MODE, OH_MY_PI_OPTION } from '~/generated/contracts/ohmypi-protocol'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { buildPlanMode } from '../../settingsGroups'
 import { registerProvider } from '../registry'
 import { classifyOhMyPiMessage } from './classification'
 import { ohMyPiCompactionBoundary, ohMyPiCompactionStart, ohMyPiNotificationEntry } from './extractors/notification'
@@ -38,8 +40,10 @@ const ohMyPiPlugin: ProviderPlugin = {
       audio: false,
       binary: false,
     },
-    // omp's one mode axis is its tool approval mode.
-    triggerModeGroupKey: 'permissionMode',
+    // Oh My Pi's Mode axis switches between Default and native Plan mode while
+    // Approval Mode (`permissionMode`) controls tool approvals independently.
+    triggerModeGroupKey: OH_MY_PI_OPTION.Mode,
+    planMode: buildPlanMode(OH_MY_PI_OPTION.Mode, OH_MY_PI_MODE.Plan, OH_MY_PI_MODE.Default),
   },
 }
 

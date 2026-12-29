@@ -3,7 +3,7 @@ title: "O que para e o que continua em execução"
 description: "O que acontece com agentes, terminais e mensagens na fila ao fechar a janela, encerrar, suspender ou fazer logout, e duas formas de manter os agentes ativos."
 type: docs
 weight: 1
-source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
+source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
 ---
 
 Esta página mostra quais ações encerram seus agentes e terminais, o que reaparece depois e como mantê-los em execução.
@@ -58,6 +58,7 @@ Quando o LeapMux é iniciado novamente, ele restaura o seu trabalho:
 - **Mensagens na fila:** Elas permanecem na fila do agente. Uma fila que você pausou continua pausada.
 - **Terminais:** A aba mostra a última tela. Pressione `Enter` para iniciar um novo shell. O LeapMux não roda novamente o comando anterior.
 - **Abas de navegador:** A aba abre novamente o último endereço quando você a usa. As outras páginas e os logins dela são perdidos. O mesmo acontece quando ninguém usa uma aba de navegador nessa máquina durante 15 minutos. Consulte [Abas de navegador](/docs/workspace/browser/).
+- **Automações:** As programações e verificações são retomadas no Worker quando ele volta a iniciar. A configuração **Missed** da automação determina se uma programação perdida inicia uma execução. Consulte [Automações](/docs/automations/).
 - **Arquivos:** Uma parada não altera nenhum arquivo. O trabalho de um agente permanece na pasta ou na worktree dele.
 
 O LeapMux não inicia um agente cuja última inicialização falhou. A aba do agente mostra o erro. Consulte [Reiniciar, retomar e bifurcar](/docs/agents/restart-and-fork/).

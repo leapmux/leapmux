@@ -3,7 +3,7 @@ title: "Comandos dentro de una pestaña"
 description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
-source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
+source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
 ---
 
 Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el comando `leapmux` sin ninguna configuración. Esta página explica qué ofrece una pestaña a un comando, qué le deniega y cómo un script le informa a usted de su trabajo.
@@ -30,11 +30,12 @@ Una [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertenece a una 
 La credencial de las pestañas permite menos que el inicio de sesión de usted:
 
 - **Administración:** `leapmux admin` no se ejecuta en una pestaña.
-- **Espacios de trabajo:** Una pestaña no puede crear, renombrar, archivar ni eliminar un espacio de trabajo.
+- **Espacios de trabajo:** Una pestaña no puede crear, renombrar, archivar ni eliminar un espacio de trabajo normal. Crear, editar o eliminar una [automatización](/docs/automations/) crea, renombra o elimina su propio espacio de trabajo a través del Worker.
 - **Su cuenta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` y `leapmux worker email-instructions` no usan la credencial de las pestañas. Funcionan donde LeapMux se ejecuta en modo Solo. En otra máquina, necesitan que ejecute en ella `leapmux auth login`. Después, los agentes de esa máquina también pueden usar este inicio de sesión.
 - **Otro Hub:** `leapmux browser` y cada comando que publica un artefacto rechazan `--hub`, porque actúan en nombre de esta pestaña. Estos comandos son `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` con archivos o un manifiesto y `leapmux artifact group create`. Otros comandos con `--hub` usan el inicio de sesión de usted.
 - **Máquinas SSH:** Solo funcionan `leapmux ssh list` y `leapmux ssh get`. Un comando con `--ssh` puede usar las máquinas que ya están conectadas.
-- **Sus propios permisos:** Un agente no puede responder a sus propias preguntas ni a sus propias solicitudes de aprobación. Puede cambiar su propio modelo y su propio nivel de esfuerzo, pero no sus permisos. No puede enviarse a sí mismo un comando de barra (slash command), excepto `/clear` y `/compact`. Tampoco pueden hacer nada de esto por él las terminales ni los agentes que ese agente haya abierto. En cambio, un agente sí puede hacer todo esto por otro agente que no sea el que lo abrió.
+- **Sus propios permisos:** Un agente no puede responder a sus propias preguntas ni a sus propias solicitudes de aprobación. Puede cambiar su propio modelo y su propio nivel de esfuerzo, pero no sus permisos. No puede enviarse a sí mismo un comando de barra (slash command), excepto `/clear` y `/compact`. Tampoco pueden hacer nada de esto por él las terminales, los agentes ni las automatizaciones que ese agente haya abierto o modificado. En cambio, un agente sí puede hacer todo esto por otro agente que no sea el que lo abrió.
+- **Las reglas de la memoria compartida:** Un agente puede leer la [memoria compartida](/docs/workspace/shared-memory/) y modificar entradas, roles, instrucciones, ajustes de la memoria y valores predeterminados de inicio. Los cambios de alto impacto en entradas y cualquier cambio en roles, instrucciones, ajustes de la memoria o valores predeterminados de inicio se aplican de inmediato y añaden una tarjeta de revisión en [Pestañas que requieren su atención](/docs/workspace/attention/), incluso mientras la memoria compartida está desactivada. Un agente no puede descartar ni posponer una tarjeta de revisión, responder a preguntas sobre cambios de repositorio remoto o coincidencias con archivos, vincular repositorios ni importar notas.
 - **La propia pestaña:** Una pestaña puede cerrarse o reiniciarse a sí misma solo con `--allow-self`.
 
 La página [Modelo de confianza](/docs/security/trust-model/) explica a qué da acceso esta credencial.
@@ -69,7 +70,7 @@ El propio LeapMux usa estas carpetas:
 | `uploads` | Archivos adjuntos que LeapMux guarda para un agente | Sí |
 | `ledgers` | Notas que los agentes toman durante una tarea larga | Sí |
 | `tmp` | Archivos temporales | Sí |
-| `conf` | Nada por ahora. LeapMux la reserva para los ajustes que un equipo de trabajo incluye en sus commits. | No |
+| `conf` | Ajustes del equipo de trabajo confirmados en Git, como `roles.yaml` para [roles de repositorio](/docs/workspace/shared-memory/#share-roles-in-a-repository) | No |
 
 LeapMux añade las cuatro primeras a `.git/info/exclude`, una lista de archivos ignorados que existe solo en su copia del repositorio. Su `.gitignore` no cambia.
 

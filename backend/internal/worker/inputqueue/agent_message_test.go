@@ -93,6 +93,7 @@ func TestStoreAdmitsTheCommandsOfAnAgentAndRefusesItsOtherInputs(t *testing.T) {
 		{name: "control feedback", kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, text: "Delete it", refusal: "no other input"},
 		{name: "a plan execution", kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, text: "Implement the plan.", refusal: "no other input"},
 		{name: "an automatic retry", kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, text: "Continue.", refusal: "automatic retries"},
+		{name: "an input of an Automation", kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, text: "Find the cause.", refusal: "no other input"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

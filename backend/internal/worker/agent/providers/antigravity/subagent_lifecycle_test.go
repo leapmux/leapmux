@@ -436,7 +436,7 @@ func TestAntigravityClearCannotInstallAfterConcurrentStop(t *testing.T) {
 		}
 	})
 	done := make(chan error, 1)
-	go func() { _, err := a.ClearContext(); done <- err }()
+	go func() { _, err := a.ClearContext(""); done <- err }()
 	assert.Equal(t, "cascade", receiveTestValue(t, stoppedIDs))
 	close(exited)
 	a.Stop()
@@ -496,7 +496,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 				a.Mu.Unlock()
 			}
 			cleared := make(chan error, 1)
-			go func() { _, err := a.ClearContext(); cleared <- err }()
+			go func() { _, err := a.ClearContext(""); cleared <- err }()
 			ctx := testutil.DeadlineContext(t)
 			delay := testutil.WaitForTimer(t, ctx, newTimer)
 			testutil.AdvanceAndAwaitStop(t, ctx, clock, delay, stopTimer)
@@ -640,7 +640,7 @@ func TestAntigravityClearClosesRemovedShellDuringReconciliation(t *testing.T) {
 		assert.NoError(t, a.applyBackgroundTasks(state, nil, true))
 	})
 	receiveTestValue(t, entered)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	receiveTestValue(t, replacementStream)
 	assert.Empty(t, retired.background)
@@ -784,7 +784,7 @@ func TestAntigravityClearCancelsAcceptedInputBeforeRunning(t *testing.T) {
 	assert.Equal(t, cascadeTurnIdle, a.root.turnPhase)
 	assert.True(t, a.root.sendInFlight)
 	a.Mu.Unlock()
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	receiveTestValue(t, opened)
 	require.NoError(t, a.waitForRoot(t.Context(), a.root, 30*time.Second))
@@ -798,7 +798,7 @@ func TestAntigravityClearCancelsKnownOwnedIDsOnce(t *testing.T) {
 	a.root.childKeys["refused"] = &childKey{refused: true}
 	a.beginTurn(child)
 	canceled, opened := installClearTestRPC(t, a)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	receiveTestValue(t, opened)
 	var ids []string

@@ -16,8 +16,6 @@ export const container = style({
   padding: dialogAlertPadding,
   backgroundColor: 'var(--lm-warning-subtle)',
   border: '1px solid var(--border)',
-  borderInlineStartWidth: '3px',
-  borderInlineStartColor: 'var(--warning)',
   borderRadius: 'var(--radius-medium)',
 })
 

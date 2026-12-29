@@ -7,7 +7,7 @@ import { CloseTabResponseSchema, TabCloseOutcomeSchema } from '~/generated/proto
 import { deliverTabCloseOutcome } from '~/lib/tabCloseOutcomes'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
 import { REMOVE_REVIEWED, REVIEWED_HEAD } from '~/test-support/worktreeCloseChoices'
-import { closeTabOnWorker, KEEP_WORKTREE } from './closeTabOnWorker'
+import { closeTabOnWorker, KEEP_WORKTREE, NO_WORKTREE_CHOICE } from './closeTabOnWorker'
 
 const closeTab = vi.hoisted(() => vi.fn<(workerId: string, request: MessageInitShape<typeof CloseTabRequestSchema>) => Promise<unknown>>())
 vi.mock('~/api/workerRpc', () => ({
@@ -49,6 +49,11 @@ describe('closeTabOnWorker', () => {
   })
 
   it.each([
+    [
+      'a close without an answer says so',
+      NO_WORKTREE_CHOICE,
+      { worktreeAction: WorktreeAction.UNSPECIFIED },
+    ],
     [
       'a KEEP close carries no pin',
       KEEP_WORKTREE,

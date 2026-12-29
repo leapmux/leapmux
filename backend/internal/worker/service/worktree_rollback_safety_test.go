@@ -175,8 +175,10 @@ func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing
 		{"keep", true, true},
 		{"keep", false, true},
 		{"archive", true, true},
+		{"end of its run", true, true},
 		{"shutdown", true, true},
 		{"archive", false, false},
+		{"end of its run", false, false},
 		{"shutdown", false, false},
 		{"none", true, false},
 	} {
@@ -220,6 +222,8 @@ func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing
 				registry.cancelAndClear(entry.id, keepWorktreeOnClose)
 			case "archive":
 				registry.cancelForArchive(entry.id)
+			case "end of its run":
+				registry.cancelForRunEnd(entry.id)
 			case "shutdown":
 				registry.cancelForShutdown()
 			}

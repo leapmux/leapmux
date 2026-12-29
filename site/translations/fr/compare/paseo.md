@@ -2,7 +2,7 @@
 title: "LeapMux et Paseo"
 description: "Comparaison de LeapMux et de Paseo, l’environnement open source pour agents de programmation : comptes, relais, SSH, agents et critères de choix."
 weight: 6
-source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
+source_blob: e79b0caf241fb407aa574742f53db92066fa140a
 ---
 
 Paseo est un environnement de développement open source pour les agents de programmation. Un daemon s’exécute sur la machine qui contient votre code. Une application de bureau, une application web, des applications pour téléphone et un outil en ligne de commande s’y connectent. Parmi les outils présentés dans ces pages, Paseo est le plus proche de LeapMux : tous deux exécutent les agents sur des machines que vous choisissez, et tous deux disposent d’un relais qui achemine un trafic chiffré de bout en bout.
@@ -28,7 +28,7 @@ Aucun des deux outils n’envoie de rapports d’utilisation.
 - Vous souhaitez un accès à distance sans rien héberger. Paseo exploite un relais qui ne nécessite aucun compte.
 - Vous souhaitez que les membres de votre équipe voient et utilisent les mêmes espaces de travail. Les espaces de travail de LeapMux sont toujours privés.
 - Vous souhaitez un éditeur, des commentaires sur les diffs et les pull requests dans la même fenêtre que l’agent.
-- Vous souhaitez des agents qui démarrent depuis GitHub, Linear, Slack, Discord ou selon une planification, ou vous souhaitez des plugins ou un SDK TypeScript.
+- Vous souhaitez des agents qui démarrent depuis GitHub, Linear, Slack ou Discord, ou vous souhaitez des plugins ou un SDK TypeScript. LeapMux propose des [automatisations](/docs/automations/) planifiées ou déclenchées par une vérification sur vos machines, mais aucun webhook ni aucune intégration de messagerie.
 - Vous souhaitez qu’un nouveau worktree exécute un script de préparation, ou reçoive des fichiers ignorés comme `.env`. LeapMux crée le worktree uniquement à partir de Git.
 - Vous avez besoin d’une licence open source. Paseo est sous licence Apache 2.0, tandis que LeapMux est un logiciel à [code source disponible (source-available)](/docs/reference/legal/).
 

@@ -1,4 +1,5 @@
 import type { DraftPlacement, StripItem } from './draftStrip'
+import type { MemoryTask } from './memoryTask'
 import type { Tab } from './tab.types'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -11,6 +12,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { generateId } from '~/lib/sync/id'
 import { draftStrip, isDraftPublication } from './draftStrip'
+import { withoutTaskText } from './memoryTask'
 
 export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
 export type FormLaunchMode = 'agent' | 'terminal' | 'browser'
@@ -87,10 +89,10 @@ export interface CheckoutWorkerState {
   checkoutPinId: string
   git?: GitModeIntent | undefined
   initialGitMode: GitMode
+  scratch: boolean
 }
 
 export interface AgentWorkerState extends CheckoutWorkerState {
-  scratch: boolean
   additionalDirs: string[]
   provider?: AgentProvider | undefined
   lastProvider?: AgentProvider | undefined
@@ -122,7 +124,6 @@ export interface CheckoutDraftBase {
 
 export interface AgentDraftForm extends CheckoutDraftBase {
   stateByWorker: Record<string, AgentWorkerState | undefined>
-  scratch: boolean
   additionalDirs: string[]
   prompt: string
   provider?: AgentProvider | undefined
@@ -135,6 +136,13 @@ export interface AgentDraftForm extends CheckoutDraftBase {
   attachments: DraftAttachmentMeta[]
   resume: string
   history: boolean
+  memoryTask?: MemoryTask | undefined
+  /** The role of the new agent. Empty for **No Role**, and undefined before a choice, when a fork has the role of its source. */
+  roleId?: string | undefined
+  /** 1-based index of an agent explicitly clicked in **Agents of …**. Undefined until the user clicks one. */
+  roleAgentNumber?: number | undefined
+  /** Undefined before a choice, when a fork has the choice of its source. */
+  withoutWorkspaceMemory?: boolean | undefined
 }
 
 export interface TerminalDraftForm extends CheckoutDraftBase {
@@ -174,6 +182,15 @@ export interface DraftTab extends DraftPlacement {
   forms: DraftForms
   fileError?: string | undefined
   phase: 'editing' | 'sending' | 'pending' | 'published'
+  /** Start the agent or the terminal in a new scratch folder of the Worker. */
+  scratch: boolean
+  /** The sidebar section of the workspace that this draft creates. Empty uses the default section. */
+  targetSectionId?: string | undefined
+  /**
+   * The workspace that a launch of this draft asked the Hub to create. It stays until the
+   * first tile of the workspace arrives, so a retry and a reload continue the same attempt.
+   */
+  pendingWorkspaceId?: string | undefined
   hidden: boolean
   implicit: boolean
   /** True while this draft is a hidden background-launch tracking copy. */
@@ -303,7 +320,9 @@ export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, m
         || f.additionalDirs.length > 0
         || Object.keys(f.options).length > 0
         || Object.keys(f.startupOptions).length > 0
-        || f.scratch
+        || f.memoryTask !== undefined
+        || f.roleId !== undefined
+        || f.withoutWorkspaceMemory !== undefined
         || hasMeaningfulCheckoutBase(f, origin)
     }
     case 'terminal': {
@@ -327,7 +346,7 @@ export function isDraftDirty(draft: DraftTab): boolean {
   const baselineSharedParent = draft.origin.parentTabId && !draft.origin.forkId
     ? parentChoiceFromSeed(draft.origin.parentTabId)
     : undefined
-  if (!parentChoiceEquals(draft.sharedParent, baselineSharedParent))
+  if (draft.scratch || !parentChoiceEquals(draft.sharedParent, baselineSharedParent))
     return true
   return FORM_LAUNCH_MODES.some(mode => hasMeaningfulFormContent(draft.forms, draft.origin, mode))
 }
@@ -359,11 +378,27 @@ function checkoutBase(seed: DraftSeed): CheckoutDraftBase {
   }
 }
 
+/**
+ * The patch that clears each field of a form that a scratch launch cannot carry. The Worker
+ * refuses a request that has `scratch` and one of these fields. This is the one list of them.
+ */
+export function scratchFormPatch<M extends 'agent' | 'terminal'>(mode: M): Partial<DraftForms[M]>
+export function scratchFormPatch(mode: 'agent' | 'terminal'): Partial<AgentDraftForm> | Partial<TerminalDraftForm> {
+  const checkout = {
+    workingDir: '',
+    checkoutPinId: '',
+    git: undefined,
+    initialGitMode: GitMode.Current,
+  }
+  return mode === 'agent'
+    ? { ...checkout, additionalDirs: [], resume: '' }
+    : { ...checkout, shellStartDir: '' }
+}
+
 function agentForm(seed: DraftSeed): AgentDraftForm {
   return {
     ...checkoutBase(seed),
     stateByWorker: {},
-    scratch: false,
     additionalDirs: [],
     provider: seed.provider,
     prompt: '',
@@ -444,6 +479,7 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
     hidden: false,
     implicit: false,
     phase: 'editing',
+    scratch: false,
     review: '',
     forms: {
       agent: agentForm(seed),
@@ -615,6 +651,11 @@ export function createDraftTabStore() {
     set('items', items => [...items, draft])
     return get(draft.id)!
   }
+  /** The draft of the launcher without a workspace. */
+  function welcome(): DraftTab {
+    return selected(NO_WORKSPACE_TILE_ID)
+      ?? untrack(() => empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID }))
+  }
   function editForm<M extends FormLaunchMode>(id: string, mode: M, patch: Partial<DraftForms[M]>, user = true) {
     const d = get(id)
     if (d?.phase !== 'editing')
@@ -733,7 +774,10 @@ export function createDraftTabStore() {
     })
   }
   function exportPersisted() {
-    const items = state.items.filter(d => d.phase === 'editing' && !d.detached && (!d.implicit || isDraftDirty(d)))
+    // A draft that waits for its workspace also leaves the phase `editing`. A reload must
+    // return its prompt and the ID of the workspace, which can exist already.
+    const items = state.items.filter(d => (d.phase === 'editing' || d.pendingWorkspaceId !== undefined)
+      && !d.detached && (!d.implicit || isDraftDirty(d)))
     const ids = new Set(items.map(d => d.id))
     const selectedMap: Record<string, string> = {}
     for (const [tileId, draftId] of Object.entries(state.selected)) {
@@ -795,6 +839,8 @@ export function createDraftTabStore() {
         workspaceId,
         tileId,
         implicit: false,
+        pendingWorkspaceId: undefined,
+        targetSectionId: undefined,
         origin: {
           ...d.origin,
           workspaceId,
@@ -884,8 +930,9 @@ export function createDraftTabStore() {
     batch(() => {
       for (const d of targets) {
         const salvaged: { id: string, text: string }[] = []
-        if (d.forms.agent.prompt.trim())
-          salvaged.push({ id: d.id, text: d.forms.agent.prompt })
+        const { prompt } = withoutTaskText(d.forms.agent)
+        if (prompt.trim())
+          salvaged.push({ id: d.id, text: prompt })
         if (d.forms.browser.url.trim()) {
           salvaged.push({
             id: salvaged.length
@@ -1056,6 +1103,7 @@ export function createDraftTabStore() {
     openDraft,
     promote,
     empty,
+    welcome,
     selectReal,
     selectDraft,
     closeDraft,

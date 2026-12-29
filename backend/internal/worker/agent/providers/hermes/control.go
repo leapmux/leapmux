@@ -32,9 +32,13 @@ type pendingControl struct {
 	generation int64
 	rpcID      json.RawMessage
 	approval   bool
+	// jobIndices holds the 1-based job indices of a batched schedule card.
+	jobIndices []int
 	// value marks a gateway request whose answer is one string.
 	value     bool
 	answering bool
+	// automaticFailed marks an approval that Hermes did not take from the YOLO mode.
+	automaticFailed bool
 	// payload is the stored request, while the user does not see it.
 	payload []byte
 }
@@ -57,6 +61,19 @@ type nativePrompt struct {
 	Description string   `json:"description"`
 	Question    string   `json:"question"`
 	MultiSelect bool     `json:"multi_select"`
+	// RunsOn is the machine that the command of an approval runs on. An approval of another part of
+	// Hermes than the command gate states none, such as the consent of an MCP server.
+	RunsOn string `json:"runs_on"`
+	// ApprovalKind is the kind of an approval that is no command, such as a schedule card.
+	ApprovalKind string `json:"approval_kind"`
+	// Edit is the change of a file that an approval asks about.
+	Edit json.RawMessage `json:"edit"`
+	// Jobs lists the 1-based jobs of a batched schedule card, which an allow must echo in `include`.
+	Jobs []nativeScheduleJob `json:"jobs"`
+}
+
+type nativeScheduleJob struct {
+	Index *int `json:"index"`
 }
 
 const (
@@ -101,9 +118,15 @@ func (a *Agent) publishPrompt(payload json.RawMessage) {
 		slog.Warn("hermes sent a prompt without an identity", "agent_id", a.agentID)
 		return
 	}
+	var jobIndices []int
+	for _, job := range prompt.Jobs {
+		if job.Index != nil && !slices.Contains(jobIndices, *job.Index) {
+			jobIndices = append(jobIndices, *job.Index)
+		}
+	}
 	control := &pendingControl{
 		instanceID: id.Generate(), promptID: prompt.PromptID, generation: prompt.Generation,
-		approval: prompt.Kind == promptKindApproval,
+		approval: prompt.Kind == promptKindApproval, jobIndices: jobIndices,
 	}
 	a.publishControl(controlPromptPrefix+prompt.PromptID, control, payload)
 }
@@ -162,7 +185,7 @@ func (a *Agent) publishControl(key string, control *pendingControl, payload []by
 // holds dispatchMu.
 func (a *Agent) showControl(key string, control *pendingControl) {
 	a.mu.Lock()
-	payload, sessionID := control.payload, a.sessionID
+	payload, sessionID, automaticFailed := control.payload, a.sessionID, control.automaticFailed
 	control.payload = nil
 	waits := a.controls[key] == control
 	a.mu.Unlock()
@@ -171,6 +194,7 @@ func (a *Agent) showControl(key string, control *pendingControl) {
 	}
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: sessionID, NativeTurnID: a.out.admissionID, RequestID: key, InstanceID: control.instanceID, Payload: payload,
+		AutomaticAnswerFailed: automaticFailed,
 	})
 	if err != nil {
 		slog.Error("hermes could not publish a request", "agent_id", a.agentID, "request_id", key, "error", err)
@@ -286,6 +310,9 @@ func (a *Agent) deliverAnswer(control *pendingControl, answer controlAnswer) err
 	switch {
 	case control.approval && answer.Choice != nil:
 		params["choice"] = *answer.Choice
+		if len(control.jobIndices) > 0 && *answer.Choice != contracts.HermesApprovalChoiceDeny {
+			params["include"] = control.jobIndices
+		}
 	case !control.approval && answer.Answer != nil:
 		method, params["answer"] = methodClarifyRespond, *answer.Answer
 	default:
@@ -343,7 +370,7 @@ func (a *Agent) approveInBackground(key string) {
 			}
 			slog.Warn("hermes did not take an automatic approval", "agent_id", a.agentID, "error", err)
 			a.mu.Lock()
-			control.answering = false
+			control.answering, control.automaticFailed = false, true
 			a.mu.Unlock()
 		}
 		a.opMu.Unlock()

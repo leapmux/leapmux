@@ -77,7 +77,7 @@ type usageLimitsResult struct {
 	BurningTabs      []usageBurningTabRow     `json:"burning_tabs,omitempty"`
 	ScheduledRetries []usageScheduledRetryRow `json:"scheduled_retries,omitempty"`
 	RefreshStatuses  []usageRefreshStatusRow  `json:"refresh_statuses,omitempty"`
-	WorkerWarnings   []usageWorkerWarning     `json:"worker_warnings,omitempty"`
+	WorkerWarnings   []workerWarning          `json:"worker_warnings,omitempty"`
 }
 
 func (r usageLimitsResult) QuietLines() []string {
@@ -110,12 +110,12 @@ func runUsageLimits(inv *cli.Invocation) (any, error) {
 	}
 	defer s.Close()
 
-	plan, err := resolveUsageWorkers(s)
+	plan, err := planWorkers(s)
 	if err != nil {
 		return nil, err
 	}
 
-	rawResults := fanOutUsageWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (workerLimitsPayload, error) {
+	rawResults := askWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (workerLimitsPayload, error) {
 		if refresh {
 			var resp leapmuxv1.RefreshUsageQuotasResponse
 			err := w.Call(callCtx, leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure, &leapmuxv1.RefreshUsageQuotasRequest{
@@ -150,13 +150,13 @@ func runUsageLimits(inv *cli.Invocation) (any, error) {
 		}, nil
 	})
 
-	payloads, warnings, err := collectUsageWorkerResults(plan, rawResults)
+	payloads, warnings, err := collectAnswers(plan, rawResults)
 	if err != nil {
 		return nil, err
 	}
 
 	out := deduplicateAndFormatLimits(payloads, warnings)
-	emitUsageWarnings(inv, warnings, len(payloads))
+	warnOfSkippedWorkers(inv, warnings, len(payloads))
 	return out, nil
 }
 
@@ -177,7 +177,7 @@ type dedupedQuotaEntry struct {
 // deduplicateAndFormatLimits merges UsageQuotaSnapshots across Workers by
 // (agent_provider, identity_key, bucket_key), resolving UsageAccount via
 // account_id, keeping the freshest observed_at and never summing percentages.
-func deduplicateAndFormatLimits(payloads []workerLimitsPayload, warnings []usageWorkerWarning) usageLimitsResult {
+func deduplicateAndFormatLimits(payloads []workerLimitsPayload, warnings []workerWarning) usageLimitsResult {
 	entries := map[quotaDedupKey]*dedupedQuotaEntry{}
 	var burningTabs []usageBurningTabRow
 	var scheduledRetries []usageScheduledRetryRow

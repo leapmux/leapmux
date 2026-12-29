@@ -26,52 +26,71 @@ func filterSelectsFamily(f kindFilter, family string) bool {
 	return false
 }
 
-func workerFilterRequirements(f kindFilter) (
-	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications bool,
-) {
-	wantAgentState = f.selects(kindAgentActivity) ||
-		f.selects(kindAgentStatus) ||
-		f.selects(kindAgentTurnEnd) ||
-		f.selects(kindAgentTodos) ||
-		f.selects(kindAgentBackgroundTasks) ||
-		f.selects(kindAgentGoal) ||
-		f.selects(kindAgentQueue)
-	wantControls = f.selects(kindAgentRequest) || f.selects(kindAgentRequestEnded)
-	wantTerminals = filterSelectsFamily(f, "terminal")
-	wantTabRenamed = f.selects(kindTabRenamed)
-	wantTabStatus = f.selects(kindTabStatus)
-	wantNotifications = f.selects(kindNotificationCreated) || f.selects(kindNotificationCleared)
-	return
+// workerNeeds says which state of a Worker the selected kinds come from.
+type workerNeeds struct {
+	agentState, controls, terminals, tabRenamed, tabStatus, notifications, workspaceTitles, automations bool
+}
+
+func workerFilterRequirements(f kindFilter) workerNeeds {
+	return workerNeeds{
+		agentState: f.selects(kindAgentActivity) ||
+			f.selects(kindAgentStatus) ||
+			f.selects(kindAgentTurnEnd) ||
+			f.selects(kindAgentTodos) ||
+			f.selects(kindAgentBackgroundTasks) ||
+			f.selects(kindAgentGoal) ||
+			f.selects(kindAgentQueue),
+		controls:        f.selects(kindAgentRequest) || f.selects(kindAgentRequestEnded),
+		terminals:       filterSelectsFamily(f, "terminal"),
+		tabRenamed:      f.selects(kindTabRenamed),
+		tabStatus:       f.selects(kindTabStatus),
+		notifications:   f.selects(kindNotificationCreated) || f.selects(kindNotificationCleared),
+		workspaceTitles: f.selects(kindWorkspaceRenamed),
+		automations:     filterSelectsFamily(f, "automation"),
+	}
 }
 
 // privateDomainsForFilter returns the narrowest WorkerStateDomain set for f
 // that will not cause upfront PermissionDenied on a single-scope token. When f
 // is unfiltered or spans multiple independent read scopes (such as both agents
-// and terminals, or tab.renamed across tab types), it returns nil so the Worker
-// streams every domain permitted by the caller's credential.
+// and terminals, tab.renamed across tab types, or workspace.renamed or a kind of the
+// Automations with a kind of a tab), it returns nil so the Worker streams every domain permitted by the
+// caller's credential.
 func privateDomainsForFilter(f kindFilter) []leapmuxv1.WorkerStateDomain {
 	if f.all() {
 		return nil
 	}
-	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications := workerFilterRequirements(f)
-	wantAgent := wantAgentState || wantControls
-	if wantTabRenamed || (wantAgent && wantTerminals) {
+	needs := workerFilterRequirements(f)
+	wantAgent := needs.agentState || needs.controls
+	if needs.tabRenamed || (wantAgent && needs.terminals) {
 		return nil
 	}
+	if needs.automations {
+		if wantAgent || needs.terminals || needs.tabStatus || needs.notifications || needs.workspaceTitles {
+			return nil
+		}
+		return []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AUTOMATIONS}
+	}
+	if needs.workspaceTitles {
+		if wantAgent || needs.terminals || needs.tabStatus || needs.notifications {
+			return nil
+		}
+		return []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE}
+	}
 	var domains []leapmuxv1.WorkerStateDomain
-	if wantAgentState {
+	if needs.agentState {
 		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	}
-	if wantControls {
+	if needs.controls {
 		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 	}
-	if wantTerminals {
+	if needs.terminals {
 		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 	}
-	if wantTabStatus {
+	if needs.tabStatus {
 		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES)
 	}
-	if wantNotifications {
+	if needs.notifications {
 		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS)
 	}
 	return domains
@@ -103,16 +122,68 @@ func (s *eventStream) privateStreamFilter() streamevents.PrivateStreamFilter {
 	return filter
 }
 
-// syncFeeds gives each Worker that hosts a tab of the scope one
-// WatchWorkerPrivateEvents stream when the selected kinds need it, and stops
-// feeds for Workers that no longer need one.
-func (s *eventStream) syncFeeds() {
-	if s.printer == nil || s.workerSource == nil {
+// takeWorkers keeps which Workers are online.
+func (s *eventStream) takeWorkers(delta *leapmuxv1.WorkersDelta) {
+	if delta == nil {
 		return
 	}
-	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications := workerFilterRequirements(s.printer.filter)
-	wantAgents := wantAgentState || wantControls
-	wantAnyTab := wantTabRenamed || wantTabStatus || wantNotifications
+	s.onlineWorkers, s.knownWorkers = nil, nil
+	for _, worker := range delta.GetWorkers() {
+		s.knownWorkers = append(s.knownWorkers, worker.GetId())
+		if worker.GetOnline() {
+			s.onlineWorkers = append(s.onlineWorkers, worker.GetId())
+		}
+	}
+	slices.Sort(s.onlineWorkers)
+	maps.DeleteFunc(s.titlelessWorkers, func(id string, _ bool) bool { return !slices.Contains(s.onlineWorkers, id) })
+}
+
+// chooseTitleWorker returns the Worker whose stream says that a title changed. Every Worker has
+// all titles, so the stream follows only one, and keeps it as long as it can. It prefers a Worker
+// of hosted, which holds the Workers with a tab of the scope, because their streams run anyway.
+func (s *eventStream) chooseTitleWorker(hosted []string) string {
+	if s.readTitles == nil || s.tabID != "" || !s.printer.filter.selects(kindWorkspaceRenamed) {
+		return ""
+	}
+	if s.ownWorkerID != "" {
+		return s.ownWorkerID
+	}
+	online := slices.DeleteFunc(slices.Clone(s.onlineWorkers), func(id string) bool { return s.refusedWorkers[id] })
+	// A Worker that waits for its copy hears of no rename. When every one waits, the stream stays
+	// with its present one, and hears when that one is ready.
+	if able := slices.DeleteFunc(slices.Clone(online), func(id string) bool { return s.titlelessWorkers[id] }); len(able) > 0 {
+		online = able
+	}
+	if slices.Contains(online, s.titleWorkerID) {
+		return s.titleWorkerID
+	}
+	for _, id := range hosted {
+		if slices.Contains(online, id) {
+			return id
+		}
+	}
+	if len(online) > 0 {
+		return online[0]
+	}
+	// The Hub can report a Worker online later than its stream begins.
+	if len(hosted) > 0 && !slices.Contains(hosted, s.titleWorkerID) {
+		return hosted[0]
+	}
+	return s.titleWorkerID
+}
+
+// syncFeeds gives each Worker that hosts a tab of the scope one
+// WatchWorkerPrivateEvents stream when the selected kinds need it, and the
+// Worker that gives the titles also. With a selected kind of the Automations, it
+// gives one to every online Worker, because an Automation needs no tab. It stops
+// feeds for Workers that no longer need one.
+func (s *eventStream) syncFeeds() error {
+	if s.printer == nil || s.workerSource == nil {
+		return nil
+	}
+	needs := workerFilterRequirements(s.printer.filter)
+	wantAgents := needs.agentState || needs.controls
+	wantAnyTab := needs.tabRenamed || needs.tabStatus || needs.notifications
 
 	type workerTabs struct {
 		hasAgent    bool
@@ -143,21 +214,37 @@ func (s *eventStream) syncFeeds() {
 			leapmuxv1.TabType_TAB_TYPE_USAGE:
 		}
 	}
-	needFor := func(info *workerTabs) bool {
-		if info == nil {
-			return false
+	hostIDs := slices.Sorted(maps.Keys(hosted))
+	s.titleWorkerID = s.chooseTitleWorker(hostIDs)
+	// Without --kind, a stream for each Worker of the account would be a surprise.
+	wantAutomations := needs.automations && !s.printer.filter.all() && s.tabID == ""
+	needFor := func(workerID string) bool {
+		// A Worker that goes offline keeps its feed, which reports the gap and tries again.
+		if workerID == s.titleWorkerID || wantAutomations && (slices.Contains(s.onlineWorkers, workerID) || s.feeds[workerID] != nil && slices.Contains(s.knownWorkers, workerID)) {
+			return true
 		}
-		return wantAnyTab || (wantAgents && info.hasAgent) || (wantTerminals && info.hasTerminal)
+		info := hosted[workerID]
+		return info != nil && (wantAnyTab || (wantAgents && info.hasAgent) || (needs.terminals && info.hasTerminal))
+	}
+	if s.titleWorkerID != "" && hosted[s.titleWorkerID] == nil {
+		hostIDs = append(hostIDs, s.titleWorkerID)
+	}
+	if wantAutomations {
+		for _, workerID := range s.knownWorkers {
+			if !slices.Contains(hostIDs, workerID) {
+				hostIDs = append(hostIDs, workerID)
+			}
+		}
 	}
 
 	for workerID, fs := range s.feeds {
-		if !needFor(hosted[workerID]) {
+		if !needFor(workerID) {
 			s.stopWorkerFeed(fs)
 			delete(s.feeds, workerID)
 		}
 	}
-	for _, workerID := range slices.Sorted(maps.Keys(hosted)) {
-		if !needFor(hosted[workerID]) {
+	for _, workerID := range hostIDs {
+		if !needFor(workerID) {
 			continue
 		}
 		if fs := s.feeds[workerID]; fs != nil && fs.feed != nil {
@@ -167,6 +254,11 @@ func (s *eventStream) syncFeeds() {
 		s.feeds[workerID] = fs
 		s.startWorkerFeed(fs)
 	}
+	// The Worker that gives the titles from now on can have a newer one already.
+	if fs := s.feeds[s.titleWorkerID]; fs != nil && fs.accountStore != nil {
+		return s.onAccountStoreLevel(fs, false)
+	}
+	return nil
 }
 
 // startWorkerFeed starts the single WatchWorkerPrivateEvents stream for one Worker.
@@ -297,6 +389,12 @@ func (s *eventStream) feedRefused(fs *feedState, err error) error {
 	fs.bootstrapUpdates = nil
 	if err := s.emit(unavailableEvent(workerEvent(fs), err, false)); err != nil {
 		return err
+	}
+	s.refusedWorkers[fs.workerID] = true
+	if fs.workerID == s.titleWorkerID {
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
 	return s.maybeReady()
 }
@@ -493,18 +591,68 @@ func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUp
 			return nil
 		}
 		return s.onUserNotificationCleared(fs.workerID, v.UserNotificationCleared)
+	case *leapmuxv1.WorkerStateUpdate_AccountStore:
+		fs.accountStore = v.AccountStore
+		return s.onAccountStoreLevel(fs, reconcile)
+	case *leapmuxv1.WorkerStateUpdate_Automation:
+		if fs.automations == nil {
+			fs.automations = map[string]*leapmuxv1.Automation{}
+		}
+		fs.automations[v.Automation.GetAutomationId()] = v.Automation
+		return nil
+	case *leapmuxv1.WorkerStateUpdate_AutomationRemoved:
+		delete(fs.automations, v.AutomationRemoved.GetAutomationId())
+		return nil
 	case *leapmuxv1.WorkerStateUpdate_WorkerIdentity,
 		*leapmuxv1.WorkerStateUpdate_TabAttention,
 		*leapmuxv1.WorkerStateUpdate_GitRepo,
+		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
 		*leapmuxv1.WorkerStateUpdate_TabTunnelsChanged,
 		*leapmuxv1.WorkerStateUpdate_SshHostsChanged,
 		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,
-		*leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady:
+		*leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady,
+		*leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
 		// No CLI event kind in eventKinds maps from these state domains.
 		return nil
 	default:
 		return nil
 	}
+}
+
+// onAccountStoreLevel reads the titles again when the Worker that gives them has a newer one. The
+// stream leaves a Worker that waits for a copy, when another one is online.
+func (s *eventStream) onAccountStoreLevel(fs *feedState, reconciled bool) error {
+	level := fs.accountStore
+	if level.GetStatus() != leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY {
+		if s.titlelessWorkers == nil {
+			s.titlelessWorkers = map[string]bool{}
+		}
+		s.titlelessWorkers[fs.workerID] = true
+		if fs.workerID == s.titleWorkerID && s.chooseTitleWorker(s.hostWorkerIDs()) != fs.workerID {
+			return s.syncFeeds()
+		}
+		return nil
+	}
+	delete(s.titlelessWorkers, fs.workerID)
+	if fs.workerID != s.titleWorkerID {
+		return nil
+	}
+	if level.GetWorkspacePosition() > s.titles.position {
+		s.refreshTitles(fs.workerID)
+	}
+	s.awaitTitles(level.GetWorkspacePosition())
+	return s.applyTitles(reconciled)
+}
+
+// hostWorkerIDs returns the Workers with a tab of the scope.
+func (s *eventStream) hostWorkerIDs() []string {
+	ids := map[string]bool{}
+	for _, tab := range s.tabs {
+		if tab.WorkerID != "" {
+			ids[tab.WorkerID] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(ids))
 }
 
 func (s *eventStream) onLiveCommand(fs *feedState, cmd *leapmuxv1.WorkerLiveCommand) error {
@@ -522,6 +670,8 @@ func (s *eventStream) onLiveCommand(fs *feedState, cmd *leapmuxv1.WorkerLiveComm
 		return s.emit(agentTurnEndEvent(tab))
 	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
 		return s.onTerminalSignal(fs, c.TerminalSignal)
+	case *leapmuxv1.WorkerLiveCommand_AutomationNotice:
+		return s.onAutomationNotice(fs, c.AutomationNotice)
 	case *leapmuxv1.WorkerLiveCommand_QuakePanelCommand,
 		*leapmuxv1.WorkerLiveCommand_TabRevealCommand,
 		*leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged,

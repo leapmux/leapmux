@@ -22,8 +22,12 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
+/** The properties of the last launcher. */
+let launcherProps!: ComponentProps<typeof AgentLaunchFields>
 vi.mock('./AgentLaunchFields', () => ({
   AgentLaunchFields: (props: ComponentProps<typeof AgentLaunchFields>) => {
+    // oxlint-disable-next-line solid/reactivity -- A test reads the properties of the launcher at each moment.
+    launcherProps = props
     createEffect(() => {
       const register = props.refreshRef
       if (!register)
@@ -33,7 +37,7 @@ vi.mock('./AgentLaunchFields', () => ({
     })
     return (
       <>
-        {props.forkHeader}
+        {props.header}
         <output aria-label="Fixed Worker">{props.fixedWorkerId?.()}</output>
         <output aria-label="Default Parent">{props.parentOptions?.defaultParentId ?? ''}</output>
         <p role="status" aria-label="Reason">{props.blockedReason?.()}</p>
@@ -42,7 +46,7 @@ vi.mock('./AgentLaunchFields', () => ({
           disabled={Boolean(props.blockedReason?.())}
           onClick={() => void props.onCreate({
             workerId: props.fixedWorkerId?.() ?? 'destination-worker',
-            request: { workingDir: '/destination' },
+            request: { launch: { workingDir: '/destination' } },
             onError: () => {},
           }, validateLocation)}
         >
@@ -139,7 +143,9 @@ describe('ForkLaunchFields', () => {
     expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
       workerId: 'destination-worker',
       request: expect.objectContaining({
-        workingDir: '/destination',
+        launch: expect.objectContaining({
+          workingDir: '/destination',
+        }),
         sessionSource: { case: undefined },
       }),
     }), validateLocation)
@@ -286,5 +292,38 @@ describe('ForkLaunchFields', () => {
 
     expect(listAgents).toHaveBeenCalledTimes(1)
     expect(innerRefresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('what a fork takes from the launcher', () => {
+  const source: AgentTab = { type: TabType.AGENT, id: 'source', workspaceId: 'ws', workerId: 'source-worker', title: 'Source', parentTabId: '', supportsFork: true, workingDir: '/source', agentStatus: AgentStatus.ACTIVE }
+  const answer = { agents: [create(AgentInfoSchema, { id: 'source', workerId: 'source-worker', status: AgentStatus.ACTIVE, supportsFork: true, workingDir: '/source', activityState: AgentActivityState.IDLE, agentProvider: AgentProvider.CLAUDE_CODE })] }
+  async function open() {
+    listAgents.mockReset()
+    listAgents.mockResolvedValue(answer)
+    const launch = testLaunch('agent', 'source-worker', '/source', 'source')
+    render(() => <ForkLaunchFields launch={launch} source={source} sourceActivity={AgentActivityState.IDLE} tabs={() => [source]} repoGitStore={createRepoGitStore()} onCreate={() => Promise.resolve(true)} />)
+    await waitFor(() => expect(screen.getByLabelText('Reason')).toBeEmptyDOMElement())
+    return launch
+  }
+
+  it('states each difference with a property of its own', async () => {
+    const launch = await open()
+    expect(launcherProps).toMatchObject({ formTitle: 'Fork Agent', directorySupport: 'fork', providerLocked: true, resumable: false })
+    const refreshSelected = vi.fn(async () => {})
+    launcherProps.onRefreshProviders!(refreshSelected)
+    expect(refreshSelected).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('radio', { name: 'Settings only' }))
+    expect(launch.form.history).toBe(false)
+    expect(launcherProps.directorySupport, 'a new session').toBeUndefined()
+  })
+
+  it('refuses a scratch folder with a copy of the history, and allows it without one', async () => {
+    const launch = await open()
+    launch.setScratch(true)
+    expect(screen.getByLabelText('Reason')).toHaveTextContent('A copy of the conversation history cannot start in a scratch folder.')
+    fireEvent.click(screen.getByRole('radio', { name: 'Settings only' }))
+    launch.setScratch(true)
+    expect(screen.getByLabelText('Reason')).toBeEmptyDOMElement()
   })
 })

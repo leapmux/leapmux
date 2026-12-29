@@ -1,4 +1,4 @@
-import type { ControlPayloadFault, ControlPrompt, DialogPrompt, ElicitationFieldRule, ElicitationPicture, ElicitationRequest, PermissionOption, PermissionPrompt, PermissionScope, PlanChoice, PlanPermission } from './controlPrompt'
+import type { ControlPayloadFault, ControlPrompt, DialogPrompt, ElicitationFieldRule, ElicitationPicture, ElicitationRequest, PermissionOption, PermissionPrompt, PermissionScope, PlanChoice, PlanPermission, RequestedFileChange, RequestedFileChanges, RequestedFileText } from './controlPrompt'
 import type { ControlQuestion, QuestionOption } from './question'
 import type {
   ControlPrompt as WireControlPrompt,
@@ -11,6 +11,8 @@ import type {
   PermissionOption as WirePermissionOption,
   PermissionPrompt as WirePermissionPrompt,
   PlanPrompt as WirePlanPrompt,
+  RequestedFileChange as WireRequestedFileChange,
+  RequestedFileChanges as WireRequestedFileChanges,
 } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { ACP_PERMISSION_KIND } from '~/generated/contracts/acp-protocol'
 import {
@@ -21,9 +23,11 @@ import {
   ElicitationPurpose,
   PermissionOptionKind,
   PlanChoiceEffect,
+  RequestedFileOperation,
   PermissionScope as WirePermissionScope,
 } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
+import { parseExactJson } from '~/lib/exactJson'
 
 /**
  * What the composer's editor does while one request waits: its text explains a
@@ -114,13 +118,14 @@ export function controlEditorRoleFromWire(prompt: WireControlPrompt | undefined)
 
 /**
  * Parse JSON text that the Worker read from a payload, or undefined for empty text.
- * Text that does not parse stays a string, so a reader still sees what arrived.
+ * Text that does not parse stays a string, so a reader still sees what arrived. For the
+ * same reason, a number keeps each of its digits: the views write these values again.
  */
-function parseWireJson(text: string): unknown {
+function parseWireJson(text: string, parse: (text: string) => unknown = parseExactJson): unknown {
   if (text === '')
     return undefined
   try {
-    return JSON.parse(text) as unknown
+    return parse(text)
   }
   catch {
     return text
@@ -145,9 +150,64 @@ function permissionFromWire(wire: WirePermissionPrompt): PermissionPrompt {
   const input = parseWireJson(wire.inputJson)
   if (input !== undefined)
     permission.input = input
+  if (wire.fileChanges)
+    permission.fileChanges = fileChangesFromWire(wire.fileChanges)
+  if (wire.call) {
+    permission.call = { isIncomplete: wire.call.incomplete }
+    assignText(permission.call, 'command', wire.call.command)
+    assignText(permission.call, 'reasonArgument', wire.call.reasonArgument)
+    if (wire.call.isStandardReason)
+      permission.call.isStandardReason = true
+    const callInput = parseWireJson(wire.call.inputJson)
+    if (callInput !== undefined)
+      permission.call.input = callInput
+  }
   if (wire.independentOptions)
     permission.independentOptions = true
   return permission
+}
+
+const FILE_OPERATIONS: Partial<Record<RequestedFileOperation, RequestedFileChange['operation']>> = {
+  [RequestedFileOperation.EDIT]: 'edit',
+  [RequestedFileOperation.WRITE]: 'write',
+  [RequestedFileOperation.ADD]: 'add',
+  [RequestedFileOperation.DELETE]: 'delete',
+  [RequestedFileOperation.MOVE]: 'move',
+}
+
+function fileChangesFromWire(wire: WireRequestedFileChanges): RequestedFileChanges {
+  const requested: RequestedFileChanges = {
+    changes: wire.changes.map(({ path, previousPath, operation, text }) => {
+      const change: RequestedFileChange = { path, operation: FILE_OPERATIONS[operation] ?? 'unknown' }
+      assignText(change, 'previousPath', previousPath)
+      const sent = fileTextFromWire(text)
+      if (sent)
+        change.text = sent
+      return change
+    }),
+  }
+  assignText(requested, 'patch', wire.patch)
+  const otherArguments = parseWireJson(wire.otherArgumentsJson)
+  if (otherArguments !== undefined)
+    requested.otherArguments = otherArguments
+  return requested
+}
+
+function fileTextFromWire(text: WireRequestedFileChange['text']): RequestedFileText | undefined {
+  switch (text.case) {
+    case 'replacement': {
+      const { before, after, everywhere, wholeFile } = text.value
+      return { kind: 'replacement', before, after, everywhere, ...(wholeFile && { wholeFile }) }
+    }
+    case 'whole':
+      return { kind: 'whole', text: text.value }
+    case 'hunks':
+      return { kind: 'hunks', hunks: text.value }
+    case 'part':
+      return { kind: 'part', text: text.value }
+    default:
+      return undefined
+  }
 }
 
 /** The option kinds of the model. An option of another kind keeps its name as its label. */
@@ -176,6 +236,8 @@ function permissionOptionFromWire(wire: WirePermissionOption): PermissionOption 
   assignText(option, 'scopeLabel', wire.scopeLabel)
   if (wire.endsTurn)
     option.endsTurn = true
+  if (wire.endsTurnWithoutFeedback)
+    option.endsTurnWithoutFeedback = true
   return option
 }
 
@@ -244,7 +306,8 @@ function elicitationFromWire(wire: WireElicitationPrompt): ElicitationRequest {
   assignText(elicitation, 'server', wire.server)
   assignText(elicitation, 'url', wire.url)
   assignText(elicitation, 'argumentNotice', wire.argumentNotice)
-  const schema = parseWireJson(wire.schemaJson)
+  // The form calculates with the numbers of its schema.
+  const schema = parseWireJson(wire.schemaJson, text => JSON.parse(text) as unknown)
   if (schema !== undefined)
     elicitation.schema = schema
   const args = parseWireJson(wire.argumentsJson)

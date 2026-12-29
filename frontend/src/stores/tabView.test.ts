@@ -2215,6 +2215,18 @@ describe('tabView', () => {
         expect(root.attentionOccurredAtMs).toBe(5000n)
         expect(root.hasNotification).toBe(true)
 
+        // A snooze lasts until the Worker sends a state without one.
+        const snoozed = { tab: { tabType: TabType.AGENT, tabId: 'root-att' }, attentionSeq: 3n, ackSeq: 1n, kind: TabAttentionKind.COMPLETED }
+        expect(root.attentionSnoozedUntilMs).toBeUndefined()
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, { ...snoozed, snoozedUntilMs: 9000n }))
+        expect(view.getAgentTab('root-att')?.attentionSnoozedUntilMs).toBe(9000n)
+        expect(view.getAgentTab('root-att')?.attentionSnoozedByAgent).toBeUndefined()
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, { ...snoozed, snoozedUntilMs: 9000n, snoozedByAgent: true }))
+        expect(view.getAgentTab('root-att')?.attentionSnoozedByAgent).toBe(true)
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, snoozed))
+        expect(view.getAgentTab('root-att')?.attentionSnoozedUntilMs).toBeUndefined()
+        expect(view.getAgentTab('root-att')?.attentionSnoozedByAgent).toBeUndefined()
+
         // Native subagent and delegated child Tier-3 COMPLETED stay suppressed for dot badges.
         expect(view.getAgentTab('native-att')?.hasNotification).toBe(false)
         expect(view.getAgentTab('delegated-att')?.hasNotification).toBe(false)

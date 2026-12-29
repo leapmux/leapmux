@@ -84,6 +84,7 @@ const OPERATION_LABELS = {
   [AgentInputKind.AUTO_RETRY_SERVER_ERROR]: 'Auto-retry (server error)',
   // A row that states its sender shows the sender's tab instead.
   [AgentInputKind.AGENT_MESSAGE]: 'Message from another agent',
+  [AgentInputKind.AUTOMATION]: 'Automation',
 } satisfies Record<AgentInputKind, string>
 
 /**

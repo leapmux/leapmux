@@ -1443,7 +1443,7 @@ func TestAnswerProviderRuntimeHeaders_ClearContextCancelsTheReplacedSessionAnswe
 	answerZCodeRequest(t, a, stdin, MethodSessionSubscribe, `{"sessionId":"sess-fresh","eventSeq":0,"events":[]}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionStop, `{}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionClose, `{}`)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool { return api.mintCancelled.Load() >= 1 },

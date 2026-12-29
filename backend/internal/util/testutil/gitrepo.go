@@ -72,6 +72,8 @@ var gitTestConfig = [][]string{
 	{"config", "maintenance.auto", "false"},
 	{"config", "core.longpaths", "true"},
 	{"config", "core.fsync", "none"},
+	{"config", "user.email", "test@test.com"},
+	{"config", "user.name", "Test"},
 }
 
 // NewEmptyGitRepo creates a repo with an UNBORN HEAD -- initialized, no commit
@@ -147,8 +149,8 @@ func StageLocalSubmodule(t *testing.T, repo, source, relPath string) {
 	moduleDir := filepath.Join(gitDir, "modules", filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(moduleDir), 0o755), "create submodule modules directory")
 
-	url := localGitFileURL(source)
-	gitOutput(t, repo, "-c", "protocol.file.allow=always", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
+	url := LocalGitFileURL(source)
+	gitOutput(t, repo, "-c", "protocol.file.allow=always", "-c", "core.longpaths=true", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
 	PinGitTestConfig(t, dest)
 
 	gitOutput(t, repo, "config", "-f", ".gitmodules", "submodule."+rel+".path", rel)
@@ -180,11 +182,12 @@ func CheckoutLocalSubmodule(t *testing.T, repo, relPath string) {
 	gitDir := gitOutput(t, repo, "rev-parse", "--absolute-git-dir")
 	moduleDir := filepath.Join(gitDir, "modules", filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(moduleDir), 0o755), "create submodule modules directory")
-	gitOutput(t, repo, "-c", "protocol.file.allow=always", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
+	gitOutput(t, repo, "-c", "protocol.file.allow=always", "-c", "core.longpaths=true", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
 	PinGitTestConfig(t, dest)
 }
 
-func localGitFileURL(path string) string {
+// LocalGitFileURL formats a local directory path as a Git file:// URL.
+func LocalGitFileURL(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
@@ -223,8 +226,6 @@ type gitTemplate struct {
 var gitRepoTemplate = sync.OnceValues(func() (gitTemplate, error) {
 	return buildTemplateFromSteps("leapmux-git-template-", "git-repo-template", append(
 		append([][]string{{"-c", "core.fsmonitor=false", "init", "--initial-branch=main"}}, gitTestConfig...),
-		[]string{"config", "user.email", "test@test.com"},
-		[]string{"config", "user.name", "Test"},
 		[]string{"commit", "--allow-empty", "-m", "init"},
 	))
 })

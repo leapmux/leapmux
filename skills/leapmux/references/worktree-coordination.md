@@ -59,4 +59,4 @@ leapmux worktree inspect branch:api
 leapmux worktree inspect branch:api --verbose
 ```
 
-`--verbose` adds the processes, the open TCP ports, and the checks of the GitHub pull request. For the pull request, the Worker runs the GitHub CLI with an empty profile of its own, and ignores the GitHub tokens in the environment. The person who runs the Worker can give it a profile with `LEAPMUX_WORKTREE_GH_CONFIG_DIR`, an absolute path. Without one, the pull request fields can stay empty.
+`--verbose` adds the processes, the open TCP ports, and the checks of the GitHub pull request. For the pull request, the Worker runs the GitHub CLI with an empty profile of its own, and ignores the GitHub tokens in the environment. The person who runs the Worker can give it a profile with `LEAPMUX_WORKTREE_GH_CONFIG_DIR`, an absolute path. Without one, the pull request fields can stay empty. (An Automation check command uses the machine's normal `gh` sign-in instead.)

@@ -98,6 +98,7 @@ vi.mock('./ui', () => ({
   },
   waitForSettingsIdle: async () => { state.events.push('idle') },
   expectSettingsChip: async (_page: unknown, label: string) => { state.events.push(`chip ${label}`) },
+  expectSettingsOptionChosen: async (_page: unknown, option: string) => { state.events.push(`chosen ${option}`) },
   visibleOnly: (locator: Locator) => locator,
 }))
 
@@ -318,6 +319,16 @@ describe('chooseNativeModeWithNotice', () => {
       'choose collaboration_mode-plan',
       'idle',
       'chip Plan Mode',
+      'notice query',
+    ])
+  })
+
+  it('confirms the selected option in the menu when chip is false', async () => {
+    expect(await chooseNativeModeWithNotice(context, { ...change, chip: false })).toBe(notice)
+    expect(state.events).toEqual([
+      'choose collaboration_mode-plan',
+      'idle',
+      'chosen collaboration_mode-plan',
       'notice query',
     ])
   })

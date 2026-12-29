@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +20,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/sshbinary"
 )
 
 const (
@@ -65,62 +65,11 @@ type Runner struct {
 // pipes to close after an SSH process exits or is killed.
 const sshCommandWaitDelay = 5 * time.Second
 
-// ResolveSSHBinary locates the local OpenSSH `ssh` executable. On Windows it
-// honors a native Win32 OpenSSH binary on PATH first, skips Unix-emulation
-// builds (Git for Windows, MSYS2, Cygwin) in favor of
-// `%SystemRoot%\System32\OpenSSH\ssh.exe` when present (because those builds
-// cannot speak Windows named-pipe agents), and falls back to the PATH binary
-// if System32 OpenSSH is absent. Returns "" when no binary is found.
-func ResolveSSHBinary() string {
-	return resolveSSHBinaryWith(runtime.GOOS, os.Getenv, os.Stat, exec.LookPath)
-}
-
-func isWindowsUnixEmulationSSH(bin string) bool {
-	p := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(bin), "/", `\`))
-	return strings.Contains(p, `\usr\bin\`) ||
-		strings.Contains(p, `\git\`) ||
-		strings.Contains(p, `\msys`) ||
-		strings.Contains(p, `\cygwin`) ||
-		strings.Contains(p, `\mingw`)
-}
-
-func resolveSSHBinaryWith(
-	goos string,
-	getenv func(string) string,
-	stat func(string) (os.FileInfo, error),
-	lookPath func(string) (string, error),
-) string {
-	pathBin, pathErr := lookPath("ssh")
-	if goos != "windows" {
-		if pathErr == nil {
-			return pathBin
-		}
-		return ""
-	}
-	if pathErr == nil && pathBin != "" && !isWindowsUnixEmulationSSH(pathBin) {
-		return pathBin
-	}
-	sysRoot := strings.TrimSpace(getenv("SystemRoot"))
-	if sysRoot == "" {
-		sysRoot = strings.TrimSpace(getenv("WINDIR"))
-	}
-	if sysRoot != "" {
-		candidate := strings.TrimRight(sysRoot, `\/`) + `\System32\OpenSSH\ssh.exe`
-		if info, err := stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	if pathErr == nil {
-		return pathBin
-	}
-	return ""
-}
-
 func (r *Runner) sshBin() string {
 	if r != nil && r.SSHBinary != "" {
 		return r.SSHBinary
 	}
-	if bin := ResolveSSHBinary(); bin != "" {
+	if bin := sshbinary.Resolve(); bin != "" {
 		return bin
 	}
 	return "ssh"

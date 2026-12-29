@@ -61,15 +61,22 @@ func TestCompletionNushellUsesTheNativeCompleter(t *testing.T) {
 
 	const token = "nushell-completion-test"
 	workspaces, err := proto.Marshal(&leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{
-		{Id: "workspace-1", Title: "Live workspace"},
-		{Id: "other-1", Title: "Other workspace"},
+		{Id: "workspace-1", CreatedBy: "test-owner"},
+		{Id: "other-1", CreatedBy: "test-owner"},
 	}})
 	require.NoError(t, err)
 	hub := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
-		assert.Equal(t, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, r.URL.Path)
 		w.Header().Set("Content-Type", "application/proto")
-		_, _ = w.Write(workspaces)
+		switch r.URL.Path {
+		case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
+			_, _ = w.Write(workspaces)
+		case leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure, leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
+			// No workspace is archived, and no machine is online that could give a title. An empty
+			// message has no bytes.
+		default:
+			assert.Fail(t, "unexpected call", r.URL.Path)
+		}
 	}))
 	configDir := filepath.Join(dir, "config")
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", configDir)
@@ -135,9 +142,11 @@ let outer_quoted_literal = $"leapmux tab list --hub ($env.LEAPMUX_TEST_HUB) \"--
 	assert.Equal(t, []candidate{{"select-a-target", "Select a target"}}, result.Descriptions)
 	assert.Contains(t, result.Flag, "--until")
 	assert.Equal(t, []string{"--until=waiting_for_user"}, result.Enum)
-	assert.Equal(t, []candidate{{"--workspace=workspace-1", "Live workspace"}}, result.Live)
-	assert.Equal(t, []candidate{{"--workspace=workspace-1", "Live workspace"}}, result.RawLive)
-	assert.Equal(t, []candidate{{"--workspace=workspace-1", "Live workspace"}}, result.ValueQuotedLive)
+	// Only a machine can give the title, which would be the description.
+	live := []candidate{{Value: "--workspace=workspace-1"}}
+	assert.Equal(t, live, result.Live)
+	assert.Equal(t, live, result.RawLive)
+	assert.Equal(t, live, result.ValueQuotedLive)
 	assert.Empty(t, result.OuterQuotedLiteral, "outer-quoted token must not double-unquote a literal single quote after =")
 	assert.Equal(t, []string{"not-a-candidate.txt"}, result.Attachment)
 	assert.Equal(t, []string{`"--file=spaced file.txt"`}, result.InlineAttachment)

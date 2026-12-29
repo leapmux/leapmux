@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -299,6 +300,7 @@ func TestRouter_WatchWorkerPrivateEvents_FiltersAndRelay(t *testing.T) {
 		router := &controlipc.Router{
 			WorkerID:    "worker-A",
 			UserID:      userid.MustNew("user-1"),
+			CallSource:  controlipctest.SourceOfToken,
 			CrossWorker: xw,
 		}
 		req := &leapmuxv1.WatchWorkerPrivateEventsRequest{

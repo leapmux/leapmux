@@ -113,8 +113,18 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	require.NoError(t, verifyDirectoryMatchesCatalog(repoSkills))
 
 	cat := Catalog()
-	require.Len(t, cat, 7)
+	require.Len(t, cat, 8)
 	assert.Equal(t, "leapmux", cat[0].Name, "foundational leapmux skill must sort first")
+
+	automations, ok := Lookup("leapmux-automations")
+	require.True(t, ok)
+	assert.True(t, automations.UserInvocable)
+	assert.LessOrEqual(t, len(automations.Description), 1024, "leapmux-automations description must stay <= 1024 chars")
+	assert.Contains(t, automations.References, "checks")
+	checksRef, ok := automations.Reference("checks")
+	require.True(t, ok)
+	assert.Equal(t, "references/checks.md", checksRef.RelPath)
+	assert.Contains(t, checksRef.Content, "exit 126")
 
 	artifacts, ok := Lookup("leapmux-artifacts")
 	require.True(t, ok)
@@ -146,6 +156,16 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, artRef.Content, "<textarea>")
 	assert.Contains(t, artRef.Content, "<select>")
 
+	leapmuxSkill, ok := Lookup("leapmux")
+	require.True(t, ok)
+	assert.Contains(t, leapmuxSkill.Content(), ".leapmux/conf/roles.yaml")
+	chooseAgents, ok := leapmuxSkill.Reference("choose-agents")
+	require.True(t, ok)
+	assert.Contains(t, chooseAgents.Content, "--role")
+	assert.Contains(t, chooseAgents.Content, "leapmux role list --json")
+	assert.Contains(t, chooseAgents.Content, "leapmux role get")
+	assert.Contains(t, chooseAgents.Content, "leapmux doctor --provider")
+
 	review, ok := Lookup("leapmux-review")
 	require.True(t, ok)
 	assert.True(t, review.UserInvocable)
@@ -155,6 +175,10 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, review.Content(), "--reference choose-agents")
 	assert.Contains(t, review.Content(), "--any")
 	assert.Contains(t, review.Content(), "leapmux doctor --provider")
+	assert.Contains(t, review.Content(), `--role "$ROLE"`)
+	assert.Contains(t, review.Content(), "--role-agent")
+	assert.Contains(t, review.Content(), "--worker self")
+	assert.Contains(t, review.ArgumentHint, "--role <role>")
 	assert.Contains(t, review.ArgumentHint, "[--provider <provider>]...")
 	assert.Contains(t, review.ArgumentHint, "--reviewers <n>")
 	assert.Contains(t, review.References, "review-schemas")
@@ -175,6 +199,10 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, council.Content(), "--reference choose-agents")
 	assert.Contains(t, council.Content(), "--any")
 	assert.Contains(t, council.Content(), "leapmux doctor --provider")
+	assert.Contains(t, council.Content(), `--role "$ROLE"`)
+	assert.Contains(t, council.Content(), "--role-agent")
+	assert.Contains(t, council.Content(), "--worker self")
+	assert.Contains(t, council.ArgumentHint, "--role <role>")
 	assert.Contains(t, council.ArgumentHint, "[--provider <provider>]...")
 	assert.Contains(t, council.ArgumentHint, "--members <n>")
 
@@ -338,10 +366,11 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 			"```csv",
 			"[src/auth.ts:42](../src/auth.ts#L42)",
 		},
-		"leapmux-artifacts": {"artifact get", "--revision", "workerId", "nextCursor", "groupId"},
-		"leapmux-handoff":   {"## 7. Verification Commands", "worktree status", "Integration evidence"},
-		"leapmux-council":   {"worktree status", "snapshot freshness"},
-		"leapmux-delegate":  {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
+		"leapmux-artifacts":   {"artifact get", "--revision", "workerId", "nextCursor", "groupId"},
+		"leapmux-automations": {"exit 126", "automation test", "pull request", "Bypass only when the user says so", "leapmux role list"},
+		"leapmux-handoff":     {"## 7. Verification Commands", "worktree status", "Integration evidence"},
+		"leapmux-council":     {"worktree status", "snapshot freshness"},
+		"leapmux-delegate":    {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
 		"leapmux-help": {
 			"worktree status", "file stat", "worker exec", "artifact list", "ambiguous_target",
 			"| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:",

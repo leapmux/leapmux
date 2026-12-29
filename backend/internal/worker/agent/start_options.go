@@ -148,6 +148,16 @@ func (s SessionInit) Validate() error {
 	return nil
 }
 
+// RunTrust decides whether a program may trust the working directory of a run of an Automation,
+// where nobody is there to ask.
+type RunTrust struct {
+	// SameAs is the top folder of the checkout that holds the folder of the Automation. When the
+	// own list of the program has exactly this folder, the program may trust the working directory
+	// also. The caller sets it only after it proved that this checkout and the working directory
+	// belong to one Git directory. It leaves it empty in every other case, such as a scratch folder.
+	SameAs string
+}
+
 // Options configures one agent process start.
 type Options struct {
 	ResumeOutput   *ResumeOutput `json:"-"`
@@ -166,6 +176,12 @@ type Options struct {
 	ForkSourceAgentID string
 	// ForkHeldSession asks that tab to fork the native session it holds.
 	ForkHeldSession func(ctx context.Context, sessionID string) (forkedID string, held bool, err error)
+	// MemoryStartText is the text of the shared memory that the system prompt of this
+	// session gets, or empty. Only a provider with MemoryStartNative gets one.
+	MemoryStartText string
+	// SharedMemory says that the shared memory is on. A program with OwnMemory.StartsWithout then
+	// starts without its own memory, so a fact does not stand in two places.
+	SharedMemory bool
 	// Options is the COMPLETE resolved option set keyed by option-group id
 	// (model, effort, permissionMode, primaryAgent, and every provider option).
 	// It is the single source of truth -- there are no shadow scalar fields. Read
@@ -192,6 +208,10 @@ type Options struct {
 	LoginShell                 bool                    // If true, use interactive+login shell flags
 	HomeDir                    string                  // User's home directory (reads Claude Code settings; expands `~` when the Pi rule CHECKS a resume handle -- Pi expands it again itself)
 	AgentProvider              leapmuxv1.AgentProvider // Coding agent provider (default: CLAUDE_CODE)
+	// RunTrust is set for each start of an agent of a run without an input of the user. The provider
+	// then asks nobody whether its program may trust the working directory, and it reports a folder
+	// that stays untrusted (SessionServices.NoteUntrustedFolder). nil lets the provider ask.
+	RunTrust *RunTrust
 	// ExtraEnv holds the LEAPMUX_CONTROL_* variables of the spawn. The
 	// service.Service populates this so the running agent can drive the
 	// worker via the leapmux control CLI. FinalizeAgentEnv applies them

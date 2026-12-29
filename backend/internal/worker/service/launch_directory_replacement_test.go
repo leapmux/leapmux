@@ -142,7 +142,7 @@ func TestScratchLaunchRejectsCopyDuringSavedLookup(t *testing.T) {
 			t.Parallel()
 			ctx := creationOutcomeContext(t)
 			const tab = "scratch-copy"
-			request := &pb.OpenAgentRequest{Creation: creationIntent(tab)}
+			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), Launch: &pb.AgentLaunch{}}
 			var svc *Service
 			var open func()
 			writer := newTestWriter()
@@ -153,7 +153,7 @@ func TestScratchLaunchRejectsCopyDuringSavedLookup(t *testing.T) {
 				database := openRecoveryDatabase(t, databasePath)
 				old, dispatcher := newRecoveryService(t, hub.config(database, dir))
 				request.Creation = hub.intent(tab)
-				request.Scratch = true
+				request.Launch.Scratch = true
 				old.commitCreationFn = func(tx *sql.Tx) error {
 					if err := tx.Commit(); err != nil {
 						return err
@@ -174,11 +174,11 @@ func TestScratchLaunchRejectsCopyDuringSavedLookup(t *testing.T) {
 				fixture, d, _ := setupTestService(t)
 				svc = fixture
 				if scenario == "new child" {
-					request.Scratch = true
+					request.Launch.Scratch = true
 				} else {
 					allocation := retainedScratch(t, svc)
 					replaceGitDirectory(t, allocation.path)
-					request.WorkingDir = allocation.path
+					request.Launch.WorkingDir = allocation.path
 				}
 				open = func() { dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, request, writer) }
 			}
@@ -237,7 +237,8 @@ func TestRestartAgentScratchRejectsMetadataCopyDuringMint(t *testing.T) {
 	const tab = "restart-scratch-copy"
 	w := newTestWriter()
 	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-		Creation: creationIntent(tab), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX,
+		Creation: creationIntent(tab),
+		Launch:   &pb.AgentLaunch{Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX, DefaultPermissions: true},
 	}, w)
 	requireNoRejection(t, w)
 	svc.AgentStartup.WaitForInFlight()
@@ -274,13 +275,13 @@ func TestEnqueueAgentInputRejectsDirectoryCopyDuringColdMint(t *testing.T) {
 			svc.GitRepos.Stop()
 			const tab = "cold-mint"
 			w := newTestWriter()
-			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}
+			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), Launch: &pb.AgentLaunch{AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX, DefaultPermissions: true}}
 			if kind == "Scratch" {
-				request.Scratch = true
+				request.Launch.Scratch = true
 			} else {
 				repository := canonicalRepoDir(t)
-				request.WorkingDir = repository
-				request.GitSetup = useWorktreePathSetup(addLinkedWorktree(t, repository, "cold-start"))
+				request.Launch.WorkingDir = repository
+				request.Launch.GitSetup = useWorktreePathSetup(addLinkedWorktree(t, repository, "cold-start"))
 			}
 			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, request, w)
 			requireNoRejection(t, w)
@@ -312,7 +313,7 @@ func TestCreatedWorktreeKeepsRegistration(t *testing.T) {
 	repo := canonicalRepoDir(t)
 	const tab = "created-restart"
 	w := newTestWriter()
-	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent(tab), WorkingDir: repo, GitSetup: createWorktreeSetup("new-topic", ""), AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}, w)
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent(tab), Launch: &pb.AgentLaunch{WorkingDir: repo, GitSetup: createWorktreeSetup("new-topic", ""), AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX, DefaultPermissions: true}}, w)
 	requireNoRejection(t, w)
 	svc.AgentStartup.WaitForInFlight()
 	require.Equal(t, 1, starts.count())
@@ -345,13 +346,13 @@ func TestAgentRelaunchRejectsCopy(t *testing.T) {
 			svc, d, starts := manualRestartFixture(t, withRemoteIPC(ipc))
 			const tab = "relaunch"
 			w := newTestWriter()
-			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}
+			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), Launch: &pb.AgentLaunch{Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX, DefaultPermissions: true}}
 			if mode == "ordinary" || mode == "additional" {
-				request.Scratch = false
-				request.WorkingDir = t.TempDir()
+				request.Launch.Scratch = false
+				request.Launch.WorkingDir = t.TempDir()
 			}
 			if mode == "additional" {
-				request.AdditionalDirs = []string{t.TempDir()}
+				request.Launch.AdditionalDirs = []string{t.TempDir()}
 			}
 			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, request, w)
 			requireNoRejection(t, w)
@@ -361,11 +362,11 @@ func TestAgentRelaunchRejectsCopy(t *testing.T) {
 			saved := filepath.Join(t.TempDir(), "original")
 			swapped := make(chan error, 1)
 			ipc.replace = func(path string) {
-				if request.Scratch {
+				if request.Launch.Scratch {
 					path = filepath.Join(path, scratchMetadataDir)
 				}
 				if mode == "additional" {
-					path = request.AdditionalDirs[0]
+					path = request.Launch.AdditionalDirs[0]
 				}
 				swapped <- replaceLaunchDirectory(path, saved)
 			}
@@ -403,7 +404,7 @@ func TestScratchDispatchRejectsTokenLoss(t *testing.T) {
 		return start(ctx, opts, sink)
 	}
 	w := newTestWriter()
-	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("token-loss"), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}, w)
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("token-loss"), Launch: &pb.AgentLaunch{Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}}, w)
 	requireNoRejection(t, w)
 	svc.AgentStartup.WaitForInFlight()
 	require.Zero(t, starts.count())

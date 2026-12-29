@@ -3,7 +3,7 @@ title: "CLI 참조"
 description: "모든 leapmux 명령에 공통으로 적용되는 내용을 찾아봅니다. 짧은 이름, 전역 플래그, 종료 코드, Hub를 찾는 방법, 환경 변수, 사용하는 파일을 정리했습니다."
 type: docs
 weight: 1
-source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
+source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 ---
 
 이 페이지에는 모든 `leapmux` 명령에 공통으로 적용되는 내용이 나와 있습니다. 명령 하나의 인수와 플래그는 [명령 참조](/docs/reference/commands/)에서 확인하세요. 명령을 처음 배운다면 [명령줄 사용하기](/docs/cli/cli-guide/)부터 읽으세요.
@@ -14,7 +14,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 
 | 그룹 | 명령 | 참조 |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/), [공유 메모리와 역할](/docs/reference/commands/memory/), [자동화](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git과 파일](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [레이아웃과 창](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [인증과 세션](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [개발자 도구](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 | `overview`, `ps` | `tree` |
 | `ls`, `mv`, `cat` | `list`, `move`, `read` |
 | `rm` | `close`, `delete`, `remove` 중 해당 그룹에 있는 명령 |
+| `new` | `create` |
 | `agent req`, `agent msg`, `agent q` | `agent requests`, `agent messages`, `agent queue` |
 | `file grep`, `file find` | `file search`, `file glob` |
 | `tunnel fwd`, `tunnel nc` | `tunnel forward`, `tunnel connect` |
@@ -124,7 +125,7 @@ Worker 하나에서 실행되는 명령은 다음 중 가장 먼저 찾은 것�
 4. `leapmux context use --ssh <host>`나 `leapmux context use --worker <worker>`로 저장한 컴퓨터
 5. 온라인 상태인 유일한 Worker
 
-`file put`과 `file get`에는 항상 `--worker`나 `--ssh`가 필요합니다. 두 플래그를 모두 생략하면 `agent search`, `usage`, [아티팩트나 그룹을 검색하는 명령](/docs/workspace/artifacts/#read-from-another-worker)은 사용자 계정의 모든 온라인 Worker를 검색합니다.
+`file put`과 `file get`에는 항상 `--worker`나 `--ssh`가 필요합니다. `leapmux agent open --role <role>`에서는 그 역할이 계정 역할이고, 역할의 모든 에이전트가 같은 Worker 하나만 정확한 이름으로 허용하며, `--worker`도 `--ssh`도 지정하지 않았으면 그 Worker를 사용합니다(저장소 역할은 선택된 Worker를 바꾸지 않습니다). `--worker`나 `--ssh`를 지정하지 않으면 `agent search`, `usage`, [아티팩트나 그룹을 검색하는 명령](/docs/workspace/artifacts/#read-from-another-worker)은 사용자 계정의 모든 온라인 Worker를 검색합니다.
 
 ## 로컬 서비스 {#local-services}
 
@@ -256,7 +257,7 @@ LeapMux는 자체 파일을 운영체제 계정별로 다음 다섯 폴더 아�
 | `<data>/` | 기본값은 계정의 데이터 폴더 아래에 있는 `<mode>` 폴더입니다. `--data-dir`로 다른 폴더를 선택할 수 있습니다. |
 | `<data>/hub.db` | SQLite를 사용하는 Hub의 데이터베이스 |
 | `<data>/encryption.key` | Hub의 키 파일입니다. 다른 사람에게 노출되지 않게 하세요. |
-| `<data>/worker.db` | Worker의 대화, 대기열, 터미널 |
+| `<data>/worker.db` | Worker의 대화, 대기열, 터미널, 모든 워크스페이스의 제목, 공유 메모리 |
 | `<data>/credentials.json` | 개인 키를 포함한 Worker의 등록 정보입니다. 다른 사람에게 노출되지 않게 하세요. |
 | `<data>/lifecycle/` | 잠금 파일과 실행 중인 서비스의 상태입니다. 편집하지 마세요. |
 | `<state>/<mode>/service.yaml` | 저장된 서비스 설정 |

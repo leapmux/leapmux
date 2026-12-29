@@ -59,8 +59,10 @@ func TestShutdownCancelsAStartupStillInFlightAtTheDeadline(t *testing.T) {
 		return nil, startCtx.Err()
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)

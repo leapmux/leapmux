@@ -28,8 +28,8 @@
     },
     "SCOPE_WORKER_READ": {
       "token": "worker:read",
-      "description": "List the account's workers and open a channel to one. Every other worker-surface scope implies it.",
-      "consentSentence": "List your workers and connect to one."
+      "description": "List the account's workers and open a channel to one. Every other worker-surface scope implies it, and so does workspace:read, because only a worker has the workspace titles.",
+      "consentSentence": "List your workers with their system information and their SSH machines, and connect to one."
     },
     "SCOPE_WORKER_ADMIN": {
       "token": "worker:admin",
@@ -135,6 +135,26 @@
       "token": "file:write",
       "description": "Create or replace files and upload directories on a Worker.",
       "consentSentence": "Create and replace files on your machines."
+    },
+    "SCOPE_MEMORY_READ": {
+      "token": "memory:read",
+      "description": "Read the shared memory: its entries, instructions and roles.",
+      "consentSentence": "Read the shared memory of your agents, including its instructions and roles."
+    },
+    "SCOPE_MEMORY_WRITE": {
+      "token": "memory:write",
+      "description": "Change the shared memory: its entries, instructions, roles and settings.",
+      "consentSentence": "Change the shared memory of your agents, including the instructions that every agent follows on all your machines."
+    },
+    "SCOPE_AUTOMATION_READ": {
+      "token": "automation:read",
+      "description": "Read Automations, their events and their runs.",
+      "consentSentence": "Read your Automations, their events and their runs."
+    },
+    "SCOPE_AUTOMATION_WRITE": {
+      "token": "automation:write",
+      "description": "Create, change and run Automations. An Automation starts agents and runs check commands on a Worker later, also while the app is not connected.",
+      "consentSentence": "Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected."
     }
   },
   "categories": [
@@ -166,6 +186,20 @@
       "scopes": [
         "SCOPE_AGENT_READ",
         "SCOPE_AGENT_WRITE"
+      ]
+    },
+    {
+      "label": "Memory",
+      "scopes": [
+        "SCOPE_MEMORY_READ",
+        "SCOPE_MEMORY_WRITE"
+      ]
+    },
+    {
+      "label": "Automation",
+      "scopes": [
+        "SCOPE_AUTOMATION_READ",
+        "SCOPE_AUTOMATION_WRITE"
       ]
     },
     {
@@ -224,8 +258,12 @@
     "SCOPE_ACCOUNT_WRITE": [
       "SCOPE_ACCOUNT_READ"
     ],
+    "SCOPE_WORKSPACE_READ": [
+      "SCOPE_WORKER_READ"
+    ],
     "SCOPE_WORKSPACE_WRITE": [
-      "SCOPE_WORKSPACE_READ"
+      "SCOPE_WORKSPACE_READ",
+      "SCOPE_WORKER_READ"
     ],
     "SCOPE_WORKER_ADMIN": [
       "SCOPE_WORKER_READ"
@@ -293,6 +331,21 @@
     "SCOPE_FILE_WRITE": [
       "SCOPE_WORKER_READ",
       "SCOPE_FILE_READ"
+    ],
+    "SCOPE_MEMORY_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_MEMORY_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_MEMORY_READ"
+    ],
+    "SCOPE_AUTOMATION_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_AUTOMATION_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_AUTOMATION_READ",
+      "SCOPE_WORKER_EXEC"
     ]
   }
 }

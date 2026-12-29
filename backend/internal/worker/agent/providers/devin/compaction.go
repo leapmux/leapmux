@@ -59,7 +59,7 @@ func (a *Agent) CompactContext() error {
 	// No start row: the compaction is live state until Devin reports its end.
 	providerkit.PublishCompaction(a.Sink(), "manual")
 	sessionID := a.CurrentSessionID()
-	err := a.SendPromptDetachedUsing(sessionID, devinCompactCommand, nil, func(prepared acp.PreparedPrompt) error {
+	err := a.SendPromptDetachedUsing(sessionID, agent.Input{Text: devinCompactCommand}, func(prepared acp.PreparedPrompt) error {
 		params, err := prepared.MarshalParams()
 		if err != nil {
 			return err

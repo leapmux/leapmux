@@ -3,7 +3,7 @@ title: "에이전트를 병렬로 실행하기"
 description: "작업 하나를 두 에이전트에 나누어 맡기고, 각각 별도의 Git 워크트리를 쓰게 하고, 질문에 답하고, 두 결과를 검토하고 병합한 다음, 정리하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 이 가이드에서는 작업 하나를 두 에이전트에 나누어 맡기고 동시에 진행합니다. 각 에이전트는 자신의 Git 워크트리에서 작업합니다. 워크트리는 자체 브랜치가 있는 별도의 폴더이므로, 에이전트가 서로의 파일을 덮어쓰지 않습니다.
@@ -63,7 +63,11 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-새 에이전트는 조율 에이전트 아래에 하위 탭으로 열립니다. 조율 에이전트는 새 에이전트의 일상적인 질문에 답하고, 변경 사항을 검토하며, 위험한 작업을 하기 전에 사용자에게 묻습니다.
+새 에이전트는 조율 에이전트 아래에 하위 탭으로 열립니다. 조율 에이전트는 새 에이전트의 일상적인 질문에 답하고, 변경 사항을 검토하며, 위험한 작업을 하기 전에 사용자에게 묻습니다. 여러 에이전트가 들어 있는 [역할](/docs/workspace/shared-memory/#give-an-agent-a-role)을 정의해 두었다면, 그 역할로 여러 에이전트가 접근 방식을 비교하게 할 수도 있습니다.
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="에이전트 하나가 자신의 타일을 그리드로 나누고, 에이전트 세 개를 하위 탭으로 시작합니다. 각 에이전트는 자신의 Git 워크트리에서 작업합니다. 하위 탭은 사이드바에서 그 에이전트 아래에 표시됩니다. 세 에이전트가 각각 파일을 편집하고, 첫 번째 에이전트가 결과를 보고합니다." caption="에이전트 하나가 다른 에이전트 세 개를 시작하고, 기다린 다음, 결과를 보고합니다." >}}
 
@@ -74,13 +78,13 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 두 에이전트를 시작하고 ID를 저장하세요.
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart`는 질문의 수를 줄입니다. 자세한 설명은 [권한과 승인](/docs/agents/permissions/)에 있습니다.
+각 에이전트는 [시작 기본값](/docs/agents/permissions/#launch-defaults)(기본값 **Smart** 권한)으로 시작하므로 질문의 수가 줄어듭니다. 자세한 설명은 [권한과 승인](/docs/agents/permissions/)에 있습니다.
 
 각 에이전트가 작업을 마치거나 답변이 필요할 때까지 기다리세요.
 

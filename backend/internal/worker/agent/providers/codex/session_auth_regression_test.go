@@ -468,7 +468,7 @@ func TestCodexRetiredCompactionMarksTheProcessWithoutClearingTheNewRequest(t *te
 	case <-ctx.Done():
 		t.Fatal("the first compaction acknowledgment did not settle")
 	}
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	second := make(chan error, 1)
 	go func() { second <- a.CompactContext() }()

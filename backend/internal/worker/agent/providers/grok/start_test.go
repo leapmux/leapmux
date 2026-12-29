@@ -190,6 +190,19 @@ func TestStartGrokStoresAFolderTrustThatPrecedesTheSessionUnderThatSession(t *te
 	assert.Equal(t, "grok-new", sink.LastSessionID(), "the agent enters the session that the answer must match")
 }
 
+// An agent of a run starts without an answer of the user, and its session opens
+// although the question comes first.
+func TestStartGrokOfARunWaitsForNoAnswer(t *testing.T) {
+	sink := &agenttest.ControlSink{}
+	a, requests, _ := startFakeGrokWith(t, agent.Options{RunTrust: &agent.RunTrust{}}, sink, grokFakeTrustFirst+"=1")
+
+	require.Equal(t, "grok-new", a.SessionIDForTest())
+	assert.Empty(t, sink.PublishedControls())
+	assert.Equal(t, []agenttest.UntrustedFolder{{Path: "/repo", Configuration: []string{"Grok Build configuration"}}}, sink.UntrustedFolders())
+	syncPeer(t, a)
+	assert.Equal(t, []string{`{"jsonrpc":"2.0","id":901,"result":{"outcome":"reject"}}`}, repliesOf(requests()))
+}
+
 func TestStartGrokStatesTheApprovalModeInTheSession(t *testing.T) {
 	a, requests, _ := startFakeGrok(t, agent.Options{Options: map[string]string{contracts.GrokOptionApprovalMode: contracts.GrokApprovalModeAlwaysApprove}})
 
@@ -220,7 +233,7 @@ func TestStartGrokReadsTheHandshake(t *testing.T) {
 func TestStartGrokClosesTheSessionThatAContextClearReplaces(t *testing.T) {
 	a, requests, _ := startFakeGrok(t, agent.Options{})
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "grok-new-2", sessionID)
 

@@ -382,7 +382,7 @@ func TestUsageOverview_DefaultAndSubcommandMultiWorkerWithOfflineWorker(t *testi
 		"--provider", "claude",
 		"--scope", "leapmux",
 		"--model", "claude-opus-4-6",
-		"--workspace", "leapmux",
+		"--folder", "leapmux",
 		"--json",
 	)
 	require.Equal(t, cli.ExitOK, filtered.Code, filtered.Stderr)

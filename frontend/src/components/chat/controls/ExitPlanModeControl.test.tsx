@@ -32,7 +32,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
         presets={{
@@ -63,7 +63,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
         contextUsage={{ inputTokens: 183_500, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }}
@@ -79,7 +79,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={true}
         onTriggerSend={() => {}}
         presets={{
@@ -99,7 +99,7 @@ describe('ExitPlanModeActions', () => {
   })
 
   it('sends clearContext when Clear Context is checked', () => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
 
     render(() => (
       <ExitPlanModeActions
@@ -124,7 +124,7 @@ describe('ExitPlanModeActions', () => {
   })
 
   it('approves with the bypass mode when Bypass is selected', () => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const apply = vi.fn()
     const request = makeRequest('req-99', 'agent-3')
 
@@ -155,7 +155,7 @@ describe('ExitPlanModeActions', () => {
   })
 
   it('approves with the smart mode when Smart is selected', () => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const apply = vi.fn()
 
     render(() => (
@@ -187,7 +187,7 @@ describe('ExitPlanModeActions', () => {
   it('carries the smart mode when the user touches no pill', () => {
     // Smart is the opening choice, so an approval attaches its mode with no
     // click on the group.
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
 
     render(() => (
       <ExitPlanModeActions
@@ -216,7 +216,7 @@ describe('ExitPlanModeActions', () => {
   it('carries no mode when the catalog offers no smart preset', () => {
     // The opening choice clamps to Unchanged, so an untouched group leaves the
     // agent's permission mode where it is.
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
 
     render(() => (
       <ExitPlanModeActions
@@ -249,7 +249,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest('req-77', 'agent-7')}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
         presets={{
@@ -266,7 +266,7 @@ describe('ExitPlanModeActions', () => {
   })
 
   it('approves with no permission mode for a plain approve', () => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const request = makeRequest('req-42', 'agent-5')
 
     render(() => (
@@ -302,7 +302,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -343,7 +343,7 @@ describe('ExitPlanModeActions', () => {
     it('states what each approach does in the tooltip of its menu item', () => {
       vi.useFakeTimers()
       try {
-        renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue(undefined), false, [
+        renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue('answered'), false, [
           {
             id: 'Option A',
             label: 'Approve: Option A',
@@ -363,7 +363,7 @@ describe('ExitPlanModeActions', () => {
     })
 
     it('offers each choice in the overflow menu', () => {
-      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue(undefined))
+      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue('answered'))
       fireEvent.click(screen.getByTestId('control-more-actions'))
       expect(screen.getByTestId('plan-choice-0')).toHaveTextContent('Approve: Option A')
       expect(screen.getByTestId('plan-choice-1')).toHaveTextContent('Request revisions')
@@ -371,7 +371,7 @@ describe('ExitPlanModeActions', () => {
     })
 
     it('sends an approving choice as an approval with the plan settings', () => {
-      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
       renderWithChoices(onDecide)
       fireEvent.click(screen.getByTestId('control-more-actions'))
       fireEvent.click(screen.getByTestId('plan-choice-0'))
@@ -386,7 +386,7 @@ describe('ExitPlanModeActions', () => {
     // The choice approves the same plan as Approve, so it carries what the reader set
     // on the pills and the switch, exactly as Approve does.
     it('sends the permission mode and the cleared context that the reader set with an approving choice', () => {
-      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
       renderWithChoices(onDecide)
       fireEvent.click(permissionPillGroup().getByRole('radio', { name: 'Bypass' }))
       fireEvent.click(screen.getByTestId('plan-clear-context-checkbox').querySelector('input')!)
@@ -406,7 +406,7 @@ describe('ExitPlanModeActions', () => {
       ['refusing', 'plan-choice-1', 'Revise'],
       ['neutral', 'plan-choice-2', 'Later'],
     ])('sends a %s choice with no plan settings', (_effect, testId, choiceId) => {
-      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+      const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
       renderWithChoices(onDecide)
       fireEvent.click(permissionPillGroup().getByRole('radio', { name: 'Bypass' }))
       fireEvent.click(screen.getByTestId('plan-clear-context-checkbox').querySelector('input')!)
@@ -423,7 +423,7 @@ describe('ExitPlanModeActions', () => {
     })
 
     it('draws a refusing choice in the danger colour and the others plain', () => {
-      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue(undefined))
+      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue('answered'))
       fireEvent.click(screen.getByTestId('control-more-actions'))
       expect(screen.getByTestId('plan-choice-0')).not.toHaveClass(dangerMenuItem)
       expect(screen.getByTestId('plan-choice-1')).toHaveClass(dangerMenuItem)
@@ -431,20 +431,20 @@ describe('ExitPlanModeActions', () => {
     })
 
     it('offers no overflow menu for an empty list of choices', () => {
-      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue(undefined), false, [])
+      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue('answered'), false, [])
       expect(screen.queryByTestId('control-more-actions')).not.toBeInTheDocument()
       expect(screen.getByTestId('plan-approve-btn')).toBeInTheDocument()
     })
 
     it('hides the choices while the editor holds feedback', () => {
-      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue(undefined), true)
+      renderWithChoices(vi.fn<ControlDecisionSender>().mockResolvedValue('answered'), true)
       expect(screen.queryByTestId('control-more-actions')).not.toBeInTheDocument()
     })
   })
 
   // The composer sends the refusal, because the editor text is what to change.
   it.each([false, true])('hands Reject to the composer and decides nothing itself (editor content=%s)', (hasEditorContent) => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const onTriggerSend = vi.fn()
     render(() => (
       <ExitPlanModeActions
@@ -465,7 +465,7 @@ describe('ExitPlanModeActions', () => {
       <ExitPlanModeActions
         request={makeRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />

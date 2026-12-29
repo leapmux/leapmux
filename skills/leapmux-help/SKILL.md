@@ -34,7 +34,7 @@ Without a network connection, use the texts in the program: `leapmux guide`, `le
 LeapMux has three parts, and each can run on its own machine:
 
 - **Frontend:** the web browser, LeapMux Desktop, or the `leapmux` command. It shows the interface.
-- **Hub:** the server that signs users in, stores the workspace layout and the account data, and relays encrypted traffic between the other two. It cannot read terminal output, files, chats, or the titles of tabs. It sees the accounts, the titles of workspaces, their layout, and which Workers are online. End-to-end encryption does not protect against a Hub that somebody took over.
+- **Hub:** the server that signs users in, stores the workspace layout and the account data, and relays encrypted traffic between the other two. It cannot read terminal output, files, chats, or the titles of workspaces and tabs. It sees the accounts, the layout of the workspaces, and which Workers are online. End-to-end encryption does not protect against a Hub that somebody took over.
 - **Worker:** the program on each machine that runs the agents and the terminals and holds the files.
 
 LeapMux Desktop in solo mode and `leapmux up` run all three on one computer.

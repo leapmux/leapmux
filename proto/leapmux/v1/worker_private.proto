@@ -2,8 +2,10 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/account_store.proto";
 import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
+import "leapmux/v1/automation.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/model_catalog.proto";
 import "leapmux/v1/ssh_types.proto";
@@ -29,6 +31,32 @@ service WorkerPrivateService {
   }
   rpc ListScratchFolders(ListScratchFoldersRequest) returns (ListScratchFoldersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  // DeleteScratchFolder deletes one scratch folder with every file in it. It waits
+  // for the tabs that still stop, and it refuses a folder that a tab uses, also an
+  // archived one.
+  rpc DeleteScratchFolder(DeleteScratchFolderRequest) returns (DeleteScratchFolderResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_WRITE };
+  }
+  // GetAccountStore returns the state of the account store of this Worker, and which machines
+  // of the user hold a copy.
+  rpc GetAccountStore(GetAccountStoreRequest) returns (GetAccountStoreResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+  // ListWorkspaceInfo returns the title of every workspace of the user, also of one that has
+  // no tab on this Worker.
+  rpc ListWorkspaceInfo(ListWorkspaceInfoRequest) returns (ListWorkspaceInfoResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
+  }
+  // SetWorkspaceTitle refuses every process in a tab, as CreateWorkspace of the Hub does.
+  rpc SetWorkspaceTitle(SetWorkspaceTitleRequest) returns (SetWorkspaceTitleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+  // SetLaunchDefaults applies immediately for both user and agent calls (even when Shared
+  // Memory is Off). An agent call creates or updates the launch-defaults MemoryNotice for
+  // post-change review; a user call clears any live notice.
+  rpc SetLaunchDefaults(SetLaunchDefaultsRequest) returns (SetLaunchDefaultsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
   // WatchWorkerPrivateEvents streams the calling user's private events
   // from this worker.
@@ -135,6 +163,12 @@ service WorkerPrivateService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
+  // Hide the attention of an agent or terminal tab until a time, unless a newer event arrives.
+  // Requires agent:write (AGENT) or terminal:write (TERMINAL) and refuses archived workspaces.
+  rpc SnoozeTabAttention(SnoozeTabAttentionRequest) returns (SnoozeTabAttentionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+
   // Return current tab_attention rows for open tabs visible to the caller's read scopes.
   rpc ListTabAttention(ListTabAttentionRequest) returns (ListTabAttentionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
@@ -192,6 +226,8 @@ enum WorkerStateDomain {
   WORKER_STATE_DOMAIN_ARTIFACTS = 12;
   WORKER_STATE_DOMAIN_CLOSE_OUTCOMES = 13;
   WORKER_STATE_DOMAIN_USAGE = 14;
+  WORKER_STATE_DOMAIN_ACCOUNT_STORE = 15;
+  WORKER_STATE_DOMAIN_AUTOMATIONS = 16;
 }
 
 // Empty domains subscribes to every domain allowed by the caller's scopes.
@@ -238,6 +274,8 @@ message ScratchFolder {
   string path = 2;
   string created_at = 3;
 }
+message DeleteScratchFolderRequest { string scratch_id = 1; }
+message DeleteScratchFolderResponse {}
 
 message WorkerPrivateEvent {
   // Monotonic per-boot state revision and caller ack watermark for "<tabInstanceId>:worker-meta".
@@ -284,6 +322,14 @@ message WorkerStateUpdate {
     AgentInputQueueRevisionLevel agent_input_queue_revision = 18;
     UsageQuotaStateLevel usage_quota = 19;
     UsageLiveActivityLevel usage_live_activity = 20;
+    ReviewChanged review_changed = 21;
+    // A level, so a new stream starts with it.
+    AccountStoreLevel account_store = 22;
+    // One Automation of this Worker. A level, so a new stream starts with all of them.
+    Automation automation = 23;
+    AutomationRemoved automation_removed = 24;
+    // The runs of one Automation changed. Read them again.
+    AutomationRunsChanged automation_runs_changed = 25;
   }
 }
 
@@ -296,7 +342,30 @@ message WorkerLiveCommand {
     AgentTurnEndEvent agent_turn_end = 5;
     AgentInputReplyEvent agent_input_reply_changed = 6;
     TerminalSignalEvent terminal_signal = 7;
+    AutomationNotice automation_notice = 8;
   }
+}
+
+message AutomationRemoved { string automation_id = 1; }
+message AutomationRunsChanged { string automation_id = 1; }
+
+enum AutomationNoticeKind {
+  AUTOMATION_NOTICE_KIND_UNSPECIFIED = 0;
+  AUTOMATION_NOTICE_KIND_CREATED = 1;
+  AUTOMATION_NOTICE_KIND_RUN_STARTED = 2;
+  AUTOMATION_NOTICE_KIND_RUN_ENDED = 3;
+  // The check itself failed several times in a row, so its entry in Needs Attention comes.
+  AUTOMATION_NOTICE_KIND_CHECK_FAILED = 4;
+  // The condition failed, so its entry in Needs Attention comes.
+  AUTOMATION_NOTICE_KIND_CONDITION_FAILED = 5;
+}
+// For `leapmux events`. A client that is not connected misses it.
+message AutomationNotice {
+  AutomationNoticeKind kind = 1;
+  string automation_id = 2;
+  string automation_name = 3;
+  AutomationRun run = 4; // With RUN_STARTED and RUN_ENDED, and the line of the list with CONDITION_FAILED.
+  string event_id = 5;   // Empty for a run by hand.
 }
 
 // Enclosing WorkerPrivateEvent carries rev and acked_client_seq.
@@ -333,6 +402,10 @@ message TabAttentionState {
   TabAttentionKind kind = 4;
   optional int32 exit_code = 5;
   int64 occurred_at_ms = 6;
+  // Present while the entry is snoozed. A new event, an acknowledgement, and the time itself clear it.
+  optional int64 snoozed_until_ms = 7;
+  // An agent set this snooze, and not the user.
+  bool snoozed_by_agent = 8;
 }
 
 message AckTabAttentionRequest {
@@ -341,6 +414,18 @@ message AckTabAttentionRequest {
 }
 
 message AckTabAttentionResponse {
+  TabAttentionState state = 1;
+}
+
+message SnoozeTabAttentionRequest {
+  TabIdent tab = 1;
+  // The newest event that the user saw. The Worker changes nothing when a newer one exists.
+  uint64 through_seq = 2;
+  // In the future, and at most 7 days ahead.
+  int64 snoozed_until_ms = 3;
+}
+
+message SnoozeTabAttentionResponse {
   TabAttentionState state = 1;
 }
 
@@ -404,6 +489,9 @@ message AgentStateLevel {
   // Compact active option values (keyed by option group id, excluding empty values).
   map<string, string> option_values = 46;
   bool supports_agent_restart = 47;
+  string role_id = 48;
+  bool without_workspace_memory = 49;
+  bool quiet_turn_end = 50; // See AgentInfo.
 }
 
 message AgentStateRemoved {
@@ -427,6 +515,7 @@ message TerminalStateLevel {
   TerminalProgress progress = 14;
   uint64 generation = 15;
   bool workspace_archived = 16;
+  string scratch_id = 17; // Set when the terminal started in a scratch folder.
 }
 
 message TerminalStateRemoved {
@@ -451,6 +540,14 @@ message AgentControlsState {
 message GitRepoStateLevel {
   string toplevel = 1;
   GitRepoStatus status = 2;
+}
+
+// ReviewChanged says that a review mark or a draft comment of a branch changed.
+// It carries no data, so the client reads the review again. A bootstrap does
+// not replay it, so the client also reads the review after each bootstrap.
+message ReviewChanged {
+  string repo_root = 1; // The shared repository root, not the checkout root.
+  string branch = 2;
 }
 
 message AgentInputQueueRevisionLevel {
@@ -562,6 +659,9 @@ message FileTabPayload {
   // the worker's own CWD is the only base available and it is never the
   // client's.
   string file_path = 1;
+  // The base branch of a diff base that uses the merge base. Empty means the
+  // default base. The Worker holds it, so the Hub never sees a branch name.
+  string base_ref = 2;
 }
 
 // ImageTabPayload identifies a tool image or a Mermaid diagram in one chat

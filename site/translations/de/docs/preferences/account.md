@@ -3,7 +3,7 @@ title: "Konto und verbundene Apps"
 description: "Bei LeapMux anmelden, einen Passkey hinzufügen, Passwort oder E-Mail-Adresse ändern, ein Konto wiederherstellen und den Zugriff von Apps steuern."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
@@ -20,7 +20,7 @@ Ein Konto ist privat. Niemand sonst kann Ihre Workspaces, Agents oder Terminals 
 
 Ein Hub ist der Server, der Ihre Browser mit Ihren Rechnern verbindet.
 
-Im Solo-Modus zeigt **Preferences → Account** nur **Password** und **Sessions**. Die Abschnitte dieser Seite über E-Mail, Passkeys und die Wiederherstellung gelten für einen Hub für ein Team. Wenn Sie das Passwort des Kontos `solo` vergessen haben, siehe [Zugriff wiederherstellen](/docs/self-hosting/recover/).
+Im Solo-Modus zeigt **Preferences → Account** nur **Password** und **Sessions**. Die Abschnitte dieser Seite über E-Mail, Passkeys und die Wiederherstellung eines Kontos gelten für einen Hub für ein Team. Wenn Sie das Passwort des Kontos `solo` vergessen haben, siehe [Zugriff wiederherstellen](/docs/self-hosting/recover/).
 
 ## Anmelden {#sign-in}
 
@@ -128,6 +128,7 @@ Wenn ein Programm Zugriff anfordert, zeigt Ihr Hub diese Seite im Browser. Prüf
 | `terminal:write` | Terminals öffnen und jeden beliebigen Befehl ausführen. Schließt `terminal:read` und `worker:exec` ein. |
 | `worker:exec` | Jedes beliebige Programm ohne Terminal ausführen. |
 | `agent:write` | Prompts an Ihre Agents senden und deren Genehmigungsanfragen beantworten. Ein Agent kann dann Befehle für die App ausführen. |
+| `automation:write` | [Automatisierungen](/docs/automations/) erstellen und ändern, die später Agents starten und Befehle ausführen, auch wenn die App nicht verbunden ist. Schließt `automation:read` und `worker:exec` ein. |
 | `file:write` | Dateien erstellen und ersetzen. Schließt `file:read` ein. |
 | `browser:write` | Aktionen in Ihren Browser-Tabs ausführen und die Kontrolle über diese Tabs übernehmen. |
 | `tunnel:open` | Jeden Dienst im Netzwerk Ihres Rechners erreichen. |

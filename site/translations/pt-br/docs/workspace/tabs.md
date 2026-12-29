@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -48,9 +48,9 @@ Quando uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab) usa um chec
 
 Clique com o botão direito em uma aba de agente ou de terminal e abra **Notifications** para escolher como o LeapMux alerta você sobre essa aba:
 
-- **Normal:** Mostra o ponto de conteúdo não lido, a [lista de atualizações](/docs/workspace/workspaces/#see-which-tabs-need-you) e os alertas na área de trabalho para terminais, além de reproduzir o som de fim de turno. As abas que você abre no aplicativo começam nesse modo, inclusive as abas filhas.
+- **Normal:** Mostra o ponto de conteúdo não lido, a [lista de atualizações](/docs/workspace/attention/) e os alertas na área de trabalho para terminais, além de reproduzir o som de fim de turno. As abas que você abre no aplicativo começam nesse modo, inclusive as abas filhas.
 - **Delegated to Parent:** Disponível em uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab). Suprime o ponto de conteúdo não lido, a lista de atualizações, o som de fim de turno e os alertas na área de trabalho para terminais enquanto a aba pai está ativa. Se a aba filha aguardar uma solicitação de aprovação ou uma pergunta e a aba pai parar ou permanecer ociosa, o LeapMux exibe a solicitação ou a pergunta para você. Enviar uma mensagem ou digitar na aba faz com que ela volte para **Normal**. Mover a aba para o nível superior ou para outro workspace sem a aba pai também altera o modo da aba filha para **Normal**.
-- **Muted:** Suprime todas as notificações da aba, inclusive solicitações de aprovação e mensagens de `leapmux notify` enviadas por essa aba, até que você mude o modo novamente.
+- **Muted:** Suprime todas as notificações da aba, inclusive solicitações de aprovação e mensagens de `leapmux notify` enviadas por essa aba, até que você mude o modo novamente. Um [cartão de revisão ou uma pergunta sobre a memória compartilhada, as funções ou os padrões de inicialização](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults) e uma [execução de automação](/docs/automations/runs/#notifications-and-attention) em espera continuam aparecendo na lista, porque somente você pode revisá-los ou responder a eles.
 
 Uma aba silenciada mostra um sino riscado ao lado do título dela na barra lateral e na barra de abas. Uma aba delegada mostra uma seta de retorno ao lado do título dela.
 
@@ -66,7 +66,7 @@ Fixe uma aba para mantê-la no início da lista e protegê-la contra fechamento.
 
 - **Ordem:** As abas fixadas ficam no início da barra de abas, separadas das abas não fixadas por um divisor. Elas também aparecem primeiro em cada grupo e em cada lista de abas filhas na barra lateral esquerda. Arrastar uma aba a reordena apenas dentro do próprio grupo, fixado ou não fixado.
 - **Tiles estreitos:** Os tiles normais mantêm o título completo da aba ao lado do ícone de alfinete. Os tiles estreitos que exibem apenas ícones mostram tanto o ícone da aba quanto o ícone de alfinete.
-- **Proteção contra fechamento:** As abas fixadas ocultam **×**, ignoram o clique do botão do meio e `Delete`, e desativam **Close** no menu da aba. O LeapMux também se recusa a fechar uma aba pai, um tile, uma janela flutuante ou uma worktree enquanto houver alguma aba fixada neles. **Close All Viewers** pula abas de visualização fixadas. Quando você exclui um workspace, as abas fixadas dele também são fechadas.
+- **Proteção contra fechamento:** As abas fixadas ocultam **×**, ignoram o clique do botão do meio e `Delete`, e desativam **Close** no menu da aba. O LeapMux também se recusa a fechar uma aba pai, um tile, uma janela flutuante ou uma worktree enquanto houver alguma aba fixada neles, e a [limpeza automática de automações](/docs/automations/runs/#cleanup-of-old-runs) mantém uma execução cuja aba esteja fixada. **Close All Viewers** pula abas de visualização fixadas. Quando você exclui um workspace, as abas fixadas dele também são fechadas.
 - **Mover abas:** Arraste uma aba fixada para outro tile ou workspace, ou escolha **Move Tabs** ao fechar um tile. A aba continua fixada no novo tile.
 
 Para desafixar uma aba, clique com o botão direito nela e escolha **Unpin Tab**, ou pressione sua tecla para **Toggle Pin Tab**. A aba vai para o início das abas não fixadas, e você pode fechá-la novamente.
@@ -125,6 +125,17 @@ Arraste a aba para um destes lugares:
 - **Um workspace na barra lateral esquerda**, para movê-la para esse workspace
 
 O meio e as bordas de um tile não aceitam abas. Para colocar uma aba ao lado de outra, divida o tile primeiro.
+
+### Mover um checkout para um workspace próprio {#move-a-checkout-to-its-own-workspace}
+
+Dê a um checkout um workspace próprio quando um mesmo workspace reúne dois trabalhos diferentes. Abra o menu **`⋯`** do checkout na barra lateral e escolha uma destas opções:
+
+- **Move Checkout to New Workspace** move todas as abas do checkout para um novo workspace e abre esse workspace. O título é o nome do branch, ou o nome da pasta do repositório quando o checkout está no branch padrão ou não está em nenhum branch.
+- **Archive Checkout Tabs…** também move as abas e, em seguida, arquiva o novo workspace. Os agentes e os terminais dessas abas são encerrados.
+
+O menu tem esses comandos somente quando o workspace também tem abas em outro local. Se o LeapMux não conseguir mover uma aba, uma mensagem informa quantas abas não foram movidas. Nesse caso, o novo workspace é aberto, e o LeapMux não o arquiva.
+
+Na linha de comando, `leapmux workspace move-checkout <workspace> <path>` move as abas de um checkout. Para arquivar o novo workspace, acrescente `--archive`.
 
 ## Se algo der errado {#if-something-goes-wrong}
 

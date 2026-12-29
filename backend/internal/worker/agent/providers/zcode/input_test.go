@@ -67,7 +67,7 @@ func TestZCodeSendInput_PreservesNativeEventsBeforeTheSenderResumes(t *testing.T
 					}
 					return len(raw), nil
 				})))
-				receipt, err := a.SendInput("hello", nil)
+				receipt, err := a.SendInput(agent.Input{Text: "hello"})
 				require.NoError(t, err)
 				require.Equal(t, "sess-1", receipt.SessionID)
 				require.Equal(t, <-wireInputID, receipt.InputID)

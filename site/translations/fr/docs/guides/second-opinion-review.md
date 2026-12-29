@@ -3,7 +3,7 @@ title: "Demander un deuxième avis"
 description: "Faites relire une modification par un agent d’un autre fournisseur avant la fusion : application, skill /leapmux-review ou script avec réponse vérifiée."
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 Un agent qui relit sa propre modification passe souvent deux fois à côté de la même erreur. Ce guide montre comment faire lire la modification par un deuxième agent, doté d’un modèle d’une autre entreprise, qui vous signale les erreurs qu’il y trouve.
@@ -47,6 +47,12 @@ Pour exécuter en parallèle deux agents relecteurs de fournisseurs de modèles 
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+Pour utiliser un [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role) qui définit vos agents relecteurs préférés et vos instructions, passez `--role <role>` (avec `--reviewers <n>` pour limiter le nombre d’agents prêts du rôle à ouvrir) :
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## Depuis un script {#from-a-script}
 
 Un script a besoin d’une réponse qu’il puisse lire. Avec `--output-schema`, LeapMux vérifie que la réponse respecte un schéma JSON (JSON Schema). Si la réponse n’est pas conforme, LeapMux interroge de nouveau l’agent, au maximum deux fois.
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-La commande affiche la réponse JSON et se termine avec le code `0`. Elle se termine avec le code `6` lorsque le délai est écoulé, lorsque l’agent relecteur attend votre approbation ou lorsque aucune réponse n’est conforme au schéma. Dans ce cas, regardez ce dont l’agent relecteur a besoin :
+La commande affiche la réponse JSON et se termine avec le code `0`. Sans `--provider`, `--model`, `--effort` ou `--permissions`, `leapmux agent open` utilise vos [paramètres par défaut au démarrage](/docs/agents/permissions/#launch-defaults). Elle se termine avec le code `6` lorsque le délai est écoulé, lorsque l’agent relecteur attend votre approbation ou lorsque aucune réponse n’est conforme au schéma. Dans ce cas, regardez ce dont l’agent relecteur a besoin :
 
 ```sh
 leapmux agent requests title:change-review

@@ -43,6 +43,7 @@ const (
 // restart, then leaves a pause that a later crash or the user created. A new
 // pause records its cause as the owner. pauseAndEndTurn keeps an existing
 // pause's owner, except that it takes over a pause a planned restart owns.
+// The pause of an ended Automation run is stricter: see pauseOwnerRunEnded.
 // Real values persist in agent_input_queue_state.pause_owner. The zero value
 // means absence in memory and maps to SQL NULL.
 //
@@ -61,6 +62,9 @@ const (
 	pauseOwnerDelivery       = pauseOwner(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_DELIVERY)
 	pauseOwnerAgentStopped   = pauseOwner(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_AGENT_STOPPED)
 	pauseOwnerRecovery       = pauseOwner(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_RECOVERY)
+	// pauseOwnerRunEnded is the owner of the pause RUN_ENDED. No other cause replaces or lifts this pause
+	// (see run_ended.go).
+	pauseOwnerRunEnded = pauseOwner(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_RUN_ENDED)
 )
 
 var (
@@ -144,8 +148,11 @@ const (
 	// PAUSES: a message the user typed must not need a manual retry because the
 	// agent was between processes.
 	DispatchNotReady
-	// DispatchPending waits for an earlier input's native admission. No turn
-	// runs, and a dependency notification asks the queue to dispatch again.
+	// DispatchPending waits for an earlier input's native admission, or for a
+	// program that may not start now. No turn runs, and the item returns to a
+	// queue that stays OPEN. Something else asks the queue to dispatch again: a
+	// dependency notification, the user who continues an ended Automation run,
+	// or the next start of the Worker.
 	DispatchPending
 )
 
@@ -235,7 +242,11 @@ type ItemMetadata struct {
 	// Sender is the agent tab that sent an AGENT_MESSAGE, and nil for every
 	// other kind. The schema ties the two, so a stored item cannot hold one
 	// without the other.
-	Sender           *AgentSender
+	Sender *AgentSender
+	// OriginTabID is the calling agent tab that queued a CLEAR_CONTEXT or
+	// COMPACT_CONTEXT command (empty when queued by a user or for other kinds),
+	// so Automation run cleanup removes only the ended run's own commands.
+	OriginTabID      string
 	TargetMode       string
 	ReclassifyOnEdit bool
 	Error            string
@@ -399,6 +410,7 @@ type NewItem struct {
 	// and every input that the Worker creates itself. A user message from a
 	// sender becomes an agent message (see admitNewItem).
 	Sender           *AgentSender
+	originTabID      string
 	Text             string
 	TargetMode       string
 	PrepareContext   bool

@@ -120,7 +120,8 @@ function copilotDeniedByRules(result: Record<string, unknown>): string {
  * A human_response returns null because the saved control-response row already records that decision.
  * Automatic decisions can carry the same result as human decisions. The source field distinguishes them.
  * An absent source returns null also. Absence proves neither a human decision nor a particular automatic source.
- * The saved control-response row remains the evidence for a human decision.
+ * The saved control-response row remains the evidence for a human decision. The row of an answer that
+ * LeapMux gave in place of the user says so, and such an answer reaches Copilot without a source.
  */
 function copilotDecisionSourceLine(data: Record<string, unknown>): string | null {
   switch (pickString(data, 'decisionSource')) {
@@ -155,7 +156,7 @@ function copilotPermissionOutcomeLine(data: Record<string, unknown>): string | n
       return 'Denied by the content exclusion policy'
     case COPILOT_PERMISSION_OUTCOME.DeniedByPermissionRequestHook:
       return 'Denied by a permission hook'
-    // Human decisions have a control-response row. An automatic decision can use the same outcome without that row.
+    // Human decisions, and the answers of LeapMux, have a control-response row. An automatic decision can use the same outcome without that row.
     // State the automatic source when the runtime supplies it.
     default:
       return decidedBy

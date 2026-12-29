@@ -28,7 +28,7 @@ func TestAgentDirectories(t *testing.T) {
 			if roots == `["/work","/extra one","/third"]` {
 				require.NoError(t, err)
 			} else {
-				require.ErrorContains(t, err, "workspace roots")
+				require.ErrorContains(t, err, "different working folders")
 			}
 			sent := requests()[0]
 			require.Equal(t, []any{"/work", "/extra one", "/third"}, sent.Params["runtimeWorkspaceRoots"])

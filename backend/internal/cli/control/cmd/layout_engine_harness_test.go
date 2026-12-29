@@ -85,7 +85,6 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          ws.GetWorkspaceId(),
 			OwnerUserID: owner,
-			Title:       ws.GetWorkspaceId(),
 			RootNodeID:  ws.GetRootNodeId(),
 		}))
 	}

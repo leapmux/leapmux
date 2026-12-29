@@ -404,7 +404,7 @@ func TestReconcileOnce_LocalProbeFailureIsNotConvergence(t *testing.T) {
 	q := svc.Queries
 	ctx := context.Background()
 
-	listCalls := 0
+	listCalls, observed := 0, 0
 	listFn := func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
 		listCalls++
 		return &leapmuxv1.ListOwnedTabsForWorkerResponse{OwnerUserId: "user-1"}, nil
@@ -412,12 +412,14 @@ func TestReconcileOnce_LocalProbeFailureIsNotConvergence(t *testing.T) {
 	rec := NewOrphanReconciler(q, listFn, OrphanReconcilerOptions{
 		BeginTabReconciliation: svc.BeginTabReconciliation,
 
-		ResumeAgents: ignoreAgentResume,
+		ResumeAgents:      ignoreAgentResume,
+		OnArchiveObserved: func() { observed++ },
 	})
 
 	// A healthy, genuinely idle worker converges and skips the hub RPC.
 	require.True(t, rec.reconcileOnce(ctx), "an idle worker has converged")
 	require.Zero(t, listCalls, "and short-circuits before the hub RPC")
+	require.Equal(t, 1, observed, "no tab waits for its archive state, so the boot recovery begins")
 
 	// Break every local read the same way a transient DB error would. Closing
 	// is the bluntest form of the failure, and the only one reachable without a
@@ -426,6 +428,7 @@ func TestReconcileOnce_LocalProbeFailureIsNotConvergence(t *testing.T) {
 
 	assert.False(t, rec.reconcileOnce(ctx),
 		"a pass whose local probes all errored has NOT converged and must be retried")
+	assert.Equal(t, 1, observed, "a tab can wait for its archive state")
 }
 
 // Tab teardown retains a grace period because a client removes its tab from the shared state

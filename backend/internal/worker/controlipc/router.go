@@ -71,6 +71,11 @@ type HubStreamer interface {
 	StreamHub(ctx context.Context, userID userid.UserID, procedure string, payload []byte, onPayload func([]byte) error) error
 }
 
+// CallSourceFunc states the source of a call that a tab of this Worker makes to a
+// sibling Worker. It returns nil for a call without a source, such as one from a
+// quake terminal of the user.
+type CallSourceFunc func(ctx context.Context, caller channel.Caller) (*leapmuxv1.CallSource, error)
+
 // LocalStreams releases subscriptions for a synthetic local stream ID.
 // Local stream IDs do not reach the channel manager's close callback. ReleaseLocalStream supplies their cleanup.
 type LocalStreams interface {
@@ -96,9 +101,13 @@ type Router struct {
 	UserID          userid.UserID
 	LocalDispatcher LocalDispatcher
 	CrossWorker     CrossWorkerClient
-	Hub             HubClient
-	HubStreams      HubStreamer
-	Streams         LocalStreams
+	// CallSource states the source of a call that CrossWorker relays, from the
+	// rows of this Worker (see service.Service.CallSource). A relayed call needs
+	// both fields.
+	CallSource CallSourceFunc
+	Hub        HubClient
+	HubStreams HubStreamer
+	Streams    LocalStreams
 	// ArtifactRelayRefusal checks the calling tab on the Worker that owns its launch.
 	ArtifactRelayRefusal func(context.Context, channel.Caller) *channelwire.RPCError
 	// SiblingTunnels opens a tunnel session to a sibling Worker, and
@@ -136,14 +145,14 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		if r.selectsThisWorker(targetWorkerID) {
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
-		req, refusal := r.relayRequest(ctx, info, bare, payload)
+		request, refusal, err := r.relayRequest(ctx, info, bare, payload)
 		if refusal != nil {
 			return channelwire.NewErrorResponseWithDetails(refusal.Code, refusal.Message, refusal.Domain, refusal.Reason), nil
 		}
-		if r.CrossWorker == nil {
-			return nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
+		if err != nil {
+			return nil, err
 		}
-		out, err := r.CrossWorker.CallInner(ctx, targetWorkerID, r.UserID, req)
+		out, err := r.CrossWorker.CallInner(ctx, targetWorkerID, r.UserID, request)
 		// The sibling's handler answered the call with an error. Keep it
 		// in-band with its code, domain, and reason, as dispatchLocal keeps a
 		// local handler's: the caller reads a Connect error as a failure to reach the worker.
@@ -173,29 +182,44 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 
 // relayRequest builds the request that a sibling Worker receives: the method, the
 // payload, and the source of the call. The source holds the tab of the token that
-// made the call and the agents that it acts for. The sibling holds no row for them,
-// and it trusts the source because the Hub states that this Worker opened the
-// channel (see ChannelOpenRequest.relay_worker_id).
+// made the call, the agents that it acts for, and the Automation run that it belongs
+// to. The sibling holds no row for them, and it trusts the source because the Hub
+// states that this Worker opened the channel (see
+// ChannelOpenRequest.relay_worker_id).
 //
 // A Quake terminal has no tab. The artifact service requires a tab even
-// when the terminal acts for an agent.
-func (r *Router) relayRequest(ctx context.Context, info TokenInfo, method string, payload []byte) (*leapmuxv1.InnerRpcRequest, *channelwire.RPCError) {
+// when the terminal acts for an agent. Otherwise a Quake terminal that the
+// user opened states no source, so its call reaches the sibling as the user's own.
+//
+// A source that this Worker cannot read fails the call. Without its run, a guard of
+// the sibling would let a call pass that it must refuse.
+func (r *Router) relayRequest(ctx context.Context, info TokenInfo, method string, payload []byte) (*leapmuxv1.InnerRpcRequest, *channelwire.RPCError, error) {
+	if r.CrossWorker == nil {
+		return nil, nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
+	}
 	if strings.HasPrefix(method, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") {
 		const domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT
 		switch method {
 		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 			leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure,
 			leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure:
-			return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Domain: domain, Message: "artifact publication requires a local agent or workspace terminal launch"}
+			return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Domain: domain, Message: "artifact publication requires a local agent or workspace terminal launch"}, nil
 		}
 		if r.ArtifactRelayRefusal == nil {
-			return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Domain: domain, Message: "this Worker cannot verify the calling tab"}
+			return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Domain: domain, Message: "this Worker cannot verify the calling tab"}, nil
 		}
 		if refusal := r.ArtifactRelayRefusal(ctx, r.caller(info)); refusal != nil {
-			return nil, refusal
+			return nil, refusal, nil
 		}
 	}
-	return &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload, Source: channel.CallSourceOf(info.TabID, info.Agents)}, nil
+	if r.CallSource == nil {
+		return nil, nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
+	}
+	source, err := r.CallSource(ctx, r.caller(info))
+	if err != nil {
+		return nil, nil, relayError(err)
+	}
+	return &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload, Source: source}, nil, nil
 }
 
 // relayError preserves the Connect error code of a relay failure to reach the
@@ -299,14 +323,14 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 		if r.selectsThisWorker(targetWorkerID) {
 			return r.streamLocal(streamCtx, info, bare, payload, entry, onMsg)
 		}
-		if r.CrossWorker == nil {
-			return connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
-		}
-		req, refusal := r.relayRequest(streamCtx, info, bare, payload)
+		request, refusal, err := r.relayRequest(streamCtx, info, bare, payload)
 		if refusal != nil {
 			return refusal
 		}
-		err := r.CrossWorker.StreamInner(streamCtx, targetWorkerID, r.UserID, req, onMsg, func(ctrl channel.StreamController) {
+		if err != nil {
+			return err
+		}
+		err = r.CrossWorker.StreamInner(streamCtx, targetWorkerID, r.UserID, request, onMsg, func(ctrl channel.StreamController) {
 			if !entry.bind(ctrl) {
 				ctrl.OnCancel()
 			}
@@ -772,7 +796,7 @@ func tokenIdentitySegment(info TokenInfo) string {
 func (r *Router) caller(info TokenInfo) channel.Caller {
 	c := channel.LocalIPCCaller(r.UserID)
 	c.SourceTabID = info.TabID
-	c.Agents = info.Agents
+	c.Agents, c.Run = info.Agents, info.Run
 	c.SourceTabType = info.TabType
 	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT || info.TabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
 		c.ControlLaunchID = info.ControlLaunchID

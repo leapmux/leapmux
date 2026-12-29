@@ -103,6 +103,8 @@ Start a new agent. In the launcher, click the button that shows the name of a ma
 
 The machine connects again by itself after a network failure or a restart.
 
+A new machine gets [your workspace titles and the shared memory](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) from another one of your machines. Keep one of them online until **Preferences → Memory** shows the new machine as **Up to date**.
+
 ## From the command line
 
 You do not need the dialog. Run the two commands of the steps above on the new machine, and open the address that the first one prints.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 )
 
 // blockingControlRecord stores a live blocking control request in memory.
@@ -22,12 +23,63 @@ type blockingControlRecord struct {
 	NativeInputIDs []string
 	RequestID      string
 	Payload        []byte
-	SourceSeq      int64
-	SpanID         string
-	ClaimToken     string
-	Plan           string // agent.RequestedPlan
-	CreatedAt      time.Time
-	publisher      any
+	// SourceSeq is the row that the provider stated for a request without a call. sourceRow says which row counts.
+	SourceSeq int64
+	SpanID    string
+	// call is the tool call that the request is about, nil while the Worker knows none, or unknownCall.
+	call *spantrack.Call
+	// lostRow is the row that the prompt stated before the call became unknown, or 0. A device can still show it, so
+	// the request needs a new claim (OutputHandler.renewLostRequests).
+	lostRow int64
+	// InstanceID identifies the request for its program (agent.ControlRequest.InstanceID), and ClaimToken identifies what
+	// the user sees. Both are the same until the user gets a new claim for the request (OutputHandler.renewControl).
+	InstanceID string
+	ClaimToken string
+	Plan       string // agent.RequestedPlan
+	CreatedAt  time.Time
+	publisher  any
+	// hidden marks a request that LeapMux answers in place of the user (automatic_answer.go). No list
+	// shows it, and nothing waits for the user because of it. answering is true until that answer has a
+	// result.
+	hidden, answering bool
+}
+
+// unknownCall is the call of a request that can be about one of several calls. It has no row, so the prompt states no
+// call until the program asks again.
+var unknownCall = new(spantrack.Call)
+
+// sourceRow returns the row that the prompt reads, or 0 for none. The row that opened the call counts, also while it is
+// not stored yet.
+func (r blockingControlRecord) sourceRow() int64 {
+	if r.call != nil {
+		return r.call.Row()
+	}
+	return r.SourceSeq
+}
+
+// loseCall takes the call from the request, because nobody knows any more which call it is about.
+func (r *blockingControlRecord) loseCall() {
+	r.lostRow = cmp.Or(r.lostRow, r.sourceRow())
+	r.call = unknownCall
+}
+
+// sameRequest reports whether a program announces the request of the record again. call is the call that runs with the
+// ID of the request now, or nil. Another call with the same ID is another request, and so is another row: the user saw
+// only the first one.
+func (r blockingControlRecord) sameRequest(request agent.ControlRequest, call *spantrack.Call) bool {
+	return r.sameCall(request.SourceSeq, call) && bytes.Equal(r.Payload, request.Payload) && r.AgentSessionID == request.AgentSessionID && r.Plan == request.Plan
+}
+
+func (r blockingControlRecord) sameCall(sourceSeq int64, call *spantrack.Call) bool {
+	switch {
+	case r.call == unknownCall:
+		return call == unknownCall || call == nil && sourceSeq == 0
+	case r.call != nil && call != nil:
+		return r.call == call
+	default:
+		row := r.sourceRow()
+		return row == sourceSeq || row == 0 || sourceSeq == 0
+	}
 }
 
 func (r blockingControlRecord) matchesSnapshot(claimToken, sessionID string, payload []byte) bool {
@@ -40,8 +92,9 @@ func (r blockingControlRecord) toStored() storedControlRequest {
 		AgentSessionID: r.AgentSessionID,
 		RequestID:      r.RequestID,
 		Payload:        r.Payload,
-		SourceSeq:      r.SourceSeq,
+		SourceSeq:      r.sourceRow(),
 		SpanID:         r.SpanID,
+		InstanceID:     r.InstanceID,
 		ClaimToken:     r.ClaimToken,
 		Plan:           r.Plan,
 		NonBlocking:    false,
@@ -57,6 +110,7 @@ func storedControlFromDB(row db.ControlRequest) storedControlRequest {
 		Payload:        row.Payload,
 		SourceSeq:      row.SourceSeq,
 		SpanID:         row.SpanID,
+		InstanceID:     row.ClaimToken,
 		ClaimToken:     row.ClaimToken,
 		NonBlocking:    true,
 		CreatedAt:      row.CreatedAt.Time,
@@ -77,6 +131,10 @@ func storedControlFromAnswer(answer db.ControlResponseAnswer) storedControlReque
 
 // storedControlRequest unifies in-memory blocking control requests and SQLite
 // non-blocking control requests behind one read shape.
+//
+// SourceSeq is the row that the prompt reads now (blockingControlRecord.sourceRow). A non-blocking
+// request keeps the row that it got first: it states its question in its payload, and no provider
+// publishes one about a tool call.
 type storedControlRequest struct {
 	AgentID        string
 	AgentSessionID string
@@ -84,6 +142,7 @@ type storedControlRequest struct {
 	Payload        []byte
 	SourceSeq      int64
 	SpanID         string
+	InstanceID     string // blockingControlRecord.InstanceID
 	ClaimToken     string
 	// Plan is the plan that the request asks to approve (agent.RequestedPlan). A non-blocking
 	// request holds none, because its row has no column for it. Each plan approval blocks its
@@ -117,6 +176,53 @@ func cloneBlockingControlRecord(rec blockingControlRecord) blockingControlRecord
 type controlRequestStore struct {
 	mu       sync.RWMutex
 	blocking map[string]map[string]blockingControlRecord // agentID -> requestID -> record
+	// answered holds the ID of each request that LeapMux answered in place of the user while the
+	// process of the agent runs. A program that publishes such a request again still waits, so the
+	// user answers it.
+	answered map[string]map[string]struct{} // agentID -> requestID
+}
+
+// noteAnswered records that LeapMux answers a request in place of the user. It returns false for a
+// request that it answered before.
+func (s *controlRequestStore) noteAnswered(agentID, requestID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, before := s.answered[agentID][requestID]; before {
+		return false
+	}
+	if s.answered == nil {
+		s.answered = make(map[string]map[string]struct{})
+	}
+	if s.answered[agentID] == nil {
+		s.answered[agentID] = make(map[string]struct{})
+	}
+	s.answered[agentID][requestID] = struct{}{}
+	return true
+}
+
+// endAnswer records that the answer of LeapMux to a hidden request has a result, and that nobody knows
+// whether the program got the answer. The request stays hidden.
+func (s *controlRequestStore) endAnswer(agentID, requestID, claimToken string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record, ok := s.blocking[agentID][requestID]; ok && record.ClaimToken == claimToken {
+		record.answering = false
+		s.blocking[agentID][requestID] = record
+	}
+}
+
+// reveal makes a hidden request visible, and returns it. It returns false for a request that is gone,
+// that another one replaced, or that is visible already.
+func (s *controlRequestStore) reveal(agentID, requestID, claimToken string) (blockingControlRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.blocking[agentID][requestID]
+	if !ok || !record.hidden || record.ClaimToken != claimToken {
+		return blockingControlRecord{}, false
+	}
+	record.hidden, record.answering = false, false
+	s.blocking[agentID][requestID] = record
+	return cloneBlockingControlRecord(record), true
 }
 
 func (s *controlRequestStore) getBlocking(agentID, requestID string) (blockingControlRecord, bool) {
@@ -140,12 +246,92 @@ func (s *controlRequestStore) hasBlocking(agentID string) bool {
 }
 
 // hasPending reports whether agentID has at least one pending control request
-// in memory or in SQLite without loading payloads or sorting rows.
+// in memory or in SQLite without loading payloads or sorting rows. It leaves out
+// a hidden request, because the user never sees it.
 func (s *controlRequestStore) hasPending(ctx context.Context, queries *db.Queries, agentID string) (bool, error) {
-	if s.hasBlocking(agentID) {
+	if s.hasVisibleBlocking(agentID) {
 		return true, nil
 	}
 	return queries.HasControlRequestsByAgentID(ctx, agentID)
+}
+
+func (s *controlRequestStore) hasVisibleBlocking(agentID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, record := range s.blocking[agentID] {
+		if !record.hidden {
+			return true
+		}
+	}
+	return false
+}
+
+// updateBlocking changes one instance of a request, and returns it. It returns false for a request that is gone or that
+// has another claim.
+func (s *controlRequestStore) updateBlocking(agentID, requestID, claimToken string, change func(*blockingControlRecord)) (blockingControlRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.blocking[agentID][requestID]
+	if !ok || record.ClaimToken != claimToken {
+		return blockingControlRecord{}, false
+	}
+	change(&record)
+	s.blocking[agentID][requestID] = record
+	return cloneBlockingControlRecord(record), true
+}
+
+// beginCall tells the requests about the tool call callID that a call with this ID starts, or that nobody knows the call
+// any more (unknownCall). A request keeps its first call:
+//
+//   - A request that waited for its call gets this one.
+//   - For a request about an earlier call, nobody knows any more which one of the two calls the program asks about.
+//
+// It returns true when a prompt stated the earlier call. The caller then runs OutputHandler.renewLostRequests.
+func (s *controlRequestStore) beginCall(agentID, callID string, call *spantrack.Call) (lost bool) {
+	if call == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for requestID, record := range s.blocking[agentID] {
+		if record.SpanID != callID || record.call == call {
+			continue
+		}
+		if record.call == nil && record.SourceSeq == 0 {
+			record.call = call
+		} else {
+			record.loseCall()
+			lost = lost || record.lostRow != 0
+		}
+		s.blocking[agentID][requestID] = record
+	}
+	return lost
+}
+
+// blockingWhere returns the blocking requests that match, also the hidden ones.
+func (s *controlRequestStore) blockingWhere(agentID string, match func(blockingControlRecord) bool) []blockingControlRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []blockingControlRecord
+	for _, record := range s.blocking[agentID] {
+		if match(record) {
+			out = append(out, cloneBlockingControlRecord(record))
+		}
+	}
+	slices.SortFunc(out, compareCreation)
+	return out
+}
+
+// showsRequestOf reports whether the user sees a blocking request about the tool call callID.
+func (s *controlRequestStore) showsRequestOf(agentID, callID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, record := range s.blocking[agentID] {
+		if !record.hidden && record.SpanID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *controlRequestStore) rangeBlockingAgentIDs(fn func(agentID string)) {
@@ -167,8 +353,8 @@ func (s *controlRequestStore) hasBlockingSnapshot(agentID, requestID, claimToken
 	return ok && rec.matchesSnapshot(claimToken, sessionID, payload)
 }
 
-func (s *controlRequestStore) setBlockingNativeControlInputs(agentID, sessionID, requestID, claimToken string, inputIDs []string) bool {
-	if sessionID == "" || requestID == "" || claimToken == "" {
+func (s *controlRequestStore) setBlockingNativeControlInputs(agentID, sessionID, requestID, instanceID string, inputIDs []string) bool {
+	if sessionID == "" || requestID == "" || instanceID == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -178,7 +364,7 @@ func (s *controlRequestStore) setBlockingNativeControlInputs(agentID, sessionID,
 		return false
 	}
 	rec, ok := byReq[requestID]
-	if !ok || rec.AgentSessionID != sessionID || rec.ClaimToken != claimToken {
+	if !ok || rec.AgentSessionID != sessionID || rec.InstanceID != instanceID {
 		return false
 	}
 	rec.NativeInputIDs = slices.Clone(inputIDs)
@@ -193,7 +379,7 @@ func (s *controlRequestStore) hasBlockingControlForInput(agentID, sessionID, nat
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, rec := range s.blocking[agentID] {
-		if rec.AgentSessionID != sessionID {
+		if rec.hidden || rec.AgentSessionID != sessionID {
 			continue
 		}
 		if nativeTurnID != "" && rec.NativeTurnID == nativeTurnID {
@@ -220,8 +406,17 @@ func (s *controlRequestStore) upsertBlocking(rec blockingControlRecord) blocking
 	rec = cloneBlockingControlRecord(rec)
 	if existing, ok := byReq[rec.RequestID]; ok {
 		sameInstance := existing.matchesSnapshot(rec.ClaimToken, rec.AgentSessionID, rec.Payload)
-		if sameInstance && existing.SourceSeq > 0 {
+		if sameInstance && rec.SourceSeq == 0 {
 			rec.SourceSeq = existing.SourceSeq
+		}
+		if sameInstance && rec.call == nil {
+			rec.call = existing.call
+		}
+		if sameInstance {
+			rec.lostRow = existing.lostRow
+		}
+		if sameInstance && rec.InstanceID == "" {
+			rec.InstanceID = existing.InstanceID
 		}
 		if sameInstance && rec.SpanID == "" && existing.SpanID != "" {
 			rec.SpanID = existing.SpanID
@@ -236,6 +431,7 @@ func (s *controlRequestStore) upsertBlocking(rec blockingControlRecord) blocking
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = nowMillis()
 	}
+	rec.InstanceID = cmp.Or(rec.InstanceID, rec.ClaimToken)
 	byReq[rec.RequestID] = rec
 	return cloneBlockingControlRecord(rec)
 }
@@ -264,16 +460,31 @@ func (s *controlRequestStore) deleteBlocking(agentID, requestID, claimToken stri
 	})
 }
 
+// deleteBlockingInstance removes the request that its program identifies by instanceID, or any one for "".
+func (s *controlRequestStore) deleteBlockingInstance(agentID, requestID, instanceID string) (blockingControlRecord, bool) {
+	return s.deleteBlockingIf(agentID, requestID, func(rec blockingControlRecord) bool {
+		return instanceID == "" || rec.InstanceID == instanceID
+	})
+}
+
 func (s *controlRequestStore) deleteObservedBlocking(agentID, requestID, claimToken, sessionID string, payload []byte) (blockingControlRecord, bool) {
 	return s.deleteBlockingIf(agentID, requestID, func(rec blockingControlRecord) bool {
 		return rec.matchesSnapshot(claimToken, sessionID, payload)
 	})
 }
 
+// compareCreation orders requests by the time of their creation.
+func compareCreation(a, b blockingControlRecord) int {
+	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.RequestID, b.RequestID))
+}
+
+// drainBlocking removes each blocking request of an agent whose process ends. The next process can use
+// the IDs of its requests again.
 func (s *controlRequestStore) drainBlocking(agentID string) []blockingControlRecord {
 	s.mu.Lock()
 	byReq := s.blocking[agentID]
 	delete(s.blocking, agentID)
+	delete(s.answered, agentID)
 	s.mu.Unlock()
 	if len(byReq) == 0 {
 		return nil
@@ -282,9 +493,7 @@ func (s *controlRequestStore) drainBlocking(agentID string) []blockingControlRec
 	for _, rec := range byReq {
 		out = append(out, cloneBlockingControlRecord(rec))
 	}
-	slices.SortFunc(out, func(a, b blockingControlRecord) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.RequestID, b.RequestID))
-	})
+	slices.SortFunc(out, compareCreation)
 	return out
 }
 
@@ -305,9 +514,7 @@ func (s *controlRequestStore) drainBlockingForPublisher(agentID string, publishe
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, func(a, b blockingControlRecord) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.RequestID, b.RequestID))
-	})
+	slices.SortFunc(out, compareCreation)
 	return out
 }
 
@@ -344,6 +551,7 @@ func (s *controlRequestStore) lookup(ctx context.Context, queries *db.Queries, a
 
 // list returns all pending control requests for an agent across in-memory
 // blocking requests and SQLite non-blocking requests, ordered by creation time.
+// It leaves out a hidden request.
 func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, agentID string) ([]storedControlRequest, error) {
 	rows, err := queries.ListControlRequestsByAgentID(ctx, agentID)
 	if err != nil {
@@ -353,7 +561,9 @@ func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, age
 	byReq := s.blocking[agentID]
 	out := make([]storedControlRequest, 0, len(rows)+len(byReq))
 	for _, rec := range byReq {
-		out = append(out, cloneBlockingControlRecord(rec).toStored())
+		if !rec.hidden {
+			out = append(out, cloneBlockingControlRecord(rec).toStored())
+		}
 	}
 	s.mu.RUnlock()
 	for _, row := range rows {
@@ -365,6 +575,7 @@ func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, age
 	return out, nil
 }
 
+// listByAgentIDs is list for several agents.
 func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Queries, agentIDs []string) (map[string][]storedControlRequest, error) {
 	byAgent := make(map[string][]storedControlRequest)
 	if len(agentIDs) == 0 {
@@ -383,7 +594,9 @@ func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Qu
 	s.mu.RLock()
 	for _, agentID := range agentIDs {
 		for _, rec := range s.blocking[agentID] {
-			byAgent[agentID] = append(byAgent[agentID], cloneBlockingControlRecord(rec).toStored())
+			if !rec.hidden {
+				byAgent[agentID] = append(byAgent[agentID], cloneBlockingControlRecord(rec).toStored())
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -396,17 +609,13 @@ func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Qu
 	return byAgent, nil
 }
 
-// The caller holds s.mu for reading. A new child can publish before the
-// stored tree read includes its ID.
+// hasBlockingForRestartLocked reports whether the user must answer a request of the tree. The caller
+// holds s.mu for reading. A new child can publish before the stored tree read includes its ID.
 func (s *controlRequestStore) hasBlockingForRestartLocked(tree []string, root *agentOutputSink) bool {
-	for _, id := range tree {
-		if len(s.blocking[id]) != 0 {
-			return true
-		}
-	}
-	for _, requests := range s.blocking {
+	for agentID, requests := range s.blocking {
+		inTree := slices.Contains(tree, agentID)
 		for _, request := range requests {
-			if request.publisher == root {
+			if !request.hidden && (inTree || request.publisher == root) {
 				return true
 			}
 		}

@@ -1,9 +1,12 @@
 package deepseekharness
 
 import (
+	"encoding/json"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // deepseekHarnessIntentPlanReview is the intent kind of the one question of a
@@ -51,14 +54,75 @@ func (deepseekHarnessProvider) ReadControlRequest(input agent.ControlRequestInpu
 	case nativeControlKindPlanReview:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: deepseekHarnessPlanPrompt(parsed.Questions[0])}}
 	case nativeControlKindApproval:
-		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{
+		permission := &leapmuxv1.PermissionPrompt{
 			Title:   parsed.Approval.ToolName,
 			Reason:  parsed.Approval.Reason,
 			Options: deepseekHarnessApprovalOptions(),
-		}}}
+		}
+		arguments, found := approvedArguments(input, parsed.Approval.CallID, parsed.Approval.ToolName)
+		command := ""
+		if parsed.Approval.ToolName == contracts.DeepseekHarnessToolBash {
+			command = providerkit.StringField(arguments, "command")
+		} else {
+			permission.FileChanges = deepseekHarnessFileTools.ChangesOf(parsed.Approval.ToolName, arguments)
+		}
+		other := providerkit.OtherMembers(providerkit.RawFields(input.Payload)["request"], deepseekHarnessApprovalKnownFields...)
+		callArgs := providerkit.ArgumentsJSON(arguments)
+		if len(other.Keys()) > 0 {
+			if permission.FileChanges != nil {
+				providerkit.AddToFileChanges(permission.FileChanges, nil, other)
+			}
+			callArgs = string(providerkit.PermissionInput(nil, json.RawMessage(callArgs), other))
+		}
+		permission.Call = providerkit.PermissionCall(command, callArgs, !found)
+		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 	default:
 		return agent.UnrecognizedControlPrompt()
 	}
+}
+
+// deepseekHarnessApprovalKnownFields are the routine members of a DeepSeek Harness approval request.
+var deepseekHarnessApprovalKnownFields = []string{
+	"callId", "toolName", "reason", "displayReason", "requestId", "sessionId", "id", "kind",
+}
+
+// deepseekHarnessFileTools are the tools that work with files.
+var deepseekHarnessFileTools = providerkit.FileTools{
+	Reads:   []string{contracts.DeepseekHarnessToolRead, contracts.DeepseekHarnessToolReadImage},
+	Changes: []string{contracts.DeepseekHarnessToolWrite, contracts.DeepseekHarnessToolEdit},
+}
+
+// approvedArguments returns the arguments of the call that an approval asks about. The approval states only the ID of
+// its call, so they come from the row of that call, as JSON text.
+func approvedArguments(input agent.ControlRequestInput, callID, toolName string) (json.RawMessage, bool) {
+	row, found := input.SpanRequest(callID)
+	if !found {
+		return nil, false
+	}
+	event := providerkit.RawFields(row.Original)
+	call := providerkit.RawFields(event["data"])
+	if providerkit.ObjectString(event, "type") != contracts.DeepseekHarnessEventToolCall ||
+		providerkit.ObjectString(call, "callId") != callID || providerkit.ObjectString(call, "name") != toolName {
+		return nil, false
+	}
+	if text, isText := providerkit.RawString(call["arguments"]); isText {
+		return json.RawMessage(text), true
+	}
+	// Another form than JSON text stays visible as it is.
+	return call["arguments"], providerkit.StatesValue(call["arguments"])
+}
+
+// ShellCommandOf returns the command of an approval of the bash tool.
+func (deepseekHarnessProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	parsed := parseWaterfallControl(input.Payload)
+	if parsed.Kind != nativeControlKindApproval || parsed.Approval.ToolName != contracts.DeepseekHarnessToolBash {
+		return "", false
+	}
+	arguments, found := approvedArguments(input, parsed.Approval.CallID, contracts.DeepseekHarnessToolBash)
+	if !found {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(arguments)
 }
 
 // deepseekHarnessQuestions converts parsed questions into the neutral prompt.

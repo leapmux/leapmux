@@ -82,7 +82,7 @@ func TestCodexTurnStartExplicitRejectionIsKnownFailure(t *testing.T) {
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32600,"message":"thread is active"}`)}
 	})
 	a.threadID = "thread-1"
-	_, err := a.SendInput("hello", nil)
+	_, err := a.SendInput(agent.Input{Text: "hello"})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
 	assert.Contains(t, err.Error(), "thread is active")

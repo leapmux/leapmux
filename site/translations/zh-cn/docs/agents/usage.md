@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
+source_blob: 6575dc92f3fd604f66ed8dc3b2ea122a49005fbc
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -57,7 +57,7 @@ source_blob: 8171f6c98a1a698fa588d81eae0e2d5b88e52291
 
 **Cache read** 通常是最大的部分。点击图表下方的该名称可将其隐藏，以便更清楚地查看其他部分。
 
-图表下方还有 **Cache hit rate** 和另外四项总计。**Breakdown** 表按模型、机器或项目文件夹细分上述 token，日历则显示最近 8 周。
+图表下方还有 **Cache hit rate** 和另外四项总计。**Breakdown** 表按模型、机器或工作文件夹细分上述 token，日历则显示最近 8 周。
 
 ## 查看单段对话 {#look-into-one-conversation}
 

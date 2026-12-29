@@ -259,8 +259,10 @@ func TestListAgents_ReportsStartingFromTheOpenToTheEndOfTheStartup(t *testing.T)
 	w := newTestWriter()
 
 	dispatch(rig.d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: rig.provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: rig.provider,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)

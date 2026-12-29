@@ -3,6 +3,7 @@ package ohmypi
 import (
 	"encoding/json"
 	"log/slog"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -124,6 +125,11 @@ func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 		// Cache warming changes no conversation state or transcript row.
 	case contracts.OhMyPiEventRetryFallbackApplied:
 		a.handleRetryFallback(line.Raw)
+		a.persistConversationNotification(root, line.Raw)
+	case contracts.OhMyPiEventCommandOutput:
+		if a.consumeSuppressedPlanCommandOutput(line.Raw) {
+			return
+		}
 		a.persistConversationNotification(root, line.Raw)
 	case contracts.OhMyPiEventTurnStart:
 		// Starting a native turn may deliver more user messages before a model call.
@@ -281,6 +287,29 @@ func (a *Agent) refuseHostCall(frameType string, raw []byte) {
 	if err := a.Process.SendRawInput(encoded, agent.StopContext{}); err != nil {
 		slog.Warn("omp send host call refusal", "agent_id", a.AgentID(), "error", err)
 	}
+}
+
+// consumeSuppressedPlanCommandOutput drops the single command_output echo emitted
+// by an internal /plan on or /plan off toggle (applyPlanMode). User-typed /plan
+// commands and unexpected warning/error outputs are never suppressed.
+func (a *Agent) consumeSuppressedPlanCommandOutput(raw []byte) bool {
+	text := strings.TrimSpace(providerkit.StringField(raw, "text"))
+	if text == "" {
+		return false
+	}
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if a.suppressPlanCommandOutput != "" && text == a.suppressPlanCommandOutput {
+		a.suppressPlanCommandOutput = ""
+		return true
+	}
+	return false
+}
+
+func (a *Agent) clearSuppressedPlanCommandOutput() {
+	a.Mu.Lock()
+	a.suppressPlanCommandOutput = ""
+	a.Mu.Unlock()
 }
 
 // persistConversationNotification stores a native notice on its conversation.

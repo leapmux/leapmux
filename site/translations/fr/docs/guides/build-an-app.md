@@ -3,7 +3,7 @@ title: "Créer une application qui utilise LeapMux"
 description: "Enregistrez une application, obtenez un jeton avec l’accord d’une personne et appelez un Hub LeapMux avec curl, puis voyez ce qui fonctionne ou non via HTTPS."
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
 ---
 
 Ce guide part de zéro et vous mène à un premier appel fonctionnel : une application qui répertorie les espaces de travail d’une personne. Il n’utilise que `curl` et `openssl` : vous voyez donc chaque requête.
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-Vous voyez vos espaces de travail :
+Vous voyez vos espaces de travail non archivés :
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
+
+La réponse ne contient aucun titre, car [seuls les Workers conservent les titres](/docs/security/trust-model/#how-leapmux-protects-workspace-titles). Un Worker les renvoie par le canal chiffré, avec la méthode `ListWorkspaceInfo`. La commande `leapmux workspace list` s’en charge pour vous lorsque l’un de vos Workers est en ligne.
 
 Tous les appels ont cette forme ([protocole Connect](https://connectrpc.com/docs/protocol/)) :
 
@@ -103,10 +105,12 @@ Le Hub ne répond qu’aux appels qu’il peut traiter lui-même. Les agents, le
 
 | Autorisation | Via HTTPS | Par le canal chiffré |
 | --- | --- | --- |
-| `account:read`, `account:write` | Le profil et les préférences du compte | |
-| `workspace:read`, `workspace:write` | Les espaces de travail, la disposition et la liste des onglets qui existent | Les notifications et le texte d’état d’un onglet |
+| `account:read`, `account:write` | Le profil et les préférences du compte | Rien |
+| `workspace:read`, `workspace:write` | Les espaces de travail, la disposition et la liste des onglets qui existent | Les titres des espaces de travail, les notifications et le texte d’état d’un onglet |
 | `worker:read` | La liste des Workers et leur état (en ligne ou non) | Le nom et le système d’un Worker, ainsi que le canal lui-même |
 | `worker:admin` | Les clés d’enregistrement et la suppression d’un Worker | Un nouveau nom, un redémarrage et les machines via SSH |
+| `memory:read`, `memory:write` | Rien | La [mémoire partagée](/docs/workspace/shared-memory/) et les rôles |
+| `automation:read`, `automation:write` | Rien | Les [automatisations](/docs/automations/), leurs événements et leurs exécutions |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | La fermeture d’un onglet de ce type, avec `workspace:write` et `worker:read` en plus | Tout le reste |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Rien | Tout |
 | `admin:*` | Tout, sauf [six actions](/docs/security/authentication/#elevation-on-the-command-line), comme la création d’un compte. L’utilisateur doit être administrateur, et la plupart des appels nécessitent un [step-up](/docs/reference/oauth-api/#step-up) (confirmation supplémentaire de l’identité). | |

@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -24,6 +26,8 @@ type savedDecisionCase struct {
 	Response  json.RawMessage `json:"response"`
 	Prompt    json.RawMessage `json:"prompt"`
 	Decision  json.RawMessage `json:"decision"`
+	// DecisionSource is who decided in place of a person.
+	DecisionSource string `json:"decisionSource"`
 }
 
 // savedDecisionCorpus reads the cases of testdata/saved_decision_corpus.json.
@@ -99,6 +103,22 @@ func TestSavedDecisionCorpusDecisions(t *testing.T) {
 			require.JSONEq(t, string(tc.Response), string(delivered))
 		})
 	}
+}
+
+// TestSavedDecisionCorpusSources requires that LeapMux answers exactly the
+// requests whose case states LeapMux as the source of the decision.
+func TestSavedDecisionCorpusSources(t *testing.T) {
+	t.Parallel()
+	automatic := 0
+	for _, tc := range savedDecisionCorpus(t) {
+		command, ok := tc.pluginOf(t).ShellCommandOf(agent.NewControlRequestInput(tc.Request))
+		byLeapMux := ok && memory.PlainCommand(command)
+		require.Equal(t, tc.DecisionSource == contracts.ControlDecisionSourceLeapMux, byLeapMux, tc.Name)
+		if byLeapMux {
+			automatic++
+		}
+	}
+	require.Positive(t, automatic)
 }
 
 // withCompactInput compacts the input_json of a permission prompt. A reader

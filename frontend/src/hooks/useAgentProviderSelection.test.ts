@@ -26,6 +26,39 @@ vi.mock('~/lib/mruAgentProviders', () => ({
 const { useAgentProviderSelection } = await import('./useAgentProviderSelection')
 
 describe('useAgentProviderSelection', () => {
+  it('prefers defaultProvider over MRU when installed and falls back to MRU when absent', () => {
+    mockStored = [CC, CODEX]
+    createRoot((dispose) => {
+      const selInstalled = useAgentProviderSelection(() => [CC, CODEX], () => CODEX)
+      expect(selInstalled.agentProvider()).toBe(CODEX)
+
+      const selAbsent = useAgentProviderSelection(() => [CC, CODEX], () => GROK_BUILD)
+      expect(selAbsent.agentProvider()).toBe(CC)
+
+      const selUnset = useAgentProviderSelection(() => [CC, CODEX], () => AgentProvider.UNSPECIFIED)
+      expect(selUnset.agentProvider()).toBe(CC)
+      dispose()
+    })
+  })
+
+  it('adopts a late-arriving defaultProvider until the user explicitly chooses a provider', async () => {
+    mockStored = [CC, CODEX]
+    await inRoot(async () => {
+      const [configuredDefault, setConfiguredDefault] = createSignal<AgentProvider>(AgentProvider.UNSPECIFIED)
+      const sel = useAgentProviderSelection(() => [CC, CODEX], configuredDefault)
+      expect(sel.agentProvider()).toBe(CC)
+      await flush()
+
+      // Account store arrives after worker discovery: late defaultProvider takes effect.
+      setConfiguredDefault(CODEX)
+      expect(sel.agentProvider()).toBe(CODEX)
+
+      // Once the user explicitly picks a provider, it wins over defaultProvider.
+      sel.setAgentProvider(CC)
+      expect(sel.agentProvider()).toBe(CC)
+    })
+  })
+
   it('seeds agentProvider from the most-recently-used available provider', () => {
     mockStored = [CODEX, CC]
     createRoot((dispose) => {

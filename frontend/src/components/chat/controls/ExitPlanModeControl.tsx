@@ -43,6 +43,7 @@ export const ExitPlanModeActions: Component<ActionsProps & {
   return (
     <ControlDecisionFooter
       hasEditorContent={props.hasEditorContent}
+      answerPending={props.answerState.responsePending()}
       onSendFeedback={handleReject}
       negativeAction={{ label: 'Reject', testId: 'plan-reject-btn', onSelect: handleReject }}
       positiveAction={{ label: 'Approve', testId: 'plan-approve-btn', onSelect: handleApprove }}

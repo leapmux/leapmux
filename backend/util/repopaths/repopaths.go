@@ -44,13 +44,15 @@ const (
 
 const (
 	leapmuxDirName  = ".leapmux"
+	confDirName     = "conf"
+	rolesFileName   = "roles.yaml"
 	excludeLockWait = 10 * time.Second
 )
 
 // excludedCategories lists the categories in the order of their lines in the
-// exclude file. .leapmux/conf is absent on purpose: it is reserved for
-// repository settings that a team commits, so the exclusion lists each
-// category instead of the whole .leapmux directory.
+// exclude file. .leapmux/conf is absent on purpose: it holds repository
+// settings (such as .leapmux/conf/roles.yaml) that a team commits, so the
+// exclusion lists each local category instead of the whole .leapmux directory.
 var excludedCategories = []string{CategoryPlans, CategoryLedgers, CategoryUploads, CategoryTmp}
 
 var excludeMu sync.Mutex
@@ -130,6 +132,17 @@ func GitToplevel(dir string) (string, bool) {
 		return "", false
 	}
 	return loc.toplevel, true
+}
+
+// RolesFile returns the path to the repository roles file
+// (<git toplevel>/.leapmux/conf/roles.yaml) when dir lies inside a Git
+// repository, or "", false otherwise.
+func RolesFile(dir string) (string, bool) {
+	toplevel, ok := GitToplevel(dir)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(toplevel, leapmuxDirName, confDirName, rolesFileName), true
 }
 
 // GitInfoExcludePath resolves the local Git info/exclude file path for dir.

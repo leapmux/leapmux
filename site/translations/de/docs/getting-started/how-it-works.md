@@ -3,7 +3,7 @@ title: "So funktioniert LeapMux"
 description: "Erfahren Sie, aus welchen drei Teilen LeapMux besteht, was Hub, Worker, Frontend, Workspace, Kachel, Tab und Checkout bedeuten und wo Ihre Daten liegen."
 type: docs
 weight: 4
-source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 Diese Seite erklärt die Teile von LeapMux und die Begriffe, die in der übrigen Dokumentation vorkommen. Für den Einstieg benötigen Sie dieses Wissen nicht: Auf einem einzelnen Computer führt LeapMux alle Teile für Sie aus.
@@ -47,7 +47,7 @@ Vier Begriffe beschreiben, wie Ihre Arbeit organisiert ist:
 
 | Begriff | Bedeutung | Wann es endet |
 | --- | --- | --- |
-| Workspace | Der Rahmen für eine Aufgabe, mit eigenen Tabs und eigenem Layout. | Wenn Sie den Workspace archivieren oder löschen. |
+| Workspace | Der Rahmen für eine Aufgabe, mit eigenen Tabs und eigenem Layout. Die Tabs können beliebige Ordner auf beliebigen Rechnern verwenden. | Wenn Sie den Workspace archivieren oder löschen. |
 | Kachel (tile) | Ein Bereich der mittleren Spalte mit eigener Tab-Leiste. Wenn Sie Kacheln teilen, sehen Sie mehrere Tabs gleichzeitig. | Wenn Sie die Kachel schließen. Dabei können Sie die Tabs in eine andere Kachel verschieben. |
 | Tab | Ein Agent, ein Terminal, eine Browserseite, eine Datei, ein Bild oder ein Artefakt (artifact). Auch das Nutzungs-Dashboard und die Liste der Artefakte sind Tabs. | Wenn Sie den Tab schließen. |
 | Checkout | Ein Ordner mit einer Arbeitskopie eines Repositorys: Ihr eigener Ordner oder ein Git-Worktree. Jeder Agent arbeitet in einem Checkout. | Wenn Sie den Ordner löschen. Beim Schließen eines Tabs bleibt der Ordner erhalten, es sei denn, Sie entscheiden sich dafür, den Worktree zu löschen. |
@@ -60,15 +60,15 @@ Ein Workspace gehört zu genau einem Konto. Andere Personen auf demselben Hub k�
 
 ## Wo Ihre Daten liegen {#where-your-data-lives}
 
-- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artefakte.
-- **Auf dem Hub:** Konten, Titel der Workspaces, Layouts und Einstellungen.
-- **In Ihrem Browser oder in der Desktop-App:** eine Kopie der Nachrichten, die Sie bereits angesehen haben, damit sie schnell angezeigt werden.
+- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artefakte. Jeder Worker speichert außerdem die Titel aller Ihrer Workspaces und das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) Ihrer Agents.
+- **Auf dem Hub:** Konten, Layouts und Einstellungen.
+- **In Ihrem Browser oder in der Desktop-App:** eine Kopie der Nachrichten, die Sie bereits angesehen haben, und die letzten Titel Ihrer Workspaces, damit beides schnell angezeigt wird.
 
 Wenn Sie LeapMux auf einem einzelnen Computer verwenden, bleiben alle diese Daten dort. Die Seite [Verschlüsselung und Daten](/docs/security/encryption-and-data/) führt jede Datei auf und beschreibt, wie LeapMux sie schützt.
 
 ## Was die Verschlüsselung schützt {#what-encryption-protects}
 
-Das Frontend und der Worker verschlüsseln alles, was sie einander senden. Der Hub leitet die verschlüsselten Nachrichten weiter. Ein Hub, der den Datenverkehr nur beobachtet, kann Ihre Chats, Terminals und Dateien daher nicht lesen. Namen und Zeitpunkte sieht er trotzdem, zum Beispiel die Titel Ihrer Workspaces. Der Hub prüft außerdem, wer Sie sind. Die Verschlüsselung schützt Sie deshalb nicht vor einem Hub, den ein Angreifer kontrolliert. Die genauen Grenzen beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
+Das Frontend und der Worker verschlüsseln alles, was sie einander senden. Der Hub leitet die verschlüsselten Nachrichten weiter. Ein Hub, der den Datenverkehr nur beobachtet, kann Ihre Chats, Terminals und Dateien daher nicht lesen. Auch die Titel Ihrer Workspaces und Ihr gemeinsames Gedächtnis, die er von einem Worker an die anderen weiterleitet, kann er nicht lesen. Namen und Zeitpunkte sieht er trotzdem, zum Beispiel Ihren Benutzernamen und den Zeitpunkt jeder Nachricht. Der Hub prüft außerdem, wer Sie sind. Die Verschlüsselung schützt Sie deshalb nicht vor einem Hub, den ein Angreifer kontrolliert. Die genauen Grenzen beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
 
 ## Was nach einem Neustart erhalten bleibt {#what-survives-a-restart}
 

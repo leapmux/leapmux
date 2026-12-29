@@ -679,7 +679,7 @@ func TestStructuralClose_ReviewsExternalChildAndPinsPhysicalMembership(t *testin
 			}
 			assert.ElementsMatch(t, []string{parent, child, parent, child, parent, child, parent, child}, reviewed)
 			for _, closeReq := range worker.recordedCloseReqs() {
-				assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closeReq.GetWorktreeAction())
+				assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, closeReq.GetWorktreeAction(), "nobody asked the user")
 			}
 			assert.ElementsMatch(t, []string{parent, child}, worker.closed())
 

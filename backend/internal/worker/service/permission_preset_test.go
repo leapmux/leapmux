@@ -43,10 +43,12 @@ func TestOpenAgent_PermissionPresetSetsItsOptions(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       repoDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:          map[string]string{agent.OptionIDModel: "opus"},
-		PermissionPreset: agent.PermissionPresetBypass,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:       repoDir,
+			AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:          map[string]string{agent.OptionIDModel: "opus"},
+			PermissionPreset: agent.PermissionPresetBypass,
+		},
 	}, w)
 
 	require.Empty(t, w.errors)
@@ -66,9 +68,11 @@ func TestOpenAgent_PermissionPresetSetsEveryAxisOfThePreset(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       repoDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		PermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:       repoDir,
+			AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			PermissionPreset: agent.PermissionPresetSmart,
+		},
 	}, w)
 
 	require.Empty(t, w.errors)
@@ -87,9 +91,11 @@ func TestOpenAgent_RefusesAPermissionPresetThatTheProviderDoesNotOffer(t *testin
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       repoDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
-		PermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:       repoDir,
+			AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
+			PermissionPreset: agent.PermissionPresetSmart,
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -105,10 +111,12 @@ func TestOpenAgent_RefusesAPermissionPresetThatConflictsWithAnOption(t *testing.
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       repoDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:          map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModePlan},
-		PermissionPreset: agent.PermissionPresetBypass,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:       repoDir,
+			AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:          map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModePlan},
+			PermissionPreset: agent.PermissionPresetBypass,
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -124,10 +132,12 @@ func TestOpenAgent_RefusesAnExplicitEmptyPermissionPresetOption(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:       repoDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:          map[string]string{agent.OptionIDPermissionMode: ""},
-		PermissionPreset: agent.PermissionPresetBypass,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:       repoDir,
+			AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:          map[string]string{agent.OptionIDPermissionMode: ""},
+			PermissionPreset: agent.PermissionPresetBypass,
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -207,8 +217,9 @@ func TestOpenAgent_PrefersTheWholePermissionPreset(t *testing.T) {
 			options := map[string]string{contracts.CodexOptionCollaborationMode: codex.CollaborationPlan}
 			maps.Copy(options, tc.options)
 			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-				WorkingDir: initRepo(t), AgentProvider: provider, Options: options,
-				PreferredPermissionPreset: agent.PermissionPresetSmart,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir: initRepo(t), AgentProvider: provider, Options: options,
+				},
 			}, w)
 			require.Empty(t, w.errors)
 			require.Len(t, w.responses, 1)
@@ -255,8 +266,9 @@ func TestOpenAgent_UsesOrdinarySettingsWhenSmartIsUnregistered(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
-		PreferredPermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -289,8 +301,9 @@ func TestPreferredFallbackRelaunchRetainsTheNativeSession(t *testing.T) {
 		}
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		PreferredPermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	svc.AgentStartup.WaitForInFlight()
@@ -333,8 +346,9 @@ func TestPreferredSettingsHandoffOwnsEditsDuringStartup(t *testing.T) {
 		return agent.ConfirmedSettings(options)
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		PreferredPermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	}, open)
 	require.Empty(t, open.errors)
 	var agentID string
@@ -378,8 +392,9 @@ func TestCanceledPreferredFallbackCheckpointsTheRejectedSession(t *testing.T) {
 		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread, Err: agent.ErrPermissionPresetUnavailable}
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		PreferredPermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	svc.AgentStartup.WaitForInFlight()
@@ -405,8 +420,9 @@ func TestOpenAgent_UsesOrdinaryStartupWhenDefaultsAlreadySelectSmart(t *testing.
 		})
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		PreferredPermissionPreset: agent.PermissionPresetSmart,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	svc.AgentStartup.WaitForInFlight()
@@ -417,25 +433,30 @@ func TestOpenAgent_UsesOrdinaryStartupWhenDefaultsAlreadySelectSmart(t *testing.
 	assert.Equal(t, contracts.ClaudeModeDefault, onlyAgentOptions(t, svc)[agent.OptionIDPermissionMode])
 }
 
-func TestOpenAgent_RejectsInvalidPermissionPreferences(t *testing.T) {
+func TestOpenAgent_RejectsDefaultPermissionsWithExplicitPermissions(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		preferred leapmuxv1.PermissionPresetKind
-		required  leapmuxv1.PermissionPresetKind
-		message   string
-	}{
-		{agent.PermissionPresetBypass, 0, "Smart is the only preferred permission preset"},
-		{agent.PermissionPresetSmart, agent.PermissionPresetBypass, "choose either a required or preferred permission preset"},
+	for name, launch := range map[string]*leapmuxv1.AgentLaunch{
+		"preset": {
+			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			DefaultPermissions: true,
+			PermissionPreset:   agent.PermissionPresetBypass,
+		},
+		"permission mode": {
+			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			DefaultPermissions: true,
+			Options:            map[string]string{agent.OptionIDPermissionMode: "plan"},
+		},
 	} {
-		t.Run(tc.message, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			svc, d, w := setupTestService(t)
 			defer drainAllInFlight(svc)
+			reqLaunch := proto.CloneOf(launch)
+			reqLaunch.WorkingDir = initRepo(t)
 			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-				WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-				PreferredPermissionPreset: tc.preferred, PermissionPreset: tc.required,
+				Launch: reqLaunch,
 			}, w)
-			assert.Contains(t, requireInvalidArgument(t, w), tc.message)
+			assert.Contains(t, requireInvalidArgument(t, w), "choose either default permissions or an explicit permission setting")
 			assert.Zero(t, countAgentRows(t, svc))
 		})
 	}

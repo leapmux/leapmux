@@ -1,0 +1,917 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
+import "leapmux/v1/automation.proto";
+
+// ---------------------------------------------------------------------------
+// The objects of the shared memory in the account store (see account_store.proto). The Hub
+// never sees these messages.
+// ---------------------------------------------------------------------------
+
+message MemoryLevel {
+  oneof level {
+    google.protobuf.Empty user = 1;
+    string repository_key = 2;
+    // Empty only in a request of an agent to its own Worker: the workspace of this agent. The
+    // Worker fills it in, also while the Hub is away.
+    string workspace_id = 3;
+    string role_id = 4;
+    // Only in a request to a Worker. The Worker replaces it by the key.
+    string repository_path = 5;
+  }
+}
+
+message MemoryEntry {
+  string title = 1;
+  string text = 2;
+  MemoryLevel level = 3;
+  ChangeActor created_by = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // The user wrote, edited, or allowed the present text.
+  bool confirmed = 6;
+  MemoryImportSource imported_from = 7;
+  MemoryFilePassage passage = 8;
+  // When somebody last wrote, changed, or confirmed the title and the text. An import takes the
+  // time of the note. A move, an undo, and a passage give no new time.
+  google.protobuf.Timestamp stated_at = 9;
+  MemoryOrigin origin = 10; // Absent: nobody knows it.
+}
+
+// The checkout in which somebody stated the text. The Worker sets it, and no caller can. Nothing here
+// changes later: MemoryBranches says what became of the branch.
+message MemoryOrigin {
+  string repository_key = 1;
+  // Empty for a detached HEAD. Branch and commit are both empty when Git failed.
+  string branch = 2;
+  string commit = 3; // HEAD at that moment.
+  bool default_branch = 4; // The branch was the default branch.
+  // The default branch, or another branch than this one and its remote copy, had HEAD also. So no
+  // commit was the own work of this branch yet.
+  bool before_first_commit = 5;
+}
+
+// One object of each account, with the object ID "memory/branches". An origin without a row is open.
+message MemoryBranches {
+  repeated MemoryBranch branches = 1; // At most one for each origin.
+}
+
+message MemoryBranch {
+  // As in the origin.
+  string repository_key = 1;
+  string branch = 2;
+  string commit = 3;
+  bool merged = 4; // Nothing below is set then.
+  // Since when no machine that answered has the branch, by the time of the Hub.
+  google.protobuf.Timestamp missing_since = 5;
+  // Each machine that looked after missing_since stands in one of the two lists.
+  repeated string missing_on = 6;
+  repeated string present_on = 7;
+  // As in the origin, and a part of what identifies the row. An entry from the last commit of a merged
+  // branch and an entry about its next work have the same first three fields.
+  bool before_first_commit = 8;
+}
+
+// What a client shows. Nothing stores it.
+enum MemoryBranchState {
+  MEMORY_BRANCH_STATE_UNSPECIFIED = 0; // Open, or nobody knows.
+  MEMORY_BRANCH_STATE_MERGED = 1;
+  // No machine of the user has the branch, and none found its work in the default branch.
+  MEMORY_BRANCH_STATE_GONE = 2;
+}
+
+// One object of each account, with the object ID "memory/tidy-state".
+message MemoryTidyState {
+  repeated MemoryTidyLook looks = 1; // At most one for each entry, and none for an entry of a workspace.
+  // The run that tidies the memory now, until this time of the Hub.
+  string claimed_by_run = 2;
+  google.protobuf.Timestamp claimed_until = 3;
+}
+
+message MemoryTidyLook {
+  string entry_id = 1;
+  // What a run saw: the first 8 bytes of SHA-256 over the title, the text, the level, and the state of
+  // the branch, each one after its length.
+  bytes seen = 2;
+  bool without_code = 3; // The machine of the run had no folder of the repository.
+}
+
+// Where an imported entry comes from. A second import finds the entry by it.
+message MemoryImportSource {
+  AgentProvider program = 1;
+  string worker_id = 2;
+  string item_id = 3;
+  bytes item_sha256 = 4; // Of the text of the program, before a split or an edit.
+  uint32 part = 5;       // From 1.
+  uint32 parts = 6;
+}
+
+// The passage of a file that holds the fact now.
+message MemoryFilePassage {
+  string repository_key = 1;
+  string path = 2;
+  string passage = 3;
+  string branch = 4;
+  google.protobuf.Timestamp reported_at = 5;
+  // The entry belongs to a task that the user started, so a match deletes it without a
+  // question, also a confirmed one.
+  bool started_by_user = 6;
+  // The name of the default branch, such as "main". Empty while no machine with a clone looked.
+  string default_branch = 7;
+  // The file changed on the default branch after the report, and it does not hold the passage.
+  bool file_changed = 8;
+}
+
+// The instructions of the user, a repository, or a workspace. A role holds its own.
+message MemoryInstructions {
+  MemoryLevel level = 1;
+  string text = 2;
+}
+
+message MemoryRole {
+  string name = 1;
+  string instructions = 2;
+  string when_to_use = 3; // For the agents that choose a role.
+  repeated RoleAgent agents = 4; // The preferred one first.
+}
+
+// One object of each account, with the object ID "memory/settings". Absent means off.
+message MemorySettings {
+  bool enabled = 1;
+}
+
+enum MemoryRequestState {
+  MEMORY_REQUEST_STATE_UNSPECIFIED = 0;
+  MEMORY_REQUEST_STATE_WAITING = 1;
+  MEMORY_REQUEST_STATE_ALLOWED = 2;
+  MEMORY_REQUEST_STATE_DENIED = 3;
+  // Nobody has to answer this request any more. See MemoryRequest.ended_reason.
+  MEMORY_REQUEST_STATE_WITHDRAWN = 4;
+}
+
+// A question that only the user can answer. A decided request is a deleted object, so it
+// stays readable for 30 days.
+message MemoryRequest {
+  oneof question {
+    MemoryRemoteChange remote_change = 1;
+    MemoryFileMatch file_match = 2;
+  }
+  ChangeActor asked_by = 3; // Absent for a remote_change.
+  google.protobuf.Timestamp asked_at = 4;
+  MemoryRequestState state = 5;
+  string decision_note = 6;
+  google.protobuf.Timestamp decided_at = 7;
+  google.protobuf.Timestamp snoozed_until = 8;
+  // Why nobody could allow this request any more, as a sentence.
+  string ended_reason = 9;
+}
+
+enum MemoryNoticeKind {
+  MEMORY_NOTICE_KIND_UNSPECIFIED = 0;
+  MEMORY_NOTICE_KIND_CREATED = 1;
+  MEMORY_NOTICE_KIND_CHANGED = 2;
+  MEMORY_NOTICE_KIND_DELETED = 3;
+}
+
+message MemoryNoticeTarget {
+  oneof target {
+    string entry_id = 1;
+    string role_id = 2;
+    MemoryLevel instructions_level = 3;
+    google.protobuf.Empty settings = 4;
+    google.protobuf.Empty launch_defaults = 5;
+  }
+}
+
+message MemoryObjectRef {
+  string object_id = 1;
+  string change_id = 2;
+}
+
+message MemoryNotice {
+  MemoryNoticeTarget target = 1;
+  MemoryNoticeKind kind = 2;
+  string baseline_change_id = 3;
+  repeated MemoryObjectRef baseline_refs = 4;
+  repeated string instructions_object_ids = 5;
+  ChangeActor changed_by = 6;
+  google.protobuf.Timestamp changed_at = 7;
+  google.protobuf.Timestamp snoozed_until = 8;
+  repeated string deleted_entry_ids = 9;
+  // Snapshot of role name or entry title so a forgotten (>30d) deleted target still has a label.
+  string target_label = 10;
+  // Current level of an entry notice (kept updated on entry writes/moves) so role-deleted
+  // suppression and workspace cleanup work even after 30-day entry forget().
+  MemoryLevel entry_level = 11;
+}
+
+message MemoryNoticeDifference {
+  string label = 1;
+  string old_value = 2;
+  string new_value = 3;
+  bool is_warning = 4;
+}
+
+message MemoryNoticeEarlierVersion {
+  uint32 number = 1;
+  string restore_change_id = 2;
+  ChangeActor replaced_by = 3;
+  google.protobuf.Timestamp replaced_at = 4;
+  repeated MemoryNoticeDifference differences = 5;
+}
+
+// The default branch holds a confirmed entry now, and an agent reported the passage on its
+// own. Allow deletes the entry. Deny keeps it and removes its passage.
+message MemoryFileMatch {
+  string entry_id = 1;
+  MemoryFilePassage passage = 2;
+}
+
+// The remote of a clone changed, and the user decides whether the memory stays.
+message MemoryRemoteChange {
+  string worker_id = 1;
+  string folder = 2;
+  string previous_key = 3;
+  string present_key = 4;
+}
+
+// Repository keys that the user declared to be one repository.
+message MemoryRepositoryGroup {
+  repeated string repository_keys = 1; // At least 2.
+}
+
+// One object of each account, with the object ID "memory/read-state".
+message MemoryReadState {
+  // The view showed every change up to this time of the Hub.
+  google.protobuf.Timestamp seen_until = 1;
+}
+
+message MemoryTextReplacement {
+  string old_text = 1; // Occurs exactly once in the present text.
+  string new_text = 2;
+}
+
+message MemoryEntryDraft {
+  string title = 1;
+  string text = 2;
+  MemoryLevel level = 3;
+}
+
+message MemoryTextEdit {
+  optional string title = 1;
+  oneof text {
+    string full_text = 2; // Needs expected_change_id.
+    MemoryTextReplacement replacement = 3;
+    string append = 4;
+  }
+}
+
+// One change of one entry. Several changes of one entry in one batch become one write.
+message MemoryEntryChange {
+  string entry_id = 1;
+  // The version that the caller saw (MemoryEntryView.change_id). Empty means the present one.
+  string expected_change_id = 2;
+  oneof change {
+    MemoryEntryDraft add = 3;
+    MemoryTextEdit edit = 4;
+    MemoryLevel move_to = 5;
+    google.protobuf.Empty delete = 6;
+    google.protobuf.Empty undo = 7;
+    string restore_change_id = 8; // The version to restore. Empty restores a deleted entry as it was.
+    MemoryPassageReport set_passage = 9;
+  }
+}
+
+message MemoryPassageReport {
+  // Without the last three fields, which the Worker sets.
+  MemoryFilePassage passage = 1;
+  string task_id = 2; // See GetMemoryIncorporationPromptResponse. Empty: the agent's own idea.
+}
+
+// ---------------------------------------------------------------------------
+// The Worker: the memory for the app, the command line, and the agents.
+// ---------------------------------------------------------------------------
+
+message MemoryState {
+  bool enabled = 1;
+  // Running agents of this Worker whose own memory changes at their next start.
+  uint32 agents_at_next_start = 2;
+}
+
+message MemoryEntryView {
+  string entry_id = 1;
+  uint64 revision = 2;
+  MemoryEntry entry = 3;
+  ChangeActor changed_by = 4;
+  google.protobuf.Timestamp changed_at = 5;
+  bool deleted = 6;
+  string waiting_request_id = 7;
+  // With ListMemoryRequest.agent_id: the version that the agent has. Empty means that the
+  // entry comes with its next input.
+  string held_change_id = 8;
+  bool lost = 9; // With agent_id: the agent has the entry, but it does not get it any more.
+  uint32 running_readers = 10; // Running agents of this Worker that have the entry.
+  bool waiting = 11; // A new entry that did not reach the Hub yet. Its revision is 0.
+  string change_id = 12; // The change that made this version.
+  string replaces_change_id = 13; // The version before this one, to which an undo returns. Empty for the first one.
+  MemoryBranchState origin_state = 14; // Of the branch in entry.origin.
+  google.protobuf.Timestamp origin_missing_since = 15; // With GONE.
+}
+
+message MemoryInstructionsView {
+  MemoryInstructions instructions = 1;
+  uint64 revision = 2;
+  string change_id = 3;
+}
+
+message MemoryRoleView {
+  string role_id = 1;
+  uint64 revision = 2;
+  MemoryRole role = 3;
+  uint32 entries = 4;
+  uint32 running_agents = 5; // Running agents of this Worker with this role.
+  string change_id = 6;
+  repeated bool allowed_here = 7; // One for each agent of the role: whether its limits allow this Worker.
+  // The name of the only machine that each agent of the role allows. Empty for every other role, and for a role from a
+  // repository.
+  string only_worker = 8;
+  bool deleted = 9;
+  google.protobuf.Timestamp changed_at = 10;
+}
+
+message MemorySettingsView {
+  MemorySettings settings = 1;
+  uint64 revision = 2;
+  string change_id = 3;
+}
+
+message LaunchDefaultsView {
+  LaunchDefaults defaults = 1;
+  uint64 revision = 2;
+  string change_id = 3;
+}
+
+message MemoryRequestView {
+  string request_id = 1;
+  uint64 revision = 2;
+  MemoryRequest request = 3;
+  string change_id = 4;
+  // Why nobody can allow the request now, as a sentence. Empty while the user can.
+  string refusal = 5;
+  MemoryEntryView present = 6;
+}
+
+message MemoryNoticeView {
+  // External notice ID without the "notice-" object prefix ("settings", "launch-defaults", "r-<hex>", "e-<hex>", "i-<hex>").
+  string notice_id = 1;
+  uint64 revision = 2;
+  string change_id = 3;
+  MemoryNotice notice = 4;
+  uint32 earlier_versions = 5;
+  bool baseline_expired = 6;
+  uint32 deleted_entries = 7;
+  string summary = 8;
+  bool has_permission_warning = 9;
+  string permission_warning = 10;
+  oneof present_target {
+    MemoryEntryView present_entry = 11;
+    MemoryRoleView present_role = 12;
+    MemoryInstructionsView present_instructions = 13;
+    MemorySettingsView present_settings = 14;
+    LaunchDefaultsView present_launch_defaults = 15;
+  }
+}
+
+message ListMemoryRequest {
+  repeated MemoryLevel levels = 1; // Empty means every level that the caller gets.
+  string agent_id = 2;             // Only what this agent has. Its own Worker must answer.
+  string search = 3;
+  bool include_deleted = 4;
+  // When non-empty, return only these entry IDs and count running_readers across them.
+  repeated string entry_ids = 5;
+}
+
+message ListMemoryResponse {
+  MemoryState state = 1;
+  repeated MemoryEntryView entries = 2;
+  repeated MemoryInstructionsView instructions = 3;
+  uint64 position = 4;      // Of the account store.
+  google.protobuf.Timestamp seen_until = 5; // See MemoryReadState.
+  // The repositories that the user linked, each group as a whole. An agent can read them too.
+  repeated MemoryRepositoryGroup repository_groups = 6;
+  // With include_deleted: the deleted workspaces and roles of the listed entries. A workspace that
+  // never had a title is absent.
+  repeated MemoryGoneLevel gone_levels = 7;
+  // Each level of the request, in its order, with the ID that this machine found: the main key of a
+  // repository in place of its path, and the workspace of the calling agent. A repository without a
+  // key keeps its path. The answer also has the instructions of linked repositories, so only this
+  // field says which ones belong to the level itself.
+  repeated MemoryLevel levels = 8;
+  // Distinct running agents of this Worker that have read at least one returned entry.
+  uint32 running_readers = 9;
+}
+
+// A deleted workspace or role. An entry of it can only return to another level.
+message MemoryGoneLevel {
+  MemoryLevel level = 1;
+  string name = 2; // Its last title or name. Empty when nobody can read it any more.
+}
+
+// The user closed the view. seen_until is the latest changed_at that it showed.
+message MarkMemorySeenRequest {
+  google.protobuf.Timestamp seen_until = 1;
+}
+
+message MarkMemorySeenResponse {}
+
+message ExportMemoryRequest {
+  repeated MemoryLevel levels = 1; // Empty means every level.
+}
+
+message ExportMemoryResponse {
+  string markdown = 1;
+}
+
+message GetMemoryEntryRequest {
+  string entry_id = 1; // Or a prefix of at least 4 characters. An agent can read each entry with it.
+  bool history = 2;
+}
+
+message GetMemoryEntryResponse {
+  MemoryEntryView entry = 1;
+  repeated MemoryEntryView history = 2; // The newest first.
+  // The entries whose ID starts with the prefix, when they are several. The other fields are then absent.
+  repeated MemoryEntryView matches = 3;
+}
+
+message ChangeMemoryEntriesRequest {
+  // Chosen by the caller: 1 to 48 letters, digits, and "-". A repeated call returns the first
+  // result. A call that makes several changes gives each one this ID, a ".", and a number.
+  string change_id = 1;
+  repeated MemoryEntryChange changes = 2; // 1 to 100.
+  // The present directory of a command in a tab. The Worker finds the origin with it, and only when it
+  // belongs to a repository that the caller may use. Every other caller leaves it empty.
+  string folder = 3;
+}
+
+enum MemoryChangeOutcome {
+  MEMORY_CHANGE_OUTCOME_UNSPECIFIED = 0;
+  MEMORY_CHANGE_OUTCOME_SAVED = 1;
+  MEMORY_CHANGE_OUTCOME_CONFLICT = 2; // Nothing of the batch was saved.
+}
+
+message MemoryChangeResult {
+  MemoryChangeOutcome outcome = 1;
+  MemoryEntryView entry = 2; // After a conflict: the present entry.
+  string previous_text = 3;
+}
+
+message ChangeMemoryEntriesResponse {
+  repeated MemoryChangeResult results = 1; // In the order of the changes.
+}
+
+message SetMemoryInstructionsRequest {
+  MemoryLevel level = 1; // Not a role.
+  string expected_change_id = 2; // Empty: the level has no instructions yet.
+  string text = 3; // Empty removes them.
+  string change_id = 4; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message SetMemoryInstructionsResponse {
+  MemoryInstructionsView instructions = 1;
+}
+
+message SetMemorySettingsRequest {
+  optional bool enabled = 1;
+  string change_id = 2; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message SetMemorySettingsResponse {
+  MemoryState state = 1;
+}
+
+message GetMemoryStateRequest {}
+
+message GetMemoryStateResponse {
+  MemoryState state = 1;
+}
+
+message ListMemoryRequestsRequest {
+  bool include_decided = 1;
+}
+
+message ListMemoryRequestsResponse {
+  repeated MemoryRequestView requests = 1;
+}
+
+message DecideMemoryRequestRequest {
+  string request_id = 1;
+  string expected_change_id = 2;
+  bool allow = 3;
+  string note = 4;
+  string change_id = 5; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message DecideMemoryRequestResponse {
+  MemoryRequestView request = 1;
+}
+
+message SnoozeMemoryRequestRequest {
+  string request_id = 1;
+  google.protobuf.Timestamp until = 2; // Absent ends the snooze.
+  string change_id = 3; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message SnoozeMemoryRequestResponse {}
+
+message LinkMemoryRepositoriesRequest {
+  repeated MemoryLevel repositories = 1; // repository_key or repository_path. At least 2.
+  string change_id = 2; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message LinkMemoryRepositoriesResponse {
+  repeated string repository_keys = 1;
+}
+
+message UnlinkMemoryRepositoryRequest {
+  MemoryLevel repository = 1;
+  string change_id = 2; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message UnlinkMemoryRepositoryResponse {}
+
+message ListMemoryRolesRequest {
+  string directory = 1; // Also the roles of the repository of this folder. Empty: only the ones of the user.
+  bool include_deleted = 2;
+}
+
+message ListMemoryRolesResponse {
+  // The view of a role from a repository has no revision, no entries, no running agents, and no change_id.
+  repeated MemoryRoleView roles = 1;
+  RoleFile file = 2; // Absent when the folder has none.
+}
+
+// The file with the roles of a repository.
+message RoleFile {
+  string path = 1;       // Absolute, for "Open File".
+  string repository = 2; // The key of the repository, for its name in the app.
+  string fault = 3;      // Such as "line 7: unknown key modle". `roles` then has only the ones of the user.
+}
+
+message SaveMemoryRoleRequest {
+  string role_id = 1; // Chosen by the caller for a new role.
+  string expected_change_id = 2; // Empty creates the role.
+  MemoryRole role = 3;
+  string change_id = 4; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message SaveMemoryRoleResponse {
+  MemoryRoleView role = 1;
+}
+
+message DeleteMemoryRoleRequest {
+  string role_id = 1;
+  string expected_change_id = 2;
+  string change_id = 3; // See ChangeMemoryEntriesRequest.change_id.
+}
+
+message DeleteMemoryRoleResponse {
+  uint32 deleted_entries = 1;
+}
+
+message ListMemoryNoticesRequest {}
+
+message ListMemoryNoticesResponse {
+  repeated MemoryNoticeView notices = 1;
+}
+
+message GetMemoryNoticeRequest {
+  string notice_id = 1;
+}
+
+message GetMemoryNoticeResponse {
+  MemoryNoticeView notice = 1;
+  repeated MemoryNoticeEarlierVersion earlier_versions = 2;
+  repeated MemoryNoticeDifference total_differences = 3;
+}
+
+message ListMemoryNoticeVersionsRequest {
+  string notice_id = 1;
+  uint32 before_version = 2;
+  uint32 page_size = 3;
+}
+
+message ListMemoryNoticeVersionsResponse {
+  repeated MemoryNoticeEarlierVersion versions = 1;
+  bool has_more = 2;
+}
+
+message MemoryNoticeSnooze {
+  // Absent ends the snooze (matching AutomationSnooze).
+  google.protobuf.Timestamp until = 1;
+}
+
+message SetMemoryNoticeRequest {
+  string notice_id = 1;
+  string expected_change_id = 2;
+  string change_id = 3;
+  oneof action {
+    google.protobuf.Empty dismiss = 4;
+    MemoryNoticeSnooze snooze = 5;
+  }
+}
+
+message SetMemoryNoticeResponse {
+  // Committed change ID of the updated notice, or empty on dismiss or no-op snooze.
+  string change_id = 1;
+}
+
+message RestoreMemoryRoleRequest {
+  string role_id = 1;
+  string expected_change_id = 2;
+  string restore_change_id = 3;
+  uint32 version = 4;
+  string change_id = 5;
+}
+
+message RestoreMemoryRoleResponse {
+  MemoryRoleView role = 1;
+  uint32 restored_entries = 2;
+  uint32 skipped_entries = 3;
+}
+
+message RestoreMemoryNoticeTargetRequest {
+  string notice_id = 1;
+  string expected_change_id = 2;
+  uint32 version = 3;
+  string restore_change_id = 4;
+  string change_id = 5;
+}
+
+message RestoreMemoryNoticeTargetResponse {
+  MemoryNoticeView notice = 1;
+  uint32 restored_entries = 2;
+  uint32 skipped_entries = 3;
+}
+
+enum MemoryImportState {
+  MEMORY_IMPORT_STATE_UNSPECIFIED = 0;
+  MEMORY_IMPORT_STATE_NEW = 1;
+  MEMORY_IMPORT_STATE_SAVED = 2;         // Every part of this text has its entry.
+  MEMORY_IMPORT_STATE_CHANGED = 3;       // The program changed it since the last import.
+  MEMORY_IMPORT_STATE_BOTH_CHANGED = 4;  // The program and LeapMux changed it.
+  MEMORY_IMPORT_STATE_DELETED = 5;       // The user deleted the entry.
+  MEMORY_IMPORT_STATE_SECRET = 6;
+  MEMORY_IMPORT_STATE_TOO_LONG = 7;      // One paragraph exceeds the limit.
+  MEMORY_IMPORT_STATE_UNREADABLE = 8;    // This one file is damaged.
+  MEMORY_IMPORT_STATE_INCOMPLETE = 9;    // An import stopped, so some parts are missing.
+}
+
+message ImportableMemory {
+  string item_id = 1;
+  string title = 2;
+  string text = 3;
+  uint32 parts = 4;
+  string folder = 5;         // Empty when the program does not state one.
+  string repository_key = 6; // Empty when the folder is in no repository.
+  MemoryLevel suggested_level = 7;
+  MemoryImportState state = 8;
+  repeated string entry_ids = 9;
+  string saved_text = 10;    // With BOTH_CHANGED.
+  google.protobuf.Timestamp modified_at = 11;
+  string secret_name = 12;   // With SECRET.
+  // Only from a file. A note of a program is always an entry without the mark "confirmed".
+  oneof other {
+    google.protobuf.Empty level_instructions = 13;
+    MemoryRole role = 14;
+    MemoryRepositoryGroup repository_group = 15;
+  }
+  bool confirmed = 16;
+  bytes item_sha256 = 17; // Of the text of the origin.
+  // Only from a file, and without suggested_level: the workspace or the role of the item, with its
+  // heading in the file. It does not exist any more.
+  MemoryGoneLevel gone_level = 18;
+}
+
+message ListMemoryProgramsRequest {}
+
+message MemoryProgram {
+  AgentProvider program = 1;
+  uint32 notes = 2;
+  // Not empty: the program stores its notes in a form that this version of LeapMux does
+  // not know. The import takes nothing from it.
+  string problem = 3;
+}
+
+// Every program of importPrograms that has notes on this machine, or a problem.
+message ListMemoryProgramsResponse {
+  repeated MemoryProgram programs = 1;
+}
+
+// What an import reads.
+message MemoryImportOrigin {
+  oneof origin {
+    AgentProvider program = 1; // Its notes on the machine that answers.
+    bytes export_file = 2;     // The content of a file of ExportMemory, at most 8 MiB.
+  }
+}
+
+message ListImportableMemoriesRequest {
+  MemoryImportOrigin origin = 1;
+}
+
+message ListImportableMemoriesResponse {
+  repeated ImportableMemory items = 1;
+}
+
+message MemoryImportSelection {
+  string item_id = 1;
+  MemoryLevel level = 2;
+  optional string title = 3;
+  optional string text = 4; // An edited text confirms the entry.
+  // As in the list. When the origin changed since, the item saves nothing, and the answer has
+  // its new form.
+  bytes item_sha256 = 5;
+}
+
+message ImportMemoriesRequest {
+  string change_id = 1;
+  MemoryImportOrigin origin = 2; // The same as in the list.
+  repeated MemoryImportSelection selections = 3;
+}
+
+message ImportMemoriesResponse {
+  repeated MemoryEntryView entries = 1;
+  uint32 others = 2; // Instructions, roles, and links of a file.
+  repeated ImportableMemory changed = 3; // See MemoryImportSelection.item_sha256.
+}
+
+message GetMemoryIncorporationPromptRequest {
+  string working_dir = 1;
+  repeated string entry_ids = 2; // Empty means every entry of the repository.
+}
+
+message GetMemoryIncorporationPromptResponse {
+  string prompt = 1; // Holds the task ID in its command.
+  // Set when the user made the call. Empty for an agent.
+  string task_id = 2;
+}
+
+// WorkerMemoryService gives the memory of the account store to the app, to a tab, and to the
+// command line. Every Worker holds the whole memory, so any Worker can answer, except where a
+// comment says otherwise.
+service WorkerMemoryService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc GetMemoryState(GetMemoryStateRequest) returns (GetMemoryStateResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ListMemory(ListMemoryRequest) returns (ListMemoryResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc GetMemoryEntry(GetMemoryEntryRequest) returns (GetMemoryEntryResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ListMemoryRequests(ListMemoryRequestsRequest) returns (ListMemoryRequestsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ListMemoryRoles(ListMemoryRolesRequest) returns (ListMemoryRolesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ListMemoryNotices(ListMemoryNoticesRequest) returns (ListMemoryNoticesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc GetMemoryNotice(GetMemoryNoticeRequest) returns (GetMemoryNoticeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ListMemoryNoticeVersions(ListMemoryNoticeVersionsRequest) returns (ListMemoryNoticeVersionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc ExportMemory(ExportMemoryRequest) returns (ExportMemoryResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  // An agent can call the next two.
+  // The first one stores a task that can delete confirmed entries, so it needs the scope for
+  // writing. The Worker where the agent works must answer it.
+  rpc GetMemoryIncorporationPrompt(GetMemoryIncorporationPromptRequest) returns (GetMemoryIncorporationPromptResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  rpc ChangeMemoryEntries(ChangeMemoryEntriesRequest) returns (ChangeMemoryEntriesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Applies immediately for both user and agent; agent writes create or update a MemoryNotice.
+  rpc SetMemoryInstructions(SetMemoryInstructionsRequest) returns (SetMemoryInstructionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc MarkMemorySeen(MarkMemorySeenRequest) returns (MarkMemorySeenResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Applies immediately for both user and agent; agent writes create or update a MemoryNotice.
+  rpc SetMemorySettings(SetMemorySettingsRequest) returns (SetMemorySettingsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc DecideMemoryRequest(DecideMemoryRequestRequest) returns (DecideMemoryRequestResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc SnoozeMemoryRequest(SnoozeMemoryRequestRequest) returns (SnoozeMemoryRequestResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc SetMemoryNotice(SetMemoryNoticeRequest) returns (SetMemoryNoticeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc LinkMemoryRepositories(LinkMemoryRepositoriesRequest) returns (LinkMemoryRepositoriesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // User-only: refuses agents.
+  rpc UnlinkMemoryRepository(UnlinkMemoryRepositoryRequest) returns (UnlinkMemoryRepositoryResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Applies immediately for both user and agent; agent writes create or update a MemoryNotice.
+  rpc SaveMemoryRole(SaveMemoryRoleRequest) returns (SaveMemoryRoleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Applies immediately for both user and agent; agent deletes create or update a MemoryNotice.
+  rpc DeleteMemoryRole(DeleteMemoryRoleRequest) returns (DeleteMemoryRoleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Restores a live or deleted role (and entries deleted with it). User restore clears the notice;
+  // agent restore records a new agent-change version and updates the notice.
+  rpc RestoreMemoryRole(RestoreMemoryRoleRequest) returns (RestoreMemoryRoleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Restores the target of a MemoryNotice to an earlier version. User restore clears the notice;
+  // agent restore records a new agent-change version and updates the notice.
+  rpc RestoreMemoryNoticeTarget(RestoreMemoryNoticeTargetRequest) returns (RestoreMemoryNoticeTargetResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // The three calls of the import need SCOPE_FILE_READ also, except for an export_file, which
+  // the caller sends.
+  rpc ListMemoryPrograms(ListMemoryProgramsRequest) returns (ListMemoryProgramsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  rpc ListImportableMemories(ListImportableMemoriesRequest) returns (ListImportableMemoriesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  rpc ImportMemories(ImportMemoriesRequest) returns (ImportMemoriesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Only for the agent of a tidying run, while the run works for the first time. Without the number of
+  // the present page, it returns this page again.
+  rpc NextMemoryTidyPage(NextMemoryTidyPageRequest) returns (NextMemoryTidyPageResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_WRITE };
+  }
+  // Reads a committed file of a clone that this Worker knows, from the version that belongs to the
+  // entry. It changes nothing. For the user, and for the agent of a tidying run for an entry that this
+  // run printed.
+  rpc CheckMemoryEntry(CheckMemoryEntryRequest) returns (CheckMemoryEntryResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  rpc GetMemoryTidyStatus(GetMemoryTidyStatusRequest) returns (GetMemoryTidyStatusResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+}
+
+message NextMemoryTidyPageRequest {
+  uint32 done_page = 1; // The page that the agent finished. 0: none yet.
+}
+
+message NextMemoryTidyPageResponse {
+  string text = 1;         // What the agent reads.
+  bool finished = 2;       // Nothing is left for this run.
+  uint32 changes_left = 3; // For the next run.
+}
+
+message CheckMemoryEntryRequest {
+  string entry_id = 1;
+  oneof look {
+    string path = 2; // In the repository, and never a path of the disk.
+    string search = 3;
+  }
+}
+
+message CheckMemoryEntryResponse {
+  string text = 1;
+  string branch = 2;
+  google.protobuf.Timestamp known_since = 3; // The time of the commit.
+  bool truncated = 4;
+}
+
+message GetMemoryTidyStatusRequest {}
+
+message GetMemoryTidyStatusResponse {
+  uint32 changed_entries = 1;
+  uint32 changed_levels = 2;
+  uint32 runs = 3; // An estimate from the size of the pages.
+  uint32 repositories = 4;
+  uint32 repositories_with_folder = 5; // On this Worker.
+  uint32 min_changes = 6;
+  // The Automation that the form shows and that `memory tidy` creates.
+  AutomationSpec spec = 7;
+}

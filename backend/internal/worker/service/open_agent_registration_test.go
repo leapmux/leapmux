@@ -83,7 +83,7 @@ func TestOpenAgent_RegistersTheStartupBeforeTheRowIsVisible(t *testing.T) {
 		beforeCommitStatus, _, _, trackedBeforeCommit = svc.AgentStartup.status(params.ID)
 		return nil
 	}
-	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, w)
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
 	require.NotEmpty(t, createdID)
@@ -111,8 +111,10 @@ func TestOpenAgent_ReleasesTheStartupWhenTheRowCannotBeCreated(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 
 	require.Len(t, w.errors, 1)
@@ -140,7 +142,9 @@ func TestOpenAgent_ReleasesTheStartupWhenTheNativeSessionIsAlreadyOpen(t *testin
 
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: workingDir, AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: workingDir, AgentProvider: provider,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session-a1"},
 	}, w)
 
@@ -172,7 +176,7 @@ func TestOpenAgent_RetriesTheCreatedRowReadWithoutClientRetry(t *testing.T) {
 		svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 			return nil, errors.New("test prevents process startup")
 		}
-		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{WorkingDir: t.TempDir()}, w)
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: t.TempDir()}}, w)
 		require.Empty(t, w.rejections())
 		require.Len(t, w.responsesSnapshot(), 1)
 		assert.Equal(t, int32(1), failures.Load())

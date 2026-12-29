@@ -840,6 +840,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:      "configures Worker-wide model pricing overrides, not a tab or workspace",
 		leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:         "refreshes Worker-wide provider quota snapshots, not a tab or workspace",
 		leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure:        "refreshes the Worker-wide model catalog, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure:          "configures account-wide launch defaults, not a tab or workspace",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {

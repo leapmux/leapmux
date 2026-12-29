@@ -11,7 +11,9 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 )
 
 func TestControlRequestStore_BlockingLifecycleAndUnifiedListing(t *testing.T) {
@@ -104,6 +106,39 @@ func TestControlRequestStore_BlockingLifecycleAndUnifiedListing(t *testing.T) {
 	assert.False(t, store.hasBlocking("agent-1"))
 }
 
+func TestBlockingControlRecord_SameRequest(t *testing.T) {
+	t.Parallel()
+	first, second := new(spantrack.Call), new(spantrack.Call)
+	first.SetRow(5)
+	for _, tc := range []struct {
+		name      string
+		record    blockingControlRecord
+		sourceSeq int64
+		call      *spantrack.Call
+		want      bool
+	}{
+		{"the same call", blockingControlRecord{call: first}, 5, first, true},
+		{"another call without a row yet", blockingControlRecord{call: first}, 0, second, false},
+		{"the call ended", blockingControlRecord{call: first}, 0, nil, true},
+		{"the call ended, and the provider states its row", blockingControlRecord{call: first}, 5, nil, true},
+		{"the call ended, and the provider states another row", blockingControlRecord{call: first}, 6, nil, false},
+		{"the call starts later", blockingControlRecord{}, 5, first, true},
+		{"the call of the stated row", blockingControlRecord{SourceSeq: 5}, 5, first, true},
+		{"another call than the one of the stated row", blockingControlRecord{SourceSeq: 4}, 5, first, false},
+		{"the same stated row", blockingControlRecord{SourceSeq: 5}, 5, nil, true},
+		{"another stated row", blockingControlRecord{SourceSeq: 5}, 6, nil, false},
+		{"nobody knows the call, and the program states none", blockingControlRecord{call: unknownCall}, 0, nil, true},
+		{"nobody knew the call, and it runs", blockingControlRecord{call: unknownCall}, 5, first, false},
+		{"nobody knew the call, and the provider states a row", blockingControlRecord{call: unknownCall}, 5, nil, false},
+		{"still nobody knows the call", blockingControlRecord{call: unknownCall}, 0, unknownCall, true},
+		{"nobody knows the call any more", blockingControlRecord{call: first}, 0, unknownCall, false},
+	} {
+		assert.Equal(t, tc.want, tc.record.sameRequest(agent.ControlRequest{SourceSeq: tc.sourceSeq}, tc.call), tc.name)
+	}
+	assert.False(t, blockingControlRecord{call: first, Plan: "a"}.sameRequest(agent.ControlRequest{SourceSeq: 5, Plan: "b"}, first), "another plan")
+	assert.Zero(t, unknownCall.Row())
+}
+
 type failingControlDBTX struct {
 	db.DBTX
 }
@@ -155,6 +190,35 @@ func TestControlRequestStore_EdgeCasesAndErrorPropagation(t *testing.T) {
 			AgentID: "agent-1", RequestID: "req-zero", ClaimToken: "claim-zero",
 		})
 		assert.False(t, populated.CreatedAt.IsZero(), "zero CreatedAt must populate a non-zero timestamp")
+	})
+
+	t.Run("upsertBlocking keeps the lost row for the same claim", func(t *testing.T) {
+		t.Parallel()
+		var store controlRequestStore
+		first, second := new(spantrack.Call), new(spantrack.Call)
+		first.SetRow(5)
+		record := blockingControlRecord{AgentID: "agent-1", RequestID: "req-1", SpanID: "c1", ClaimToken: "claim-1", call: first}
+		store.upsertBlocking(record)
+		assert.False(t, store.beginCall("agent-1", "c2", second), "another call ID")
+		assert.False(t, store.beginCall("agent-1", "c1", first), "the call of the request")
+		assert.True(t, store.beginCall("agent-1", "c1", second), "the prompt stated the first call")
+		record.call = nil
+		repeated := store.upsertBlocking(record)
+		assert.Equal(t, int64(5), repeated.lostRow, "the user still needs a new claim")
+		assert.Zero(t, repeated.sourceRow())
+		record.ClaimToken = "claim-2"
+		assert.Zero(t, store.upsertBlocking(record).lostRow, "nobody saw a prompt under the new claim")
+	})
+
+	t.Run("upsertBlocking keeps the instance of the program for the same claim", func(t *testing.T) {
+		t.Parallel()
+		var store controlRequestStore
+		upsert := func(instanceID, claimToken string) string {
+			return store.upsertBlocking(blockingControlRecord{AgentID: "agent-1", RequestID: "req-1", InstanceID: instanceID, ClaimToken: claimToken}).InstanceID
+		}
+		assert.Equal(t, "instance-1", upsert("instance-1", "claim-1"))
+		assert.Equal(t, "instance-1", upsert("", "claim-1"))
+		assert.Equal(t, "claim-2", upsert("", "claim-2"), "a new request without an instance gets its first claim")
 	})
 
 	t.Run("returned payload clones isolate stored bytes", func(t *testing.T) {

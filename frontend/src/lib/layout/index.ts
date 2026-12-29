@@ -64,7 +64,9 @@ export {
   type LayoutTab,
   type LayoutWorkspace,
   nodeFromProto,
+  sliceLayoutState,
   tabFromProto,
+  withArchivedLayouts,
   workspaceFromProto,
 } from './state'
 

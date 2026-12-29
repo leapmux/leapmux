@@ -32,14 +32,18 @@ func (svc *Service) resumeControlResponseFinalization(ctx context.Context, answe
 	return resumeControlDelivery(answer.State, func() error { return svc.finalizeControlResponse(ctx, answer) })
 }
 
-func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlResponseAnswer) (controlResponsePlan, error) {
-	meta := completeControlRequestMetadata(controlResponseRequestMetadata{
+// storedAnswerRequestMetadata is the metadata of the request that a stored answer is for.
+func storedAnswerRequestMetadata(answer db.ControlResponseAnswer) controlResponseRequestMetadata {
+	return completeControlRequestMetadata(controlResponseRequestMetadata{
 		RequestID: answer.RequestID, ClaimToken: answer.ClaimToken,
 		AgentSessionID: answer.AgentSessionID, Payload: answer.RequestPayload,
 		SourceSeq: answer.SourceSeq, NonBlocking: answer.NonBlocking,
 		Exists: len(answer.RequestPayload) > 0,
 	})
-	plan := resolveControlResponsePlan(registry.Plugin(answer.AgentProvider), meta, answer.ResponseContent, nil)
+}
+
+func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlResponseAnswer) (controlResponsePlan, error) {
+	plan := resolveControlResponsePlan(registry.Plugin(answer.AgentProvider), storedAnswerRequestMetadata(answer), answer.ResponseContent, nil)
 	if len(answer.PlanApprovalSettings) != 0 {
 		plan.settings = &leapmuxv1.PlanApprovalSettings{}
 		if err := protojson.Unmarshal(answer.PlanApprovalSettings, plan.settings); err != nil {
@@ -53,6 +57,7 @@ func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlRe
 	plan.resolution.Content = answer.ResolvedContent
 	plan.resolution.FollowUp = agent.ControlFollowUp{Kind: answer.FollowUpKind, Text: answer.FollowUp}
 	plan.controlDecision = storedControlDecision(answer)
+	plan.byLeapMux = answer.ByLeapmux
 	return plan, nil
 }
 
@@ -80,6 +85,21 @@ func storedControlDecision(answer db.ControlResponseAnswer) *leapmuxv1.ControlDe
 	return decision
 }
 
+func decodeStoredControlPrompt(answer db.ControlResponseAnswer) *leapmuxv1.ControlPrompt {
+	if len(answer.Prompt) == 0 {
+		return nil
+	}
+	prompt := &leapmuxv1.ControlPrompt{}
+	if err := proto.Unmarshal(answer.Prompt, prompt); err != nil {
+		slog.Warn("could not decode the stored control prompt", "agent_id", answer.AgentID, "request_id", answer.RequestID, "error", err)
+		return nil
+	}
+	if prompt.GetKind() == nil {
+		return nil
+	}
+	return prompt
+}
+
 // finalizeControlResponse commits the transcript, cancellation, and completion in one transaction.
 // Provider delivery occurs before this function. No database transaction waits for provider output.
 func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.ControlResponseAnswer) error {
@@ -99,12 +119,19 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 		if answer.ReservedSeq <= 0 {
 			return fmt.Errorf("control response %q has a non-positive reserved sequence %d", answer.RequestID, answer.ReservedSeq)
 		}
-		prompt := controlRequestPrompt(svc.Queries, svc.Agents.Registry().Plugin(provider), agentID, plan.requestMeta.controlRequest())
+		prompt := decodeStoredControlPrompt(answer)
+		if prompt == nil {
+			prompt = controlRequestPrompt(svc.Queries, svc.Agents.Registry().Plugin(provider), agentID, plan.requestMeta.controlRequest())
+		}
 		content, err := controlResponseMessageContent(plan, prompt)
 		if err != nil {
 			return err
 		}
-		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
+		// The timeline of the chat shows the answers of the user, and it reads each one as an action of
+		// the user. An answer of LeapMux is neither.
+		if !answer.ByLeapmux {
+			content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
+		}
 		prepared := svc.Output.prepareMessageWithSpanLines(
 			agentID,
 			provider,
@@ -227,8 +254,13 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			}
 		}
 	}
-	// Every subscriber must retire the response, even if its provider request disappeared earlier.
-	publication.enqueueCancellation(svc.Output, agentID, answer.RequestID, answer.ClaimToken)
+	// Every subscriber must retire the response, even if its provider request disappeared earlier. No
+	// subscriber has a request that LeapMux answered before the user could see it.
+	if !answer.ByLeapmux || st.showsControl(answer.RequestID, answer.ClaimToken) {
+		publication.enqueueCancellation(svc.Output, agentID, answer.RequestID, answer.ClaimToken)
+	} else {
+		st.forgetHiddenControl(answer.RequestID, answer.ClaimToken)
+	}
 	if write != nil {
 		svc.Output.publishMessageWrite(*write, seq)
 	}

@@ -1,0 +1,213 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { AvailableAgentProviderSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentProvider, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { memoryMachine, memoryMachines, memoryWorkerRpc } from '~/test-support/fakeMemoryWorker'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { idle, openLevel, renderMemoryView, type } from '~/test-support/memoryView'
+import { roleView } from '~/test-support/roles'
+
+vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: string) => id } }))
+// oxlint-disable-next-line eslint/no-use-before-define -- Providers are read after module setup.
+vi.mock('~/api/workerRpc', () => memoryWorkerRpc(() => PROVIDERS))
+const { MemoryDialog } = await import('./MemoryDialog')
+const { createMemoryStore } = await import('~/stores/memory.store')
+const parts = { MemoryDialog, createMemoryStore }
+
+const CLAUDE: MessageInitShape<typeof AvailableAgentProviderSchema> = {
+  provider: AgentProvider.CLAUDE_CODE,
+  optionGroups: [
+    { id: 'model', label: 'Model', mutable: true, options: [{ id: 'opus', name: 'Opus' }, { id: 'haiku', name: 'Haiku' }] },
+    { id: 'effort', label: 'Effort', mutable: true, options: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+    { id: 'permissionMode', label: 'Permission Mode', mutable: true, options: [{ id: 'auto', name: 'Auto Mode' }] },
+  ],
+  permissionPresets: [{ kind: PermissionPresetKind.SMART, options: { permissionMode: 'auto' } }],
+}
+const CODEX: MessageInitShape<typeof AvailableAgentProviderSchema> = {
+  provider: AgentProvider.CODEX,
+  optionGroups: [
+    { id: 'model', label: 'Model', mutable: true, options: [{ id: 'gpt-6.2', name: 'GPT-6.2' }] },
+    { id: 'effort', label: 'Effort', mutable: true, options: [{ id: 'xhigh', name: 'Extra High' }] },
+    { id: 'service_tier', label: 'Fast Mode', mutable: true, options: [{ id: 'fast', name: 'On' }] },
+  ],
+}
+let PROVIDERS: MessageInitShape<typeof AvailableAgentProviderSchema>[] = [CLAUDE, CODEX]
+
+beforeEach(() => {
+  setStorageAccountForTests('user-1')
+  PROVIDERS = [CLAUDE, CODEX]
+})
+
+afterEach(() => {
+  cleanup()
+  memoryMachines.clear()
+  vi.clearAllMocks()
+})
+
+describe('RoleView and repository roles in MemoryDialog', () => {
+  it('shows a user role with three agents, numbers, When to use it, limits summary, and unavailable reasons', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.giveRole('reviewer', {
+      name: 'Reviewer',
+      whenToUse: 'A second opinion on a plan or a large diff.',
+      instructions: 'Report only defects that you can prove in the code.',
+      agents: [
+        {
+          provider: AgentProvider.CODEX,
+          model: 'gpt-6.2',
+          effort: 'xhigh',
+          options: { service_tier: 'fast' },
+          workers: ['gpu-*'],
+          systems: ['linux'],
+        },
+        {
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'opus',
+          effort: 'high',
+          permissions: { case: 'permissionMode', value: 'auto' },
+        },
+        {
+          provider: AgentProvider.ANTIGRAVITY_CLI,
+          effort: 'high',
+        },
+      ],
+    }, { allowedHere: [false, true, true] })
+
+    await renderMemoryView(parts, { level: 'role:reviewer' })
+    await settleWorkerReplies()
+
+    expect(screen.getByText('When to use it')).toBeVisible()
+    expect(screen.getByText('A second opinion on a plan or a large diff.')).toBeVisible()
+    expect(screen.getByTestId('role-view-agent-0')).toHaveTextContent('1')
+    expect(screen.getByTestId('role-view-agent-0')).toHaveTextContent('Not for mac-mini')
+    expect(screen.getByTestId('role-view-agent-0')).toHaveTextContent('Only on gpu-*, Linux · Fast Mode: On')
+    expect(screen.getByTestId('role-view-agent-1')).toHaveTextContent('2')
+    expect(screen.getByTestId('role-view-agent-1')).toHaveTextContent('Claude Code · Opus · High · Auto Mode')
+    expect(screen.getByTestId('role-view-agent-2')).toHaveTextContent('3')
+    expect(screen.getByTestId('role-view-agent-2')).toHaveTextContent('Not installed on mac-mini')
+  })
+
+  it('shows repository roles under Roles in payments-api, hides edit/delete/add controls, and opens the file', async () => {
+    PROVIDERS = [CLAUDE]
+    const machine = memoryMachine('mac-mini')
+    const openFile = vi.fn()
+    const repoPath = '/repo/payments-api/.leapmux/conf/roles.yaml'
+    machine.giveRepositoryRoles('/repo/payments-api', {
+      path: repoPath,
+      repository: 'github.com/acme/payments-api',
+    }, [
+      roleView('repository:Release notes', {
+        name: 'Release notes',
+        whenToUse: 'Write the notes of a release from its commits.',
+        instructions: 'Read the commits since the last tag.',
+        agents: [
+          { provider: AgentProvider.CLAUDE_CODE, model: 'haiku', effort: 'low', permissions: { case: 'permissionPreset', value: PermissionPresetKind.SMART } },
+          { provider: AgentProvider.CODEX, model: 'gpt-6.2', effort: 'low' },
+        ],
+      }, { allowedHere: [true, true] }),
+    ])
+
+    const { onClose } = await renderMemoryView(parts, {}, {
+      activeFolder: () => ({ workerId: 'mac-mini', directory: '/repo/payments-api' }),
+      openFile,
+    })
+    await settleWorkerReplies()
+
+    expect(screen.getByTestId('memory-repo-roles-header')).toHaveTextContent('Roles in payments-api')
+    await openLevel('Release notes')
+    await settleWorkerReplies()
+
+    expect(screen.getByRole('heading', { name: 'Release notes' })).toBeVisible()
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'From .leapmux/conf/roles.yaml in acme/payments-api')).toBeVisible()
+    expect(screen.getByText('Write the notes of a release from its commits.')).toBeVisible()
+    expect(screen.getByText('This role has no memory of its own. What its agents learn goes to the repository.')).toBeVisible()
+    expect(screen.getByTestId('role-view-agent-1')).toHaveTextContent('Not installed on mac-mini')
+
+    expect(screen.queryByRole('button', { name: 'Edit Role…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add Entry' })).toBeNull()
+    expect(screen.queryByTestId('memory-level-more')).toBeNull()
+    expect(screen.queryByTestId('memory-search')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('memory-open-roles-file'))
+    await idle()
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(openFile).toHaveBeenCalledWith('mac-mini', repoPath, '/repo/payments-api')
+  })
+
+  it('hides the repository group without a file, and shows a fault row without hiding user roles', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.giveRole('on-call', { name: 'On call' })
+
+    const view1 = await renderMemoryView(parts, {}, {
+      activeFolder: () => ({ workerId: 'mac-mini', directory: '/repo/no-file' }),
+    })
+    await settleWorkerReplies()
+    expect(screen.queryByTestId('memory-repo-roles-header')).toBeNull()
+    view1.unmount()
+
+    machine.giveRepositoryRoles('/repo/payments-api', {
+      path: '/repo/payments-api/.leapmux/conf/roles.yaml',
+      repository: 'github.com/acme/payments-api',
+      fault: 'line 7: unknown key "modle"',
+    }, [])
+
+    await renderMemoryView(parts, {}, {
+      activeFolder: () => ({ workerId: 'mac-mini', directory: '/repo/payments-api' }),
+    })
+    await settleWorkerReplies()
+
+    expect(screen.getByTestId('memory-repo-roles-header')).toHaveTextContent('Roles in payments-api')
+    expect(screen.getByTestId('memory-repo-roles-fault')).toHaveTextContent('roles.yaml has a fault in line 7: unknown key "modle".')
+    expect(within(screen.getByTestId('memory-levels')).getByRole('button', { name: 'On call' })).toBeVisible()
+  })
+
+  it('shows a repository role without an empty-search notice when a search query is active', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'Port', text: '5433' })
+    machine.giveRepositoryRoles('/repo/payments-api', {
+      path: '/repo/payments-api/.leapmux/conf/roles.yaml',
+      repository: 'github.com/acme/payments-api',
+    }, [
+      roleView('repository:Release notes', {
+        name: 'Release notes',
+        whenToUse: 'Write the notes of a release from its commits.',
+        instructions: 'Read the commits since the last tag.',
+        agents: [
+          { provider: AgentProvider.CLAUDE_CODE, model: 'haiku', effort: 'low' },
+        ],
+      }, { allowedHere: [true] }),
+    ])
+
+    await renderMemoryView(parts, {}, {
+      activeFolder: () => ({ workerId: 'mac-mini', directory: '/repo/payments-api' }),
+    })
+    await settleWorkerReplies()
+
+    await type(screen.getByLabelText('Search the memory'), 'nonexistent')
+    expect(screen.getByText('No entry contains “nonexistent”.')).toBeVisible()
+
+    // Switching to a repository role with a level search active must show RoleView and no empty-search notice.
+    await openLevel('Release notes')
+    await settleWorkerReplies()
+    expect(screen.getByRole('heading', { name: 'Release notes' })).toBeVisible()
+    expect(screen.getByText('Write the notes of a release from its commits.')).toBeVisible()
+    expect(screen.getByText('Read the commits since the last tag.')).toBeVisible()
+    expect(screen.getByText('This role has no memory of its own. What its agents learn goes to the repository.')).toBeVisible()
+    expect(screen.queryByText(/No entry contains/)).toBeNull()
+    expect(screen.queryByTestId('memory-search')).toBeNull()
+
+    // Switching to a repository role while searching all levels must also clear everywhere and show RoleView.
+    await openLevel('You')
+    fireEvent.keyDown(screen.getByLabelText('Search the memory'), { key: 'Enter' })
+    await idle()
+    expect(screen.getByRole('heading', { name: 'All Levels' })).toBeVisible()
+
+    await openLevel('Release notes')
+    await settleWorkerReplies()
+    expect(screen.getByRole('heading', { name: 'Release notes' })).toBeVisible()
+    expect(screen.getByText('Write the notes of a release from its commits.')).toBeVisible()
+    expect(screen.queryByText(/No entry contains/)).toBeNull()
+  })
+})

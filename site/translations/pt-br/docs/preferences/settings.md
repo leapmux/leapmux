@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -34,7 +34,7 @@ Você também pode dar a uma configuração da conta um valor diferente em um di
 
 A configuração agora mostra **Overridden on this device**. Para usar novamente o valor da sua conta, clique em **Reset** abaixo da configuração.
 
-As categorias **Account**, **Apps** e **Keyboard Shortcuts** sempre se aplicam à conta inteira. Não é possível definir valores diferentes para elas em um único dispositivo.
+As categorias **Account**, **Apps**, **Agents**, **Memory** e **Keyboard Shortcuts** sempre se aplicam à conta inteira. Não é possível definir valores diferentes para elas em um único dispositivo.
 
 Quando você exclui os dados do site em um navegador, também exclui os valores desse dispositivo. Os valores da sua conta permanecem.
 
@@ -50,6 +50,7 @@ Quando você exclui os dados do site em um navegador, também exclui os valores 
 | **Terminal theme** | Conta | **Default (Dimidium)**, **Dark** | Define as cores dos terminais. **Match UI** segue o tema do aplicativo. |
 | **Syntax theme** | Conta | **Match UI** | Define as cores do código em chats, diffs e arquivos. |
 | **Diff view** | Conta | **Unified** | Mostra um diff em uma coluna (**Unified**) ou em duas colunas (**Side by side**), em um chat e em uma aba de arquivo que você abre. Uma aba de arquivo que já está aberta mantém o layout. |
+| **Compact indentation** | Conta | Desativada | Recua cada nível das árvores das barras laterais em 8 pixels, em vez de 16, para que os títulos longos tenham mais espaço. |
 | **Custom UI fonts** | Conta | Desativada | Usa as suas próprias fontes no aplicativo. |
 | **UI font stack** | Conta | Vazia | Lista essas fontes. Aparece quando **Custom UI fonts** está ativada. |
 | **Custom monospace fonts** | Conta | Desativada | Usa as suas próprias fontes em terminais e código. |
@@ -101,9 +102,23 @@ Você também pode mudar essas configurações onde as usa:
 
 ## Agentes (Agents) {#agents}
 
-Esta categoria verifica se cada agente de programação consegue iniciar em cada uma das suas máquinas (**Agents on your Workers**).
+Esta categoria define o agente, o modelo, o nível de esforço e as permissões padrão para novos agentes e verifica se cada agente de programação consegue iniciar nas suas máquinas.
 
-{{< screenshot src="preferences-agents" alt="Painel Agents em Preferences mostrando uma máquina online com o Claude Code pronto, o Codex sem login (com a dica e os detalhes expandidos), uma lista Not installed e uma máquina offline" caption="Expanda uma máquina online para verificar os agentes instalados nela e ver o que impede um deles de iniciar." >}}
+{{< screenshot src="preferences-agents" alt="Painel Agents em Preferences mostrando Launch defaults na parte superior, com linhas para New agent tabs, Agents that an agent opens e New automations, seguido por Agents on your Workers com uma máquina online e uma máquina offline" caption="Defina os padrões de inicialização na parte superior e expanda uma máquina online abaixo para verificar os agentes instalados nela." >}}
+
+### Padrões de inicialização {#launch-defaults}
+
+**Launch defaults** define o agente, o modelo, o nível de esforço e as permissões iniciais para novos agentes em todas as suas máquinas. Suas máquinas armazenam esses valores no armazenamento compartilhado da conta; por isso, uma máquina precisa estar online para alterá-los. Consulte [Padrões de inicialização](/docs/agents/permissions/#launch-defaults).
+
+| Configuração | Padrão | O que faz |
+| --- | --- | --- |
+| **New agent tabs** | Permissões **Smart** | Define o agente, o modelo, o nível de esforço e as permissões padrão dos agentes que você abre pelo launcher ou com `leapmux agent open`. |
+| **Agents that an agent opens** | Permissões **Smart** | Define os padrões dos agentes filhos e revisores que outro agente abre. |
+| **New automations** | Permissões **Smart** | Pré-preenche o agente, o modelo, o nível de esforço e as permissões no formulário **New Automation**. As automações existentes não mudam. |
+
+Cada linha oferece um seletor opcional de agente e modelo, um controle opcional de nível de esforço (ativado depois que um agente é escolhido) e permissões **Agent’s Default**, **Smart** ou **Bypass**. Quando duas ou mais máquinas estão online, **Models from** permite inspecionar modelos de outra máquina. Programas sem um modo **Smart** começam no próprio padrão quando **Smart** está selecionado.
+
+### Agentes nos seus Workers {#agents-on-your-workers}
 
 - Expanda uma máquina online para verificar os agentes instalados nela ou clique em **Check All** para verificar todas as máquinas online.
 - Cada linha de agente mostra se ele está pronto, bem como a versão, o alias do shell ou os caminhos dos executáveis, o estado de login, as variáveis de ambiente relevantes, os modelos disponíveis e uma dica quando algo o bloqueia.
@@ -111,6 +126,16 @@ Esta categoria verifica se cada agente de programação consegue iniciar em cada
 
 Uma verificação inicia o programa de cada agente e o encerra em seguida, sem enviar nenhuma mensagem a um modelo. A verificação do Hermes pode iniciar o gateway dele, que permanece em execução depois disso.
 
+## Memória (Memory) {#memory}
+
+Estas configurações controlam a [memória compartilhada](/docs/workspace/shared-memory/) dos seus agentes. Elas ficam nas suas máquinas; por isso, uma máquina precisa estar online para que você possa alterá-las. Elas se aplicam à conta inteira.
+
+| Configuração | Padrão | O que faz |
+| --- | --- | --- |
+| **Shared memory** | Desativada | Dá uma única memória aos agentes no LeapMux. Quando ela está ativada, o Claude Code, o Codex e o Muse Code são iniciados no LeapMux sem a memória nativa deles. |
+| **Their own memories** | | Importa as anotações que os programas de agentes mantêm nas suas máquinas ou um arquivo exportado. |
+| **Where LeapMux keeps it** | | Mostra cada máquina e se a cópia dela está atualizada. |
+| **Entries** | | Abre a memória. |
 ## Ferramentas de desenvolvedor (Developer Tools) {#developer-tools}
 
 Esta categoria instala duas coisas em cada uma das suas máquinas:

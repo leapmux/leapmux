@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { createEmptyWorkspaceViaUI, openAppAs } from './helpers/ui'
+import { createEmptyWorkspace, openAppAs } from './helpers/ui'
 
 test.describe('Worker Registration', () => {
   // In dev mode, the worker is auto-registered with name "Local".
@@ -11,10 +11,9 @@ test.describe('Worker Registration', () => {
     // in the new workspace launcher. The initial onMount fetch should find it.
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New Workspace..." is an item inside it and the accessible name this
-    // used to click no longer exists on any button.
-    await createEmptyWorkspaceViaUI(page)
+    // Through the shared helper: the section header's `+` is a menu now, and
+    // "New Workspace" opens the launcher without a workspace.
+    await createEmptyWorkspace(page)
 
     // The initial fetch on mount should find the worker (already online).
     // Verify the worker name appears in the dropdown (dev mode uses "Local")
@@ -24,10 +23,9 @@ test.describe('Worker Registration', () => {
   test('should refresh worker list when clicking refresh button', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New Workspace..." is an item inside it and the accessible name this
-    // used to click no longer exists on any button.
-    await createEmptyWorkspaceViaUI(page)
+    // Through the shared helper: the section header's `+` is a menu now, and
+    // "New Workspace" opens the launcher without a workspace.
+    await createEmptyWorkspace(page)
 
     // Wait for initial load to find the worker, then open the worker menu to click Refresh Workers.
     const workerTrigger = page.getByTestId('worker-select-menu-trigger')
@@ -42,10 +40,9 @@ test.describe('Worker Registration', () => {
   test('should not spin refresh button when selecting a directory', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New Workspace..." is an item inside it and the accessible name this
-    // used to click no longer exists on any button.
-    await createEmptyWorkspaceViaUI(page)
+    // Through the shared helper: the section header's `+` is a menu now, and
+    // "New Workspace" opens the launcher without a workspace.
+    await createEmptyWorkspace(page)
 
     // Wait for initial load to find the worker, then open the folder picker to mount the directory tree.
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
@@ -70,10 +67,9 @@ test.describe('Worker Registration', () => {
   test('should show updated worker list when dialog is re-opened', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New Workspace..." is an item inside it and the accessible name this
-    // used to click no longer exists on any button.
-    await createEmptyWorkspaceViaUI(page)
+    // Through the shared helper: the section header's `+` is a menu now, and
+    // "New Workspace" opens the launcher without a workspace.
+    await createEmptyWorkspace(page)
 
     // Wait for initial load
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
@@ -82,7 +78,7 @@ test.describe('Worker Registration', () => {
     await expect(page.getByTestId('draft-tab')).toHaveCount(0)
 
     // Re-open the dialog
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
 
     // The re-mount fetch should find the worker
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')

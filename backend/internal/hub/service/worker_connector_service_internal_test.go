@@ -60,8 +60,8 @@ func newInventoryTestEnv(t *testing.T) *inventoryTestEnv {
 	bobUID := userid.MustNew(bob.ID)
 	wAlice := storetest.SeedWorker(t, st, alice.ID)
 	wBob := storetest.SeedWorker(t, st, bob.ID)
-	aliceWS := storetest.SeedWorkspace(t, st, alice.ID, "alice-ws")
-	bobWS := storetest.SeedWorkspace(t, st, bob.ID, "bob-ws")
+	aliceWS := storetest.SeedWorkspace(t, st, alice.ID)
+	bobWS := storetest.SeedWorkspace(t, st, bob.ID)
 	for _, item := range []struct {
 		uid userid.UserID
 		ws  string

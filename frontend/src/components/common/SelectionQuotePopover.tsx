@@ -4,7 +4,7 @@ import type { SelectionDestination } from './selectionDestination'
 import type { ToolbarAnchor, ToolbarBox } from './selectionToolbarPlacement'
 import type { LineRange } from '~/lib/linkFragments'
 import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
-import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show, untrack, useContext } from 'solid-js'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
   escapeMarkdownProse,
@@ -23,6 +23,7 @@ import { attachTapSelect } from '~/lib/tapSelect'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { SelectionActions } from './SelectionActions'
+import { SelectionCommentContext } from './selectionComment'
 import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
 import { boxesIntersect, placeSelectionToolbar, visibleBand } from './selectionToolbarPlacement'
@@ -142,6 +143,7 @@ function textToolbarAnchor(anchor: TextAnchor, lastRect: DOMRect): ToolbarAnchor
 export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.Element {
   let wrapperRef!: HTMLDivElement
   let popoverRef: HTMLDivElement | undefined
+  const commentContext = useContext(SelectionCommentContext)
   const [elementSelection, setElementSelection] = createSignal<{
     source: HTMLElement
     trigger: HTMLElement
@@ -496,13 +498,18 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     })
   })
 
-  const handleAction = (action: SelectionAction, event: MouseEvent) => {
+  const handleAction = (action: SelectionAction | 'comment', event: MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
     if (activeSource() === 'lines') {
       const lineExcerpt = props.selectedLineExcerpt
       if (!lineExcerpt) {
         hidePopover()
+        return
+      }
+      if (action === 'comment') {
+        if (commentContext?.()?.start(lineExcerpt.lines, lineExcerpt.beforeChange === true))
+          dismissLineSelection()
         return
       }
       const excerpt = [
@@ -564,18 +571,27 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       hidePopover()
       return
     }
-    const destination = action === 'copy'
-      ? undefined
-      : props.destination
-    const markdown = action === 'quote' && quoteContext !== undefined
-      ? formatArtifactQuote(excerpt, quoteContext)
-      : formatSelectionExcerpt(excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
     const finishAction = (active = currentTextSelection()) => {
       if (text !== null && sameTextSelection(text.identity, active))
         clearSelectionAndHide(text.selection)
       else
         hidePopover()
     }
+    if (action === 'comment') {
+      // A selection over prose, or over both versions of a diff, has no lines of one version.
+      const source = text?.excerpt.length === 1
+        ? text.excerpt[0]?.source
+        : undefined
+      if (commentContext?.()?.start(source?.lines, source?.beforeChange === true))
+        finishAction()
+      return
+    }
+    const destination = action === 'copy'
+      ? undefined
+      : props.destination
+    const markdown = action === 'quote' && quoteContext !== undefined
+      ? formatArtifactQuote(excerpt, quoteContext)
+      : formatSelectionExcerpt(excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
     if (action === 'copy') {
       const revision = selectionRevision
       void copyTextToClipboard(markdown).then((copied) => {
@@ -772,6 +788,10 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
             destinationTitle={props.destination?.title}
             testId={action => `${action}-selection-button`}
             onAction={handleAction}
+            comment={commentContext?.() && {
+              disabledReason: commentContext()?.disabledReason(),
+              onStart: event => handleAction('comment', event),
+            }}
           />
         </div>
       </Show>

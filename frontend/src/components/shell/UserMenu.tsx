@@ -1,53 +1,120 @@
 import type { Component } from 'solid-js'
 import type { PreferencesDialog } from '~/components/settings/PreferencesDialog'
+import type { MemoryStore } from '~/stores/memory.store'
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
+import { closeMemory, closeNoticeReview, closeQuestion, memoryTarget, noticeTarget, questionTarget } from '~/components/memory/memoryShell'
 import { useAuth } from '~/context/AuthContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { registerTestResetHook } from '~/lib/testResetHooks'
+import { memory } from '~/stores/memory.store'
 import { closePreferences, openPreferences, showPreferencesDialog } from './UserMenuState'
 
-type PreferencesDialogComponent = typeof PreferencesDialog
-type PreferencesDialogLoader = () => Promise<{ PreferencesDialog: PreferencesDialogComponent }>
-
-const defaultPreferencesDialogLoader: PreferencesDialogLoader = () =>
-  import('~/components/settings/PreferencesDialog')
-
-let preferencesDialogLoader: PreferencesDialogLoader = defaultPreferencesDialogLoader
-const [loadedPreferencesDialog, setLoadedPreferencesDialog] = createSignal<PreferencesDialogComponent>()
-let preferencesDialogLoad: Promise<PreferencesDialogComponent> | undefined
-let loadEpoch = 0
-
-function loadPreferencesDialog(): Promise<PreferencesDialogComponent> {
-  const existing = untrack(loadedPreferencesDialog)
-  if (existing)
-    return Promise.resolve(existing)
-  if (preferencesDialogLoad)
-    return preferencesDialogLoad
-  const epoch = loadEpoch
-  const pending = preferencesDialogLoader()
-    .then((mod) => {
-      if (epoch === loadEpoch)
-        setLoadedPreferencesDialog(() => mod.PreferencesDialog)
-      return mod.PreferencesDialog
-    })
-    .finally(() => {
-      if (preferencesDialogLoad === pending)
-        preferencesDialogLoad = undefined
-    })
-  preferencesDialogLoad = pending
-  return pending
+/** A dialog whose module loads with its first opening. */
+function createLazyDialog<T>(defaultLoader: () => Promise<T>) {
+  const [loaded, setLoaded] = createSignal<T>()
+  let loader = defaultLoader
+  let pending: Promise<T> | undefined
+  let epoch = 0
+  return {
+    loaded,
+    load: (): Promise<T> => {
+      const existing = untrack(loaded)
+      if (existing)
+        return Promise.resolve(existing)
+      if (pending)
+        return pending
+      const started = epoch
+      const load = loader()
+        .then((component) => {
+          if (started === epoch)
+            setLoaded(() => component)
+          return component
+        })
+        .finally(() => {
+          if (pending === load)
+            pending = undefined
+        })
+      pending = load
+      return load
+    },
+    reset: (next = defaultLoader) => {
+      epoch++
+      loader = next
+      pending = undefined
+      setLoaded(undefined)
+    },
+  }
 }
+
+/** Load the module of a dialog while the dialog is asked for. A failure closes it with a message. */
+function useLazyDialog(dialog: Pick<ReturnType<typeof createLazyDialog>, 'loaded' | 'load'>, isAsked: () => boolean, name: string, close: () => void): void {
+  createEffect(() => {
+    if (!isAsked() || dialog.loaded())
+      return
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+    dialog.load().catch((err: unknown) => {
+      if (cancelled)
+        return
+      showWarnToast(`Failed to open ${name}: ${formatErrorMessage(err) || 'Unknown error'}`)
+      close()
+    })
+  })
+}
+
+const preferencesDialog = createLazyDialog(async () => (await import('~/components/settings/PreferencesDialog')).PreferencesDialog)
+const memoryDialog = createLazyDialog(async () => (await import('~/components/memory/MemoryDialog')).MemoryDialog)
+const questionDialog = createLazyDialog(async () => (await import('~/components/memory/MemoryQuestionDialog')).MemoryQuestionDialog)
+const noticeReviewDialog = createLazyDialog(async () => (await import('~/components/memory/MemoryNoticeReviewDialog')).MemoryNoticeReviewDialog)
 
 /** Visible for testing. */
-export function _resetPreferencesDialogLoaderForTest(loader?: PreferencesDialogLoader): void {
-  loadEpoch++
-  preferencesDialogLoader = loader ?? defaultPreferencesDialogLoader
-  preferencesDialogLoad = undefined
-  setLoadedPreferencesDialog(undefined)
+export function _resetPreferencesDialogLoaderForTest(loader?: () => Promise<{ PreferencesDialog: typeof PreferencesDialog }>): void {
+  preferencesDialog.reset(loader && (async () => (await loader()).PreferencesDialog))
 }
 
-registerTestResetHook(() => _resetPreferencesDialogLoaderForTest())
+registerTestResetHook(() => {
+  preferencesDialog.reset()
+  memoryDialog.reset()
+  questionDialog.reset()
+  noticeReviewDialog.reset()
+})
+
+/** The memory view, question dialog, and notice review dialog for one account. All close with the account and shell. */
+const MemoryHost: Component<{ store: MemoryStore }> = (props) => {
+  onCleanup(closeMemory)
+  onCleanup(closeQuestion)
+  onCleanup(closeNoticeReview)
+  return (
+    <>
+      <Show when={memoryTarget()}>
+        {target => (
+          <Show keyed when={memoryDialog.loaded()}>
+            {DialogComponent => <DialogComponent store={props.store} target={target()} onClose={closeMemory} />}
+          </Show>
+        )}
+      </Show>
+      {/* Keyed, because the dialog of another question must not keep state from this one. */}
+      <Show keyed when={questionTarget()}>
+        {target => (
+          <Show keyed when={questionDialog.loaded()}>
+            {DialogComponent => <DialogComponent store={props.store} target={target} onClose={closeQuestion} />}
+          </Show>
+        )}
+      </Show>
+      {/* Keyed, so switching notices resets loaded versions and pagination state. */}
+      <Show keyed when={noticeTarget()}>
+        {target => (
+          <Show keyed when={noticeReviewDialog.loaded()}>
+            {DialogComponent => <DialogComponent store={props.store} target={target} onClose={closeNoticeReview} />}
+          </Show>
+        )}
+      </Show>
+    </>
+  )
+}
 
 /**
  * Renders dialogs triggered from the menu. Mount once in a stable parent so
@@ -70,33 +137,25 @@ registerTestResetHook(() => _resetPreferencesDialogLoaderForTest())
 export const UserMenuDialogs: Component = () => {
   const auth = useAuth()
 
-  createEffect(() => {
-    if (!auth.isAuthenticated() || !auth.workerTrustScope() || !showPreferencesDialog())
-      return
-    if (loadedPreferencesDialog())
-      return
-    let cancelled = false
-    onCleanup(() => {
-      cancelled = true
-    })
-    void loadPreferencesDialog().catch((err: unknown) => {
-      if (cancelled)
-        return
-      showWarnToast(`Failed to open Preferences: ${formatErrorMessage(err) || 'Unknown error'}`)
-      closePreferences()
-    })
-  })
+  const hasAccount = () => Boolean(auth.isAuthenticated() && auth.workerTrustScope())
+  useLazyDialog(preferencesDialog, () => hasAccount() && Boolean(showPreferencesDialog()), 'Preferences', closePreferences)
+  useLazyDialog(memoryDialog, () => hasAccount() && Boolean(memory() && memoryTarget()), 'the memory', closeMemory)
+  useLazyDialog(questionDialog, () => hasAccount() && Boolean(memory() && questionTarget()), 'the question', closeQuestion)
+  useLazyDialog(noticeReviewDialog, () => hasAccount() && Boolean(memory() && noticeTarget()), 'the review', closeNoticeReview)
 
   return (
     <Show keyed when={auth.isAuthenticated() && auth.workerTrustScope()}>
       <Show when={showPreferencesDialog()}>
         {category => (
-          <Show keyed when={loadedPreferencesDialog()}>
+          <Show keyed when={preferencesDialog.loaded()}>
             {DialogComponent => (
               <DialogComponent category={category()} onCategory={openPreferences} onClose={closePreferences} />
             )}
           </Show>
         )}
+      </Show>
+      <Show keyed when={memory()}>
+        {store => <MemoryHost store={store} />}
       </Show>
     </Show>
   )

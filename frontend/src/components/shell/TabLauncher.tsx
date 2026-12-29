@@ -5,6 +5,7 @@ import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
+import Lock from 'lucide-solid/icons/lock'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
@@ -23,6 +24,7 @@ import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { themeStore } from '~/lib/themeStore'
+import { accountStore } from '~/stores/accountStore.store'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
@@ -129,7 +131,7 @@ export const TabLauncher: Component<{
   const showVisibleHeading = () => isWelcomeScreen() || isOverlay()
   const headingText = () => {
     if (isWelcomeScreen())
-      return 'Start a Workspace'
+      return 'Start Working'
     if (draft.origin.forkId)
       return 'Fork Agent'
     if (draft.origin.parentTabId)
@@ -564,6 +566,7 @@ export const TabLauncher: Component<{
                       fallback={(
                         <AgentLaunchFields
                           launch={launcher.bind(draft, 'agent')}
+                          launchDefault={draft.forms.agent.resume.trim() ? undefined : accountStore.launchDefaultForNewTab()}
                           editorDisabled={draft.phase !== 'editing'}
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
@@ -682,6 +685,12 @@ export const TabLauncher: Component<{
                   </Match>
                 </Switch>
               </fieldset>
+              <Show when={isWelcomeScreen()}>
+                <p class={css.newWorkspaceNote} data-testid="launcher-new-workspace-note">
+                  <Icon icon={Lock} size="xs" class={css.newWorkspaceNoteIcon} aria-hidden="true" />
+                  <span>Opens in a new workspace. It can use any folder or machine. Only your devices and Workers can read its title.</span>
+                </p>
+              </Show>
               <Show when={launcher.restorableDraft(draft)}>
                 {offer => (
                   <div class={css.restoreChipRow} data-testid="launcher-restore-draft">

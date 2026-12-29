@@ -346,7 +346,7 @@ func TestCreationReplacement_InternalSettingsRelaunchKeepsItsEnclosingCreation(t
 		return result, err
 	}
 	writer := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), WorkingDir: workingDir, Options: map[string]string{agent.OptionIDModel: "opus"}}, writer)
+	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), Launch: &leapmuxv1.AgentLaunch{WorkingDir: workingDir, Options: map[string]string{agent.OptionIDModel: "opus"}}}, writer)
 	require.Empty(t, writer.rejections())
 	select {
 	case opts := <-firstEntered:

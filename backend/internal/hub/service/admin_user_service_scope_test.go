@@ -64,7 +64,7 @@ func TestIssueAPIToken_CannotMintACredentialWiderThanItself(t *testing.T) {
 		return err
 	}
 
-	narrow := mint("admin:read admin:users workspace:read")
+	narrow := mint("admin:read admin:users workspace:read worker:read")
 
 	err := issue(narrow, []string{"tunnel:open"})
 	require.Error(t, err, "a credential must not mint one carrying a permission it does not hold")

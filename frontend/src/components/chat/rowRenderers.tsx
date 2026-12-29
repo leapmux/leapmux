@@ -161,6 +161,7 @@ export function renderRowContent(
           text={row.text}
           attachments={row.attachments}
           sender={row.sender}
+          fromAutomation={row.fromAutomation}
           {...(context !== undefined
             ? { context }
             : {})}

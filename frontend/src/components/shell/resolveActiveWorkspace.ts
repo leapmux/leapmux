@@ -1,3 +1,4 @@
+import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { createWorkspaceStore } from '~/stores/workspace.store'
 
 export interface ResolveActiveWorkspaceArgs {
@@ -5,7 +6,10 @@ export interface ResolveActiveWorkspaceArgs {
   activeWorkspaceId: string | null
   /** The authenticated user ID, if the session has one. */
   userId: string | undefined
-  workspaceState: ReturnType<typeof createWorkspaceStore>['state']
+  /** Every workspace that this browser holds: the live ones, and the loaded archived ones. */
+  workspaces: readonly Pick<Workspace, 'id'>[]
+  /** What the browser knows about the load of the live workspaces. */
+  workspaceState: Pick<ReturnType<typeof createWorkspaceStore>['state'], 'loaded' | 'loading' | 'error'>
   /**
    * The user's most-recently-used workspaces (most recent first), read from
    * browser storage. Empty on a first visit or after the key expired.
@@ -71,7 +75,7 @@ export function resolveActiveWorkspace(args: ResolveActiveWorkspaceArgs): Active
   if (args.sectionsReady === false)
     return { kind: 'keep' }
 
-  const { workspaces } = args.workspaceState
+  const { workspaces } = args
   const active = args.activeWorkspaceId
   const has = (id: string) => workspaces.some(w => w.id === id)
 

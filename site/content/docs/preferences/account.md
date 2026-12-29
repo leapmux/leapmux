@@ -19,7 +19,7 @@ An account is private. Nobody else can open your workspaces, agents, or terminal
 
 A Hub is the server that connects your browsers with your machines.
 
-In solo mode, **Preferences → Account** shows only **Password** and **Sessions**. The sections about email, passkeys, and recovery on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
+In solo mode, **Preferences → Account** shows only **Password** and **Sessions**. The sections about email, passkeys, and the recovery of an account on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
 
 ## Sign in
 
@@ -143,6 +143,7 @@ When a program asks for access, your Hub shows this page in the browser. Check t
 | `terminal:write` | Open terminals and run any command. It includes `terminal:read` and `worker:exec`. |
 | `worker:exec` | Run any program without a terminal. |
 | `agent:write` | Send prompts to your agents, and answer their approval prompts. An agent can then run commands for the app. |
+| `automation:write` | Create and change [Automations](/docs/automations/) that start agents and run commands later, also when the app is not connected. It includes `automation:read` and `worker:exec`. |
 | `file:write` | Create and replace files. It includes `file:read`. |
 | `browser:write` | Act in your browser tabs, and take control of them. |
 | `tunnel:open` | Reach any service in the network of your machine. |

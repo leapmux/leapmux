@@ -3,6 +3,7 @@ package ohmypi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/jsonfield"
@@ -150,6 +151,20 @@ func (ompProvider) PlanApprovalOptions(permissionMode string) map[string]string 
 		return nil
 	}
 	return map[string]string{agent.OptionIDPermissionMode: permissionMode}
+}
+
+// PlanApprovalOptionsPrecedeExit is true: Oh My Pi keeps its approval mode apart
+// from Plan mode, and applying Yolo live before answering Approve ensures the
+// first tool call after plan exit runs without a prompt.
+func (ompProvider) PlanApprovalOptionsPrecedeExit() bool { return true }
+
+// PlanExecutionOptions returns the settings for a fresh Clear Context session
+// executing an approved plan: leave Plan mode for Default, plus any chosen
+// approval mode.
+func (p ompProvider) PlanExecutionOptions(permissionMode string) map[string]string {
+	options := map[string]string{contracts.OhMyPiOptionMode: contracts.OhMyPiModeDefault}
+	maps.Copy(options, p.PlanApprovalOptions(permissionMode))
+	return options
 }
 
 func restartFileIdentity(path string) (string, error) {

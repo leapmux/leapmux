@@ -138,11 +138,12 @@ func newAgent(sink agent.ProviderServices, workingDir string) *Agent {
 	}
 }
 
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput("", content, attachments, nil, true)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput("", providerkit.JoinMemory(input), input.Attachments, nil, true)
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := providerkit.JoinMemory(input), input.Attachments
 	if sessionID == "" {
 		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 	}
@@ -150,7 +151,7 @@ func (a *Agent) SendInputForSession(sessionID, content string, attachments []*le
 }
 
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInput("", request.Content, request.Attachments, &request, request.AttemptID != "")
+	_, err := a.sendInput("", providerkit.JoinMemory(request.Input()), request.Attachments, &request, request.AttemptID != "")
 	return agent.NativeInputReceipt{}, err
 }
 
@@ -517,7 +518,7 @@ func (a *Agent) clearPendingSteers() {
 
 // The Web API has no synchronous Session disposal operation. The Worker
 // replaces the process so reset stops its descendants and retains no old Agent.
-func (a *Agent) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (a *Agent) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }
 
 func (a *Agent) CompactContext() error {
 	a.opMu.Lock()

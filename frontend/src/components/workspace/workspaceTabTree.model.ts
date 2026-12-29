@@ -1,6 +1,6 @@
 /**
  * The pure model behind the sidebar's tab tree: root-anchored flat Places
- * (`Checkout`, `Directory`, `Viewers`, `Pending`), nested child/subagent
+ * (`Checkout`, `Directory`, `Scratch`, `Viewers`, `Pending`), nested child/subagent
  * subtrees, structured cross-context child location buttons, and the fingerprint that
  * decides when the tree rebuilds.
  *
@@ -12,18 +12,18 @@ import type { BuildNotice } from '~/lib/buildComparison'
 import type { PathFlavor } from '~/lib/paths'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
-import type { RepoGitStore } from '~/stores/repoGit'
+import type { DiffStats, RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { buildNoticeLabels } from '~/lib/buildComparison'
 import { comparePinnedFirst } from '~/lib/layout/state'
-import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
+import { basename, cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { cmpStr } from '~/lib/sync/id'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
-import { hasDiffStats, repoGitView } from '~/stores/repoGit'
+import { diffStatsFromRepo, hasDiffStats, repoGitView, repoKey } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
-import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
+import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab, tabScratchId } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
   branchKey,
@@ -33,10 +33,9 @@ import {
   directoryPlaceKey,
   directorySegmentCount,
   disambiguateTrailingSegments,
-  formatGitOriginUrl,
   isLocalRepoKey,
+  repoIdentity,
   repoKeyAndLabel,
-  repoKeyForLocal,
   shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
@@ -50,8 +49,15 @@ import {
  */
 export const NO_BRANCH_LABEL = '(no branch)'
 
+/** How much of the random name of a scratch folder tells it apart from another one. */
+const SCRATCH_NAME_LENGTH = 6
+
+function branchText(branchName: string | null): string {
+  return branchName?.trim() || NO_BRANCH_LABEL
+}
+
 export function checkoutBranchText(branchName: string | null) {
-  return ` · ${branchName?.trim() || NO_BRANCH_LABEL}`
+  return ` · ${branchText(branchName)}`
 }
 
 export function checkoutQualifierText(qualifier: string) {
@@ -122,9 +128,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
       ? t.nativeRootAgentId ?? ''
       : '',
     t.workerId ?? '',
-    isAgentTab(t)
-      ? t.scratchId ?? ''
-      : '',
+    tabScratchId(t),
     t.workingDir ?? '',
     isTerminalTab(t)
       ? t.shellStartDir ?? ''
@@ -143,6 +147,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
     git.repoRoot ?? '',
     git.isWorktree ? '1' : '0',
     git.originUrl ?? '',
+    git.repositoryKey ?? '',
     git.diffStats.added,
     git.diffStats.deleted,
     git.diffStats.untracked,
@@ -233,6 +238,8 @@ export interface CheckoutDescriptor {
   gitToplevel: string
   repoKey: string
   repoLabel: string
+  /** The URL of `origin`, or empty for a repository without one. */
+  originUrl: string
   branchName: string | null
   isWorktree: boolean
   /** Formatted label: `<shortRepo> · <branch>` (with disambiguation if needed). */
@@ -309,11 +316,10 @@ export interface UnavailablePinPlace {
   nodes: TabNode[]
 }
 
-export interface ScratchPlace {
+/** A scratch folder without a repository. `git init` in it makes the place a checkout. */
+export interface ScratchPlace extends DirectoryDescriptor {
   kind: 'scratch'
   key: string
-  workerId: string
-  displayLabel: string
   nodes: TabNode[]
 }
 
@@ -322,6 +328,51 @@ export type PlaceGroup = ScratchPlace | UnavailablePinPlace | CheckoutPlace | Di
 export interface TabTree {
   places: PlaceGroup[]
   roots: TabNode[]
+}
+
+/** The places that a row of their own workspace can show. */
+export type MergeablePlace = CheckoutPlace | DirectoryPlace | ScratchPlace
+
+/**
+ * The place that shares one row with its workspace, or undefined when both levels show. A
+ * workspace with one folder needs no second level.
+ */
+export function mergedPlace(tree: TabTree): MergeablePlace | undefined {
+  const [only, second] = tree.places
+  if (!only || second)
+    return undefined
+  return only.kind === 'checkout' || only.kind === 'directory' || only.kind === 'scratch'
+    ? only
+    : undefined
+}
+
+/** The path of a folder, with the name of its Worker when the account has several. */
+export function directoryTooltipText(dir: DirectoryDescriptor, multiWorker: boolean): string {
+  const workerName = dir.workerLabel || (multiWorker && dir.workerId
+    ? workerInfoStore.getName(dir.workerId) || dir.workerId
+    : '')
+  return workerName
+    ? `${dir.dir} (${workerName})`
+    : dir.dir
+}
+
+/**
+ * What a workspace shows beside its title: the branch, the folder, or "Scratch". Undefined when
+ * the workspace has no single place, and when the title says the same, also when only the name of the
+ * folder is the title. The tooltip of the row has the whole path.
+ */
+export function workspacePlaceText(tree: TabTree, title: string): string | undefined {
+  const place = mergedPlace(tree)
+  if (!place)
+    return undefined
+  const text = place.kind === 'checkout'
+    ? branchText(place.branchName)
+    : place.kind === 'scratch'
+      ? 'Scratch'
+      : place.displayLabel
+  return text === title || (place.kind === 'directory' && basename(place.dir) === title)
+    ? undefined
+    : text
 }
 
 /**
@@ -472,6 +523,19 @@ export function anyTabHasNotification(tabs: readonly Tab[]): boolean {
 }
 
 /**
+ * The changes in the checkout of a place. A pinned checkout without a tab has no fresh status in
+ * the tree, so its counts come from the store, and only after a read that succeeded.
+ */
+export function checkoutPlaceStats(place: CheckoutPlace, store: RepoGitStore): DiffStats | undefined {
+  if (place.nodes.length > 0)
+    return diffStatsFromRepo(place)
+  const repo = store.peek(repoKey(place.workerId, place.gitToplevel))
+  return repo?.gitStatusSeen && !repo.errorHint
+    ? diffStatsFromRepo(repo)
+    : undefined
+}
+
+/**
  * Sum diff stats across all distinct git checkouts touched by `tabs` (roots and
  * nested children alike), deduplicated by `tabBranchKey`.
  */
@@ -482,7 +546,7 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
   let untracked = 0
   for (const t of tabs) {
     const git = repoGitView(t, store)
-    if (!git.originUrl && !git.toplevel && !t.gitToplevel)
+    if (!git.toplevel && !t.gitToplevel)
       continue
     if (!hasDiffStats(git.diffStats))
       continue
@@ -539,6 +603,7 @@ export function childContextFor(
       gitToplevel: tabToplevel,
       repoKey: tabRepo.key,
       repoLabel: tabRepo.label,
+      originUrl: tabGit.originUrl ?? '',
       branchName: branch,
       isWorktree: tabGit.isWorktree ?? false,
       displayLabel,
@@ -595,14 +660,12 @@ function formatPendingLabel(reason: PendingReason, workerName: string): string {
 }
 
 /**
- * Reports whether `tab` lacks a scratch, viewer, git checkout, or directory
+ * Reports whether `tab` lacks a viewer, git checkout, or directory
  * placement and can therefore land in a Pending/Diagnostic Place. Purely reads
  * tab fields without touching `RepoGitStore` so callers inside `createMemo`
  * never trigger lazy store writes.
  */
 export function isPendingCandidateTab(tab: Tab): boolean {
-  if (isAgentTab(tab) && tab.scratchId && tab.workerId)
-    return false
   if (isViewerPlaceTab(tab))
     return false
   if (tab.gitToplevel)
@@ -637,6 +700,7 @@ export function buildTree(
     key: string
     repoKey: string
     repoLabel: string
+    originUrl: string
     branchName: string | null
     workerId: string
     gitToplevel: string
@@ -672,25 +736,20 @@ export function buildTree(
     return cached
   }
 
-  const scratch = new Map<string, ScratchPlace>()
+  // A folder is a scratch folder when any tab of it says so, because a terminal or a file
+  // that opened there later does not know it.
+  const scratchKeys = new Set<string>()
+  for (const tab of tabs) {
+    const dir = tabScratchId(tab)
+      ? effectiveTabDirectory(tab)
+      : ''
+    if (dir)
+      scratchKeys.add(directoryPlaceKey(tab.workerId ?? '', dir))
+  }
   const unavailable: UnavailablePinPlace[] = []
   const pinIds = new Map<string, string[]>()
   for (const root of roots) {
     const tab = root.tab
-    if (isAgentTab(tab) && tab.scratchId && tab.workerId) {
-      const workerId = tab.workerId
-      const key = compositeKey('scratch', workerId)
-      const group: ScratchPlace = scratch.get(key) ?? {
-        kind: 'scratch',
-        key,
-        workerId,
-        displayLabel: `Scratch · ${resolveWorkerDisplayName(workerId, workerInfoFn)}`,
-        nodes: [],
-      }
-      group.nodes.push(root)
-      scratch.set(key, group)
-      continue
-    }
     // 1. Inline viewers (Artifact, Image) always live in the Viewers Place.
     if (isViewerPlaceTab(tab)) {
       viewerNodes.push(root)
@@ -710,6 +769,7 @@ export function buildTree(
           key,
           repoKey: rk.key,
           repoLabel: rk.label,
+          originUrl: git.originUrl ?? '',
           branchName: git.branchLabel || null,
           workerId,
           gitToplevel,
@@ -725,7 +785,7 @@ export function buildTree(
       continue
     }
 
-    // 3. Non-git Directory Place.
+    // 3. Non-git Directory Place, or a scratch folder. `scratchKeys` splits them below.
     const dir = effectiveTabDirectory(tab)
     if (dir) {
       const key = directoryPlaceKey(workerId, dir)
@@ -804,15 +864,21 @@ export function buildTree(
     ids.push(pinId)
     pinIds.set(key, ids)
     if (gitToplevel && !checkouts.has(key)) {
+      const repo = repoIdentity({
+        workerId,
+        repositoryKey: pin.repositoryKey,
+        originUrl: pin.originUrl,
+        root: pin.repoRoot || path,
+        name: pin.repoLabel || path,
+      })
       checkouts.set(key, {
         key,
         workerId,
         gitToplevel,
         nodes: [],
-        repoKey: pin.originUrl || repoKeyForLocal(pin.repoRoot || path),
-        repoLabel: pin.originUrl
-          ? formatGitOriginUrl(pin.originUrl)
-          : pin.repoLabel || path,
+        repoKey: repo.key,
+        repoLabel: repo.label,
+        originUrl: pin.originUrl ?? '',
         isWorktree: !!pin.isWorktree,
         branchName: pin.branchName || null,
       })
@@ -933,6 +999,7 @@ export function buildTree(
         key: c.key,
         repoKey: c.repoKey,
         repoLabel: c.repoLabel,
+        originUrl: c.originUrl,
         shortRepo,
         ...(qualifier
           ? { qualifier }
@@ -960,9 +1027,10 @@ export function buildTree(
     })
 
   // --- Finalize Directory Places ---
-  const dirMeta = [
+  const rawDirectories = [
     ...directories.values(),
-  ].map((d) => {
+  ]
+  const dirMeta = rawDirectories.filter(d => !scratchKeys.has(d.key)).map((d) => {
     const info = workerInfoFn?.(d.workerId)
     const tildified = tildifyForWorker(d.dir, info)
     return { raw: d, info, tildified }
@@ -1019,6 +1087,32 @@ export function buildTree(
       return a.workerId.localeCompare(b.workerId)
     })
 
+  // --- Finalize Scratch Places ---
+  // The Worker chooses the name of a scratch folder, so the name says nothing. It only tells
+  // two scratch folders on one Worker apart.
+  const rawScratch = rawDirectories.filter(d => scratchKeys.has(d.key))
+  const scratchPlaces: ScratchPlace[] = rawScratch.map((raw) => {
+    const info = workerInfoFn?.(raw.workerId)
+    const label = `Scratch · ${resolveWorkerDisplayName(raw.workerId, workerInfoFn)}`
+    const shared = rawScratch.some(other => other !== raw && other.workerId === raw.workerId)
+    return {
+      kind: 'scratch' as const,
+      key: raw.key,
+      workerId: raw.workerId,
+      dir: raw.dir,
+      displayLabel: shared
+        ? `${label}${checkoutQualifierText(basename(raw.dir).slice(0, SCRATCH_NAME_LENGTH))}`
+        : label,
+      homeDir: info?.homeDir ?? '',
+      flavor: workerPathFlavor(info),
+      workerLabel: '',
+      ...(pinIds.has(raw.key)
+        ? { pinIds: pinIds.get(raw.key) }
+        : {}),
+      nodes: raw.nodes,
+    }
+  })
+
   // --- Finalize Viewers Place ---
   const viewerPlaces: ViewersPlace[] = []
   if (viewerNodes.length > 0) {
@@ -1056,7 +1150,7 @@ export function buildTree(
       ...checkoutPlaces,
       ...directoryPlaces,
       // In the order of the tabs, a pin inside one place would move that place.
-      ...[...scratch.values()].toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel) || cmpStr(a.key, b.key)),
+      ...scratchPlaces.toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel) || cmpStr(a.key, b.key)),
       ...unavailable,
       ...viewerPlaces,
       ...pendingPlaces,

@@ -620,3 +620,17 @@ export const agentMessageSender = style({
 })
 
 export const agentMessageSenderText = clippedText
+
+/** What started a run of an Automation. It is data between the paragraphs of the message. */
+export const automationEvent = style({
+  margin: 'var(--space-2) 0',
+  padding: 0,
+  border: 0,
+  background: 'transparent',
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
+  color: 'var(--muted-foreground)',
+})

@@ -1,0 +1,30 @@
+{
+  "_readme": "The limits and the defaults of the Automations. The form, the file of leapmux automation apply, and the Worker use the same ones.",
+  "nameMaxBytes": 128,
+  "instructionMaxBytes": 65536,
+  "eventsMax": 20,
+  "eventTitleMaxChars": 200,
+  "branchPrefixMaxBytes": 200,
+  "commandStartBytes": 1024,
+  "runTextMaxBytes": 16384,
+  "waitAfterRunSeconds": 1800,
+  "unsolvedRunsBeforePause": 3,
+  "failedRunsBeforePause": 3,
+  "settleSeconds": 10,
+  "lateAfterSeconds": 120,
+  "limitStepMaxSeconds": 120,
+  "randomDelay": { "maxSeconds": 3600 },
+  "blockedNoticeSeconds": 3600,
+  "check": {
+    "commandMaxBytes": 16384,
+    "minIntervalSeconds": 60,
+    "maxIntervalSeconds": 86400,
+    "defaultIntervalSeconds": 300,
+    "timeoutSeconds": 60,
+    "outputTailBytes": 4096,
+    "failuresBeforeNotice": 3
+  },
+  "run": { "minMs": 300000, "maxMs": 86400000, "defaultMs": 7200000 },
+  "keepRuns": { "min": 1, "max": 1000, "default": 10 },
+  "shellsWithoutMissingProgram": ["tcsh", "csh", "nu", "xonsh", "elvish"]
+}

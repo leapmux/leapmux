@@ -134,6 +134,12 @@ func (m *systemdManager) definitionUnit(spec LaunchSpec) []byte {
 	// No Restart: a local process failure stays visible through status
 	// until the user restarts it, and nothing fights `stop`.
 	fmt.Fprintf(&b, "Restart=no\n")
+	// Only the process of LeapMux gets SIGTERM, and it stops its agents and
+	// terminals in order. By default, systemd sends SIGTERM to them at the same
+	// moment, and an agent that ends by itself in its work looks like a crash.
+	// When LeapMux ended, systemd kills what is still there at once. Otherwise
+	// one program that ignores SIGTERM holds up the stop until TimeoutStopSec.
+	fmt.Fprintf(&b, "KillMode=mixed\n")
 	// systemd sends SIGKILL when a service outlives TimeoutStopSec after
 	// SIGTERM, so a shutdown that hangs cannot stall a stop, a logout, or a
 	// system shutdown. A unit-less value is in seconds (`man systemd.service`).

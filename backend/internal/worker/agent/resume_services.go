@@ -350,6 +350,24 @@ func (s *resumeServices) UpdateSessionID(sessionID string) {
 	}
 }
 
+func (s *resumeServices) NoteEarlierCompaction() {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.NoteEarlierCompaction()
+	}
+}
+
+func (s *resumeServices) NoteMemoryBlocksLost() {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.NoteMemoryBlocksLost()
+	}
+}
+
+func (s *resumeServices) NoteUntrustedFolder(path string, configuration []string) {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.NoteUntrustedFolder(path, configuration)
+	}
+}
+
 func (s *resumeServices) UpdateSessionHandle(handle string) {
 	if dest := s.admittedServices(false); dest != nil {
 		dest.UpdateSessionHandle(handle)

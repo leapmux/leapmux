@@ -30,14 +30,15 @@ The dotted line is the encrypted channel. It runs through the Hub, but the Hub c
 
 ## What the Hub can and cannot see
 
-In this table, "the Hub" means everybody who can read its memory, its logs, or its database together with its key file.
+In this table, "the Hub" means everybody who can read its RAM, its logs, or its database together with its key file.
 
 | The Hub **can** see | The Hub **cannot** see |
 | --- | --- |
 | Your username, display name, and email address, and the hash of your password | Your chats with agents: prompts, replies, tool calls, and their results |
 | Your sign-ins: the time, the IP address, and the browser or the app | What you type into a terminal, and its output |
 | Your passkeys (public part), linked sign-in providers, connected apps, and their permissions | The content of files and diffs |
-| The titles of your workspaces | The titles of tabs, and the names, paths, and branches of your repositories |
+| The ID, the version number, the time, and a size class of each change of a workspace title or of the shared memory, and which machine made it | The titles of workspaces and tabs, and the names, paths, and branches of your repositories |
+| Whether such a change belongs to a title or to the shared memory | The entries, the instructions, and the roles of the [shared memory](/docs/workspace/shared-memory/) |
 | Your layout: the type, the place, and the Worker of each tab, and the size of tiles and windows | The pages in your browser tabs |
 | Which view a file tab or an artifact tab shows, such as a diff | Your artifacts and their titles |
 | Your Workers: ID, public keys, IP address, online state, and time of the last connection | The name, the host name, and the operating system of a Worker |
@@ -45,7 +46,16 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 | Your account preferences, and which of your clients is active | Your token usage and costs |
 | The time and the size of each encrypted message | The content of any encrypted message |
 
-Workspace titles can reveal more than you expect. Do not put a secret or the name of a confidential project into a title.
+### How LeapMux protects workspace titles
+
+Each of your machines keeps the titles of all your workspaces, and the complete [shared memory](/docs/workspace/shared-memory/). The Hub keeps neither. It only passes changes on: the machine that makes a change seals it for your other machines, and only they can open it. The Hub deletes the sealed change when each machine has it, or after {{< duration account-store-retention >}}. The Hub keeps a change longer when none of the machines that are registered now has it, because a machine that comes back can still need it.
+
+The seal protects the titles and the memory from a Hub that only reads its own RAM, its database, and its traffic. It has these limits:
+
+- **A Hub that acts against you can act as you,** so it can read, change, and delete all of it. Some ways leave no trace: a false time, a false list of deleted workspaces, an old text that comes back, and an incomplete copy.
+- **It can give your machines a false key** for a machine that they never saw before, and then read what they send to it. It can also register a machine of its own in your name, which then gets everything. The app cannot tell you that a key is false. To check a new machine, compare its line `Key SHA-256` of `leapmux daemon worker status` with the output of `leapmux daemon worker cross-worker-pins list` on another machine.
+- **A machine that you removed** keeps the copy that it has. It gets no later change.
+- **Every machine holds everything.** LeapMux stores a chat only on the machine of its agent, but it stores the titles and the memory on all of your machines. The option that [refuses your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) does not change this.
 
 ## What the encryption does not protect you from
 
@@ -55,7 +65,7 @@ The Worker cannot check who opens a channel. The Hub signs you in and tells the 
 - **An administrator of the Hub.** An administrator can reset your password and sign in as you, or issue a token for your account.
 - **Your sign-in provider.** Whoever controls your account at GitHub, Google, or another linked provider can sign in as you.
 - **A stolen session or credential.** Somebody who copies the session cookie of your browser, or the credential file of the `leapmux` command, can act as you until you [end that access](/docs/security/end-access/).
-- **Somebody with access to the Worker machine.** The Worker keeps your conversations and terminal output in a [file without encryption](/docs/security/encryption-and-data/#on-a-worker).
+- **Somebody with access to the Worker machine.** The Worker keeps your conversations and terminal output in a [file without encryption](/docs/security/encryption-and-data/#on-a-worker). This file also holds the titles of all your workspaces and the shared memory.
 
 LeapMux Desktop and the `leapmux` command remove one of these risks. They run the code that you installed, so a Hub cannot send them changed code. The other risks stay.
 
@@ -75,6 +85,7 @@ An agent is a program on the Worker machine. It runs with the operating system a
 
 - It can read and change every file of that account, also outside the folders that you selected. [Permissions](/docs/agents/permissions/) controls when it asks you first.
 - It can read the credentials of that account: SSH keys, Git tokens, the key file of the Worker, and the saved sign-in of the `leapmux` command.
+- It can read the database of the Worker. This database also has the titles of all your workspaces and the whole shared memory, with the entries that your agents on other machines saved.
 - It can become `root` when that account can use `sudo` without a password, or when that account is in the group `docker`.
 - In [solo mode](#solo-mode), it can also connect to the local socket of LeapMux without a sign-in, and is then an administrator.
 
@@ -92,16 +103,19 @@ The first command makes `sudo` forget a password that you typed before. If the s
 In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worker holds one credential for all its tabs, a delegation token, and uses it for these commands. This token acts for the owner of the Worker:
 
 - **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner. A tab can also [read artifacts on another Worker](/docs/workspace/artifacts/#read-from-another-worker), hide them, restore them, and change the title or summary of a group.
-- **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
-- **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal or an agent that it opened cannot do this for it either, on any Worker. But an agent can decide for every agent except the ones that opened it, directly or through another agent: it can answer the prompts and change the permissions of an agent that it opened, and also of an agent that you opened yourself.
-- **It lets an agent open another agent with wider permissions than its own,** such as **Bypass permissions**. The approval prompt of the `leapmux` command is your only chance to refuse this, so do not choose a permission that runs every `leapmux` command without a prompt.
+- **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete your ordinary workspaces. Through the Worker, an agent **can** create, rename, and delete the workspace of an [Automation](/docs/automations/).
+- **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal, an agent, or an Automation that it opened or changed cannot do this for it either, on any Worker. But an agent can decide for every agent except the ones that opened it, directly or through another agent: it can answer the prompts and change the permissions of an agent that it opened, and also of an agent that you opened yourself.
+- **It lets an agent change roles, instructions, memory settings, and launch defaults immediately, with post-change review and restore.** Those commands are not auto-approved by LeapMux, so an agent in **Smart** mode still asks for shell permission first; an agent with **Bypass permissions** applies them right away. Every change posts a review card in [Tabs That Need You](/docs/workspace/attention/) (even while the shared memory is off) with cumulative diffs, earlier versions recoverable for {{< duration account-store-retention >}}, and one-click **Restore** (including restoring entries deleted with a role). An agent cannot dismiss or snooze a review card.
+- **It lets an agent create or change Automations immediately.** An agent can create, edit, pause, or delete any Automation on your Workers — including Automations that you created — and can give an Automation a check command or **Bypass permissions**. A check command runs with your operating system account and without an approval prompt, also when an agent created it; a check that calls `gh` uses your normal `gh` sign-in on that machine. Such a change takes effect before you review it. [Tabs That Need You](/docs/workspace/attention/) shows every **New Automation**, **Changed Automation**, and **Deleted Automation** with its earlier versions so you can see what an agent did and restore an earlier version.
+- **A memory-tidying Automation** has the right to run `leapmux memory check` and `leapmux memory tidy-next` and to inspect entries across all repositories on that Worker. An agent can create such an Automation too. A message from another agent can reach a working tidying run, which holds those rights.
+- **It lets an agent open another agent with wider permissions than its own,** such as **Bypass permissions**. The approval prompt of the `leapmux` command is your only chance to refuse this, so do not choose a permission that runs every `leapmux` command without a prompt. You do not need such a permission for the shared memory: while it is on, LeapMux itself allows a plain `leapmux memory` command, such as `leapmux memory list`. You still see a prompt for a command with a pipe, a variable, the flag `--file`, or a second command. For an agent on a Windows machine, you see each prompt.
 - **It ends** when the last agent or terminal on the Worker closes, or {{< duration access-token >}} after the Worker last renewed it. After you deregister this Worker, the token reaches no other Worker, and nobody can renew it.
 
 These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine, or type into a terminal that you opened. Therefore, do not run `leapmux auth login` with `admin:` permissions under an operating system account that also runs agents.
 
 To keep the agents of your other Workers away from one machine, [turn off their access](/docs/self-hosting/managing-workers/#refuse-your-other-workers) on that machine.
 
-If two projects must not reach each other, give each one its own LeapMux account, and its own Worker under its own operating system account.
+If two projects must not reach each other, give each one its own LeapMux account, and its own Worker under its own operating system account. Two Workers of one account are not enough, because each of them holds the titles and the shared memory of both projects.
 
 ## Solo mode
 
@@ -138,6 +152,12 @@ On a Worker that connects to no other machine, turn the gateway off with `--ssh-
 
 - **Git repositories.** Git can run programs that the file `.git/config` of a repository chooses. When LeapMux reads a repository, it turns off the file system monitor and the external diff programs. It does not turn off filters, and agents and terminals run Git without this protection. So do not open a repository folder that you received as an archive from somebody that you do not trust. A normal `git clone` does not copy this file.
 - **HTML artifacts.** LeapMux shows an HTML artifact without its scripts. When you click **Run Preview**, the script runs in isolation, without the network, your files, or LeapMux. [Artifacts](/docs/workspace/artifacts/) describes the preview.
+- **The shared memory.** An agent that follows the text of a stranger, such as an issue or a web page, can save this text as an entry, and other agents then read it. High-impact changes (such as **You**, **Role**, and **Confirmed** entries) post a review card in [Tabs That Need You](/docs/workspace/attention/). The levels of the memory do not protect an entry from your other agents: an agent that can run commands can also read and change the entries of another repository. Each entry shows which agent wrote it, and you can undo or restore each change for {{< duration account-store-retention >}}. See [Review what agents change](/docs/workspace/shared-memory/#review-what-agents-change).
+- **Repository roles (`.leapmux/conf/roles.yaml`).**
+  - A role in `.leapmux/conf/roles.yaml` can start an agent with **Bypass permissions**, even when someone else wrote the file. LeapMux does not ask for extra confirmation.
+  - The launcher shows the permissions before you start, and `leapmux role get` prints them. `leapmux agent open --role <role>` prints its note only after the agent starts; starts from `leapmux workspace apply`, a fork, or an Automation print no note.
+  - An agent can write `.leapmux/conf/roles.yaml` and then start another agent with a role from it. The approval prompt for that command shows the name of the role, not its permissions.
+- **Automations.** The output of a check command and the text of **Run Now with Text…** reach the agent marked as data. That mark does not protect the agent against an instruction planted in untrusted text, so a check must not print text from strangers. See [Checks and Conditions](/docs/automations/checks/).
 - **Web pages.** A browser tab runs on the Worker machine and reaches the network of that machine. When you sign in there, an agent can read what you send, also [the password](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Related

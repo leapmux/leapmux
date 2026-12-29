@@ -150,10 +150,10 @@ message ResetTunnelsRequest {
 }
 message ShutdownRequest {}
 message InspectLocalBusyWorkRequest {}
-// OpenUserEventsRelay names the user subscription the sidecar should
-// establish. `workspace_ids` is empty for the standard "all my
-// workspaces" subscription; non-empty narrows the filter exactly
-// like the URL-query equivalent on the direct WebSocket path.
+// OpenUserEventsRelay identifies the user subscription the sidecar should
+// establish. `workspace_ids` is empty for the standard "all my active
+// workspaces" subscription (archived workspaces are omitted); non-empty narrows
+// the filter exactly like the URL-query equivalent on the direct WebSocket path.
 //
 // relay_id carries the same ownership claim as the channel relay's (see above), and
 // additionally orders the OPENS: the sidecar force-restarts the user-events relay on

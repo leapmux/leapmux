@@ -2,8 +2,8 @@
 title: "워크트리와 브랜치"
 description: "에이전트마다 Git 워크트리를 따로 쓰고, 작업할 수 있게 준비하고, 브랜치를 전환하거나 만들고, 결과를 커밋하고 푸시하는 방법을 설명합니다."
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 같은 폴더에서 작업하는 두 에이전트는 서로의 파일을 덮어씁니다. 이 페이지에서는 에이전트마다 Git 워크트리를 따로 쓰는 방법, 브랜치를 바꾸는 방법, 작업 결과를 푸시하는 방법을 설명합니다. 작업이 끝나면 [워크트리 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/)를 참고하세요.
@@ -71,7 +71,7 @@ LeapMux는 이러한 파일을 복사하지 않으며, 설정 명령도 실행�
 2. **Switch to Branch…**, **Create New Branch…**, **Create New Worktree…** 중 하나를 선택하세요.
 3. 브랜치를 선택하고 **Apply**를 클릭하세요.
 
-{{< screenshot src="branch-context-menu" alt="사이드바에 있는 체크아웃의 메뉴. New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree와 에이전트 및 셸의 목록이 있습니다." caption="왼쪽 사이드바에 있는 체크아웃의 메뉴." >}}
+{{< screenshot src="branch-context-menu" alt="사이드바에 있는 체크아웃의 메뉴. New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree와 에이전트 및 셸의 목록이 있습니다." caption="왼쪽 사이드바에 있는 체크아웃의 메뉴." >}}
 
 다른 브랜치로 전환하기 전에 변경 사항을 커밋하세요. 커밋하지 않으면 Git이 전환을 거부하거나 변경 사항을 다른 브랜치로 옮깁니다.
 

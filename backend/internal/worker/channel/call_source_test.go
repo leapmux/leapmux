@@ -13,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"google.golang.org/protobuf/proto"
 )
 
 // errorWriter records the code and the message of each error that a dispatch
@@ -47,6 +48,15 @@ func relayCaller() Caller {
 	return caller
 }
 
+// statedRun is the Automation run that worker-A states for a call.
+func statedRun() *leapmuxv1.CallingRun {
+	return &leapmuxv1.CallingRun{
+		Creators: []*leapmuxv1.AutomationAncestor{{AutomationId: "earlier", Name: "One"}, {AutomationId: "automation", Name: "Two"}},
+		CausedBy: []string{"cause", "automation"},
+		AgentIds: []string{"author"},
+	}
+}
+
 // sourceRequest is a request that states source.
 func sourceRequest(source *leapmuxv1.CallSource) *leapmuxv1.InnerRpcRequest {
 	return &leapmuxv1.InnerRpcRequest{Method: "inspect", Source: source}
@@ -71,7 +81,11 @@ func dispatchCapturing(t *testing.T, caller Caller, req *leapmuxv1.InnerRpcReque
 // could state it would claim to be an agent of its choosing.
 func TestDispatcher_RefusesACallSourceOnAChannelThatNoSiblingOpened(t *testing.T) {
 	t.Parallel()
-	source := &leapmuxv1.CallSource{TabId: "agent-on-A", Agents: []*leapmuxv1.CallingAgent{{AgentId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}}
+	source := &leapmuxv1.CallSource{
+		TabId:  "agent-on-A",
+		Agents: []*leapmuxv1.CallingAgent{{AgentId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}},
+		Run:    statedRun(),
+	}
 	callers := map[string]Caller{
 		"the browser":       NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant()),
 		"a local IPC token": LocalAgentCaller(userid.MustNew("user-1")),
@@ -156,6 +170,51 @@ func TestDispatcher_ReadsTheCallSourceOfARelayedCall(t *testing.T) {
 			assert.Equal(t, "user-1", got.UserID.String())
 		})
 	}
+}
+
+// The relaying Worker writes the source with CallSourceOf, and the receiving one reads the same caller from it.
+func TestCallSourceOf_ReachesTheSiblingWorkerInFull(t *testing.T) {
+	t.Parallel()
+	const claude = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	for name, tc := range map[string]struct {
+		tabID  string
+		agents []CallingAgent
+		run    *leapmuxv1.CallingRun
+	}{
+		"an agent of a run": {"agent-on-A", []CallingAgent{
+			{ID: "agent-on-A", Provider: claude, Title: "Fix the flake", WorkspaceID: "workspace-1"}, {ID: "agent-on-C", Provider: claude},
+		}, statedRun()},
+		"an agent without a run":       {"agent-on-A", []CallingAgent{{ID: "agent-on-A", Provider: claude}}, nil},
+		"a terminal of the user":       {"term-on-A", nil, nil},
+		"a quake terminal of an agent": {"", []CallingAgent{{ID: "agent-on-A", Provider: claude}}, statedRun()},
+		"a quake terminal of the user": {"", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			source := CallSourceOf(Caller{SourceTabID: tc.tabID, Agents: tc.agents, Run: tc.run})
+			assert.Equal(t, tc.tabID == "" && tc.agents == nil, source == nil)
+			// The source crosses the wire.
+			request := sourceRequest(source)
+			wire, err := proto.Marshal(request)
+			require.NoError(t, err)
+			request = &leapmuxv1.InnerRpcRequest{}
+			require.NoError(t, proto.Unmarshal(wire, request))
+
+			got, ran := dispatchCapturing(t, relayCaller(), request, &errorWriter{})
+			require.True(t, ran)
+			assert.Equal(t, tc.tabID, got.SourceTabID)
+			assert.ElementsMatch(t, tc.agents, got.Agents)
+			assert.True(t, proto.Equal(tc.run, got.Run), "%v", got.Run)
+		})
+	}
+}
+
+// The title and the workspace belong to one call. No column keeps them.
+func TestCallingAgents_TheColumnKeepsItsForm(t *testing.T) {
+	t.Parallel()
+	text, err := CallingAgents{{ID: "a", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Title", WorkspaceID: "workspace-1"}}.Value()
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"id":"a","provider":1}]`, text.(string))
 }
 
 // A source that the Worker cannot read in full would run with half a

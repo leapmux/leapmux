@@ -14,6 +14,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/launchspec"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 )
@@ -55,6 +56,7 @@ tab's checkout.`,
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "create <branch>",
+			Aliases: []string{"new"},
 			Short:   "Create a new linked git worktree on a new branch",
 			Mutates: true,
 			Examples: []cli.Example{
@@ -176,18 +178,11 @@ func trimWorktreeSelector(raw string) string {
 }
 
 func parseWorktreeSelector(raw string) (*leapmuxv1.GitWorktreeSelector, error) {
-	if branch, ok := strings.CutPrefix(raw, "branch:"); ok {
-		branch = gitutil.TrimRefPadding(branch)
-		if branch == "" {
-			return nil, cli.Usagef("the worktree branch is empty")
-		}
-		return &leapmuxv1.GitWorktreeSelector{Selector: &leapmuxv1.GitWorktreeSelector_Branch{Branch: branch}}, nil
+	selector, err := launchspec.ParseWorktreeSelector(raw)
+	if err != nil {
+		return nil, cli.Usagef("%s", err)
 	}
-	path, _ := strings.CutPrefix(raw, "path:")
-	if strings.TrimSpace(path) == "" {
-		return nil, cli.Usagef("the worktree path is empty")
-	}
-	return &leapmuxv1.GitWorktreeSelector{Selector: &leapmuxv1.GitWorktreeSelector_Path{Path: path}}, nil
+	return selector, nil
 }
 
 func ambiguousWorktreeError(raw string, paths []string) error {

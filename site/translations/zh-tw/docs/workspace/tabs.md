@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -48,9 +48,9 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 
 在代理程式或終端機分頁上按一下滑鼠右鍵，然後開啟 **Notifications**，即可選擇 LeapMux 針對該分頁提醒您的方式：
 
-- **Normal：**\ 顯示未讀圓點、將項目加入[更新清單](/docs/workspace/workspaces/#see-which-tabs-need-you)、播放回合結束音效，以及顯示終端機的桌面警示。您在應用程式中開啟的分頁，包含子分頁在內，一開始都會採用此模式。
+- **Normal：**\ 顯示未讀圓點、將項目加入[更新清單](/docs/workspace/attention/)、播放回合結束音效，以及顯示終端機的桌面警示。您在應用程式中開啟的分頁，包含子分頁在內，一開始都會採用此模式。
 - **Delegated to Parent：**\ 適用於[子分頁](/docs/workspace/open-a-tab/#open-a-child-tab)。在父分頁運作期間，不會顯示未讀圓點、更新清單項目與終端機的桌面警示，也不會播放回合結束音效。如果子分頁正在等待核准要求或問題的回覆，而父分頁停止或持續閒置，LeapMux 就會向您顯示該要求或問題。在該分頁中傳送訊息或輸入文字，會將該分頁切換回 **Normal**。將分頁移至最上層，或在未一併移動父分頁的情況下將分頁移至其他工作空間，也會將該分頁切換為 **Normal**。
-- **Muted：**\ 不發出該分頁的任何通知，包含核准要求與該分頁透過 `leapmux notify` 傳送的訊息，直到您再次變更模式為止。
+- **Muted：**\ 不發出該分頁的任何通知，包含核准要求與該分頁透過 `leapmux notify` 傳送的訊息，直到您再次變更模式為止。[關於共享記憶、角色或啟動預設值的審查卡片或提問](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults)以及等待回應的[自動化執行](/docs/automations/runs/#notifications-and-attention)仍會顯示在清單中，因為只有您能審查或回應這些項目。
 
 在側邊欄與分頁列中，已靜音的分頁會在標題旁顯示畫有斜線的鈴鐺。已委派的分頁則會在標題旁顯示返回箭頭。
 
@@ -66,7 +66,7 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 
 - **排序：**\ 釘選的分頁會停留在分頁列最前面，並以分隔線與未釘選的分頁分開。在左側邊欄的各個群組與子分頁清單中，釘選的分頁也會顯示在最前面。拖曳分頁時，只會在各自的已釘選或未釘選群組內調整順序。
 - **較窄的 tile：**\ 一般寬度的 tile 會在釘選圖示旁顯示完整的分頁標題。僅顯示圖示的較窄 tile 會同時顯示分頁圖示與釘選圖示。
-- **關閉保護：**\ 釘選的分頁會隱藏 **×**，忽略滑鼠中鍵與 `Delete`，並停用分頁選單中的 **Close**。只要其中仍有釘選的分頁，LeapMux 也會拒絕關閉父分頁、tile、浮動視窗或 worktree。**Close All Viewers** 會略過已釘選的檢視器分頁。刪除工作空間時，其中釘選的分頁也會關閉。
+- **關閉保護：**\ 釘選的分頁會隱藏 **×**，忽略滑鼠中鍵與 `Delete`，並停用分頁選單中的 **Close**。只要其中仍有釘選的分頁，LeapMux 也會拒絕關閉父分頁、tile、浮動視窗或 worktree，而且自動化的[自動清理](/docs/automations/runs/#cleanup-of-old-runs)會保留分頁已釘選的執行。**Close All Viewers** 會略過已釘選的檢視器分頁。刪除工作空間時，其中釘選的分頁也會關閉。
 - **移動分頁：**\ 將釘選的分頁拖曳到另一個 tile 或工作空間，或在關閉 tile 時選取 **Move Tabs**。該分頁在新的 tile 中仍會保持釘選狀態。
 
 若要取消釘選分頁，請在分頁上按一下滑鼠右鍵並選取 **Unpin Tab**，或按您為 **Toggle Pin Tab** 指定的按鍵。分頁會移至未釘選分頁的最前面，您即可再次關閉該分頁。
@@ -125,6 +125,17 @@ source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 - **左側邊欄中的工作空間**，可將分頁移至該工作空間
 
 您無法將分頁放在 tile 的中央或邊緣。若要將分頁放在另一個分頁旁邊，請先分割 tile。
+
+### 將 checkout 移至專屬的工作空間 {#move-a-checkout-to-its-own-workspace}
+
+如果一個工作空間包含兩項工作，可以將其中一個 checkout 移至專屬的工作空間。開啟側邊欄中該 checkout 的 **`⋯`** 選單，然後選擇下列其中一項：
+
+- **Move Checkout to New Workspace** 會將該 checkout 的所有分頁移至新的工作空間，並開啟該工作空間。新工作空間的標題為分支名稱；如果 checkout 位於預設分支，或不在任何分支上，則為儲存庫資料夾的名稱。
+- **Archive Checkout Tabs…** 也會移動這些分頁，接著封存新的工作空間。這些分頁中的代理程式與終端機會停止。
+
+只有在工作空間還包含其他位置的分頁時，選單才會提供這些命令。如果 LeapMux 無法移動某個分頁，會出現訊息，說明有多少個分頁未移動。此時新的工作空間仍會開啟，但 LeapMux 不會將其封存。
+
+在命令列中，`leapmux workspace move-checkout <workspace> <path>` 會移動 checkout 的分頁。若要封存新的工作空間，請加上 `--archive`。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 

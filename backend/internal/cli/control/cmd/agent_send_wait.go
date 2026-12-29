@@ -20,6 +20,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/inputwait"
 	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -67,8 +68,9 @@ type agentReplyResult struct {
 // attention mode.
 type agentLaunchReplyResult struct {
 	agentReplyResult
-	ParentTabID   string `json:"parent_tab_id"`
-	AttentionMode string `json:"attention_mode"`
+	ParentTabID   string         `json:"parent_tab_id"`
+	AttentionMode string         `json:"attention_mode"`
+	Role          *openedTabRole `json:"role,omitempty"`
 }
 
 func (r agentLaunchReplyResult) QuietLines() []string {
@@ -159,6 +161,16 @@ type replyReader struct {
 	latestSeq func(ctx context.Context) (int64, error)
 }
 
+// channelOpen coalesces concurrent opens on one persistentWorkerChannel so
+// parallel RPCs to a cold machine share a single Noise_NK handshake.
+type channelOpen struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	w       workerCall
+	err     error
+}
+
 // persistentWorkerChannel holds one reusable E2EE channel to workerID (or a
 // direct local IPC client) across multiple RPCs, avoiding a fresh Noise_NK
 // handshake on every wake-up evaluation and transcript page.
@@ -169,9 +181,10 @@ type persistentWorkerChannel struct {
 	peer     control.Peer
 	workerID string
 
-	mu     sync.Mutex
-	w      *workerCall
-	closed bool
+	mu      sync.Mutex
+	w       *workerCall
+	opening *channelOpen
+	closed  bool
 }
 
 func newPersistentWorkerChannel(peer control.Peer, workerID string) *persistentWorkerChannel {
@@ -189,43 +202,83 @@ func (p *persistentWorkerChannel) open(ctx context.Context) (workerCall, error) 
 		p.mu.Unlock()
 		return w, nil
 	}
-	p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		p.mu.Unlock()
+		return workerCall{}, &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
+	}
 
-	var opened workerCall
 	switch c := p.peer.(type) {
 	case *control.WorkerIPCClient:
-		opened = workerCall{ipc: c, workerID: p.workerID}
+		w := workerCall{ipc: c, workerID: p.workerID}
+		p.w = &w
+		p.mu.Unlock()
+		return w, nil
 	case *control.HubClient:
-		openCtx, cancel := rpcDeadline(ctx)
-		ch, err := openHubE2EEChannel(openCtx, context.WithoutCancel(openCtx), c, p.workerID)
-		cancel()
-		if err != nil {
-			return workerCall{}, err
+		call := p.opening
+		if call == nil {
+			openCtx, cancel := rpcDeadline(context.WithoutCancel(ctx))
+			call = &channelOpen{done: make(chan struct{}), cancel: cancel}
+			p.opening = call
+			go p.dial(openCtx, c, call)
 		}
-		opened = workerCall{workerID: p.workerID, ch: ch}
+		call.waiters++
+		p.mu.Unlock()
+
+		select {
+		case <-call.done:
+			return call.w, call.err
+		case <-ctx.Done():
+			p.mu.Lock()
+			select {
+			case <-call.done:
+				p.mu.Unlock()
+				return call.w, call.err
+			default:
+			}
+			call.waiters--
+			cancelOpen := call.waiters == 0 && p.opening == call
+			if cancelOpen {
+				p.opening = nil
+			}
+			p.mu.Unlock()
+			if cancelOpen {
+				call.cancel()
+			}
+			return workerCall{}, &codedRPCError{Code: stageChannelOpenFailed, Cause: ctx.Err()}
+		}
 	default:
+		p.mu.Unlock()
 		return workerCall{}, fmt.Errorf("unsupported control peer %T", p.peer)
+	}
+}
+
+func (p *persistentWorkerChannel) dial(openCtx context.Context, c *control.HubClient, call *channelOpen) {
+	defer call.cancel()
+	ch, err := openHubE2EEChannel(openCtx, context.WithoutCancel(openCtx), c, p.workerID)
+	var opened workerCall
+	if err == nil {
+		opened = workerCall{workerID: p.workerID, ch: ch}
 	}
 
 	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		if opened.ch != nil {
-			opened.ch.Close()
-		}
-		return workerCall{}, context.Canceled
+	abandoned := p.closed || p.opening != call
+	if p.opening == call {
+		p.opening = nil
 	}
-	if p.w != nil {
-		w := *p.w
-		p.mu.Unlock()
-		if opened.ch != nil {
-			opened.ch.Close()
+	if abandoned {
+		call.w, call.err = workerCall{}, context.Canceled
+	} else {
+		if err == nil {
+			p.w = &opened
 		}
-		return w, nil
+		call.w, call.err = opened, err
 	}
-	p.w = &opened
+	close(call.done)
 	p.mu.Unlock()
-	return opened, nil
+
+	if abandoned && ch != nil {
+		ch.Close()
+	}
 }
 
 func (p *persistentWorkerChannel) reset(failed *tunnel.Channel) {
@@ -246,7 +299,12 @@ func (p *persistentWorkerChannel) Close() {
 	p.closed = true
 	w := p.w
 	p.w = nil
+	opening := p.opening
+	p.opening = nil
 	p.mu.Unlock()
+	if opening != nil {
+		opening.cancel()
+	}
 	if w != nil && w.ch != nil {
 		w.ch.Close()
 	}
@@ -255,22 +313,42 @@ func (p *persistentWorkerChannel) Close() {
 // Call invokes a read RPC over the shared channel, reconnecting once if a hub
 // E2EE channel drops at the transport layer.
 func (p *persistentWorkerChannel) Call(ctx context.Context, method string, in, out proto.Message) error {
-	return p.call(ctx, method, in, out, true)
+	return p.call(ctx, method, in, out, channelCallPolicy{retries: true})
 }
 
 // CallOnce invokes a mutating RPC over the shared channel without automatic
 // transport retry, so the caller retains ownership of retry disposition.
 func (p *persistentWorkerChannel) CallOnce(ctx context.Context, method string, in, out proto.Message) error {
-	return p.call(ctx, method, in, out, false)
+	return p.call(ctx, method, in, out, channelCallPolicy{})
 }
 
-func (p *persistentWorkerChannel) call(ctx context.Context, method string, in, out proto.Message, retryOnChannelErr bool) error {
+// CallFor is Call for an RPC whose answer can take up to limit, such as one that
+// waits for a command on the Worker.
+func (p *persistentWorkerChannel) CallFor(ctx context.Context, limit time.Duration, method string, in, out proto.Message) error {
+	return p.call(ctx, method, in, out, channelCallPolicy{retries: true, limit: limit})
+}
+
+// channelCallPolicy says how persistentWorkerChannel sends one call.
+type channelCallPolicy struct {
+	// retries sends the call once more after the channel dropped.
+	retries bool
+	// limit replaces defaultInnerRPCTimeout, and the call then takes the
+	// untimed lane of the tab socket. 0 keeps both.
+	limit time.Duration
+}
+
+func (p *persistentWorkerChannel) call(ctx context.Context, method string, in, out proto.Message, policy channelCallPolicy) error {
 	for attempt := 0; ; attempt++ {
 		w, err := p.open(ctx)
 		if err != nil {
 			return err
 		}
-		callCtx, cancel := rpcDeadline(ctx)
+		limit := defaultInnerRPCTimeout
+		if policy.limit > 0 {
+			limit = policy.limit
+			untimedIPCLane(&w)
+		}
+		callCtx, cancel := context.WithTimeout(ctx, limit)
 		err = w.Call(callCtx, method, in, out)
 		cancel()
 		if err == nil {
@@ -280,7 +358,7 @@ func (p *persistentWorkerChannel) call(ctx context.Context, method string, in, o
 			return err
 		}
 		p.reset(w.ch)
-		if !retryOnChannelErr || attempt > 0 {
+		if !policy.retries || attempt > 0 {
 			return err
 		}
 	}
@@ -417,6 +495,11 @@ func pageRowsAfter(afterSeq int64, list func(*leapmuxv1.ListAgentMessagesRequest
 func judgeQueued(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentInputQueueSnapshot, item *leapmuxv1.QueuedAgentInput) (replyVerdict, error) {
 	if failure := queuedInputDeliveryFailure(item); failure != nil {
 		return replyVerdict{}, failure
+	}
+	// The user can continue the run any time later, or never. A message of the user itself continues it, so
+	// that wait goes on.
+	if runEnded(queue) && item.GetKind() == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE {
+		return replyVerdict{}, cli.Newf(cli.CodeConflict, "%s", inputwait.RunEndedText).WithExitCode(cli.ExitWaitEnded)
 	}
 	verdict := replyVerdict{step: replyPending, message: messageQueued, paused: queue.GetPauseReason()}
 	if state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
@@ -836,6 +919,18 @@ const (
 	sendDeliveryPreempt
 )
 
+// deliveredInput is what a steer or a preemption knows about its input at the end.
+type deliveredInput struct {
+	// queue is the last snapshot that the Worker answered.
+	queue *leapmuxv1.AgentInputQueueSnapshot
+	// accepted: the agent has the input, so the queue does not hold it any more.
+	accepted bool
+	// comesNext: the Worker interrupts the turn, or it waits for the end of a
+	// compaction, and the agent reads the input next. The caller asked for this, so
+	// a hint that the input waits for the turn would only confuse.
+	comesNext bool
+}
+
 // deliverQueuedInput applies mode to the input inputID, which the Worker that
 // call reaches queued for the agent agentID: it asks that Worker to steer the
 // input into the running turn, or to preempt that turn for the input.
@@ -846,7 +941,9 @@ const (
 //
 // notice reports a preemption that waits for a compaction (see
 // noticeCompactionWait).
-func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode, notice func(format string, args ...any)) error {
+//
+// After a success, the result says what the Worker answered last about the input.
+func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode, notice func(format string, args ...any)) (deliveredInput, error) {
 	var snapshot *leapmuxv1.AgentInputQueueSnapshot
 	var interruptRequested bool
 	var err error
@@ -863,57 +960,57 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		snapshot = response.GetSnapshot()
 		interruptRequested = response.GetInterruptRequested()
 	default:
-		return nil
+		return deliveredInput{}, nil
 	}
 	if err == nil {
 		item := findQueuedInput(snapshot, inputID)
 		if failure := queuedInputDeliveryFailure(item); failure != nil {
-			return failure
+			return deliveredInput{}, failure
 		}
 		if noticeCompactionWait(notice, agentID, item) {
-			return nil
+			return deliveredInput{queue: snapshot, comesNext: true}, nil
 		}
 		if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED && snapshot.GetActiveTurn() && !interruptRequested {
-			return &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
+			return deliveredInput{}, &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
 		}
 		// A steer reserves its input until the Worker accepts it or records its
 		// queue state. During a preemption, the user can still remove a queued input.
 		if item != nil || mode == sendDeliverySteer {
-			return nil
+			return deliveredInput{queue: snapshot, accepted: item == nil, comesNext: interruptRequested}, nil
 		}
 		err = &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
 	} else if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition && code != connect.CodeNotFound {
 		// NotFound states that the input left the queue before the request
 		// reached it. The drain may have accepted it, so the receipt below
 		// decides.
-		return err
+		return deliveredInput{}, err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse
 	if call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, &queue) != nil {
-		return err
+		return deliveredInput{}, err
 	}
 	if queue.GetAcceptedSeq() > 0 {
-		return nil
+		return deliveredInput{queue: queue.GetSnapshot(), accepted: true}, nil
 	}
 	snapshot = queue.GetSnapshot()
 	item := findQueuedInput(snapshot, inputID)
 	if item == nil {
-		return &unknownInputDeliveryError{err}
+		return deliveredInput{}, &unknownInputDeliveryError{err}
 	}
 	if failure := queuedInputDeliveryFailure(item); failure != nil {
-		return failure
+		return deliveredInput{}, failure
 	}
 	switch item.GetState() {
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO:
-		return nil
+		return deliveredInput{queue: snapshot}, nil
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED:
 		if !snapshot.GetActiveTurn() || interruptRequested {
-			return nil
+			return deliveredInput{queue: snapshot, comesNext: interruptRequested}, nil
 		}
-		return &heldBackInputError{err: err, agentID: agentID}
+		return deliveredInput{}, &heldBackInputError{err: err, agentID: agentID}
 	default:
-		return err
+		return deliveredInput{}, err
 	}
 }
 
@@ -1074,7 +1171,7 @@ func (ws *replyWaitSession) sendAndWaitOne(
 		return agentReplyResult{}, 0, retryStageBeforeSend, err
 	}
 	request := message.request(t.ID, inputID)
-	request.RequireExisting = waiting
+	request.RequireExisting, request.MustReachAgent = waiting, true
 	var ack leapmuxv1.EnqueueAgentInputResponse
 	if err := ws.ch.CallOnce(ws.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack); err != nil {
 		return agentReplyResult{}, 0, retryStageDuringSend, err
@@ -1094,7 +1191,7 @@ func (ws *replyWaitSession) sendAndWaitOne(
 	}
 	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
 		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
-		if err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
+		if _, err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
 			return agentReplyResult{}, 0, retryStageDuringWait, err
 		}
 	}
@@ -1211,9 +1308,9 @@ func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitO
 // created agent ID and JSON includes the confirmed parent and attention mode.
 // A session whose temporary Hub closes when the command exits gives no recovery
 // command, so the notice says why.
-func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID, attentionMode string, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
+func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID, attentionMode string, role *openedTabRole, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
 	err := renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
-		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID, AttentionMode: attentionMode}
+		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID, AttentionMode: attentionMode, Role: role}
 	}, receipt.routeCommand)
 	if receipt.ephemeral {
 		_ = p.Notice("%s", launchRouteEnded)

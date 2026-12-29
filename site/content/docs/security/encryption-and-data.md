@@ -17,12 +17,19 @@ The Hub stores its data in one database. By default, this is the file `hub.db` i
 
 - Password hashes, public keys of passkeys, and account preferences
 - The IP address and the browser of each session
-- Workspace titles, and the history of layout changes
+- The history of layout changes
 - Sign-in providers with their client secrets, and registered apps
 - The names and permissions of app credentials
 - All settings of the Hub
 
 The Hub hashes a password with Argon2id before it encrypts the hash.
+
+**Sealed by your machines,** so the Hub cannot open it, also not with `encryption.key`. The Hub deletes it after {{< duration account-store-retention >}}, [with one exception](/docs/security/trust-model/#how-leapmux-protects-workspace-titles):
+
+- Each change of a workspace title or of the [shared memory](/docs/workspace/shared-memory/), until each of your machines has it
+- A complete copy for a machine that waits for one, with all titles, all entries, and their earlier versions
+
+[How LeapMux protects workspace titles](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) states the limits of this encryption.
 
 **Stored only as a digest,** so nobody can read the secret back. The digest is HMAC-SHA256 with the pepper from `encryption.key`:
 
@@ -35,6 +42,7 @@ The Hub hashes a password with Argon2id before it encrypts the hash.
 - Usernames, display names, email addresses, and identities at linked providers
 - IDs, times, counters, and public keys of Workers
 - The current layout: the type, the Worker, and the place of each tab, the view of file and artifact tabs, and the size of tiles and windows
+- The ID and the version number of each title and each object of the shared memory. They stay without a time limit, also after a deletion.
 
 Device codes, codes of new Workers, and unfinished sign-ins exist only in memory, and a restart of the Hub ends them.
 
@@ -44,11 +52,11 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 
 | Data | File | Protection |
 | --- | --- | --- |
-| Conversations, terminal output, artifacts, worktree records, usage, and the list of SSH machines | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
+| Conversations, terminal output, artifacts, worktree records, usage, the list of SSH machines, the titles of **all** your workspaces, and the complete shared memory | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
 | The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the registration. |
 
-Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker.
+Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker. Every Worker also holds the titles and the shared memory of your whole account, as [Where LeapMux keeps the memory and the titles](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) describes.
 
 A machine on which LeapMux started a Worker over SSH stores the same files below `~/.local/share/leapmux/ssh-worker/`. The list of SSH machines holds addresses, options, and the paths of key files. It never holds a private key, a passphrase, or a password.
 
@@ -70,7 +78,7 @@ Your web browser and LeapMux Desktop keep data so that the app opens fast. This 
 | --- | --- |
 | Messages and code that you viewed | 7 days, or until your session ends or another account signs in |
 | Unsent messages | 7 days |
-| Titles of tabs, closed tabs, drafts of new tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
+| Titles of tabs and workspaces, the repositories of your workspaces, closed tabs, drafts of new tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
 When your session ends or another account signs in, LeapMux deletes the messages and the code that you viewed. The other entries stay until their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer.
@@ -88,7 +96,7 @@ With **Don't ask again**, LeapMux applies your choice to every later sign-out on
 
 LeapMux asks only when you choose to sign out. A session that expires, or that you end from another device, deletes only the messages and the code that you viewed.
 
-To delete the keys and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+To delete the keys of your Workers and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 
@@ -171,7 +179,7 @@ leapmux daemon hub restart
 Then bring everything back:
 
 1. Sign in again, in the browser and with `leapmux auth login`, and tell your users to do the same. Passwords and passkeys still work.
-2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it again](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
+2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. When an account has only this machine, add `--remove-only-copy`. Its workspace titles and its shared memory come back with the machine, so keep its `worker.db`. Delete `credentials.json` on its machine, and [register it again](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
 3. Issue new tokens for your scripts with [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Register each confidential app again, because its secret is invalid.
 

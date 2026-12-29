@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: fdce946509838703157214bf0f68522c36732ebd
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -18,12 +18,19 @@ El Hub almacena sus datos en una sola base de datos. De forma predeterminada, es
 
 - Hashes de contraseñas, claves públicas de las llaves de acceso y preferencias de las cuentas
 - La dirección IP y el navegador de cada sesión
-- Los títulos de los espacios de trabajo y el historial de cambios de la disposición
+- El historial de cambios de la disposición
 - Los proveedores de inicio de sesión con sus secretos de cliente, y las aplicaciones registradas
 - Los nombres y los permisos de las credenciales de aplicación
 - Todos los ajustes del Hub
 
 El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
+
+**Cifrados por sus máquinas,** de modo que el Hub no puede descifrarlos, ni siquiera con `encryption.key`. El Hub los elimina después de {{< duration account-store-retention >}}, [con una excepción](/docs/security/trust-model/#how-leapmux-protects-workspace-titles):
+
+- Cada cambio en el título de un espacio de trabajo o en la [memoria compartida](/docs/workspace/shared-memory/), hasta que todas sus máquinas lo tengan
+- Una copia completa para una máquina que espera una, con todos los títulos, todas las entradas y sus versiones anteriores
+
+La sección [Cómo protege LeapMux los títulos de los espacios de trabajo](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indica los límites de este cifrado.
 
 **Almacenados solo como resumen criptográfico,** de modo que nadie puede recuperar el secreto. El resumen es HMAC-SHA256 con el pepper de `encryption.key`:
 
@@ -36,6 +43,7 @@ El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
 - Nombres de usuario, nombres para mostrar, direcciones de correo electrónico e identidades en los proveedores vinculados
 - ID, fechas y horas, contadores y claves públicas de los Workers
 - La disposición actual: el tipo, el Worker y el lugar de cada pestaña, la vista de las pestañas de archivo y de artefacto, y el tamaño de los tiles y las ventanas
+- El ID y el número de versión de cada título y de cada objeto de la memoria compartida. Se conservan sin límite de tiempo, incluso después de una eliminación.
 
 Los códigos de dispositivo, los códigos de Workers nuevos y los inicios de sesión sin terminar existen solo en la memoria, y un reinicio del Hub los invalida.
 
@@ -45,11 +53,11 @@ Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-
 
 | Datos | Archivo | Protección |
 | --- | --- | --- |
-| Conversaciones, salida de las terminales, artefactos, datos de los worktrees, uso y la lista de máquinas SSH | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
+| Conversaciones, salida de las terminales, artefactos, datos de los worktrees, uso, la lista de máquinas SSH, los títulos de **todos** sus espacios de trabajo y la memoria compartida completa | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
 | La clave del Worker y su credencial del Hub | `credentials.json` en el directorio de datos | Sin cifrar, modo `0600`. Trátelo como una contraseña. |
 | Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza el registro. |
 
-Las conversaciones y la salida de las terminales pueden contener código fuente y contraseñas. Active el cifrado de disco del sistema operativo en cada Worker.
+Las conversaciones y la salida de las terminales pueden contener código fuente y contraseñas. Active el cifrado de disco del sistema operativo en cada Worker. Cada Worker contiene también los títulos y la memoria compartida de toda su cuenta de LeapMux, como describe la sección [Dónde guarda LeapMux la memoria y los títulos](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 
 Una máquina en la que LeapMux inició un Worker por SSH almacena los mismos archivos dentro de `~/.local/share/leapmux/ssh-worker/`. La lista de máquinas SSH contiene direcciones, opciones y las rutas de los archivos de clave. Nunca contiene una clave privada, una frase de contraseña ni una contraseña.
 
@@ -71,7 +79,7 @@ Su navegador web y LeapMux Desktop conservan datos para que la aplicación se ab
 | --- | --- |
 | Los mensajes y el código que ha visto | 7 días, o hasta que termine su sesión u otra cuenta inicie sesión |
 | Los mensajes que escribió pero no envió | 7 días |
-| Títulos de pestañas, pestañas cerradas, borradores de pestañas nuevas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
+| Títulos de pestañas y de espacios de trabajo, repositorios de sus espacios de trabajo, pestañas cerradas, borradores de pestañas nuevas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
 | Las claves de sus Workers y los ajustes de este navegador | 1 año |
 
 Cuando termina su sesión u otra cuenta inicia sesión, LeapMux elimina los mensajes y el código que ha visto. Las demás entradas se conservan hasta que transcurra su plazo. LeapMux puede eliminar datos solo mientras está abierto. Por lo tanto, en un navegador en el que nunca vuelva a abrir LeapMux, todo permanece más tiempo.
@@ -89,7 +97,7 @@ Con **Don't ask again**, LeapMux aplica su elección a todos los cierres de sesi
 
 LeapMux pregunta solo cuando usted decide cerrar la sesión. Cuando una sesión caduca, o cuando usted la termina desde otro dispositivo, se eliminan solo los mensajes y el código que ha visto.
 
-Para eliminar también las claves y los ajustes, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
+Para eliminar también las claves de sus Workers y los ajustes, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
 
 ## El archivo de claves del Hub {#the-key-file-of-the-hub}
 
@@ -172,7 +180,7 @@ leapmux daemon hub restart
 A continuación, vuelva a ponerlo todo en funcionamiento:
 
 1. Inicie sesión de nuevo, en el navegador y con `leapmux auth login`, e indique a sus usuarios que hagan lo mismo. Las contraseñas y las llaves de acceso siguen funcionando.
-2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Elimine `credentials.json` en la máquina del Worker y [regístrelo de nuevo](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto automáticamente.
+2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Si una cuenta tiene solo esta máquina, añada `--remove-only-copy`. Los títulos de los espacios de trabajo y la memoria compartida de esa cuenta vuelven con la máquina, así que conserve el archivo `worker.db`. Elimine `credentials.json` en la máquina del Worker y [regístrelo de nuevo](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto automáticamente.
 3. Emita tokens nuevos para sus scripts con [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Registre de nuevo cada aplicación Confidential, porque su secreto ya no es válido.
 

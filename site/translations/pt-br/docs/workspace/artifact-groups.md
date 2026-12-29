@@ -2,8 +2,8 @@
 title: "Grupos de artefatos"
 description: "Guarde capturas de tela, relatórios e tabelas relacionados de um agente em um só grupo. Navegue pela galeria, baixe-o como arquivo ZIP e publique uma pasta."
 type: docs
-weight: 11
-source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
+weight: 12
+source_blob: 09abc3f0854b61418b5707f74590221388b9e049
 ---
 
 Um **grupo de artefatos** é uma pasta de [artefatos](/docs/workspace/artifacts/) relacionados, como as capturas de tela e o relatório de uma execução de testes. Ele pode conter subgrupos, e cada artefato nele mantém as próprias versões.

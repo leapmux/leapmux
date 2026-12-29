@@ -162,8 +162,8 @@ leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 leapmux events --kind agent.turn_end,agent.request
 ```
 
-- `--kind` selects events by name, or a family such as `agent` or `terminal`. [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) lists all of them.
-- `--workspace` or `--tab` limits the events to one workspace or one tab.
+- `--kind` selects events by name, or a family such as `agent`, `terminal`, or `automation` (`automation.created`, `automation.run_started`, `automation.run_ended`, `automation.check_failed`, `automation.condition_failed`). [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) lists all of them.
+- `--workspace` limits the events to one workspace, also an archived one. `--tab` limits them to one tab.
 - `--limit 1` ends the command after the first event that `--kind` selects, and `--timeout` ends it after a time.
 - `--json` prints one line of JSON for each event. The fields are in `.data`, such as `.data.kind`, `.data.tab_id`, and `.data.summary`.
 - Events with a name such as `stream.ready` or `stream.gap` report the connection itself. With `--kind`, they go to standard error, so that your script reads only the events that it selected.

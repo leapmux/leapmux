@@ -18,6 +18,7 @@ import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, createMemo, createSelector, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import { canonicalRouteForWorker } from '~/api/devtools'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
+import { openAutomationRunsSetting } from '~/components/automation/automationShell'
 import { ClippedText } from '~/components/common/ClippedText'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -1040,6 +1041,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             : undefined,
                           onCheckAgents: () => openAgentDiagnostics(workerId),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
+                          onAutomationRuns: () => openAutomationRunsSetting(workerId),
                           onDeregister: () => props.onDeregister(worker()),
                         }}
                         sshHost={linkedSsh()}

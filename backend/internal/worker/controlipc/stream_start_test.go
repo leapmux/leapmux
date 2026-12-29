@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,7 +67,7 @@ func TestRouterReplacementKeepsItsOwnController(t *testing.T) {
 	for _, target := range []string{"local", "sibling"} {
 		t.Run(target, func(t *testing.T) {
 			transport := &delayedStreamTransport{calls: make(chan delayedStreamBinding, 1)}
-			router := &controlipc.Router{WorkerID: "local", UserID: userid.MustNew("u"), LocalDispatcher: transport, CrossWorker: transport}
+			router := &controlipc.Router{WorkerID: "local", UserID: userid.MustNew("u"), LocalDispatcher: transport, CallSource: controlipctest.SourceOfToken, CrossWorker: transport}
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			start := func() (delayedStreamBinding, <-chan error) {

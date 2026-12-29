@@ -255,11 +255,15 @@ CREATE INDEX idx_workspace_sections_user_id ON workspace_sections(user_id);
 CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
     ON workspace_sections(user_id, section_type);
 
--- Workspaces (hub-owned registry) -- must come before workspace_section_items
+-- Workspaces (hub-owned registry) -- must come before workspace_section_items.
+-- No column has the title. Only the Workers of the owner know it.
 CREATE TABLE workspaces (
     id            TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id),
-    title         BYTEA NOT NULL,
+    pinned        BOOLEAN NOT NULL DEFAULT FALSE,
+    -- A Worker of the owner created this workspace for an Automation. A Worker can list and
+    -- delete only such a workspace.
+    for_automation BOOLEAN NOT NULL DEFAULT FALSE,
     root_node_id  TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at    TIMESTAMPTZ,
@@ -271,24 +275,92 @@ CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id) WHERE delete
 CREATE INDEX idx_workspaces_owner_user_id ON workspaces(owner_user_id);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at) WHERE deleted_at IS NOT NULL;
 
-CREATE TABLE workspace_creation_keys (
-    owner_user_id TEXT COLLATE "C" NOT NULL,
-    request_id TEXT COLLATE "C" NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+-- The order of the changes of each user. Each Worker holds the data itself, and the Hub
+-- cannot read it. history_hash covers every change up to change_position. The dropped_
+-- columns belong to the last change that the Hub deleted.
+CREATE TABLE account_store_heads (
+    user_id TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    change_position BIGINT NOT NULL CHECK (change_position >= 0),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    dropped_position BIGINT NOT NULL,
+    dropped_hash BYTEA NOT NULL CHECK (octet_length(dropped_hash) = 32),
+    CHECK (dropped_position BETWEEN 0 AND change_position)
 );
 
-CREATE TABLE workspace_creation_requests (
-    owner_user_id TEXT COLLATE "C" NOT NULL,
-    request_id TEXT COLLATE "C" NOT NULL,
-    workspace_id TEXT COLLATE "C" NOT NULL,
-    section_id TEXT COLLATE "C" NOT NULL,
-    original_title BYTEA NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
-    FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+-- The present revision of each object. A deleted one stays for good, so that a machine that
+-- returns late cannot bring the object back.
+CREATE TABLE account_store_revisions (
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    object_id TEXT COLLATE "C" NOT NULL CHECK (object_id <> ''),
+    revision BIGINT NOT NULL CHECK (revision >= 1),
+    deleted BOOLEAN NOT NULL,
+    PRIMARY KEY (user_id, object_id)
 );
-CREATE INDEX idx_workspace_creation_requests_workspace ON workspace_creation_requests(workspace_id, owner_user_id);
+
+-- The changes that some Worker does not have yet.
+CREATE TABLE account_store_changes (
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    change_position BIGINT NOT NULL CHECK (change_position >= 1),
+    change_id TEXT COLLATE "C" NOT NULL CHECK (change_id <> ''),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    committed_ms BIGINT NOT NULL CHECK (committed_ms > 0),
+    sealed BYTEA NOT NULL CHECK (octet_length(sealed) IN (1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152)),
+    PRIMARY KEY (user_id, change_position),
+    UNIQUE (user_id, change_id)
+);
+
+CREATE INDEX idx_account_store_changes_committed ON account_store_changes(committed_ms);
+
+-- The key of a change, wrapped for each registered Worker (LMXS).
+CREATE TABLE account_store_change_keys (
+    user_id TEXT COLLATE "C" NOT NULL,
+    change_position BIGINT NOT NULL,
+    worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    wrapped_key BYTEA NOT NULL CHECK (octet_length(wrapped_key) = 1754),
+    PRIMARY KEY (user_id, change_position, worker_id),
+    FOREIGN KEY (user_id, change_position) REFERENCES account_store_changes(user_id, change_position) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_account_store_change_keys_worker ON account_store_change_keys(worker_id);
+
+-- How far each Worker is. A Worker without a row never asked. stated_position decides which
+-- Worker starts the order again when nobody can send a full copy.
+CREATE TABLE account_store_workers (
+    worker_id TEXT COLLATE "C" PRIMARY KEY REFERENCES workers(id) ON DELETE CASCADE,
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    confirmed_position BIGINT NOT NULL CHECK (confirmed_position >= 0),
+    stated_position BIGINT NOT NULL CHECK (stated_position >= 0),
+    needs_copy BOOLEAN NOT NULL,
+    contact_ms BIGINT NOT NULL CHECK (contact_ms > 0)
+);
+
+CREATE INDEX idx_account_store_workers_user ON account_store_workers(user_id);
+
+-- A full copy on its way to one Worker. Only a complete one counts. An unfinished one is a
+-- claim of its source for 10 minutes. source_worker_id has no foreign key, because a
+-- complete copy outlives the removal of its source.
+CREATE TABLE account_store_copies (
+    for_worker_id TEXT COLLATE "C" PRIMARY KEY REFERENCES workers(id) ON DELETE CASCADE,
+    source_worker_id TEXT COLLATE "C" NOT NULL,
+    copy_id TEXT COLLATE "C" NOT NULL CHECK (copy_id <> ''),
+    change_position BIGINT NOT NULL CHECK (change_position >= 0),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    pages BIGINT NOT NULL CHECK (pages BETWEEN 1 AND 128),
+    complete BOOLEAN NOT NULL,
+    started_ms BIGINT NOT NULL CHECK (started_ms > 0),
+    wrapped_key BYTEA NOT NULL CHECK (octet_length(wrapped_key) = 1754)
+);
+
+CREATE INDEX idx_account_store_copies_source ON account_store_copies(source_worker_id);
+CREATE INDEX idx_account_store_copies_started ON account_store_copies(started_ms);
+
+CREATE TABLE account_store_copy_pages (
+    for_worker_id TEXT COLLATE "C" NOT NULL,
+    page BIGINT NOT NULL CHECK (page >= 1),
+    sealed BYTEA NOT NULL CHECK (octet_length(sealed) IN (1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152)),
+    PRIMARY KEY (for_worker_id, page),
+    FOREIGN KEY (for_worker_id) REFERENCES account_store_copies(for_worker_id) ON DELETE CASCADE
+);
 
 CREATE TABLE checkout_pin_reservations (
     pin_id TEXT COLLATE "C" PRIMARY KEY,
@@ -377,8 +449,8 @@ CREATE TABLE layout_tabs (
     parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     display_mode       SMALLINT CHECK (display_mode BETWEEN 1 AND 3),
-    file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 5),
-    file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 2),
+    file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 6),
+    file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 4),
     artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
     -- TabAttentionMode ordinal (1..3); 2 = DELEGATED requires a parent (guarded by enum_column_numbering_test.go).
     attention_mode     SMALLINT NOT NULL DEFAULT 1 CHECK (attention_mode BETWEEN 1 AND 3),
@@ -793,8 +865,13 @@ DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
-DROP TABLE IF EXISTS workspace_creation_requests;
-DROP TABLE IF EXISTS workspace_creation_keys;
+DROP TABLE IF EXISTS account_store_copy_pages;
+DROP TABLE IF EXISTS account_store_copies;
+DROP TABLE IF EXISTS account_store_workers;
+DROP TABLE IF EXISTS account_store_change_keys;
+DROP TABLE IF EXISTS account_store_changes;
+DROP TABLE IF EXISTS account_store_revisions;
+DROP TABLE IF EXISTS account_store_heads;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

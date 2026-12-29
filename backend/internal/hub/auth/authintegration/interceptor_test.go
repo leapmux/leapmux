@@ -567,7 +567,6 @@ func TestInterceptor_DelegationBearer_RejectsAccountProcedure(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
 		RootNodeID:  id.Generate(),
 	}))
 
@@ -608,7 +607,6 @@ func TestInterceptor_DelegationBearer_RejectsRevoked(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
 		RootNodeID:  id.Generate(),
 	}))
 
@@ -649,7 +647,6 @@ func TestInterceptor_DelegationBearer_RejectsExpired(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
 		RootNodeID:  id.Generate(),
 	}))
 

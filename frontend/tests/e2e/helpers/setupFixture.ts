@@ -103,6 +103,9 @@ export function setupWorkerFixtureEnvironment(runRoot: string, dataDir: string, 
     for (const file of ['models.yml', 'config.yml', 'mcp.json'])
       copySetting(from, to, file)
   }
+  // The settings of Muse Code hold the endpoint of the mock model server. Without them, it sends no request to that server.
+  if (base.XDG_CONFIG_HOME)
+    copySetting(join(base.XDG_CONFIG_HOME, 'muse'), join(env.XDG_CONFIG_HOME!, 'muse'), 'settings.json')
   return env
 }
 

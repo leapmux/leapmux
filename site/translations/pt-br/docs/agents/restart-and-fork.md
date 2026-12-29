@@ -3,7 +3,7 @@ title: "Reiniciar, retomar e bifurcar"
 description: "Reinicie um agente na aba após uma atualização ou um novo login, retome uma sessão antiga, bifurque uma conversa e corrija um agente que não inicia."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
 ---
 
 Esta página mostra como carregar uma nova versão de um agente, como continuar uma conversa antiga e como experimentar uma segunda direção a partir da mesma conversa.
@@ -15,7 +15,7 @@ Esta página mostra como carregar uma nova versão de um agente, como continuar 
 | Experimentar outra direção e manter a primeira | [Bifurcar](#fork-a-conversation) | Uma nova aba com uma cópia da conversa |
 | Esquecer a conversa e começar de novo | Envie `/clear` | A mesma aba com um contexto vazio |
 
-O LeapMux também retoma agentes por conta própria. Quando ele inicia novamente depois de ter sido encerrado, cada aba de agente mostra o chat, e o agente continua a conversa com a sua próxima mensagem. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) explica o que encerra um agente.
+O LeapMux também retoma agentes por conta própria. Quando ele inicia novamente depois de ter sido encerrado, cada aba de agente mostra o chat, e o agente continua a conversa com a sua próxima mensagem — exceto o agente de uma [execução de automação](/docs/automations/runs/) encerrada, que o LeapMux não retoma automaticamente. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) explica o que encerra um agente.
 
 ## Reiniciar um agente {#restart-an-agent}
 
@@ -75,7 +75,7 @@ Uma bifurcação abre um segundo agente que conhece a mesma conversa. Depois dis
 4. Para que a bifurcação tenha os próprios arquivos, clique no botão com o modo do Git e escolha **Create New Worktree**.
 5. Digite a primeira mensagem e envie-a.
 
-A bifurcação mantém o contexto do agente e pode usar o cache de prompts do serviço do modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
+A bifurcação mantém o contexto e a [função](/docs/workspace/shared-memory/#give-an-agent-a-role) do agente e pode usar o cache de prompts do serviço do modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
 
 Alguns agentes podem copiar uma conversa somente para a mesma pasta. O launcher informa isso quando você escolhe outra pasta ou uma nova worktree. Para começar ali, escolha **Settings only**.
 

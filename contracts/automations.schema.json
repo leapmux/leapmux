@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "automations.schema.json",
+  "title": "cross-language contract of the Automations",
+  "description": "The limits and the defaults of the Automations, which the Worker, the command line, and the app read.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme", "nameMaxBytes", "instructionMaxBytes", "eventsMax", "eventTitleMaxChars", "branchPrefixMaxBytes",
+    "commandStartBytes", "runTextMaxBytes", "waitAfterRunSeconds", "unsolvedRunsBeforePause", "failedRunsBeforePause",
+    "settleSeconds", "lateAfterSeconds",
+    "randomDelay", "limitStepMaxSeconds", "blockedNoticeSeconds", "check", "run", "keepRuns",
+    "shellsWithoutMissingProgram"
+  ],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "nameMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest name of an Automation. It is also the title of its workspace." },
+    "instructionMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest instruction." },
+    "eventsMax": { "$ref": "#/$defs/limit", "description": "The most events of one Automation." },
+    "branchPrefixMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest branch prefix. Each run adds the date and the time." },
+    "commandStartBytes": { "$ref": "#/$defs/limit", "description": "The part of the command of a check that every device gets with each change." },
+    "eventTitleMaxChars": { "$ref": "#/$defs/limit", "description": "The longest title of an event." },
+    "runTextMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest text of Run Now." },
+    "waitAfterRunSeconds": { "$ref": "#/$defs/limit", "description": "After the end of its run, a check looks again so much later." },
+    "unsolvedRunsBeforePause": { "$ref": "#/$defs/limit", "description": "After so many runs that did not solve a problem, its event pauses." },
+    "failedRunsBeforePause": { "$ref": "#/$defs/limit", "description": "After so many failed runs in a row, the Automation pauses." },
+    "settleSeconds": { "$ref": "#/$defs/limit", "description": "How long the end of a run must hold before it counts." },
+    "lateAfterSeconds": { "$ref": "#/$defs/limit", "description": "Until so long after the moment of its start, a run is on time." },
+    "randomDelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxSeconds"],
+      "properties": {
+        "maxSeconds": { "$ref": "#/$defs/limit", "description": "The longest random delay between a planned time and the start of its run." }
+      }
+    },
+    "limitStepMaxSeconds": { "$ref": "#/$defs/limit", "description": "The most time that one reading of the clock adds to the time that a run used." },
+    "blockedNoticeSeconds": { "$ref": "#/$defs/limit", "description": "After so long, a run that holds back a newer event shows in Needs Attention." },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commandMaxBytes", "minIntervalSeconds", "maxIntervalSeconds", "defaultIntervalSeconds", "timeoutSeconds",
+        "outputTailBytes", "failuresBeforeNotice"
+      ],
+      "properties": {
+        "commandMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest command of a check, and of a condition." },
+        "minIntervalSeconds": { "$ref": "#/$defs/limit", "description": "The shortest interval of a check." },
+        "maxIntervalSeconds": { "$ref": "#/$defs/limit", "description": "The longest interval of a check." },
+        "defaultIntervalSeconds": { "$ref": "#/$defs/limit", "description": "The interval of a check without its own." },
+        "timeoutSeconds": { "$ref": "#/$defs/limit", "description": "A check that runs longer failed itself, and so did a condition." },
+        "outputTailBytes": { "$ref": "#/$defs/limit", "description": "The part of the output that LeapMux keeps. The agent gets the one of a check." },
+        "failuresBeforeNotice": { "$ref": "#/$defs/limit", "description": "After so many failures in a row, a check shows in Needs Attention." }
+      }
+    },
+    "run": { "$ref": "#/$defs/duration", "description": "The time limit of a run." },
+    "keepRuns": { "$ref": "#/$defs/number", "description": "How many finished runs of each Automation a Worker keeps." },
+    "shellsWithoutMissingProgram": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z]+$" },
+      "description": "The shells in which a program that does not exist looks like a problem."
+    }
+  },
+  "$defs": {
+    "limit": { "type": "integer", "minimum": 1 },
+    "duration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minMs", "maxMs", "defaultMs"],
+      "properties": {
+        "minMs": { "type": "integer", "minimum": 0 },
+        "maxMs": { "$ref": "#/$defs/limit" },
+        "defaultMs": { "$ref": "#/$defs/limit" }
+      }
+    },
+    "number": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max", "default"],
+      "properties": {
+        "min": { "$ref": "#/$defs/limit" },
+        "max": { "$ref": "#/$defs/limit" },
+        "default": { "$ref": "#/$defs/limit" }
+      }
+    }
+  }
+}

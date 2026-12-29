@@ -35,6 +35,7 @@ const piPlugin: ProviderPlugin = {
     validateResumeHandle: piValidateResumeHandle,
   },
   configuration: {
+    neverAsksForPermission: true,
     attachments: {
       text: true,
       image: true,

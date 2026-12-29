@@ -270,7 +270,8 @@ anchors. Each concern has its own module beside it, with its own test:
 - `verify-site-diagrams.mjs`: Mermaid diagrams, dimension hints, page asset
   isolation, and diagram links
 - `verify-site-releases.mjs`: the download links and the release indexes
-- `verify-site-theme.mjs`: the colors against the theme contract
+- `verify-site-theme.mjs`: the colors against the theme contract, and the tabs,
+  whose active one has a fill and no bar
 - `verify-site-favicons.mjs`: the favicon set against the official LeapMux
   icon, and the sizes that the icon link of favicon.ico declares
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the

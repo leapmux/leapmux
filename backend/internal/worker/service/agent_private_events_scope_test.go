@@ -278,6 +278,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"git_repo": {Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
 			GitRepo: &leapmuxv1.GitRepoStateLevel{Toplevel: "/repo"},
 		}},
+		"review_changed": {Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"},
+		}},
 		"tab_payload_registered": {Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "i1", Payload: imagePayloadFor("agent-a", 42, 0, "screenshot")},
 		}},
@@ -321,6 +324,18 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"usage_live_activity": {Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
 			UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{},
 		}},
+		"account_store": {Update: &leapmuxv1.WorkerStateUpdate_AccountStore{
+			AccountStore: &leapmuxv1.AccountStoreLevel{Position: 1},
+		}},
+		"automation": {Update: &leapmuxv1.WorkerStateUpdate_Automation{
+			Automation: &leapmuxv1.Automation{AutomationId: "automation"},
+		}},
+		"automation_removed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRemoved{
+			AutomationRemoved: &leapmuxv1.AutomationRemoved{AutomationId: "automation"},
+		}},
+		"automation_runs_changed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{
+			AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "automation"},
+		}},
 	}
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{
@@ -349,6 +364,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		}},
 		"terminal_signal": {Command: &leapmuxv1.WorkerLiveCommand_TerminalSignal{
 			TerminalSignal: &leapmuxv1.TerminalSignalEvent{TerminalId: "t1", Signal: &leapmuxv1.TerminalSignalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}}},
+		}},
+		"automation_notice": {Command: &leapmuxv1.WorkerLiveCommand_AutomationNotice{
+			AutomationNotice: &leapmuxv1.AutomationNotice{AutomationId: "automation"},
 		}},
 	}
 
@@ -386,6 +404,25 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only automation:read shows an Automation, its runs, and what happens to it. An agent has this scope.
+func TestPrivateEventVisible_TheAutomations(t *testing.T) {
+	t.Parallel()
+	owner := userid.MustNew("u1")
+	events := []*leapmuxv1.WorkerPrivateEvent{
+		wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_Automation{Automation: &leapmuxv1.Automation{}}}),
+		wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AutomationRemoved{}}),
+		wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{}}),
+		wrapLiveCommand(&leapmuxv1.WorkerLiveCommand{Command: &leapmuxv1.WorkerLiveCommand_AutomationNotice{}}),
+	}
+	reader, other := channel.NewCaller(owner, mustScopes("automation:read")), channel.NewCaller(owner, mustScopes("agent:read worker:read workspace:read"))
+	for _, event := range events {
+		assert.True(t, privateEventVisible(reader, event))
+		assert.False(t, privateEventVisible(other, event))
+	}
+	assert.True(t, privateDomainAllowed(reader, automationsDomain))
+	assert.False(t, privateDomainAllowed(other, automationsDomain))
 }
 
 func TestPrivateEventVisibleRefusesAnEventWithoutAKind(t *testing.T) {

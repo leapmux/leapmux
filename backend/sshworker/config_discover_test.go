@@ -265,3 +265,29 @@ func TestDiscoverSSHConfigHostsReturnsCancelError(t *testing.T) {
 	assert.ErrorIs(t, got.err, context.Canceled)
 	assert.Nil(t, got.resp)
 }
+
+func TestDiscoverSSHConfigHostsIgnoresOutOfRangePort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	require.NoError(t, os.MkdirAll(binDir, 0o700))
+	fakeSSH := filepath.Join(binDir, "ssh")
+	testutil.WriteExecutable(t, fakeSSH, "#!/bin/sh\n"+
+		"if [ \"$1\" = \"-V\" ]; then\n"+
+		"  printf 'OpenSSH_9.9p1\\n' >&2\n"+
+		"  exit 0\n"+
+		"fi\n"+
+		"printf 'hostname 10.0.0.1\\nuser ops\\nport 70000\\n'\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cfgPath := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("Host badport\n  HostName 10.0.0.1\n"), 0o600))
+
+	resp, err := DiscoverSSHConfigHosts(context.Background(), cfgPath)
+	require.NoError(t, err)
+	require.Len(t, resp.GetHosts(), 1)
+	assert.Equal(t, int32(0), resp.GetHosts()[0].GetPort())
+}

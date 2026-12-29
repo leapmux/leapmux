@@ -5,16 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -312,4 +318,61 @@ func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The Hub refuses the only machine with the titles and the shared memory. The command gives
+// the flag that accepts the loss, and nothing changes without it.
+func TestWorkerDeregister_KeepsTheOnlyCopy(t *testing.T) {
+	env, cfg := registerThroughEnv(t)
+	state, err := cfg.LoadState()
+	require.NoError(t, err)
+	worker, err := env.store.Workers().GetByID(t.Context(), state.WorkerID)
+	require.NoError(t, err)
+	storetest.SeedAccountChange(t, env.store, worker.RegisteredBy, worker.ID, "workspace/w1", time.Now())
+
+	database, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+	require.NoError(t, err)
+	require.NoError(t, workerdb.Migrate(t.Context(), database))
+	for i, committed := range []any{nil, nil, 1} {
+		_, err := database.ExecContext(t.Context(), "INSERT INTO account_outbox (owner_user_id, change_id, change, committed_ms) VALUES ('u1', ?, X'', ?)", fmt.Sprint(i), committed)
+		require.NoError(t, err)
+	}
+	require.NoError(t, database.Close())
+	const unsent = "2 changes on this machine did not reach your other machines. They are lost for them."
+
+	output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })
+	require.Error(t, err)
+	failure := cli.FromError(err)
+	assert.Equal(t, cli.CodeConflict, failure.Code)
+	assert.Contains(t, failure.Message, "no other machine holds the workspace titles and the shared memory")
+	require.Len(t, failure.Hints, 1)
+	assert.Contains(t, failure.Hints[0], "--remove-only-copy")
+	assert.Contains(t, output, unsent)
+	assert.FileExists(t, cfg.StatePath(), "the Worker stays registered")
+	after, err := env.store.Workers().GetByID(t.Context(), state.WorkerID)
+	require.NoError(t, err)
+	assert.Nil(t, after.DeletedAt)
+
+	result := runTestCLI(t, "daemon", "worker", "deregister", "--data-dir", cfg.DataDir, "--remove-only-copy", "--json")
+	require.Equal(t, cli.ExitOK, result.code, result.stderr)
+	var envelope struct {
+		Data workerDeregisterResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result.stdout), &envelope), result.stdout)
+	assert.Equal(t, "deregistered", envelope.Data.Status)
+	require.NotNil(t, envelope.Data.UnsentChanges)
+	assert.EqualValues(t, 2, *envelope.Data.UnsentChanges)
+	assert.NoFileExists(t, cfg.StatePath())
+	assert.FileExists(t, cfg.DBPath(), "the copy stays on the machine")
+}
+
+// A machine without a database says nothing about its changes, and its removal does not
+// create one.
+func TestUnsentChanges_WithoutADatabase(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "worker.db")
+	assert.Nil(t, unsentChanges(t.Context(), path))
+	assert.NoFileExists(t, path)
+	require.NoError(t, os.WriteFile(path, []byte("no database"), 0o600))
+	assert.Nil(t, unsentChanges(t.Context(), path))
 }

@@ -95,3 +95,13 @@ func AliasesFor(provider leapmuxv1.AgentProvider) []string {
 	}
 	return append(out, rest...)
 }
+
+// AllAliases returns every string that ParseProvider accepts, grouped by provider in the order of AllProviders. A
+// message about an unknown provider lists them.
+func AllAliases() []string {
+	var out []string
+	for _, provider := range AllProviders() {
+		out = append(out, AliasesFor(provider)...)
+	}
+	return out
+}

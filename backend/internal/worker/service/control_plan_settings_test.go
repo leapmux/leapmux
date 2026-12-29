@@ -251,7 +251,7 @@ func (r *copilotPlanRuntime) SendRawInput(agent.RawInput) error {
 }
 
 // ClearContext opens a session with the settings of the one that it replaces.
-func (r *copilotPlanRuntime) ClearContext() (string, error) {
+func (r *copilotPlanRuntime) ClearContext(string) (string, error) {
 	r.mu.Lock()
 	r.calls = append(r.calls, "new session")
 	r.mu.Unlock()
@@ -259,7 +259,8 @@ func (r *copilotPlanRuntime) ClearContext() (string, error) {
 	return "copilot-session-2", nil
 }
 
-func (r *copilotPlanRuntime) SendInputForSession(_, text string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (r *copilotPlanRuntime) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+	text := input.Text
 	r.input <- text
 	return agent.NativeInputReceipt{}, nil
 }

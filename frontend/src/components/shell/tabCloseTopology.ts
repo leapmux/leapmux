@@ -30,7 +30,7 @@ import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closed
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { isArtifactViewerTabType } from '~/stores/tab.types'
 import { deletedBranchCommit, warnKeptBranch } from './closeResultToast'
-import { KEEP_WORKTREE } from './closeTabOnWorker'
+import { NO_WORKTREE_CHOICE } from './closeTabOnWorker'
 import { showDeletionToast } from './deletionToast'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
 import { rejectionLabel } from './useLayoutRuntime'
@@ -329,7 +329,7 @@ function captureClosedTabsByWorkspace(
 function captureRecordableClosedTabs(
   topology: TabCloseTopology,
   tabs: readonly Tab[],
-  worktree: WorktreeCloseChoice,
+  worktreeOf: (tabId: string) => WorktreeCloseChoice,
   excludeTabIds: ReadonlySet<string> | undefined,
   metadata?: Pick<TabMetadataStore, 'get'>,
 ): Map<string, ClosedTabItem[]> {
@@ -339,19 +339,24 @@ function captureRecordableClosedTabs(
     if (excludeTabIds?.has(tab.id))
       return false
     if (closedOrdinaryIds.has(tab.id))
-      return worktree.action !== WorktreeAction.REMOVE
+      return worktreeOf(tab.id).action !== WorktreeAction.REMOVE
     const rootId = nativeRootByTabId.get(tab.id) ?? tab.nativeRootAgentId
     return Boolean(rootId) && !closedOrdinaryIds.has(rootId!)
   })
   return captureClosedTabsByWorkspace(recordable, metadata)
 }
 
+/**
+ * Closes the tabs at the Hub, and then on their Workers. `worktreeOf` gives
+ * the answer of the user about the worktree of each tab. Without it, nobody
+ * asked the user.
+ */
 export async function commitTabTopology(
   deps: CommitTabTopologyDeps,
   topology: TabCloseTopology,
   tabs: readonly Tab[],
   structure?: StructuralClosePlan,
-  worktree: WorktreeCloseChoice = KEEP_WORKTREE,
+  worktreeOf: (tabId: string) => WorktreeCloseChoice = () => NO_WORKTREE_CHOICE,
   history?: CommitCloseHistory,
 ) {
   const bridge = getLayoutBridge()
@@ -384,7 +389,7 @@ export async function commitTabTopology(
     : buildCloseTabsCommand(topology)
   const topologyAccount = closeState()?.userId
   const closedByWorkspace = deps.onTabsClosed
-    ? captureRecordableClosedTabs(topology, tabs, worktree, history?.excludeTabIds, deps.metadata)
+    ? captureRecordableClosedTabs(topology, tabs, worktreeOf, history?.excludeTabIds, deps.metadata)
     : undefined
   const response = await bridge.submitConfirmed(cmd)
   if (response.kind !== 'committed') {
@@ -430,7 +435,7 @@ export async function commitTabTopology(
         return undefined
       }
       try {
-        return await deps.closeTabWithAction(tab, worktree, true)
+        return await deps.closeTabWithAction(tab, worktreeOf(tab.id), true)
       }
       catch (error) {
         showWarnToast(`Closed ${tabDisplayLabel(tab)}, but cleanup could not finish.`, error)

@@ -431,6 +431,19 @@ describe('PreferencesContext — revealAfterDownload (default-on)', () => {
     expect('terminalSeeThrough' in loadBrowserPrefs()).toBe(false)
   })
 
+  it('indents the trees less for the account, and lets a device keep the usual indent', async () => {
+    expect(captureContext().get().compactIndentation(), 'the default').toBe(false)
+    listUserSettings.mockResolvedValue({ descriptors: [], values: [settingValue('compact_indentation', 'true', true)] })
+    const ctx = captureContext()
+    await waitFor(() => expect(ctx.get().compactIndentation()).toBe(true))
+    ctx.get().dual.compactIndentation.setBrowser(false)
+    expect(ctx.get().compactIndentation()).toBe(false)
+    expect(loadBrowserPrefs().compactIndentation).toBe(false)
+    ctx.get().dual.compactIndentation.setBrowser(null)
+    expect(ctx.get().compactIndentation()).toBe(true)
+    expect('compactIndentation' in loadBrowserPrefs()).toBe(false)
+  })
+
   it('turns see-through terminals off for the account, and lets a device turn them on', async () => {
     listUserSettings.mockResolvedValue({
       descriptors: [],

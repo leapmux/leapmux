@@ -1,9 +1,12 @@
 import type { ControlRequest } from '~/stores/control.store'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { controlPromptFromWire } from '../model/controlPromptWire'
 import { PermissionRequestContent } from './PermissionRequestContent'
 
 const PERMISSION_REQUIRED_RE = /Permission required/
@@ -53,6 +56,14 @@ describe('PermissionRequestContent', () => {
       input: { timeout: 0, quiet: false },
     })
     expect(container.querySelector('pre')?.textContent).toBe(prettifyJson({ timeout: 0, quiet: false }))
+  })
+
+  it('shows each digit of a number that the Worker sends', () => {
+    const wire = create(ControlPromptSchema, { kind: { case: 'permission', value: { title: 'run', command: 'ls', inputJson: '{"command":"ls","id":1234567890123456789}' } } })
+    const prompt = controlPromptFromWire(wire)
+    expect.assert(prompt.kind === 'permission')
+    const { container } = renderBody(prompt.permission)
+    expect(argumentsText(container)?.trim()).toBe('{"id": 1234567890123456789}')
   })
 
   it('renders the tool name and a short command without a toggle', () => {

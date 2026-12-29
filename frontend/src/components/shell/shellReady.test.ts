@@ -9,6 +9,7 @@ const base = {
   activeWorkspaceId: 'ws-1' as string | null,
   centerReady: false,
   bootstrapTimedOut: false,
+  startingWorkspace: false,
 }
 
 describe('isShellReady', () => {
@@ -92,7 +93,16 @@ describe('bootstrapWatchdogKey', () => {
     activeWorkspaceId: 'ws-1' as string | null,
     workspaceReady: false,
     centerReady: false,
+    startingWorkspace: false,
   }
+
+  it('returns null while the launcher without a workspace shows on purpose', () => {
+    const starting = { ...watchdogBase, workspaceCount: 2, activeWorkspaceId: null, startingWorkspace: true }
+    expect(isShellReady({ ...starting, workspacesLoaded: false, bootstrapTimedOut: false })).toBe(false)
+    expect(isShellReady({ ...starting, sectionsLoaded: false, bootstrapTimedOut: false })).toBe(false)
+    expect(isShellReady({ ...starting, bootstrapTimedOut: false })).toBe(true)
+    expect(bootstrapWatchdogKey(starting)).toBeNull()
+  })
 
   it('returns null while lists are still loading and no workspace is selected', () => {
     expect(bootstrapWatchdogKey({
@@ -180,18 +190,21 @@ describe('bootstrapWatchdogKey', () => {
         for (const activeWorkspaceId of [null, 'ws-1']) {
           for (const workspaceReady of [false, true]) {
             for (const centerReady of [false, true]) {
-              const args = {
-                workspacesLoaded: true,
-                sectionsLoaded: true,
-                workspaceCount,
-                workspaceError,
-                activeWorkspaceId,
-                workspaceReady,
-                centerReady,
+              for (const startingWorkspace of [false, true]) {
+                const args = {
+                  workspacesLoaded: true,
+                  sectionsLoaded: true,
+                  workspaceCount,
+                  workspaceError,
+                  activeWorkspaceId,
+                  workspaceReady,
+                  centerReady,
+                  startingWorkspace,
+                }
+                const ready = isShellReady({ ...args, bootstrapTimedOut: false })
+                if (!ready)
+                  expect(bootstrapWatchdogKey(args)).not.toBeNull()
               }
-              const ready = isShellReady({ ...args, bootstrapTimedOut: false })
-              if (!ready)
-                expect(bootstrapWatchdogKey(args)).not.toBeNull()
             }
           }
         }

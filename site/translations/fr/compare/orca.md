@@ -2,7 +2,7 @@
 title: "LeapMux et Orca"
 description: "Comparaison de LeapMux et d’Orca, l’application de bureau open source pour exécuter des agents en parallèle : machines distantes, relais et critères de choix."
 weight: 2
-source_blob: d5ae464054c2f4102e58e12b2a9b2465575626a7
+source_blob: d7e9bab88d689f649e172200c66b512462d342c6
 ---
 
 Orca est une application de bureau open source qui exécute plusieurs agents de programmation côte à côte, chacun dans son propre worktree Git. LeapMux remplit le même rôle. La différence principale est le relais : avec LeapMux, vous l’hébergez vous-même, et il relie les machines situées derrière un NAT à l’application de bureau et à n’importe quel navigateur.
@@ -25,7 +25,7 @@ Les deux outils exécutent des agents sur votre ordinateur, configurent une mach
 
 - Vous souhaitez davantage d’agents. Orca configure 42 agents et propose une discussion structurée pour 20 d’entre eux. LeapMux prend en charge {{< agent-provider-count >}} agents.
 - Vous souhaitez des applications iOS et Android, avec des notifications push et la dictée vocale. Celles d’Orca sont en version bêta. LeapMux n’a pas d’application pour téléphone, mais fonctionne dans le navigateur d’un téléphone.
-- Vous souhaitez des bots qui reçoivent des tâches depuis Slack, Discord, Telegram, GitHub ou Linear, depuis un webhook ou selon une planification.
+- Vous souhaitez des bots qui reçoivent des tâches depuis Slack, Discord, Telegram, GitHub ou Linear, ou depuis un webhook. LeapMux propose des [automatisations](/docs/automations/) planifiées ou déclenchées par une vérification, mais aucune intégration de messagerie ni aucun webhook.
 - Vous souhaitez un éditeur, des notes sur les lignes d’un diff, les pull requests ou des plugins dans la même application.
 - Vous souhaitez qu’un nouveau worktree exécute un script de préparation, ou reçoive des fichiers ignorés comme `.env`. LeapMux crée le worktree uniquement à partir de Git.
 - Vous avez besoin d’une licence open source. Orca est sous licence MIT, tandis que LeapMux est un logiciel à [code source disponible (source-available)](/docs/reference/legal/).

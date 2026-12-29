@@ -57,6 +57,7 @@ When LeapMux starts again, it restores your work:
 - **Queued messages:** They stay in the queue of the agent. A queue that you paused stays paused.
 - **Terminals:** The tab shows its last screen. Press `Enter` to start a new shell. LeapMux does not run the previous command again.
 - **Browser tabs:** The tab opens its last address again when you use it. Its other pages and its sign-ins are gone. The same happens when nobody uses a browser tab on that machine for 15 minutes. See [Browser Tabs](/docs/workspace/browser/).
+- **Automations:** Schedules and checks resume on the Worker when it starts again. Whether a missed schedule starts a run depends on the Automation's **Missed** setting. See [Automations](/docs/automations/).
 - **Files:** A stop changes no file. The work of an agent stays in its folder or worktree.
 
 LeapMux does not start an agent whose last start failed. The tab of the agent shows the error. See [Restart, Resume, and Fork](/docs/agents/restart-and-fork/).

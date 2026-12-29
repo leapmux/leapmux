@@ -118,7 +118,7 @@ agent_startup_concurrency: 1
 browser_enabled: false
 ```
 
-다시 시작하면 이 Worker는 에이전트를 하나씩 차례로 시작하므로, 여러 에이전트가 동시에 메모리를 채우지 않습니다. 브라우저 탭은 열지 않습니다. Hub의 주소는 [등록](/docs/machines/outbound-worker/)할 때 저장되므로 이 파일에 없습니다.
+다시 시작하면 이 Worker는 에이전트를 하나씩 차례로 시작하므로, 여러 에이전트가 동시에 시스템 메모리를 채우지 않습니다. 브라우저 탭은 열지 않습니다. Hub의 주소는 [등록](/docs/machines/outbound-worker/)할 때 저장되므로 이 파일에 없습니다.
 
 ## 수신 주소 {#listen-addresses}
 
@@ -215,7 +215,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-Hub는 느린 연결이 쓸 수 있는 메모리도 제한합니다. 그 크기는 Hub가 알아서 정하며, 변경해야 하는 경우는 [느린 연결을 위한 메모리](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)에서 설명합니다.
+Hub는 느린 연결이 쓸 수 있는 시스템 메모리도 제한합니다. 그 크기는 Hub가 알아서 정하며, 변경해야 하는 경우는 [느린 연결을 위한 시스템 메모리](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)에서 설명합니다.
 
 ## 관련 문서 {#related}
 

@@ -130,7 +130,7 @@ func (a *Agent) prepareSteer(request agent.SteerRequest) (sentSteer, error) {
 		return sentSteer{}, err
 	}
 	parts := make([]string, 0, len(texts)+1)
-	if text := images.Text(request.Content); text != "" {
+	if text := images.Text(providerkit.JoinInertMemory(request.Input(), memoryReferences)); text != "" {
 		parts = append(parts, text)
 	}
 	for _, file := range texts {

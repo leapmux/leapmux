@@ -41,6 +41,7 @@ func TestCodexForkThread(t *testing.T) {
 			"/work/worktree-branch",
 			codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace},
 			ServiceTierFast,
+			"",
 		)
 		thread, err := a.forkThread(params, "thread-source", timeout)
 		require.NoError(t, err)
@@ -76,6 +77,7 @@ func TestCodexForkThread(t *testing.T) {
 			"/work/tree",
 			codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace},
 			contracts.CodexOptionDefaultServiceTier,
+			"",
 		)
 		thread, err := a.forkThread(params, "thread-source", timeout)
 		require.NoError(t, err)

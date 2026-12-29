@@ -3,7 +3,7 @@ title: "マシンとネットワークの問題を解決する"
 description: "マシンがオフラインと表示される、Workerを登録できない、SSH接続に失敗する、Hubがリバースプロキシの背後で動作しないなどの問題の対処方法を説明します。"
 type: docs
 weight: 3
-source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
+source_blob: 1d51752091f28ba7c8454146abee1de3d23904e3
 ---
 
 LeapMuxがいずれかのマシンに接続できない場合、またはHubがリバースプロキシの背後で動作しない場合は、このページを参照してください。各セクションでは、最初に症状を示します。
@@ -61,6 +61,8 @@ Hubがトークンを認識しなくなった場合は、Workerをもう一度�
 2. **マシン上で:** `leapmux daemon worker stop`を実行します。
 3. **マシン上で:** データディレクトリ（デフォルトでは`~/.local/share/leapmux/worker`）の`credentials.json`を削除します。
 4. [マシンをもう一度登録](/docs/machines/outbound-worker/)します。
+
+`worker.db`は削除しないでください。このファイルには、ワークスペースのタイトルと共有メモリが入っています。手順1で、唯一のコピーを削除することへの同意をLeapMuxが求めた場合は、同意してください。マシンをもう一度登録すると、そのコピーが再び使われます。
 
 ### Workerが登録されていない {#the-worker-is-unregistered}
 

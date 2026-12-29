@@ -84,6 +84,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	userID := caller.UserID.String()
 	unlockCreation := sync.OnceFunc(svc.creations.lock(creationKey{owner: userID, tabID: tabID}))
 	if svc.cancelPendingCreation(caller, r, sender, unlockCreation) {
+		svc.automations.dismissAlertOfClosedTab(ctx, caller, r.GetTab())
 		return
 	}
 	defer unlockCreation()
@@ -209,6 +210,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		svc.reportAndAcknowledge(sender, caller.UserID, r, teardownResult(teardownPending, "the Worker is shutting down"))
 		return
 	}
+	svc.automations.dismissAlertOfClosedTab(ctx, caller, r.GetTab())
 	go svc.runTabClose(caller, r.GetTab(), choice, r.GetCloseId())
 	sendProtoResponse(sender, &leapmuxv1.CloseTabResponse{})
 }
@@ -242,6 +244,9 @@ func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, 
 		svc.closeOutcomes.report(caller.UserID, tab, closeID, outcome)
 		svc.Cleanup.Done()
 	}()
+	finishAnswer := svc.automations.beginWorktreeAnswer(bgCtx(), caller, tab, choice)
+	confirmed := false
+	defer func() { finishAnswer(confirmed) }()
 	result, browserErr := svc.closeRetiredTabForCaller(bgCtx(), caller, tab, choice)
 	if browserErr != nil {
 		result = &leapmuxv1.TabCloseOutcome{
@@ -250,6 +255,7 @@ func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, 
 			FailureDetail:  browserErr.Error(),
 		}
 	}
+	confirmed = result.GetTeardownState() == teardownConfirmed
 	outcome = result
 }
 
@@ -325,7 +331,8 @@ type worktreeCloseChoice struct {
 }
 
 // keepWorktreeChoice keeps the worktree. A close that no user confirmed uses
-// it: a workspace cleanup, the reconciler, and the recovery of a teardown.
+// it: a workspace cleanup, the reconciler, and the recovery of a teardown. It
+// is no answer of the user, because only runTabClose takes one from a request.
 var keepWorktreeChoice = worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP}
 
 // headCommitPattern is the form of a full commit ID: SHA-1 or SHA-256, in

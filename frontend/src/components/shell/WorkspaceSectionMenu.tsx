@@ -1,20 +1,27 @@
 import type { Component } from 'solid-js'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { StartWorkspaceArgs } from '~/components/shell/useWorkspaceCreation'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import { newAutomation } from '~/components/automation/automationShell'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { SubMenu } from '~/components/common/SubMenu'
+import { showWarnToast } from '~/components/common/Toast'
+import { openMemory } from '~/components/memory/memoryShell'
+import { dualScalar } from '~/components/settings/registry/bindings'
 import { listRepoStartPoints } from '~/components/workspace/repoStartPoints'
 import {
+  groupsByRepository,
   isSectionFilterShown,
+  setGroupsByRepository,
   setWorkspaceSortOrder,
   workspaceSortOrder,
 } from '~/components/workspace/workspaceListState'
 import { gitModeStickyKey, readStickyGitMode } from '~/components/workspace/workspaceStartPoint'
+import { usePreferences } from '~/context/PreferencesContext'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GIT_MODE_LABELS } from '~/hooks/useGitModeState'
 import { optionalProp } from '~/lib/optionalProp'
@@ -60,7 +67,7 @@ export interface WorkspaceSectionMenuProps {
   onExpandAll: () => void
   /** Show or hide this section's filter box, expanding the section to show it. */
   onToggleFilter: () => void
-  onNewWorkspace: (startPoint: WorkspaceStartPoint) => void
+  onStartWorkspace: (args: StartWorkspaceArgs) => void
   /**
    * Whether the ARCHIVE holds anything, unfiltered.
    *
@@ -77,8 +84,7 @@ export interface WorkspaceSectionMenuProps {
 }
 
 /**
- * The section header's menu, replacing the `+` that only opened the New
- * workspace dialog.
+ * The section header's menu, which starts new work and sorts the section.
  *
  * The trigger is `moreHorizontalTrigger`, NOT `rowContextMenuTrigger`: the
  * latter adds the `menuTrigger` class, whose `opacity: 0` reveal depends on
@@ -87,6 +93,17 @@ export interface WorkspaceSectionMenuProps {
  */
 export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props) => {
   const [menuOpen, setMenuOpen] = createSignal(false)
+  const preferences = usePreferences()
+
+  /** Change the tier that Preferences would change: the value of this device when it has one, and else the account. */
+  const changeIndentation = async (compact: boolean) => {
+    try {
+      await dualScalar(preferences.dual.compactIndentation).set(compact)
+    }
+    catch (err) {
+      showWarnToast('Could not save the indentation.', err)
+    }
+  }
 
   const isArchived = () => props.section.sectionType === SectionType.WORKSPACES_ARCHIVED
 
@@ -165,11 +182,44 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
           type="button"
           role="menuitem"
           data-testid="sidebar-new-workspace"
-          onClick={() => props.onNewWorkspace({ kind: 'directory' })}
+          onClick={() => props.onStartWorkspace({})}
         >
           <DropdownMenuItemContent
-            label="New Workspace…"
-            {...optionalProp('detail', getShortcutHintsText('app.newWorkspaceDialog'))}
+            label="New Workspace"
+            {...optionalProp('detail', getShortcutHintsText('app.newWorkspace'))}
+          />
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="sidebar-new-scratch-agent"
+          onClick={() => props.onStartWorkspace({ mode: 'agent', scratch: true })}
+        >
+          <DropdownMenuItemContent
+            label="New Scratch Agent"
+            {...optionalProp('detail', getShortcutHintsText('app.newScratchAgent'))}
+          />
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="sidebar-new-scratch-terminal"
+          onClick={() => props.onStartWorkspace({ mode: 'terminal', scratch: true })}
+        >
+          <DropdownMenuItemContent
+            label="New Scratch Terminal"
+            {...optionalProp('detail', getShortcutHintsText('app.newScratchTerminal'))}
+          />
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="sidebar-new-automation"
+          onClick={() => newAutomation()}
+        >
+          <DropdownMenuItemContent
+            label="New Automation…"
+            {...optionalProp('detail', getShortcutHintsText('app.newAutomation'))}
           />
         </button>
 
@@ -189,7 +239,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
                   // something a CSS selector can carry. Scoped to this
                   // section's popover, `.first()` is unambiguous.
                   data-testid="sidebar-new-workspace-repo"
-                  onClick={() => props.onNewWorkspace(repo.startPoint)}
+                  onClick={() => props.onStartWorkspace({ startPoint: repo.startPoint })}
                 >
                   <DropdownMenuItemContent label={repo.label} detail={repo.detail} />
                 </button>
@@ -215,6 +265,13 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         checked={isSectionFilterShown(props.section.id)}
         data-testid="sidebar-filter-workspaces"
         onSelect={() => props.onToggleFilter()}
+      />
+      <DropdownMenuCheckableItem
+        kind="checkbox"
+        label="Compact Indentation"
+        checked={preferences.compactIndentation()}
+        data-testid="sidebar-compact-indentation"
+        onSelect={() => void changeIndentation(!preferences.compactIndentation())}
       />
 
       {/* The submenu is `as="div"`: it holds TWO independent radio groups, and
@@ -265,6 +322,16 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
               )}
             </For>
           </div>
+          <Show when={!isArchived()}>
+            <hr />
+            <DropdownMenuCheckableItem
+              kind="checkbox"
+              label="Group by Repository"
+              checked={groupsByRepository()}
+              data-testid="workspace-group-by-repository"
+              onSelect={() => setGroupsByRepository(!groupsByRepository())}
+            />
+          </Show>
         </div>
       </SubMenu>
 
@@ -277,6 +344,14 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
       <Show when={props.hasActiveWorkspace()}>
         <button type="button" role="menuitem" onClick={() => props.onLocate()}>
           {props.hasActiveTab ? 'Locate Active Tab' : 'Locate Active Workspace'}
+        </button>
+      </Show>
+
+      {/* It stands here also while the shared memory is off, because the view says how to turn it on. */}
+      <Show when={!isArchived()}>
+        <hr />
+        <button type="button" role="menuitem" data-testid="sidebar-open-memory" onClick={() => openMemory()}>
+          Memory…
         </button>
       </Show>
 

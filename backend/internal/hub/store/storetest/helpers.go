@@ -192,13 +192,12 @@ func SeedOAuthProvider(t *testing.T, st store.Store, name string) *store.OAuthPr
 }
 
 // SeedWorkspace creates a workspace and returns its ID.
-func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
+func SeedWorkspace(t *testing.T, st store.Store, ownerID string) string {
 	t.Helper()
 	wsID := id.Generate()
 	err := st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
-		Title:       title,
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)

@@ -62,7 +62,7 @@ function decided(onDecide: ReturnType<typeof vi.fn<ControlDecisionSender>>, call
 }
 
 /** Both halves of the banner for one request, with a sender that records each decision. */
-function renderBanner(request: ControlRequest, onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)) {
+function renderBanner(request: ControlRequest, onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')) {
   const answerState = createControlAnswerState()
   render(() => (
     <>
@@ -341,7 +341,7 @@ describe('shared elicitation control', () => {
   })
 
   it('retains the form and permits retry after delivery fails', async () => {
-    const onDecide = vi.fn<ControlDecisionSender>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    const onDecide = vi.fn<ControlDecisionSender>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('answered')
     render(() => (
       <ControlRequestActions
         request={elicitationRequest('form', {

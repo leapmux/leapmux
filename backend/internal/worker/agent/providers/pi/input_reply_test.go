@@ -75,7 +75,7 @@ func TestPiExactReplyKeepsTheSamePromptAcrossNativeRetry(t *testing.T) {
 		assert.Empty(t, sink.NativeReplyTurns(), "the final low-level run still needs native settlement")
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	})
-	receipt, err := a.SendInput("Original input.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Original input."})
 	require.NoError(t, err)
 	require.NotEmpty(t, receipt.InputID)
 	require.Equal(t, receipt.InputID, receipt.TurnID)
@@ -101,7 +101,7 @@ func TestPiExactReplySkipsNonReplyAssistantRows(t *testing.T) {
 		a.HandleOutput(piSuccessfulReplyEnd)
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	})
-	receipt, err := a.SendInput("Check the files.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Check the files."})
 	require.NoError(t, err)
 	assert.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: "session-file", TurnID: receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
@@ -122,7 +122,7 @@ func TestPiReplyAdmissionStaysBehindOlderBufferedEvents(t *testing.T) {
 	setPiReplyWriter(t, a, func(id string) {
 		a.HandleOutput(piReplyResponse(id, "started"))
 	})
-	receipt, err := a.SendInput("New input.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "New input."})
 	require.NoError(t, err)
 	a.HandleOutput([]byte(`{"type":"agent_start"}`))
 	a.HandleOutput([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"New native reply."}]}}`))
@@ -167,7 +167,7 @@ func TestPiExactReplyRequiresNativeAdmissionAndSettlement(t *testing.T) {
 			setPiReplyWriter(t, a, func(id string) {
 				a.HandleOutput(tc.response(id))
 			})
-			receipt, err := a.SendInput("One input.", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "One input."})
 			require.NoError(t, err)
 			a.HandleOutput([]byte(`{"type":"agent_start"}`))
 			a.HandleOutput(piSuccessfulReplyEnd)
@@ -219,7 +219,7 @@ func TestPiExactReplyReportsNativeOutcomes(t *testing.T) {
 			sink := &agenttest.Sink{}
 			a := newPiAgentWithSink(agent.NewProviderServices(sink))
 			setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, tc.disposition)) })
-			receipt, err := a.SendInput("One input.", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "One input."})
 			require.NoError(t, err)
 			for _, event := range tc.events {
 				a.HandleOutput([]byte(event))
@@ -306,7 +306,7 @@ func TestPiQueuedReplyDispositionDoesNotPublishIdleTurn(t *testing.T) {
 	setPiReplyWriter(t, a, func(id string) {
 		a.HandleOutput(piReplyResponse(id, "queued"))
 	})
-	receipt, err := a.SendInput("Queued input.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Queued input."})
 	require.NoError(t, err)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
 		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
@@ -572,7 +572,7 @@ func TestPiFlushGenerationJSWhitespaceAndThinking(t *testing.T) {
 			a := newPiAgentWithSink(agent.NewProviderServices(sink))
 			a.sessionFile = "session"
 			setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-			receipt, err := a.SendInput("prompt", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "prompt"})
 			require.NoError(t, err)
 			a.HandleOutput([]byte(`{"type":"agent_start"}`))
 			a.HandleOutput([]byte(tc.deltaEvent))
@@ -616,7 +616,7 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		a.sessionFile = "session"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput("Make a plan", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Make a plan"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		// Non-plan tool: start and end must both be excluded from NativeReplyTurn.Items.
@@ -657,7 +657,7 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a := newPiAgentWithSink(agent.NewProviderServices(failing))
 		a.sessionFile = "session"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput("Make a plan", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Make a plan"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"tool_execution_start","toolCallId":"plan-1","toolName":"plan_mode_complete","args":{"plan":"Step 1"}}`))
@@ -688,7 +688,7 @@ func TestPiReplyAndStateRefreshHandleSessionRelocation(t *testing.T) {
 		a.sessionID = "sess-reloc"
 		a.sessionFile = "/orig/sess-reloc.jsonl"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput("Keep reply across move", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Keep reply across move"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 

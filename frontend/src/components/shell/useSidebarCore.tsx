@@ -14,7 +14,9 @@ import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { provideAutomationWorkspaceActions } from '~/components/automation/automationShell'
 import { registerSidebarFileTreeOps } from '~/lib/fileTreeOps'
+import { isWorkerKnownOnline } from '~/lib/workerLiveness'
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { buildSectionDef } from './buildSectionDef'
 import { useWorkspaceOperations } from './useWorkspaceOperations'
@@ -94,6 +96,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
 
   const wsOps = useWorkspaceOperations({
     workspaces: () => props.workspaces,
+    titles: props.workspaceTitles,
+    isWorkerOnline: id => isWorkerKnownOnline(props.workers, id),
     activeWorkspaceId: () => props.activeWorkspaceId,
     sectionStore: store,
     loadSections: props.loadSections,
@@ -109,10 +113,17 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     ...(props.onConfirmEmptyArchive !== undefined
       ? { onConfirmEmptyArchive: props.onConfirmEmptyArchive }
       : {}),
+    ...(props.onConfirmArchiveCheckout !== undefined
+      ? { onConfirmArchiveCheckout: props.onConfirmArchiveCheckout }
+      : {}),
+    ...(props.moveCheckout !== undefined
+      ? { moveCheckout: props.moveCheckout }
+      : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
     getTabMru: (tabId: string) => props.view?.getMru(tabId),
     getMruVersion: () => props.view?.mruVersion() ?? 0,
+    searchableNames: id => props.workspaceRepositories.searchableNames(id),
     ...(props.onPostArchiveWorkspace !== undefined
       ? { onPostArchiveWorkspace: props.onPostArchiveWorkspace }
       : {}),
@@ -125,6 +136,11 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     ...(props.isSyncConnected !== undefined
       ? { isSyncConnected: props.isSyncConnected }
       : {}),
+  })
+
+  provideAutomationWorkspaceActions({
+    setWorkspacePinned: (id, pinned) => void wsOps.setWorkspacePinned(id, pinned),
+    archiveWorkspace: id => void wsOps.archiveWorkspace(id),
   })
 
   const sections = createMemo(() =>
@@ -180,9 +196,11 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   const createCtx = (): SectionDefContext => ({
     sectionStore: store,
     wsOps,
+    workspaceTitles: props.workspaceTitles,
+    archive: props.archive,
     getWorkspacesForGroup: sectionId => workspacesBySection().get(sectionId) ?? [],
     get activeWorkspaceId() { return props.activeWorkspaceId },
-    onNewWorkspace: props.onNewWorkspace,
+    onStartWorkspace: props.onStartWorkspace,
     onSelectWorkspace: props.onSelectWorkspace,
     // Captured from CollapsibleSidebar's ref callback, so a section menu can
     // open its own section before revealing a row inside it.
@@ -241,6 +259,10 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get onOpenChildTab() { return props.onOpenChildTab },
     get onOpenBackgroundTask() { return props.onOpenBackgroundTask },
     get attentionItems() { return props.attentionItems },
+    attentionActions: props.attentionActions,
+    reviewDebt: props.reviewDebt,
+    workspaceRepositories: props.workspaceRepositories,
+    attentionSettled: props.attentionSettled,
     get onSelectAttentionItem() { return props.onSelectAttentionItem },
     get onDismissAttentionItem() { return props.onDismissAttentionItem },
     get workers() { return props.workers },
@@ -263,6 +285,9 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     onRegisterWorker: props.onRegisterWorker,
     workerReconnect: props.workerReconnect,
     sshHostActions: props.sshHostActions,
+    reviewDebtActions: props.reviewDebtActions,
+    get branchReview() { return props.branchReview },
+    onBranchReviewHandled: props.onBranchReviewHandled,
     get directoryReveal() { return props.directoryReveal },
     get onDirectoryRevealHandled() { return props.onDirectoryRevealHandled },
     get onActivateLocalLink() { return props.onActivateLocalLink },

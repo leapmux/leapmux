@@ -2,7 +2,7 @@ import type { ChatRow } from './model/row'
 import { describe, expect, it } from 'vitest'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { agentMessageSenderOf, withAgentMessageSender } from './leapmuxRows'
+import { agentMessageSenderOf, withMessageOrigin } from './leapmuxRows'
 
 const FIELD = MESSAGE_METADATA_FIELD.AgentMessageSender
 
@@ -63,14 +63,14 @@ describe('agentMessageSenderOf', () => {
   })
 })
 
-describe('withAgentMessageSender', () => {
+describe('withMessageOrigin', () => {
   const metadata = {
     [FIELD]: { tabId: 'sender-tab', provider: 'AGENT_PROVIDER_CODEX' },
   }
   const user: ChatRow = { kind: 'user', text: 'Run the tests', attachments: [] }
 
   it('adds the sender to a message', () => {
-    expect(withAgentMessageSender(user, metadata))
+    expect(withMessageOrigin(user, metadata))
       .toEqual({
         ...user,
         sender: { tabId: 'sender-tab', provider: AgentProvider.CODEX },
@@ -78,11 +78,20 @@ describe('withAgentMessageSender', () => {
   })
 
   it('returns the same row when the metadata states no sender', () => {
-    expect(withAgentMessageSender(user, {})).toBe(user)
+    expect(withMessageOrigin(user, {})).toBe(user)
+  })
+
+  it('marks an input of an Automation', () => {
+    const automation = { [MESSAGE_METADATA_FIELD.AutomationInput]: true }
+    expect(withMessageOrigin(user, automation)).toEqual({ ...user, fromAutomation: true })
+    for (const other of [false, 'true', 1, null])
+      expect(withMessageOrigin(user, { [MESSAGE_METADATA_FIELD.AutomationInput]: other })).toBe(user)
+    const plan: ChatRow = { kind: 'plan-execution', text: 'Implement the plan.' }
+    expect(withMessageOrigin(plan, automation)).toBe(plan)
   })
 
   it('leaves a row that is not a message as it is', () => {
     const plan: ChatRow = { kind: 'plan-execution', text: 'Implement the plan.' }
-    expect(withAgentMessageSender(plan, metadata)).toBe(plan)
+    expect(withMessageOrigin(plan, metadata)).toBe(plan)
   })
 })

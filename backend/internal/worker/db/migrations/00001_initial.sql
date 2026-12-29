@@ -16,17 +16,118 @@ CREATE TABLE scratch_folders (
 );
 CREATE INDEX idx_scratch_owner ON scratch_folders(owner_user_id, scratch_id);
 
--- Agents. No workspace_id: which workspace a tab lives in is CRDT state the
--- Hub owns, derived from the tab's tile at projection time. A copy here would
--- be a second source of truth that goes stale on every cross-workspace move,
--- and nothing on the Worker reads it -- every row here belongs to the Worker's
--- single registrant.
+-- How far this Worker follows the account store of its owner (see account_store.proto).
+-- proposed_ is a rebuild whose answer did not arrive yet. hub_ms is the clock of the Hub at
+-- the last contact, and only this clock decides what is older than 30 days.
+CREATE TABLE account_store (
+    owner_user_id     TEXT PRIMARY KEY CHECK (owner_user_id <> ''),
+    change_position   INTEGER NOT NULL CHECK (typeof(change_position) = 'integer' AND change_position >= 0),
+    history_hash      BLOB NOT NULL CHECK (typeof(history_hash) = 'blob' AND length(history_hash) = 32),
+    needs_copy        BOOLEAN NOT NULL CHECK (needs_copy IN (0, 1)),
+    proposed_position INTEGER CHECK (proposed_position IS NULL OR (typeof(proposed_position) = 'integer' AND proposed_position >= 1)),
+    proposed_hash     BLOB CHECK (proposed_hash IS NULL OR (typeof(proposed_hash) = 'blob' AND length(proposed_hash) = 32)),
+    hub_ms            INTEGER NOT NULL CHECK (typeof(hub_ms) = 'integer' AND hub_ms >= 0),
+    -- The position of the last change of a title, and of the shared memory. A full copy and a
+    -- rebuild set both to the new position.
+    workspace_position INTEGER NOT NULL CHECK (typeof(workspace_position) = 'integer' AND workspace_position >= 0),
+    memory_position   INTEGER NOT NULL CHECK (typeof(memory_position) = 'integer' AND memory_position >= 0),
+    CHECK ((proposed_position IS NULL) = (proposed_hash IS NULL))
+);
+
+-- The present version of each object, as readable text. object is a StoredObject. A deleted
+-- one stays for good, because an absent object means "never had it". After 30 days, its body
+-- goes, and only the mark stays. change_id is the change that first made this version.
+CREATE TABLE account_objects (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    object_id     TEXT NOT NULL CHECK (object_id <> ''),
+    revision      INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    deleted       BOOLEAN NOT NULL CHECK (deleted IN (0, 1)),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    changed_ms    INTEGER NOT NULL CHECK (typeof(changed_ms) = 'integer' AND changed_ms > 0),
+    object        BLOB NOT NULL CHECK (typeof(object) = 'blob'),
+    PRIMARY KEY (owner_user_id, object_id)
+) WITHOUT ROWID;
+
+-- The earlier versions, for the history and for an undo. After a full copy, two versions of
+-- one object can have the same revision, so the change identifies a version.
+CREATE TABLE account_object_versions (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    object_id     TEXT NOT NULL CHECK (object_id <> ''),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    revision      INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    changed_ms    INTEGER NOT NULL CHECK (typeof(changed_ms) = 'integer' AND changed_ms > 0),
+    superseded_ms INTEGER NOT NULL CHECK (typeof(superseded_ms) = 'integer' AND superseded_ms > 0),
+    object        BLOB NOT NULL CHECK (typeof(object) = 'blob'),
+    PRIMARY KEY (owner_user_id, object_id, change_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_account_object_versions_superseded ON account_object_versions(superseded_ms);
+
+-- Every change of this Worker, from before its first call to the Hub until it came back in
+-- the order. change is an AccountChange. committed_ms is the time that the Hub confirmed.
+-- sequence is the order of the sending. A change that goes out again after a full copy stands
+-- before the ones that wait already, so its sequence can be negative.
+CREATE TABLE account_outbox (
+    sequence      INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    change        BLOB NOT NULL CHECK (typeof(change) = 'blob'),
+    committed_ms  INTEGER CHECK (committed_ms IS NULL OR (typeof(committed_ms) = 'integer' AND committed_ms > 0)),
+    UNIQUE (owner_user_id, change_id)
+);
+
+-- The last known identity of each clone, so that a changed remote is noticed.
+CREATE TABLE repository_identities (
+    owner_user_id  TEXT NOT NULL CHECK (owner_user_id <> ''),
+    git_dir        TEXT NOT NULL CHECK (git_dir <> ''), -- The shared Git directory.
+    repository_key TEXT NOT NULL CHECK (repository_key <> ''),
+    PRIMARY KEY (owner_user_id, git_dir)
+);
+
+-- The tasks "Incorporate into AGENTS.md" that the user started on this worker. Only an entry
+-- of such a task leaves the memory without a question. The cleanup deletes a row after 30 days.
+CREATE TABLE memory_incorporations (
+    task_id       TEXT NOT NULL CHECK (task_id <> ''),
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    entry_id      TEXT NOT NULL CHECK (entry_id <> ''),
+    created_at    DATETIME NOT NULL,
+    PRIMARY KEY (task_id, entry_id)
+) WITHOUT ROWID;
+
+-- What a clone knew last about the branch of an entry of the shared memory. A later branch can have the same
+-- name, so the commit of the entry belongs to the key. For one entry, this commit can be work of the branch, and
+-- for another one only the start of later work, so before_first_commit also belongs to the key.
+CREATE TABLE memory_branch_tips (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    git_dir       TEXT NOT NULL CHECK (git_dir <> ''), -- The shared Git directory.
+    branch        TEXT NOT NULL CHECK (branch <> ''),
+    entry_commit  TEXT NOT NULL CHECK (entry_commit <> ''),
+    before_first_commit BOOLEAN NOT NULL CHECK (before_first_commit IN (0, 1)),
+    -- The last commit that certainly was work of the branch. Empty when the clone never had one.
+    tip           TEXT NOT NULL DEFAULT '',
+    -- The commit of the default branch when the loop first missed the branch. Empty while the clone has the branch,
+    -- also under another name or in a worktree.
+    missed_base   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (owner_user_id, git_dir, branch, entry_commit, before_first_commit)
+) WITHOUT ROWID;
+
+-- Agents. The Hub decides which workspace a tab is in. workspace_id is a copy
+-- for the shared memory, and each reconciliation with the Hub writes it again.
+-- Every row here belongs to the Worker's single registrant.
 CREATE TABLE agents (
     id               TEXT PRIMARY KEY,
     working_dir      TEXT NOT NULL DEFAULT '',
     scratch_id TEXT NOT NULL DEFAULT '',
     additional_dirs TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(additional_dirs) AND json_type(additional_dirs) = 'array')
         CHECK (scratch_id = '' OR additional_dirs = '[]'),
+    -- The workspace of the tab, as the last reconciliation with the Hub stated it. Empty for a
+    -- virtual child, which uses the one of its root agent.
+    workspace_id TEXT NOT NULL DEFAULT '',
+    role_id      TEXT NOT NULL DEFAULT '',
+    -- The instructions of a role from a repository, as they were when the agent got it.
+    -- NULL for every other role, and for no role.
+    repository_role_instructions TEXT
+        CHECK ((repository_role_instructions IS NOT NULL) = (role_id LIKE 'repository:%')),
+    without_workspace_memory BOOLEAN NOT NULL DEFAULT FALSE CHECK (without_workspace_memory IN (0, 1)),
     plan_file_path           TEXT    NOT NULL DEFAULT '',
     plan_title               TEXT    NOT NULL DEFAULT '',
     title            TEXT NOT NULL DEFAULT '',
@@ -100,6 +201,10 @@ CREATE TABLE agents (
     -- here. See channel.Caller.Agents.
     opened_by_agents TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(opened_by_agents) AND json_type(opened_by_agents) = 'array'),
+    -- CallingRun of the Automation run that opened this tab, resolved at creation time
+    -- and refreshed by keepRunOfTab before an Automation is deleted. While the local run row
+    -- exists, runOfCaller prefers automation_runs so a renamed Automation reports its latest name.
+    opened_by_run BLOB,
     session_start_seq INTEGER NOT NULL DEFAULT 0,
     -- Per-agent monotonic message-seq high-water mark. Message seqs are allocated as
     -- (message_seq_hwm + 1) rather than (MAX(live seq) + 1), so a deleted tail seq is
@@ -404,6 +509,79 @@ CREATE TABLE agent_turn_ends (
     PRIMARY KEY (agent_id, agent_session_id, idempotency_key)
 ) WITHOUT ROWID;
 
+-- The start text of each native session, byte for byte. A resume and a fork send it again.
+-- agent_session_id is '' until the provider reports the ID. The row with '' stands for the session
+-- that starts now, also when it has no text: then this session knows nothing yet.
+CREATE TABLE agent_memory_sessions (
+    agent_id         TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    agent_session_id TEXT NOT NULL DEFAULT '',
+    start_text       TEXT NOT NULL,
+    PRIMARY KEY (agent_id, agent_session_id)
+) WITHOUT ROWID;
+
+-- What each native session knows of each memory object: the version of the last block, or the
+-- one of the start text when no block had the object. A change ID identifies a version. The
+-- object 'memory/settings' stands for the general part of the start text: what the shared
+-- memory is, and how to save a fact.
+CREATE TABLE agent_memory_objects (
+    agent_id         TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    agent_session_id TEXT NOT NULL DEFAULT '',
+    object_id        TEXT NOT NULL CHECK (object_id <> ''),
+    start_change_id  TEXT CHECK (start_change_id <> ''),
+    -- MemoryBlockState ordinal. NULL means that no block had the object.
+    block_state      INTEGER CHECK (block_state IS NULL OR typeof(block_state) = 'integer') CHECK (block_state BETWEEN 1 AND 3),
+    block_change_id  TEXT CHECK (block_change_id <> ''),
+    -- The input that brought the block.
+    block_input_id   TEXT NOT NULL DEFAULT '',
+    CHECK (start_change_id IS NOT NULL OR block_state IS NOT NULL),
+    CHECK ((block_change_id IS NOT NULL) = (block_state IS NOT NULL AND block_state = 1)),
+    PRIMARY KEY (agent_id, agent_session_id, object_id)
+) WITHOUT ROWID;
+
+-- The session that an agent is in, as the two tables above know it. A session that starts now
+-- counts before the stored ID, which still belongs to the one before.
+CREATE VIEW agent_memory_present AS
+SELECT a.id AS agent_id,
+       CAST(CASE
+           WHEN EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = a.id AND s.agent_session_id = '') THEN ''
+           ELSE COALESCE(NULLIF(a.agent_session_id, ''), NULLIF(a.selected_file_session_id, ''), a.pending_resume_session_id)
+       END AS TEXT) AS agent_session_id
+FROM agents AS a;
+
+-- A provider reports the ID of a session after its start, and four places store it. What the new
+-- session knows then moves to its ID. Without a session that starts now, the program changed the
+-- ID by itself, and nobody can say whether the conversation is the same: an extension of Pi can
+-- begin an empty one. The process keeps its system prompt, so the new ID gets the start text, and
+-- the next input states the rest again.
+-- +goose StatementBegin
+CREATE TRIGGER trg_agents_memory_session AFTER UPDATE OF agent_session_id ON agents
+WHEN NEW.agent_session_id <> '' AND NEW.parent_agent_id IS NULL
+BEGIN
+    DELETE FROM agent_memory_objects
+    WHERE agent_id = NEW.id AND agent_session_id = NEW.agent_session_id
+      AND EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id = '');
+    DELETE FROM agent_memory_sessions
+    WHERE agent_id = NEW.id AND agent_session_id = NEW.agent_session_id
+      AND EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id = '');
+    UPDATE agent_memory_objects SET agent_session_id = NEW.agent_session_id
+    WHERE agent_id = NEW.id AND agent_session_id = '';
+    INSERT INTO agent_memory_objects (agent_id, agent_session_id, object_id, start_change_id, block_state, block_change_id, block_input_id)
+    SELECT o.agent_id, NEW.agent_session_id, o.object_id, o.start_change_id, NULL, NULL, ''
+    FROM agent_memory_objects AS o
+    WHERE o.agent_id = NEW.id AND o.agent_session_id <> '' AND o.start_change_id IS NOT NULL
+      AND o.agent_session_id = COALESCE(NULLIF(OLD.agent_session_id, ''), NULLIF(OLD.selected_file_session_id, ''), OLD.pending_resume_session_id)
+      AND NOT EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id IN ('', NEW.agent_session_id));
+    INSERT INTO agent_memory_sessions (agent_id, agent_session_id, start_text)
+    SELECT s.agent_id, NEW.agent_session_id, s.start_text
+    FROM agent_memory_sessions AS s
+    WHERE s.agent_id = NEW.id AND s.agent_session_id <> ''
+      AND s.agent_session_id = COALESCE(NULLIF(OLD.agent_session_id, ''), NULLIF(OLD.selected_file_session_id, ''), OLD.pending_resume_session_id)
+      AND NOT EXISTS (SELECT 1 FROM agent_memory_sessions AS n WHERE n.agent_id = NEW.id AND n.agent_session_id IN ('', NEW.agent_session_id));
+    UPDATE agent_memory_sessions SET agent_session_id = NEW.agent_session_id
+    WHERE agent_id = NEW.id AND agent_session_id = '';
+END;
+-- +goose StatementEnd
+
 -- Durable conversational input. The state row exists even when the queue is
 -- empty, which keeps a manual pause until the user resumes the queue.
 CREATE TABLE agent_input_queue_state (
@@ -411,7 +589,7 @@ CREATE TABLE agent_input_queue_state (
     revision        INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
     -- Optional AgentInputQueuePauseReason ordinal. NULL means no pause reason.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks the positive range.
-    pause_reason    INTEGER CHECK (pause_reason IS NULL OR typeof(pause_reason) = 'integer') CHECK (pause_reason BETWEEN 1 AND 8),
+    pause_reason    INTEGER CHECK (pause_reason IS NULL OR typeof(pause_reason) = 'integer') CHECK (pause_reason BETWEEN 1 AND 9),
     -- Which cause created the pause that still holds. Only that cause may lift
     -- it: an archive resume, or the end of a planned restart, matches its own
     -- owner and leaves a pause that a later crash or the user created. A new
@@ -420,7 +598,7 @@ CREATE TABLE agent_input_queue_state (
     -- See pauseOwner* in inputqueue/model.go for the values.
     -- Optional AgentInputQueuePauseOwner ordinal. NULL means no pause owner.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks the positive range.
-    pause_owner     INTEGER CHECK (pause_owner IS NULL OR typeof(pause_owner) = 'integer') CHECK (pause_owner BETWEEN 1 AND 6),
+    pause_owner     INTEGER CHECK (pause_owner IS NULL OR typeof(pause_owner) = 'integer') CHECK (pause_owner BETWEEN 1 AND 7),
     -- Backoff for the next AUTO_RETRY_SERVER_ERROR schedule. Durable state,
     -- not item state: an accepted retry leaves the queue, so item-local
     -- backoff would reset after every attempt. Doubles per consecutive
@@ -440,7 +618,7 @@ CREATE TABLE agent_input_queue_items (
     agent_id        TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
     order_index     INTEGER NOT NULL CHECK (order_index > 0),
     -- AgentInputKind ordinal. TestEnumColumnChecksMatchTheirProtoRanges pins the range.
-    kind            INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 9),
+    kind            INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 10),
     -- The agent tab that sent an AGENT_MESSAGE, which the Worker stamps from
     -- the caller's control token, or from the sender that a sibling Worker
     -- states for a call that it relays. Empty for every other kind. The
@@ -454,6 +632,8 @@ CREATE TABLE agent_input_queue_items (
         CHECK (sender_provider IS NULL OR typeof(sender_provider) = 'integer')
         CHECK (sender_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     text            TEXT NOT NULL DEFAULT '',
+    -- The MemoryBlock of the last delivery, or NULL when it sent none. The acceptance records it.
+    memory_block    BLOB CHECK (memory_block IS NULL OR typeof(memory_block) = 'blob'),
     target_mode     TEXT NOT NULL DEFAULT '',
     prepare_context INTEGER NOT NULL DEFAULT 0 CHECK (prepare_context IN (0, 1)),
     reclassify_on_edit INTEGER NOT NULL DEFAULT 0 CHECK (reclassify_on_edit IN (0, 1)),
@@ -477,6 +657,10 @@ CREATE TABLE agent_input_queue_items (
     version         INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     -- A steer that waits for an echo records the identity of its dispatch.
     steer_attempt_id TEXT NOT NULL DEFAULT '',
+    -- The calling agent tab that queued a CLEAR_CONTEXT (2) or COMPACT_CONTEXT (3)
+    -- command, so Automation run cleanup removes only the ended run's own commands
+    -- without exposing a sender on non-message items.
+    origin_tab_id   TEXT NOT NULL DEFAULT '',
     created_at      DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at      DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     -- An item has a sender exactly when it is an agent message, so no writer
@@ -485,7 +669,8 @@ CREATE TABLE agent_input_queue_items (
     -- a CHECK cannot bind a parameter, and TestAgentMessageSenderTieCheck pins
     -- the ordinal.
     CHECK ((kind = 9) = (sender_tab_id <> '')),
-    CHECK ((sender_tab_id = '') = (sender_provider IS NULL))
+    CHECK ((sender_tab_id = '') = (sender_provider IS NULL)),
+    CHECK (origin_tab_id = '' OR kind IN (2, 3))
 );
 -- The order of the inputs that the queue holds.
 CREATE UNIQUE INDEX idx_agent_input_queue_order
@@ -616,6 +801,16 @@ CREATE TABLE control_response_payloads (
     -- without one. The answer's transcript row states it, so one display reads
     -- the decision instead of the provider's answer bytes.
     decision BLOB NOT NULL DEFAULT X'',
+    -- 1 when LeapMux answered in place of the user (automatic_answer.go). The answer's
+    -- transcript row states it, and no list shows such an answer as one of the user.
+    by_leapmux INTEGER NOT NULL DEFAULT 0 CHECK (by_leapmux IN (0, 1)),
+    -- The neutral prompt that the user saw when answering, a ControlPrompt in its
+    -- protobuf binary form, snapshotted at claim time so in-flight message enrichment
+    -- cannot alter the archived transcript prompt.
+    prompt BLOB NOT NULL DEFAULT X'',
+    -- The client that gave the answer, or empty for a client that states no ID. Only a client
+    -- with an ID can find its own answer again (AnswerControlResponse.answered_before).
+    client_id TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (delivery_id, kind) REFERENCES control_deliveries(id, kind) ON DELETE CASCADE,
     CHECK ((follow_up_kind = 0) = (follow_up = '')),
     CHECK (reserved_seq > 0 OR span_lines = '[]')
@@ -640,7 +835,7 @@ SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
     p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
-    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
+    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision, p.by_leapmux, p.client_id, p.prompt
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;
@@ -675,9 +870,12 @@ CREATE TABLE terminals (
     screen        BLOB NOT NULL DEFAULT x'',
     startup_error TEXT NOT NULL DEFAULT '',
     workspace_archived INTEGER NOT NULL DEFAULT 0,
+    -- The scratch folder that the terminal started in; '' for every other folder.
+    scratch_id    TEXT NOT NULL DEFAULT '',
     -- The agents that opened this terminal; see agents.opened_by_agents.
     opened_by_agents TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(opened_by_agents) AND json_type(opened_by_agents) = 'array'),
+    opened_by_run BLOB, -- See agents.opened_by_run.
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     closed_at     DATETIME
 );
@@ -1221,15 +1419,20 @@ CREATE TABLE tab_creations (
     initial_command_claimed BOOLEAN NOT NULL DEFAULT FALSE CHECK (initial_command_claimed IN (0, 1)),
     -- The checkout selected at creation, retained after the runtime payload is cleared.
     selected_worktree_identity BLOB,
+    -- The scratch folder that this creation made, or '' for none. A folder that an earlier tab
+    -- left does not stand here. After a refusal of the Hub, the Worker removes the folder while
+    -- it is empty, and then it clears this column.
+    created_scratch_id TEXT NOT NULL DEFAULT '',
     publication_result BLOB NOT NULL DEFAULT X'',
     -- TabCreationState ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
     state INTEGER NOT NULL CHECK (typeof(state) = 'integer') CHECK (state BETWEEN 1 AND 6),
     -- WorktreeAction ordinal. NULL means no cancellation.
     -- TestTabCreationEnumColumnsMatchProto pins the range.
     cancel_action INTEGER CHECK (cancel_action IS NULL OR typeof(cancel_action) = 'integer') CHECK (cancel_action BETWEEN 1 AND 2),
-    -- TabPublicationCancellationMode ordinal. NULL means no cancellation.
+    -- TabPublicationCancellationMode ordinal. NULL means no cancellation. No row has
+    -- CLOSED_BY_WORKER (4), because the Worker asks the Hub before it closes such a tab.
     -- TestTabCreationEnumColumnsMatchProto pins the range.
-    cancel_mode INTEGER CHECK (cancel_mode IS NULL OR typeof(cancel_mode) = 'integer') CHECK (cancel_mode BETWEEN 1 AND 3),
+    cancel_mode INTEGER CHECK (cancel_mode IS NULL OR typeof(cancel_mode) = 'integer') CHECK (cancel_mode BETWEEN 1 AND 4),
     -- A local cancellation intent can exist before the Hub confirms the fence.
     cancel_admitted BOOLEAN NOT NULL DEFAULT FALSE CHECK (cancel_admitted IN (0, 1)),
     -- The HEAD commit that a REMOVE cancellation was reviewed at. NULL means no
@@ -1413,14 +1616,225 @@ CREATE TABLE tab_attention (
     attention_kind INTEGER CHECK (attention_kind IS NULL OR typeof(attention_kind) = 'integer') CHECK (attention_kind BETWEEN 1 AND 5),
     exit_code      INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
     occurred_at    DATETIME,
+    snoozed_until  DATETIME, -- The entry is hidden until then. A new event and an acknowledgement clear it.
+    -- An agent set the snooze, and not the user.
+    snoozed_by_agent BOOLEAN NOT NULL DEFAULT FALSE CHECK (snoozed_by_agent IN (0, 1)) CHECK (snoozed_until IS NOT NULL OR NOT snoozed_by_agent),
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     CHECK (ack_seq <= attention_seq),
+    CHECK (attention_seq > 0 OR snoozed_until IS NULL),
     CHECK ((attention_seq = 0 AND attention_kind IS NULL AND occurred_at IS NULL)
         OR (attention_seq > 0 AND attention_kind IS NOT NULL AND occurred_at IS NOT NULL))
 );
 CREATE INDEX idx_tab_attention_unacked
     ON tab_attention(tab_type, tab_id)
     WHERE attention_seq > ack_seq;
+CREATE INDEX idx_tab_attention_snoozed ON tab_attention(snoozed_until) WHERE snoozed_until IS NOT NULL;
+
+-- What a user reviewed on a branch. repo_root is the shared repository root, so
+-- a mark survives a move of the worktree. file_path is relative to the checkout root.
+CREATE TABLE review_marks (
+    user_id           TEXT NOT NULL CHECK (user_id <> ''),
+    repo_root         TEXT NOT NULL CHECK (repo_root <> ''),
+    branch_name       TEXT NOT NULL CHECK (branch_name <> ''),
+    file_path         TEXT NOT NULL CHECK (file_path <> ''),
+    reviewed_blob_oid TEXT NOT NULL, -- '' marks a deleted file.
+    reviewed_at       DATETIME NOT NULL,
+    PRIMARY KEY (user_id, repo_root, branch_name, file_path)
+);
+
+-- Review comments that the user did not send to an agent yet.
+CREATE TABLE review_draft_comments (
+    id          TEXT PRIMARY KEY CHECK (id <> ''),
+    user_id     TEXT NOT NULL CHECK (user_id <> ''),
+    repo_root   TEXT NOT NULL CHECK (repo_root <> ''),
+    branch_name TEXT NOT NULL CHECK (branch_name <> ''),
+    file_path   TEXT NOT NULL CHECK (file_path <> ''),
+    start_line  INTEGER NOT NULL CHECK (typeof(start_line) = 'integer' AND start_line >= 1),
+    end_line    INTEGER NOT NULL CHECK (typeof(end_line) = 'integer' AND end_line >= start_line),
+    -- ReviewCommentSide ordinal (1..2).
+    side        INTEGER NOT NULL CHECK (typeof(side) = 'integer') CHECK (side BETWEEN 1 AND 2),
+    quoted_hunk TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL CHECK (body <> ''),
+    revision    INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    created_at  DATETIME NOT NULL
+);
+CREATE INDEX idx_review_draft_comments_branch ON review_draft_comments(user_id, repo_root, branch_name, created_at);
+
+-- The Automations that this worker stores and runs. A registration for another user keeps
+-- the rows, so every reader filters by owner_user_id and hub_url.
+CREATE TABLE automations (
+    id             TEXT PRIMARY KEY CHECK (id <> ''),
+    owner_user_id  TEXT NOT NULL CHECK (owner_user_id <> ''),
+    hub_url        TEXT NOT NULL CHECK (hub_url <> ''),
+    workspace_id   TEXT NOT NULL UNIQUE CHECK (workspace_id <> ''),
+    -- AutomationWorkspaceState ordinal. CREATING and DELETING mean that a call to the Hub did
+    -- not finish, and the next contact with the Hub repeats it. DELETED means that only the
+    -- entry in Needs Attention is left.
+    workspace_state INTEGER NOT NULL CHECK (typeof(workspace_state) = 'integer') CHECK (workspace_state BETWEEN 1 AND 4),
+    revision       INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    -- AutomationSpec. It has the name, the launch, the instruction, and the events.
+    spec           BLOB NOT NULL CHECK (typeof(spec) = 'blob'),
+    -- AgentActor. NULL means the user.
+    created_by     BLOB,
+    -- The Automations whose runs created this one, as a JSON list of {id, name}. The nearest
+    -- one is the last one. Each machine can so find its part of a family alone.
+    ancestors      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ancestors) AND json_type(ancestors) = 'array'),
+    -- The agents behind this Automation, as a JSON list of IDs: for each creation and each save by an
+    -- agent, this agent, the agents that opened it, and the agents behind the run that it belongs to.
+    -- See automation_runs.agents.
+    agents         TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(agents) AND json_type(agents) = 'array'),
+    -- AutomationPauseReason ordinal. NULL means active.
+    pause_reason   INTEGER CHECK (pause_reason IS NULL OR typeof(pause_reason) = 'integer') CHECK (pause_reason BETWEEN 1 AND 6),
+    -- AutomationNews ordinal. NULL means that there is no news for the user.
+    news           INTEGER CHECK (news IS NULL OR typeof(news) = 'integer') CHECK (news BETWEEN 1 AND 3),
+    news_by        BLOB, -- AgentActor.
+    -- The condition fails since then, and the user did not dismiss it. The text is never empty then.
+    condition_failing_since DATETIME,
+    condition_failure TEXT NOT NULL DEFAULT '',
+    -- automation_runs.sequence of the newest run at the last Resume. Only later runs count for "3 failed
+    -- runs in a row".
+    resumed_after_run INTEGER NOT NULL DEFAULT 0,
+    -- With DELETING: the deletion also removes the scratch folders of the runs.
+    delete_scratch BOOLEAN NOT NULL DEFAULT FALSE CHECK (delete_scratch IN (0, 1)),
+    -- With DELETED: how many runs it had. Their rows are gone.
+    deleted_runs   INTEGER NOT NULL DEFAULT 0 CHECK (typeof(deleted_runs) = 'integer' AND deleted_runs >= 0),
+    created_at     DATETIME NOT NULL,
+    updated_at     DATETIME NOT NULL,
+    CHECK ((condition_failing_since IS NULL) = (condition_failure = ''))
+);
+CREATE INDEX idx_automations_owner ON automations(owner_user_id, hub_url);
+
+-- The version before each change by an agent since the user last dismissed the news, also the one before a
+-- deletion. A version is the values together with the state. Dismiss and a restore by the user delete the
+-- rows.
+CREATE TABLE automation_replaced_specs (
+    sequence      INTEGER PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    spec          BLOB NOT NULL CHECK (typeof(spec) = 'blob'), -- AutomationSpec before the change.
+    was_paused    BOOLEAN NOT NULL CHECK (was_paused IN (0, 1)), -- Before the change.
+    was_deleted   BOOLEAN NOT NULL CHECK (was_deleted IN (0, 1)), -- An agent restored a deleted Automation.
+    -- The version after the change. The user can change the Automation before the next change by an agent, so
+    -- neither the next row nor the present version says what this change did.
+    next_spec     BLOB NOT NULL CHECK (typeof(next_spec) = 'blob'),
+    next_paused   BOOLEAN NOT NULL CHECK (next_paused IN (0, 1)),
+    next_deleted  BOOLEAN NOT NULL CHECK (next_deleted IN (0, 1)),
+    replaced_by   BLOB NOT NULL, -- AgentActor.
+    replaced_at   DATETIME NOT NULL
+);
+CREATE INDEX idx_automation_replaced_specs ON automation_replaced_specs(automation_id, sequence DESC);
+
+-- The entries of Needs Attention that the user hides. See AutomationSnooze.entry.
+CREATE TABLE automation_snoozes (
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    entry         TEXT NOT NULL CHECK (entry <> ''),
+    snoozed_until DATETIME NOT NULL,
+    PRIMARY KEY (automation_id, entry)
+) WITHOUT ROWID;
+
+-- What LeapMux remembers about each event of the present spec. An event stays due until the transaction
+-- that decides about it stores the next moment.
+CREATE TABLE automation_events (
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    event_id      TEXT NOT NULL CHECK (event_id <> ''),
+    -- For a time, this is the drawn moment of its start. For a check, it is its next look.
+    next_due_at   DATETIME NOT NULL,
+    -- Only for a time: the planned time of next_due_at.
+    planned_at    DATETIME,
+    -- Only for a check: automation_runs.sequence of the newest run at its last look without a problem, at
+    -- the last Resume, or at the creation of this row. After 3 later runs that ended, the event pauses.
+    solved_after_run INTEGER,
+    -- Failures of the check itself in a row.
+    failures      INTEGER NOT NULL DEFAULT 0 CHECK (typeof(failures) = 'integer' AND failures >= 0),
+    failing_since DATETIME,
+    failure       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (automation_id, event_id),
+    CHECK ((planned_at IS NULL) = (solved_after_run IS NOT NULL)),
+    CHECK (planned_at IS NULL OR next_due_at >= planned_at),
+    CHECK ((failing_since IS NULL) = (failures = 0))
+) WITHOUT ROWID;
+
+-- The list of an Automation: its runs, and a line for each event that started none.
+CREATE TABLE automation_runs (
+    -- The order of the starts. No time decides which run is the newest one. AUTOINCREMENT, because
+    -- automations.resumed_after_run and automation_events.solved_after_run keep numbers whose line can be
+    -- gone, and a later run must never get such a number again.
+    sequence      INTEGER PRIMARY KEY AUTOINCREMENT,
+    id            TEXT NOT NULL UNIQUE CHECK (id <> ''),
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    -- Its event. '' means Run Now.
+    event_id      TEXT NOT NULL,
+    -- AutomationRunStatus ordinal. From 7 on, it is a line without a run.
+    status        INTEGER NOT NULL CHECK (typeof(status) = 'integer') CHECK (status BETWEEN 1 AND 11),
+    title         TEXT NOT NULL CHECK (title <> ''),
+    -- What started it: the planned time, the exit code and the output of a check, or the text of Run Now.
+    planned_at    DATETIME,
+    exit_code     INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
+    cause_text    TEXT NOT NULL DEFAULT '',
+    -- Empty in a line without a run.
+    agent_id      TEXT NOT NULL DEFAULT '',
+    -- The first input. Its outcome tells a finished run from a failed one.
+    input_id      TEXT NOT NULL DEFAULT '',
+    -- Only a branch that the run created.
+    branch        TEXT NOT NULL DEFAULT '',
+    -- The common Git directory of the repository of branch, for a run that created the branch in a folder that
+    -- existed before. Otherwise empty, because "folders" has the branch of a new worktree.
+    branch_repository TEXT NOT NULL DEFAULT '',
+    -- AutomationSpec.notify_when_done at the start of the run. A later change counts for the next run.
+    notify_when_done BOOLEAN NOT NULL CHECK (notify_when_done IN (0, 1)),
+    -- AutomationSpec.tidies_memory at the start of the run. A later change counts for the next run.
+    tidies_memory BOOLEAN NOT NULL DEFAULT 0 CHECK (tidies_memory IN (0, 1)),
+    -- Each worktree and each scratch folder that the run and the agents that it opened created, as a
+    -- JSON list. Each element has "tab", the agent or the terminal that created it, and either
+    -- "worktree": path with "repository": common Git directory and "branch": name, or "scratch": id. The
+    -- element of an opened one also gets its "title" before the close of its tab. The cleanup removes an
+    -- element with its folder. It adds "kept": reason to one that is still there, and also
+    -- "stays_for_good" when no later cleanup tries again. The link between a tab and its folder is gone
+    -- after the close.
+    folders       TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(folders) AND json_type(folders) = 'array'),
+    -- The Automations whose runs led to this one, as a JSON list of IDs.
+    caused_by     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(caused_by) AND json_type(caused_by) = 'array'),
+    -- automations.agents of the version that the run started with. A call of the run cannot decide about one
+    -- of these agents. A later change of the Automation changes nothing in this run.
+    agents        TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(agents) AND json_type(agents) = 'array'),
+    last_reply    TEXT NOT NULL DEFAULT '',
+    failure       TEXT NOT NULL DEFAULT '', -- AutomationRun.failure.
+    notice        TEXT NOT NULL DEFAULT '', -- AutomationRun.notice.
+    -- AutomationRunAlertKind ordinal, FAILED or TIME_LIMIT. NULL means that nothing is left to show:
+    -- the user opened it from its entry, dismissed it, continued the run, or closed its tab.
+    alert         INTEGER CHECK (alert IS NULL OR typeof(alert) = 'integer') CHECK (alert BETWEEN 2 AND 3),
+    added_lines   INTEGER NOT NULL DEFAULT 0,
+    deleted_lines INTEGER NOT NULL DEFAULT 0,
+    started_at    DATETIME NOT NULL,
+    -- A finished run that works again loses this value. In a line without a run, it is the time of the last
+    -- question or decision.
+    ended_at      DATETIME,
+    -- LeapMux closed the programs of the run, or they ended. An ended run without this value
+    -- has an open program, in every state.
+    released_at   DATETIME,
+    -- The first input of the user to an agent of the run. Then the run has no time limit, and
+    -- the cleanup leaves it alone.
+    user_input_at DATETIME,
+    cleaned_at    DATETIME, -- The cleanup is finished. Its tab is gone.
+    CHECK ((ended_at IS NULL) = (status IN (1, 2))),
+    CHECK (released_at IS NULL OR ended_at IS NOT NULL),
+    CHECK (cleaned_at IS NULL OR released_at IS NOT NULL),
+    -- A line without a run has no agent, and nothing is left to stop or to clean up.
+    CHECK ((status >= 7) = (agent_id = '')),
+    CHECK ((agent_id = '') = (input_id = '')),
+    CHECK (status < 7 OR cleaned_at IS NOT NULL)
+);
+CREATE INDEX idx_automation_runs_open ON automation_runs(automation_id, sequence) WHERE released_at IS NULL;
+CREATE INDEX idx_automation_runs_alert ON automation_runs(automation_id) WHERE alert IS NOT NULL;
+CREATE INDEX idx_automation_runs_event ON automation_runs(automation_id, event_id, sequence DESC);
+CREATE INDEX idx_automation_runs_newest ON automation_runs(automation_id, sequence DESC);
+CREATE UNIQUE INDEX idx_automation_runs_agent ON automation_runs(agent_id) WHERE agent_id <> '';
+
+-- How many finished runs of each Automation stay. 0 keeps every run.
+CREATE TABLE automation_settings (
+    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1),
+    keep_runs  INTEGER NOT NULL DEFAULT 10 CHECK (typeof(keep_runs) = 'integer' AND keep_runs BETWEEN 0 AND 1000),
+    updated_at DATETIME NOT NULL
+);
 
 -- Dedicated singleton for Worker usage configuration (isolated from worker_settings
 -- so ClearDisplayName never wipes retention_days).
@@ -1625,6 +2039,14 @@ DROP TABLE IF EXISTS usage_hourly_rollups;
 DROP TABLE IF EXISTS usage_events;
 DROP TABLE IF EXISTS usage_accounts;
 DROP TABLE IF EXISTS usage_settings;
+DROP TABLE IF EXISTS automation_runs;
+DROP TABLE IF EXISTS automation_events;
+DROP TABLE IF EXISTS automation_snoozes;
+DROP TABLE IF EXISTS automation_replaced_specs;
+DROP TABLE IF EXISTS automation_settings;
+DROP TABLE IF EXISTS automations;
+DROP TABLE IF EXISTS review_draft_comments;
+DROP TABLE IF EXISTS review_marks;
 DROP TABLE IF EXISTS tab_attention;
 DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;
@@ -1671,6 +2093,10 @@ DROP TABLE IF EXISTS agent_input_queue_attachments;
 DROP TABLE IF EXISTS agent_input_queue_removed;
 DROP TABLE IF EXISTS agent_input_queue_items;
 DROP TABLE IF EXISTS agent_input_queue_state;
+DROP TRIGGER IF EXISTS trg_agents_memory_session;
+DROP VIEW IF EXISTS agent_memory_present;
+DROP TABLE IF EXISTS agent_memory_objects;
+DROP TABLE IF EXISTS agent_memory_sessions;
 DROP TABLE IF EXISTS agent_turn_ends;
 DROP TABLE IF EXISTS native_agent_reply_items;
 DROP TABLE IF EXISTS native_agent_reply_turns;
@@ -1684,5 +2110,12 @@ DROP TRIGGER IF EXISTS trg_messages_seq_hwm_update;
 DROP TRIGGER IF EXISTS trg_messages_seq_hwm_insert;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS agents;
+DROP TABLE IF EXISTS memory_branch_tips;
+DROP TABLE IF EXISTS memory_incorporations;
+DROP TABLE IF EXISTS repository_identities;
+DROP TABLE IF EXISTS account_outbox;
+DROP TABLE IF EXISTS account_object_versions;
+DROP TABLE IF EXISTS account_objects;
+DROP TABLE IF EXISTS account_store;
 DROP TABLE IF EXISTS scratch_folders;
 DROP TABLE IF EXISTS checkout_pin_payloads;

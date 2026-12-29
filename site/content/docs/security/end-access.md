@@ -13,13 +13,14 @@ This page shows what to do when a device is stolen, and how to end any other acc
 Did you lose a device? Remove its passkey, deregister its machine under Workers, and then change your password, in this order.
 {{< /tip-of-the-day >}}
 
-Do these steps on another device, in this order. If the device used LeapMux only in solo mode, its Hub was on the device too, and only step 5 helps.
+Do these steps on another device, in this order. If the device used LeapMux only in solo mode, its Hub was on the device too, and only step 6 helps.
 
 1. **Remove the passkey of the device.** Open **Preferences → Account**. Under **Passkeys**, click **Remove** beside the passkey. Do this first, because a passkey still works after a change of the password. If it is your only passkey and you have no password, LeapMux asks for a new password here.
-2. **Deregister the Worker of the device,** if it ran one. In the **Workers** section of the sidebar, open the menu of the machine and choose **Deregister…**. Without this step, somebody with the files of the device can still get credentials that act for you.
+2. **Deregister the Worker of the device,** if it ran one. In the **Workers** section of the sidebar, open the menu of the machine and choose **Deregister…**. Without this step, somebody with the files of the device can still get credentials that act for you. The device then gets no later change of your workspace titles and of the [shared memory](/docs/workspace/shared-memory/). It keeps the copy that it has. If it was your only machine, [you lose both](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles), so the app asks you once more.
 3. **Change your password.** Under **Password**, enter a new one, and click **Change Password**. This ends every other session, every app credential, and every service token, also those that the thief created in the meantime.
 4. **Check your account.** Make sure that the email address, the passkeys, and the linked accounts are yours, that **Sessions** shows only the session with the mark **This session**, and that you know every machine under **Workers**.
-5. **End the access that LeapMux does not control.** The device also held the sign-in of your coding agents, SSH keys, and Git tokens. Revoke each of them at its provider, and remove the SSH key of the device from your other machines.
+5. **Check your Automations on every Worker.** Look through the Automations on each machine, and pause or delete each one that you do not recognize. An Automation keeps running on its Worker after you end the access of an app or a device.
+6. **End the access that LeapMux does not control.** The device also held the sign-in of your coding agents, SSH keys, and Git tokens. Revoke each of them at its provider, and remove the SSH key of the device from your other machines.
 
 **If you cannot sign in,** or if LeapMux accepts no proof of your identity, [recover your account](/docs/preferences/account/) with the link **Can't sign in?** on the sign-in page. The link exists only when the Hub can send email. A recovery does steps 1 and 3 together. Do step 2 after it.
 
@@ -31,9 +32,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` asks for a new password, deletes every passkey, and ends every session, app credential, service token, and delegation token of the user.
+`reset-password` asks for a new password, deletes every passkey, and ends every session, app credential, service token, and delegation token of the user. Add `--remove-only-copy` to `admin worker deregister` when the device was the only machine of the user. The user then has no workspace titles and no shared memory in LeapMux any more.
 
-The disk of a stolen Worker holds conversations and terminal output without encryption. Use the disk encryption of the operating system on every Worker.
+The disk of a stolen Worker holds conversations, terminal output, the titles of all your workspaces, and the shared memory, without encryption. Use the disk encryption of the operating system on every Worker.
 
 ## End one kind of access
 

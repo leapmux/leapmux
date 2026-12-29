@@ -5,17 +5,16 @@ import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortFields, FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
+import type { RepoKey } from '~/stores/repoGit'
 import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
 import ChevronsDownUp from 'lucide-solid/icons/chevrons-down-up'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
-import FileIcon from 'lucide-solid/icons/file'
 import FolderTree from 'lucide-solid/icons/folder-tree'
 import List from 'lucide-solid/icons/list'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { FilterTabBar } from '~/components/common/FilterTabBar'
-import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { SelectMenu } from '~/components/common/SelectMenu'
@@ -23,13 +22,15 @@ import { PREFIX_FILES_SHOW_HIDDEN, PREFIX_FILES_SORT_ORDER } from '~/lib/browser
 import { createPersistedSignal, persistedBoolean } from '~/lib/createPersistedSignal'
 import { DEFAULT_FILE_SORT_ORDER, makeFileComparator, parseFileSortOrder } from '~/lib/fileSort'
 import { shortcutHint } from '~/lib/shortcuts/display'
-import { fileEntryToDiffStats, isUntrackedDirEntry } from '~/stores/repoGit.store'
+import { isUntrackedDirEntry } from '~/stores/repoGit.store'
+import { ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { warningText } from '~/styles/shared.css'
+import { BaseBranchMenu } from './BaseBranchMenu'
 import { DirectoryTree } from './DirectoryTree'
 import * as styles from './FilesSection.css'
 import { FilesSortMenu } from './FilesSortMenu'
-import { getGitFileIconClass, RowLabelWithStats } from './gitStatusUtils'
-import { computeGitVisibility, flatEntryOpenTarget, makeGitVisibilityPredicate } from './gitVisibility'
+import { FlatFileList } from './FlatFileList'
+import { computeGitVisibility, makeGitVisibilityPredicate } from './gitVisibility'
 
 export interface FilesSectionHandle {
   collapseAll: () => void
@@ -41,6 +42,13 @@ export interface FilesSectionHandle {
   toggleShowHiddenFiles: () => void
   sortOrder: () => FileSortOrder
   setSortOrder: (order: FileSortOrder) => void
+}
+
+/** Somebody asked for the review of a checkout. Each request is a new object. */
+export interface BranchReviewRequest {
+  /** The tab that shows the checkout. The request ends when the user selects another one. */
+  readonly tabId: string
+  readonly checkout: RepoKey
 }
 
 export interface FilesSectionProps {
@@ -70,6 +78,9 @@ export interface FilesSectionProps {
   enabled?: boolean
   /** Ref callback for imperative actions (collapse all). */
   ref?: (handle: FilesSectionHandle) => void
+  /** A request to show the **Branch** tab and give its list the focus. */
+  branchReview?: BranchReviewRequest | undefined
+  onBranchReviewHandled?: ((request: BranchReviewRequest) => void) | undefined
   /** Imperative request to expand, focus, and visually cue a directory row. */
   directoryReveal?: DirectoryRevealRequest | undefined
   /** Called once DirectoryTree handles or cancels a directory reveal request. */
@@ -100,8 +111,12 @@ export interface FilesSectionHeaderActionsProps {
   gitRefreshing?: () => boolean
 }
 
+/** How long a request for the review waits for the section to show, about one second. */
+const SHOW_WITHIN_FRAMES = 60
+
 const FILTER_TABS: { key: GitFilterTab, label: string }[] = [
   { key: 'all', label: 'All' },
+  { key: 'branch', label: 'Branch' },
   { key: 'changed', label: 'Changed' },
   { key: 'staged', label: 'Staged' },
   { key: 'unstaged', label: 'Unstaged' },
@@ -208,7 +223,16 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   // not a module constant: an id may name only one element, and the shared
   // FilterTabBar's other call site already generates its own for that reason.
   const filterPanelId = createUniqueId()
-  const [flatListMode, setFlatListMode] = createSignal(false)
+  // The files of a branch start as a list, because a tree cannot show the order of a review.
+  const [branchListMode, setBranchListMode] = createSignal(true)
+  const [statusListMode, setStatusListMode] = createSignal(false)
+  const isBranchFilter = () => activeFilter() === 'branch'
+  const flatListMode = () => isBranchFilter()
+    ? branchListMode()
+    : statusListMode()
+  const setFlatListMode = (flat: boolean) => isBranchFilter()
+    ? setBranchListMode(flat)
+    : setStatusListMode(flat)
   /**
    * The tree's root row.
    *
@@ -229,6 +253,7 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   const sortOrderStorageKey = (): SyncLocalKey => `${PREFIX_FILES_SORT_ORDER}${props.workerId}:${props.workingDir}`
   const [sortOrder, setSortOrder] = createPersistedSignal(sortOrderStorageKey, parseFileSortOrder)
   let treeHandle: DirectoryTreeHandle | undefined
+  let panel: HTMLDivElement | undefined
 
   const isFiltered = () => activeFilter() !== 'all'
 
@@ -239,7 +264,7 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
       refresh: () => treeHandle?.refresh(),
       isFiltered,
       flatListMode,
-      toggleFlatListMode: () => setFlatListMode(prev => !prev),
+      toggleFlatListMode: () => setFlatListMode(!flatListMode()),
       showHiddenFiles,
       toggleShowHiddenFiles: () => setShowHiddenFiles(prev => !prev),
       // Accessors, never values: this handle is rebuilt whenever anything it
@@ -262,16 +287,40 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   // array, so sorting in place would reorder the store itself behind the keyed
   // reconcile that writes it, and every other reader would see this view's
   // order.
-  const sortedChangedFiles = createMemo(() => changedFiles().toSorted(comparator()))
+  //
+  // The store gives the files of a branch in the order of a review, which stays.
+  const sortedChangedFiles = createMemo(() => isBranchFilter()
+    ? changedFiles()
+    : changedFiles().toSorted(comparator()))
 
-  const handleFlatFileOpen = (entry: GitFileStatusEntry) => {
-    // statusRoot(), not repoRoot: a status path is relative to the working-tree
-    // root, which is the worktree -- not the parent repo -- on a worktree tab.
-    const root = props.gitStatusStore.statusRoot() || props.workingDir
-    const absPath = flatEntryOpenTarget(entry, root, props.flavor)
-    if (absPath === undefined)
-      return
-    props.onFileOpen?.(absPath, activeFilter())
+  const review = useContext(ReviewMarksContext)
+  const branchKey = () => isBranchFilter()
+    ? props.gitStatusStore.focusedKey()
+    : undefined
+  const branch = () => {
+    const key = branchKey()
+    return key && props.gitStatusStore.branches.get(key)
+  }
+  /** How far the review is. Nobody can mark a file on a detached HEAD. */
+  const branchProgress = createMemo(() => {
+    const key = branchKey()
+    return key && review && branch()?.branch
+      ? review.summaryOf(key)
+      : undefined
+  })
+  const viewedPaths = createMemo<ReadonlySet<string>>(() => {
+    const key = branchKey()
+    return new Set(key && review
+      ? branch()?.files.filter(file => review.stateOf(key, file) === 'viewed').map(file => file.path)
+      : [])
+  })
+
+  /** The same for a path of the tree, which is absolute. */
+  const isViewed = (path: string) => {
+    if (viewedPaths().size === 0)
+      return false
+    const entry = props.gitStatusStore.branchStatus.getFileStatus(path)
+    return entry !== undefined && viewedPaths().has(entry.path)
   }
 
   /**
@@ -300,6 +349,35 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
       : {}
   }
 
+  // The checkout can still load when the request comes, after a switch of the workspace.
+  const readyBranchReview = createMemo(() => {
+    const request = props.branchReview
+    return request && props.gitStatusStore.focusedKey() === request.checkout
+      ? request
+      : undefined
+  })
+  createEffect(on(readyBranchReview, (request) => {
+    if (!request)
+      return
+    setActiveFilter('branch')
+    // The menu that asked gives the focus back to its button first. A sidebar that opens for the request
+    // shows this section some frames later. A collapsed sidebar can keep a hidden copy of the section
+    // beside the visible one, and the hidden one must not answer.
+    let frame = 0
+    const answer = (framesLeft: number) => {
+      const shown = panel !== undefined && panel.getClientRects().length > 0
+      if (!shown && framesLeft > 0) {
+        frame = requestAnimationFrame(() => answer(framesLeft - 1))
+        return
+      }
+      if (shown)
+        panel.focus()
+      props.onBranchReviewHandled?.(request)
+    }
+    frame = requestAnimationFrame(() => answer(SHOW_WITHIN_FRAMES))
+    onCleanup(() => cancelAnimationFrame(frame))
+  }))
+
   // Exit flat-list mode when a directory reveal arrives so DirectoryTree mounts
   // and handles the reveal. Hidden-file and git-filter visibility adjustments are
   // driven authoritatively by DirectoryTree via onRevealHiddenRequired and
@@ -309,7 +387,10 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     (req) => {
       if (!req)
         return
-      if (untrack(flatListMode))
+      // The list of a branch keeps the order of a review, so the folder shows in **All** instead.
+      if (untrack(() => isBranchFilter() && branchListMode()))
+        setActiveFilter('all')
+      else if (untrack(flatListMode))
         setFlatListMode(false)
     },
   ))
@@ -349,18 +430,21 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
         </div>
       </Show>
       <Show when={isGitRepo()}>
-        <FilterTabBar
-          tabs={FILTER_TABS}
-          active={activeFilter()}
-          onSelect={setActiveFilter}
-          ariaLabel="Filter files"
-          panelId={filterPanelId}
-          testId="files-filter-tab-bar"
-          tabTestId={key => `files-filter-${key}`}
-        />
+        <div class={styles.filterBar}>
+          <FilterTabBar
+            tabs={FILTER_TABS}
+            active={activeFilter()}
+            onSelect={setActiveFilter}
+            ariaLabel="Filter files"
+            panelId={filterPanelId}
+            testId="files-filter-tab-bar"
+            tabTestId={key => `files-filter-${key}`}
+          />
+        </div>
       </Show>
 
       <div
+        ref={panel}
         id={filterPanelId}
         role={isGitRepo()
           ? 'tabpanel'
@@ -370,6 +454,27 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
           : undefined}
         class={styles.panel}
       >
+        <Show when={branchKey()} keyed>
+          {key => (
+            <div class={styles.branchHeader} data-testid="files-branch-header">
+              <BaseBranchMenu repoKey={key} changes={branch()} />
+              <Show when={branch()?.error}>
+                {reason => <div class={warningText} data-testid="files-branch-error">{reason()}</div>}
+              </Show>
+              <Show when={branch()?.truncated}>
+                <div class={warningText}>The branch changes more files than this list can show.</div>
+              </Show>
+              <Show when={(branch()?.files.length ?? 0) > 0}>
+                <div class={styles.branchProgress}>
+                  <span>{flatListMode() ? 'Sorted by review risk' : ''}</span>
+                  <Show when={branchProgress()}>
+                    {progress => <span data-testid="files-branch-viewed">{`${progress().viewed} of ${progress().files} viewed`}</span>}
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          )}
+        </Show>
         <Show
           when={isFiltered() && flatListMode()}
           fallback={(
@@ -392,7 +497,10 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
                     rootPath={root()}
                     homeDir={props.homeDir}
                     flavor={props.flavor}
-                    gitStatusStore={props.gitStatusStore}
+                    gitStatusStore={isBranchFilter()
+                      ? props.gitStatusStore.branchStatus
+                      : props.gitStatusStore}
+                    isViewed={isViewed}
                     {...isVisibleProps()}
                     showHiddenFiles={showHiddenFiles()}
                     sortOrder={sortOrder()}
@@ -413,34 +521,38 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
             </div>
           )}
         >
-          <div class={styles.flatList} data-testid="files-flat-list">
-            <For each={sortedChangedFiles()}>
-              {(entry) => {
-                const gitIcon = getGitFileIconClass(entry)
-                const stats = fileEntryToDiffStats(entry)
-                return (
-                  <div
-                    class={styles.flatListItem}
-                    onClick={() => handleFlatFileOpen(entry)}
-                  >
-                    <Icon icon={FileIcon} size="sm" class={gitIcon.class} data-testid={gitIcon.testId} />
-                    <RowLabelWithStats label={entry.path} stats={stats} />
+          <Show
+            when={sortedChangedFiles().length > 0}
+            fallback={(
+              <div class={styles.flatList} data-testid="files-flat-list">
+                <Show when={!branch()?.error}>
+                  <div class={styles.emptyList}>
+                    {isBranchFilter() && !branch()
+                      ? 'Loading changes…'
+                      : 'No changes'}
                   </div>
-                )
-              }}
-            </For>
-            <Show when={sortedChangedFiles().length === 0}>
-              <div style={{
-                'padding': 'var(--space-4)',
-                'color': 'var(--faint-foreground)',
-                'font-size': 'var(--text-7)',
-                'text-align': 'center',
-              }}
-              >
-                No changes
+                </Show>
               </div>
-            </Show>
-          </div>
+            )}
+          >
+            <FlatFileList
+              entries={sortedChangedFiles()}
+              // statusRoot(), not repoRoot: a status path is relative to the working-tree
+              // root, which is the worktree -- not the parent repo -- on a worktree tab.
+              root={props.gitStatusStore.statusRoot() || props.workingDir}
+              flavor={props.flavor}
+              workerId={props.workerId}
+              homeDir={props.homeDir}
+              activeFilePath={props.activeFilePath}
+              isViewed={path => viewedPaths().has(path)}
+              onOpen={path => props.onFileOpen?.(path, activeFilter())}
+              onOpenAsChild={props.onFileOpenAsChild
+                ? path => props.onFileOpenAsChild?.(path, activeFilter())
+                : undefined}
+              onOpenTerminal={props.onOpenTerminal}
+              allowMention={props.allowMention}
+            />
+          </Show>
         </Show>
       </div>
     </div>

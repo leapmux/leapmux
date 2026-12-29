@@ -257,25 +257,57 @@ func (s *workerStore) Deregister(ctx context.Context, p store.DeregisterWorkerPa
 		// blank-owner row rather than none. See userid.OwnerFilter.
 		return 0, nil
 	}
-	return s.conn.rowsAffected(s.conn.q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
-		Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
-		ID:           p.ID,
-		RegisteredBy: owner,
-	}))
+	return s.remove(ctx, p.ID, func(q *gendb.Queries) (sql.Result, error) {
+		return q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
+			Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:           p.ID,
+			RegisteredBy: owner,
+		})
+	})
 }
 
 func (s *workerStore) ForceDeregister(ctx context.Context, id string) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
-		Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	return s.remove(ctx, id, func(q *gendb.Queries) (sql.Result, error) {
+		return q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
+			Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
 }
 
 func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
-	return s.conn.queryError(s.conn.q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
-		Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	_, err := s.remove(ctx, id, func(q *gendb.Queries) (sql.Result, error) {
+		return q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
+			Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
+	return err
+}
+
+// remove runs one statement that soft-deletes the worker id. When the statement
+// changed the row, the same transaction deletes what the account store holds for the
+// worker; see store.WorkerStore.Deregister.
+func (s *workerStore) remove(ctx context.Context, id string, softDelete func(q *gendb.Queries) (sql.Result, error)) (int64, error) {
+	var removed int64
+	err := (&sqliteStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
+		conn := tx.(*sqliteStore).conn
+		n, err := conn.rowsAffected(softDelete(conn.q))
+		removed = n
+		if err != nil || n == 0 {
+			return err
+		}
+		worker, err := tx.Workers().GetByIDIncludeDeleted(ctx, id)
+		if err != nil {
+			return err
+		}
+		owner, ok := userid.New(worker.RegisteredBy)
+		if !ok {
+			return nil // No account store belongs to a Worker without an owner.
+		}
+		return store.ForgetAccountStoreWorker(ctx, tx, owner, id, time.Now())
+	})
+	return removed, err
 }
 
 func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error {
@@ -285,10 +317,16 @@ func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy use
 		// deletion; reporting success having deleted nothing is no better.
 		return store.ErrInvalidArgument
 	}
-	return s.conn.queryError(s.conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
-		Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
-		RegisteredBy: owner,
-	}))
+	return (&sqliteStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
+		conn := tx.(*sqliteStore).conn
+		if err := conn.queryError(conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
+			Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			RegisteredBy: owner,
+		})); err != nil {
+			return err
+		}
+		return store.DeleteAccountStore(ctx, tx, registeredBy)
+	})
 }
 
 func fromDBWorker(w gendb.Worker) *store.Worker {

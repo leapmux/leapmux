@@ -2,7 +2,7 @@
 -- title_auto_generated column. The caller answers it from the request, because
 -- only the client knows whether the user kept the suggestion it pre-filled.
 -- name: CreateAgent :exec
-INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, forked_from_agent_id, opened_by_agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, forked_from_agent_id, opened_by_agents, opened_by_run, workspace_id, role_id, repository_role_instructions, without_workspace_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetAgentDirectories :execrows
 UPDATE agents SET scratch_id = ?, additional_dirs = ? WHERE id = ?;
@@ -337,6 +337,29 @@ UPDATE agents SET workspace_archived = sqlc.arg(workspace_archived)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL
   AND workspace_archived <> sqlc.arg(workspace_archived);
 
+-- SetAgentWorkspace follows a move of the tab to another workspace. A virtual child has no
+-- workspace of its own.
+-- name: SetAgentWorkspace :execrows
+UPDATE agents SET workspace_id = sqlc.arg(workspace_id)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL AND parent_agent_id IS NULL
+  AND workspace_id <> sqlc.arg(workspace_id);
+
+-- IsWorkspaceArchivedHere answers from the tabs of this Worker, because the Hub tells it the
+-- state of a workspace only with a tab.
+-- name: IsWorkspaceArchivedHere :one
+SELECT EXISTS (
+  SELECT 1 FROM agents
+  WHERE workspace_id = sqlc.arg(workspace_id) AND workspace_id <> '' AND workspace_archived = 1
+    AND closed_at IS NULL AND parent_agent_id IS NULL
+);
+
+-- name: SetAgentRole :exec
+UPDATE agents SET role_id = ?, repository_role_instructions = ? WHERE id = ?;
+
+-- name: ListOpenAgentsWithRole :many
+SELECT id, role_id FROM agents
+WHERE role_id <> '' AND closed_at IS NULL AND parent_agent_id IS NULL;
+
 -- GetAgentForInactiveBroadcast reads the narrow columns broadcastAgentInactive
 -- needs. GetAgentByID would answer the same question, and it reads the options
 -- and option_groups TEXT columns that this caller never looks at.
@@ -538,10 +561,22 @@ SELECT id FROM agents WHERE closed_at IS NULL AND parent_agent_id IS NULL;
 -- ListRootAgentIDsForResume excludes archived rows before the resume scheduler
 -- dispatches them. The orphan reconciler uses ListAllOpenRootAgentIDs instead,
 -- because it must still reap an archived tab that the Hub deleted.
+--
+-- It also leaves out the agents of an Automation run whose programs are closed, so that a restart of the
+-- Worker does not start their programs again. This is only a filter of the list. The
+-- rule is mayStartProgram, which every start asks.
 -- name: ListRootAgentIDsForResume :many
 SELECT id FROM agents
-WHERE closed_at IS NULL AND parent_agent_id IS NULL AND workspace_archived = 0;
-
+WHERE closed_at IS NULL AND parent_agent_id IS NULL AND workspace_archived = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM automation_runs AS r
+    WHERE r.released_at IS NOT NULL AND r.agent_id <> ''
+      AND r.agent_id IN (
+        SELECT agents.id
+        UNION ALL
+        SELECT json_extract(agents.opened_by_agents, o.fullkey || '.id') FROM json_each(agents.opened_by_agents) AS o
+      )
+  );
 
 -- ListSessionsForResume lists the resume handles this worker recorded for one
 -- provider, newest activity first: every row of the requested working

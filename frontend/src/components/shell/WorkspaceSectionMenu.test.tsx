@@ -1,7 +1,10 @@
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { automationFormTarget, closeAutomationForm } from '~/components/automation/automationShell'
+import { closeMemory, memoryTarget } from '~/components/memory/memoryShell'
 import { isSectionFilterShown, resetWorkspaceListStateForTests, toggleSectionFilter, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { gitModeStickyKey, rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -11,6 +14,26 @@ import { localStorageClearForTests, setStorageAccountForTests } from '~/lib/brow
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { WorkspaceSectionMenu } from './WorkspaceSectionMenu'
+
+const toast = vi.hoisted(() => ({ showWarnToast: vi.fn() }))
+vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), ...toast }))
+
+const [device, setDevice] = createSignal<boolean | null>(null)
+const [account, setAccount] = createSignal(false)
+const indentation = {
+  browser: device,
+  resolved: () => device() ?? account(),
+  setBrowser: vi.fn((value: boolean | null) => {
+    setDevice(value)
+  }),
+  setAccount: vi.fn(async (value: boolean) => {
+    setAccount(value)
+  }),
+}
+vi.mock('~/context/PreferencesContext', async importOriginal => ({
+  ...await importOriginal<object>(),
+  usePreferences: () => ({ compactIndentation: indentation.resolved, dual: { compactIndentation: indentation } }),
+}))
 
 /**
  * The REAL `DropdownMenu`. See `WorkspaceContextMenu.test.tsx` for why a mock
@@ -62,7 +85,7 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
     hasActiveTab: false,
     onCollapseAll: noop,
     onExpandAll: noop,
-    onNewWorkspace: noop as Parameters<typeof WorkspaceSectionMenu>[0]['onNewWorkspace'],
+    onStartWorkspace: noop as Parameters<typeof WorkspaceSectionMenu>[0]['onStartWorkspace'],
     // The UNFILTERED archive, which is what the two bulk items act on. The
     // default follows `getWorkspaceIds` so a test that overrides one row list
     // still describes a consistent section; the archive tests override it.
@@ -100,6 +123,9 @@ function inProgressItems(): string[] {
 
 describe('WorkspaceSectionMenu', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
+    setDevice(null)
+    setAccount(false)
     localStorageClearForTests()
     setStorageAccountForTests('u-1')
     resetWorkspaceListStateForTests()
@@ -117,11 +143,45 @@ describe('WorkspaceSectionMenu', () => {
     // `Filter workspaces` is a `menuitemcheckbox` and not a `menuitem`, so it
     // is asserted separately below; this is the command order.
     expect(inProgressItems()).toEqual([
-      'New Workspace…',
+      'New Workspace',
+      'New Scratch Agent',
+      'New Scratch Terminal',
+      'New Automation…',
       'Sort By',
       'Collapse All',
       'Expand All',
+      'Memory…',
     ])
+  })
+
+  it('opens the form of a new Automation, and not from the archive', () => {
+    renderMenu()
+    openMenu()
+    expect(automationFormTarget()).toBeUndefined()
+    fireEvent.click(screen.getByTestId('sidebar-new-automation'))
+    expect(automationFormTarget()).toEqual({ kind: 'new' })
+    closeAutomationForm()
+    cleanup()
+    renderMenu({ section: ARCHIVED, canCreate: false })
+    openMenu(ARCHIVED)
+    expect(screen.queryByTestId('sidebar-new-automation')).toBeNull()
+  })
+
+  it('opens the memory view from the section of the workspaces only', () => {
+    renderMenu({ hasActiveWorkspace: () => true, hasActiveTab: true })
+    openMenu()
+    const items = inProgressItems()
+    expect(items.slice(-2)).toEqual(['Locate Active Tab', 'Memory…'])
+    const item = screen.getByTestId('sidebar-open-memory')
+    expect(item.previousElementSibling?.tagName).toBe('HR')
+    expect(memoryTarget()).toBeUndefined()
+    fireEvent.click(item)
+    expect(memoryTarget()).toEqual({})
+    closeMemory()
+    cleanup()
+    renderMenu({ section: ARCHIVED })
+    openMenu(ARCHIVED)
+    expect(screen.queryByTestId('sidebar-open-memory')).toBeNull()
   })
 
   // The menu REPORTS the toggle rather than performing it. The filter box lives
@@ -142,6 +202,44 @@ describe('WorkspaceSectionMenu', () => {
 
     toggleSectionFilter(IN_PROGRESS.id)
     expect(screen.getByTestId('sidebar-filter-workspaces')).toHaveAttribute('aria-checked', 'true')
+  })
+
+  describe('Compact Indentation', () => {
+    it.each([['the active workspaces', IN_PROGRESS], ['the archive', ARCHIVED]])('changes the setting of the account in the menu of %s', async (_, section) => {
+      renderMenu({ section })
+      openMenu(section)
+      const item = screen.getByTestId('sidebar-compact-indentation')
+      expect(item).toHaveTextContent('Compact Indentation')
+      expect(item.previousElementSibling).toBe(screen.getByTestId('sidebar-filter-workspaces'))
+      expect(item).toHaveAttribute('aria-checked', 'false')
+      fireEvent.click(item)
+      expect(indentation.setAccount).toHaveBeenCalledExactlyOnceWith(true)
+      expect(indentation.setBrowser).not.toHaveBeenCalled()
+      expect(item).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(item)
+      expect(item).toHaveAttribute('aria-checked', 'false')
+    })
+
+    it('changes the value of this device when it has one, as Preferences does', () => {
+      setDevice(true)
+      renderMenu()
+      openMenu()
+      const item = screen.getByTestId('sidebar-compact-indentation')
+      expect(item).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(item)
+      expect(indentation.setBrowser).toHaveBeenCalledExactlyOnceWith(false)
+      expect(indentation.setAccount).not.toHaveBeenCalled()
+      expect(item).toHaveAttribute('aria-checked', 'false')
+    })
+
+    it('says so when the Hub refuses the change', async () => {
+      const refusal = new Error('offline')
+      indentation.setAccount.mockRejectedValueOnce(refusal)
+      renderMenu()
+      openMenu()
+      fireEvent.click(screen.getByTestId('sidebar-compact-indentation'))
+      await vi.waitFor(() => expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not save the indentation.', refusal))
+    })
   })
 
   describe('the Sort By submenu', () => {
@@ -181,6 +279,30 @@ describe('WorkspaceSectionMenu', () => {
 
       fireEvent.click(screen.getByTestId('workspace-sort-direction-desc'))
       expect(workspaceSortOrder()).toEqual({ key: 'name', direction: 'desc' })
+    })
+
+    it('groups the active workspaces by repository, and keeps the order', () => {
+      renderMenu()
+      openMenu()
+      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      const item = () => screen.getByTestId('workspace-group-by-repository')
+      expect(item()).toHaveTextContent('Group by Repository')
+      expect(item().previousElementSibling?.tagName).toBe('HR')
+      expect(item()).toHaveAttribute('aria-checked', 'false')
+      fireEvent.click(item())
+      expect(item()).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(screen.getByTestId('workspace-sort-key-name'))
+      expect(workspaceSortOrder()).toEqual({ key: 'name', direction: 'asc', groupByRepository: true })
+      fireEvent.click(item())
+      expect(workspaceSortOrder()).toEqual({ key: 'name', direction: 'asc' })
+    })
+
+    it('offers no groups in the archive', () => {
+      renderMenu({ section: ARCHIVED })
+      openMenu(ARCHIVED)
+      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      expect(screen.getByTestId('workspace-sort-key-name')).toBeInTheDocument()
+      expect(screen.queryByTestId('workspace-group-by-repository')).toBeNull()
     })
 
     it('words the order radios for the criterion in force', () => {
@@ -251,11 +373,11 @@ describe('WorkspaceSectionMenu', () => {
 
     it('offers one row per repository, and reports its start point', () => {
       const { store, tabs } = tabsAndStore(['/home/me/leapmux', '/home/me/api'])
-      const onNewWorkspace = vi.fn()
+      const onStartWorkspace = vi.fn()
       renderMenu({
         getTabs: () => tabs,
         repoGitStore: store,
-        onNewWorkspace,
+        onStartWorkspace,
       })
       openMenu()
 
@@ -263,21 +385,27 @@ describe('WorkspaceSectionMenu', () => {
       expect(screen.getByText('api')).toBeInTheDocument()
 
       fireEvent.click(screen.getByText('leapmux'))
-      expect(onNewWorkspace).toHaveBeenCalledWith({
-        kind: 'repo',
-        workerId: 'w1',
-        gitToplevel: '/home/me/leapmux',
-        isWorktree: false,
-        currentBranch: 'main',
+      expect(onStartWorkspace).toHaveBeenCalledWith({
+        startPoint: {
+          kind: 'repo',
+          workerId: 'w1',
+          gitToplevel: '/home/me/leapmux',
+          isWorktree: false,
+          currentBranch: 'main',
+        },
       })
     })
 
-    it('reports a bare directory start point for the plain New Workspace item', () => {
-      const onNewWorkspace = vi.fn()
-      renderMenu({ onNewWorkspace })
+    it.each([
+      ['New Workspace', {}],
+      ['New Scratch Agent', { mode: 'agent', scratch: true }],
+      ['New Scratch Terminal', { mode: 'terminal', scratch: true }],
+    ])('starts work for the item %s', (name, args) => {
+      const onStartWorkspace = vi.fn()
+      renderMenu({ onStartWorkspace })
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-new-workspace'))
-      expect(onNewWorkspace).toHaveBeenCalledWith({ kind: 'directory' })
+      fireEvent.click(screen.getByRole('menuitem', { name, hidden: true }))
+      expect(onStartWorkspace).toHaveBeenCalledExactlyOnceWith(args)
     })
 
     it('shows the remembered git mode as the row detail, in the dialog vocabulary', () => {
@@ -347,12 +475,14 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu(ARCHIVED)
 
+      // The start of the text, because an item with a shortcut shows it after its label.
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).not.toContain('New Workspace…')
+      expect(items.filter(item => /^New (?:Workspace|Scratch Agent|Scratch Terminal)/.test(item))).toEqual([])
       expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
-      // And the In-progress-only test id stays off it, or every Playwright
-      // lookup for it fails strict mode.
-      expect(screen.queryByTestId('sidebar-new-workspace')).not.toBeInTheDocument()
+      // And the In-progress-only test ids stay off it, or every Playwright
+      // lookup for them fails strict mode.
+      for (const id of ['sidebar-new-workspace', 'sidebar-new-scratch-agent', 'sidebar-new-scratch-terminal'])
+        expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
     })
 
     it('offers the bulk operations', () => {

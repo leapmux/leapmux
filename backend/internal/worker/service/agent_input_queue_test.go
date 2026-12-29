@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/db/dbtest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -177,6 +178,26 @@ func TestAgentInputQueueSnapshotStatesThePauseByItsReasonAlone(t *testing.T) {
 // Only the worker creates a question-answer input: it holds the provider's
 // reply, not the user's own words. The RPC refuses it before it mutates the
 // queue.
+// Only the engine of the Automations sends this kind, so neither the user, nor an app, nor an agent can
+// give a message this origin.
+func TestEnqueueAgentInputRefusesAnAutomationInput(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	seedAgent(t, svc, "agent-1")
+	for name, caller := range map[string]channel.Caller{"the user": direct(), "an agent": agentTabCaller("agent-1")} {
+		before := len(w.errors)
+		dispatchBrowserCaller(d, caller, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "forged", Text: "Find the cause.", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION,
+		}, w)
+		require.Len(t, w.errors, before+1, name)
+		assert.Equal(t, codeInvalidArgument, w.errors[before].code, name)
+		assert.Contains(t, w.errors[before].message, "only an Automation creates its inputs", name)
+	}
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.Items)
+}
+
 func TestEnqueueAgentInputRefusesAQuestionAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -1441,7 +1462,7 @@ func TestAGoalCommandOfTheUserIsAUserMessage(t *testing.T) {
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 
-	require.NoError(t, svc.enqueueGoalCommand("agent-1", "/goal finish the migration", nil))
+	require.NoError(t, svc.enqueueGoalCommand(channel.Caller{}, "agent-1", "/goal finish the migration"))
 
 	snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)
@@ -3155,11 +3176,11 @@ type planClearTestAgent struct {
 	newSessionID string
 }
 
-func (a *planClearTestAgent) ClearContext() (string, error) {
+func (a *planClearTestAgent) ClearContext(string) (string, error) {
 	return a.newSessionID, nil
 }
 
-func (*planClearTestAgent) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (*planClearTestAgent) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, nil
 }
 
@@ -3304,7 +3325,7 @@ type planClearUnsupportedTestAgent struct {
 	agenttest.IdleAgent
 }
 
-func (*planClearUnsupportedTestAgent) ClearContext() (string, error) {
+func (*planClearUnsupportedTestAgent) ClearContext(string) (string, error) {
 	return "", agent.ErrContextClearUnsupported
 }
 

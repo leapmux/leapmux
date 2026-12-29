@@ -764,7 +764,7 @@ func TestCodexRawExecCleanupOnContextReset(t *testing.T) {
 	request, _ := codexRawExecFrames(t)
 	handleCodexOutput(a, providerkit.ParseLine(request))
 	require.Len(t, a.rawExecutionCalls, 1)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Empty(t, a.rawExecutionCalls)
 }

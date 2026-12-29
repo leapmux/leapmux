@@ -34,7 +34,7 @@ func TestAgentTurn_BeginOpensATurnThatRefusesInput(t *testing.T) {
 	_, // The worker queues a message behind a turn the agent started, exactly as
 		// behind one LeapMux started: a second session/prompt would reach the agent
 		// while it works.
-		err := b.SendInput("later", nil)
+		err := b.SendInput(agent.Input{Text: "later"})
 	assert.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, out.String(), "a refused input writes nothing")
 }
@@ -672,7 +672,7 @@ func TestAgentTurn_ASessionSwapDropsAQueuedTurn(t *testing.T) {
 	a.Mu.Unlock()
 	require.True(t, a.BeginAgentTurn())
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.False(t, a.PromptActive())

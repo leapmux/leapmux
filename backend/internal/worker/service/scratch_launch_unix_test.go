@@ -31,7 +31,8 @@ func TestScratchLaunchExportsAllocatedDirectory(t *testing.T) {
 	}
 	const tabID = "scratch-launch-environment"
 	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-		Creation: creationIntent(tabID), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Creation: creationIntent(tabID),
+		Launch:   &pb.AgentLaunch{Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
 	}, writer)
 	requireNoRejection(t, writer)
 	svc.AgentStartup.WaitForInFlight()

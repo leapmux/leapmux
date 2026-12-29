@@ -3,7 +3,7 @@ title: "Encontrar un punto en un chat largo"
 description: "Encuentre sus prompts, los errores y el primer mensaje nuevo de un chat largo con el encabezado, el esquema, el riel de desplazamiento y los atajos."
 type: docs
 weight: 6
-source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
+source_blob: 100adcc0e3ec3b833a4cd99cec89b9c3ec05291d
 ---
 
 Esta página explica cómo encontrar un punto en un chat largo: uno de sus prompts, un error o el primer mensaje nuevo para usted. Todo ello funciona en el chat completo, también con los mensajes antiguos que el navegador todavía no ha cargado.
@@ -75,7 +75,7 @@ Arrastre el bloque gris para desplazarse como con una barra de desplazamiento no
 
 LeapMux recuerda hasta dónde leyó usted en cada pestaña de agente. Cuando vuelve después de 10 minutos o más y han llegado mensajes nuevos, el encabezado muestra **New since** con la hora. Haga clic en ese texto para saltar al primer mensaje nuevo. El **×** situado al lado quita la marca.
 
-{{< screenshot src="transcript-read-position" alt="Un chat con el botón New since 17:55 en el encabezado, una línea verde azulada en el riel de desplazamiento y un separador con el texto New since 17:55 encima del primer prompt nuevo" caption="La misma marca está en el encabezado, en el chat y en el riel de desplazamiento." >}}
+{{< screenshot src="transcript-read-position" alt="Un chat con un botón en el encabezado que muestra New since y la hora, una línea verde azulada en el riel de desplazamiento y un separador con el mismo texto encima del primer prompt nuevo" caption="La misma marca está en el encabezado, en el chat y en el riel de desplazamiento." >}}
 
 Una línea con el mismo texto separa los mensajes antiguos de los nuevos en el chat y en el esquema. Un espacio de trabajo archivado no muestra estas marcas.
 
@@ -87,4 +87,4 @@ Una línea con el mismo texto separa los mensajes antiguos de los nuevos en el c
 
 - [Chatear con un agente](/docs/agents/chat/): llamadas a herramientas, imágenes y subagentes en el chat.
 - [Artefactos](/docs/workspace/artifacts/): vuelva de un artefacto guardado a su mensaje.
-- [Espacios de trabajo](/docs/workspace/workspaces/): encuentre la pestaña que requiere su atención.
+- [Pestañas que requieren su atención](/docs/workspace/attention/): encuentre el agente que espera su respuesta, en cualquier espacio de trabajo.

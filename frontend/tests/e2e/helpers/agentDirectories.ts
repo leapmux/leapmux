@@ -276,11 +276,13 @@ export async function exerciseAgentDirectories(
           insertion: TabInsertion.LAST,
         },
       },
-      agentProvider: provider,
-      options: { ...settings.optionValues, [OPTION_ID_MODEL]: settings.model },
-      workingDir: path ?? '',
-      scratch: path === undefined,
-      additionalDirs,
+      launch: {
+        agentProvider: provider,
+        options: { ...settings.optionValues, [OPTION_ID_MODEL]: settings.model },
+        workingDir: path ?? '',
+        scratch: path === undefined,
+        additionalDirs,
+      },
       ...(sessionSource
         ? { sessionSource }
         : {}),

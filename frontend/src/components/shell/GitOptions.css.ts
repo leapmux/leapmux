@@ -33,6 +33,20 @@ export const branchFieldsGrid = style({
   minWidth: 0,
 })
 
+/** One field in the width that it has beside another one. */
+export const branchFieldAlone = style([branchFieldsGrid, {
+  gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+}])
+
+/** The line below the field for a branch prefix. */
+export const branchExample = style({
+  marginBlockStart: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
+  color: 'var(--muted-foreground)',
+  overflowWrap: 'anywhere',
+})
+
 export const loaderInline = style({
   display: 'flex',
   alignItems: 'center',

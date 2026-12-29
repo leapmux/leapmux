@@ -2,7 +2,30 @@ syntax = "proto3";
 package leapmux.v1;
 
 // The storage vocabularies of the hub and the worker: each enum numbers a
-// column of their own tables. No message or RPC lives here.
+// column of their own tables, and a message is the content of one. No RPC lives here.
+
+// MemoryBlock says which objects the block of the shared memory before one input has. The Worker
+// records them when the agent accepts the input. Each delivery of the input replaces the message,
+// because another input can have brought a newer version meanwhile.
+message MemoryBlock {
+  repeated MemoryBlockObject objects = 1;
+}
+
+message MemoryBlockObject {
+  // "memory/<ID>".
+  string object_id = 1;
+  string change_id = 2; // Empty: it no longer holds.
+}
+
+// MemoryBlockState says what a session read about an object in the last block with it. Numbers
+// agent_memory_objects.block_state.
+enum MemoryBlockState {
+  MEMORY_BLOCK_STATE_UNSPECIFIED = 0;
+  MEMORY_BLOCK_STATE_HOLDS = 1; // The version of block_change_id.
+  MEMORY_BLOCK_STATE_GONE = 2;  // The object no longer holds.
+  // The provider dropped the input, so nobody knows. The next block states the object again.
+  MEMORY_BLOCK_STATE_UNKNOWN = 3;
+}
 
 // ControlDeliveryKind identifies the operation that owns a durable delivery.
 enum ControlDeliveryKind {
@@ -108,12 +131,11 @@ enum OAuthResponseMode {
 }
 
 // WorkspaceLifecycleOp identifies the workspace lifecycle transition recorded
-// in `LayoutEventFact` (create, rename, delete).
+// in `LayoutEventFact` (create, delete). The Hub does not learn of a rename.
 enum WorkspaceLifecycleOp {
   WORKSPACE_LIFECYCLE_OP_UNSPECIFIED = 0;
   WORKSPACE_LIFECYCLE_OP_CREATE = 1;
-  WORKSPACE_LIFECYCLE_OP_RENAME = 2;
-  WORKSPACE_LIFECYCLE_OP_DELETE = 3;
+  WORKSPACE_LIFECYCLE_OP_DELETE = 2;
 }
 
 // ApiTokenIssuance records which ceremony issued an app credential.
@@ -168,7 +190,7 @@ enum RedemptionKind {
 // owns. An archive resume, or the end of a planned restart, then leaves a pause
 // that a later crash or the user created.
 //
-// The worker column is nullable with CHECK (pause_owner BETWEEN 1 AND 6): NULL
+// The worker column is nullable with CHECK (pause_owner BETWEEN 1 AND 7): NULL
 // means that nobody owns a pause, and the column never stores 0.
 //
 // It is NOT AgentInputQueuePauseReason. The reason is the SENTENCE the pause
@@ -182,6 +204,7 @@ enum AgentInputQueuePauseOwner {
   AGENT_INPUT_QUEUE_PAUSE_OWNER_DELIVERY = 4;
   AGENT_INPUT_QUEUE_PAUSE_OWNER_AGENT_STOPPED = 5;
   AGENT_INPUT_QUEUE_PAUSE_OWNER_RECOVERY = 6;
+  AGENT_INPUT_QUEUE_PAUSE_OWNER_RUN_ENDED = 7;
 }
 
 // TabCreationState is the durable outcome of a Worker-owned creation operation.
@@ -194,4 +217,15 @@ enum TabCreationState {
   TAB_CREATION_STATE_CANCELED = 5;
   // Hub publication committed; startup still needs its recovery inputs.
   TAB_CREATION_STATE_PUBLISHED = 6;
+}
+
+// AutomationWorkspaceState is the state of the workspace of an Automation at the Hub, as
+// the Worker knows it. Numbers automations.workspace_state.
+enum AutomationWorkspaceState {
+  AUTOMATION_WORKSPACE_STATE_UNSPECIFIED = 0;
+  AUTOMATION_WORKSPACE_STATE_CREATING = 1;
+  AUTOMATION_WORKSPACE_STATE_READY = 2;
+  AUTOMATION_WORKSPACE_STATE_DELETING = 3;
+  // The workspace is gone, and the entry "Deleted Automation" waits for its Dismiss.
+  AUTOMATION_WORKSPACE_STATE_DELETED = 4;
 }

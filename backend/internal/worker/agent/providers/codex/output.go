@@ -347,7 +347,7 @@ func (a *Agent) handleMainTurnStarted(turnID string) {
 
 func (a *Agent) attachCodexTurnStartLocked(pending *codexPendingTurnStart, turnID string) (publishSettings, settled bool) {
 	if !a.mainTurn.agentMessageStarted {
-		a.mainTurn.input = pending.input
+		a.mainTurn.input, a.mainTurn.memory = pending.input, pending.memory
 	}
 	if pending.settings.model != "" {
 		a.mainTurn.model = pending.settings.model

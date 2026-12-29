@@ -29,6 +29,10 @@ export const container = style({
     '&:focus-within': {
       borderColor: 'var(--ring)',
     },
+    // As a text field: the color of the fault stays while the field has the focus.
+    '&:has(.ProseMirror[aria-invalid="true"])': {
+      borderColor: 'var(--danger)',
+    },
   },
 })
 
@@ -44,7 +48,7 @@ export const container = style({
  */
 globalStyle(`${container}:not([data-plus])`, {
   vars: {
-    '--editor-left-pad': 'var(--space-2)',
+    '--editor-left-pad': 'var(--editor-field-pad, var(--space-2))',
   },
 })
 
@@ -347,7 +351,8 @@ globalStyle(`${editorWrapper} .ProseMirror`, {
 // Expanded state: controls drop to the bottom row, so the text area spans the
 // full width with just the standard box padding.
 globalStyle(`${container}[data-expanded] ${editorWrapper} .ProseMirror`, {
-  padding: 'var(--space-1) var(--space-2)',
+  // A form sets `--editor-field-pad` around the editor, so that its text stands below the text of the other fields.
+  padding: 'var(--space-1) var(--editor-field-pad, var(--space-2))',
 })
 
 // Expanded state: reserve the button row on the ROW, not inside the scroll box.

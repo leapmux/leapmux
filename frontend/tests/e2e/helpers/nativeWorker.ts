@@ -400,7 +400,8 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
         (async () => {
           const workerId = id ?? await readFixtureWorkerID(dataDir, server.hubUrl)
           if (workerId)
-            await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
+            // The data directory goes away below, so a copy that no other Worker holds goes away in any case.
+            await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId, { acceptLastCopy: true })
         })(),
       ])
     })

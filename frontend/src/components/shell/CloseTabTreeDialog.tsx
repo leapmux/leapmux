@@ -35,6 +35,14 @@ export function closeCheckoutKey(row: CloseCheckout): string {
   return JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName])
 }
 
+/**
+ * Whether the dialog asks what happens to this checkout. It shows Keep
+ * Worktree as the selected answer, and the user confirms the shown answers.
+ */
+export function asksAboutWorktree(review: TabCloseCheckoutReview): boolean {
+  return review.target === LastTabCloseTarget.WORKTREE && review.disposition !== TabCloseCheckoutDisposition.STILL_IN_USE
+}
+
 export interface CloseTabTreeReview {
   tabs: readonly Tab[]
   busy: readonly BusyTab[]
@@ -178,7 +186,7 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
       <Show when={inUse()}>
         <span class={styles.note}>Still in use by other tabs</span>
       </Show>
-      <Show when={worktree() && !inUse()}>
+      <Show when={asksAboutWorktree(review())}>
         <PillGroup
           label={`Worktree action for ${review().checkoutPath}`}
           options={[

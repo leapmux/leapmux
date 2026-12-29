@@ -3,7 +3,7 @@ title: "Iniciar un agente"
 description: "Inicie un agente en LeapMux: elija su carpeta, su worktree de Git, su modelo y sus permisos, y envíe el primer mensaje. También puede iniciar varios a la vez."
 type: docs
 weight: 1
-source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
+source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 ---
 
 Inicie un agente de programación en la carpeta que elija, con o sin un primer mensaje.
@@ -42,16 +42,18 @@ Para iniciar de inmediato un agente con sus ajustes predeterminados, abra el men
 
 Los controles situados debajo del campo de mensaje determinan cómo se ejecuta el agente. Dependen del agente y del modelo:
 
-- **Agente y modelo:** Busque en la lista, o seleccione un modelo reciente en la parte superior de esta.
-- **Nivel de esfuerzo:** cuánto piensa el modelo antes de responder. Un agente nuevo usa el nivel de esfuerzo de su propia configuración. Consulte [el nivel de esfuerzo](/docs/agents/chat/#effort).
-- **Modo:** cómo trabaja el agente, por ejemplo en el modo Plan. En la mayoría de los agentes, el modo también decide qué hace el agente sin preguntar. Consulte [el modo de un agente nuevo](/docs/agents/permissions/#what-a-new-agent-can-do).
+- **Agente y modelo:** Busque en la lista, o seleccione un modelo reciente en la parte superior de esta. Si establece un agente y un modelo predeterminados en los [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults), un lanzador nuevo los selecciona automáticamente cuando están instalados en el Worker de destino.
+- **Nivel de esfuerzo:** cuánto piensa el modelo antes de responder. Un agente nuevo usa el nivel de esfuerzo de sus valores predeterminados de inicio cuando está establecido, o su propia configuración en caso contrario. Consulte [el nivel de esfuerzo](/docs/agents/chat/#effort).
+- **Modo:** cómo trabaja el agente, por ejemplo en el modo Plan. En la mayoría de los agentes, el modo también decide qué hace el agente sin preguntar. Un agente nuevo se inicia con los permisos de sus [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults).
 - **More Agent Options** (el botón **…**): **Smart permissions**, **Bypass permissions** y los demás ajustes del agente. En un tile estrecho, y con algunos agentes, el modo también está aquí.
 
-Más tarde puede cambiar todo esto en el chat, excepto el propio agente.
+El botón **No Role** (sin rol), situado encima del campo de mensaje, asigna al agente un [rol](/docs/workspace/shared-memory/#give-an-agent-a-role), como “Reviewer” (revisor), de su cuenta o de `.leapmux/conf/roles.yaml` en el repositorio. El botón aparece cuando existe al menos un rol o mientras la memoria compartida está activada. Un rol contiene instrucciones para el agente y elige el primer agente de su lista que funcione en la máquina; haga clic en un elemento bajo **Agents of** `<role>` en el menú del rol para elegir otro agente del rol.
+
+Más tarde puede cambiar todo esto, excepto el propio agente. El rol se cambia en el menú de la pestaña, y los demás ajustes, en el chat.
 
 ## Iniciar varios agentes a partir de un borrador {#start-several-agents-from-one-draft}
 
-**Keep Draft** necesita un espacio de trabajo. El primer lanzador, con el título **Start a Workspace**, no lo muestra. El lanzador de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation) tampoco lo muestra.
+**Keep Draft** necesita un espacio de trabajo. El lanzador que crea un espacio de trabajo, con el encabezado **Start Working**, no lo muestra. El lanzador de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation) tampoco lo muestra.
 
 1. Seleccione **Keep Draft** antes de enviar.
 2. Escriba la primera tarea y haga clic en **Send**. El agente se inicia en una pestaña en segundo plano. El lanzador permanece abierto con un campo de mensaje vacío, y conserva la carpeta, el agente y los ajustes.
@@ -76,9 +78,11 @@ Hermes, Pi y Grok Build trabajan en una sola carpeta. Si selecciona Hermes o Pi 
 
 ## Trabajar sin un proyecto {#work-without-a-project}
 
-Para probar algo sin un proyecto, abra la lista de carpetas del lanzador y seleccione **Use Scratch Folder**. LeapMux crea una carpeta Scratch nueva para el agente y deselecciona las carpetas que había elegido.
+Una carpeta Scratch es una carpeta nueva que LeapMux crea para un solo agente o una sola terminal. En el lanzador, haga clic en **Scratch**, junto a la carpeta. Esto deselecciona las carpetas que había elegido. Si había añadido carpetas o cambiado el modo de Git, un mensaje ofrece **Undo**. Para volver a usar una carpeta propia, haga clic de nuevo en **Scratch**.
 
-Los archivos permanecen en esa máquina después de cerrar el agente, y también después de eliminar su espacio de trabajo. Para volver a encontrarlos, haga clic en **View Folders** en el mensaje que aparece al cerrar el agente, o seleccione **Previous Scratch Folders** en la lista de carpetas. LeapMux nunca elimina estos archivos. Elimine usted la carpeta cuando ya no la necesite.
+Los archivos permanecen en esa máquina después de cerrar la pestaña. Para volver a encontrarlos, haga clic en **View Folders** en el mensaje que aparece al cerrar la pestaña, o seleccione **Previous Scratch Folders** en la lista de carpetas. La lista muestra la antigüedad de cada carpeta.
+
+En las pestañas que abre usted, LeapMux elimina una carpeta Scratch solo cuando usted lo pide. Haga clic en **Delete** junto a la carpeta en **Previous Scratch Folders**, o marque la casilla cuando [elimine el espacio de trabajo](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it). En ambos casos se eliminan todos los archivos de la carpeta, y esta acción no se puede deshacer. En una carpeta Scratch creada por una [ejecución de una automatización](/docs/automations/runs/#cleanup-of-old-runs), la limpieza automática elimina la carpeta junto con la ejecución, a menos que usted haya asumido el control de la pestaña o la haya anclado.
 
 La carpeta nueva contiene una subcarpeta llamada `.leapmux`. LeapMux usa esa subcarpeta para reconocer la carpeta Scratch cuando vuelva a abrirla. Si una herramienta necesita una carpeta vacía, cree una subcarpeta para esa herramienta.
 
@@ -93,8 +97,9 @@ Haga clic en **Options**, en la fila situada encima del campo de mensaje, para v
 - **Placement:** **Top-level**, o **Child tab** para abrir el agente debajo de otra pestaña.
 - **Title:** el nombre de la pestaña. LeapMux sugiere uno.
 - **Resume an existing session:** Continúe una conversación anterior. Consulte [Reanudar una sesión anterior](/docs/agents/restart-and-fork/#resume-an-old-session).
+- **Start without the memory of the workspace** (iniciar sin la memoria del espacio de trabajo): El agente no recibe ni las instrucciones ni las entradas de este espacio de trabajo. Use esta opción para obtener una opinión independiente. El agente sí recibe las instrucciones y las entradas del repositorio, de su rol y del ámbito **You** (usted), y puede leer las demás con un comando. La casilla aparece mientras la [memoria compartida](/docs/workspace/shared-memory/) está activada, pero no en el lanzador de un espacio de trabajo nuevo.
 
-Muse Code añade aquí **Workspace trust**, que decide si el agente carga la configuración del proyecto.
+Muse Code añade aquí **Folder trust**, que decide si el agente carga la configuración del proyecto.
 
 ## Iniciar un agente desde la línea de comandos {#start-an-agent-from-the-command-line}
 
@@ -112,7 +117,7 @@ Este comando crea un worktree del repositorio `~/src/shop` para la rama `fix-log
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-El resultado muestra el ID del agente. Otros comandos, como `leapmux agent send`, usan este ID. Consulte [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) para ver todas las opciones.
+Añada `--role <role>` para asignar un rol al agente y `--role-agent <number>` para elegir un agente concreto de la lista del rol. `leapmux agent open --role <role>` muestra una nota en la salida de error estándar con el programa, el modelo, el nivel de esfuerzo, los permisos, las opciones y la máquina con los que se inició el agente. El resultado muestra el ID del agente. Otros comandos, como `leapmux agent send`, usan este ID. Consulte [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) para ver todas las opciones.
 
 ## Páginas relacionadas {#related}
 

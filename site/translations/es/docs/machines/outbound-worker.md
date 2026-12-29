@@ -3,7 +3,7 @@ title: "Añadir una máquina sin acceso SSH"
 description: "Ejecute agentes en una máquina detrás de un firewall, en Windows o en un servidor siempre encendido: registre la máquina en su Hub e inicie LeapMux en ella."
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 Añada una máquina a la que no pueda acceder con `ssh`, por ejemplo, una estación de trabajo de la oficina o un equipo con Windows. Usted instala LeapMux en la máquina, y la máquina se conecta por sí misma a su Hub. No necesita abrir ningún puerto en ella.
@@ -103,6 +103,8 @@ Inicie un agente nuevo. En el lanzador, haga clic en el botón que muestra el no
 {{% /steps %}}
 
 La máquina vuelve a conectarse automáticamente después de un fallo de red o de un reinicio.
+
+Una máquina nueva recibe [los títulos de sus espacios de trabajo y la memoria compartida](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) de otra de sus máquinas. Mantenga en línea una de las que ya tenía hasta que **Preferences → Memory** muestre la máquina nueva como **Up to date** (al día).
 
 ## Desde la línea de comandos {#from-the-command-line}
 

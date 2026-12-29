@@ -16,6 +16,10 @@ var ompLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentPr
 // word.
 const ThinkingLevelLabel = "Thinking Level"
 
+// ModeLabel is the label of omp's mode axis, which switches between Default
+// and native read-only Plan mode.
+const ModeLabel = "Mode"
+
 // ApprovalModeLabel is the label of omp's permission-mode axis, which carries the
 // tool approval mode.
 const ApprovalModeLabel = "Approval Mode"
@@ -26,12 +30,17 @@ const OptionOutputStyle = "outputStyle"
 // OptionFastMode selects the native priority service tier for supported models.
 const OptionFastMode = "fastMode"
 
-var fastModeGroup = agent.SelectGroup(OptionFastMode, "Fast Mode", agent.OptionOrderProviderSecond, "false", []agent.OptionDef{
+var modeGroup = agent.SelectGroup(contracts.OhMyPiOptionMode, ModeLabel, agent.OptionOrderProviderFirst, contracts.OhMyPiModeDefault, []agent.OptionDef{
+	{Id: contracts.OhMyPiModeDefault, Name: "Default", Description: "Work directly under the selected approval mode", Default: true},
+	{Id: contracts.OhMyPiModePlan, Name: "Plan", Description: "Plan the work in read-only mode before making changes"},
+})
+
+var fastModeGroup = agent.SelectGroup(OptionFastMode, "Fast Mode", agent.OptionOrderProviderThird, "false", []agent.OptionDef{
 	{Id: "false", Name: "Off", Description: "Use the model's standard service tier", Default: true},
 	{Id: "true", Name: "On", Description: "Use native fast serving when the selected model supports it"},
 })
 
-var outputStyleGroup = agent.SelectGroup(OptionOutputStyle, "Output Style", agent.OptionOrderProviderFirst, "auto", []agent.OptionDef{
+var outputStyleGroup = agent.SelectGroup(OptionOutputStyle, "Output Style", agent.OptionOrderProviderSecond, "auto", []agent.OptionDef{
 	{Id: "auto", Name: "Auto", Description: "Use the native personality configuration", Default: true},
 	{Id: "default", Name: "Default", Description: "Use concise, evidence-focused responses"},
 	{Id: "friendly", Name: "Friendly", Description: "Use a warm, supportive style"},
@@ -62,13 +71,15 @@ var approvalModeGroup = &leapmuxv1.AvailableOptionGroup{
 
 // staticOptionGroups holds the option groups that do not depend on a running
 // agent. omp reports its models and their thinking levels only at runtime, so
-// approval mode, output style, and fast mode are static axes.
-var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{approvalModeGroup, outputStyleGroup, fastModeGroup}
+// mode, approval mode, output style, and fast mode are static axes.
+var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{modeGroup, approvalModeGroup, outputStyleGroup, fastModeGroup}
 
 // Registration states everything the worker knows about Oh My Pi before any of
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartWithInput},
+		OwnMemory:           agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
 		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,

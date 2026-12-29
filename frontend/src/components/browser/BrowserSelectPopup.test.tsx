@@ -9,7 +9,7 @@ import { menuSectionHeader } from '~/styles/shared.css'
 import { fitFrame } from './browserGeometry'
 import { BrowserSelectPopup, popoverAnchorForPageRect } from './BrowserSelectPopup'
 
-function renderPopup(popup: MessageInitShape<typeof BrowserSelectPopupSchema>, anchor: PopoverAnchorRect | undefined = { left: 100, top: 200, bottom: 230 }) {
+function renderPopup(popup: MessageInitShape<typeof BrowserSelectPopupSchema>, anchor: PopoverAnchorRect | undefined = { left: 100, right: 180, top: 200, bottom: 230 }) {
   const onAnswer = vi.fn<(popupId: string, indices: number[], dismissed: boolean) => void>()
   const anchorFor = vi.fn((_rect: BrowserRect) => anchor)
   const message = create(BrowserSelectPopupSchema, popup)
@@ -56,6 +56,7 @@ describe('popoverAnchorForPageRect', () => {
     const rect = create(BrowserSelectPopupSchema, THEME).anchor!
     expect(popoverAnchorForPageRect(rect, { left: 50, top: 70 }, drawn, metrics)).toEqual({
       left: 50 + 200,
+      right: 50 + 200 + 80,
       top: 70 + 200 + 150,
       bottom: 70 + 200 + 150 + 16,
     })

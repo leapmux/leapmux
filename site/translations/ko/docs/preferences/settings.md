@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -34,7 +34,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 
 그러면 설정에 **Overridden on this device**가 표시됩니다. 계정의 값을 다시 사용하려면 설정 아래의 **Reset**을 클릭하세요.
 
-**Account**, **Apps**, **Keyboard Shortcuts** 카테고리는 항상 계정 전체에 적용됩니다. 한 기기에서만 다른 값을 사용할 수는 없습니다.
+**Account**, **Apps**, **Agents**, **Memory**, **Keyboard Shortcuts** 카테고리는 항상 계정 전체에 적용됩니다. 한 기기에서만 다른 값을 사용할 수는 없습니다.
 
 브라우저의 사이트 데이터를 삭제하면 그 기기의 값도 삭제됩니다. 계정의 값은 유지됩니다.
 
@@ -50,6 +50,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 | **Terminal theme** | 계정 | **Default (Dimidium)**, **Dark** | 터미널의 색상을 정합니다. **Match UI**는 앱의 테마를 따릅니다. |
 | **Syntax theme** | 계정 | **Match UI** | 채팅, diff, 파일에 있는 코드의 색상을 정합니다. |
 | **Diff view** | 계정 | **Unified** | 채팅과 새로 여는 파일 탭에서 diff를 한 열(**Unified**) 또는 두 열(**Side by side**)로 표시합니다. 이미 열려 있는 파일 탭은 기존 레이아웃을 유지합니다. |
+| **Compact indentation** | 계정 | 꺼짐 | 양쪽 사이드바의 트리에서 단계별 들여쓰기를 16픽셀에서 8픽셀로 줄입니다. 그만큼 긴 제목이 표시되는 공간이 넓어집니다. |
 | **Custom UI fonts** | 계정 | 꺼짐 | 앱에 직접 지정한 글꼴을 사용합니다. |
 | **UI font stack** | 계정 | 비어 있음 | 앱에 사용할 글꼴의 목록입니다. **Custom UI fonts**가 켜져 있을 때 나타납니다. |
 | **Custom monospace fonts** | 계정 | 꺼짐 | 터미널과 코드에 직접 지정한 글꼴을 사용합니다. |
@@ -101,9 +102,23 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 ## 에이전트(Agents) {#agents}
 
-이 카테고리에서는 컴퓨터마다 각 코딩 에이전트가 시작할 수 있는지 점검합니다(**Agents on your Workers**).
+이 카테고리에서는 새 에이전트의 기본 에이전트, 모델, 추론 강도, 권한을 설정하고, 컴퓨터마다 각 코딩 에이전트가 시작할 수 있는지 점검합니다.
 
-{{< screenshot src="preferences-agents" alt="Preferences의 Agents 패널. 온라인 컴퓨터와 오프라인 컴퓨터가 표시되어 있으며, 온라인 컴퓨터에는 준비 상태의 Claude Code, 힌트와 세부 정보가 펼쳐진 로그아웃 상태의 Codex, Not installed 목록이 보입니다." caption="온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하고, 실행을 막는 원인을 확인하세요." >}}
+{{< screenshot src="preferences-agents" alt="Preferences의 Agents 패널. 위쪽에 New agent tabs, Agents that an agent opens, New automations 행이 있는 Launch defaults가 표시되고, 아래쪽에 온라인 컴퓨터와 오프라인 컴퓨터가 있는 Agents on your Workers가 표시됩니다." caption="위쪽에서 시작 기본값을 정하고, 아래쪽에서 온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하세요." >}}
+
+### 시작 기본값 {#launch-defaults}
+
+**Launch defaults**는 모든 컴퓨터에서 새 에이전트의 시작 에이전트, 모델, 추론 강도, 권한을 설정합니다. 이 값은 컴퓨터의 공유 계정 저장소에 저장되므로, 설정을 바꾸려면 컴퓨터가 한 대 이상 온라인이어야 합니다. [시작 기본값](/docs/agents/permissions/#launch-defaults)을 참고하세요.
+
+| 설정 | 기본값 | 하는 일 |
+| --- | --- | --- |
+| **New agent tabs** | **Smart** 권한 | 런처나 `leapmux agent open`으로 직접 여는 에이전트의 기본 에이전트, 모델, 추론 강도, 권한을 설정합니다. |
+| **Agents that an agent opens** | **Smart** 권한 | 다른 에이전트가 여는 하위 탭의 에이전트와 검토 에이전트의 기본값을 설정합니다. |
+| **New automations** | **Smart** 권한 | **New Automation** 양식의 에이전트, 모델, 추론 강도, 권한을 미리 채웁니다. 기존 자동화는 바뀌지 않습니다. |
+
+각 행에서는 선택 사항인 에이전트와 모델 선택기, 선택 사항인 추론 강도 칩(에이전트를 선택하면 활성화됩니다), 그리고 **Agent’s Default**, **Smart**, 또는 **Bypass** 권한을 설정할 수 있습니다. 컴퓨터가 두 대 이상 온라인이면 **Models from**으로 다른 컴퓨터의 모델을 확인할 수 있습니다. **Smart** 모드가 없는 프로그램은 **Smart**가 선택되어 있어도 자체 기본값으로 시작합니다.
+
+### Worker의 에이전트(Agents on your Workers) {#agents-on-your-workers}
 
 - 온라인 컴퓨터를 펼쳐 설치된 에이전트를 점검하거나, **Check All**을 클릭해 모든 온라인 컴퓨터를 점검하세요.
 - 각 에이전트 행에는 준비 상태, 버전, 셸 별칭 또는 실행 파일 경로, 로그인 상태, 관련 환경 변수, 사용할 수 있는 모델이 표시되며, 실행을 막는 원인이 있으면 힌트도 함께 표시됩니다.
@@ -111,6 +126,16 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 점검은 모델에 메시지를 보내지 않고 각 에이전트의 프로그램을 시작했다가 다시 중지합니다. Hermes를 점검하면 게이트웨이가 시작될 수 있으며, 그 게이트웨이는 계속 실행됩니다.
 
+## 메모리(Memory) {#memory}
+
+에이전트의 [공유 메모리](/docs/workspace/shared-memory/)에 대한 설정입니다. 이 설정은 사용자의 컴퓨터에 저장되므로, 바꾸려면 컴퓨터가 한 대 이상 온라인이어야 합니다. 설정은 계정 전체에 적용됩니다.
+
+| 설정 | 기본값 | 하는 일 |
+| --- | --- | --- |
+| **Shared memory** | 꺼짐 | LeapMux의 에이전트가 메모리 하나를 함께 쓰게 합니다. 켜면 Claude Code, Codex, Muse Code는 LeapMux에서 자체 메모리 없이 시작됩니다. |
+| **Their own memories** | | 사용자의 컴퓨터에 있는 에이전트 프로그램의 메모, 또는 내보낸 파일을 가져옵니다. |
+| **Where LeapMux keeps it** | | 컴퓨터마다 사본이 최신 상태인지 보여 줍니다. |
+| **Entries** | | 메모리를 엽니다. |
 ## 개발자 도구(Developer Tools) {#developer-tools}
 
 이 카테고리는 각 컴퓨터에 두 가지를 설치합니다.

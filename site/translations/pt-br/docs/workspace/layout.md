@@ -2,8 +2,8 @@
 title: "Tiles e janelas flutuantes"
 description: "Coloque um agente, o diff dele e um terminal lado a lado: divida um tile, crie uma grade, deixe uma aba flutuar acima das outras e oculte as barras laterais."
 type: docs
-weight: 4
-source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
+weight: 5
+source_blob: 25fa0839f238131072900bc358aa393b33304398
 ---
 
 Um tile é uma área da janela com a própria barra de abas e mostra uma aba por vez. Esta página mostra como dividir a janela em vários tiles e como deixar uma aba flutuar acima deles, para que você veja várias abas ao mesmo tempo.

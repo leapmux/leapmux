@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -70,7 +72,9 @@ func TestOpenAgentCopiesThePriorWorkerTranscript(t *testing.T) {
 	require.NoError(t, err)
 
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: workingDir, AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: workingDir, AgentProvider: provider,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: sessionID},
 	}, writer)
 	require.Empty(t, writer.errors)
@@ -116,7 +120,9 @@ func openTranscriptResumeAgent(t *testing.T, dispatcher testRPCDispatcher, worki
 	t.Helper()
 	writer := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: workingDir, AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: workingDir, AgentProvider: provider,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: sessionID},
 	}, writer)
 	require.Empty(t, writer.errors)
@@ -201,7 +207,9 @@ func TestOpenAgentRejectsAnOpenNativeSession(t *testing.T) {
 			}
 			writer := newTestWriter()
 			dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-				WorkingDir: requestedDir, AgentProvider: provider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir: requestedDir, AgentProvider: provider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session-a1"},
 			}, writer)
 			if len(writer.responses) != 0 {
@@ -230,8 +238,10 @@ func TestConcurrentManualResumesClaimOneNativeSession(t *testing.T) {
 	}
 	workingDir := t.TempDir()
 	request := &leapmuxv1.OpenAgentRequest{
-		WorkingDir: workingDir, AdditionalDirs: []string{t.TempDir()}, InitialMessage: new("Read this folder"),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: workingDir, AdditionalDirs: []string{t.TempDir()},
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
+		}, InitialMessage: new("Read this folder"),
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session-a1"},
 	}
 	first := newTestWriter()
@@ -240,12 +250,12 @@ func TestConcurrentManualResumesClaimOneNativeSession(t *testing.T) {
 	require.Len(t, first.responses, 1)
 	select {
 	case dirs := <-started:
-		require.Equal(t, []string{pathutil.Canonicalize(request.AdditionalDirs[0])}, dirs)
+		require.Equal(t, []string{pathutil.Canonicalize(request.Launch.AdditionalDirs[0])}, dirs)
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first native startup never reached the held start function")
 	}
 
-	request.AdditionalDirs = []string{t.TempDir()}
+	request.Launch.AdditionalDirs = []string{t.TempDir()}
 	second := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, second)
 	if len(second.responses) != 0 {
@@ -976,7 +986,9 @@ func holdResumeClaimCommit(t *testing.T, svc *Service, id string, abort bool, en
 
 func restartFileSelectionRequest(dir, handle string) *leapmuxv1.OpenAgentRequest {
 	return &leapmuxv1.OpenAgentRequest{
-		WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: handle},
 	}
 }
@@ -1319,4 +1331,59 @@ func TestRestartAgentForkReservationReaderFirstRefusesPublicResumes(t *testing.T
 	opened := openTranscriptResumeAgent(t, d, dir, nativeID, provider)
 	assert.NotEqual(t, failed, opened)
 	testutil.Receive(t, claims, "native launch after the fork releases")
+}
+
+// A new table with a session of an agent must decide whether a copy of the transcript takes it.
+func TestCloneAgentTranscript_CopiesEverySessionTable(t *testing.T) {
+	t.Parallel()
+	// seeds has an INSERT for each table that a copy takes.
+	seeds := map[string]string{
+		"messages": `INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, supplemental_content_compression, created_at)
+			VALUES ('m1', 'source', 1, 'session-a1', 1, 'x', 1, 1, '2026-01-01T00:00:00.000Z')`,
+		"agent_message_retractions": `INSERT INTO agent_message_retractions (agent_id, agent_session_id, idempotency_key) VALUES ('source', 'session-a1', 'k')`,
+		"agent_turn_ends":           `INSERT INTO agent_turn_ends (agent_id, agent_session_id, idempotency_key) VALUES ('source', 'session-a1', 'k')`,
+		"agent_memory_sessions":     `INSERT INTO agent_memory_sessions (agent_id, agent_session_id, start_text) VALUES ('source', 'session-a1', 'text')`,
+		"agent_memory_objects":      `INSERT INTO agent_memory_objects (agent_id, agent_session_id, object_id, start_change_id) VALUES ('source', 'session-a1', 'memory/e1', 'c1')`,
+	}
+	stays := map[string]string{
+		"native_agent_inputs":      "it describes a live process",
+		"native_agent_reply_turns": "it describes a live process",
+		"native_agent_reply_items": "it describes a live process",
+		"control_requests":         "a live process waits for the answer",
+		"usage_events":             "the use counts once",
+	}
+	svc, _ := transcriptResumeService(t)
+	rows, err := svc.DB.QueryContext(t.Context(), `SELECT m.name FROM sqlite_master AS m
+		WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'agent_id')
+		  AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'agent_session_id')`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var table string
+		require.NoError(t, rows.Scan(&table))
+		tables = append(tables, table)
+	}
+	require.NoError(t, rows.Err())
+	require.ElementsMatch(t, tables, append(slices.Collect(maps.Keys(seeds)), slices.Collect(maps.Keys(stays))...),
+		"decide whether a copy of the transcript takes the table, and remove a table that is gone")
+
+	dir, provider := t.TempDir(), leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
+	seedTranscriptSource(t, svc, "source", dir, "session-a1", provider, false)
+	for _, seed := range seeds {
+		_, err := svc.DB.ExecContext(t.Context(), seed)
+		require.NoError(t, err)
+	}
+	source := requireAgentRow(t, svc, "source")
+	require.NoError(t, svc.createAgentRecordForForkUsing(t.Context(), svc.Queries, db.CreateAgentParams{ID: "fork", WorkingDir: dir, AgentProvider: provider}, source))
+	_, err = svc.Queries.CloseAgent(t.Context(), "source")
+	require.NoError(t, err)
+	require.NoError(t, svc.createAgentRecordWithTranscript(t.Context(), db.CreateAgentParams{ID: "reopened", WorkingDir: dir, AgentProvider: provider, Resumed: 1}, "session-a1"))
+	for table := range seeds {
+		for _, target := range []string{"fork", "reopened"} {
+			var count int
+			require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table+" WHERE agent_id = ?", target).Scan(&count))
+			assert.Equal(t, 1, count, "%s of %s", table, target)
+		}
+	}
 }

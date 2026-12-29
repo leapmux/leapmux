@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
+source_blob: 2e755c7e88789a4cb168115acccdf6bc81e8a9d9
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -53,7 +53,7 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 | 檔案 | 內容 | 是否需要保護 | 是否需要備份 |
 | --- | --- | --- | --- |
 | `credentials.json` | Hub 的位址、Worker 的權杖（token），以及 Worker 的私密金鑰 | 是。持有副本的人可以冒用此 Worker 的身分。 | 是 |
-| `worker.db` | 對話與終端機輸出，未加密 | 是。其中可能包含原始碼與密碼。 | 若要保留歷程記錄，則需要 |
+| `worker.db` | 對話、終端機輸出、所有工作空間的標題與共享記憶，未加密 | 是。其中可能包含原始碼與密碼。 | 若要保留歷程記錄，則需要。如果您只有一台機器，此檔案也是標題與共享記憶的唯一副本。 |
 | `scratch/` | 保留下來的 Scratch 資料夾與標記檔 | 是。資料夾中可能包含個人檔案。 | 與 `worker.db` 及 2 個標記檔一起備份 |
 | `lifecycle/` | 鎖定檔 | 請勿變更 | 否 |
 
@@ -88,19 +88,28 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+若要將共享記憶帶到其他 Hub，請先[將共享記憶儲存為檔案](/docs/workspace/shared-memory/#keep-a-backup)，再於該 Hub 匯入。
+
 `deregister` 必須能夠連線至舊的 Hub。如果舊的 Hub 已不存在，或該 Hub 不認得此 Worker，請不要執行第二個命令，改為刪除資料目錄中的 `credentials.json`。如果舊的 Hub 仍顯示此 Worker，也請在該 Hub 上移除。
 
 ## 移除 Worker {#remove-a-worker}
 
-當您取消註冊 Worker 時，Hub 會結束在該 Worker 上執行的所有項目，並立即終止該 Worker 的存取權。此操作無法復原。檔案 `worker.db` 會保留在機器上。
+當您取消註冊 Worker 時，Hub 會結束在該 Worker 上執行的所有項目，並立即終止該 Worker 的存取權。此操作無法復原。檔案 `worker.db` 會保留在機器上，其中包含工作空間標題與[共享記憶](/docs/workspace/shared-memory/)的副本。該機器不會取得這些內容之後的變更。
 
 - **在應用程式中：**\ 在 **Workers** 區段中開啟 Worker 的選單，然後選取 **Deregister…**。
+- **在命令列中**移除您自己的 Worker：執行 `leapmux worker deregister <worker>`。
 - **在機器上：**\ 執行 `leapmux daemon worker stop`，然後執行 `leapmux daemon worker deregister`。
 - **以管理員身分**移除任何使用者的 Worker：執行 `leapmux admin worker deregister <worker>`。
 
 線上的 Worker 會刪除其註冊資料並結束。離線的 Worker 如果在 7 天內連線，會在下次連線時執行相同的動作。超過 7 天後，Hub 就不再認得該 Worker，而 Worker 會[持續嘗試連線](/docs/troubleshooting/workers-and-network/#http-401-or-http-403)，直到您將其停止為止。
 
 若要一併移除背景服務，請在機器上執行 `leapmux daemon worker disable`。
+
+{{< callout type="warning" >}}
+移除帳號唯一的機器時，該帳號會失去工作空間標題與共享記憶。因此，LeapMux 會要求您確認接受這項後果。在命令列中，請加上 `--remove-only-copy`。
+{{< /callout >}}
+
+只要 `worker.db` 仍然存在，您就可以恢復這些內容：使用相同的帳號重新註冊同一台機器，該機器就會帶回其副本。如果該機器有尚未傳送的變更，應用程式與命令也會告知。
 
 有兩種 Worker 的情況不同：
 
@@ -138,6 +147,7 @@ leapmux daemon worker start --accept-worker-calls=false
 - **您自己的使用：**\ 您仍然可以在應用程式中使用這個 Worker，也可以在 LeapMux 以外透過 `leapmux` 命令使用。
 - **使用您自己登入資訊的程式：**\ 這個 Worker 無法分辨這類程式與您本人。因此，如果某台機器上的代理程式不得存取這個 Worker，請勿在該機器上執行 `leapmux auth login`。
 - **關閉分頁：**\ 分頁由 Hub 關閉，因此其他 Worker 上的代理程式或終端機仍然可以關閉這個 Worker 的分頁。該分頁中的代理程式或 shell 隨後就會結束。
+- **標題與共享記憶：**\ 這台機器仍會取得這些內容，因為帳號的每台機器都會保存這些內容。因此，其他機器上的代理程式可以儲存條目，而這台機器上的代理程式會讀取並遵循該條目。
 - **相反的方向：**\ 這個 Worker 上的代理程式仍然可以使用您的其他 Worker。若也要防止這種情況，請在其他 Worker 上停用此選項。
 
 LeapMux 透過 SSH 啟動的 Worker 沒有此選項。

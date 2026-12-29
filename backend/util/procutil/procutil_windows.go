@@ -31,6 +31,9 @@ func HideConsoleWindow(cmd *exec.Cmd) {
 // Windows has no POSIX controlling terminal or job-control signal (SIGTTIN).
 func DetachFromTerminal(*exec.Cmd) {}
 
+// KillProcessGroup does nothing on Windows; ProcessOwner uses a JobObject to terminate descendants.
+func KillProcessGroup(int) {}
+
 // JobObject wraps a Win32 job configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
 // The job owns its assigned process and that process's descendants.
 // Closing the handle or calling Terminate ends those processes.

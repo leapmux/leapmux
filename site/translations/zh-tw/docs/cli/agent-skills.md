@@ -3,10 +3,10 @@ title: "Agent Skills"
 description: "讓您的程式開發代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
 type: docs
 weight: 7
-source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
+source_blob: d6d0dac99165d79bbb48d8f359411fbd9b918248
 ---
 
-有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 7 個技能。
+有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 8 個技能。
 
 ## 可以提出的要求 {#what-you-can-ask-for}
 
@@ -15,18 +15,20 @@ source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 | 目的 | 訊息範例 | 結果 |
 | --- | --- | --- |
 | 更快完成大型任務 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 每個代理程式都有自己的 worktree，並在子分頁中開啟。您的代理程式會審查並測試整合後的結果。 |
-| 取得第二意見 | `/leapmux-review Review the change on this branch against main` | 由一或多個來自不同模型廠商的代理程式查看變更（傳入 `--reviewers 2` 或 `--provider` 可開啟多個）。您的代理程式會彙整並檢查回報的每個問題。 |
-| 釐清難以判斷的問題 | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | 兩個以上的代理程式（您指定的提供者，或不同廠商的候選提供者）同時研究該問題。您的代理程式會將這些答案與程式碼對照比較。 |
+| 取得第二意見 | `/leapmux-review --role Reviewer Review the change on this branch against main` | 由一或多個來自[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)或不同模型廠商的代理程式查看變更（傳入 `--role <role>`、`--reviewers 2` 或 `--provider`）。您的代理程式會彙整並檢查回報的每個問題。 |
+| 釐清難以判斷的問題 | `/leapmux-council --role Architect Why does this test fail only on Linux?` | 兩個以上的代理程式（您指定的提供者、角色中所有就緒的代理程式且最多 `--members <n>` 個，或不同廠商的候選提供者）同時研究該問題。您的代理程式會將這些答案與程式碼對照比較。 |
 | 改由另一個代理程式繼續 | `/leapmux-handoff --provider codex Finish the tests` | 新的代理程式開啟時會附上工作摘要，而您的代理程式會停止。 |
 | 保存計畫、報告或設計稿 | `/leapmux-artifacts Write a migration plan` | 結果會以 [artifact](/docs/workspace/artifacts/) 的形式開啟，並保留各個版本。 |
+| 依排程或在檢查失敗時執行工作 | `/leapmux-automations Fix CI when main breaks` | 您的代理程式會撰寫 YAML 格式的自動化、測試其檢查命令，並將自動化儲存到 Worker 上。 |
 | 了解 LeapMux 或排除其中的問題 | `/leapmux-help Why is my machine offline?` | 您的代理程式會閱讀這份文件，並進行不會變更任何內容的檢查。 |
 
 多個代理程式協同工作時，每個代理程式都可以在[自己的分頁標題旁顯示狀態](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，說明目前正在執行的工作。內建技能會在每個回合結束時清除這些暫時顯示的狀態。負責協調的代理程式在分頁上顯示的數字只反映目前階段的進度。例如，`2/3 reviews` 表示 3 個負責審查的代理程式中，已有 2 個提交報告。負責協調的代理程式還需要檢查報告中指出的問題。
 
-第七個技能 `leapmux` 說明 `leapmux` 命令。其他技能都會使用此技能。當您提出其他要求時，例如「Open a terminal and start the dev server」（開啟終端機並啟動開發伺服器），代理程式也會讀取此技能。
+第八個技能 `leapmux` 說明 `leapmux` 命令。其他技能都會使用此技能。當您提出其他要求時，例如「Open a terminal and start the dev server」（開啟終端機並啟動開發伺服器），代理程式也會讀取此技能。
 
 - 如果您的代理程式不認得以 `/` 開頭的訊息，請使用一般的文字：「Use the leapmux-delegate skill to split this task.」（使用 leapmux-delegate 技能拆分這項任務。）
-- 如果提供者支援 **Smart permissions**，由技能啟動的代理程式就會使用此模式。如需此模式的說明，請參閱[權限與核准](/docs/agents/permissions/)。
+- 由技能啟動的代理程式會遵循您為 **Agents that an agent opens** 設定的[啟動預設值](/docs/agents/permissions/#launch-defaults)（預設為 **Smart** 權限），除非所選取的角色或明確指定的旗標另行設定。
+- 如果您既未指定 `--provider` 也未指定 `--role`，`/leapmux-review` 與 `/leapmux-council` 會先查看您各個角色的 **When to use it** 說明，若無符合的角色再改用不同廠商的候選提供者。
 - 這些技能會使用 `leapmux` 命令。LeapMux Desktop 的 `.AppImage` 不包含此命令，因此技能在其中無法運作。
 
 如需完整範例，請參閱[平行執行代理程式](/docs/guides/parallel-agents/)與[取得第二意見](/docs/guides/second-opinion-review/)。
@@ -99,8 +101,9 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 技能的其他頁面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[分頁狀態](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [選擇代理程式](/skills/leapmux/references/choose-agents.md)、[分頁狀態](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[共享記憶](/skills/leapmux/references/memory.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式與限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
+| [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [檢查命令與完整檔案](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [審查用的結構描述（schema）](/skills/leapmux-review/references/review-schemas.md) |
 | [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [交叉質詢](/skills/leapmux-council/references/cross-examination.md) |

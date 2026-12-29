@@ -344,10 +344,37 @@ type WorkerRegistrationKeyWithCreator struct {
 type Workspace struct {
 	ID          string
 	OwnerUserID string
-	Title       string
-	RootNodeID  string
-	CreatedAt   time.Time
-	DeletedAt   *time.Time
+	Pinned      bool
+	// ForAutomation says that a Worker of the owner created the workspace for an Automation.
+	ForAutomation bool
+	RootNodeID    string
+	CreatedAt     time.Time
+	DeletedAt     *time.Time
+}
+
+// ArchivedWorkspacePage is one page of the archived workspaces, in the order of the
+// sidebar.
+type ArchivedWorkspacePage struct {
+	Rows []Workspace
+	// NextCursor continues the listing. Empty on the last page.
+	NextCursor string
+}
+
+// NewArchivedWorkspacePage assembles a page from rows that the store fetched with
+// FetchLimit(limit). position gives the rank of a row, which the cursor needs and the
+// page does not carry.
+func NewArchivedWorkspacePage[R any](rows []R, limit int64, workspace func(R) Workspace, position func(R) string) ArchivedWorkspacePage {
+	clamped := ClampListLimit(limit)
+	hasMore := clamped > 0 && int64(len(rows)) > clamped
+	if hasMore {
+		rows = rows[:clamped]
+	}
+	page := ArchivedWorkspacePage{Rows: MapSlice(rows, workspace)}
+	if hasMore {
+		last := rows[len(rows)-1]
+		page.NextCursor = EncodeRankCursor(position(last), workspace(last).ID)
+	}
+	return page
 }
 
 // LayoutNode represents one row of layout_nodes (LEAF, SPLIT, or GRID).
@@ -1050,14 +1077,6 @@ type ListRegistrationKeysAdminParams struct {
 	IDPrefix       string // When non-empty, matches by exact id (full length) or primary-key prefix range ordered by id ASC.
 }
 
-type WorkspaceCreationRequest struct {
-	OwnerUserID   userid.UserID
-	RequestID     string
-	WorkspaceID   string
-	SectionID     string
-	OriginalTitle string
-}
-
 type PinReservation struct {
 	OwnerUserID userid.UserID
 	WorkerID    string
@@ -1066,10 +1085,11 @@ type PinReservation struct {
 }
 
 type CreateWorkspaceParams struct {
-	ID          string
-	OwnerUserID userid.UserID
-	Title       string
-	RootNodeID  string
+	ID            string
+	OwnerUserID   userid.UserID
+	Pinned        bool
+	ForAutomation bool // See Workspace.
+	RootNodeID    string
 }
 
 type ListAccessibleWorkspacesParams struct {
@@ -1077,10 +1097,16 @@ type ListAccessibleWorkspacesParams struct {
 	IDPrefix string // When non-empty, matches by exact id (full length) or primary-key prefix range ordered by id ASC.
 }
 
-type RenameWorkspaceParams struct {
+type ListArchivedWorkspacesParams struct {
+	UserID     userid.UserID
+	IDPrefix   string // As in ListAccessibleWorkspacesParams.
+	PageParams        // Keyset on (section position, id), both ascending; see EncodeRankCursor.
+}
+
+type SetWorkspacePinnedParams struct {
 	ID          string
 	OwnerUserID userid.UserID
-	Title       string
+	Pinned      bool
 }
 
 type SoftDeleteWorkspaceParams struct {

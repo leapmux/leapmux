@@ -1,13 +1,13 @@
 ---
 title: "암호 기술"
-description: "앱과 Worker 사이의 프로토콜을 검토자를 위해 설명합니다. 양자 내성 Noise_NK 핸드셰이크, 알고리즘, 키 교체, 한도, 키 형식을 다룹니다."
+description: "검토자를 위한 명세입니다. 앱과 Worker 사이의 양자 내성 Noise_NK 핸드셰이크와 그 알고리즘, 한도, 그리고 전송 중인 변경 사항을 암호화하는 방식을 설명합니다."
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-이 페이지는 클라이언트와 Worker 사이의 암호화된 채널에 대한 명세입니다. 프로토콜을 검토하는 사람을 위한 문서입니다. 이 채널이 실제로 무엇을 보호하는지 알고 싶다면 먼저 [신뢰 모델](/docs/security/trust-model/)을 읽으세요.
+이 페이지는 클라이언트와 Worker 사이의 암호화된 채널, 그리고 [한 Worker가 다른 Worker에 보내는 변경 사항](#a-change-on-its-way)의 암호화에 대한 명세입니다. 프로토콜을 검토하는 사람을 위한 문서입니다. 이 채널이 실제로 무엇을 보호하는지 알고 싶다면 먼저 [신뢰 모델](/docs/security/trust-model/)을 읽으세요.
 
 클라이언트는 브라우저, LeapMux Desktop, `leapmux` 명령, 또는 다른 Worker입니다. 클라이언트가 개시자(initiator)이고, Worker가 응답자(responder)입니다.
 
@@ -101,6 +101,29 @@ Hub는 채널과 방향마다 한 번에 하나의 분할된 메시지만 허용
 
 클라이언트는 채널을 사용하는 동안, 채널이 유휴 상태인 동안, 그리고 컴퓨터가 절전 모드에서 깨어난 뒤에 키 생성 후 경과 시간을 확인합니다. 자격 증명이 효력을 잃으면 이와 관계없이 [채널이 닫힙니다](/docs/security/end-access/).
 
+## 전송 중인 변경 사항 {#a-change-on-its-way}
+
+사용자의 모든 Worker는 워크스페이스의 제목과 [공유 메모리](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)를 저장합니다. Worker가 이 중 하나를 변경하면, 받는 Worker만 열 수 있도록 변경 사항을 암호화(seal)합니다. Hub는 다른 모든 Worker가 읽을 때까지 암호화된 변경 사항을 저장하며, 저장 기간은 보통 최대 {{< duration account-store-retention >}}입니다. 이 Worker들 사이에는 채널이 없으므로, 이 암호화에는 별도의 형식을 사용합니다. 형식은 두 부분으로 이루어집니다.
+
+- **`LMXC`**\ 에는 변경 사항이 들어 있습니다. 전체 사본을 기다리는 Worker에 보낼 때는 사본의 한 페이지가 들어 있습니다.
+- **`LMXS`**\ 에는 Worker 하나가 `LMXC`를 여는 데 쓰는 키가 들어 있습니다. 변경 사항을 작성한 Worker가 사용자의 Worker마다 하나씩 만듭니다.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| 헤더 | `LMXC`와 버전 1 | `LMXS`, 버전 1, 임시 P-521 키, ML-KEM-1024 암호문 |
+| 암호화 | 32바이트 무작위 키를 사용하는 ChaCha20-Poly1305. 키 하나로 변경 사항 하나 또는 사본 하나를 암호화합니다. | P-521 시크릿과 ML-KEM 시크릿에서 HKDF(BLAKE2b)로 유도한 키를 사용하는 ChaCha20-Poly1305 |
+| 논스 | 0으로 채운 8바이트와 페이지 번호. 변경 사항의 페이지 번호는 0입니다. | 0으로 채운 12바이트. 키마다 텍스트를 하나만 암호화하기 때문입니다. |
+| 연관 데이터 | 헤더, 사용자 ID, 용도, 변경 사항 또는 사본의 ID, 페이지 번호 | 헤더, 수신자 공개 키의 SHA-256 다이제스트, 수신자의 Worker ID, 용도, 변경 사항 또는 사본의 ID |
+| 크기 | 1 KiB부터 2 MiB까지의 2의 거듭제곱 중 내용이 들어가는 가장 작은 값입니다. 남는 부분은 0으로 채웁니다. | 항상 1,754바이트 |
+
+용도는 `account-change` 또는 `account-copy`이므로, 사본의 페이지가 변경 사항으로 열리는 경우는 없습니다. Hub가 `LMXC`의 크기로 알 수 있는 것은 크기 등급뿐입니다.
+
+이 암호화의 보호 수준은 다음 세 가지 점에서 채널보다 낮습니다.
+
+- **처음 받는 키는 검증되지 않습니다.** Worker는 다른 Worker의 키를 처음 받을 때 Hub가 알려 준 키를 그대로 받아들입니다. 반면 채널을 여는 클라이언트는 적어도 키 소유자의 서명과, 자신이 보낸 Ping에 대한 응답은 받습니다.
+- **순방향 비밀성이 없습니다.** 트래픽이나 Hub의 백업을 보관해 둔 사람이 나중에 한 Worker의 `credentials.json` 파일을 손에 넣으면, 이 Worker를 위해 암호화된 모든 변경 사항과 모든 사본을 읽을 수 있습니다.
+- **어느 Worker가 변경 사항을 작성했는지 증명할 수 없습니다.** Worker의 개인 키 없이 Hub 자격 증명만 있는 사람도 암호화된 변경 사항과 그 ID를 받을 수 있습니다. 단, 내용은 읽을 수 없습니다. 또한 어떤 Worker도 열 수 없는 변경 사항을 작성하거나, 어떤 Worker도 사용할 수 없는 사본을 보내거나, Worker가 변경 사항의 순서를 다시 만들게 할 수 있습니다.
+
 ## Worker의 키 {#the-keys-of-a-worker}
 
 `leapmux daemon worker register`는 Worker 컴퓨터에서 정적 키 쌍 세 개를 만듭니다. LeapMux는 개인 키를 다른 컴퓨터로 보내지 않습니다. 개인 키는 암호화되지 않은 상태로 [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker)에 있습니다.
@@ -113,6 +136,7 @@ Worker의 Hub 자격 증명만 도난당하고 개인 키는 도난당하지 않
 - Worker의 현재 연결을 대체하기. 그러면 Worker가 오프라인이 됩니다.
 - Worker 등록 해제하기
 - Worker에 있는 탭의 ID를 읽고 그 탭을 제거하기
+- 사용자의 [전송 중인 변경 사항](#a-change-on-its-way)이 제대로 전달되지 않게 방해하기
 
 등록이 도중에 끊기면 Worker가 나중에 완료할 수 있습니다. 이를 위해 Worker는 개인 키로 챌린지에 서명해야 하며, 그러면 새 Hub 자격 증명을 받습니다.
 
@@ -136,7 +160,7 @@ Worker의 Hub 자격 증명만 도난당하고 개인 키는 도난당하지 않
 | --- | --- | --- |
 | 브라우저와 LeapMux Desktop | 브라우저 데이터베이스 `leapmux-trust`. 계정마다 따로 저장합니다. 1년 동안 사용하지 않은 항목은 만료됩니다. | 앱이 두 키를 모두 보여 주고 사용자에게 묻습니다. |
 | `leapmux` 명령 | 명령의 상태 디렉터리에 있는 `pins.json`. Hub마다 하나씩 있습니다. | 명령이 중단되고 새 다이제스트를 출력합니다. |
-| 다른 Worker에 연결하는 Worker | Worker의 상태 디렉터리에 있는 `cross-worker-pins.json` | 연결이 실패하고 새 다이제스트가 표시됩니다. |
+| 다른 Worker에 연결하거나 변경 사항을 보내는 Worker | Worker의 상태 디렉터리에 있는 `cross-worker-pins.json` | 연결이 실패하고 새 다이제스트가 표시됩니다. 상대 Worker는 변경 사항을 받지 못합니다. |
 
 데스크톱 터널은 앱의 키를 사용합니다. 터널은 시작할 때의 키를 계속 사용하며, Hub가 다른 키를 알리면 중단됩니다.
 

@@ -1,11 +1,7 @@
 package cmd
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -78,25 +74,12 @@ func withRequestIDHint(err error, requestID string) error {
 
 // requestScopedID derives the id of one object of a request: the request
 // id, the scope, and the parts that identify the target, such as the agent
-// or the Worker. Each part carries its length, so no two lists of parts give
-// the same input to the hash: no separator is safe, because a request id is
-// the caller's own text.
+// or the Worker. See id.Derive for how the parts stay apart.
 //
 // Without a request id, it returns a fresh random id.
 func requestScopedID(requestID, scope string, parts ...string) string {
 	if requestID == "" {
 		return id.Generate()
 	}
-	var b strings.Builder
-	b.WriteString("leapmux request id")
-	for _, part := range append([]string{scope, requestID}, parts...) {
-		b.WriteString(":")
-		b.WriteString(strconv.Itoa(len(part)))
-		b.WriteString(":")
-		b.WriteString(part)
-	}
-	sum := sha256.Sum256([]byte(b.String()))
-	// Hex keeps the id inside the letters and digits that every id uses, and
-	// the length of a generated id keeps it a full id to the resolver.
-	return hex.EncodeToString(sum[:])[:id.GeneratedLength]
+	return id.Derive("leapmux request id", append([]string{scope, requestID}, parts...)...)
 }

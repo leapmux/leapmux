@@ -59,9 +59,9 @@ message CloseTabRequest {
   // The tab to close. Required: an absent tab, an empty tab id or an
   // UNSPECIFIED type is refused.
   TabIdent tab = 1;
-  // Worktree disposition chosen by the user when this tab was the last tab on
-  // a tracked worktree. UNSPECIFIED / KEEP leaves the worktree in place;
-  // REMOVE asks the worker to `git worktree remove` once no other tab
+  // The answer of the user about the worktree of this tab, and UNSPECIFIED
+  // when nobody asked. UNSPECIFIED and KEEP both leave the worktree in place.
+  // REMOVE asks the Worker to run `git worktree remove` once no other tab
   // uses it.
   WorktreeAction worktree_action = 2;
   // REMOVE only: the head_commit of the InspectLastTabCloseResponse that the

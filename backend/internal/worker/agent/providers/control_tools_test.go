@@ -118,7 +118,10 @@ func TestPlanApprovalOptionsPrecedeExitOnlyOutsideThePermissionModeOfPlan(t *tes
 		assert.Empty(t, plugin.PlanModePermissionMode(agent.PlanModeControlExit), "%v leaves plan mode through its permission mode", provider)
 		assert.NotEmpty(t, plugin.PlanExecutionOptions(""), "a fresh session of %v leaves plan mode through a setting of its own", provider)
 	}
-	assert.Equal(t, []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT}, precede)
+	assert.Equal(t, []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
+	}, precede)
 	assert.False(t, agent.ProviderDefaults{}.PlanApprovalOptionsPrecedeExit())
 }
 

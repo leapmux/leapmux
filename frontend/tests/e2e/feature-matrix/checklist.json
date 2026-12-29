@@ -1800,6 +1800,233 @@
         "testStatus": "passed"
       }
     },
+    "shared-memory": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/claude-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.355",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "--append-system-prompt-file with a new file for each start; a text block of its own before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "codex": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "Both texts reach the model as messages of the developer.",
+        "spec": "frontend/tests/e2e/codex/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.179.0",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "developerInstructions in thread/start, thread/resume, and thread/fork; additionalContext with the key leapmux-memory",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "antigravity-cli": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/antigravity-cli/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "plannerConfig.promptSectionCustomizationConfig.appendPromptSections in each message; the block stands before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The other way into the system prompt is an experimental route.",
+        "spec": "frontend/tests/e2e/opencode/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.6.6",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "github-copilot": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/github-copilot/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "systemMessage with mode \"append\" in session.create and session.resume; displayPrompt has only the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The flag for the system prompt hides the file APPEND_SYSTEM.md of the user.",
+        "spec": "frontend/tests/e2e/pi/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "deepseek-harness": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/deepseek-harness/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "A plugin in one more --patch, with ctx.systemPrompt.section",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "hermes": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The variable for the system prompt replaces the persona of the user. A steer has no api_text, so the block stands in its text.",
+        "spec": "frontend/tests/e2e/hermes/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "api_text of prompt.submit",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "oh-my-pi": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The flag for the system prompt hides the file APPEND_SYSTEM.md of the user, and it replaces each @path in the text by a file.",
+        "spec": "frontend/tests/e2e/oh-my-pi/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.8.9",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "grok-build": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The manual lists _meta.rules for session/new. No account had a quota to check it with a model.",
+        "spec": "frontend/tests/e2e/grok-build/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "devin": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "Verified with Devin CLI 3000.18.2. A text for the start needs files in one more folder, where the agent could then write.",
+        "spec": "frontend/tests/e2e/devin/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "3000.18.2",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "A resource block before the text block",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "zcode": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The only way into the system prompt sets the title of the session, and a resume does not have it.",
+        "spec": "frontend/tests/e2e/zcode/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "muse-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The member developerPrompt replaces the instructions of the user.",
+        "spec": "frontend/tests/e2e/muse-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input; displayText has only the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "command-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message. It can save an entry only with **Bypass permissions**.",
+        "detailNote": "The program refuses each command that needs a permission in its other mode.",
+        "spec": "frontend/tests/e2e/command-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The hook appendSystemPrompt in the mod of LeapMux; the block stands before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "qoder-cli": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/qoder-cli/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.2.2",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "--append-system-prompt in worker_args; a text block of its own before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      }
+    },
     "auto-retry-usage-limit": {
       "claude-code": {
         "support": "supported",
@@ -2746,7 +2973,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "Devin asks before a command and before an edit outside the project folder. It edits a file inside the project folder without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
+        "userNote": "Devin asks before a command and before an edit outside the working folder. It edits a file inside the working folder without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
         "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. Devin gives the kind allow_always to four options, and one of them switches to the bypass mode. LeapMux addresses each option by its ID, so the switch never appears as a scope of the command. The project rule goes to .devin/config.local.json and the user rule to the user configuration. A refusal carries no text, so a typed reason follows as the next message.",
         "spec": "frontend/tests/e2e/devin/permission-prompts.spec.ts",
         "audit": "covered",
@@ -2919,8 +3146,8 @@
       },
       "oh-my-pi": {
         "support": "supported",
-        "userNote": "Enter and leave Plan mode with `/plan` and `/plan off`. The key `Shift+Tab` does not switch Plan mode for Oh My Pi.",
-        "detailNote": "Verified with installed Oh My Pi 19.8.11 on macOS on 2026-12-26. Oh My Pi 19.8.11 supports `/plan` and `/plan off` in `rpc-ui` mode (`Plan mode on.` / `Plan mode off.`), injecting read-only planning instructions (`plan-mode-context`, suppressed from the transcript by the Worker) and blocking working-tree writes outside `local://`. The spec enters `/plan`, verifies working-tree writes are refused while planning, approves a proposed plan, verifies writes succeed afterward, and verifies `/plan off` exits without proposing.",
+        "userNote": "",
+        "detailNote": "Verified with installed Oh My Pi 19.8.14 on macOS on 2026-12-29. LeapMux exposes Oh My Pi's native read-only Plan mode on its Mode axis (`Default` / `Plan`) beside `Approval Mode` (`Always Ask` / `Write` / `Yolo`), toggling via `/plan on` and `/plan off` and syncing with `get_state` (`planModeEnabled`). The spec proves visible Mode chip updates via `Shift+Tab`, the Mode picker, `/plan`, `/plan off`, page reload, blocked working-tree writes during planning, and automatic return to `Default` after plan approval.",
         "spec": "frontend/tests/e2e/oh-my-pi/plan-mode.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -3413,7 +3640,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse Code starts MCP servers only in a folder that you trust. Choose **Trust for this agent** under **Workspace trust** when you create the agent, or trust the folder in Muse Code. In another folder, the chat shows a notice that Muse Code did not start the servers.",
+        "userNote": "Muse Code starts MCP servers only in a folder that you trust. Choose **Trust for this agent** under **Folder trust** when you create the agent, or trust the folder in Muse Code. In another folder, the chat shows a notice that Muse Code did not start the servers.",
         "detailNote": "Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. In an untrusted workspace, Muse 1.5.0 starts no MCP server, not even one of the user settings: mcpServer/readInventory reports the server as withheld, and mcpServer/readStartupNotices reports \"MCP startup withheld 1 server: workspace is untrusted.\" The model then sees no mcp__ tool. With --trust-workspace (Trust for this agent) the server connects, and the spec runs the echo through it. The Worker reads mcpServer/readStartupNotices when the agent starts and writes each notice as one status line (an error notice as an error line). An untrusted startup has settled when session/start replies ({\"notices\": [{\"severity\": \"warning\", \"text\": \"MCP startup withheld 2 servers: workspace is untrusted.\"}], \"settled\": true}); a startup that still runs is read again every 250 ms until it settles. The spec checks the withheld notice once before a turn, after it, and after reload, and no notice when the trusted server starts.",
         "spec": "frontend/tests/e2e/muse-code/mcp-tool-execution.spec.ts",
         "audit": "source-verified",
@@ -3669,7 +3896,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the project folder needs a review unless a permission rule allows it.",
+        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the working folder needs a review unless a permission rule allows it.",
         "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. Controlled browser peers verify preferred startup, the live shortcut, Default fallback and strict rejection. The installed CLI mode spec exercises native write approval. The controlled peer marks each idle frame `fullyIdle`, as agy 1.5.32 marks an idle cascade that has no background work (checked on 2026-12-17). LeapMux keeps the turn open after an idle frame without it.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
         "audit": "source-verified",
@@ -3768,7 +3995,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.2.3, Auto mode runs writes in the project folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
+        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.2.3, Auto mode runs writes in the working folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
         "detailNote": "Qoder CLI 1.1.72 runs its native reviewer in headless Auto mode. Qoder CLI 1.1.111 sends a Bash call in Auto mode to the reviewer only when the call states risk: true, its command matches the danger list (such as rm, chmod, or git reset), or a permission rule, a hook, or a safety check asks for it. It runs any other command with no review, so each write of the spec states risk: true. All 4 cases of this spec passed with Qoder CLI 1.1.111 in e2e-uXq8LW. The spec requires a fresh reviewer receipt and the actual file write before and after reload. Separate cases force a reviewer HTTP failure, then prove manual approval and denial with native requests, results, and file effects. The Worker preserves the canonical model ID because SDK init.model carries a display label that the reviewer cannot resolve.",
         "spec": "frontend/tests/e2e/qoder-cli/smart-permissions-shortcut.spec.ts",
         "audit": "covered",

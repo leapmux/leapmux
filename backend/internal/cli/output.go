@@ -292,6 +292,14 @@ type TextValuer interface {
 	TextValue() string
 }
 
+// TextMapper is a result whose texts need another form outside of JSON, such
+// as a sign for each character that no screen shows. MapText gets each value
+// of the generic text form and of the TSV form, before the printer removes
+// what a terminal must not get. A TextRenderer does this itself.
+type TextMapper interface {
+	MapText(text string) string
+}
+
 // QuietRenderer is a result that specifies the exact lines printed under
 // -q / --quiet. Implement it when a result holds multiple fields or uses a
 // primary identifier other than a top-level "id" field.

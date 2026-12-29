@@ -2,8 +2,8 @@
 title: "Worktrees et branches"
 description: "Attribuez à chaque agent son propre worktree Git, préparez ce worktree, changez de branche ou créez-en une, puis validez et poussez le résultat."
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 Deux agents qui travaillent dans le même dossier écrasent les fichiers l’un de l’autre. Cette page explique comment attribuer à chaque agent son propre worktree Git, comment changer de branche et comment pousser le travail. Une fois le travail terminé, consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
@@ -71,7 +71,7 @@ Vous pouvez changer la branche d’un dossier alors que ses onglets sont ouverts
 2. Choisissez **Switch to Branch…**, **Create New Branch…** ou **Create New Worktree…**.
 3. Choisissez la branche, et cliquez sur **Apply**.
 
-{{< screenshot src="branch-context-menu" alt="Menu d’un checkout dans la barre latérale avec New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree et les listes d’agents et de shells" caption="Le menu d’un checkout dans la barre latérale gauche." >}}
+{{< screenshot src="branch-context-menu" alt="Menu d’un checkout dans la barre latérale avec New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree et les listes d’agents et de shells" caption="Le menu d’un checkout dans la barre latérale gauche." >}}
 
 Validez vos modifications avant de passer à une autre branche. Sinon, Git refuse le changement de branche ou transfère les modifications sur l’autre branche.
 

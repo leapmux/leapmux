@@ -414,3 +414,20 @@ func TestAnswerControlRequest_AntigravityRefusesADecisionOfAnotherKind(t *testin
 	_, err = agenttest.AnswerControl(antigravityProvider{}, antigravityPlanReviewPayload(t, "# Plan"), "antigravity-plan:1", agenttest.PermissionDecision("allow", ""))
 	assert.ErrorIs(t, err, agent.ErrInvalidControlDecision)
 }
+
+func TestAntigravityShellCommandOf_RejectsOnceCoversTask(t *testing.T) {
+	t.Parallel()
+	plain := antigravityInteractionPayload(t, map[string]any{"permission": map[string]any{
+		"resource": map[string]any{"action": "command", "target": "leapmux memory list"},
+	}})
+	cmd, ok := antigravityProvider{}.ShellCommandOf(agent.ControlRequestInput{Payload: plain})
+	assert.True(t, ok)
+	assert.Equal(t, "leapmux memory list", cmd)
+
+	coversTask := antigravityInteractionPayload(t, map[string]any{"permission": map[string]any{
+		"onceCoversTask": true,
+		"resource":       map[string]any{"action": "command", "target": "leapmux memory list"},
+	}})
+	_, ok = antigravityProvider{}.ShellCommandOf(agent.ControlRequestInput{Payload: coversTask})
+	assert.False(t, ok, "onceCoversTask=true must block single-command auto-approval")
+}

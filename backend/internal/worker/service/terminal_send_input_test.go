@@ -949,6 +949,21 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 		})
 	})
 
+	t.Run("the end of its run interrupts waiter", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			reg := newTerminalStartupRegistry(testutil.NewQuartzMock(t))
+			beginForTest(t, &reg.startupCore, "t-run")
+			errCh := make(chan error, 1)
+			go func() { errCh <- reg.WaitForStartup(context.Background(), "t-run") }()
+			synctest.Wait()
+			reg.cancelForRunEnd("t-run")
+			err := <-errCh
+			require.ErrorIs(t, err, errStartupWaitRunEnded)
+			assert.Equal(t, "terminal stopped during startup by the end of its run", err.Error())
+		})
+	})
+
 	t.Run("retireInterrupted stamps closed and archived for waiters", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -958,7 +973,7 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 			closedCh := make(chan error, 1)
 			go func() { closedCh <- reg.WaitForStartup(context.Background(), "t-db-close") }()
 			synctest.Wait()
-			reg.retireInterrupted("t-db-close", hClosed, true, false)
+			reg.retireInterrupted("t-db-close", hClosed, interruptionFacts{closed: true})
 			err := <-closedCh
 			require.ErrorIs(t, err, errStartupWaitClosed)
 			assert.Equal(t, "terminal closed during startup", err.Error())
@@ -967,7 +982,7 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 			archivedCh := make(chan error, 1)
 			go func() { archivedCh <- reg.WaitForStartup(context.Background(), "t-db-archive") }()
 			synctest.Wait()
-			reg.retireInterrupted("t-db-archive", hArchived, false, true)
+			reg.retireInterrupted("t-db-archive", hArchived, interruptionFacts{archived: true})
 			err = <-archivedCh
 			require.ErrorIs(t, err, errStartupWaitArchived)
 			assert.Equal(t, "terminal archived during startup", err.Error())
@@ -983,7 +998,7 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 			bothCh := make(chan error, 1)
 			go func() { bothCh <- reg.WaitForStartup(context.Background(), "t-db-both") }()
 			synctest.Wait()
-			reg.retireInterrupted("t-db-both", hBoth, true, true)
+			reg.retireInterrupted("t-db-both", hBoth, interruptionFacts{closed: true, archived: true})
 			err := <-bothCh
 			require.ErrorIs(t, err, errStartupWaitClosed)
 			assert.NotErrorIs(t, err, errStartupWaitArchived)
@@ -996,7 +1011,7 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 			reg.mu.Lock()
 			hRaced.closeRaced = true
 			reg.mu.Unlock()
-			reg.retireInterrupted("t-db-close-raced", hRaced, false, true)
+			reg.retireInterrupted("t-db-close-raced", hRaced, interruptionFacts{archived: true})
 			err = <-racedCh
 			require.ErrorIs(t, err, errStartupWaitClosed)
 			assert.NotErrorIs(t, err, errStartupWaitArchived)
@@ -1017,7 +1032,7 @@ func TestTerminalStartup_WaitForStartupOutcomes(t *testing.T) {
 			go func() { waitCh <- reg.WaitForStartup(context.Background(), "t-stale-retire") }()
 			synctest.Wait()
 
-			reg.retireInterrupted("t-stale-retire", staleH, true, false)
+			reg.retireInterrupted("t-stale-retire", staleH, interruptionFacts{closed: true})
 			synctest.Wait()
 
 			reg.mu.Lock()

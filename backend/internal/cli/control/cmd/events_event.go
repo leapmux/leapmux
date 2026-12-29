@@ -48,7 +48,8 @@ type streamEvent struct {
 	Status string `json:"status,omitempty"`
 	// TabStatus is the status pill update of tab.status.
 	TabStatus *tabStatusReport `json:"tab_status,omitempty"`
-	// Error is why an agent or a terminal failed to start.
+	// Error is why an agent or a terminal failed to start, why a run of an
+	// Automation failed, or the last lines of its check or of its condition.
 	Error string `json:"error,omitempty"`
 	// Request is the handle of the request of agent.request and
 	// agent.request_ended: what `agent approve`, `agent deny` and `agent
@@ -68,13 +69,20 @@ type streamEvent struct {
 	// Tasks counts the background tasks of agent.background_tasks.
 	Tasks *taskCounts `json:"tasks,omitempty"`
 	// Title is the title of terminal.title, terminal.notification, tab.renamed,
-	// notification.created, workspace.created and workspace.renamed. Body is
-	// the text of terminal.notification and notification.created.
+	// notification.created, workspace.created and workspace.renamed, and the name
+	// of the Automation of an automation event. Body is the text of
+	// terminal.notification and notification.created.
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
 	// NotificationID identifies the notification of notification.created and
 	// notification.cleared.
 	NotificationID string `json:"notification_id,omitempty"`
+	// AutomationID identifies the Automation of an automation event. RunID is its
+	// run, and Status is then the status of the run. AutomationEventID is the time
+	// or the check that the event is about, and it is absent for a run by hand.
+	AutomationID      string `json:"automation_id,omitempty"`
+	RunID             string `json:"run_id,omitempty"`
+	AutomationEventID string `json:"automation_event_id,omitempty"`
 	// QueueRevision is the queue revision of agent.queue.
 	QueueRevision *uint64 `json:"queue_revision,omitempty"`
 	// GoalActive and GoalPaused describe the standing goal of agent.goal.
@@ -239,6 +247,12 @@ func (e streamEvent) TextLine() string {
 	}
 	if e.Source != "" {
 		fmt.Fprintf(&b, " source=%s", e.Source)
+	}
+	if e.AutomationID != "" {
+		fmt.Fprintf(&b, " automation=%s", cli.ShortID(e.AutomationID))
+	}
+	if e.RunID != "" {
+		fmt.Fprintf(&b, " run=%s", cli.ShortID(e.RunID))
 	}
 	if e.Kind == kindAgentRequest && e.Request != "" {
 		fmt.Fprintf(&b, " request=%s", e.Request)

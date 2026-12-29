@@ -2,8 +2,8 @@
 title: "Fermer et supprimer des worktrees"
 description: "Décidez du sort du travail à la fermeture du dernier onglet d’un worktree Git, supprimez un worktree sans perdre de commits et nettoyez les anciens worktrees."
 type: docs
-weight: 6
-source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
+weight: 7
+source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 ---
 
 Cette page montre ce que vous pouvez perdre lorsque vous fermez ou supprimez un [worktree](/docs/workspace/worktrees-and-branches/), et comment trouver et supprimer ceux dont vous n’avez plus besoin.
@@ -78,7 +78,7 @@ Cette procédure fonctionne jusqu’à ce que Git supprime les commits, un certa
 
 ## Nettoyer les anciens worktrees {#clean-up-old-worktrees}
 
-LeapMux ne supprime pas les anciens worktrees de lui-même. Un worktree reste sur le disque après la fermeture de ses onglets avec **Close Anyway**, et après la suppression de son espace de travail. La barre latérale n’affiche que les worktrees qui ont un onglet ou qui sont épinglés.
+LeapMux ne supprime pas de lui-même les anciens worktrees de vos propres onglets. Un worktree reste sur le disque après la fermeture de ses onglets avec **Close Anyway**, et après la suppression de son espace de travail. La barre latérale n’affiche que les worktrees qui ont un onglet ou qui sont épinglés. Pour les [exécutions d’automatisation](/docs/automations/runs/#cleanup-of-old-runs), le nettoyage automatique conserve tout worktree contenant des fichiers modifiés ou nouveaux ou des commits uniques, et supprime les worktrees propres ainsi que les fichiers ignorés par Git, y compris les plans et les registres dans `.leapmux`.
 
 Pour supprimer un ancien worktree dans l’application :
 
@@ -140,5 +140,5 @@ LeapMux ne peut pas savoir si Git a terminé l’opération. Vérifiez la branch
 ## Pages associées {#related}
 
 - [Worktrees et branches](/docs/workspace/worktrees-and-branches/) : créez un worktree, puis validez et poussez le travail.
-- [Archiver ou supprimer un espace de travail](/docs/workspace/workspaces/#archive-or-delete-a-workspace) : ce qu’un espace de travail laisse sur le disque.
+- [Archiver ou supprimer un espace de travail](/docs/workspace/archive-and-delete/) : ce qu’un espace de travail laisse sur le disque.
 - [Commandes Git et de fichiers](/docs/reference/commands/git-and-files/) : inspectez et supprimez des worktrees depuis un script.

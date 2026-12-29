@@ -2,8 +2,8 @@
 title: "Fechar e excluir worktrees"
 description: "Decida o que acontece com o trabalho ao fechar a última aba de uma worktree do Git, exclua uma worktree sem perder commits e limpe worktrees antigas."
 type: docs
-weight: 6
-source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
+weight: 7
+source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 ---
 
 Esta página mostra o que você pode perder ao fechar ou excluir uma [worktree](/docs/workspace/worktrees-and-branches/) e como encontrar e excluir as worktrees de que você não precisa mais.
@@ -78,7 +78,7 @@ Isso funciona até que o Git remova os commits, algum tempo depois da exclusão.
 
 ## Limpar worktrees antigas {#clean-up-old-worktrees}
 
-O LeapMux não exclui worktrees antigas por conta própria. Uma worktree permanece no disco depois que você fecha as abas dela com **Close Anyway** e também depois que você exclui o workspace dela. A barra lateral mostra somente as worktrees que têm uma aba ou estão fixadas.
+O LeapMux não exclui worktrees antigas das suas próprias abas por conta própria. Uma worktree permanece no disco depois que você fecha as abas dela com **Close Anyway** e também depois que você exclui o workspace dela. A barra lateral mostra somente as worktrees que têm uma aba ou estão fixadas. Para [execuções de automação](/docs/automations/runs/#cleanup-of-old-runs), a limpeza automática mantém qualquer worktree com arquivos alterados ou novos ou com commits exclusivos, e exclui worktrees limpas junto com arquivos ignorados pelo Git, incluindo planos e registros em `.leapmux`.
 
 Para excluir uma worktree antiga no aplicativo:
 
@@ -140,5 +140,5 @@ O LeapMux não tem como saber se o Git concluiu o trabalho. Verifique o branch r
 ## Páginas relacionadas {#related}
 
 - [Worktrees e branches](/docs/workspace/worktrees-and-branches/): crie uma worktree, faça commit do trabalho e faça push dele.
-- [Arquivar ou excluir um workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace): o que um workspace mantém no disco.
+- [Arquivar ou excluir um workspace](/docs/workspace/archive-and-delete/): o que um workspace mantém no disco.
 - [Comandos de Git e arquivos](/docs/reference/commands/git-and-files/): inspecione e remova worktrees a partir de um script.

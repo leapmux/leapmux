@@ -20,6 +20,9 @@ export const fieldTrigger = style([
         cursor: 'default',
         opacity: 0.6,
       },
+      '&[aria-invalid="true"], &[aria-invalid="true"]:hover:not(:disabled)': {
+        borderColor: 'var(--danger)',
+      },
     },
   },
 ])

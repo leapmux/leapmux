@@ -49,7 +49,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	ptr := func(v time.Time) *time.Time { return &v }
 	user := storetest.SeedUser(t, st, "canon-user")
 	worker := storetest.SeedWorker(t, st, user.ID)
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "canon-ws")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	provider := storetest.SeedOAuthProvider(t, st, "canon-provider")
 
 	// delegation_tokens: expires_at on Create (created_at via its column

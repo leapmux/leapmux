@@ -1,15 +1,12 @@
 import type { Accessor, Component } from 'solid-js'
 import type { LauncherModelPickerProps } from './LauncherModelPicker'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
-import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Layers from 'lucide-solid/icons/layers'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import * as composerStyles from '~/components/chat/composer/composer.css'
 import { OptionAxisChip } from '~/components/chat/composer/OptionAxisChip'
-import { OptionGroupPopover } from '~/components/chat/composer/OptionGroupPopover'
 import { pluginFor } from '~/components/chat/providers/registry'
 import {
   activePermissionPreset,
@@ -33,9 +30,9 @@ import {
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { menuItemDetail, menuSubTrigger, menuSubTriggerLabel } from '~/styles/shared.css'
 import * as styles from './LauncherComposerFooter.css'
 import { LauncherModelPicker } from './LauncherModelPicker'
+import { ProviderOptionSubmenu } from './ProviderOptionSubmenu'
 
 export type FooterOverflowTier = 0 | 1 | 2 | 3
 
@@ -113,6 +110,8 @@ export interface LauncherComposerFooterProps {
   sendHint?: string | undefined
   sendHintTooltip?: string | undefined
   onSubmit: () => void
+  /** True for a host with a main button of its own. */
+  hideSubmit?: boolean | undefined
   onPickerClose?: (() => void) | undefined
 }
 
@@ -248,31 +247,12 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
   }
 
   const renderMoreOptionSubmenu = (groupId: string, testIdPrefix: () => string) => (
-    <OptionGroupPopover
+    <ProviderOptionSubmenu
       groupId={groupId}
       optionGroups={props.optionGroups()}
       optionValues={props.optionValues()}
       onChange={handleMoreOptionChange}
-      popoverClass={composerStyles.subPopover}
-      popoverTestId={`${testIdPrefix()}-popover`}
-      itemTestIdPrefix={testIdPrefix()}
-      trigger={(triggerProps, view) => (
-        <button
-          type="button"
-          role="menuitem"
-          class={menuSubTrigger}
-          data-testid={`${testIdPrefix()}-trigger`}
-          {...triggerProps}
-        >
-          <span class={menuSubTriggerLabel}>{view.label}</span>
-          <span class={styles.moreSubmenuRight}>
-            <Show when={view.currentLabel}>
-              {val => <span class={`${menuItemDetail} ${styles.moreSubmenuValue}`}>{val()}</span>}
-            </Show>
-            <Icon icon={ChevronRight} size="xs" />
-          </span>
-        </button>
-      )}
+      testIdPrefix={testIdPrefix()}
     />
   )
 
@@ -426,15 +406,17 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
           />
         </Show>
 
-        <Show
-          when={props.sendHintTooltip}
-          fallback={renderLaunchButton()}
-        >
-          {tooltip => (
-            <Tooltip text={tooltip()}>
-              {renderLaunchButton()}
-            </Tooltip>
-          )}
+        <Show when={!props.hideSubmit}>
+          <Show
+            when={props.sendHintTooltip}
+            fallback={renderLaunchButton()}
+          >
+            {tooltip => (
+              <Tooltip text={tooltip()}>
+                {renderLaunchButton()}
+              </Tooltip>
+            )}
+          </Show>
         </Show>
       </div>
     </div>

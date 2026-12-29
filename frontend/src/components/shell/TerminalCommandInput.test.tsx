@@ -413,3 +413,30 @@ describe('TerminalCommandInput', () => {
     expect(screen.getByTestId('terminal-command-cursor')).toBeTruthy()
   })
 })
+
+describe('TerminalCommandInput in another form', () => {
+  it('has the name, the hint, the test ID, the height, and the fault of its host', () => {
+    render(withPreferences(() => (
+      <>
+        <TerminalCommandInput value="" shell="/bin/zsh" onInput={() => {}} label="Only if" placeholder="Without a command" testId="condition" maxHeight={320} ariaInvalid ariaDescribedBy="fault" />
+        <p id="fault">Too long.</p>
+      </>
+    )))
+    const field = screen.getByLabelText('Only if')
+    expect(field).toHaveAttribute('data-testid', 'condition')
+    expect(field).toHaveAttribute('placeholder', 'Without a command')
+    expect(visibleText(screen.getByTestId('terminal-command-highlight'))).toBe('Without a command')
+    expect(field).toHaveAccessibleDescription('Too long.')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByTestId('terminal-command-box').style.getPropertyValue('--term-cmd-max-height')).toBe('320px')
+  })
+
+  it('keeps the look of the launcher without them', () => {
+    render(withPreferences(() => <TerminalCommandInput value="" shell="" onInput={() => {}} />))
+    const field = screen.getByTestId('terminal-initial-command')
+    expect(field).toHaveAccessibleName('Initial command')
+    expect(field).toHaveAttribute('placeholder', 'Run a command on start (optional)')
+    expect(field).not.toHaveAttribute('aria-invalid')
+    expect(screen.getByTestId('terminal-command-box').style.getPropertyValue('--term-cmd-max-height')).toBe('160px')
+  })
+})

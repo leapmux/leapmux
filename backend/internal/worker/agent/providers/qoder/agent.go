@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -134,33 +133,33 @@ func (a *Agent) setTurnActive(active bool) {
 
 // SendInput delivers one user message over stdin and returns the identity that
 // Qoder reports in its command lifecycle.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(nil, input)
 }
 
 // SendInputForSession validates the session while constructing the request and
 // returns the identity that Qoder reports in its command lifecycle.
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(&sessionID, input)
 }
 
-func (a *Agent) planQoderInput(content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, any, error) {
-	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
+func (a *Agent) planQoderInput(input agent.Input) (providerkit.PDFInput, any, error) {
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, input.Text, input.Attachments)
 	if err != nil {
 		return providerkit.PDFInput{}, nil, err
 	}
-	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
+	userContent, err := qoderUserContent(agent.Input{Text: plan.Content, Memory: input.Memory}, plan.Attachments)
 	if err != nil {
 		return providerkit.PDFInput{}, nil, err
 	}
 	return plan, userContent, nil
 }
 
-func (a *Agent) sendInputForSession(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendInputForSession(expected *string, input agent.Input) (agent.NativeInputReceipt, error) {
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	plan, userContent, err := a.planQoderInput(content, attachments)
+	plan, userContent, err := a.planQoderInput(input)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -274,11 +273,17 @@ func marshalUserFrame(content any, commandID string) ([]byte, error) {
 //
 // The prompt text block stays when the text is empty. Qoder then reads an
 // empty prompt text and still runs its per-prompt work.
-func qoderUserContent(content string, classified []agent.ClassifiedAttachment) (any, error) {
-	if len(classified) == 0 {
-		return content, nil
+//
+// The shared memory comes first, in a block of its own. Qoder's title readers skip a
+// block that opens with a tag (see classifyQoderText).
+func qoderUserContent(input agent.Input, classified []agent.ClassifiedAttachment) (any, error) {
+	if len(classified) == 0 && input.Memory == "" {
+		return input.Text, nil
 	}
-	blocks := make([]any, 0, len(classified)+1)
+	blocks := make([]any, 0, len(classified)+2)
+	if input.Memory != "" {
+		blocks = append(blocks, qoderTextBlock{Type: "text", Text: input.Memory})
+	}
 	for _, attachment := range classified {
 		if err := (qoderProvider{}).ValidateAttachment(attachment); err != nil {
 			return nil, err
@@ -298,7 +303,7 @@ func qoderUserContent(content string, classified []agent.ClassifiedAttachment) (
 			return nil, fmt.Errorf("qoder CLI cannot send the attachment %s", attachment.Filename)
 		}
 	}
-	return append(blocks, qoderTextBlock{Type: "text", Text: content}), nil
+	return append(blocks, qoderTextBlock{Type: "text", Text: input.Text}), nil
 }
 
 // SupportsSteering reports Qoder's native input support during an active turn.
@@ -314,11 +319,10 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // SteerInput sends one user frame during the active turn, with its attachments.
 // Qoder keeps queued content unchanged and reads it when the queued prompt starts its own turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	plan, userContent, err := a.planQoderInput(content, attachments)
+	plan, userContent, err := a.planQoderInput(request.Input())
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -443,6 +447,6 @@ func (a *Agent) Wait() error {
 
 // ClearContext starts a fresh session. Qoder keeps no in-process clear, so the
 // service restarts the agent.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	return "", agent.ErrContextClearUnsupported
 }

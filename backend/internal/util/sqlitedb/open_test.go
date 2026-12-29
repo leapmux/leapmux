@@ -206,8 +206,52 @@ func TestOpenReadOnly_MissingFileFails(t *testing.T) {
 	assert.Error(t, err, "mode=ro must not create the file the way Open does")
 }
 
+// The read of a database that another program writes at this moment creates no file, and it waits
+// for no lock.
+func TestOpenImmutable_LeavesNoTraceAndTakesNoLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.db")
+	owner, err := Open(path, Config{})
+	require.NoError(t, err)
+	_, err = owner.Exec("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1)")
+	require.NoError(t, err)
+	require.NoError(t, owner.Close())
+	names := func() []string {
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	read := func() int {
+		db, err := OpenImmutable(t.Context(), path)
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		var x int
+		require.NoError(t, db.QueryRowContext(t.Context(), "SELECT x FROM t").Scan(&x))
+		_, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (2)")
+		require.Error(t, err)
+		return x
+	}
+	before := names()
+	assert.Equal(t, 1, read())
+	assert.Equal(t, before, names())
+
+	owner, err = Open(path, Config{})
+	require.NoError(t, err)
+	defer func() { _ = owner.Close() }()
+	tx, err := owner.BeginTx(t.Context(), nil) // It takes the write lock at once.
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.Exec("UPDATE t SET x = 3")
+	require.NoError(t, err)
+	assert.Equal(t, 1, read())
+}
+
 func TestBuildReadOnlyDSN(t *testing.T) {
-	dsn := buildReadOnlyDSN("/home/user/state_5.sqlite")
+	dsn := buildReadOnlyDSN("/home/user/state_5.sqlite", "")
 	assert.Equal(t,
 		"file:/home/user/state_5.sqlite?mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)&_time_format=sqlite",
 		dsn)
@@ -220,7 +264,7 @@ func TestBuildReadOnlyDSN(t *testing.T) {
 }
 
 func TestBuildReadOnlyDSN_SpecialCharsInPath(t *testing.T) {
-	dsn := buildReadOnlyDSN("/home/user/my?data&file.db")
+	dsn := buildReadOnlyDSN("/home/user/my?data&file.db", "")
 	assert.Contains(t, dsn, "file:/home/user/my%3Fdata&file.db")
 	assert.Contains(t, dsn, "mode=ro")
 }

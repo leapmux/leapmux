@@ -29,7 +29,9 @@ import (
 	"github.com/leapmux/leapmux/devtools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/browser"
@@ -341,6 +343,17 @@ func Wire(p Params) *Wiring {
 		RetireNativeAgentTabs: func(ctx context.Context, root *leapmuxv1.TabIdent) error {
 			return p.Client.RetireNativeAgentTabs(ctx, p.AuthToken, root)
 		},
+		CreateAutomationWorkspace: func(ctx context.Context, workspaceID string) error {
+			return p.Client.CreateAutomationWorkspace(ctx, p.AuthToken, workspaceID)
+		},
+		DeleteAutomationWorkspace: func(ctx context.Context, workspaceID string) error {
+			return p.Client.DeleteAutomationWorkspace(ctx, p.AuthToken, workspaceID)
+		},
+		ListAutomationWorkspaces: func(ctx context.Context, workspaceIDs []string) ([]*leapmuxv1.AutomationWorkspace, error) {
+			return p.Client.ListAutomationWorkspaces(ctx, p.AuthToken, workspaceIDs)
+		},
+		ListOwnedTabs:      p.Client.ListOwnedTabsForWorker,
+		HubConnected:       p.Client.Connected,
 		Channels:           channelMgr,
 		Send:               p.Client.Send,
 		DB:                 p.DB,
@@ -381,6 +394,10 @@ func Wire(p Params) *Wiring {
 	// network Worker through it, and before the control IPC factory, which
 	// relays the tabs' calls to sibling Workers through it.
 	siblings := newCrossWorker(p, reconcileNow.Trigger)
+	// The pins of the sibling Workers have one store, so a removed pin counts for both users.
+	svc.SetUpAccountStore(service.AccountStoreParams{
+		Hub: p.Client, Sealer: accountstore.NewSealer(p.CompositeKey), Keys: keys, Pins: siblings.accountPins(), Connected: p.Client.Connected,
+	})
 	// One egress dialer for every browser egress path: the sessions of this
 	// Worker's browser, and a browser_egress tunnel open, through which a
 	// routed session of a sibling Worker reaches this Worker's network. It
@@ -413,6 +430,8 @@ func Wire(p Params) *Wiring {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
 	}
 	svc.RestoreState()
+	// Before the first loop starts a program or a queue, because a run that was interrupted must not go on.
+	svc.DecideRunsAfterRestart(p.Ctx)
 
 	// WatchEvents stream teardown owns UnwatchAll via watchSession.OnCancel
 	// (stream cancel / channel releaseAll). Do not also wire UnwatchAll here
@@ -494,6 +513,16 @@ func Wire(p Params) *Wiring {
 type crossWorker struct {
 	client     *crossworker.Client
 	delegation *crossworker.DelegationStore
+	pins       *tofupins.Store
+}
+
+// accountPins returns the pins for the account store. A nil interface says that the file is
+// out of use, while a nil pointer in an interface would not.
+func (c crossWorker) accountPins() accountstore.Pins {
+	if c.pins == nil {
+		return nil
+	}
+	return c.pins
 }
 
 // newCrossWorker builds the client of the sibling Workers: the tab sockets
@@ -534,6 +563,7 @@ func newCrossWorker(p Params, onTabRefused func()) crossWorker {
 	return crossWorker{
 		client:     crossworker.New(p.Ctx, p.Client.Endpoint(), pins, delegation),
 		delegation: delegation,
+		pins:       pins,
 	}
 }
 
@@ -563,6 +593,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		HubStreams:           hubStreams,
 		Streams:              svc,
 		ArtifactRelayRefusal: svc.ArtifactRelayRefusal,
+		CallSource:           svc.CallSource,
 		LocalTunnels:         svc,
 		TabTunnels:           svc.TabTunnels,
 		Delegation:           delegationLifecycle,
@@ -668,8 +699,14 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 			ResumeAgents: func(agentIDs []string) { resumer.Schedule(p.Ctx, agentIDs) },
 			// The resumer proves current hosting separately for every process
 			// and recovered queue. An unrelated pending teardown cannot delay it.
-			OnArchiveObserved: func() { resumer.Start(p.Ctx) },
-			OnConverged:       svc.TriggerTabCreationRecovery,
+			//
+			// The engine of the Automations looks at its runs first: a run that did nothing yet goes on, and the pause of
+			// an ended run must be there before a queue starts.
+			OnArchiveObserved: func() {
+				svc.WatchAutomationRuns(p.Ctx)
+				resumer.Start(p.Ctx)
+			},
+			OnConverged: svc.TriggerTabCreationRecovery,
 		},
 	)
 	go reconciler.Run(p.Ctx)
@@ -679,27 +716,37 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// agent tracker state orphaned by a closed/deleted agent that never routed
 	// through a cleanup path (the per-exit handler keeps the state for a possible
 	// relaunch).
-	periodicCtx, cancelPeriodic := context.WithCancel(p.Ctx)
-	setupReadyNudge := make(chan struct{})
-	go func() {
-		defer close(setupReadyNudge)
-		select {
-		case <-periodicCtx.Done():
-		case <-svc.SetupStartupDone():
-			reconciler.Trigger()
-		}
-	}()
-	triggerArtifactViewerProofs, artifactViewerProofsDone := svc.StartArtifactViewerReconciler(periodicCtx, p.Client.WithArtifactViewerRevocations)
-	periodicLoops := []<-chan struct{}{
-		setupReadyNudge,
-		// Hard-delete agents and terminals closed longer than retention, and
-		// inputs removed from a queue longer than the queue's own retention.
-		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches),
-		svc.StartOrphanSweepLoop(periodicCtx),
-		svc.StartUsagePruneLoop(periodicCtx),
-		svc.ModelCatalog.Start(periodicCtx),
-		artifactViewerProofsDone,
-	}
+	loops := newPeriodicLoops(p.Ctx)
+	loops.start("the wait for the end of the setup", func(ctx context.Context) <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			select {
+			case <-ctx.Done():
+			case <-svc.SetupStartupDone():
+				reconciler.Trigger()
+			}
+		}()
+		return done
+	})
+	// Hard-delete agents and terminals closed longer than retention, and
+	// inputs removed from a queue longer than the queue's own retention.
+	loops.start("the retention cleanup", func(ctx context.Context) <-chan struct{} {
+		return service.StartCleanupLoop(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches)
+	})
+	loops.start("the orphan sweep", svc.StartOrphanSweepLoop)
+	loops.start("the passages of the memory", svc.StartMemoryPassageLoop)
+	loops.start("the usage prune", svc.StartUsagePruneLoop)
+	loops.start("the model catalog", svc.ModelCatalog.Start)
+	var triggerArtifactViewerProofs func()
+	loops.start("the artifact viewers", func(ctx context.Context) (done <-chan struct{}) {
+		triggerArtifactViewerProofs, done = svc.StartArtifactViewerReconciler(ctx, p.Client.WithArtifactViewerRevocations)
+		return done
+	})
+	loops.start("the account store", svc.AccountStore.Start)
+	loops.start("the Automations", svc.StartAutomationLoop)
+	loops.start("the workspaces of the Automations", svc.StartAutomationWorkspaceLoop)
+	loops.start("the cleanup of old Automation runs", svc.StartAutomationCleanupLoop)
 
 	// Hand Shutdown a way to stop every loop. Their teardowns are not registered
 	// with svc.Cleanup, a deregistered worker calls Shutdown BEFORE p.Ctx ends,
@@ -713,7 +760,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	svc.SetStopBackgroundLoops(func(deadline *drain.Deadline) {
 		resumer.Stop(deadline)
 		reconciler.Stop(deadline)
-		stopPeriodicLoops(cancelPeriodic, periodicLoops, deadline)
+		loops.stop(deadline)
 	})
 
 	// Nudge the reconciler the moment the Hub identifies this worker's owner,
@@ -727,6 +774,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		hasOwner := applyIdentity(identity)
 		if hasOwner {
 			triggerArtifactViewerProofs()
+			svc.AccountStore.Trigger()
 		}
 		return hasOwner
 	}
@@ -747,7 +795,11 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	p.Client.OnReconcileNudge = func() {
 		reconciler.Trigger()
 		triggerArtifactViewerProofs()
+		svc.TriggerAutomationWorkspaces()
 	}
+
+	// Another machine changed the account store, or it needs a copy.
+	p.Client.OnAccountStoreNudge = svc.AccountStore.Trigger
 
 	// The delegation store reports a tab that the Hub refused (see Wire).
 	reconcileNow.bind(reconciler.Trigger)
@@ -755,13 +807,37 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	return resumer
 }
 
-// stopPeriodicLoops ends the loops of one context and waits until each returned,
-// but not past deadline (nil waits without a limit). A canceled loop finishes
-// the pass in progress, and the caller closes the database that the pass uses.
-func stopPeriodicLoops(cancel context.CancelFunc, stopped []<-chan struct{}, deadline *drain.Deadline) {
-	cancel()
-	for _, loopStopped := range stopped {
-		deadline.Wait(loopStopped, "shutdown deadline passed while a periodic worker loop still ran a pass; abandoning it")
+// periodicLoops are the loops that Shutdown ends and waits for. A loop that Shutdown does
+// not know can write into the closed database, so start is the only way to add one.
+type periodicLoops struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	loops  []periodicLoop
+}
+
+type periodicLoop struct {
+	name    string
+	stopped <-chan struct{}
+}
+
+func newPeriodicLoops(ctx context.Context) *periodicLoops {
+	ctx, cancel := context.WithCancel(ctx)
+	return &periodicLoops{ctx: ctx, cancel: cancel}
+}
+
+// start starts a loop and registers it in one step. loop returns the channel that closes
+// when the loop ended, after its context. The log uses name when the loop does not end.
+func (l *periodicLoops) start(name string, loop func(context.Context) <-chan struct{}) {
+	l.loops = append(l.loops, periodicLoop{name: name, stopped: loop(l.ctx)})
+}
+
+// stop ends every loop and waits until each returned, but not past deadline (nil waits
+// without a limit). A canceled loop finishes the pass in progress, and the caller closes the
+// database that the pass uses.
+func (l *periodicLoops) stop(deadline *drain.Deadline) {
+	l.cancel()
+	for _, loop := range l.loops {
+		deadline.Wait(loop.stopped, "shutdown deadline passed while a periodic worker loop still ran a pass; abandoning "+loop.name)
 	}
 }
 

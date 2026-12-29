@@ -183,10 +183,15 @@ func (r *resumeRecorder) SessionObservationWriterFor(captured agent.CapturedTran
 }
 func (r *resumeRecorder) MessageSessionID() string          { r.record("MessageSessionID"); return "" }
 func (r *resumeRecorder) UpdateSessionID(sessionID string)  { r.record("UpdateSessionID") }
+func (r *resumeRecorder) NoteEarlierCompaction()            { r.record("NoteEarlierCompaction") }
+func (r *resumeRecorder) NoteMemoryBlocksLost()             { r.record("NoteMemoryBlocksLost") }
 func (r *resumeRecorder) UpdateSessionHandle(handle string) { r.record("UpdateSessionHandle") }
 func (r *resumeRecorder) BindChildSessionID(sessionID string) error {
 	r.record("BindChildSessionID")
 	return assert.AnError
+}
+func (r *resumeRecorder) NoteUntrustedFolder(path string, configuration []string) {
+	r.record("NoteUntrustedFolder")
 }
 func (r *resumeRecorder) AdoptNativeSession(sessionID string) { r.record("AdoptNativeSession") }
 func (r *resumeRecorder) UpdatePermissionMode(mode string)    { r.record("UpdatePermissionMode") }

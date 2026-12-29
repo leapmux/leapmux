@@ -4,13 +4,14 @@ Save one of these schemas as `$LEAPMUX_DIR/tmp/review-schema.json`, and change i
 
 ```sh
 leapmux agent open --child \
-  --provider "$PROVIDER" --prefer-permissions smart \
+  --provider "$PROVIDER" \
   --file "$LEAPMUX_DIR/tmp/review-brief.md" \
   --wait --timeout 15m --json \
   --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"
 ```
 
 - `--output-schema` needs a message: a prompt argument, `--message`, `--file`, or `--attach`.
+- When opening a reviewer from a role, pass `--worker self --role "$ROLE" --role-agent "$AGENT_NUMBER"` in place of `--provider "$PROVIDER"`.
 - When the reply does not match the schema, the CLI asks the agent to correct it, at most twice by default. `--schema-retries <n>` changes this number.
 - From a shell outside LeapMux, use `--parent id:<coordinator>` in place of `--child`.
 

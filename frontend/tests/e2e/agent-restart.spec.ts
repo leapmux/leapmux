@@ -16,7 +16,7 @@ import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
 import { expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from './helpers/subagentRegistry'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
-import { archiveWorkspaceViaUI, composerEditor, expandSidebarSection, expandWorkspaceRow, expectAgentTabCount, fillComposer, openRowMenu, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { archiveWorkspaceViaUI, composerEditor, expandSidebarSection, expandWorkspaceRow, expectAgentTabCount, fillComposer, openRowMenu, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, tabById, visibleOnly, waitForAgentIdle, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { openProviderAgent, withTestWorkspace } from './helpers/workspace'
 
@@ -139,10 +139,12 @@ test('restarts the clicked sidebar agent without switching workspaces', setupFix
       await expect(inventory).toHaveCount(2)
       await archiveWorkspaceViaUI(page, workspaceId)
       await openWorkspace(page, authenticatedWorkspace.workspaceId)
-      await expandWorkspaceRow(page, workspaceId)
-      await expect(leaf).toBeVisible()
-      await leaf.click({ button: 'right' })
-      await expect(restart).toHaveCount(0)
+      // The app loads the tabs of an archived workspace when the user opens it, and then expands its row.
+      await workspaceRowTitle(page, workspaceId).click()
+      await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-expanded', 'true')
+      await expect(leaf).toContainText('Nested review')
+      // An archived tab has no action, so its row has no menu that could hold **Restart Agent…**.
+      await expect(leaf.getByTestId('workspace-tab-menu-trigger')).toHaveCount(0)
     })
   })
 })

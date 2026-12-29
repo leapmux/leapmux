@@ -1,6 +1,7 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "google/protobuf/empty.proto";
 import "leapmux/v1/access.proto";
 import "leapmux/v1/agent_control.proto";
 import "leapmux/v1/common.proto";
@@ -278,21 +279,64 @@ message AgentForkSource {
   string source_agent_id = 1;
 }
 
-message OpenAgentRequest {
-  // The channel identifies the Worker. Creation carries public placement intent;
-  // the Worker persists the resource and asks the Hub to publish its tab.
-  string working_dir = 1;       // Omit for Scratch or the Worker default.
+// One agent that can do the job of a role. Each part is optional, and it counts only at the start of an agent.
+message RoleAgent {
+  AgentProvider provider = 1; // Necessary when the role has several agents.
+  string model = 2;
+  string effort = 3;
+  oneof permissions {
+    PermissionPresetKind permission_preset = 4;
+    string permission_mode = 5; // Needs provider.
+  }
+  // The other options of the program, by their ID. Needs provider. The model, the effort, and the permission mode
+  // never stand here.
+  map<string, string> options = 6;
+  // The names of the machines on which it can start. "*" is any text, and "?" is one character. Empty: each one.
+  repeated string workers = 7;
+  // "macos", "linux", or "windows". Empty: each one.
+  repeated string systems = 8;
+}
 
-  // Agent configuration.
-  AgentProvider agent_provider = 2; // Coding agent provider (default: CLAUDE_CODE)
-  string title = 3;
+// AgentLaunch is what somebody selects for a new agent. The launcher, `leapmux agent
+// open`, a workspace file, and an Automation use it, so a new option reaches all of them.
+message AgentLaunch {
+  string working_dir = 1; // Omit for Scratch or the Worker default.
+  // Coding agent provider (default: CLAUDE_CODE).
+  AgentProvider agent_provider = 2;
   // Initial option selections keyed by option-group id (e.g. "model", "effort",
   // "permissionMode", and provider-specific axes). Missing well-known ids are
   // filled with provider defaults server-side.
-  map<string, string> options = 4;
-
+  map<string, string> options = 3;
   // How to prepare the working directory. Absent = use it as it is.
-  GitSetup git_setup = 5;
+  GitSetup git_setup = 4;
+  // A standard permission preset that the Worker adds to `options`. The Worker
+  // refuses a preset that the provider does not offer, and a preset that sets
+  // an option to another value than `options` gives it.
+  PermissionPresetKind permission_preset = 5;
+  // The agent starts with the default of its program, also when the role or the
+  // preference of the user says something else.
+  bool default_permissions = 6;
+  bool scratch = 7;
+  repeated string additional_dirs = 8;
+  string checkout_pin_id = 9;
+  // The role gives its instructions and its entries. Its four choices fill only what
+  // this launch leaves open. Empty means no role. An absent field means the role of the
+  // source for a fork, and otherwise no role.
+  optional string role_id = 10;
+  // Start without the entries and the instructions of the workspace. An absent field means
+  // the choice of the source, as for role_id, and otherwise false.
+  optional bool without_workspace_memory = 11;
+  // Option IDs (e.g. "model", "effort") that must use the agent's own default, skipping account
+  // launch defaults even when the key is absent from `options`. Never persisted on Automations.
+  repeated string default_options = 12;
+}
+
+// The channel identifies the Worker. Creation carries public placement intent;
+// the Worker persists the resource and asks the Hub to publish its tab.
+message OpenAgentRequest {
+  // Absent with settings_source_agent_id, because the source gives every setting.
+  AgentLaunch launch = 1;
+  string title = 2;
 
   // True when `title` is the suggestion this client PRE-FILLED and the user
   // left alone, so nobody chose it. The worker records it, and plan mode then
@@ -308,46 +352,41 @@ message OpenAgentRequest {
   // (the CLI, and any client that sends a title it did not generate) keeps the
   // title it sent. An empty `title` is auto-generated regardless -- the worker
   // picked that one itself.
-  bool title_auto_generated = 6;
-  TabCreation creation = 7;
+  bool title_auto_generated = 3;
+  TabCreation creation = 4;
   // If present, queue this message in the same transaction as the new agent.
-  optional string initial_message = 8;
+  optional string initial_message = 5;
   // Optional client-chosen input ID for the initial message or initial
   // attachments. Requires initial_message or initial_attachments when non-blank.
   // When absent or blank, the Worker generates an ID.
-  optional string initial_message_id = 9;
+  optional string initial_message_id = 6;
   // Mutually exclusive session-origin options. Absent starts a fresh session.
   oneof session_source {
     // If set, resume an existing native provider session by session ID.
-    string resume_session_id = 10;
+    string resume_session_id = 7;
     // When set, the Worker clones the source agent's transcript and performs a
     // native conversation-history fork on the provider so the new agent starts
     // with an independent copy of that conversation.
-    AgentForkSource fork_source = 11;
-    // Start a fresh session with the open source agent's provider, directories
-    // and current options. Supply only this ID and creation. The Worker never
+    AgentForkSource fork_source = 8;
+    // Start a fresh session with the open source agent's provider, directories,
+    // role and current options. Supply only this ID and creation. The Worker never
     // copies a session handle, transcript or initial input.
-    string settings_source_agent_id = 18;
+    string settings_source_agent_id = 9;
   }
-  // A standard permission preset that the Worker adds to `options`. The Worker
-  // refuses a preset that the provider does not offer, and a preset that sets
-  // an option to another value than `options` gives it.
-  PermissionPresetKind permission_preset = 12;
-  // Prefer Smart when the provider can select the complete preset. Use the
-  // ordinary launch options if the preset is unavailable or conflicts with an
-  // explicit option. Mutually exclusive with permission_preset.
-  PermissionPresetKind preferred_permission_preset = 13;
-  bool scratch = 14;
-  repeated string additional_dirs = 15;
-  string checkout_pin_id = 16;
   // Optional attachments queued atomically with initial_message (or alone as
   // an attachment-only first input) in the same transaction as the new agent.
-  repeated Attachment initial_attachments = 17;
+  repeated Attachment initial_attachments = 10;
+  // The agent of the role that the caller selected, with the values that it saw. An empty one gives nothing.
+  // Absent: the Worker selects one. Needs launch.role_id.
+  RoleAgent role_agent = 11;
 }
 
 message OpenAgentResponse {
   AgentInfo agent = 1;
   PublishedTab publication = 2;
+  // The preset that this start asks for. The program can refuse the one of the preference. Absent in the answer to a
+  // repeated request.
+  PermissionPresetKind permission_preset = 3;
 }
 
 message ListAgentsRequest {
@@ -421,8 +460,8 @@ enum QueuedInputDispatch {
 }
 
 message AgentInfo {
-  // Identity. No workspace_id: the Worker does not know which workspace hosts
-  // the tab -- Hub layout state does, from the tab's tile.
+  // Identity. No workspace_id: a client reads the workspace of a tab from the
+  // layout of the Hub, and the copy of the Worker can be older.
   string id = 1;
   string title = 2;
 
@@ -548,6 +587,12 @@ message AgentInfo {
   repeated string additional_dirs = 34;
   AgentForkCapabilities fork_capabilities = 35;
   bool supports_agent_restart = 36;
+  string role_id = 37; // Empty for an agent without a role.
+  bool without_workspace_memory = 38;
+  // A finished turn of this agent and the end of its program make no entry, no dot, and no sound. The
+  // Worker records none, and the app makes no sound. An agent of a run of an Automation has it until the user
+  // writes to the run, except the own agent of a run with notify_when_done.
+  bool quiet_turn_end = 39;
 }
 
 // Conditions for copying native history. The Worker checks them again at creation.
@@ -695,6 +740,9 @@ enum AgentInputKind {
   // agent reads the text exactly as the sender wrote it. The transcript and the
   // queue state the sender. External enqueue refuses it as a requested kind.
   AGENT_INPUT_KIND_AGENT_MESSAGE = 9;
+  // The instruction of an Automation, or its later events. Only the Worker creates it, and
+  // EnqueueAgentInput refuses it.
+  AGENT_INPUT_KIND_AUTOMATION = 10;
 }
 
 // AgentMessageSender identifies the agent tab that sent an AGENT_MESSAGE. The
@@ -703,6 +751,23 @@ enum AgentInputKind {
 message AgentMessageSender {
   string tab_id = 1;
   AgentProvider provider = 2;
+}
+
+// AgentActor states which agent did something. The title is the one at that moment,
+// because the tab can be gone later.
+message AgentActor {
+  string agent_id = 1;
+  AgentProvider provider = 2;
+  string title = 3;
+  string workspace_id = 4;
+}
+
+// ChangeActor states who changed an object of the account store.
+message ChangeActor {
+  oneof actor {
+    google.protobuf.Empty user = 1;
+    AgentActor agent = 2;
+  }
 }
 
 enum AgentInputState {
@@ -734,6 +799,9 @@ enum AgentInputQueuePauseReason {
   // It is not INTERRUPTED, because a Worker also restarts for an update, a crash,
   // or a reboot, and nobody interrupted the agent.
   AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED = 8;
+  // The run of an Automation ended, and LeapMux closed the program. Only an input of the user
+  // continues it. A message of an agent waits.
+  AGENT_INPUT_QUEUE_PAUSE_REASON_RUN_ENDED = 9;
 }
 
 message QueuedAgentInputAttachment {
@@ -864,6 +932,9 @@ message EnqueueAgentInputRequest {
   bool require_future_schedule = 7;
   // Match a previously recorded request without adding an input.
   bool require_existing = 8;
+  // The caller steers, or it waits for the reply. When only the user can continue the agent,
+  // the Worker then refuses the input of an agent, and it queues nothing.
+  bool must_reach_agent = 9;
 }
 
 message EnqueueAgentInputResponse {
@@ -1599,7 +1670,12 @@ message AgentControlRequest {
   bytes payload = 2;  // Full JSON of the control_request (verbatim)
   AgentProvider agent_provider = 3; // Provider for this agent
   // claim_token identifies the request instance. An identical pending announcement keeps its token.
-  // A new request after deletion, or a changed payload, receives a fresh token.
+  // Each of these cases gives the request a fresh token:
+  //   - A new request after deletion.
+  //   - A changed payload.
+  //   - The same announcement for another tool call, that is, for another transcript row.
+  //   - Another tool call that takes the ID of the call, when the prompt stated the first one.
+  //   - A changed transcript row, when the change alters what the prompt says.
   // A client echoes the token in AnswerControlRequest and RecordControlResponseRequest, so an
   // answer and a recording act on this instance alone.
   string claim_token = 4;
@@ -1675,7 +1751,8 @@ message AnswerControlRequest {
   string claim_token = 3;
   ControlDecision decision = 4;
   NativeControlAnswer native_response = 5;
-  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  // Caller tabInstanceId. It tags origin_client_id in memory while delivery is PENDING, and the stored
+  // answer keeps it, so that a repeated call finds its own answer (AnswerControlResponse.answered_before).
   string client_id = 6;
 }
 
@@ -1688,6 +1765,12 @@ message NativeControlAnswer {
 message AnswerControlResponse {
   ControlResponseState state = 1;
   string error = 2;
+  // True when the Worker already held an answer to this request instance, and it is not this one
+  // again: another client gave it, LeapMux gave it, or this client gave another decision. `state`
+  // then describes that answer. It is also true when the Worker cannot read whose answer counts, and
+  // then `error` is not empty. Nothing that depends on this answer may follow, such as a permission
+  // preset.
+  bool answered_before = 3;
 }
 
 // AnswerControlGroupItem pairs one pending non-blocking question request
@@ -1704,13 +1787,15 @@ message AnswerControlGroupItem {
 message AnswerControlGroupRequest {
   string agent_id = 1;
   repeated AnswerControlGroupItem items = 2;
-  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  // See AnswerControlRequest.client_id.
   string client_id = 3;
 }
 
 message AnswerControlGroupResponse {
   ControlResponseState state = 1;
   string error = 2;
+  // See AnswerControlResponse.answered_before. It holds when it holds for one item.
+  bool answered_before = 3;
 }
 
 // AgentSettings holds option values to apply, keyed by option-group id
@@ -1721,6 +1806,8 @@ message AgentSettings {
   // A standard permission preset that the Worker adds to `options`, under the
   // rules of OpenAgentRequest.permission_preset.
   PermissionPresetKind permission_preset = 2;
+  // Present means a change of the role. Empty removes it.
+  optional string role_id = 3;
 }
 
 message UpdateAgentSettingsRequest {
@@ -1870,9 +1957,8 @@ message AgentProviderDiagnostic {
   string checked_at = 14;              // RFC3339.
 }
 
-// ListAgentSessions offers the sessions a user can resume in one working
-// directory, so the New Agent / New Workspace dialogs can present a list
-// instead of asking the user to remember a session ID.
+// ListAgentSessions offers the sessions a user can resume in one working directory, so
+// the launcher can present a list instead of asking the user to remember a session ID.
 //
 // The worker merges two sources: its OWN database, which holds every session
 // LeapMux started, and the selected provider's on-disk session store, which
@@ -2063,4 +2149,32 @@ message AgentMessageSearchHit {
 message SearchAgentMessagesResponse {
   repeated AgentMessageSearchHit hits = 1;
   bool truncated = 2;
+}
+
+// DefaultPermission selects the default permission setting for a launch context.
+enum DefaultPermission {
+  DEFAULT_PERMISSION_UNSPECIFIED = 0;
+  DEFAULT_PERMISSION_SMART = 1;
+  DEFAULT_PERMISSION_BYPASS = 2;
+  DEFAULT_PERMISSION_AGENT_DEFAULT = 3;
+}
+
+// LaunchDefault holds account-wide fallback launch settings for one launch context.
+// model and effort require provider != AGENT_PROVIDER_UNSPECIFIED and apply only
+// when the effective provider matches provider. permission is provider-agnostic
+// and normalizes UNSPECIFIED to SMART.
+message LaunchDefault {
+  AgentProvider provider = 1;
+  string model = 2;
+  string effort = 3;
+  DefaultPermission permission = 4;
+}
+
+// LaunchDefaults holds per-context account launch defaults, stored as a single
+// account-store object ("agents/launch-defaults"). In write and proposal messages,
+// a nil context field stays unchanged and a non-nil context field replaces that context.
+message LaunchDefaults {
+  LaunchDefault new_tabs = 1;
+  LaunchDefault opened_by_agents = 2;
+  LaunchDefault new_automations = 3;
 }

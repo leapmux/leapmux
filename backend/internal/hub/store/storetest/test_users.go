@@ -50,7 +50,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		}), store.ErrNotFound, "the session API must refuse a missing owner")
 
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, Title: "blank-owner", RootNodeID: id.Generate(),
+			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, RootNodeID: id.Generate(),
 		}), "a workspace has no blank-id owner to reference")
 
 		keysErr := st.Workers().Create(ctx, store.CreateWorkerParams{

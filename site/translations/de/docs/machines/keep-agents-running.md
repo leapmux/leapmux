@@ -3,7 +3,7 @@ title: "Was stoppt und was weiterläuft"
 description: "Was mit Agents, Terminals und wartenden Nachrichten beim Schließen des Fensters, Beenden, Ruhezustand und Abmelden geschieht, und wie Agents weiterlaufen."
 type: docs
 weight: 1
-source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
+source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
 ---
 
 Diese Seite beschreibt, welche Aktionen Ihre Agents und Terminals stoppen, was danach wiederhergestellt wird und wie Sie dafür sorgen, dass sie weiterlaufen.
@@ -58,6 +58,7 @@ Wenn LeapMux wieder startet, stellt es Ihre Arbeit wieder her:
 - **Nachrichten in der Warteschlange:** Die Nachrichten bleiben in der Warteschlange des Agents. Eine Warteschlange, die Sie angehalten haben, bleibt angehalten.
 - **Terminals:** Der Tab zeigt seinen letzten Bildschirminhalt. Drücken Sie `Enter`, um eine neue Shell zu starten. LeapMux führt den vorherigen Befehl nicht erneut aus.
 - **Browser-Tabs:** Der Tab öffnet seine letzte Adresse wieder, wenn Sie ihn verwenden. Seine anderen Seiten und seine Anmeldungen sind verloren. Dasselbe geschieht, wenn auf diesem Rechner 15 Minuten lang niemand einen Browser-Tab verwendet. Siehe [Browser-Tabs](/docs/workspace/browser/).
+- **Automatisierungen:** Zeitpläne und Prüfungen laufen auf dem Worker weiter, sobald er wieder startet. Ob ein verpasster Zeitplan eine Ausführung startet, hängt von der Einstellung **Missed** der Automatisierung ab. Siehe [Automatisierungen](/docs/automations/).
 - **Dateien:** Ein Stopp ändert keine Datei. Die Arbeit eines Agents bleibt in seinem Ordner oder Worktree.
 
 LeapMux startet keinen Agent, dessen letzter Start fehlgeschlagen ist. Der Tab des Agents zeigt den Fehler. Siehe [Neu starten, fortsetzen und forken](/docs/agents/restart-and-fork/).

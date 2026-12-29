@@ -22,8 +22,7 @@ interface ResumeSessionFieldProps {
 }
 
 /**
- * The "resume an existing session" field of the New Agent and New Workspace
- * dialogs.
+ * The "resume an existing session" field of the agent launcher.
  *
  * It picks between two controls: a menu of the sessions the worker offered, and
  * a text box for a handle typed by hand.

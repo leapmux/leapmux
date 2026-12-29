@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -39,6 +41,8 @@ type eventStreamConfig struct {
 	workspace string
 	// tabID selects a single tab within the workspace scope when set.
 	tabID string
+	// tabWorkspace is the workspace of tabID when resolved before bootstrap.
+	tabWorkspace string
 	// heartbeat is the interval of stream.heartbeat, or 0 for none.
 	heartbeat time.Duration
 	// timeout stops the stream cleanly after this long, or 0 for no limit.
@@ -48,6 +52,12 @@ type eventStreamConfig struct {
 	// noReconnect stops instead of reconnecting when the Hub or a Worker
 	// disconnects.
 	noReconnect bool
+	// readTitles reads the title of every workspace, from the Worker workerID when it is not
+	// empty. A consumer that prints no event leaves it nil.
+	readTitles func(ctx context.Context, workerID string) (streamTitles, error)
+	// ownWorkerID is the Worker of the tab that runs the command. A process in a tab reads the
+	// titles only from it. It is "" outside a tab.
+	ownWorkerID string
 	// hubSession runs one subscription to the hub's user events.
 	hubSession hubSessionFunc
 	// workerSource returns how to open the WatchWorkerPrivateEvents stream
@@ -64,7 +74,8 @@ type eventStreamConfig struct {
 // carry the normalized layout and workspace snapshots of the scope, and their
 // diff gives the workspace and tab events. A Worker stream starts when the
 // Worker hosts a tab that selected event kinds need, and stops when it no
-// longer needs one.
+// longer needs one. The titles of the workspaces come from one Worker, which can be a
+// Worker without a tab. A selected kind of the Automations needs every online Worker.
 type eventStream struct {
 	eventStreamConfig
 
@@ -80,10 +91,31 @@ type eventStream struct {
 	layout *layoutSnapshot
 	// tabs is the projection of layout: each live tab of the scope.
 	tabs map[string]scopedTab
-	// workspaces holds each workspace of the scope that the stream knows,
-	// mapped to its last seen title so deltas can emit workspace.created,
-	// workspace.renamed, and workspace.deleted.
-	workspaces  map[string]string
+	// workspaces holds each active workspace of the scope that the stream knows,
+	// so deltas can emit workspace.created and workspace.deleted, and a new title
+	// workspace.renamed.
+	workspaces map[string]streamWorkspace
+	// titles holds the titles that a Worker gave last.
+	titles streamTitles
+	// titleRetry reads the titles again after a failure.
+	titleRetry *quartz.Timer
+	// titleDelay is the pause before the next one of these reads.
+	titleDelay time.Duration
+	// titlelessWorkers holds each Worker whose last level says that it cannot give the titles now.
+	titlelessWorkers map[string]bool
+	// onlineWorkers lists the Workers that the Hub reported online last, and
+	// knownWorkers all of them.
+	onlineWorkers, knownWorkers []string
+	// titleWorkerID is the Worker whose stream says that a title changed, or "".
+	titleWorkerID string
+	// refusedWorkers holds each Worker that refused its stream.
+	refusedWorkers map[string]bool
+	// archived holds each workspace of the scope that the sidebar items place in
+	// the archived section. An archived workspace leaves the snapshot of the Hub,
+	// and only its item tells it from a deleted one.
+	archived map[string]bool
+	// parkedTab is the tab that the stream follows, while its workspace is archived.
+	parkedTab   scopedTab
 	hub         sourceHealth
 	feeds       map[string]*feedState
 	agents      map[string]*agentTrack
@@ -92,6 +124,22 @@ type eventStream struct {
 	tabTitles   map[string]string
 	// ready reports that stream.ready printed.
 	ready bool
+}
+
+// streamWorkspace is the last seen state of an active workspace.
+type streamWorkspace struct {
+	// title is "" while no Worker gave it.
+	title string
+	// announceTitle reports that the stream printed the workspace without a title, so its first
+	// title prints as workspace.renamed. Any other title that arrives late is no rename.
+	announceTitle bool
+}
+
+// streamTitles holds the titles that one Worker gave.
+type streamTitles struct {
+	byID map[string]string
+	// position is AccountStoreLevel.workspace_position of these titles.
+	position uint64
 }
 
 // scopedTab is one tab of the scope, as the projection places it.
@@ -152,6 +200,10 @@ type feedState struct {
 	unscopedTerminals   map[string]*leapmuxv1.TerminalStateLevel
 	unscopedTabStatuses map[string]*leapmuxv1.TabStatusChanged
 	unscopedPayloads    map[string]*leapmuxv1.TabPayloadRegistered
+	// accountStore is the last level of the account store of this Worker.
+	accountStore *leapmuxv1.AccountStoreLevel
+	// automations holds the last level of each Automation of this Worker.
+	automations map[string]*leapmuxv1.Automation
 }
 
 func (fs *feedState) isLive() bool {
@@ -232,7 +284,9 @@ func newEventStream(cfg eventStreamConfig) *eventStream {
 	return &eventStream{
 		eventStreamConfig: cfg,
 		tabs:              map[string]scopedTab{},
-		workspaces:        map[string]string{},
+		workspaces:        map[string]streamWorkspace{},
+		refusedWorkers:    map[string]bool{},
+		archived:          map[string]bool{},
 		feeds:             map[string]*feedState{},
 		agents:            map[string]*agentTrack{},
 		terminals:         map[string]*terminalTrack{},
@@ -279,6 +333,8 @@ func (s *eventStream) run(ctx context.Context) error {
 			err = s.onHub(in)
 		case out := <-s.feedOut:
 			err = s.onFeed(out)
+		case <-s.titleRetryDue():
+			err = s.readTitlesAgain()
 		case <-beat:
 			if s.ready {
 				err = s.emit(streamEvent{Kind: kindStreamHeartbeat, Summary: s.heartbeatSummary(), Scope: s.scopeCounts()})
@@ -392,15 +448,15 @@ func (s *eventStream) hubLiveAgain() error {
 	return s.emit(gapEvent(streamEvent{Source: "hub"}, s.now(), since, lostKinds(sourceHub, false), nil))
 }
 
-// scopedWorkspaces extracts the in-scope workspace ID -> title map from a
-// WorkspacesDelta, falling back to the layout snapshot's workspace keys when
-// the delta is omitted.
-func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *layoutSnapshot) map[string]string {
-	out := map[string]string{}
+// scopedWorkspaces extracts the in-scope workspaces from a WorkspacesDelta,
+// falling back to the layout snapshot's workspace keys when the delta is
+// omitted.
+func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *layoutSnapshot) map[string]streamWorkspace {
+	out := map[string]streamWorkspace{}
 	if ws != nil {
 		for _, w := range ws.GetWorkspaces() {
 			if id := w.GetId(); id != "" && s.inScope(id) {
-				out[id] = w.GetTitle()
+				out[id] = s.workspaces[id]
 			}
 		}
 		return out
@@ -408,11 +464,179 @@ func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *la
 	if layout != nil {
 		for id := range layout.Workspaces {
 			if s.inScope(id) {
-				out[id] = ""
+				out[id] = s.workspaces[id]
 			}
 		}
 	}
 	return out
+}
+
+// refreshTitles reads the titles again, from the Worker workerID when it is not empty. After a
+// failure, the stream keeps the titles that it has. Another Worker can answer in place of the
+// asked one, and its titles can be older than the ones that the stream holds.
+func (s *eventStream) refreshTitles(workerID string) {
+	if s.readTitles == nil || s.tabID != "" || s.printer == nil || !filterSelectsFamily(s.printer.filter, "workspace") {
+		return // No event of this stream shows a title.
+	}
+	titles, err := s.readTitles(s.ctx, workerID)
+	switch {
+	case err != nil:
+		slog.Debug("cannot read the workspace titles", "error", err)
+	case titles.position >= s.titles.position:
+		s.titles = titles
+	}
+}
+
+const (
+	firstTitleDelay    = time.Second
+	longestTitleDelay  = 30 * time.Second
+	titleRetryTimerTag = "event-title-retry"
+)
+
+// awaitTitles plans another read while the stream lacks the titles of a position. Otherwise a
+// failed read would lose a rename until the next one.
+func (s *eventStream) awaitTitles(position uint64) {
+	if s.titleRetry != nil {
+		s.titleRetry.Stop(titleRetryTimerTag)
+		s.titleRetry = nil
+	}
+	if s.titles.position >= position {
+		s.titleDelay = 0
+		return
+	}
+	s.titleDelay = min(max(2*s.titleDelay, firstTitleDelay), longestTitleDelay)
+	s.titleRetry = s.clock.NewTimer(s.titleDelay, titleRetryTimerTag)
+}
+
+// titleRetryDue returns the channel of the planned read, or nil without one.
+func (s *eventStream) titleRetryDue() <-chan time.Time {
+	if s.titleRetry == nil {
+		return nil
+	}
+	return s.titleRetry.C
+}
+
+func (s *eventStream) readTitlesAgain() error {
+	s.titleRetry = nil
+	fs := s.feeds[s.titleWorkerID]
+	if fs == nil || fs.accountStore == nil {
+		return nil // The next level of a Worker reads the titles.
+	}
+	return s.onAccountStoreLevel(fs, true)
+}
+
+// applyTitles prints each title that differs from the one that the stream held.
+func (s *eventStream) applyTitles(reconciled bool) error {
+	for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
+		held, title := s.workspaces[id], s.titles.byID[id]
+		if title == "" || title == held.title {
+			continue
+		}
+		s.workspaces[id] = streamWorkspace{title: title}
+		if held.title == "" && !held.announceTitle {
+			continue
+		}
+		if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title), Reconciled: reconciled}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// titleSummary shows a workspace in the text of an event: its title, or its id without one.
+func titleSummary(id, title string) string {
+	if title == "" {
+		return id
+	}
+	return fmt.Sprintf("%q", title)
+}
+
+// applySections takes the sidebar items of a frame. A deleted workspace has no item, so
+// one that was archived and has none now is gone. The deletion prints here, because an
+// archived workspace is in no snapshot.
+func (s *eventStream) applySections(sections *leapmuxv1.SectionsDelta, present map[string]streamWorkspace, reconciled bool) error {
+	if sections == nil {
+		return nil
+	}
+	index := indexSections(&leapmuxv1.ListSectionsResponse{Sections: sections.GetSections(), Items: sections.GetItems()})
+	for _, id := range slices.Sorted(maps.Keys(s.archived)) {
+		if _, live := present[id]; live || index.sectionOf(id) != nil {
+			continue
+		}
+		delete(s.archived, id)
+		if err := s.emit(streamEvent{Kind: kindWorkspaceDeleted, WorkspaceID: id, Summary: "deleted", Reconciled: reconciled}); err != nil {
+			return err
+		}
+		if s.tabID != "" && s.parkedTab.WorkspaceID == id {
+			return s.followedTabDeleted(s.parkedTab, reconciled)
+		}
+		if id == s.workspace {
+			return errStreamDone
+		}
+	}
+	for _, item := range sections.GetItems() {
+		id := item.GetWorkspaceId()
+		if _, known := s.workspaces[id]; !known && s.inScope(id) && index.isArchived(id) {
+			s.archived[id] = true
+		}
+	}
+	return nil
+}
+
+// workspacesArrived prints each workspace of next that the stream did not hold.
+func (s *eventStream) workspacesArrived(next map[string]streamWorkspace, reconciled bool) error {
+	for _, id := range slices.Sorted(maps.Keys(next)) {
+		if _, existed := s.workspaces[id]; existed {
+			continue
+		}
+		title := s.titles.byID[id]
+		s.workspaces[id] = streamWorkspace{title: title, announceTitle: title == ""}
+		event := streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: titleSummary(id, title), Reconciled: reconciled}
+		if s.archived[id] {
+			event.Kind = kindWorkspaceUnarchived
+		}
+		if err := s.emit(event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// arrivingNeedsTitles reports whether next has a workspace that the stream did not hold and
+// whose title it does not know.
+func (s *eventStream) arrivingNeedsTitles(next map[string]streamWorkspace) bool {
+	for id := range next {
+		if _, held := s.workspaces[id]; !held && s.titles.byID[id] == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// workspacesLeft splits the workspaces that the stream holds and next does not. The items
+// of sections tell an archived one from a deleted one.
+func (s *eventStream) workspacesLeft(next map[string]streamWorkspace, sections *leapmuxv1.SectionsDelta) (archived, deleted []string) {
+	index := indexSections(&leapmuxv1.ListSectionsResponse{Sections: sections.GetSections(), Items: sections.GetItems()})
+	for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
+		if _, kept := next[id]; kept {
+			continue
+		}
+		if index.isArchived(id) {
+			archived = append(archived, id)
+		} else {
+			deleted = append(deleted, id)
+		}
+	}
+	return archived, deleted
+}
+
+// workspaceArchived reports an archive. The tabs of the workspace still exist, so they
+// print no tab.closed, but their feeds stop.
+func (s *eventStream) workspaceArchived(id string, reconciled bool) error {
+	title := s.workspaces[id].title
+	delete(s.workspaces, id)
+	s.archived[id] = true
+	return s.emit(streamEvent{Kind: kindWorkspaceArchived, WorkspaceID: id, Title: title, Summary: titleSummary(id, title), Reconciled: reconciled})
 }
 
 // onBootstrap takes the state of the scope. The first bootstrap is the start
@@ -421,25 +645,39 @@ func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *la
 func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 	first := s.layout == nil
 	s.layout = indexLayoutSnapshot(b.GetLayout())
+	s.takeWorkers(b.GetWorkers())
 	snapshotWorkspaces := s.scopedWorkspaces(b.GetWorkspaces(), s.layout)
 	if first {
-		if s.workspace != "" {
-			if _, ok := snapshotWorkspaces[s.workspace]; !ok {
-				return cli.Newf(cli.CodeNotFound, "no such workspace: %s", s.workspace)
-			}
-		}
 		s.hub = sourceHealth{live: true, everLive: true}
-		s.workspaces = snapshotWorkspaces
+		if len(snapshotWorkspaces) > 0 {
+			s.refreshTitles("")
+		}
+		s.workspaces = make(map[string]streamWorkspace, len(snapshotWorkspaces))
+		for id := range snapshotWorkspaces {
+			s.workspaces[id] = streamWorkspace{title: s.titles.byID[id]}
+		}
+		if err := s.applySections(b.GetSections(), snapshotWorkspaces, false); err != nil {
+			return err
+		}
+		if _, active := snapshotWorkspaces[s.workspace]; s.workspace != "" && !active && !s.archived[s.workspace] {
+			return cli.Newf(cli.CodeNotFound, "no such workspace: %s", s.workspace)
+		}
 		s.tabs = s.project()
 		if s.tabID != "" && len(s.tabs) == 0 {
-			return cli.Newf(cli.CodeNotFound, "no such tab in the event scope: %s", s.tabID)
+			if wsID := cmp.Or(s.workspace, s.tabWorkspace); wsID != "" && s.archived[wsID] {
+				s.parkedTab = scopedTab{ID: s.tabID, WorkspaceID: wsID}
+			} else {
+				return cli.Newf(cli.CodeNotFound, "no such tab in the event scope: %s", s.tabID)
+			}
 		}
 		if s.observeTabs != nil {
 			if err := s.observeTabs(s.ctx, s.tabs); err != nil {
 				return err
 			}
 		}
-		s.syncFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 		return s.maybeReady()
 	}
 	if err := s.hubLiveAgain(); err != nil {
@@ -447,44 +685,54 @@ func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 	}
 	if b.GetWorkers() != nil {
 		s.wakeDisconnectedFeeds()
-	}
-	for _, id := range slices.Sorted(maps.Keys(snapshotWorkspaces)) {
-		title := snapshotWorkspaces[id]
-		prevTitle, existed := s.workspaces[id]
-		if !existed {
-			s.workspaces[id] = title
-			if err := s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: "created", Reconciled: true}); err != nil {
-				return err
-			}
-			continue
-		}
-		if b.GetWorkspaces() != nil && prevTitle != title {
-			s.workspaces[id] = title
-			if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title), Reconciled: true}); err != nil {
-				return err
-			}
-		}
-	}
-	// If the stream tracks a single tab whose workspace disappeared during the
-	// Hub gap, report workspace.deleted before applyProjection exits early with
-	// a generic tab.closed.
-	if s.tabID != "" {
-		if tab, ok := s.tabs[s.tabID]; ok {
-			if _, kept := snapshotWorkspaces[tab.WorkspaceID]; !kept {
-				return s.workspaceDeleted(tab.WorkspaceID, true)
-			}
-		}
-	}
-	if err := s.applyProjection(true); err != nil {
-		return err
-	}
-	for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
-		if _, kept := snapshotWorkspaces[id]; kept {
-			continue
-		}
-		if err := s.workspaceDeleted(id, true); err != nil {
+		if err := s.syncFeeds(); err != nil {
 			return err
 		}
+	}
+	return s.applyWorkspaces(snapshotWorkspaces, b.GetSections(), true, true)
+}
+
+// applyWorkspaces takes the workspaces of a frame and, when the frame carries one, its
+// layout. It prints what changed since the last frame.
+func (s *eventStream) applyWorkspaces(next map[string]streamWorkspace, sections *leapmuxv1.SectionsDelta, layoutChanged, reconciled bool) error {
+	archived, deleted := s.workspacesLeft(next, sections)
+	if s.arrivingNeedsTitles(next) || (len(archived) > 0 && s.titleWorkerID == "") {
+		s.refreshTitles("")
+		// Each title of an event below is then the present one.
+		if err := s.applyTitles(reconciled); err != nil {
+			return err
+		}
+	}
+	if err := s.workspacesArrived(next, reconciled); err != nil {
+		return err
+	}
+	for _, id := range archived {
+		if err := s.workspaceArchived(id, reconciled); err != nil {
+			return err
+		}
+	}
+	// If the stream tracks a single tab whose workspace is gone, report
+	// workspace.deleted and tab.closed ("its workspace was deleted") before the
+	// projection would exit early with a generic close.
+	if tab, ok := s.tabs[s.tabID]; ok && slices.Contains(deleted, tab.WorkspaceID) {
+		return s.workspaceDeleted(tab.WorkspaceID, reconciled)
+	}
+	if layoutChanged {
+		if err := s.applyProjection(reconciled); err != nil {
+			return err
+		}
+	}
+	for _, id := range deleted {
+		if err := s.workspaceDeleted(id, reconciled); err != nil {
+			return err
+		}
+	}
+	if err := s.applySections(sections, next, reconciled); err != nil {
+		return err
+	}
+	// The projection above still needed to know which workspaces were archived.
+	for id := range next {
+		delete(s.archived, id)
 	}
 	return nil
 }
@@ -496,54 +744,26 @@ func (s *eventStream) onDelta(d *leapmuxv1.UserSyncDelta) error {
 		return err
 	}
 	if d.GetWorkers() != nil {
+		s.takeWorkers(d.GetWorkers())
 		s.wakeDisconnectedFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
-	var deletedWorkspaces []string
+	var next map[string]streamWorkspace
 	if d.GetWorkspaces() != nil {
-		nextWorkspaces := s.scopedWorkspaces(d.GetWorkspaces(), nil)
-		for _, id := range slices.Sorted(maps.Keys(nextWorkspaces)) {
-			title := nextWorkspaces[id]
-			prevTitle, existed := s.workspaces[id]
-			if !existed {
-				s.workspaces[id] = title
-				if err := s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("%q", title)}); err != nil {
-					return err
-				}
-				continue
-			}
-			if prevTitle != title {
-				s.workspaces[id] = title
-				if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title)}); err != nil {
-					return err
-				}
-			}
-		}
-		for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
-			if _, kept := nextWorkspaces[id]; !kept {
-				deletedWorkspaces = append(deletedWorkspaces, id)
-			}
-		}
-	}
-	// If the stream tracks a single tab whose workspace is being deleted in
-	// this delta, emit workspace.deleted + tab.closed ("its workspace was
-	// deleted") before layout projection would exit early with a generic close.
-	if s.tabID != "" && len(deletedWorkspaces) > 0 {
-		if tab, ok := s.tabs[s.tabID]; ok && slices.Contains(deletedWorkspaces, tab.WorkspaceID) {
-			return s.workspaceDeleted(tab.WorkspaceID, false)
-		}
+		next = s.scopedWorkspaces(d.GetWorkspaces(), nil)
+	} else {
+		// A delta with only the layout can show an archive before the delta with the
+		// workspaces does. Its items already say so.
+		index := indexSections(&leapmuxv1.ListSectionsResponse{Sections: d.GetSections().GetSections(), Items: d.GetSections().GetItems()})
+		next = maps.Clone(s.workspaces)
+		maps.DeleteFunc(next, func(id string, _ streamWorkspace) bool { return index.isArchived(id) })
 	}
 	if d.GetLayout() != nil {
 		s.layout = indexLayoutSnapshot(d.GetLayout())
-		if err := s.applyProjection(false); err != nil {
-			return err
-		}
 	}
-	for _, id := range deletedWorkspaces {
-		if err := s.workspaceDeleted(id, false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.applyWorkspaces(next, d.GetSections(), d.GetLayout() != nil, false)
 }
 
 // applyProjection takes the projection of the state, prints how its tabs
@@ -552,7 +772,14 @@ func (s *eventStream) onDelta(d *leapmuxv1.UserSyncDelta) error {
 // for.
 func (s *eventStream) applyProjection(reconciled bool) error {
 	next := s.project()
-	leftScope := s.tabID != "" && len(s.tabs) != 0 && len(next) == 0
+	leftScope := false
+	if held, followed := s.tabs[s.tabID]; followed && len(next) == 0 {
+		if s.archived[held.WorkspaceID] {
+			s.parkedTab = held
+		} else {
+			leftScope = true
+		}
+	}
 	events := s.tabEvents(s.tabs, next, reconciled)
 	tabsChanged := len(events) > 0 || !maps.Equal(s.tabs, next)
 	for id := range s.tabs {
@@ -579,7 +806,9 @@ func (s *eventStream) applyProjection(reconciled bool) error {
 		}
 	}
 	if tabsChanged {
-		s.syncFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
 	if err := s.emitAll(events); err != nil {
 		return err
@@ -640,6 +869,9 @@ func (s *eventStream) tabEvents(prev, next map[string]scopedTab, reconciled bool
 		newTab, isIn := next[id]
 		switch {
 		case !wasIn && isIn:
+			if s.archived[newTab.WorkspaceID] {
+				continue // The tab returns with its workspace, and it never closed.
+			}
 			ev := tabStreamEvent(kindTabOpened, newTab)
 			ev.Summary, ev.Reconciled = resolve.TabTypeWireName(newTab.Type)+" tab", reconciled
 			out = append(out, ev)
@@ -651,6 +883,9 @@ func (s *eventStream) tabEvents(prev, next map[string]scopedTab, reconciled bool
 				out = append(out, ev)
 			}
 		case wasIn && !isIn:
+			if s.archived[oldTab.WorkspaceID] {
+				continue // An archive keeps the tab.
+			}
 			if s.layout != nil {
 				if live := s.layout.Tabs[id]; live != nil {
 					if movedWS := live.GetWorkspaceId(); movedWS != "" && !s.inScope(movedWS) {
@@ -700,16 +935,22 @@ func (s *eventStream) workspaceDeleted(id string, reconciled bool) error {
 		return err
 	}
 	if tab, selected := s.tabs[s.tabID]; selected && tab.WorkspaceID == id {
-		ev := tabStreamEvent(kindTabClosed, tab)
-		ev.Summary = "its workspace was deleted"
-		ev.Reconciled = reconciled
-		if err := s.emit(ev); err != nil {
-			return err
-		}
-		return errStreamDone
+		return s.followedTabDeleted(tab, reconciled)
 	}
 	if id == s.workspace {
 		return errStreamDone
 	}
 	return nil
+}
+
+// followedTabDeleted reports the close of the tab that the stream follows, whose workspace
+// was deleted, and ends the stream.
+func (s *eventStream) followedTabDeleted(tab scopedTab, reconciled bool) error {
+	ev := tabStreamEvent(kindTabClosed, tab)
+	ev.Summary = "its workspace was deleted"
+	ev.Reconciled = reconciled
+	if err := s.emit(ev); err != nil {
+		return err
+	}
+	return errStreamDone
 }

@@ -1,8 +1,12 @@
 package id
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
@@ -33,6 +37,20 @@ func Generate() string {
 		panic(fmt.Sprintf("generate nanoid: %v", err))
 	}
 	return id
+}
+
+// Derive returns the ID that parts always give in a domain, such as the name of a command. Two
+// different lists of parts never give the same input to the hash, because each part carries its
+// length: no separator is safe when a part is free text.
+func Derive(domain string, parts ...string) string {
+	hash := sha256.New()
+	_, _ = io.WriteString(hash, domain)
+	for _, part := range parts {
+		_, _ = io.WriteString(hash, ":"+strconv.Itoa(len(part))+":"+part)
+	}
+	// Hex stays inside the letters and digits that every ID uses, and the length of a generated
+	// ID keeps it a full ID for a resolver.
+	return hex.EncodeToString(hash.Sum(nil))[:GeneratedLength]
 }
 
 // shortAlphabet is the character set of Short: lowercase letters and digits,

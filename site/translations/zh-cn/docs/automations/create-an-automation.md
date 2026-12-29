@@ -1,0 +1,85 @@
+---
+title: "创建自动化"
+description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
+type: docs
+weight: 1
+source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+---
+
+自动化可以在您的一台机器上按计划、在检查命令失败时，或由您手动启动编程智能体。本页介绍如何创建自动化，以及各项选项的作用。
+
+## 开始之前 {#before-you-begin}
+
+您需要：
+
+- 一台在线的机器（Worker），其中已安装并登录智能体程序。
+- 一个供智能体使用的文件夹，或选择 **Scratch** 在每次运行时使用新的空文件夹。
+
+## 在应用中创建 {#create-one-in-the-app}
+
+1. 打开左侧边栏中 **Workspaces** 旁的 **`⋯`** 菜单并选择 **New Automation…**，或从[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)运行 **New Automation…**。
+2. 为自动化输入 **Name**。保存时，LeapMux 会使用该名称创建一个工作空间。
+3. 在 **Starts on** 下方添加一个或多个事件：
+   - **Time：**\ 定时计划（例如 `weekdays 09:00` 或 `0 */6 * * *`）、时区、**Start** 延迟，以及机器关机时的处理方式（**Missed**）。
+   - **Check：**\ 检查命令及其运行频率。请参阅[检查与条件](/docs/automations/checks/)。
+4. 在 **Each run starts** 下方选择机器、文件夹、Git 模式、角色、智能体和权限。
+   - 对于 **Create New Worktree** 和 **Create New Branch**，请输入一个 **Branch prefix**。每次运行都会创建一个以此分支前缀开头的唯一分支。
+   - 新建自动化默认使用您为新自动化设置的[启动默认值](/docs/agents/permissions/#launch-defaults)（智能体、模型、推理强度和权限）。您可以在表单中更改这些设置。
+   - 角色可以来自您的账户，也可以来自仓库中的 `.leapmux/conf/roles.yaml`。每次运行都会从自动化的工作文件夹读取 `.leapmux/conf/roles.yaml`，而不是从它新建的 worktree 中读取。
+5. 在指令框中写明任务。位于指令开头的斜杠命令不会作为命令执行。
+6. 点击 **Run Options** 旁的 **Change…**，以设置条件、时间限制或通知。
+7. 点击 **Create Automation**。
+
+{{< screenshot src="automation-form" alt="自动化对话框，上方包含 Name 和 Starts on 事件，下方包含带有机器、文件夹、Scratch、Git 模式、Branch prefix、Base branch 和指令的 Each run starts" caption="自动化表单：上方为 Name 和 Starts on 事件，下方为 Each run starts。" >}}
+
+如需稍后编辑自动化，请打开侧边栏中该自动化工作空间的 **`⋯`** 菜单，并选择 **Edit…**。如需不等待事件而立即启动一次运行，请在同一菜单中选择 **Run Now** 或 **Run Now with Text…**。
+
+## 组合定时计划、检查和条件 {#combine-schedules-checks-and-conditions}
+
+一个自动化可以在 **Starts on** 下方设置多个事件，也可以在 **Run Options** 下方设置一个 **Only if** 命令。
+
+| 需求 | 写法 |
+| --- | --- |
+| 多个事件中任意一个触发时即启动（**OR**） | 在 **Starts on** 下方添加多个事件。每个事件都会启动各自的运行。 |
+| 仅当两个检查或条件同时成立时才启动（**AND**） | 在一条检查命令或 **Only if** 中使用 `&&` 组合它们。 |
+
+### 使用 Start（随机延迟）错开运行 {#spread-runs-with-start-random-delay}
+
+在时间事件中，**Start** 用于设置计划时间之后的随机延迟窗口，例如 **Up to 15 Minutes Later**。LeapMux 会为每次运行在该窗口内随机选取一个启动时刻，避免整点计划同时访问同一个外部服务。
+
+### 使用 Only if 控制运行 {#control-runs-with-only-if}
+
+**Only if** 是一条在每次按计划或由检查触发的运行之前执行的命令。退出码 `0` 允许启动运行，`1` 跳过本次运行，`2` 或更高则视为错误。
+
+- 条件在每次运行前执行，因此对于检查事件，它可能在每个检查间隔都执行。
+- **Run Now** 不会检查条件，而是直接启动运行。
+- [检查与条件](/docs/automations/checks/)说明了如何编写不会掩盖错误的 **Only if** 命令。
+
+## 选择 Quiet 或 Tell Me {#choose-quiet-or-tell-me}
+
+在 **Run Options** 下方，**When a run ends** 控制运行顺利完成后的行为：
+
+- **Quiet**（默认）：已完成的运行不会出现在[需要您处理的标签页](/docs/workspace/attention/)中，也不会播放轮次结束提示音。智能体仍可使用 `leapmux notify` 通知您。
+- **Tell Me**：已完成的运行会出现在 **Tabs That Need You** 中，并播放轮次结束提示音。
+
+在两种模式下，提问、审批请求、失败以及达到时间限制的运行仍然会通知您。请参阅[运行、清理与智能体的更改](/docs/automations/runs/#notifications-and-attention)。
+
+## 从命令行创建与测试 {#create-and-test-from-the-command-line}
+
+将自动化编写为 YAML 文件，在不创建运行的情况下测试其检查命令，并将其保存到 Worker 上：
+
+```sh
+leapmux automation test --file ci-watch.yaml
+leapmux automation create ci-watch.yaml
+leapmux automation run "Watch CI on main"
+```
+
+使用 `leapmux automation apply ci-watch.yaml` 可从同一文件更新现有自动化，或使用 `leapmux automation export <automation>` 将现有自动化导出为 YAML。配备 [`leapmux-automations` 技能](/docs/cli/agent-skills/)的智能体也可以为您编写、测试和保存自动化。
+
+请参阅[自动化命令](/docs/reference/commands/automations/)以查看所有命令和标志。
+
+## 相关页面 {#related}
+
+- [检查与条件](/docs/automations/checks/)：退出码、shell、输出限制以及经过测试的示例。
+- [运行、清理与智能体的更改](/docs/automations/runs/)：运行生命周期、worktree 清理以及还原智能体的编辑。
+- [共享记忆与角色](/docs/workspace/shared-memory/#tidy-up-regularly)：创建用于定期整理共享记忆的自动化。

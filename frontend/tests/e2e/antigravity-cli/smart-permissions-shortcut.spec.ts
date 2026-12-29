@@ -49,6 +49,14 @@ for (const autoAvailable of [true, false]) {
       },
       openAgent: async (server, workspaceId, workingDir) => {
         const cli = await mintCLITokenForAdmin(server)
+        await runCLI(cli, [
+          'agent',
+          'permissions',
+          '--worker',
+          server.workerId,
+          '--new-tabs',
+          'smart',
+        ])
         const opened = await runCLI(cli, [
           'agent',
           'open',
@@ -60,8 +68,6 @@ for (const autoAvailable of [true, false]) {
           'antigravity-cli',
           '--dir',
           workingDir,
-          '--prefer-permissions',
-          'smart',
         ]) as { id: string }
         return opened.id
       },

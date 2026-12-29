@@ -1,0 +1,17 @@
+Tidy up the shared memory. Change no file, make no commit, and open no other agent. Run each command alone.
+
+1. Run: leapmux memory tidy-next
+   It prints the changed entries of one level. For each one, it says from which branch it comes, which files changed since then, and which entries look similar. When it says that nothing is left, go to step 4.
+2. Look at each printed entry, and do what fits:
+   - It is from a branch that is not merged: compare it only with the files of this branch, which leapmux memory check shows. Do not merge it with another entry, and do not correct another entry because of it. Both can be right.
+   - No machine has its branch any more: when the entry is about the code, look for it first: leapmux memory check <id> --search "<word>". Try two or three words. When you find it, compare the entry with that code, as below. When you do not find it, delete the entry: leapmux memory delete <id>@<version>. When it is something else, such as a decision of the user, leave it.
+   - A similar entry says the same, on the same level: keep one of them, and the confirmed one first. Does the other one say something more? Then add it to the one that stays: leapmux memory edit <id> --append "<what it lacks>"
+     Then delete the other one: leapmux memory delete <id>@<version>
+   - A similar entry says the same, on another level: when the user level has it, delete the one of the repository. When two or more repositories have it, and it does not depend on their code, move one of them to the user level, one time: leapmux memory move <id> --to user
+   - Another entry contradicts it: the newer date counts. Correct the older entry, or delete it.
+   - A file changed after the entry: read the file with leapmux memory check <id> --path <path>, and correct the entry when it is wrong: leapmux memory edit <id> --title "<title>" --replace "<old words of the text>" --with "<new words>". When the output says that a file did not change, or that this machine knows an older code, believe the entry.
+   - The files do not have what it describes: look for it with leapmux memory check <id> --search "<word>". When nothing is found, delete it: leapmux memory delete <id>@<version>
+3. Run the command at the end of the page. It gives the next page. Do step 2 again.
+4. Answer with two short lists: what you merged or deleted, and what you corrected.
+
+Leave an entry as it is when you are not sure, when it is a decision of the user, when this machine does not have its branch, or when the output says that a change waits for the user's review or that the user said no, also for a similar entry. Save no new fact.

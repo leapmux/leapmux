@@ -1205,7 +1205,7 @@ describe('SelectMenuPanel', () => {
     expect(input).toHaveAttribute('aria-activedescendant', e1.id)
 
     // Hovering a disabled row must not move the highlight onto it.
-    fireEvent.mouseEnter(d1)
+    fireEvent.mouseMove(d1)
     expect(d1).not.toHaveAttribute('data-highlighted')
     expect(e1).toHaveAttribute('data-highlighted', 'true')
 

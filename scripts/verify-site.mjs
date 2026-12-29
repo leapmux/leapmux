@@ -14,7 +14,7 @@ import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, ver
 import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
 import { verifySecurityTxt } from './verify-site-security.mjs'
-import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { providerIconThemeErrors, tabStyleErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 if (import.meta.main) {
   const { features, checklist } = readCodingAgentMatrix()
@@ -24,6 +24,8 @@ if (import.meta.main) {
   const detailNotes = detailNoteIndex(features, checklist)
   const errors = verifyCodingAgentSite(html, features, checklist, detailNotes)
   errors.push(...providerIconThemeErrors(html, publicDir))
+  const tabsPage = 'docs/getting-started/installation'
+  errors.push(...tabStyleErrors(readFileSync(resolve(publicDir, tabsPage, 'index.html'), 'utf8'), publicDir).map(error => `${tabsPage}: ${error}`))
   for (const page of PROVIDER_COUNT_PAGES) {
     const pageHTML = readFileSync(resolve(publicDir, `${page}/index.html`), 'utf8')
     errors.push(...verifyCodingAgentProviderCount(pageHTML, checklist).map(error => `${page}: ${error}`))

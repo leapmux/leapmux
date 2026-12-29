@@ -3,7 +3,7 @@ title: "다른 에이전트의 의견 듣기"
 description: "변경 사항을 병합하기 전에 다른 회사의 에이전트가 검토하게 합니다. 앱에서 하는 방법, /leapmux-review 스킬을 쓰는 방법, 스크립트에서 응답을 검사하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 에이전트가 자신이 만든 변경 사항을 직접 검토하면 같은 실수를 또 놓치는 경우가 많습니다. 이 가이드에서는 다른 회사의 모델을 사용하는 두 번째 에이전트가 변경 사항을 읽고 잘못된 점을 보고하게 하는 방법을 설명합니다.
@@ -47,6 +47,12 @@ source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+원하는 검토 에이전트와 지침을 정의해 둔 [역할](/docs/workspace/shared-memory/#give-an-agent-a-role)을 사용하려면 `--role <role>`을 전달하세요. 역할에서 사용할 수 있는 에이전트 중 열리는 개수를 제한하려면 `--reviewers <n>`을 함께 지정하세요.
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## 스크립트에서 {#from-a-script}
 
 스크립트에는 프로그램으로 읽을 수 있는 응답이 필요합니다. `--output-schema`를 사용하면 LeapMux가 응답을 JSON 스키마로 검사합니다. 응답이 스키마에 맞지 않으면 LeapMux가 에이전트에 최대 두 번까지 다시 요청합니다.
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-이 명령은 JSON 응답을 출력하고 종료 코드 `0`으로 종료됩니다. 시간이 다 되었거나, 검토 에이전트가 승인을 기다리거나, 스키마에 맞는 응답이 없으면 종료 코드 `6`으로 종료됩니다. 이런 경우에는 검토 에이전트에 무엇이 필요한지 확인하세요.
+이 명령은 JSON 응답을 출력하고 종료 코드 `0`으로 종료됩니다. `--provider`, `--model`, `--effort`, `--permissions`가 없으면 `leapmux agent open`은 [시작 기본값](/docs/agents/permissions/#launch-defaults)을 사용합니다. 시간이 다 되었거나, 검토 에이전트가 승인을 기다리거나, 스키마에 맞는 응답이 없으면 종료 코드 `6`으로 종료됩니다. 이런 경우에는 검토 에이전트에 무엇이 필요한지 확인하세요.
 
 ```sh
 leapmux agent requests title:change-review

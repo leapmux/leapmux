@@ -7,23 +7,40 @@ import "leapmux/v1/common.proto";
 import "leapmux/v1/storage.proto";
 import "leapmux/v1/tab_creation.proto";
 
+// The body of the object "workspace/<workspace ID>" in the account store. The Hub never
+// sees it.
+message WorkspaceInfo {
+  string title = 1;
+  // Set when the workspace belongs to an Automation. The app then shows its row also
+  // while the Worker is offline.
+  string automation_id = 2;
+  string automation_worker_id = 3;
+}
+
 // WorkspaceService manages workspace metadata + read-only tab views.
-// Layout / tab mutations live on LayoutService (see layout.proto). The
-// WorkspaceCreated / WorkspaceRenamed / WorkspaceDeleted lifecycle
-// events are broadcast on the `/ws/userevents` WebSocket subscription
+// Layout / tab mutations live on LayoutService (see layout.proto). A change
+// of a workspace reaches each client as a WorkspacesDelta on the
+// `/ws/userevents` WebSocket subscription
 // (see backend/internal/hub/service/ws_userevents.go).
 service WorkspaceService {
   option (leapmux.v1.host) = SERVICE_HOST_HUB;
   rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
+  // ListWorkspaces returns the active workspaces.
   rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
+  // ListArchivedWorkspaces returns the archived workspaces, page by page, in the
+  // order of their positions in the archived section.
+  rpc ListArchivedWorkspaces(ListArchivedWorkspacesRequest) returns (ListArchivedWorkspacesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
+  }
+  // GetWorkspace returns one workspace of the caller, active or archived.
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
-  rpc RenameWorkspace(RenameWorkspaceRequest) returns (RenameWorkspaceResponse) {
+  rpc SetWorkspacePinned(SetWorkspacePinnedRequest) returns (SetWorkspacePinnedResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   // MoveWorkspace reorders a workspace or changes its section. The section's
@@ -143,24 +160,28 @@ message LayoutTabPlacement {
   string worker_id = 3;
 }
 
+// It holds no title, because the Hub cannot read one.
 message LayoutWorkspaceChange {
   string workspace_id = 1;
   WorkspaceLifecycleOp operation = 2;
-  string title = 3;
 }
 
 // --- Workspace CRUD ---
 
 message CreateWorkspaceRequest {
-  string title = 1;
-  string section_id = 2;
-  string request_id = 3;
+  // The client generates it. A repeated call with this ID returns the same workspace.
+  string workspace_id = 1;
+  bool pinned = 2;
+  string section_id = 3;
   string client_id = 4;
   uint64 client_seq = 5;
 }
 
 message CreateWorkspaceResponse {
-  string workspace_id = 1;
+  Workspace workspace = 1;
+  // False when an earlier call created the workspace with this ID. The answer of that call can
+  // be lost, so a client repeats it.
+  bool created = 2;
 }
 
 message ListWorkspacesRequest {
@@ -172,6 +193,17 @@ message ListWorkspacesResponse {
   repeated Workspace workspaces = 1;
 }
 
+message ListArchivedWorkspacesRequest {
+  // Narrow to workspaces whose id starts with this prefix (exact match when a full id).
+  string id_prefix = 1;
+  PageRequest page = 2;
+}
+
+message ListArchivedWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+  PageResponse page = 2;
+}
+
 message GetWorkspaceRequest {
   string workspace_id = 1;
 }
@@ -180,23 +212,27 @@ message GetWorkspaceResponse {
   Workspace workspace = 1;
 }
 
+// The Hub has no title. Each Worker of the owner has it (see account_store.proto).
 message Workspace {
   string id = 1;
   string created_by = 2;
-  string title = 3;
-  google.protobuf.Timestamp created_at = 4;
+  bool pinned = 3;
+  WorkspaceArchiveState archive_state = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // True when a Worker created this workspace for an Automation. Only its Worker can delete it.
+  bool for_automation = 6;
 }
 
-// --- Workspace Rename & Delete ---
+// --- Workspace Pin, Move & Delete ---
 
-message RenameWorkspaceRequest {
+message SetWorkspacePinnedRequest {
   string workspace_id = 1;
-  string title = 2;
+  bool pinned = 2;
   string client_id = 3;
   uint64 client_seq = 4;
 }
 
-message RenameWorkspaceResponse {}
+message SetWorkspacePinnedResponse {}
 
 message MoveWorkspaceRequest {
   string workspace_id = 1;

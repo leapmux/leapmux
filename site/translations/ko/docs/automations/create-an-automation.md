@@ -1,0 +1,85 @@
+---
+title: "자동화 만들기"
+description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
+type: docs
+weight: 1
+source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+---
+
+자동화는 일정에 따라, 검사 명령이 실패할 때, 또는 사용자가 직접 시작할 때 컴퓨터에서 코딩 에이전트를 시작합니다. 이 페이지에서는 자동화를 만드는 방법과 각 옵션의 작동 방식을 설명합니다.
+
+## 시작하기 전에 {#before-you-begin}
+
+다음이 필요합니다.
+
+- 에이전트 프로그램이 설치되어 있고 로그인된 온라인 컴퓨터(Worker).
+- 에이전트가 사용할 폴더, 또는 실행할 때마다 빈 새 폴더를 만드는 **Scratch**.
+
+## 앱에서 만들기 {#create-one-in-the-app}
+
+1. 왼쪽 사이드바의 **Workspaces** 옆에 있는 **`⋯`** 메뉴를 열고 **New Automation…**\ 를 선택하거나, [명령 팔레트](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)에서 **New Automation…**\ 를 실행하세요.
+2. 자동화의 **Name**을 입력하세요. 저장하면 LeapMux가 이 이름으로 워크스페이스를 만듭니다.
+3. **Starts on** 아래에서 이벤트를 하나 이상 추가하세요.
+   - **Time:** `weekdays 09:00`이나 `0 */6 * * *` 같은 일정, 시간대, **Start** 지연, 컴퓨터가 꺼져 있었을 때의 동작(**Missed**).
+   - **Check:** 검사 명령과 실행 주기. [검사와 조건](/docs/automations/checks/)을 참고하세요.
+4. **Each run starts** 아래에서 컴퓨터, 폴더, Git 모드, 역할, 에이전트, 권한을 선택하세요.
+   - **Create New Worktree**와 **Create New Branch**에서는 **Branch prefix**를 입력하세요. 각 실행은 이 접두사로 시작하는 고유한 브랜치를 만듭니다.
+   - 새 자동화는 새 자동화용 [시작 기본값](/docs/agents/permissions/#launch-defaults)(에이전트, 모델, 추론 강도, 권한)으로 시작합니다. 양식에서 이를 변경할 수 있습니다.
+   - 역할은 계정이나 저장소의 `.leapmux/conf/roles.yaml`에서 가져올 수 있습니다. 각 실행은 새로 만든 워크트리가 아니라 자동화의 작업 폴더에서 `.leapmux/conf/roles.yaml`을 읽습니다.
+5. 지시 입력란에 작업을 작성하세요. 지시 내용 맨 앞에 쓴 슬래시 명령은 명령으로 실행되지 않습니다.
+6. 조건, 제한 시간, 알림을 설정하려면 **Run Options** 옆의 **Change…**\ 를 클릭하세요.
+7. **Create Automation**을 클릭하세요.
+
+{{< screenshot src="automation-form" alt="자동화 대화 상자. 위쪽에 Name과 Starts on 이벤트가 있고, 아래쪽에 컴퓨터, 폴더, Scratch, Git 모드, Branch prefix, Base branch, 지시 내용이 포함된 Each run starts가 표시되어 있습니다." caption="자동화 양식. 위쪽에 Name과 Starts on 이벤트가, 아래쪽에 Each run starts가 있습니다." >}}
+
+나중에 자동화를 수정하려면 사이드바에서 해당 워크스페이스의 **`⋯`** 메뉴를 열고 **Edit…**\ 를 선택하세요. 이벤트를 기다리지 않고 즉시 실행을 시작하려면 같은 메뉴에서 **Run Now** 또는 **Run Now with Text…**\ 를 선택하세요.
+
+## 일정, 검사, 조건 조합하기 {#combine-schedules-checks-and-conditions}
+
+자동화 하나에는 **Starts on** 아래에 이벤트를 여러 개 추가할 수 있으며, **Run Options** 아래에 **Only if** 명령도 하나 둘 수 있습니다.
+
+| 하려는 일 | 작성 방법 |
+| --- | --- |
+| 여러 이벤트 중 하나라도 발생하면 시작하기(**OR**) | **Starts on** 아래에 이벤트를 여러 개 추가하세요. 각 이벤트가 별도의 실행을 시작합니다. |
+| 두 검사나 조건이 모두 참일 때만 시작하기(**AND**) | 하나의 검사 명령이나 **Only if** 안에서 `&&`로 연결하세요. |
+
+### Start(무작위 지연)로 실행 시점 분산하기 {#spread-runs-with-start-random-delay}
+
+시간 이벤트의 **Start**는 **Up to 15 Minutes Later**처럼 예정 시각 이후의 무작위 지연 구간을 설정합니다. LeapMux는 정각에 맞춘 일정들이 외부 서비스에 한꺼번에 몰리지 않도록 실행마다 그 구간 안에서 무작위 시각을 고릅니다.
+
+### Only if로 실행 여부 결정하기 {#control-runs-with-only-if}
+
+**Only if**는 일정이나 검사로 시작되는 각 실행 직전에 실행되는 명령입니다. 종료 코드 `0`은 실행을 허용하고, `1`은 실행을 건너뛰며, `2` 이상은 오류로 처리됩니다.
+
+- 조건은 매 실행 직전에 실행되므로, 검사 이벤트에서는 검사 주기마다 실행될 수 있습니다.
+- **Run Now**는 조건을 확인하지 않고 실행을 바로 시작합니다.
+- 오류를 숨기지 않고 **Only if** 명령을 작성하는 방법은 [검사와 조건](/docs/automations/checks/)에서 다룹니다.
+
+## Quiet과 Tell Me 중 선택하기 {#choose-quiet-or-tell-me}
+
+**Run Options** 아래의 **When a run ends**는 실행이 문제없이 끝났을 때의 동작을 제어합니다.
+
+- **Quiet**(기본값): 끝난 실행이 [확인이 필요한 탭](/docs/workspace/attention/)에 나타나지 않고, 턴 종료 소리도 재생되지 않습니다. 에이전트는 여전히 `leapmux notify`로 사용자에게 알릴 수 있습니다.
+- **Tell Me**: 끝난 실행이 **Tabs That Need You**에 나타나고, 턴 종료 소리가 재생됩니다.
+
+두 모드 모두 질문, 승인 요청, 실패, 제한 시간 도달은 그대로 사용자에게 전달됩니다. [실행, 정리, 에이전트의 변경 사항](/docs/automations/runs/#notifications-and-attention)을 참고하세요.
+
+## 명령줄에서 만들고 테스트하기 {#create-and-test-from-the-command-line}
+
+자동화를 YAML 파일로 작성하고, 실행을 만들지 않은 채 검사 명령을 테스트한 뒤 Worker에 저장할 수 있습니다.
+
+```sh
+leapmux automation test --file ci-watch.yaml
+leapmux automation create ci-watch.yaml
+leapmux automation run "Watch CI on main"
+```
+
+같은 파일로 기존 자동화를 업데이트하려면 `leapmux automation apply ci-watch.yaml`을, 기존 자동화를 YAML로 내보내려면 `leapmux automation export <automation>`을 사용하세요. [`leapmux-automations` 스킬](/docs/cli/agent-skills/)이 있는 에이전트가 대신 자동화를 작성하고 테스트해 저장할 수도 있습니다.
+
+모든 명령과 플래그는 [자동화 명령](/docs/reference/commands/automations/)을 참고하세요.
+
+## 관련 문서 {#related}
+
+- [검사와 조건](/docs/automations/checks/): 종료 코드, 셸, 출력 제한, 검증된 예제를 설명합니다.
+- [실행, 정리, 에이전트의 변경 사항](/docs/automations/runs/): 실행 수명 주기, 워크트리 정리, 에이전트 수정 내용 복원을 설명합니다.
+- [공유 메모리와 역할](/docs/workspace/shared-memory/#tidy-up-regularly): 공유 메모리를 깔끔하게 유지하는 자동화를 만듭니다.

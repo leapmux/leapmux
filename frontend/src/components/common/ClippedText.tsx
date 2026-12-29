@@ -77,7 +77,8 @@ export function ClippedText(props: ClippedTextProps) {
         observer.disconnect()
         element.removeAttribute('tabindex')
       })
-      createEffect(on(() => props.text, update))
+      // The observer reports the first size after the layout, so a long list measures its rows in one pass.
+      createEffect(on(() => props.text, update, { defer: true }))
     })
   }
   const spanClass = () => (props.class

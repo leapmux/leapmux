@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -126,6 +127,20 @@ func TestJudgeQueued(t *testing.T) {
 	verdict, err = judgeQueued(working, running, steer)
 	require.NoError(t, err)
 	assert.Equal(t, replyPending, verdict.step, "a steer waits for its echo before its row lands")
+
+	// The run of the agent ended. A message of an agent waits for the user, so its wait ends. A message of the user
+	// continues the run after its last step, so this wait goes on.
+	ended := &leapmuxv1.AgentInputQueueSnapshot{PauseReason: pausedByRunEnd}
+	ofAgent := &leapmuxv1.QueuedAgentInput{Id: "in-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}
+	_, err = judgeQueued(idle, ended, ofAgent)
+	require.Error(t, err)
+	assert.Equal(t, "This run has ended, and its agent reads this only when the user continues the run.", cli.FromError(err).Message)
+	assert.Equal(t, cli.ExitWaitEnded, cli.FromError(err).ExitCode())
+	ofUser := &leapmuxv1.QueuedAgentInput{Id: "in-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}
+	verdict, err = judgeQueued(idle, ended, ofUser)
+	require.NoError(t, err)
+	assert.Equal(t, replyPending, verdict.step)
+	assert.Equal(t, pausedByRunEnd, verdict.paused)
 
 	failed := &leapmuxv1.QueuedAgentInput{Id: "in-1", State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, Error: "the provider refused the input"}
 	_, err = judgeQueued(idle, paused, failed)
@@ -1096,7 +1111,7 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 			temporary := agentLaunchReceipt{ephemeral: true, hubURL: "unix:/tmp/expired.sock"}
 
 			var status *cli.ExitStatus
-			require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", tc.outcome, time.Minute, temporary), &status)
+			require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, tc.outcome, time.Minute, temporary), &status)
 			assert.Equal(t, cli.ExitWaitEnded, status.Code)
 			assert.Contains(t, out.String(), `"id":"a-1"`)
 			assert.Contains(t, out.String(), `"parent_tab_id":"open-parent"`)
@@ -1114,7 +1129,7 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 		persistent := agentLaunchReceipt{hubURL: "https://hub.example.test"}
 
 		var status *cli.ExitStatus
-		require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", replyWaitWaiting, time.Minute, persistent), &status)
+		require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, replyWaitWaiting, time.Minute, persistent), &status)
 		assert.Contains(t, out.String(), `"query_command":"leapmux --hub https://hub.example.test agent request-status a-1 req-1"`)
 		assert.Equal(t, "agent a-1 waits for an answer to a permission prompt; list it with \"leapmux --hub https://hub.example.test agent requests a-1\"\n"+
 			"disposition: in_progress (request_id: req-1)\n"+
@@ -1156,6 +1171,88 @@ func TestPersistentWorkerChannel_ReusesSingleChannelAndReconnectsOnDrop(t *testi
 	assert.Equal(t, 2, harness.channelOpens(), "dropped channel must trigger a single transparent reconnect")
 }
 
+func TestPersistentWorkerChannel_ConcurrentCallsShareOneOpen(t *testing.T) {
+	id := fullTestID("ag-concurrent-open")
+	w := newQueueWorker(queuedInput(inputAlpha, "Run tests", 1))
+	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows("worker-A")}, w)
+
+	client, err := control.NewClient(harness.url)
+	require.NoError(t, err)
+	ctx := testutil.WallClockContext(t)
+
+	// Case 1: two concurrent callers on a cold channel share one Noise_NK handshake,
+	// even if the first caller cancels while the handshake is still in flight.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	harness.onOpenChannel = func(openCtx context.Context) error {
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-openCtx.Done():
+			return openCtx.Err()
+		}
+	}
+	ch := newPersistentWorkerChannel(client, "worker-A")
+	defer ch.Close()
+
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	firstErr := make(chan error, 1)
+	go func() {
+		var queueResp leapmuxv1.ListAgentInputQueueResponse
+		firstErr <- ch.Call(firstCtx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+			&leapmuxv1.ListAgentInputQueueRequest{AgentId: id}, &queueResp)
+	}()
+	<-entered
+
+	secondErr := make(chan error, 1)
+	go func() {
+		var queueResp leapmuxv1.ListAgentInputQueueResponse
+		secondErr <- ch.Call(ctx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+			&leapmuxv1.ListAgentInputQueueRequest{AgentId: id}, &queueResp)
+	}()
+	for {
+		ch.mu.Lock()
+		joined := ch.opening != nil && ch.opening.waiters == 2
+		ch.mu.Unlock()
+		if joined {
+			break
+		}
+		require.NoError(t, ctx.Err())
+		runtime.Gosched()
+	}
+
+	cancelFirst()
+	require.ErrorIs(t, <-firstErr, context.Canceled)
+	close(release)
+	require.NoError(t, <-secondErr)
+	assert.Equal(t, 1, harness.channelOpens(), "concurrent calls on a cold channel must share one Noise_NK handshake")
+
+	// Case 2: when every waiting caller cancels, the shared open context cancels immediately.
+	enteredAll := make(chan struct{})
+	canceledAll := make(chan error, 1)
+	harness.onOpenChannel = func(openCtx context.Context) error {
+		close(enteredAll)
+		<-openCtx.Done()
+		canceledAll <- openCtx.Err()
+		return openCtx.Err()
+	}
+	chCanceled := newPersistentWorkerChannel(client, "worker-A")
+	defer chCanceled.Close()
+
+	soleCtx, cancelSole := context.WithCancel(ctx)
+	soleErr := make(chan error, 1)
+	go func() {
+		var queueResp leapmuxv1.ListAgentInputQueueResponse
+		soleErr <- chCanceled.Call(soleCtx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+			&leapmuxv1.ListAgentInputQueueRequest{AgentId: id}, &queueResp)
+	}()
+	<-enteredAll
+	cancelSole()
+	require.ErrorIs(t, <-soleErr, context.Canceled)
+	require.ErrorIs(t, <-canceledAll, context.Canceled)
+}
+
 func TestPersistentWorkerChannel_CallOnceDoesNotRetryOnDrop(t *testing.T) {
 	id := fullTestID("ag-callonce")
 	w := newQueueWorker(queuedInput(inputAlpha, "Run tests", 1))
@@ -1192,6 +1289,31 @@ func TestPersistentWorkerChannel_CallOnceDoesNotRetryOnDrop(t *testing.T) {
 		&leapmuxv1.EnqueueAgentInputRequest{AgentId: id, InputId: "in-after-close", Text: "mutate"}, &ack)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 2, harness.channelOpens())
+}
+
+// A command of an Automation can run for minutes, so its call has its own limit in place of the one of each other call, and
+// it does not take the timed lane of the tab socket.
+func TestPersistentWorkerChannel_CallForHasItsOwnLimit(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	startSpawnIPC(t, &recordingHub{}, heldAnswerDispatcher{release: release})
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc := peer.(*control.WorkerIPCClient)
+	capped := *ipc.HTTPClient
+	capped.Timeout = 50 * time.Millisecond
+	ipc.HTTPClient = &capped
+	ch := newPersistentWorkerChannel(ipc, "worker-A")
+	defer ch.Close()
+
+	call := func(limit time.Duration) error {
+		return ch.CallFor(t.Context(), limit, leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure, &leapmuxv1.ListAvailableShellsRequest{}, &leapmuxv1.ListAvailableShellsResponse{})
+	}
+	time.AfterFunc(4*capped.Timeout, func() { release <- struct{}{} })
+	require.NoError(t, call(time.Minute), "the timed lane gives up before the answer")
+	started := time.Now()
+	require.Error(t, call(100*time.Millisecond))
+	assert.Less(t, time.Since(started), defaultInnerRPCTimeout, "the limit of the call counts, and not the one of each other call")
 }
 
 func TestAwaitReply_RejectsUnexpectedReplyStep(t *testing.T) {
@@ -1253,7 +1375,7 @@ func TestAgentReplyResult_QuietLines(t *testing.T) {
 			State:     "waiting_for_user",
 			Replies:   []string{},
 		}
-		err := agentLaunchReplyEnded(p, res, "open-parent", "delegated", replyWaitWaiting, time.Minute, agentLaunchReceipt{})
+		err := agentLaunchReplyEnded(p, res, "open-parent", "delegated", nil, replyWaitWaiting, time.Minute, agentLaunchReceipt{})
 		var status *cli.ExitStatus
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, cli.ExitWaitEnded, status.Code)

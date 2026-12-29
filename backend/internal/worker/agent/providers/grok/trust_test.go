@@ -131,11 +131,11 @@ func workflowUpdated(t *testing.T, status string) []byte {
 
 // grokTrustWaitNote is the line that tells the reader why the trusted
 // configuration loads later.
-const grokTrustWaitNote = "status: Grok Build loads the configuration of the trusted workspace, such as its MCP servers, after the running turn and background tasks end."
+const grokTrustWaitNote = "status: Grok Build loads the configuration of the trusted working folder, such as its MCP servers, after the running turn and background tasks end."
 
 // grokTrustLoadedNote is the line that tells the reader that the trusted
 // configuration loaded after the reopen waited.
-const grokTrustLoadedNote = "status: Grok Build loaded the configuration of the trusted workspace."
+const grokTrustLoadedNote = "status: Grok Build loaded the configuration of the trusted working folder."
 
 // Grok Build 2.0 loads the MCP servers of a trusted repository only in a
 // session that opens after the trust, so the trust reopens the session under
@@ -300,11 +300,11 @@ func TestGrokTrustStatesAReopenThatFails(t *testing.T) {
 	}{
 		"a refused close": {
 			refused: acp.MethodSessionClose,
-			note:    "error: Grok Build could not load the configuration of the trusted workspace: close the session: json-rpc error -32603: refused. The session continues with its earlier configuration.",
+			note:    "error: Grok Build could not load the configuration of the trusted working folder: close the session: json-rpc error -32603: refused. The session continues with its earlier configuration.",
 		},
 		"a refused resume": {
 			refused: acp.MethodSessionResume,
-			note:    "error: Grok Build could not load the configuration of the trusted workspace: resume the closed session: json-rpc error -32603: refused. Restart the agent before sending another message.",
+			note:    "error: Grok Build could not load the configuration of the trusted working folder: resume the closed session: json-rpc error -32603: refused. Restart the agent before sending another message.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -349,4 +349,55 @@ func TestGrokTrustStatesNoFailureWhenTheAgentStops(t *testing.T) {
 	a.SetStoppedForTest(false)
 	syncPeer(t, a)
 	assert.Empty(t, reopenRequests(requests()))
+}
+
+// A run has nobody to ask, so its agent rejects the request at once and reports the
+// folder. Grok finds the trust of a linked worktree by itself and asks nothing
+// there, so a request is always about a repository that the user never trusted.
+func TestGrokRejectsTheTrustRequestOfARun(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		params map[string]any
+		want   string
+	}{
+		"the workspace":         {params: map[string]any{"sessionId": grokTestSession, "workspace": "/work/project", "cwd": "/work/run-1"}, want: "/work/project"},
+		"the working directory": {params: map[string]any{"sessionId": grokTestSession, "cwd": "/work/run-1"}, want: "/work/run-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// The proof changes nothing: Grok never asks about a repository that it trusts.
+			a, sink, requests := newGrokAgent(t, agent.Options{RunTrust: &agent.RunTrust{SameAs: "/work/project"}}, nil)
+			a.HandleOutput(frame(t, map[string]any{"id": 31, "method": contracts.GrokMethodFolderTrust, "params": tc.params}))
+			syncPeer(t, a)
+			assert.Empty(t, sink.PublishedControls(), "a run has nobody to ask")
+			assert.Equal(t, []string{`{"jsonrpc":"2.0","id":31,"result":{"outcome":"reject"}}`}, repliesOf(requests()))
+			assert.Equal(t, []agenttest.UntrustedFolder{{Path: tc.want, Configuration: []string{"Grok Build configuration"}}}, sink.UntrustedFolders())
+			assert.Empty(t, reopenRequests(requests()))
+		})
+	}
+}
+
+// An agent of a run still asks the user everything else.
+func TestGrokOfARunAsksItsOtherQuestions(t *testing.T) {
+	t.Parallel()
+	a, sink, requests := newGrokAgent(t, agent.Options{RunTrust: &agent.RunTrust{}}, nil)
+	a.HandleOutput(frame(t, map[string]any{
+		"id": 32, "method": contracts.GrokMethodAskUserQuestion,
+		"params": map[string]any{"sessionId": grokTestSession, "questions": []any{}},
+	}))
+	syncPeer(t, a)
+	assert.Len(t, sink.PublishedControls(), 1)
+	assert.Empty(t, repliesOf(requests()))
+	assert.Empty(t, sink.UntrustedFolders())
+}
+
+// repliesOf returns the frames that answer a request of Grok, in order.
+func repliesOf(requests []agenttest.RecordedRequest) []string {
+	var replies []string
+	for _, request := range requests {
+		if request.Method == "" {
+			replies = append(replies, request.Raw)
+		}
+	}
+	return replies
 }

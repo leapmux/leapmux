@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -513,4 +514,43 @@ func TestInputReplyIgnoresProviderUserMessageWithInputPrefix(t *testing.T) {
 		SELECT COUNT(*) FROM native_agent_inputs WHERE agent_id = ? AND agent_session_id = ? AND native_input_id = 'native-1'`,
 		agentID, sessionID).Scan(&retiredCount))
 	assert.Zero(t, retiredCount, "RetireNativeInputsAfterRestart must not retire non-queue user rows")
+}
+
+func TestInputOutcome_FailsForAStorageFaultAndNotForAMissingInput(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher := setupInputQueueRPCService(t)
+	ctx := t.Context()
+	const agentID, inputID = "agent-1", "accepted"
+	missing, err := svc.inputOutcome(ctx, agentID, inputID)
+	require.NoError(t, err)
+	assert.Zero(t, missing)
+
+	content, compression := msgcodec.Compress([]byte(`{"content":"accepted input"}`))
+	seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{
+		ID: inputID, AgentID: agentID, AgentSessionID: "session", NativeInputID: "native", Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		IdempotencyKey: inputqueue.InputRequestKeyPrefix + "fixture",
+		Content:        content, ContentCompression: compression, CreatedAt: sqltime.NewSQLiteTime(nowMillis()),
+	})
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, `UPDATE messages SET from_input_queue = 1 WHERE agent_id = ? AND id = ?`, agentID, inputID)
+	require.NoError(t, err)
+	accepted, err := svc.inputOutcome(ctx, agentID, inputID)
+	require.NoError(t, err)
+	assert.Equal(t, seq, accepted.Seq)
+	require.NotNil(t, accepted.Reply)
+	assert.Zero(t, accepted.Reply.GetOutcome(), "the turn did not end yet")
+
+	for _, fault := range []struct{ table, message string }{
+		{"native_agent_reply_turns", "failed to read the canonical input reply"},
+		{"native_agent_inputs", "agent input queue operation failed"},
+	} {
+		_, err = svc.DB.ExecContext(ctx, `ALTER TABLE `+fault.table+` RENAME TO broken_`+fault.table)
+		require.NoError(t, err)
+		_, err = svc.inputOutcome(ctx, agentID, inputID)
+		require.Error(t, err, fault.table)
+		writer := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+			&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, writer)
+		assert.Equal(t, fault.message, requireRejection(t, writer, codes.Internal).message)
+	}
 }

@@ -17,7 +17,7 @@ describe('TipOfTheDay', () => {
     const tip = SITE_TIPS.find(candidate => candidate.url === url)
     expect(tip).toBeDefined()
     render(() => <TipOfTheDay tip={tip} />)
-    expect(screen.getByTestId('launcher-tip')).toHaveTextContent('Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.')
+    expect(screen.getByTestId('launcher-tip')).toHaveTextContent('Click Scratch in the launcher to give an agent or a terminal a new folder for a quick experiment.')
     expect(screen.getByTestId('launcher-tip-link')).toHaveAttribute('href', url)
   })
 
