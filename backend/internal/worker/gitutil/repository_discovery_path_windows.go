@@ -49,6 +49,10 @@ func extendedWindowsPath(path string) string {
 	return "\\\\?\\" + path
 }
 
+// DirectoryGuard compares the paths that GetFinalPathNameByHandle reports
+// for the original and freshly opened handles with the saved native path.
+// On the Windows test volume, TestDirectoryGuardRejectsRecreatedDirectory
+// confirms that the old guard fails and a new one at the same path succeeds.
 func directoryFilePath(fd uintptr) (string, error) {
 	buf := make([]uint16, windows.MAX_PATH)
 	for {

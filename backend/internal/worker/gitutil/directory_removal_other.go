@@ -4,7 +4,8 @@ package gitutil
 
 import "os"
 
-// The native handle path already distinguishes a removed directory.
+// Only macOS uses a separate removal watch. Linux and Windows use their
+// native path checks. Other platforms return errNativePathUnavailable.
 type directoryRemovalWatch struct{}
 
 func (*directoryRemovalWatch) start(*os.File) error { return nil }

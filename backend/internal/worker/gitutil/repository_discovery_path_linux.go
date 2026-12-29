@@ -27,8 +27,9 @@ func directoryFilePath(fd uintptr) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Procfs appends this suffix after unlinking. A live entry can have
-	// the same literal suffix, so check the held descriptor's link count.
+	// Procfs appends " (deleted)" after unlinking. A live directory can
+	// literally end in that suffix, and a replacement can reuse that path.
+	// Check the held descriptor for zero links only to resolve this ambiguity.
 	if strings.HasSuffix(path, " (deleted)") {
 		var stat unix.Stat_t
 		if err := unix.Fstat(int(fd), &stat); err != nil {

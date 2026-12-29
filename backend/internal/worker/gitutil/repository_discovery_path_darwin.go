@@ -19,6 +19,8 @@ func openDirectoryFile(dir string) (*os.File, error) {
 
 // The descriptor returns the on-disk spelling of the directory, as getcwd
 // does when Git enters it. EvalSymlinks alone preserves a case or Unicode alias.
+// F_GETPATH can retain that spelling after removal, so DirectoryHandle
+// also checks the kqueue watch in directory_removal_darwin.go.
 func directoryFilePath(fd uintptr) (string, error) {
 	var path [unix.PathMax]byte
 	// F_GETPATH takes a buffer address through fcntl's integer argument.

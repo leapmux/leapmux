@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 )
 
-// DirectoryGuard checks a directory during one operation. A fresh lookup
-// checks the input route, while the held file detects a rename and copy.
+// DirectoryGuard protects one live operation. Removing a directory and
+// recreating it at the same path must invalidate the original guard.
+// A fresh lookup catches a redirected input path. The held handle lets
+// us check for a rename or removal even when the fresh path still matches.
 type DirectoryGuard struct {
 	handle    *DirectoryHandle
 	inputPath string
@@ -58,7 +60,8 @@ func (h *DirectoryHandle) File() *os.File { return h.file }
 
 func (h *DirectoryHandle) Close() error { return errors.Join(h.removal.close(), h.file.Close()) }
 
-// CurrentPath rejects a removed directory even if the OS still reports its old path.
+// CurrentPath checks the native path and any removal notification for this
+// handle. Marker directories need the same check even after a planned rename.
 func (h *DirectoryHandle) CurrentPath() (string, error) {
 	path, err := DirectoryFilePath(h.file)
 	if err != nil {
@@ -70,7 +73,8 @@ func (h *DirectoryHandle) CurrentPath() (string, error) {
 	return path, nil
 }
 
-// DirectoryFilePath reads the current native path of an open file or directory.
+// DirectoryFilePath reads the native path the OS reports for an open file
+// or directory. Use DirectoryHandle.CurrentPath to check for removal too.
 // Control keeps a concurrent close from recycling the descriptor during lookup.
 func DirectoryFilePath(file *os.File) (string, error) {
 	conn, err := file.SyscallConn()

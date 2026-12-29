@@ -9,10 +9,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// F_GETPATH and the link count can both stay unchanged after rmdir.
-// Watch the open directory itself so reusing its path cannot validate an
-// earlier approval. One kqueue serves all live handles, including the
-// three directories per review in each of the two review stores.
+// After rmdir, F_GETPATH can still report the old path and st_nlink can
+// stay nonzero. A replacement then passes both path checks. Use kqueue
+// to observe deletion or revocation of the original open directory.
+// Sharing one queue costs one extra descriptor across both review stores.
 var directoryRemovals struct {
 	sync.Mutex
 	queue   int
