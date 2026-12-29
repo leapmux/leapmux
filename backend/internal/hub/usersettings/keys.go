@@ -810,6 +810,15 @@ var (
 			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
 		})
 
+	KeyShowDevtoolsReminders = settings.NewKey[bool](contracts.SettingKeyShowDevtoolsReminders).
+					WithDefault(contracts.SettingShowDevtoolsRemindersDefault).
+					WithUI(settings.UIMeta{
+			Category: "devtools",
+			Title:    "Show setup reminders",
+			Summary:  "show a reminder when developer tools need setup or repair",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
 	KeyShowComposerStatusBar = settings.NewKey[bool](contracts.SettingKeyShowComposerStatusBar).
 					WithDefault(contracts.SettingShowComposerStatusBarDefault).
 					WithUI(settings.UIMeta{
@@ -891,6 +900,7 @@ func descriptors() []settings.Descriptor {
 		KeyExpandAgentThoughts,
 		KeyShowHiddenMessages,
 		KeySteerOnSend,
+		KeyShowDevtoolsReminders,
 		KeyShowComposerStatusBar,
 		KeyDirectoryPickerShowHidden,
 		KeyConfirmUntrustedLinks,

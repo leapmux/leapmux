@@ -100,10 +100,10 @@ A chat opens, and the agent starts to read files. The left sidebar shows a new w
 
 A worktree is a second folder of the same repository, on its own branch. LeapMux creates it beside your repository, in `<repository>-worktrees/explore`.
 
-Two things can ask for your answer:
+You may see two prompts.
 
 - **An approval prompt above the message box:** An agent can ask before it runs a command or changes a file. Click **Allow** or **Deny**. See [Permissions and Approvals](/docs/agents/permissions/).
-- **A bar at the top of LeapMux Desktop:** It offers tools for use outside LeapMux. Click **Not Now**. You can [set them up later](/docs/cli/developer-tools/).
+- **A banner at the top of the workspace:** You can ignore this reminder and [set up the developer tools later](/docs/cli/developer-tools/).
 
 ### Start the second agent
 

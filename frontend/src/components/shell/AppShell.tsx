@@ -30,7 +30,7 @@ import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
+import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
@@ -46,7 +46,7 @@ import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
 import { dismissNotificationToast, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
-import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
+import { DevtoolsInvitation } from '~/components/shell/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
@@ -3655,7 +3655,13 @@ export const AppShell: Component = () => {
   )
 
   // Keep the invitation owned by the shell while its active workspace changes.
-  const invitation = isTauriApp() && <DevtoolsInvitation ready={shellChromeVisible() && centerReady() && isWorkspaceRoute()} />
+  const invitation = (
+    <DevtoolsInvitation
+      ready={shellChromeVisible() && centerReady() && isWorkspaceRoute()}
+      workers={workerSection.workers()}
+      isConnected={id => workerStreamStatus.isReady(id) && workerOnline.isOnline(id)}
+    />
+  )
 
   const MobileShellLayer = () => (
     <MobileLayout

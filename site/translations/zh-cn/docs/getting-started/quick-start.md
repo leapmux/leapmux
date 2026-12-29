@@ -3,7 +3,7 @@ title: "快速入门"
 description: "大约 5 分钟即可安装好 LeapMux，并让两个编程智能体在各自的 git worktree 中并排运行。然后审查更改并完成工作。"
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: d82ee18048c9429e44106b50ad876cd67498749c
 ---
 
 大约 5 分钟，您就可以安装好 LeapMux，并在同一个仓库中并排运行两个编程智能体。随后，您可以审查一项更改并完成工作。每个智能体都在自己的文件夹和分支中工作，因此两个智能体不会覆盖彼此的文件。
@@ -101,10 +101,10 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
 
 worktree 是同一仓库的另一个文件夹，使用自己的分支。LeapMux 会在仓库旁边的 `<repository>-worktrees/explore` 中创建它。
 
-有两处可能需要您作出回应：
+此时可能会出现两种提示。
 
 - **消息输入框上方的审批请求：**\ 智能体在运行命令或更改文件之前可能会询问您。点击 **Allow** 或 **Deny**。请参阅[权限与审批](/docs/agents/permissions/)。
-- **LeapMux Desktop 顶部的提示栏：**\ 它提供可在 LeapMux 之外使用的工具。点击 **Not Now**。您可以[稍后再设置这些工具](/docs/cli/developer-tools/)。
+- **工作空间顶部的提示栏：**\ 可以忽略此提醒，[稍后再设置开发者工具](/docs/cli/developer-tools/)。
 
 ### 启动第二个智能体 {#start-the-second-agent}
 

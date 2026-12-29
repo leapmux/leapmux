@@ -18,9 +18,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/devtools"
-	desktop "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/stretchr/testify/assert"
@@ -62,25 +60,11 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				return &App{ctx: t.Context(), setup: devtools.New(devtools.Config{CommandSource: source}), connection: &desktopConnection{ctx: t.Context(), proxy: proxy}}
 			}
 			app := newDesktop()
-			// This must use the native dispatch table, including its request
-			// ID and session checks, before reaching the shared invitation.
-			claimWithID := func(app *App, id string, frameID uint64) bool {
+			inspect := func(app *App) *pb.DevtoolsStatus {
 				t.Helper()
-				var out bytes.Buffer
-				session := NewRPCSession(app, bytes.NewReader(nil), &out, nil)
-				session.dispatch(t.Context(), &desktop.Request{
-					Id: frameID, RequestId: id, ExpectedSessionBinding: nativeBinding(app.connection.proxy.jar),
-					Method: &desktop.Request_ClaimSetupSuggestion{ClaimSetupSuggestion: &desktop.ClaimSetupSuggestionRequest{}},
-				}, nil)
-				frame, err := ReadFrame(&out)
+				resp, err := app.GetDevtools(t.Context(), nativeBinding(app.connection.proxy.jar), &pb.GetDevtoolsRequest{})
 				require.NoError(t, err)
-				reply := frame.GetResponse()
-				require.Empty(t, reply.GetError())
-				require.NotNil(t, reply.GetClaimSetupSuggestion())
-				return reply.GetClaimSetupSuggestion().GetClaimed()
-			}
-			claim := func(app *App) bool {
-				return claimWithID(app, uuid.NewString(), 1)
+				return resp.GetStatus()
 			}
 			terminalHint := func() bool {
 				t.Helper()
@@ -130,13 +114,11 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 			switch test {
 			case "terminal first":
 				require.True(t, terminalHint())
-				assert.False(t, claim(app))
-			case "desktop first":
-				id := uuid.NewString()
-				require.True(t, claimWithID(app, id, 1))
-				require.True(t, claimWithID(app, id, 2), "retry after the first reply is lost")
-				assert.False(t, claim(app))
+				assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, inspect(app).GetAgents().GetState())
 				assert.False(t, terminalHint())
+			case "desktop first":
+				assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, inspect(app).GetTerminal().GetState())
+				assert.True(t, terminalHint())
 			case "configured in desktop":
 				binding := nativeBinding(app.connection.proxy.jar)
 				on := true
@@ -148,7 +130,7 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				require.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, reply.GetStatus().GetAgents().GetState())
 				assert.False(t, terminalHint())
 				restarted := newDesktop()
-				assert.False(t, claim(restarted))
+				assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, inspect(restarted).GetAgents().GetState())
 			}
 		})
 	}

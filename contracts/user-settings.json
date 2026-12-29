@@ -71,6 +71,7 @@
     "expandAgentThoughts": { "protoKey": "expand_agent_thoughts", "kind": "bool", "default": true },
     "showHiddenMessages": { "protoKey": "show_hidden_messages", "kind": "bool", "default": false },
     "steerOnSend": { "protoKey": "steer_on_send", "kind": "bool", "default": true },
+    "showDevtoolsReminders": { "protoKey": "show_devtools_reminders", "kind": "bool", "default": true },
     "showComposerStatusBar": { "protoKey": "show_composer_status_bar", "kind": "bool", "default": true },
     "directoryPickerShowHidden": { "protoKey": "directory_picker_show_hidden", "kind": "bool", "default": true },
     "confirmUntrustedLinks": { "protoKey": "confirm_untrusted_links", "kind": "bool", "default": true },

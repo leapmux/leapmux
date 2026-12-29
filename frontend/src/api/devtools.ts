@@ -15,8 +15,9 @@ import { formatErrorMessage } from '~/lib/errors'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { isCurrentLocalWorker } from '~/lib/sshGateways'
+import { isDesktopApp } from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { desktopSetup, getCapabilities, isTauriApp, localWorkerId } from './platformBridge'
+import { desktopSetup, getCapabilities, localWorkerId } from './platformBridge'
 import { workerSystem } from './workerRpc'
 
 export type { DevtoolsStatus, SetupMachine }
@@ -45,7 +46,7 @@ export function devtoolsClient(workerId?: string): DevtoolsClient {
   if (workerId === '')
     throw new Error(VERIFY_MACHINE)
   if (workerId === undefined) {
-    if (!isTauriApp())
+    if (!isDesktopApp())
       throw new Error('Open LeapMux Desktop to reach this computer.')
     return {
       get: (req = {}, opts) => desktopSetup.getDevtools(req, opts),
@@ -61,7 +62,7 @@ export function devtoolsClient(workerId?: string): DevtoolsClient {
 }
 
 export function canonicalRouteForWorker(workers: readonly Worker[], workerId: string): string {
-  if (isTauriApp() && isCurrentLocalWorker(workers, workerId))
+  if (isDesktopApp() && isCurrentLocalWorker(workers, workerId))
     return 'desktop'
   return workerId
 }
@@ -105,21 +106,42 @@ export async function inspectMachine(machine: SetupMachine, signal: AbortSignal,
   return { ...inspected, status, os: status.os || inspected.os }
 }
 
+export function desktopSetupMachine(): SetupMachine | undefined {
+  return isDesktopApp()
+    ? { route: 'desktop', label: 'This computer', os: '', online: true, loading: true }
+    : undefined
+}
+
+export function workerSetupMachines(workers: readonly Worker[]) {
+  const caps = isDesktopApp()
+    ? getCapabilities()
+    : undefined
+  const currentLocalId = caps && localWorkerId(caps)
+  const machines: SetupMachine[] = []
+  const localWorkerAliasIds: string[] = []
+  for (const w of workers) {
+    if (w.id && (w.id === currentLocalId || (caps?.localSolo && w.autoRegistered))) {
+      localWorkerAliasIds.push(w.id)
+      continue
+    }
+    machines.push({
+      route: w.id,
+      workerId: w.id,
+      label: `Worker ${machines.length + 1}`,
+      os: '',
+      online: w.online,
+      loading: w.online,
+    })
+  }
+  return { machines, localWorkerAliasIds }
+}
+
 export async function inspectMachines(
   signal: AbortSignal,
   onUpdate?: (state: SetupDiscovery) => void,
   passive = false,
 ): Promise<SetupDiscovery> {
-  const desktop = isTauriApp()
-  let desktopMachine: SetupMachine | undefined = desktop
-    ? {
-        route: 'desktop',
-        label: 'This computer',
-        os: '',
-        online: true,
-        loading: true,
-      }
-    : undefined
+  let desktopMachine = desktopSetupMachine()
   let remoteMachines: SetupMachine[] = []
   let localWorkerAliasIds: string[] | undefined
   let listingError: string | undefined
@@ -149,37 +171,12 @@ export async function inspectMachines(
   const workerJob = (async () => {
     try {
       const workers = await listAllWorkers(signal)
-      const caps = desktop
-        ? getCapabilities()
-        : undefined
-      const currentLocalId = caps
-        ? localWorkerId(caps)
-        : ''
-      const nextRemote: SetupMachine[] = []
-      const nextExcluded: string[] = []
-      for (const w of workers) {
-        const isLocal = desktop && Boolean(w.id) && (
-          (currentLocalId !== '' && w.id === currentLocalId)
-          || (Boolean(caps?.localSolo) && w.autoRegistered)
-        )
-        if (isLocal) {
-          nextExcluded.push(w.id)
-          continue
-        }
-        nextRemote.push({
-          route: w.id,
-          workerId: w.id,
-          label: `Worker ${nextRemote.length + 1}`,
-          os: '',
-          online: w.online,
-          loading: w.online,
-        })
-      }
-      localWorkerAliasIds = nextExcluded
-      remoteMachines = nextRemote
+      const listing = workerSetupMachines(workers)
+      localWorkerAliasIds = listing.localWorkerAliasIds
+      remoteMachines = listing.machines
       publish()
       await mapWithConcurrency(
-        nextRemote.map((machine, index) => ({ machine, index })),
+        remoteMachines.map((machine, index) => ({ machine, index })),
         4,
         async ({ machine, index }) => {
           remoteMachines[index] = await inspectMachine(machine, signal, passive)

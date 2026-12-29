@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const banner = style({
@@ -7,6 +8,7 @@ export const banner = style({
   'alignItems': 'center',
   'gap': 'var(--space-2)',
   'minHeight': '32px',
+  'flexShrink': 0,
   'padding': 'var(--space-1) var(--space-3)',
   'color': 'var(--foreground)',
   'background': 'var(--primary-subtle)',
@@ -42,6 +44,7 @@ export const icon = style({
 
 export const copy = style({
   minWidth: 0,
+  overflowWrap: 'anywhere',
 })
 
 export const errorCopy = style({
@@ -82,3 +85,22 @@ export const dismissButton = style({
     },
   },
 })
+
+export const dismissDialog = style({
+  '@media': {
+    [`(min-width: ${breakpoints.md}px)`]: { width: '736px' },
+  },
+})
+
+export const dismissActions = style([
+  actionsFooter,
+  {
+    '@media': {
+      [`(max-width: ${breakpoints.md - 1}px)`]: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+      },
+      '(max-width: 479px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+    },
+  },
+])

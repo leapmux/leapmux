@@ -21,14 +21,14 @@ import {
 import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
-import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -38,6 +38,109 @@ async function openDevtools(page: Page) {
   await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
   return panel
 }
+
+test('pauses reminders on this device for 24 hours across reloads without changing the switch', setupFixtureRequired, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+  await expect(dialog).toContainText('24 hours')
+  const before = await page.evaluate(() => Date.now())
+  await dialog.getByRole('button', { name: 'Remind Me Later' }).click()
+  await expect(invitation).toBeHidden()
+  const day = 24 * 60 * 60 * 1000
+  const after = await page.evaluate(() => Date.now())
+  await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'devtoolsRemindersPausedUntil')).toBeGreaterThanOrEqual(before + day)
+  await page.reload()
+  await openDevtools(page)
+  await expect(preferenceScopeChip(page, 'devtools.reminders')).toHaveText(/Account default/)
+  await expect(page.getByRole('switch', { name: 'Show setup reminders' })).toBeChecked()
+  expect(await getBrowserPrefValue(page, leapmuxServer.adminUserId, 'devtoolsRemindersPausedUntil')).toBeLessThanOrEqual(after + day)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('devtools')).toBeHidden()
+  await expect(invitation).toBeHidden()
+})
+
+test('confirms account-wide dismissal on mobile and restores setup reminders on the web', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  await invitation.getByRole('button', { name: 'Review…' }).click()
+  await expect(page.getByTestId('devtools-detail')).toBeVisible()
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(invitation).toBeVisible()
+  const dismiss = invitation.getByRole('button', { name: 'Dismiss' })
+  await dismiss.click()
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+  await expect(dialog.getByRole('button', { name: 'Turn Off on This Device' })).toBeVisible()
+  await expect(dialog).toContainText('devices that use the account default')
+  await expect(dialog).toContainText('Preferences → Developer Tools → Show setup reminders')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(invitation).toBeVisible()
+  await dismiss.click()
+  const saved = page.waitForResponse(response => response.url().endsWith('/UpdateUserSetting') && response.ok())
+  await dialog.getByRole('button', { name: 'Turn Off for Account' }).click()
+  await saved
+  await expect(invitation).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.reload()
+  const panel = await openDevtools(page)
+  await expect(toggle).not.toBeChecked()
+  await expect(invitation).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(invitation).toBeVisible()
+})
+
+test('keeps dismissal on this device until the user restores the account default', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  const chip = preferenceScopeChip(page, 'devtools.reminders')
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+  await expect(dialog.getByRole('button', { name: 'Turn Off for Account' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Turn Off on This Device' }).click()
+  await expect(invitation).toBeHidden()
+  await page.reload()
+
+  await openDevtools(page)
+  await expect(chip).toHaveText(/This device/)
+  await expect(toggle).not.toBeChecked()
+  await expect(invitation).toBeHidden()
+  await setPreferenceScope(page, 'devtools.reminders', 'account')
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+  await expect(invitation).toBeVisible()
+})
+
+test('removes an enabled device override when turning off reminders for the account', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
+  await openDevtools(page)
+  await setPreferenceScope(page, 'devtools.reminders', 'device')
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeHidden()
+
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+  await expect(dialog).toContainText('removes the reminder override on this device')
+  await dialog.getByRole('button', { name: 'Turn Off for Account' }).click()
+  await expect(invitation).toBeHidden()
+  await page.reload()
+  await openDevtools(page)
+  await expect(preferenceScopeChip(page, 'devtools.reminders')).toHaveText(/Account default/)
+  await expect(toggle).not.toBeChecked()
+})
 
 test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
   const windows = process.platform === 'win32'
@@ -453,7 +556,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
 
   let terminalOn = false
   let agentsOn = false
-  let claimCalls = 0
   let setCalls = 0
 
   const buildStatus = () => create(DevtoolsStatusSchema, {
@@ -495,10 +597,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
     }),
   })
 
-  await page.exposeFunction('claimFixtureSetupSuggestion', () => {
-    claimCalls++
-    return claimCalls === 1
-  })
   await page.exposeFunction('fixtureDesktopSetupCommand', (cmd: string, args: number[]) => {
     const input = Uint8Array.from(args)
     if (cmd === 'get_developer_tools') {
@@ -531,11 +629,9 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   await page.addInitScript(({ sessionHeader, localWorkerId }) => {
     const win = window as unknown as Window & {
       __TAURI_INVOKE__?: (cmd: string, args: Uint8Array, options?: { headers?: Record<string, string> }) => Promise<unknown>
-      claimFixtureSetupSuggestion: () => Promise<boolean>
       fixtureDesktopSetupCommand: (cmd: string, args: number[]) => Promise<number[]>
     }
     const setupCommands = new Set([
-      'claim_setup_suggestion',
       'get_developer_tools',
       'set_developer_tools',
       'diff_developer_skills',
@@ -573,12 +669,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
             build_info: { version: '0.0.0-e2e', branch: 'main' },
             launch_visibility: 'normal',
           }
-        case 'claim_setup_suggestion': {
-          const claimed = await win.claimFixtureSetupSuggestion()
-          return new Uint8Array(claimed
-            ? [8, 1]
-            : []).buffer
-        }
         case 'get_developer_tools':
         case 'set_developer_tools':
         case 'diff_developer_skills':
@@ -635,6 +725,18 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   await expect(panel.getByTestId('devtools-row-desktop')).toBeVisible()
   await expect(panel.getByTestId(`devtools-row-${workerId}`)).toHaveCount(0)
   await expect(panel.getByTestId('devtools-detail')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(invitation).toBeHidden()
 
-  await finishCleanup([])
+  // The local installation is healthy. Only a connected Worker can trigger the reminder now.
+  const remote = await startDevtoolsWorker(leapmuxServer, 'Remote')
+  try {
+    await expect(invitation.getByRole('button', { name: 'Review…' })).toBeVisible()
+    await remote.stop()
+    await expect(invitation).toBeHidden()
+  }
+  finally {
+    await remote.dispose()
+  }
 })

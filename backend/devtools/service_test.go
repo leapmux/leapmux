@@ -546,7 +546,7 @@ func TestServiceDeepReviewRegressions(t *testing.T) {
 		assert.Empty(t, res.Status.Agents.Notes)
 	})
 
-	t.Run("WRAPPERS-4 UpdateWorkerSkills and ClaimDesktopSuggestion use Host.saveState", func(t *testing.T) {
+	t.Run("WRAPPERS-4 UpdateWorkerSkills and PresentCLISuggestion use Host.saveState", func(t *testing.T) {
 		t.Parallel()
 		h, _ := newTestHost(t)
 		calls := 0
@@ -555,7 +555,7 @@ func TestServiceDeepReviewRegressions(t *testing.T) {
 			calls++
 			return orig(a, st)
 		}
-		claimed, err := h.ClaimDesktopSuggestion(t.Context())
+		claimed, err := h.PresentCLISuggestion(t.Context(), func() error { return nil })
 		require.NoError(t, err)
 		assert.True(t, claimed)
 		assert.Equal(t, 1, calls)

@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: b98f7560ccfefd1ee72c7a57bfa798635c3c8532
+source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -117,6 +117,14 @@ composer 是聊天下方的消息输入框。
 
 - **Terminal：**\ `leapmux` 命令和 shell 补全，供您自己的终端使用。LeapMux 中的终端无需此开关即可使用该命令。
 - **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用于教您的智能体使用 LeapMux。它们可在 LeapMux 标签页和您自己的终端中使用。
+
+您的账户默认开启 **Show setup reminders**。如果已连接的机器上有开发者工具需要设置或修复，LeapMux 就会显示提示栏。点击提示栏上的 ×，可以暂停或关闭提醒。
+
+- 选择 **Remind Me Later** 后，此设备上的提示栏会隐藏 24 小时。重新加载页面或重启应用不会重新计时。开关状态也不会改变。
+- 选择 **Turn Off on This Device** 只会关闭此设备上的提醒。
+- 选择 **Turn Off for Account** 会更改账户默认值，并清除此设备上的单独设置。其他设备上单独设置的提醒选项保持不变。
+
+如果已关闭提醒，重新开启 **Show setup reminders** 即可恢复提醒。
 
 **Developer Tools** 旁边的圆点表示某台机器上有内容需要修复。打开该类别即可查看。[设置开发者工具](/docs/cli/developer-tools/)介绍了设置和修复方法。
 

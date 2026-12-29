@@ -19,6 +19,7 @@ import {
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+  SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
   SETTING_KEY_SHOW_HIDDEN_MESSAGES,
   SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
@@ -493,6 +494,15 @@ export const browserSettings: BrowserSettingDecl[] = [
     control: { kind: 'custom', id: 'agents' },
     sentinel: 'nullable',
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'devtools.reminders',
+    protoKey: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
+    label: 'Show setup reminders',
+    help: 'Show a banner when developer tools need setup or repair on a connected machine.',
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.showDevtoolsReminders),
   },
   {
     id: 'devtools.setup',

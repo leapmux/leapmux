@@ -21,6 +21,15 @@ func registerDevtools(d ownerOnlyRegistrar, svc *Service) {
 
 func setupRPC[Req, Resp proto.Message](svc *Service, run func(*devtools.Host, context.Context, Req) (Resp, error)) func(context.Context, channel.Caller, Req, channel.ResponseWriter) {
 	return func(ctx context.Context, _ channel.Caller, req Req, sender channel.ResponseWriter) {
+		// The first status check can arrive while startup replaces outdated files.
+		if !svc.setupStartupReady() {
+			select {
+			case <-svc.SetupStartupDone():
+			case <-ctx.Done():
+				sendSetupError(sender, ctx.Err())
+				return
+			}
+		}
 		resp, err := run(svc.newSetupHost(), ctx, req)
 		if err != nil {
 			sendSetupError(sender, err)

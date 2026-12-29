@@ -17,9 +17,15 @@ function createAttention(signal: AbortSignal) {
   const [byDestination, setByDestination] = createSignal<ReadonlyMap<string, DestinationAttention>>(new Map())
   const foregroundRoutes = new Set<string>()
   const foregroundDestinations = new Set<string>()
+  const observers = new Set<(machines: SetupMachine[], complete: boolean) => void>()
+  function observe(listener: (machines: SetupMachine[], complete: boolean) => void) {
+    observers.add(listener)
+    return () => observers.delete(listener)
+  }
   let listed = false
   let passive: Promise<void> | undefined
   signal.addEventListener('abort', () => {
+    observers.clear()
     foregroundRoutes.clear()
     foregroundDestinations.clear()
     setByDestination(new Map())
@@ -111,6 +117,10 @@ function createAttention(signal: AbortSignal) {
   function replace(machines: SetupMachine[], complete: boolean) {
     if (signal.aborted)
       return
+    // The reminder needs the latest check, including failures. The repair
+    // dot keeps previously verified issues until a successful check clears them.
+    for (const listener of observers)
+      listener(machines, complete)
     setByDestination((current) => {
       const next = new Map(current)
       let changed = false
@@ -146,7 +156,7 @@ function createAttention(signal: AbortSignal) {
   }
 
   function check(read: () => Promise<SetupMachine[]>) {
-    if (!signal.aborted && !listed && !passive) {
+    if (!signal.aborted && !observers.size && !listed && !passive) {
       const flight = read().then((machines) => {
         if (!listed && !signal.aborted) {
           setByDestination((current) => {
@@ -180,7 +190,7 @@ function createAttention(signal: AbortSignal) {
     }
     return cachedRoutes
   }
-  return { routes, record, replace, check }
+  return { routes, record, replace, check, observe }
 }
 
 const sessions = new WeakMap<AbortSignal, ReturnType<typeof createAttention>>()

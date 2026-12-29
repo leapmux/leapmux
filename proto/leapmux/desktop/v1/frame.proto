@@ -80,9 +80,8 @@ message Request {
     NotifyOsSessionLockedRequest notify_os_session_locked = 50;
     leapmux.v1.DiffWorkerSkillsRequest diff_developer_skills = 51;
     EndDesktopSessionRequest end_desktop_session = 52;
-    ClaimSetupSuggestionRequest claim_setup_suggestion = 53;
-    WakeLocalWorkerReconnectRequest wake_local_worker_reconnect = 54;
-    SetLocalWorkerRefuseCallsRequest set_local_worker_refuse_calls = 55;
+    WakeLocalWorkerReconnectRequest wake_local_worker_reconnect = 53;
+    SetLocalWorkerRefuseCallsRequest set_local_worker_refuse_calls = 54;
   }
 }
 
@@ -210,12 +209,6 @@ message ConnectDistributedRequest {
   string hub_url = 1;
 }
 
-message ClaimSetupSuggestionRequest {}
-
-message ClaimSetupSuggestionResponse {
-  bool claimed = 1;
-}
-
 message EndDesktopSessionRequest {
   string expected_session_binding = 1;
 }
@@ -304,9 +297,8 @@ message Response {
     ForgetSshHostCredentialsResponse forget_ssh_host_credentials = 33;
     leapmux.v1.DiffWorkerSkillsResponse diff_developer_skills = 34;
     EndDesktopSessionResponse end_desktop_session = 35;
-    ClaimSetupSuggestionResponse claim_setup_suggestion = 36;
-    WakeLocalWorkerReconnectResponse wake_local_worker_reconnect = 37;
-    SetLocalWorkerRefuseCallsResponse set_local_worker_refuse_calls = 38;
+    WakeLocalWorkerReconnectResponse wake_local_worker_reconnect = 36;
+    SetLocalWorkerRefuseCallsResponse set_local_worker_refuse_calls = 37;
   }
 }
 

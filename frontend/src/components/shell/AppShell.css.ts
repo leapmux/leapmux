@@ -173,7 +173,7 @@ export const mobileShell = style({
 })
 
 /**
- * Everything below the tab bar: the tile pane and editor in flow, with the
+ * The setup reminder, tile pane and editor flow below the tab bar, with the
  * drawers and the sheet scrim layered absolutely on top. Owns a stacking
  * context (`z-index: 1`) so its overlays stay BELOW the bar (`z-index: 100`):
  * the bar paints above an open drawer on purpose, keeping its toggles

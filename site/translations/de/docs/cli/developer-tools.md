@@ -3,7 +3,7 @@ title: "Entwicklertools einrichten"
 description: "Installieren, reparieren und entfernen Sie den Befehl leapmux, seine Shell-Vervollständigung und die Agent Skills auf jedem Rechner, per App oder leapmux setup."
 type: docs
 weight: 2
-source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
+source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 ---
 
 Die Entwicklertools sind der Befehl `leapmux` für Ihr eigenes Terminal und die Agent Skills für Ihre Agents. Diese Seite zeigt, wie Sie die Tools installieren, reparieren und entfernen. LeapMux installiert sie für Ihr Konto auf einem Rechner:
@@ -15,6 +15,10 @@ Die Entwicklertools sind der Befehl `leapmux` für Ihr eigenes Terminal und die 
 
 ## In der App installieren {#install-them-in-the-app}
 
+LeapMux prüft jeden Rechner, sobald er eine Verbindung herstellt. Standardmäßig erscheint ein Banner, wenn mindestens einer der beiden Schalter deaktiviert ist oder die Tools repariert werden müssen. Das gilt auch, wenn Dateien fehlen oder veraltet sind. LeapMux überspringt Rechner, die offline oder nicht erreichbar sind.
+
+Wählen Sie **Review…**, um den betroffenen Rechner unter **Preferences → Developer Tools** anzuzeigen. Wenn LeapMux Desktop **Set Up** anbietet, können Sie damit die fehlenden Tools auf diesem Computer in einem Schritt aktivieren. Sie können die [Erinnerungen an die Einrichtung deaktivieren](/docs/preferences/settings/#developer-tools), ohne die Tools zu ändern.
+
 1. Öffnen Sie **Preferences → Developer Tools**. Die Liste zeigt Ihre Worker, also die Rechner, auf denen Agents für Sie laufen. LeapMux Desktop zeigt außerdem den Computer, den Sie gerade verwenden.
 2. Aktivieren Sie **Terminal**, **Coding agents** oder beide Schalter für einen Rechner. Bei mehreren Rechnern erledigen Sie das mit **Turn On Terminal for All** und **Turn On Coding Agents for All** für alle Rechner.
 3. Öffnen Sie auf diesem Rechner ein neues Terminalfenster und führen Sie `leapmux --version` aus.
@@ -22,7 +26,7 @@ Die Entwicklertools sind der Befehl `leapmux` für Ihr eigenes Terminal und die 
 {{< screenshot src="preferences-devtools" alt="Die Seite Developer Tools mit einer Zeile für einen Linux-Rechner und einer Zeile für einen Windows-Rechner. Jede Zeile hat die Schalter Terminal und Coding agents, und die Windows-Zeile zeigt 1 issue und die Schaltfläche Fix (1)." caption="Jeder Rechner hat eine eigene Zeile. Die Schaltfläche Fix erscheint, wenn ein Schalter aktiviert ist und etwas repariert werden muss." >}}
 
 - **Reparieren:** **Fix** repariert einen Schalter, und **Fix All** repariert alles. Eine Zahl auf der Schaltfläche gibt an, wie viele Dateien LeapMux ersetzt. LeapMux speichert zuvor eine Kopie jeder dieser Dateien, und **Changes** listet die Kopien auf.
-- **Aktualisieren:** LeapMux aktualisiert seine Dateien bei jedem Start. Wenn Sie später einen weiteren Agent installieren, klicken Sie auf **Fix**, um die Skills zum Ordner dieses Agents hinzuzufügen.
+- **Aktualisieren:** LeapMux Desktop und jeder Worker aktualisieren beim Start jeweils ihre eigenen Tools. Wenn **Coding agents** aktiviert ist, aktualisieren sie die von LeapMux verwalteten Skills. Kopien, die Sie bearbeitet haben, bleiben erhalten. Wenn Sie später einen weiteren Agent installieren, klicken Sie auf **Fix**, um die Skills zum Ordner dieses Agents hinzuzufügen.
 - **Entfernen:** Deaktivieren Sie einen Schalter. LeapMux entfernt seine Dateien und behält diejenigen, die Sie geändert haben.
 - **Shell-Start:** LeapMux fügt der Startdatei Ihrer Shell eine Zeile hinzu. Um diese Startzeile zu sehen, öffnen Sie in der Liste den Eintrag eines Rechners und wählen Sie **Show Startup Line** aus. Wenn Sie die Startzeile löschen, fügt LeapMux sie nur dann wieder hinzu, wenn Sie **Add It Back** auswählen. Für Fish fügt LeapMux stattdessen Dateien hinzu.
 

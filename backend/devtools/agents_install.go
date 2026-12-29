@@ -28,7 +28,6 @@ type agentsInspection struct {
 	status          *pb.SetupCapabilityStatus
 	resolvableNotes map[string]skillTargetRef
 	installedSkills int
-	anyInstalled    bool
 }
 
 type skillLocation struct {
@@ -145,9 +144,6 @@ func (h *Host) inspectAgentsWithOptions(ctx context.Context, a Account, state Ac
 		}
 		status.SkillTargets = append(status.SkillTargets, loc.dir)
 		for _, row := range rows {
-			if row.State != skills.StateNotInstalled {
-				out.anyInstalled = true
-			}
 			if row.State == skills.StateUpToDate || row.State == skills.StateOutdated || row.State == skills.StateModified {
 				installed[row.Name] = true
 			}
