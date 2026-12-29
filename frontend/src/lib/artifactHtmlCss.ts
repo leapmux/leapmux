@@ -1,3 +1,4 @@
+import type { StyleTarget } from './artifactHtmlSelectors'
 import { identityToken, lengthValue, paint, splitCssArgs, transformValue } from './artifactHtmlSyntax'
 
 export const maxStyleValueLength = 240
@@ -172,6 +173,8 @@ function isColorMixValue(value: string, allowVars: boolean): boolean {
   const args = splitCssArgs(inner, ',')
   if (!args || args.length !== 3 || !colorMixSpace.test(args[0]!))
     return false
+  const checkPercent = (token: string) => colorMixPercent.test(token)
+    || (allowVars && isCssVarRef(token, fallback => colorMixPercent.test(fallback)))
   const checkBasePaint = (token: string) => isLiteralPaint(token)
     || (allowVars && isCssVarRef(token, isLiteralPaint))
   for (let i = 1; i <= 2; i++) {
@@ -183,8 +186,8 @@ function isColorMixValue(value: string, allowVars: boolean): boolean {
         return false
     }
     else {
-      const firstIsPct = colorMixPercent.test(tokens[0]!) && checkBasePaint(tokens[1]!)
-      const secondIsPct = checkBasePaint(tokens[0]!) && colorMixPercent.test(tokens[1]!)
+      const firstIsPct = checkPercent(tokens[0]!) && checkBasePaint(tokens[1]!)
+      const secondIsPct = checkBasePaint(tokens[0]!) && checkPercent(tokens[1]!)
       if (!firstIsPct && !secondIsPct)
         return false
     }
@@ -192,8 +195,19 @@ function isColorMixValue(value: string, allowVars: boolean): boolean {
   return true
 }
 
+// Preserve RGB channels and replace only the alpha of a literal or variable color.
+function isRelativeRgb(value: string, allowVars: boolean): boolean {
+  const parts = /^rgb\(from (.+) r g b *\/ *((?:\d{1,3}(?:\.\d{1,5})?|\.\d{1,5})%?)\)$/u.exec(value)
+  if (!parts)
+    return false
+  const base = parts[1]!
+  const alpha = parts[2]!
+  return Number.parseFloat(alpha) <= (alpha.endsWith('%') ? 100 : 1)
+    && (isLiteralPaint(base) || (allowVars && isCssVarRef(base, isLiteralPaint)))
+}
+
 function isPaintValue(value: string, allowVars: boolean): boolean {
-  if (isLiteralPaint(value) || isColorMixValue(value, allowVars))
+  if (isLiteralPaint(value) || isColorMixValue(value, allowVars) || isRelativeRgb(value, allowVars))
     return true
   return allowVars && isCssVarRef(value, fallback => isLiteralPaint(fallback) || isColorMixValue(fallback, false))
 }
@@ -307,8 +321,6 @@ function isBackgroundValue(value: string): boolean {
 function isShadowValue(value: string, allowVars: boolean, allowInset: boolean): boolean {
   if (value === 'none')
     return true
-  if (allowVars && isCssVarRef(value, fallback => isShadowValue(fallback, false, allowInset)))
-    return true
   const shadows = splitCssArgs(value, ',')
   if (!shadows || shadows.length === 0 || shadows.length > 3)
     return false
@@ -319,6 +331,8 @@ function isShadowValue(value: string, allowVars: boolean, allowInset: boolean): 
     ? 4
     : 3
   return shadows.every((shadow) => {
+    if (allowVars && isCssVarRef(shadow, fallback => isShadowValue(fallback, false, allowInset)))
+      return true
     const tokens = splitCssArgs(shadow, ' ')
     if (!tokens || tokens.length < 2 || tokens.length > maxTokens)
       return false
@@ -610,7 +624,10 @@ function isFlexFlowShorthand(value: string): boolean {
 }
 
 const enumStyles: Readonly<Record<string, readonly string[]>> = {
+  'container-type': ['normal', 'inline-size'],
+  '-webkit-box-orient': ['horizontal', 'vertical'],
   'display': [
+    '-webkit-box',
     'block',
     'inline',
     'inline-block',
@@ -741,14 +758,6 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'dotted',
     'dashed',
     'wavy',
-  ],
-  'vertical-align': [
-    'baseline',
-    'middle',
-    'top',
-    'bottom',
-    'text-top',
-    'text-bottom',
   ],
   'font-style': ['normal', 'italic', 'oblique'],
   'font-kerning': ['auto', 'normal', 'none'],
@@ -995,6 +1004,11 @@ function isAllowedMediaFeature(raw: string): boolean {
   return false
 }
 
+/** Unnamed width queries only. The renderer supplies a preview-specific container name. */
+export function allowProjectionContainerQuery(value: string): boolean {
+  return value.length <= 160 && /\bwidth\b/iu.test(value) && isAllowedMediaFeature(value)
+}
+
 export function allowProjectionMediaQuery(value: string): boolean {
   const trimmed = value.trim()
   if (trimmed.length === 0 || trimmed.length > 160 || trimmed.toLowerCase().includes('url('))
@@ -1024,8 +1038,11 @@ export function allowProjectionMediaQuery(value: string): boolean {
 
 function allowCustomPropertyValue(value: string): boolean {
   const lower = value.toLowerCase()
-  if (lower.includes('var(') || lower.includes('url(') || backgroundAttachment.test(value.trim()))
+  if (lower.includes('url(') || backgroundAttachment.test(value.trim()))
     return false
+  // The dependency check runs on the complete document, after declaration validation.
+  if (lower.includes('var('))
+    return isCssVarRef(value, allowCustomPropertyValue) || isPaintValue(value, true) || isShadowValue(value, true, true)
   return isPaintValue(value, false)
     || isLiteralLength(value)
     || isShadowValue(value, false, true)
@@ -1160,6 +1177,10 @@ const customPropertyValidators: Readonly<Record<string, (value: string) => boole
   'border-right-color': isPaintOrVar,
   'border-bottom-color': isPaintOrVar,
   'border-left-color': isPaintOrVar,
+  'border-block-start-color': isPaintOrVar,
+  'border-block-end-color': isPaintOrVar,
+  'border-inline-start-color': isPaintOrVar,
+  'border-inline-end-color': isPaintOrVar,
   'border-block-color': isPaintOrVar,
   'border-inline-color': isPaintOrVar,
   'outline-color': isPaintOrVar,
@@ -1186,7 +1207,10 @@ const customPropertyValidators: Readonly<Record<string, (value: string) => boole
   'box-shadow': isBoxShadowDecl,
   'text-shadow': isTextShadowDecl,
   'font-family': isFontFamilyDecl,
-  'font-weight': isFontWeight,
+  'font-weight': value => isFontWeight(value) || isCssVarRef(value, isFontWeight),
+  'vertical-align': value => /^(?:baseline|middle|top|bottom|text-top|text-bottom|sub|super)$/iu.test(value)
+    || (lengthValue.test(value) && /(?:px|em|%|vh|vw|ch)$/u.test(value)) || value === '0',
+  '-webkit-line-clamp': value => value === 'none' || /^[1-9]\d?$/u.test(value),
   'font-size': isFontSize,
   'font-variant-numeric': isNumericVariant,
   'text-decoration': isTextDecoration,
@@ -1231,7 +1255,9 @@ export function isKnownProjectionProperty(property: string): boolean {
     || Object.hasOwn(customPropertyValidators, property)
 }
 
-export function allowProjectionDeclaration(property: string, value: string): boolean {
+export function allowProjectionDeclaration(property: string, value: string, target: StyleTarget = 'element'): boolean {
+  if (property === 'content')
+    return target === 'decoration' && (value === '""' || value === '\'\'')
   if (value === '' || value.length > maxStyleValueLength)
     return false
   if (customPropertyName.test(property))

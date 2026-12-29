@@ -1,4 +1,6 @@
+import type { AgentInfoCardProps } from './AgentInfoCard'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { TabStatusView } from '~/lib/tabStatus'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { RepoGitView } from '~/stores/repoGit'
 import { create } from '@bufbuild/protobuf'
@@ -6,6 +8,8 @@ import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createStore } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { tabDetails } from '~/stores/tab.helpers'
 import { formatAgentSessionIdForDisplay, useAgentInfoCard } from './AgentInfoCard'
 
 // Side-effect imports: register the Claude and Pi plugins so the session-id
@@ -13,7 +17,7 @@ import { formatAgentSessionIdForDisplay, useAgentInfoCard } from './AgentInfoCar
 import './providers/claude/plugin'
 import './providers/pi/plugin'
 
-function InfoCardContent(props: { agent?: AgentInfo, agentSessionInfo?: AgentSessionInfo, branchName?: string, gitView?: RepoGitView, homeDir?: string, workerName?: string }) {
+function InfoCardContent(props: AgentInfoCardProps) {
   const { infoHoverCardContent } = useAgentInfoCard(props)
   return <div>{infoHoverCardContent()}</div>
 }
@@ -24,6 +28,31 @@ function agent(provider: AgentProvider, sessionId: string): AgentInfo {
     agentSessionId: sessionId,
   } as AgentInfo
 }
+
+describe('agent info card tab status', () => {
+  it('shows the full status with optional progress and removes it on clear', () => {
+    const [state, setState] = createStore<{ tabStatus?: TabStatusView | undefined }>({})
+    const details = () => tabDetails({ id: 'a', workspaceId: 'ws', type: TabType.AGENT, tabStatus: state.tabStatus }, 0)
+    render(() => <InfoCardContent tabDetails={details()} gitView={{ modified: true } as RepoGitView} />)
+    expect(screen.queryByTestId('info-row-tab-status')).toBeNull()
+    setState('tabStatus', { text: 'Checking files', tone: 'neutral', progressPercent: undefined })
+    const row = screen.getByTestId('info-row-tab-status')
+    expect(within(row).getByText('Status')).toBeVisible()
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Git status')
+    const badge = within(row).getByTestId('tab-status')
+    expect(badge).toHaveTextContent('Checking files')
+    expect(badge).toHaveAttribute('data-variant', 'secondary')
+    expect(within(badge).queryByRole('progressbar')).toBeNull()
+    for (const [progressPercent, tone, variant] of [[0, 'warning', 'warning'], [42, 'error', 'danger'], [100, 'success', 'success']] as const) {
+      setState('tabStatus', { text: 'Checking files', tone, progressPercent })
+      expect(badge).toHaveAttribute('data-variant', variant)
+      expect(within(badge).getByRole('progressbar')).toHaveAttribute('aria-valuenow', String(progressPercent))
+      expect(within(badge).getByTestId('tab-status-value')).toHaveTextContent(`${progressPercent}%`)
+    }
+    setState('tabStatus', undefined)
+    expect(screen.queryByTestId('info-row-tab-status')).toBeNull()
+  })
+})
 
 describe('agent info card worker row', () => {
   // AgentInfo carries no worker name. The panel reads it from the worker store

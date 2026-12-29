@@ -444,6 +444,8 @@ export const infoRow = style({
 })
 
 export const infoLabel = style({
+  // Match the first line of a wrapped value. Copy buttons stay centered in the row.
+  alignSelf: 'flex-start',
   fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-bold)',
   color: 'var(--muted-foreground)',
@@ -469,6 +471,18 @@ export const infoPathValue = style({
 export const infoAheadBehind = style({
   flexShrink: 0,
   whiteSpace: 'nowrap',
+})
+
+export const infoTabCard = style({
+  width: 'max-content',
+  maxWidth: 'min(28rem, calc(100vw - var(--space-4) * 2))',
+  whiteSpace: 'normal',
+})
+
+export const infoTabTitle = style({
+  fontSize: 'var(--text-chrome)',
+  color: 'var(--foreground)',
+  overflowWrap: 'anywhere',
 })
 
 export const infoValueText = style({

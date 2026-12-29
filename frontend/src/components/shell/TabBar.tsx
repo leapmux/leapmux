@@ -48,6 +48,7 @@ import { bindTabRowTapHandlers, createTabTapController, isEmbeddedRowControl } f
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
+import { useAgentTabHover } from './agentTabHover'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
@@ -60,7 +61,7 @@ import { TileActionsMenu } from './TileActionsMenu'
 import { focusTabBarAfterClose } from './tileLifecycle'
 import { UserMenuItems } from './UserMenuItems'
 
-const TabBarTooltip: Component<{ text: string, children: JSX.Element }> = tipProps => (
+const TabBarTooltip: Component<{ text: string | undefined, children: JSX.Element }> = tipProps => (
   <Tooltip text={tipProps.text}>
     <span class={styles.tooltipTrigger}>
       {tipProps.children}
@@ -463,6 +464,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const details = createMemo(() => tabDetails(tab(), props.childCount(tab())))
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
+    const bindHover = useAgentTabHover(tab, details, surface.layout, () =>
+      isClosing() || !!row?.isActiveDraggable || renameSession.editingKey() === tabKey(tab())
+      || (surface.layout === 'sheet' && props.mobile?.overlay() !== 'sheet'))
     // Suppress the trailing click that fires on pointerup after a drag. On the
     // mobile sheet and touch-grip drags this prevents selecting the dropped tab
     // or closing the sheet; on desktop strips it avoids duplicate click handling
@@ -489,6 +493,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       <div
         ref={(el) => {
           dnd?.setRowEl(el)
+          bindHover?.(el)
           // Node registration only — activation is on the guarded body and
           // the grip above, never attached wholesale: a touch press on the
           // row must not reach the drag sensor at all.
@@ -561,7 +566,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               })}
             >
               {renderTabIcon(tab, isClosing)}
-              <TabTooltip details={details()}>
+              <TabTooltip details={details()} disabled={!!bindHover}>
                 <span
                   class={surface.layout === 'strip' ? styles.tabText : styles.sheetRowLabel}
                   classList={terminalStatusClassList(terminalDisplayStatus(tab(), props.isWorkerStreamOnline))}
@@ -578,14 +583,14 @@ export const TabBar: Component<TabBarProps> = (props) => {
           <InlineRenameInput session={renameSession} item={tab()} class={styles.tabEditInput} testId="tab-rename-input" />
         </Show>
         <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
-        <TabStatusBadge details={details()} layout={surface.layout} />
+        <TabStatusBadge details={details()} layout={surface.layout} disableTooltip={!!bindHover} />
         <Show when={tab().hasNotification || tab().pinned || canCloseTab(props.archived, tab())}>
           <span class={styles.tabTrailingSlot}>
             <Show when={tab().hasNotification}>
               <NotificationDot testId="tab-notification" class={styles.tabTrailingResting} />
             </Show>
             <Show when={tab().pinned}>
-              <TabBarTooltip text="Pinned">
+              <TabBarTooltip text={bindHover ? undefined : 'Pinned'}>
                 <PinnedMarker class={styles.tabPin} testId="tab-pin" />
               </TabBarTooltip>
             </Show>

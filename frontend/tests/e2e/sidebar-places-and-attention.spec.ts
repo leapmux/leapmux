@@ -17,7 +17,7 @@ import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRo
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
-  test('renders flat checkout, folder, and viewers places, cross-repo child pill, and rejects viewer parents', async ({
+  test('renders flat checkout, folder, and viewers places, a cross-repo child button, and rejects viewer parents', async ({
     page,
     authenticatedWorkspace,
     leapmuxServer,
@@ -103,9 +103,20 @@ test.describe('unified flat places and needs attention section', () => {
         .filter({ hasText: 'flat-places-secondary' }),
     ).toHaveCount(0)
 
-    // Cross-repo child carries an interactive ChildContextPill showing its own checkout.
+    // A child in another checkout keeps its own menu beside the tab icon.
     const childRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(childShell.id)}:visible`)
-    await expect(childRow.getByTestId('tab-tree-child-context-pill')).toContainText('flat-places-secondary')
+    const location = childRow.getByTestId('tab-tree-child-context')
+    await expect(location).toHaveText('')
+    await expect(location).toHaveAccessibleName(/flat-places-secondary/u)
+    await page.mouse.move(0, 0)
+    await test.info().attach('child-checkout', { body: await childRow.screenshot(), contentType: 'image/png' })
+    await location.hover()
+    await expect(page.getByRole('tooltip')).toContainText('flat-places-secondary')
+    await location.click()
+    await expect(childRow.getByRole('menuitem', { name: 'Switch to Branch…' })).toBeVisible()
+    await expect(artifactTab).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Escape')
+    await page.mouse.move(0, 0)
 
     const parentRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(parentShell.id)}:visible`)
     const workspace = workspaceRow(page, workspaceId)
@@ -116,7 +127,10 @@ test.describe('unified flat places and needs attention section', () => {
     const titleLeft = await x(workspace.getByTestId('workspace-title'))
     expect(await x(primaryCheckout.getByTestId('checkout-label')) - titleLeft).toBe(20)
     expect(await x(parentRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(36)
-    expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52)
+    expect(await x(location) - titleLeft).toBe(52)
+    const locationBox = (await location.boundingBox())!
+    expect(locationBox.width).toBeLessThanOrEqual(24)
+    expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52 + locationBox.width + 4)
 
     // Give the repository and branch exactly enough space for both strings.
     const label = primaryCheckout.getByTestId('checkout-label')

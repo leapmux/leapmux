@@ -2689,7 +2689,7 @@ describe('WorkspaceTabTree tab status', () => {
 
   // A status changes without changing the tree's structure, so the row must
   // follow it in place, the way it follows a title.
-  it('follows a status that is set and cleared on a live row', () => {
+  it('keeps space for the notification dot when a status appears and clears', () => {
     const [status, setStatus] = createSignal<Tab['tabStatus']>(undefined)
     // Rendered here rather than through renderTabs: solid/reactivity rejects an
     // accessor handed to a plain helper.
@@ -2699,6 +2699,7 @@ describe('WorkspaceTabTree tab status', () => {
         tabs={[
           {
             ...makeTab(TabType.AGENT, 'a1', 'Builder'),
+            hasNotification: true,
             tabStatus: status(),
           } as Tab,
         ]}
@@ -2711,12 +2712,15 @@ describe('WorkspaceTabTree tab status', () => {
     ))
     const leaf = () => screen.getByTestId('tab-tree-leaf')
     expect(within(leaf()).queryByTestId('tab-status')).toBeNull()
+    expect(leaf().className).toContain(rowWithRestingAction)
 
     setStatus({ text: 'Waiting for review', progressPercent: undefined, tone: 'warning' })
     expect(within(leaf()).getByTestId('tab-status-text')).toHaveTextContent('Waiting for review')
+    expect(leaf().className).toContain(rowWithRestingAction)
 
     setStatus(undefined)
     expect(within(leaf()).queryByTestId('tab-status')).toBeNull()
+    expect(leaf().className).toContain(rowWithRestingAction)
   })
 })
 
@@ -3040,7 +3044,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     expect(onCloseTabs.mock.calls[0]?.[0].map((t: Tab) => t.id)).toEqual(['art-top'])
   })
 
-  it('renders a cross-context ChildContextPill on child tabs in another checkout', () => {
+  it('shows an icon button before the title when a child uses another checkout', () => {
     seedRepo('w1', '/repo/main', { branch: 'main', originUrl: 'https://github.com/o/app.git' })
     seedRepo('w1', '/repo/feat', { branch: 'feat', originUrl: 'https://github.com/o/app.git' })
     renderTree(() => (
@@ -3063,14 +3067,17 @@ describe('WorkspaceTabTree unified flat places', () => {
         onTabClick={() => {}}
         isLocalWorkerFn={() => false}
         isWorkerStreamOnline={() => true}
-        workspaceId="ws-pill"
+        workspaceId="ws-child-context"
       />
     ))
 
     // Root-anchored: only the root's checkout renders as a Place header.
     expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(1)
-    const pill = screen.getByTestId('tab-tree-child-context-pill')
-    expect(pill.textContent).toContain('feat')
+    const button = screen.getByTestId('tab-tree-child-context')
+    expect(button).toHaveAccessibleName(/app · feat/u)
+    expect(button.textContent).toBe('')
+    expect(within(button).getByTestId('branch-icon')).toBeVisible()
+    expect(button.compareDocumentPosition(screen.getByText('Child')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('hides Open child tab in the context menu of viewer tabs', () => {
@@ -4043,7 +4050,7 @@ it('marks working agent and terminal icons in WorkspaceTabTree and updates in pl
   expect(rowFor('t-prog').querySelector('[data-working="true"]')).toBeNull()
 })
 
-it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses duplicate icons on ChildContextPill, and includes Worker names in directory tooltips', () => {
+it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses duplicate icons on the child location button, and includes Worker names in directory tooltips', () => {
   vi.useFakeTimers()
   workerInfoStore.applyIdentity('w1', { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.ORANGE })
   workerInfoStore.applyIdentity('w2', { name: 'Studio Mac', icon: 'os:macos', color: WorkerColor.TEAL })
@@ -4121,29 +4128,33 @@ it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses dup
     // Root tab inherits w1 from its DirectoryPlaceRow -> no WorkerIcon on root tab.
     expect(rowFor('root-w1').querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(0)
 
-    // Cross-Worker child on w2 shows w2's icon ONCE (on TabRefIcons), NOT duplicated inside ChildContextPill.
+    // Cross-Worker child on w2 shows w2's icon ONCE (on TabRefIcons), NOT duplicated inside the child location button.
     const childRow = rowFor('child-w2')
     expect(childRow.querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(1)
-    const childPill = within(childRow).getByTestId('tab-tree-child-context-pill')
-    expect(childPill.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    const locationButton = within(childRow).getByTestId('tab-tree-child-context')
+    expect(locationButton.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    expect(locationButton.textContent).toBe('')
+    expect(locationButton).toHaveAccessibleName(/notes/u)
+    const workerIcon = within(childRow).getByTestId('worker-icon')
+    expect(workerIcon.compareDocumentPosition(locationButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     // Grandchild on w2 inherits w2 from child-w2 -> no repeated WorkerIcon.
     expect(rowFor('grand-w2').querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(0)
 
-    // Grandchild back on w1 differs from parent child-w2 -> shows w1's WorkerIcon (once, not duplicated on pill).
+    // Grandchild back on w1 differs from parent child-w2 -> shows w1's WorkerIcon (once, not duplicated on the location button).
     const grandW1Row = rowFor('grand-w1')
     const grandW1Icons = grandW1Row.querySelectorAll('[data-testid="worker-icon"]')
     expect(grandW1Icons).toHaveLength(1)
     expect(grandW1Icons[0]!.getAttribute('data-worker-icon')).toBe('os:linux')
 
-    // DirectoryPlaceRow tooltip and directory ChildContextPill tooltip both include the Worker name.
+    // Both the folder row and the child location button identify the Worker in their tooltips.
     const dirRow = screen.getByTestId('tab-tree-directory-group')
     const dirTooltip = hoverForTooltip(dirRow.querySelector(`.${labelWithStats}`)!)
     expect(dirTooltip?.textContent).toContain('/srv/notes (GPU Box)')
     unhoverTooltip(dirRow.querySelector(`.${labelWithStats}`)!)
 
-    const pillTooltip = hoverForTooltip(childPill)
-    expect(pillTooltip?.textContent).toContain('/Users/dev/notes (Studio Mac)')
+    const locationTooltip = hoverForTooltip(locationButton)
+    expect(locationTooltip?.textContent).toContain('/Users/dev/notes (Studio Mac)')
   }
   finally {
     workerInfoStore.removeName('w1')

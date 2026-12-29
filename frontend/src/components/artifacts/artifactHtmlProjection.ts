@@ -1,8 +1,9 @@
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
-import type { AllowedDeclaration, AttributeValue, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
+import type { AllowedDeclaration, PreviewTreePayload, ProjectionControlValue, ProjectionEvent, ProjectionPatch } from '~/lib/artifactHtmlProtocol'
 import type { UntrustedLinkConfirm, UntrustedLinkPolicy } from '~/lib/untrustedLinks'
 import { MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
 import { isAnimationKeyword } from '~/lib/artifactHtmlCss'
+import { gradientPaintId, isGradient } from '~/lib/artifactHtmlGradients'
 import { BODY_PROJECTION_NODE_ID, classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
 import { base64ToUint8Array } from '~/lib/base64'
 import { LOCAL_LINK_ATTRIBUTE, tooltipPathForLocalLink } from '~/lib/localLinks'
@@ -13,7 +14,7 @@ import { inspectArtifactRaster } from './artifactRasterSource'
 
 const namespace = 'http://www.w3.org/2000/svg'
 const projectionEvents = ['click', 'input', 'change'] as const
-const pausedAnimations = '* { animation-play-state: paused !important; transition: none !important; }'
+const pausedAnimations = '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; }'
 const ARTIFACT_FRAGMENT_ATTRIBUTE = 'data-artifact-fragment'
 const baseProjectionStyles = [
   'img { max-width: 100%; height: auto; }',
@@ -109,7 +110,7 @@ function writeStaticAttribute(node: Element, name: string, value: string | numbe
 
 export function mountArtifactHtmlProjection(
   shadow: ShadowRoot,
-  tree: { nodes: readonly ProjectionNode[], bodyAttributes?: readonly AttributeValue[] | undefined, style: readonly ProjectionStyle[], keyframes: readonly ProjectionKeyframes[] },
+  tree: Pick<PreviewTreePayload, 'nodes' | 'bodyAttributes' | 'bodyDeclarations' | 'style' | 'keyframes'>,
   scope: string,
   sendInput: InputHandler,
   options: ArtifactHtmlProjectionOptions = {},
@@ -140,33 +141,48 @@ export function mountArtifactHtmlProjection(
     }
     return value
   }
-  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}${rule.important
-    ? ' !important'
-    : ''}`).join(';')
+  // Authored IDs cannot start with a hyphen. Keep these IDs private to each mount.
+  const gradientId = (id: string) => `-${scope}-gradient-${id}`
+  // Use a private name so a container outside the preview cannot match a query.
+  const containerName = `${scope}-container`
+  const applyInlineStyle = (element: HTMLElement | SVGElement, declarations: readonly AllowedDeclaration[]) => {
+    for (const declaration of declarations) {
+      element.style.setProperty(declaration.property, cssValue(declaration), declaration.important ? 'important' : '')
+      if (declaration.property === 'container-type')
+        element.style.containerName = containerName
+    }
+  }
+  if (tree.bodyDeclarations)
+    applyInlineStyle(surface, tree.bodyDeclarations)
+  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map((rule) => {
+    const declaration = `${rule.property}:${cssValue(rule)}${rule.important ? ' !important' : ''}`
+    return rule.property === 'container-type' ? `${declaration};container-name:${containerName}` : declaration
+  }).join(';')
   const cssRules: string[] = []
-  let activeMedia: string | undefined
-  let activeMediaBlocks: string[] = []
-  const flushMedia = () => {
-    if (activeMedia !== undefined && activeMediaBlocks.length > 0)
-      cssRules.push(`@media ${activeMedia}{${activeMediaBlocks.join('')}}`)
-    activeMedia = undefined
-    activeMediaBlocks = []
+  let activeCondition: string | undefined
+  let blocks: string[] = []
+  const flushBlocks = () => {
+    if (activeCondition !== undefined)
+      cssRules.push(`${activeCondition}{${blocks.join('')}}`)
+    blocks = []
   }
   for (const rule of tree.style) {
+    const condition = rule.container !== undefined
+      ? `@container ${containerName} ${rule.container}`
+      : rule.media !== undefined
+        ? `@media ${rule.media}`
+        : undefined
+    if (condition !== activeCondition) {
+      flushBlocks()
+      activeCondition = condition
+    }
     const block = `${rule.selector}{${cssDeclarations(rule.declarations)}}`
-    if (rule.media === undefined) {
-      flushMedia()
+    if (condition === undefined)
       cssRules.push(block)
-    }
-    else {
-      if (rule.media !== activeMedia) {
-        flushMedia()
-        activeMedia = rule.media
-      }
-      activeMediaBlocks.push(block)
-    }
+    else
+      blocks.push(block)
   }
-  flushMedia()
+  flushBlocks()
   const steps = tree.keyframes.map(rule => `@keyframes ${keyframes.get(rule.name)}{${rule.steps.map(step => `${step.percent}%{${cssDeclarations(step.declarations)}}`).join('')}}`)
   stylesheet.textContent = `${baseProjectionStyles}\n${cssRules.join('\n')}\n${steps.join('\n')}`
   motion.textContent = options.reducedMotion
@@ -231,7 +247,12 @@ export function mountArtifactHtmlProjection(
         element.setAttribute('src', url)
         continue
       }
-      writeStaticAttribute(element, attribute.name, attribute.value)
+      if (attribute.name === 'id' && isGradient(item.tag)) {
+        element.id = gradientId(String(attribute.value))
+        continue
+      }
+      const gradient = gradientPaintId(attribute.name, attribute.value)
+      writeStaticAttribute(element, attribute.name, gradient ? `url(#${gradientId(gradient)})` : attribute.value)
     }
     if (authoredTitle && localAnchors.length > 0 && localAnchors.at(-1)?.element === element)
       localAnchors.at(-1)!.authoredTitle = true
@@ -244,15 +265,7 @@ export function mountArtifactHtmlProjection(
     }
     if (element instanceof HTMLOptionElement && element.hasAttribute('selected'))
       element.selected = true
-    for (const declaration of item.declarations) {
-      element.style.setProperty(
-        declaration.property,
-        cssValue(declaration),
-        declaration.important
-          ? 'important'
-          : '',
-      )
-    }
+    applyInlineStyle(element, item.declarations)
     parent.appendChild(element)
     nodes.set(item.id, element)
     elementIds.set(element, item.id)

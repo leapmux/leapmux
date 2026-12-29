@@ -321,6 +321,43 @@ describe('CarouselBlock', () => {
     expect(setBlockUiState).toHaveBeenCalledTimes(callsBeforeUnmount)
   })
 
+  it('pages once per horizontal wheel gesture and leaves vertical scroll, zoom, and nested scrollers alone', () => {
+    vi.useFakeTimers()
+    const { container } = render(() => (
+      <CarouselBlock
+        slides={[htmlSlide('<pre>Wide</pre>'), htmlSlide('Two'), htmlSlide('Three')]}
+        open={false}
+        blockKey="wheel"
+      />
+    ))
+    const track = container.querySelector<HTMLElement>('[data-carousel-track]')!
+    const wide = container.querySelector('pre')!
+    wide.style.overflowX = 'auto'
+    Object.defineProperty(wide, 'scrollWidth', { value: 600 })
+    stubClientWidth(wide, () => 200)
+    const wheel = (target: HTMLElement, deltaX: number, deltaY = 0, ctrlKey = false) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX, deltaY })
+      // The happy-dom WheelEvent constructor discards modifier keys.
+      Object.defineProperty(event, 'ctrlKey', { value: ctrlKey })
+      target.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(wheel(wide, 120)).toBe(false)
+    expect(wheel(track, 100, 200)).toBe(false)
+    expect(wheel(track, 120, 0, true)).toBe(false)
+    expect(wheel(track, 30)).toBe(true)
+    expect(container).toHaveTextContent('1 / 3')
+    wheel(track, 75)
+    wheel(track, 200)
+    expect(container).toHaveTextContent('2 / 3')
+    vi.advanceTimersByTime(300)
+    wheel(track, 120)
+    expect(container).toHaveTextContent('3 / 3')
+    vi.advanceTimersByTime(300)
+    wheel(track, -120)
+    expect(container).toHaveTextContent('2 / 3')
+  })
+
   it('locks active-slide height immediately in standalone views, collapses inactive slides until initialSettled on chat rows, handles async Slide 0 readiness, resizes deferred slides, and permanently latches initialSettled', async () => {
     installControllableResizeObserver()
 
@@ -590,7 +627,7 @@ describe('CarouselBlock', () => {
     visible.unmount()
   })
 
-  it('opens Expand Dialog inside a Portal with readiness stripped, filters HTML and Mermaid source live, dismisses on local link click, and jumps inline carousel on Go to slide', async () => {
+  it('shares one slide across expansion, finds HTML and Mermaid slides, and dismisses on local links', async () => {
     const onLocalActivate = vi.fn()
     const localCtx = makeLocalLinkContext({ onActivate: onLocalActivate })
     const { readiness, dispose } = createRoot(disposeRoot => ({
@@ -618,55 +655,43 @@ describe('CarouselBlock', () => {
       await Promise.resolve()
       expect(readiness.pending()).toBe(false)
 
-      // Hold Mermaid worker while opening Expand dialog to prove dialog strips parent readiness.
       const hold = holdWorkerReplies('lib/mermaidWorker.ts')
+      const next = container.querySelector('button[aria-label="Next Slide"]')!
+      fireEvent.click(next)
       fireEvent.click(container.querySelector('button[aria-label="Expand Slides"]')!)
-
       const dialog = screen.getByTestId('carousel-expand-dialog')
       expect(container.contains(dialog)).toBe(false)
       expect(readiness.pending()).toBe(false)
       await hold.release()
-
-      expect(dialog.textContent).toContain('3 of 3 slides')
-      const searchInput = dialog.querySelector('input[placeholder="Search slides…"]') as HTMLInputElement
-      const slide2CardBefore = dialog.querySelector('section[aria-label="Slide 2 of 3"]')
-
-      // Matches HTML slide text via `hidden` filtering without unmounting/remounting slide cards.
-      fireEvent.input(searchInput, {
-        target: { value: 'Beta details' },
-      })
+      const active = () => dialog.querySelector('[data-carousel-slide]:not([inert])')
+      expect(active()).toHaveTextContent('Beta details')
+      expect(dialog.querySelector('button[aria-label="Expand Slides"]')).toBeNull()
+      expect(dialog.querySelector('input')).toBeNull()
+      expect(dialog.querySelectorAll('[aria-label="Slide navigation"] button')).toHaveLength(3)
+      fireEvent.click(dialog.querySelector('button[aria-label="Previous Slide"]')!)
+      expect(active()).toHaveTextContent('Alpha overview')
+      expect(container.textContent).toContain('1 / 3')
+      fireEvent.click(dialog.querySelector('button[aria-label="Search Slides"]')!)
+      const searchInput = dialog.querySelector('input[type="search"]')!
+      fireEvent.input(searchInput, { target: { value: 'Beta details' } })
       expect(dialog.textContent).toContain('1 of 3 slides')
-      const visibleAfterBeta = dialog.querySelectorAll('section[aria-label^="Slide "]:not([hidden])')
-      expect(visibleAfterBeta).toHaveLength(1)
-      expect(visibleAfterBeta[0]).toBe(slide2CardBefore)
-      expect(visibleAfterBeta[0]?.textContent).toContain('Beta details')
-      expect(dialog.querySelector('section[aria-label="Slide 1 of 3"]')?.hasAttribute('hidden')).toBe(true)
-      expect(dialog.querySelector('section[aria-label="Slide 3 of 3"]')?.hasAttribute('hidden')).toBe(true)
-
-      // Matches Mermaid source keyword.
-      fireEvent.input(searchInput, {
-        target: { value: 'UNIQUE_MERMAID_TOKEN' },
-      })
-      expect(dialog.textContent).toContain('1 of 3 slides')
-
-      // Zero matches shows "0 of 3 slides".
-      fireEvent.input(searchInput, {
-        target: { value: 'NO_SUCH_TERM_XYZ' },
-      })
+      expect(active()).toHaveTextContent('Beta details')
+      fireEvent.input(searchInput, { target: { value: 'NO_SUCH_TERM_XYZ' } })
       expect(dialog.textContent).toContain('0 of 3 slides')
-
-      // Filter back to slide 3 and click "Go to slide" -> closes dialog and jumps inline carousel to 3 / 3.
-      fireEvent.input(searchInput, {
-        target: { value: 'unique_mermaid_token' },
-      })
-      fireEvent.click(screen.getByRole('button', { name: 'Go to Slide' }))
-      expect(screen.queryByTestId('carousel-expand-dialog')).toBeNull()
+      expect(active()).toHaveTextContent('Beta details')
+      fireEvent.input(searchInput, { target: { value: 'unique_mermaid_token' } })
+      expect(dialog.textContent).toContain('1 of 3 slides')
+      expect(active()).toHaveAttribute('data-carousel-slide', '2')
+      fireEvent.input(searchInput, { target: { value: 'a' } })
+      fireEvent.keyDown(searchInput, { key: 'Enter' })
+      expect(active()).toHaveTextContent('Alpha overview')
+      fireEvent.keyDown(searchInput, { key: 'Enter', shiftKey: true })
+      expect(active()).toHaveAttribute('data-carousel-slide', '2')
+      fireEvent.keyDown(searchInput, { key: 'Escape' })
+      expect(dialog.querySelector('input')).toBeNull()
       expect(container.textContent).toContain('3 / 3')
-
-      // Re-open dialog and click local link on Slide 1 -> dismisses dialog and activates local link.
-      fireEvent.click(container.querySelector('button[aria-label="Expand Slides"]')!)
-      const reopened = screen.getByTestId('carousel-expand-dialog')
-      const localLink = reopened.querySelector(`[${LOCAL_LINK_ATTRIBUTE}="./guide.md"]`)!
+      fireEvent.click(dialog.querySelector('button[aria-label="Go to Slide 1"]')!)
+      const localLink = dialog.querySelector(`[${LOCAL_LINK_ATTRIBUTE}="./guide.md"]`)!
       fireEvent.click(localLink)
       expect(onLocalActivate).toHaveBeenCalledWith('./guide.md')
       expect(screen.queryByTestId('carousel-expand-dialog')).toBeNull()

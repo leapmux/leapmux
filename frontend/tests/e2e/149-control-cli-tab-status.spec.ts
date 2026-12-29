@@ -17,12 +17,23 @@ import { tabbarLabels } from './helpers/tabLabels'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { typeInTerminal } from './helpers/terminal'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
-import { openTerminalViaUI, sidebarLeafLabels, stableBox, tabById, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
+import { openAgentInfoCard, openTerminalViaUI, sidebarLeafLabels, stableBox, tabById, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 
 /** The sidebar row of one tab, below the visible row of its workspace. */
 function sidebarLeaf(page: Page, workspaceId: string, tabId: string) {
   return workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(tabId)}`)
+}
+
+async function expectFirstLineAligned(label: Locator, value: Locator) {
+  const firstLine = (target: Locator) => target.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const line = range.getClientRects()[0]!
+    return line.top + line.height / 2
+  })
+  const [labelY, valueY] = await Promise.all([firstLine(label), firstLine(value)])
+  expect(Math.abs(labelY - valueY)).toBeLessThanOrEqual(1)
 }
 
 /** Measure the painted fill as well as its track. Both must stay inside the badge. */
@@ -53,7 +64,7 @@ async function expectProgressRing(row: Locator) {
 }
 
 test.describe('control CLI tab status', () => {
-  test('shows the same live tooltip on titles and badges across tiles', async ({ page, leapmuxServer }) => {
+  test('shows live Agent Info across the tab bar, sidebar, and tab sheet', async ({ page, leapmuxServer }) => {
     const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab details', {
       agentTitles: ['Build', 'Review'],
     })
@@ -69,8 +80,10 @@ test.describe('control CLI tab status', () => {
 
     const tab = tabById(page, parent)
     const leaf = sidebarLeaf(page, workspaceId, parent)
-    const tooltip = page.getByRole('tooltip')
+    const card = page.getByTestId('agent-tab-info')
+    const status = card.getByTestId('info-row-tab-status')
     const targets = [
+      tab.getByRole('tab').locator('svg').first(),
       tab.getByRole('tab').getByText('Build', { exact: true }),
       tab.getByTestId('tab-status'),
       leaf.getByTestId('sidebar-tab-label'),
@@ -79,20 +92,52 @@ test.describe('control CLI tab status', () => {
     await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Pinned, 1 child tab, Running the integration tests (42%)')
     for (const target of targets) {
       await page.mouse.move(0, 0)
-      await expect(tooltip).toHaveCount(0)
-      await target.hover()
-      await expect(tooltip).toBeVisible()
-      await expect(tooltip).toHaveText('Build\nRunning the integration tests (42%)\nPinned · 1 child tab', { useInnerText: true })
+      await expect(card).toBeHidden()
+      await target.hover({ position: { x: 3, y: 5 } })
+      await expect(card).toBeVisible()
+      await expect(card.getByText('Build', { exact: true })).toBeVisible()
+      await expect(card.getByText('Pinned · 1 child tab')).toBeVisible()
+      await expect(card.getByTestId('info-row-agent-type')).toBeVisible()
+      await expect(status.getByText('Status', { exact: true })).toBeVisible()
+      await expect(status.getByTestId('tab-status-text')).toHaveText('Running the integration tests')
+      await expect(status.getByTestId('tab-status-value')).toHaveText('42%')
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
     }
-    await test.info().attach('tab-details', { body: await tooltip.screenshot(), contentType: 'image/png' })
+    await expectFirstLineAligned(status.getByText('Status', { exact: true }), status.getByTestId('tab-status-text'))
+    await test.info().attach('tab-details', { body: await card.screenshot(), contentType: 'image/png' })
     await runCLI(cli, ['tab', 'status', 'set', parent, 'Publishing', '--progress', '0'])
-    await expect(tooltip).toHaveText('Build\nPublishing (0%)\nPinned · 1 child tab', { useInnerText: true })
+    await expect(status.getByTestId('tab-status-text')).toHaveText('Publishing')
+    await expect(status.getByTestId('tab-status-value')).toHaveText('0%')
     await runCLI(cli, ['tab', 'set-parent', child, '--top-level'])
     await expect(tab.getByRole('tab')).toHaveAccessibleDescription('Pinned, Publishing (0%)')
     await expect(leaf).toHaveAccessibleDescription('Pinned, Publishing (0%)')
+    await page.mouse.move(0, 0)
+    await expect(card).toBeHidden()
+    await tab.getByRole('tab').click()
+    await page.setViewportSize({ width: 620, height: 780 })
+    await page.getByTestId('tab-chip').click()
+    const sheet = page.getByTestId('tab-sheet')
+    const sheetRow = sheet.getByTestId('tab-sheet-row').and(page.locator(tabIdSelector(parent)))
+    await sheetRow.getByRole('tab').hover()
+    await expect(status.getByTestId('tab-status-text')).toHaveText('Publishing')
+    await expect(status.getByTestId('tab-status-value')).toHaveText('0%')
+    const longStatus = 'Checking the results of all integration tests across the supported operating systems'
+    await runCLI(cli, ['tab', 'status', 'set', parent, longStatus, '--progress', '100', '--tone', 'success'])
+    const label = status.getByTestId('tab-status-text')
+    await expect(label).toHaveText(longStatus)
+    await expect(status.getByTestId('tab-status')).toHaveAttribute('data-variant', 'success')
+    await expectBadgeProgress(status, 100)
+    expect(await label.evaluate(el => el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight))).toBeGreaterThan(1)
+    await expectFirstLineAligned(status.getByText('Status', { exact: true }), label)
+    expect(await label.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await test.info().attach('sheet-agent-info', { body: await card.screenshot(), contentType: 'image/png' })
+    await page.keyboard.press('Escape')
+    await expect(card).toBeHidden()
+    await expect(sheet).toBeInViewport()
   })
 
-  test('keeps progress inside the badge beside a long title and clear of the close button', async ({ page, leapmuxServer }) => {
+  test('keeps progress clear of the strip close button and floats sidebar actions over the row', async ({ page, leapmuxServer }) => {
     const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
       agentTitles: [
         '#783 feat(agent): Restore the workspace after a long interruption',
@@ -138,10 +183,19 @@ test.describe('control CLI tab status', () => {
     await expect(leaf).toHaveAttribute('data-active', 'false')
     await expectBadgeProgress(leaf, 60)
     await expect(leaf.getByTestId('tab-status-text')).toBeHidden()
+    const badge = leaf.getByTestId('tab-status')
+    const close = leaf.getByTestId('workspace-tab-close')
+    const menu = leaf.getByTestId('workspace-tab-menu-trigger')
+    await expect(close).toHaveCSS('opacity', '0')
+    await expect(menu).toHaveCSS('opacity', '0')
+    const restingBadge = await stableBox(badge)
+    await test.info().attach('resting-sidebar', { body: await leaf.screenshot(), contentType: 'image/png' })
     await leaf.hover()
-    const hoveredBadge = await stableBox(leaf.getByTestId('tab-status'))
-    const close = await stableBox(leaf.getByTestId('workspace-tab-close'))
-    expect(hoveredBadge.x + hoveredBadge.width).toBeLessThanOrEqual(close.x)
+    await expect(close).toHaveCSS('opacity', '1')
+    await expect(menu).toHaveCSS('opacity', '1')
+    const menuBox = await stableBox(menu)
+    expect(restingBadge.x + restingBadge.width).toBeCloseTo(menuBox.x + menuBox.width, 0)
+    expect(await stableBox(badge)).toEqual(restingBadge)
     await test.info().attach('inactive-sidebar', { body: await leaf.screenshot(), contentType: 'image/png' })
 
     const { root_node_id: rootId } = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
@@ -313,6 +367,14 @@ test.describe('control CLI tab status', () => {
       await expectBadgeProgress(row, 40)
       await expect(status.getByRole('progressbar')).toHaveAttribute('data-tone', 'warning')
     }
+
+    const info = await openAgentInfoCard(page)
+    const statusRow = info.getByTestId('info-row-tab-status')
+    await expect(statusRow.getByTestId('tab-status')).toHaveAttribute('data-variant', 'warning')
+    await expect(statusRow.getByTestId('tab-status-text')).toHaveText('Running the tests')
+    await expectBadgeProgress(statusRow, 40)
+    await page.keyboard.press('Escape')
+    await expect(info).toBeHidden()
 
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })

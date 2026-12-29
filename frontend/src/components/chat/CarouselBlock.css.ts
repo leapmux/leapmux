@@ -53,6 +53,10 @@ export const track = style({
   overflowX: 'auto',
   overflowY: 'hidden',
   scrollSnapType: 'x mandatory',
+  // The carousel owns horizontal swipes, including at the ends of the deck.
+  // Leave vertical scrolling and pinch zoom to the browser.
+  touchAction: 'pan-y pinch-zoom',
+  overscrollBehaviorX: 'contain',
   scrollbarWidth: 'none',
 })
 
@@ -113,45 +117,52 @@ globalStyle(`${slideBody} > :last-child > :last-child`, {
 export const expandedContainer = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: 'var(--space-3)',
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+})
+
+globalStyle(`${expandedContainer} > ${track}`, {
+  flex: 1,
   minHeight: 0,
 })
 
-export const searchBar = style({
-  position: 'sticky',
-  top: 0,
-  zIndex: 1,
+globalStyle(`${expandedContainer} > ${track} > ${slide}`, {
+  maxHeight: 'none',
+  overscrollBehaviorY: 'contain',
+})
+
+globalStyle(`${expandedContainer} ${slideBody}`, {
+  padding: 'var(--space-4)',
+})
+
+export const dialogNavigation = style({
   display: 'flex',
   alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-3)',
-  paddingBlock: 'var(--space-2)',
+  gap: 'var(--space-2)',
+  outline: 'none',
+})
+
+globalStyle(`${dialogNavigation} ${dots}`, {
+  '@media': {
+    '(max-width: 380px)': { gap: 'calc(var(--space-1) / 2)' },
+  },
+})
+
+export const searchBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+  padding: 'var(--space-2) var(--space-3)',
   backgroundColor: 'var(--card)',
   borderBottom: '1px solid var(--border)',
 })
 
-export const searchField = style({
-  position: 'relative',
-  display: 'flex',
-  alignItems: 'center',
-  flex: 1,
-  minWidth: 0,
-})
-
-export const searchIcon = style({
-  position: 'absolute',
-  insetInlineStart: 'var(--space-2)',
-  color: 'var(--muted-foreground)',
-  pointerEvents: 'none',
-  display: 'inline-flex',
-  alignItems: 'center',
-})
-
 export const searchInput = style({
-  'width': '100%',
-  'paddingBlock': 'var(--space-1)',
-  'paddingInlineStart': 'calc(var(--space-2) * 2 + 14px)',
-  'paddingInlineEnd': 'var(--space-2)',
+  'flex': 1,
+  'minWidth': 0,
+  'padding': 'var(--space-1) var(--space-2)',
   'border': '1px solid var(--border)',
   'borderRadius': 'var(--radius-medium)',
   'backgroundColor': 'var(--background)',
@@ -179,59 +190,4 @@ export const searchCount = style({
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap',
   flexShrink: 0,
-})
-
-export const expandedList = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-3)',
-})
-
-export const expandedSlideCard = style({
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--card)',
-  overflow: 'hidden',
-})
-
-export const expandedSlideHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-2) var(--space-3)',
-  borderBottom: '1px solid var(--border)',
-  backgroundColor: 'var(--muted)',
-})
-
-export const expandedSlideTitle = style({
-  ...overlineProperties,
-  fontVariantNumeric: 'tabular-nums',
-})
-
-export const goToSlideButton = style({
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--card)',
-  color: 'var(--foreground)',
-  padding: 'var(--space-1) var(--space-2)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1.2,
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--accent)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '1px',
-    },
-  },
-})
-
-export const emptySearchState = style({
-  padding: 'var(--space-6)',
-  textAlign: 'center',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-7)',
 })

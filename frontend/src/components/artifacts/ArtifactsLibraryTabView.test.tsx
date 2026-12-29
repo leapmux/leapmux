@@ -29,7 +29,7 @@ import * as systemInfo from '~/lib/systemInfo'
 import { tabKey } from '~/stores/tab.helpers'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, settle } from '~/test-support/async'
-import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { artifactEntryKey, createOpenArtifactTabsIndex } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
@@ -211,7 +211,9 @@ describe('ArtifactsLibraryTabView', () => {
       const openArtifacts = createOpenArtifactTabsIndex(() => [activeTab], () => tabKey(activeTab))
       return <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" openArtifacts={openArtifacts()} onOpenArtifact={vi.fn()} />
     })
-    fireEvent.click(await screen.findByLabelText('Select shared'))
+    const desktopTitle = await screen.findByRole('button', { name: 'shared' })
+    expect(desktopTitle).toHaveAccessibleDescription('Open')
+    fireEvent.click(screen.getByLabelText('Select shared'))
     fireEvent.click(screen.getByLabelText('Select second'))
     narrow(true)
 
@@ -589,26 +591,19 @@ describe('ArtifactsLibraryTabView', () => {
         const plan = row('dated')
         expect(plan).toBeTruthy()
         expect(Boolean(screen.queryByRole('button', { name: 'Filter by Worker' }))).toBe(multiple)
-        expect(Boolean(screen.queryByRole('columnheader', { name: /Worker/u }))).toBe(!mobile && multiple)
-        expect(Boolean(within(plan).queryByText(host))).toBe(multiple)
+        expect(screen.queryByRole('columnheader', { name: 'Worker' })).toBeNull()
+        expect(Boolean(within(plan).queryByText(host))).toBe(multiple && mobile)
+        expect(within(plan).queryAllByTestId('worker-icon')).toHaveLength(multiple ? 1 : 0)
         if (multiple) {
-          const short = within(row('bad')).getByText('w2')
-          expect(short).toBeVisible()
-          const label = within(plan).getByText(host)
-          if (!mobile)
-            expect(within(plan).getByRole('cell', { name: host })).toBeVisible()
-          stubFitting(short)
-          expect(hoverForTooltip(short)).toBeNull()
-          unhoverTooltip(short)
-          stubClipped(label)
-          if (mobile)
-            expect(hoverForTooltip(label)).toBeNull()
-          else
-            expect(hoverForTooltip(label)?.textContent).toBe(host)
-          unhoverTooltip(label)
-          stubFitting(label)
-          expect(hoverForTooltip(label)).toBeNull()
-          unhoverTooltip(label)
+          for (const [entry, name] of [[plan, host], [row('bad'), 'w2']] as const) {
+            const icon = within(entry).getByRole('img', { name })
+            expect(icon).toBeVisible()
+            expect(icon.tabIndex).toBe(mobile ? -1 : 0)
+            expect(hoverForTooltip(icon)?.textContent).toBe(name)
+            unhoverTooltip(icon)
+            if (mobile)
+              expect(within(entry).getByText(name)).toBeVisible()
+          }
         }
         const checkbox = within(plan).queryByRole('checkbox')
         if (!mobile)
@@ -711,6 +706,7 @@ describe('ArtifactsLibraryTabView', () => {
 
     await screen.findByRole('button', { name: 'Alpha Plan' })
     expect(screen.getByRole('button', { name: 'Beta Diagram' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Beta Diagram' })).toHaveAccessibleDescription('Hidden')
     expect(screen.getByText('Hidden')).toBeVisible()
     expect(screen.getByText('Hidden')).toHaveClass('badge')
     expect(screen.getByText('Hidden')).toHaveAttribute('data-variant', 'secondary')

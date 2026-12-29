@@ -37,7 +37,11 @@ A dot on a tab marks something that you did not see yet. The dot disappears when
 
 A script or an agent can [show a status on its tab](/docs/cli/inside-a-tab/). When it reports a percentage, the badge fills as the work progresses. On a phone, tap the tab name to see the percentage that the ring shows.
 
-Hover over the tab title or the badge to see the full title, status, and progress together. The tooltip marks pinned tabs and counts direct child tabs across the workspace.
+Hover over a tab title or status badge to see the full title, status, and progress. You can also see whether the tab is pinned and how many direct child tabs it has.
+
+For an agent, hover over its icon, title, or status badge in the tab bar, the tab list, or the sidebar. **Agent Info** shows the session details and any status badge without switching tabs. Move the pointer into the card. Click the copy button next to the value you want.
+
+When a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab) uses a different checkout or folder than its parent, the sidebar shows a branch or folder icon before the child tab’s title. Hover over the icon to see the location. In a workspace that is not archived, click the icon to open the menu for that location.
 
 ## Tab notifications
 

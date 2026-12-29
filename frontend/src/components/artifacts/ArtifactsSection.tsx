@@ -6,14 +6,12 @@ import type {
   OpenArtifactTabInfo,
 } from './artifactCatalog'
 import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
-import { Icon } from '~/components/common/Icon'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
-import { Tooltip } from '~/components/common/Tooltip'
-import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
@@ -21,7 +19,6 @@ import { createOwnedTimers } from '~/lib/ownedTimers'
 import { pluralize } from '~/lib/plural'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { browserLinkOrigin } from '~/lib/systemInfo'
-import { inlineFlex } from '~/styles/shared.css'
 import {
   artifactEntryKey,
   canOpenCatalogEntryAsChild,
@@ -31,15 +28,14 @@ import {
   copyCatalogEntryLink,
   createArtifactCatalogController,
   downloadCatalogEntry,
-  formatArtifactAge,
   hideCatalogEntries,
   openCatalogEntry,
   openCatalogEntryAsChild,
   revealCatalogEntryOrigin,
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
+import { ArtifactEntryIcons } from './ArtifactEntryIcons'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { artifactGroupFolderIcon } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
 export interface ArtifactsSectionHandle {
@@ -325,18 +321,12 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
 
         <For each={displayedEntries()}>
           {(entry) => {
-            const info = () => catalogEntryInfo(entry, props.openArtifacts)
-            const age = () => formatArtifactAge(info().updatedAt)
+            const info = createMemo(() => catalogEntryInfo(entry, props.openArtifacts))
             const meta = () => [
               info().kindLabel,
               entry.kind === 'group'
                 ? pluralize(entry.group.itemCount, 'item')
                 : `v${info().ordinal}`,
-              ...(age()
-                ? [
-                    age(),
-                  ]
-                : []),
             ].join(' · ')
             const primaryActionLabel = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
             const [rowEl, setRowEl] = createContextMenuAnchor()
@@ -363,29 +353,16 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   class={styles.sectionRowMain}
                   onClick={() => openCatalogEntry(entry, props)}
                 >
-                  <Icon
-                    icon={info().icon}
-                    size="sm"
-                    aria-hidden="true"
-                    class={entry.kind === 'group'
-                      ? artifactGroupFolderIcon
-                      : styles.sectionRowIcon}
-                  />
-                  <span class={styles.sectionRowText}>
-                    <span class={styles.sectionRowTitleRow}>
-                      <Show when={multiWorker()}>
-                        <Tooltip text={entry.workerName || entry.workerId} ariaLabel>
-                          <span class={inlineFlex} role="img">
-                            <WorkerIcon workerId={entry.workerId} size="xs" />
-                          </span>
-                        </Tooltip>
-                      </Show>
-                      <ClippedText class={styles.sectionRowTitle} text={info().title} />
-                      <Show when={info().openBadge}>
-                        {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
-                      </Show>
-                    </span>
-                    <ClippedText class={styles.sectionRowMeta} text={meta()} />
+                  <span class={styles.sectionRowLine}>
+                    <ArtifactEntryIcons entry={entry} icon={info().icon} showWorker={multiWorker()} />
+                    <ClippedText class={styles.sectionRowTitle} text={info().title} />
+                  </span>
+                  <span class={styles.sectionRowMeta}>
+                    <ClippedText text={meta()} />
+                    <RelativeTime timestamp={info().updatedAt} class={styles.libraryTime} />
+                    <Show when={info().openBadge}>
+                      {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
+                    </Show>
                   </span>
                 </button>
                 <div class={sidebarActionsTop}>

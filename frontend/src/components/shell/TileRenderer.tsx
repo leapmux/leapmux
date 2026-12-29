@@ -107,7 +107,7 @@ import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds, hasMultipleLeaves } from '~/stores/layout.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
@@ -2820,6 +2820,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ...optionalProp('controlRequests', control),
         ...optionalProp('questionsOpen', controlStore.questionsOpen(agentId())),
         ...optionalProp('agentSessionInfo', sessionInfo),
+        ...optionalProp('tabDetails', tab?.tabStatus ? tabDetails(tab, childCountForWorkspace(tab.workspaceId, tab)) : undefined),
         ...optionalProp('agentActivity', activity),
         ...optionalProp('turnRetryOffer', chatStore.getTurnRetryOffer(agentId())),
         ...optionalProp('promptSuggestion', chatStore.getPromptSuggestion(agentId())),

@@ -55,6 +55,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
+import { useAgentTabHover } from '~/components/shell/agentTabHover'
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { TabType as CommonTabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -356,11 +357,36 @@ const CheckoutBranchMenu: Component<{
   )
 }
 
-// --- Interactive Child Context Pill ---
-
-const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
+// The tab already shows its Worker. Only the checkout or folder icon belongs here.
+const ChildContextButton: Component<{ context: ChildContext }> = (props) => {
   const sel = useRowSelection()
   const actions = useBranchActions()
+  const trigger = (menu?: DropdownTriggerProps) => (
+    <Tooltip
+      contentFactory={() => props.context.kind === 'checkout'
+        ? <CheckoutTooltipRows checkout={props.context} />
+        : directoryTooltipText(props.context, useIsMultiWorker())}
+    >
+      <button
+        type="button"
+        class={css.childContextButton}
+        data-testid="tab-tree-child-context"
+        aria-label={props.context.kind === 'checkout'
+          ? `${workingTreeKindLabel(props.context.isWorktree)} ${props.context.displayLabel}`
+          : `Folder ${props.context.dir}`}
+        {...menu}
+        onClick={(e) => {
+          e.stopPropagation()
+          menu?.onClick()
+        }}
+      >
+        <CheckoutRefIcons
+          kind={props.context.kind === 'directory' ? 'folder' : props.context.isWorktree ? 'worktree' : 'branch'}
+          size="xs"
+        />
+      </button>
+    </Tooltip>
+  )
 
   return (
     <Switch>
@@ -368,50 +394,20 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
         ? props.context
         : undefined}
       >
-        {(checkout) => {
-          const pillButton = (triggerProps?: DropdownTriggerProps) => (
-            <Tooltip
-              showWhen="always"
-              content={<CheckoutTooltipRows checkout={checkout()} />}
-            >
-              <button
-                type="button"
-                class={css.childContextPill}
-                data-testid="tab-tree-child-context-pill"
-                {...triggerProps}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  triggerProps?.onClick()
-                }}
-              >
-                <CheckoutRefIcons
-                  kind={checkout().isWorktree
-                    ? 'worktree'
-                    : 'branch'}
-                  workerId={checkout().workerId}
-                  size="xs"
-                />
-                <span class={css.childContextPillText}>{checkout().displayLabel}</span>
-              </button>
-            </Tooltip>
-          )
-          return (
-            <Show
-              when={!sel.archived() && actions.branchActions
-                ? actions.branchActions
-                : undefined}
-              fallback={pillButton()}
-            >
-              {branchActions => (
-                <CheckoutBranchMenu
-                  checkout={checkout()}
-                  branchActions={branchActions()}
-                  trigger={triggerProps => pillButton(triggerProps)}
-                />
-              )}
-            </Show>
-          )
-        }}
+        {checkout => (
+          <Show
+            when={!sel.archived() && actions.branchActions}
+            fallback={trigger()}
+          >
+            {branchActions => (
+              <CheckoutBranchMenu
+                checkout={checkout()}
+                branchActions={branchActions()}
+                trigger={trigger}
+              />
+            )}
+          </Show>
+        )}
       </Match>
       <Match when={props.context.kind === 'directory'
         ? props.context
@@ -437,27 +433,7 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
               archived={sel.archived()}
               disabledReason={disabledReason()}
               actions={folderActions()}
-              trigger={triggerProps => (
-                <Tooltip text={directoryTooltipText(dir(), useIsMultiWorker())}>
-                  <button
-                    type="button"
-                    class={css.childContextPill}
-                    data-testid="tab-tree-child-context-pill"
-                    {...triggerProps}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      triggerProps.onClick()
-                    }}
-                  >
-                    <CheckoutRefIcons
-                      kind="folder"
-                      workerId={dir().workerId}
-                      size="xs"
-                    />
-                    <span class={css.childContextPillText}>{dir().displayLabel}</span>
-                  </button>
-                </Tooltip>
-              )}
+              trigger={trigger}
             />
           )
         }}
@@ -521,6 +497,8 @@ const TabLeaf: Component<{
   /* oxlint-enable solid/reactivity */
   attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
 
+  const bindHover = useAgentTabHover(() => props.tab, details, 'sidebar', () =>
+    isEditing() || !!props.isClosing || dragRow.isActiveDraggable)
   const tapHandlers = bindTabRowTapHandlers(sel.tapController, {
     key: () => tabKey(props.tab),
     canRename,
@@ -533,6 +511,7 @@ const TabLeaf: Component<{
     <div
       ref={(el) => {
         setRowEl(el)
+        bindHover?.(el)
         dragRow.ref(el)
         parentDrop?.(el)
       }}
@@ -540,7 +519,7 @@ const TabLeaf: Component<{
         ? css.nativeSubagentRow
         : ''}`}
       classList={{
-        [rowWithRestingAction]: hasNotificationDot() && !details().badge,
+        [rowWithRestingAction]: hasNotificationDot(),
       }}
       style={{
         'padding-left': `${4 + props.depth * 16}px`,
@@ -632,13 +611,16 @@ const TabLeaf: Component<{
           : {})}
         typeIconClass={css.tabIcon}
       />
+      <Show when={props.childContext}>
+        {ctx => <ChildContextButton context={ctx()} />}
+      </Show>
       <Show
         when={!isEditing()}
         fallback={(
           <InlineRenameInput session={edit.session} item={props.tab} class={css.tabRenameInput} />
         )}
       >
-        <TabTooltip details={details()}>
+        <TabTooltip details={details()} disabled={!!bindHover}>
           <span
             class={css.tabLabel}
             data-testid="sidebar-tab-label"
@@ -653,26 +635,16 @@ const TabLeaf: Component<{
       </Show>
       <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show when={props.tab.pinned}>
-        <Tooltip text="Pinned">
+        <Tooltip text={bindHover ? undefined : 'Pinned'}>
           <PinnedMarker class={css.pin} testId="sidebar-tab-pin" />
         </Tooltip>
       </Show>
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
-        {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
+        {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-tab-hover-detail="" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>
-      <Show when={props.childContext}>
-        {ctx => (
-          <WorkerDisplayScope workerId={'workerId' in props.tab
-            ? props.tab.workerId
-            : undefined}
-          >
-            <ChildContextPill context={ctx()} />
-          </WorkerDisplayScope>
-        )}
-      </Show>
-      <TabStatusBadge details={details()} layout="sidebar" />
+      <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
-      <div class={details().badge ? css.actionsBesideBadge : sidebarActions}>
+      <div class={sidebarActions}>
         <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}

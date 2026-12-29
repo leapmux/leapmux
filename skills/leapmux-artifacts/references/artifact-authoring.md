@@ -180,17 +180,25 @@ When the page needs `<canvas>`, WebGL, or another browser function that the list
 - **Controls:** `<label>`, `<button>`, `<input>` of the type `button`, `range`, `number`, `text`, `checkbox`, or `radio`, `<textarea>`, `<select>` with `<option>` and `<optgroup>`, `fieldset`, and `legend`.
 - **Links:** `<a href="...">` to an `http://` or `https://` URL, to a local file, or to an `#id` in the document.
 - **Images:** `<img>` with a `data:image/png;base64,...` source, or `jpeg`, `gif`, or `webp`. An animated image works.
-- **Inline SVG:** `svg`, `g`, `path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `text`, `tspan`, `title`, and `desc`.
+- **Inline SVG:** Omit `xmlns` or use `xmlns="http://www.w3.org/2000/svg"`. The preview accepts `svg`, `g`, `path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `text`, `tspan`, `title`, and `desc`.
+
+#### SVG gradients
+
+Put `<defs>` directly inside `<svg>`. Give each `<linearGradient>` or `<radialGradient>` in it an ID unique to the document. Use `fill="url(#ink)"` or `stroke="url(#ink)"` on a shape in that same SVG for a gradient with `id="ink"`. The shape can come before the definition.
+
+- Use `gradientUnits="objectBoundingBox"` or `gradientUnits="userSpaceOnUse"`. A linear gradient accepts `x1`, `y1`, `x2` and `y2`. A radial gradient accepts `cx`, `cy`, `r`, `fx`, `fy` and `fr`.
+- Add up to 32 `<stop>` elements per gradient. Use a literal `stop-color`, a `stop-opacity` from 0 to 1 and an `offset` from 0 to 1 or 0% to 100%.
+- Use SVG attributes for the gradient and its stops. A script cannot edit the definitions or set a gradient reference.
 
 ### Attributes
 
-Use only the attributes of this section. Almost every other one, such as `required`, `autocomplete`, `onclick`, or `xmlns` on an inline `<svg>`, stops every script of the page.
+For `<defs>`, gradients, and stops, use only the attributes listed under [SVG gradients](#svg-gradients). For other elements, use the attributes below. Almost every other attribute, such as `required`, `autocomplete`, or `onclick`, stops every script of the page.
 
 | Element | Attributes |
 |---|---|
-| Every element, except `<html>` and `<body>` | `class`, `id`, `data-*`, `title`, `style`, `tabindex` (`0` or `-1`), and, outside SVG, `hidden` |
+| Every element except `<html>`, `<body>`, and SVG gradient definitions | `class`, `id`, `data-*`, `title`, `style`, `tabindex` (`0` or `-1`), and, outside SVG, `hidden` |
 | `<html>` | `lang` and `dir` |
-| `<body>` | `lang`, `dir`, `class`, and `data-*`, so `body.dark` and `body[data-theme="dark"]` select a theme |
+| `<body>` | `lang`, `dir`, `style`, `class`, and `data-*`, so `body.dark` and `body[data-theme="dark"]` select a theme |
 | Controls | `type`, `name`, `for`, `value`, `placeholder`, `min`, `max`, `step`, `maxlength`, `rows`, `cols`, `size`, `label`, `checked`, `selected`, `disabled`, and `readonly` |
 | `<progress>` and `<meter>` | `value`, `min`, `max`, `low`, `high`, and `optimum` |
 | `<details>` | `open` |
@@ -202,23 +210,26 @@ Use only the attributes of this section. Almost every other one, such as `requir
 | Inline SVG, paint | `fill`, `fill-opacity`, `fill-rule`, `clip-rule`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`, `vector-effect`, and `shape-rendering` |
 | Inline SVG, text | `text-anchor`, `dominant-baseline`, `text-rendering`, `font-family`, `font-size`, `font-style`, `font-weight`, and `letter-spacing` |
 
-Every element except `<html>` and `<body>` also takes these:
+The same elements that accept `class` and `id` also accept ARIA attributes and roles.
 
-- **ARIA:** `aria-label`, `aria-labelledby`, `aria-describedby`, `aria-controls`, `aria-live`, `aria-hidden`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, `aria-current`, `aria-valuenow`, `aria-valuemin`, and `aria-valuemax`.
-- **`role`:** only `img`, `group`, `status`, `presentation`, `note`, `tablist`, `tab`, `tabpanel`, `region`, `list`, `listitem`, `menu`, `menuitem`, `alert`, `progressbar`, `toolbar`, `radiogroup`, and `radio`.
+- **ARIA:** `aria-label`, `aria-labelledby`, `aria-describedby`, `aria-controls`, `aria-live`, `aria-hidden`, `aria-disabled`, `aria-haspopup`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, `aria-current`, `aria-valuenow`, `aria-valuemin`, and `aria-valuemax`.
+- **`role`:** only `img`, `group`, `status`, `presentation`, `note`, `tablist`, `tab`, `tabpanel`, `region`, `list`, `listitem`, `menu`, `menuitem`, `menuitemradio`, `menuitemcheckbox`, `button`, `tooltip`, `alert`, `progressbar`, `toolbar`, `radiogroup`, and `radio`.
 
 ### CSS
 
 Use inline styles or a `<style>` element.
 
 - **Selectors:** `*`, tags, classes, and IDs, at most eight parts, with the combinators ` `, `>`, `+`, and `~`.
-- **State:** `:hover`, `:focus-visible`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`, `:read-only`, `:indeterminate`, `:first-child`, `:last-child`, `:nth-child(...)`, `:nth-last-child(...)`, and one level of `:not(...)`, `:is(...)`, and `:where(...)`. Also `[data-*="..."]`, `[role="..."]`, `[hidden]`, `[open]`, `[disabled]`, `[readonly]`, and `[selected]`. Of the ARIA attributes, a selector takes only `aria-hidden`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, and `aria-current`.
-- **Variables:** define `--token` on `:root` or `:host`, and use `var(--token)`, with a fixed fallback if you want one. A variable cannot use another variable.
+- **State:** `:hover`, `:focus-visible`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`, `:read-only`, `:indeterminate`, `:first-child`, `:last-child`, `:nth-child(...)`, `:nth-last-child(...)`, and one level of `:not(...)`, `:is(...)`, and `:where(...)`. Also `[data-*="..."]`, `[role="..."]`, `[hidden]`, `[open]`, `[disabled]`, `[readonly]`, and `[selected]`. Of the ARIA attributes, a selector takes only `aria-hidden`, `aria-disabled`, `aria-haspopup`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, and `aria-current`.
+- **Decorations:** End a selector with `::before` or `::after`. Use `content: ""` to draw a shape. Put text in the HTML.
+- **Variables:** define `--token` on `:root` or `:host`, and use `var(--token)`, with a fixed fallback if you want one. A variable can use another variable declared in the document. For example, define `--foreground: #272523`, then `--ink: var(--foreground)` and `--edge: rgb(from var(--ink) r g b / 0.12)`. You can use variables in colors, shadows, font weights and percentages in `color-mix(...)`.
 - **Media queries:** `min-width`, `max-width`, ranges of `width` and `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `hover`, and `pointer`.
+- **Container queries:** Give the parent `container-type: inline-size`. Use one width condition per rule, such as `@container (min-width: 320px) { .label { display: inline } }`. Omit the container name.
+- **Line clamping:** Use `display: -webkit-box`, `-webkit-box-orient: vertical`, `overflow: hidden`, and `-webkit-line-clamp` with a number from 1 to 99.
 - **Layout:** `box-sizing`, `margin`, `padding`, `inset`, `flex`, and `grid`, with `repeat(auto-fit, minmax(...))`. Use tracks such as `minmax(0, 1fr) 12rem`, or a basis such as `flex: 1 1 min-content`. `z-index` works from -10 to 100.
 - **Lengths:** one level of `calc(...)`, `min(...)`, `max(...)`, and `clamp(...)`.
 - **Colors and backgrounds:** `color-mix(...)`, `oklab(...)`, and linear, radial, and conic gradients, with a position, a size, and a repeat mode. Omit `fixed`.
-- **Decoration:** `border`, `outline`, `box-shadow`, `text-shadow`, `appearance`, `resize`, `cursor`, `scrollbar-width`, and `scrollbar-gutter`.
+- **Decoration:** `vertical-align` with a keyword or an offset, `border`, logical border colors such as `border-inline-start-color`, `outline`, `box-shadow`, `text-shadow`, `appearance`, `resize`, `cursor`, `scrollbar-width`, and `scrollbar-gutter`.
 - **Text:** the `font` shorthand, as in `font: italic 600 14px/1.5 system-ui, sans-serif`, weights from 1 to 1000, `small-caps`, `text-wrap`, `-webkit-font-smoothing`, and `-moz-osx-font-smoothing`. Quote a font family with several words in a variable. `font: inherit` gives a button the font of its surroundings.
 - **SVG:** `shape-rendering="crispEdges"` keeps a QR code sharp.
 - **Motion:** `transition`, `animation`, and `@keyframes`.
@@ -237,8 +248,8 @@ Write classic `<script>` elements without a `src`.
 
 - `innerHTML`, `createElement`, `appendChild`, writes to `element.style`, and writes to the attributes `id`, `src`, `href`, `style`, and `on*`
 - `url(...)` in CSS, `@import`, `@font-face`, remote URLs, and external style sheets or scripts
-- `position: fixed`, nested CSS rules, `::before`, and `::after`
-- `<form>`, `<canvas>`, and SVG `<defs>`, `<marker>`, `<linearGradient>`, and `<animate>`
+- `position: fixed`, nested selectors, named containers, and generated text or images
+- `<form>`, `<canvas>`, SVG `<marker>` and `<animate>`, and links between gradients
 - `javascript:`, `data:`, and `mailto:` links
 - Listeners on `window`, ES modules (`type="module"`), `fetch`, `localStorage`, and navigation
 
@@ -246,8 +257,12 @@ Write classic `<script>` elements without a `src`.
 
 | What | Limit |
 |---|---|
-| Nodes | 2,000, at most 48 levels deep |
-| CSS rules, keyframes included | 500, with at most 32 declarations each |
+| Nodes | 4,000 without a script or 2,000 with a script, at most 48 levels deep |
+| CSS rules, keyframes included | 500 |
+| CSS declarations | 128 per root rule, such as `:root` or `:host`. Other rules, inline styles and keyframe steps each accept 32. |
+| Declarations in style rules | 16,000 across the document. A rule with several selectors counts once per selector. |
+| Variable dependencies | 8 levels. The preview checks all definitions together, including those in different themes. It rejects cycles. |
+| Variable expansion | 2,048 characters per definition, counting its text and the full cost of each variable it uses. A repeated variable counts each time. |
 | Active timers | 32 |
 | Changes of elements in one turn of the script | 256 |
 | `src` of one `<img>` | 2,097,152 characters, which is about 1.5 MiB of image data |
@@ -256,7 +271,7 @@ Write classic `<script>` elements without a `src`.
 
 ### Messages of the preview
 
-- **Preview may look different:** the preview left out a style that it knows but does not support, such as `backdrop-filter: blur(4px)`. Scripts still run.
+- **Preview may look different:** the preview left out a style that it knows but does not support, such as `backdrop-filter: blur(4px)`, `all: unset`, or print page sizes and margins. Scripts still run.
 - **Another message:** the preview found an unsupported element, attribute, or selector, an unknown property, an external resource, or a value above a limit. One of them, such as `role="dialog"`, stops every script of the page. Correct the file, and publish a revision.
 
 ### Example

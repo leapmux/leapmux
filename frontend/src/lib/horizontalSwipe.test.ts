@@ -676,13 +676,37 @@ describe('attachHorizontalSwipe', () => {
   })
 
   describe('the click that trails the release', () => {
+    function pointerClick() {
+      return new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+    }
+
+    it('allows a mouse click after a swipe that produced no click', () => {
+      const h = mount()
+      const clicked = vi.fn()
+      h.root.addEventListener('click', clicked)
+      swipeTo(h.row, 200 + SWIPE_MIN_PX + 40)
+      h.row.dispatchEvent(pointerEvent('pointerdown', { x: 20, y: 30, pointerType: 'mouse' }))
+      h.row.dispatchEvent(pointerClick())
+      expect(clicked).toHaveBeenCalledOnce()
+    })
+
+    it('allows a keyboard click after a swipe that produced no click', () => {
+      const h = mount()
+      const clicked = vi.fn()
+      h.root.addEventListener('click', clicked)
+      swipeTo(h.row, 200 + SWIPE_MIN_PX + 40)
+      h.row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      h.row.click()
+      expect(clicked).toHaveBeenCalledOnce()
+    })
+
     it('swallows the click after a completed swipe', () => {
       const h = mount()
       const clicked = vi.fn()
       h.root.addEventListener('click', clicked)
 
       swipeTo(h.row, 200 + SWIPE_MIN_PX + 40)
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
 
       expect(h.swipes).toEqual(['right'])
       expect(clicked).not.toHaveBeenCalled()
@@ -694,8 +718,8 @@ describe('attachHorizontalSwipe', () => {
       h.root.addEventListener('click', clicked)
 
       swipeTo(h.row, 200 + SWIPE_MIN_PX + 40)
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
+      h.row.dispatchEvent(pointerClick())
 
       expect(clicked).toHaveBeenCalledOnce()
     })
@@ -710,7 +734,7 @@ describe('attachHorizontalSwipe', () => {
       h.row.dispatchEvent(pointerEvent('pointerdown', { x: 200, y: 300, pointerType: 'touch' }))
       h.row.dispatchEvent(pointerEvent('pointermove', { x: 200 + SWIPE_MIN_PX + 40, y: 300, pointerType: 'touch' }))
       h.row.dispatchEvent(pointerEvent('pointercancel', { x: 200 + SWIPE_MIN_PX + 40, y: 300, pointerType: 'touch' }))
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
 
       expect(h.swipes).toEqual(['right'])
       expect(clicked).not.toHaveBeenCalled()
@@ -724,7 +748,7 @@ describe('attachHorizontalSwipe', () => {
       h.row.dispatchEvent(pointerEvent('pointerdown', { x: 200, y: 300, pointerType: 'touch' }))
       h.row.dispatchEvent(pointerEvent('pointermove', { x: 230, y: 300, pointerType: 'touch' }))
       h.row.dispatchEvent(pointerEvent('pointercancel', { x: 230, y: 300, pointerType: 'touch' }))
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
 
       expect(clicked).toHaveBeenCalledOnce()
     })
@@ -736,7 +760,7 @@ describe('attachHorizontalSwipe', () => {
 
       h.row.dispatchEvent(pointerEvent('pointerdown', { x: 200, y: 300, pointerType: 'touch' }))
       h.row.dispatchEvent(pointerEvent('pointerup', { x: 200, y: 300, pointerType: 'touch' }))
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
 
       expect(clicked).toHaveBeenCalledOnce()
     })
@@ -757,7 +781,7 @@ describe('attachHorizontalSwipe', () => {
         pointerId: 2,
         isPrimary: false,
       }))
-      h.row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      h.row.dispatchEvent(pointerClick())
 
       expect(clicked).not.toHaveBeenCalled()
     })

@@ -24,11 +24,12 @@ const tones = {
  */
 export const TabStatusBadge: Component<{
   details: TabDetails
-  layout: 'strip' | 'sheet' | 'sidebar' | 'chip'
+  disableTooltip?: boolean
+  layout: 'strip' | 'sheet' | 'sidebar' | 'chip' | 'info'
 }> = props => (
   <Show when={props.details.badge}>
     {badge => (
-      <TabTooltip details={props.details}>
+      <TabTooltip details={props.details} disabled={props.disableTooltip}>
         <span
           class={`badge compact ${styles.status}`}
           data-variant={tones[badge().tone].variant}

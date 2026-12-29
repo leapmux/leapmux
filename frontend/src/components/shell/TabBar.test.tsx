@@ -2977,7 +2977,7 @@ it('shares the trailing slot between NotificationDot and tab close button on des
   expect(quietRow!.querySelector(`.${tabBarStyles.tabTrailingSlot}`)).toBeNull()
 })
 
-it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon on Hub-wide Usage tabs', () => {
+it('shows the terminal Worker and omits the host Worker on Usage and Artifacts Library tabs', () => {
   workerInfoStore.applyIdentity('w-tab-1', { icon: 'os:linux', color: WorkerColor.ORANGE })
   workerInfoStore.applyIdentity('w-tab-2', { icon: 'os:macos', color: WorkerColor.TEAL })
   const registry: WorkerRegistry = {
@@ -2989,22 +2989,23 @@ it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon
     openRegisterWorker: () => {},
     openConnectSsh: () => {},
   }
-  const termTab = { ...makeTab(TabType.TERMINAL, 't-mw', 'zsh'), workerId: 'w-tab-1' } as Tab
-  const usageTab = makeTab(TabType.USAGE, 'u-mw', 'Usage')
+  const termTab = { ...makeTab(TabType.TERMINAL, 't-mw', 'zsh'), workerId: 'w-tab-1' }
+  const usageTab = { ...makeTab(TabType.USAGE, 'u-mw', 'Usage'), workerId: 'w-tab-1' }
+  const libraryTab = { ...makeTab(TabType.ARTIFACTS, 'lib-mw', 'Artifacts Library'), workerId: 'w-tab-2' }
 
   render(() => (
     <PreferencesProvider>
       <WorkerRegistryProvider registry={registry}>
         <TabBar
           {...defaultProps}
-          tabs={[termTab, usageTab]}
+          tabs={[termTab, usageTab, libraryTab]}
           activeTabKey={tabKey(termTab)}
         />
       </WorkerRegistryProvider>
     </PreferencesProvider>
   ))
 
-  const [termRow, usageRow] = screen.getAllByTestId('tab')
+  const [termRow, usageRow, libraryRow] = screen.getAllByTestId('tab')
   const termIconBox = termRow!.querySelector(`.${tabBarStyles.tabIcon}`)!
   const termSvgs = termIconBox.querySelectorAll('svg')
   expect(termSvgs).toHaveLength(2)
@@ -3012,6 +3013,7 @@ it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon
   expect(termSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:linux')
 
   expect(usageRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
+  expect(libraryRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
 })
 
 it('renders data-attention-mode and muted/delegated indicators on desktop strip tabs and mobile sheet rows', () => {

@@ -1277,6 +1277,7 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/settings/controls/TrustedProxiesControl.test.tsx',
   'src/components/settings/devtools/MachineDetailPanel.test.tsx',
   'src/components/shell/AgentStartupOptions.test.tsx',
+  'src/components/shell/AgentTabHoverProvider.test.tsx',
   'src/components/shell/BlockedReasonNotice.test.tsx',
   'src/components/shell/BusyTabCloseDialog.test.tsx',
   'src/components/shell/ChildTabDialogs.test.tsx',

@@ -20,7 +20,6 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import { createMemo, createSelector, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
-import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -50,13 +49,23 @@ import {
   unhideCatalogEntries,
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
+import { ArtifactEntryIcons } from './ArtifactEntryIcons'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { artifactActionGhost, artifactActionOutline, artifactGroupFolderIcon, artifactTableSortButton } from './artifacts.css'
+import { artifactActionGhost, artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 import { createLibraryGroups } from './libraryGroups'
 import { createLibraryPosition } from './libraryPosition'
 
-type SortColumn = 'title' | 'kind' | 'version' | 'source' | 'worker' | 'updated' | 'size'
+const SORT_COLUMNS = [
+  { key: 'title', label: 'Title' },
+  { key: 'kind', label: 'Kind' },
+  { key: 'version', label: 'Version' },
+  { key: 'source', label: 'Source' },
+  { key: 'updated', label: 'Updated' },
+  { key: 'size', label: 'Size' },
+] as const
+
+type SortColumn = typeof SORT_COLUMNS[number]['key']
 
 const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
 
@@ -188,8 +197,6 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           return dir * labelCollator.compare(a.details.kindLabel, b.details.kindLabel)
         case 'version':
           return dir * Number((a.details.ordinal ?? 0n) - (b.details.ordinal ?? 0n))
-        case 'worker':
-          return dir * labelCollator.compare(a.entry.workerName || a.entry.workerId, b.entry.workerName || b.entry.workerId)
         case 'size':
           return dir * Number(a.details.size - b.details.size)
         case 'updated':
@@ -358,20 +365,6 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     runMutation(() => hideCatalogEntries(entry.workerId, [entry]), `Could not hide ${entryNoun(entry)}.`)
   const unhideOne = (entry: ArtifactCatalogEntry) =>
     runMutation(() => unhideCatalogEntries(entry.workerId, [entry]), `Could not restore ${entryNoun(entry)}.`)
-
-  const columns = createMemo<readonly { key: SortColumn, label: string }[]>(() => [
-    { key: 'title', label: 'Title' },
-    { key: 'kind', label: 'Kind' },
-    { key: 'version', label: 'Version' },
-    { key: 'source', label: 'Source' },
-    ...(multiWorker()
-      ? [
-          { key: 'worker' as const, label: 'Worker' },
-        ]
-      : []),
-    { key: 'updated', label: 'Updated' },
-    { key: 'size', label: 'Size' },
-  ])
 
   /** The actions of a table row, or of a card on a narrow screen. `status` is the last part of a card. */
   const renderRowActions = (
@@ -555,27 +548,27 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     event.preventDefault()
   }
 
-  const renderBadges = (info: () => ReturnType<typeof catalogEntryInfo>) => (
-    <>
-      <Show when={info().openBadge}>
-        {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
-      </Show>
-      <Show when={info().hidden}>
-        <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
-      </Show>
-    </>
+  const renderBadges = (info: () => ReturnType<typeof catalogEntryInfo>, id?: string) => (
+    <Show when={info().openBadge || info().hidden}>
+      <span class={styles.libraryBadges} id={id}>
+        <Show when={info().openBadge}>
+          {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
+        </Show>
+        <Show when={info().hidden}>
+          <span class="badge compact" data-variant="secondary">Hidden</span>
+        </Show>
+      </span>
+    </Show>
   )
 
-  const renderEntryIcon = (entry: ArtifactCatalogEntry) => (
-    <Icon
+  const renderEntryIcons = (entry: ArtifactCatalogEntry) => (
+    <ArtifactEntryIcons
+      entry={entry}
+      showWorker={multiWorker()}
+      focusableWorker={!isMobile()}
       icon={entry.kind === 'group' && groups.isExpanded(entry)
         ? FolderOpen
         : catalogItemDetails(entry).icon}
-      size="sm"
-      aria-hidden="true"
-      class={entry.kind === 'group'
-        ? artifactGroupFolderIcon
-        : styles.libraryEntryIcon}
     />
   )
 
@@ -591,7 +584,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   const renderNoteRow = (row: Extract<LibraryRow, { kind: 'note' }>) => (
     <tr class={styles.libraryRow} aria-level={row.depth + 1}>
       <td class={styles.libraryTd} />
-      <td class={styles.libraryTd} colSpan={columns().length + 1} style={{ 'padding-left': `calc(${row.depth * INDENT_PX + 28}px + var(--space-2))` }}>
+      <td class={styles.libraryTd} colSpan={SORT_COLUMNS.length + 1} style={{ 'padding-left': `calc(${row.depth * INDENT_PX + 28}px + var(--space-2))` }}>
         {renderNote(row)}
       </td>
     </tr>
@@ -603,6 +596,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       ? entry
       : undefined
     const info = createMemo(() => catalogEntryInfo(entry, props.openArtifacts))
+    const badgeId = createUniqueId()
     const isSelected = () => depth === 0 && isSelectedKey(row.key)
     return (
       <tr
@@ -671,28 +665,26 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 />
               )}
             </Show>
-            {renderEntryIcon(entry)}
-            <button
-              type="button"
-              class={styles.libraryTitleButton}
-              data-artifact-row-action="open-title"
-              onClick={() => openCatalogEntry(entry, props)}
-            >
-              <span>{info().title}</span>
-            </button>
-            {renderBadges(info)}
+            <div class={styles.libraryTitle}>
+              {renderEntryIcons(entry)}
+              <button
+                type="button"
+                class={styles.libraryTitleButton}
+                data-artifact-row-action="open-title"
+                aria-label={info().title}
+                aria-describedby={info().openBadge || info().hidden ? badgeId : undefined}
+                onClick={() => openCatalogEntry(entry, props)}
+              >
+                <span>{info().title}</span>
+                {' '}
+                {renderBadges(info, badgeId)}
+              </button>
+            </div>
           </div>
         </td>
         <td class={styles.libraryTd}>{kindText(entry)}</td>
         <td class={styles.libraryTd}>{versionText(entry)}</td>
         <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
-        <Show when={multiWorker()}>
-          <td class={styles.libraryWorkerCell}>
-            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">
-              <ClippedText text={entry.workerName || entry.workerId} focusWhenClipped class={styles.libraryWorkerLabel} />
-            </span>
-          </td>
-        </Show>
         <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>
           <RelativeTime timestamp={info().updatedAt} fallback="—" class={styles.libraryTime} />
         </td>
@@ -724,8 +716,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               openCatalogEntry(entry, props)
           }}
         >
-          {renderEntryIcon(entry)}
-          <span>
+          {renderEntryIcons(entry)}
+          <span class={styles.libraryTitleText}>
             {entry.kind === 'group'
               ? `${info().title} (${entry.group.itemCount})`
               : info().title}
@@ -775,8 +767,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         data-artifact-worker={entry.workerId}
       >
         <div class={styles.libraryMobileCardHeader}>
-          <span class={styles.libraryMobileCardTitle}>
-            {renderEntryIcon(entry)}
+          <span class={styles.libraryTitle}>
+            {renderEntryIcons(entry)}
             <button
               type="button"
               class={styles.libraryTitleButton}
@@ -788,7 +780,6 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             >
               <span>{info().title}</span>
             </button>
-            {renderBadges(info)}
           </span>
           <Show when={group}>
             {current => (
@@ -807,8 +798,11 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           </Show>
         </div>
         <div class={styles.libraryMobileCardMeta}>
-          <span>{kindText(entry)}</span>
-          <Show when={!group}><span>{versionText(entry)}</span></Show>
+          <div class={styles.libraryMobileSummary}>
+            <span>{kindText(entry)}</span>
+            <Show when={!group}><span>{versionText(entry)}</span></Show>
+            {renderBadges(info)}
+          </div>
           <span>{sourceLabel(entry)}</span>
           <Show when={multiWorker()}>
             <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>
@@ -923,7 +917,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               <thead>
                 <tr>
                   <th class={styles.libraryTh} scope="col" aria-label="Select" />
-                  <For each={columns()}>
+                  <For each={SORT_COLUMNS}>
                     {col => (
                       <th
                         class={styles.libraryTh}

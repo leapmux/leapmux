@@ -19,7 +19,7 @@ import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, selectedTabRow, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, selectedTabRow, sendMessage, sidebarLeaves, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { withTestWorkspace } from './helpers/workspace'
 import { initGitRepo } from './helpers/worktree'
@@ -349,64 +349,109 @@ test.describe('Library metadata', () => {
   test.use({ deviceScaleFactor: 2 })
 
   const workerName = `trustin-${'w'.repeat(56)}.local`
-  const title = 'plan.md'
+  const notesTitle = 'release-notes.md'
+  const title = 'Plan for the release and the integration tests across all supported platforms.md'
 
   async function capture(page: Page, name: string) {
     await test.info().attach(name, { body: await page.screenshot(), contentType: 'image/png' })
   }
 
-  async function expectDesktopWorker(page: Page, row: Locator, name: string, clipped: boolean) {
-    // The table is a treegrid, and a cell of a treegrid has the role gridcell.
-    const cell = row.getByRole('gridcell', { name, exact: true })
-    const label = cell.getByText(name, { exact: true })
-    await expect(label).toBeVisible()
-    const measurements = await label.evaluate((el) => {
+  async function expectAtRightEdge(container: Locator, badge: Locator) {
+    const end = await container.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return el.getBoundingClientRect().right - Number.parseFloat(style.borderRightWidth) - Number.parseFloat(style.paddingRight)
+    })
+    const box = (await badge.boundingBox())!
+    expect(Math.abs(box.x + box.width - end)).toBeLessThanOrEqual(1)
+  }
+
+  async function expectPairedBadges(container: Locator) {
+    const hidden = container.getByText('Hidden', { exact: true })
+    await expect(hidden).toBeVisible()
+    const open = (await container.getByText('Open', { exact: true }).boundingBox())!
+    const last = (await hidden.boundingBox())!
+    expect(open.y).toBeCloseTo(last.y, 0)
+    expect(open.x + open.width).toBeLessThan(last.x)
+    return { open, hidden }
+  }
+
+  async function expectDesktopBadges(row: Locator, placement: 'inline' | 'wrapped') {
+    const button = row.getByRole('button', { name: notesTitle, exact: true })
+    const { open } = await expectPairedBadges(button)
+    await expect(button).toHaveAccessibleDescription('Open Hidden')
+    const label = (await button.getByText(notesTitle, { exact: true }).boundingBox())!
+    if (placement === 'wrapped') {
+      expect(open.x).toBeCloseTo(label.x, 0)
+      expect(open.y).toBeGreaterThanOrEqual(label.y + label.height)
+    }
+    else {
+      expect(open.x - label.x - label.width).toBeGreaterThan(0)
+      expect(open.x - label.x - label.width).toBeLessThanOrEqual(8)
+      expect(Math.abs(open.y + open.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(2)
+    }
+  }
+
+  async function expectEntryLayout(row: Locator, label: Locator, metadata?: Locator) {
+    const titleBox = await label.evaluate((el) => {
       const range = document.createRange()
       range.selectNodeContents(el)
-      const cell = el.closest('td')!.getBoundingClientRect()
-      const box = el.getBoundingClientRect()
+      const lines = range.getClientRects()
+      const rect = lines[0]!
+      const last = lines[lines.length - 1]!
       return {
-        lines: new Set(Array.from(range.getClientRects(), line => line.top)).size,
-        width: el.clientWidth,
-        contentWidth: el.scrollWidth,
-        height: box.height,
-        contained: box.left >= cell.left && box.right <= cell.right + 1 && box.top >= cell.top && box.bottom <= cell.bottom + 1,
+        left: rect.left,
+        center: rect.top + rect.height / 2,
+        lines: lines.length,
+        lastRight: last.right,
+        lastCenter: last.top + last.height / 2,
       }
     })
-    expect(measurements.lines).toBe(1)
-    expect(measurements.contained).toBe(true)
-    expect(measurements.width).toBeGreaterThan(0)
-    expect(measurements.contentWidth > measurements.width).toBe(clipped)
-    await expectClipsToOneLine(label)
+    const kind = (await row.locator('svg').first().boundingBox())!
+    expect(Math.abs(kind.y + kind.height / 2 - titleBox.center)).toBeLessThanOrEqual(1)
+    const worker = row.getByRole('img', { name: workerName })
+    await expect(worker.getByTestId('worker-icon')).toBeVisible()
+    const icon = (await worker.boundingBox())!
+    expect(icon.x).toBeGreaterThanOrEqual(kind.x + kind.width)
+    expect(icon.x + icon.width).toBeLessThanOrEqual(titleBox.left)
+    expect(Math.abs(icon.y + icon.height / 2 - titleBox.center)).toBeLessThanOrEqual(1)
+
+    const text = (await label.boundingBox())!
+    // Even the narrow table must fit whole words from this title on each line.
+    expect(titleBox.lines).toBeLessThanOrEqual(6)
+    const badge = row.getByText('Open', { exact: true })
+    await expect(badge).toBeVisible()
+    await expect(badge).toHaveCSS('text-wrap-mode', 'nowrap')
+    const status = (await badge.boundingBox())!
+    if (metadata) {
+      expect(status.y).toBeGreaterThanOrEqual(text.y + text.height)
+      const meta = (await metadata.boundingBox())!
+      expect(meta.x).toBeCloseTo(kind.x, 0)
+      expect(Math.abs(status.y + status.height / 2 - meta.y - meta.height / 2)).toBeLessThanOrEqual(1)
+      await expectAtRightEdge(row, badge)
+      return
+    }
+
+    // This title leaves room for Open after its last word at both desktop widths.
+    expect(status.x - titleBox.lastRight).toBeGreaterThan(0)
+    expect(status.x - titleBox.lastRight).toBeLessThanOrEqual(8)
+    expect(Math.abs(status.y + status.height / 2 - titleBox.lastCenter)).toBeLessThanOrEqual(2)
+  }
+
+  async function expectDesktopWorker(page: Page, row: Locator, name: string) {
+    const icon = row.getByRole('img', { name, exact: true })
     const tooltip = visibleOnly(page.getByRole('tooltip'))
-    const titleButton = row.getByRole('button', {
-      name: clipped ? title : 'notes.md',
-      exact: true,
-    })
-    await titleButton.focus()
+    await expect(row.getByText(name, { exact: true })).toHaveCount(0)
+    await row.getByRole('checkbox').focus()
     await page.keyboard.press('Tab')
-    if (clipped) {
-      await expect(label).toBeFocused()
-      await expect(tooltip).toHaveText(name)
-    }
-    else {
-      await expect(label).not.toBeFocused()
-    }
-    await titleButton.focus()
+    await expect(icon).toBeFocused()
+    await expect(tooltip).toHaveText(name)
+    await page.keyboard.press('Tab')
+    await expect(row.locator('[data-artifact-row-action="open-title"]')).toBeFocused()
     await expect(tooltip).toBeHidden()
-    await label.hover()
-    if (clipped) {
-      await expect(tooltip).toHaveText(name)
-      await capture(page, 'worker-hover')
-    }
-    else {
-      // Advance beyond the shared tooltip delay before checking absence.
-      await page.clock.fastForward(1000)
-      await expect(tooltip).toBeHidden()
-    }
+    await icon.hover()
+    await expect(tooltip).toHaveText(name)
     await page.mouse.move(0, 0)
     await expect(tooltip).toBeHidden()
-    return measurements
   }
 
   async function expectMobileWorker(chip: Locator) {
@@ -435,34 +480,12 @@ test.describe('Library metadata', () => {
     return geometry
   }
 
-  async function expectLibraryMetadata(page: Page, workerId: string, mobile: boolean) {
-    const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
-    const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
-    const row = library.locator(`[${attr}][data-artifact-worker="${workerId}"]`)
-    const chip = row.getByText(workerName, { exact: true })
-    await expect(chip).toBeVisible()
-    let geometry
-    if (mobile) {
-      geometry = await expectMobileWorker(chip)
-      expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-      expect(await library.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-    }
-    else {
-      const local = library.locator('[data-artifact-row]').filter({ hasText: 'notes.md' })
-      const long = await expectDesktopWorker(page, row, workerName, true)
-      const short = await expectDesktopWorker(page, local, 'Local', false)
-      expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
-      geometry = { long, short }
-    }
-    await expect(row.getByText('Open', { exact: true })).toHaveCSS('text-wrap-mode', 'nowrap')
-    const size = row.getByText('1.5 KiB', { exact: true })
+  async function expectLiveDate(page: Page, row: Locator, view: string) {
     const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
     await expect(age.locator('svg')).toHaveCount(1)
     await expect(row.locator('[data-widest-age]')).toHaveCount(0)
-    for (const label of [size, age]) {
-      await expect(label).toHaveCSS('font-variant-numeric', 'tabular-nums')
-      await expect(label).toHaveCSS('white-space', 'nowrap')
-    }
+    await expect(age).toHaveCSS('font-variant-numeric', 'tabular-nums')
+    await expect(age).toHaveCSS('white-space', 'nowrap')
     const alignment = await age.evaluate((el) => {
       const clock = el.querySelector('svg')!.getBoundingClientRect()
       const range = document.createRange()
@@ -478,12 +501,11 @@ test.describe('Library metadata', () => {
     })
     expect(alignment.gap).toBeGreaterThan(0)
     expect(alignment.offset).toBeLessThanOrEqual(1)
-    await capture(page, mobile ? 'card' : 'table')
     const tooltip = visibleOnly(page.getByRole('tooltip'))
     await age.hover()
     await expect(tooltip).toHaveText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+\/\d+\/\d{4},? \d+:\d+:\d+ [AP]M \S+$/u)
     const full = (await tooltip.textContent())!
-    await capture(page, mobile ? 'card-hover' : 'table-hover')
+    await capture(page, `${view}-hover`)
     await page.mouse.move(0, 0)
     await expect(tooltip).toBeHidden()
     const initial = (await age.textContent())!.trim()
@@ -494,31 +516,58 @@ test.describe('Library metadata', () => {
     const updated = (await age.textContent())!.trim()
     await page.mouse.move(0, 0)
     await expect(tooltip).toBeHidden()
-    let wideWidth: number | undefined
-    if ('long' in geometry) {
+    return { initial, updated, full, ...alignment }
+  }
+
+  async function expectLibraryMetadata(page: Page, workerId: string, mobile: boolean) {
+    const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
+    const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
+    const row = library.locator(`[${attr}][data-artifact-worker="${workerId}"]`)
+    let geometry
+    if (mobile) {
+      const chip = row.getByText(workerName, { exact: true })
+      await expect(chip).toBeVisible()
+      geometry = await expectMobileWorker(chip)
+      await expectAtRightEdge(row, chip)
+      expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      expect(await library.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    else {
+      const local = library.locator('[data-artifact-row]').filter({ hasText: notesTitle })
+      await expect(row).toBeVisible()
+      await expect(library.getByRole('columnheader', { name: 'Worker' })).toHaveCount(0)
+      await expect(library.getByRole('button', { name: 'Filter by Worker' })).toBeVisible()
+      await expectDesktopWorker(page, row, workerName)
+      await expectDesktopWorker(page, local, 'Local')
+      expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
+    }
+    const label = row.getByRole('button', { name: title, exact: true }).getByText(title, { exact: true })
+    await expectEntryLayout(row, label, mobile ? row.getByText('Markdown', { exact: true }) : undefined)
+    const size = row.getByText('1.5 KiB', { exact: true })
+    await expect(size).toHaveCSS('font-variant-numeric', 'tabular-nums')
+    await expect(size).toHaveCSS('white-space', 'nowrap')
+    const view = mobile ? 'card' : 'table'
+    await capture(page, view)
+    const date = await expectLiveDate(page, row, view)
+    if (!mobile) {
       await page.setViewportSize({ width: 1600, height: 768 })
-      await expect.poll(() => chip.evaluate(el => el.clientWidth)).toBeGreaterThan(geometry.long.width)
-      wideWidth = await chip.evaluate(el => el.clientWidth)
+      await expectEntryLayout(row, label)
       await capture(page, 'wide-table')
     }
     await test.info().attach(mobile ? 'card-geometry' : 'table-geometry', {
       body: JSON.stringify({
         geometry,
-        wideWidth,
-        initial,
-        updated,
-        full,
-        ...alignment,
+        ...date,
       }),
       contentType: 'application/json',
     })
     return {
-      full,
+      full: date.full,
       open: row.getByRole('button', { name: title, exact: true }),
     }
   }
 
-  test('shows Worker icons in the sidebar and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  test('shows Worker icons and live dates in the sidebar and Library', async ({ page, leapmuxServer, agentWorkingDir }) => {
     await withNativeWorker(leapmuxServer, { dataDirPrefix: 'library-worker', workerName }, async ({ workerId, server }) => {
       await withTestWorkspace(server, 'Library metadata', async ({ workspaceId }) => {
         await writeFile(join(agentWorkingDir, title), '# Plan\n'.padEnd(1536, 'x'))
@@ -534,14 +583,15 @@ test.describe('Library metadata', () => {
           '--dir',
           agentWorkingDir,
         ]) as Promise<{ id: string }>
-        const local = await open('notes.md', leapmuxServer.workerId)
+        await writeFile(join(agentWorkingDir, notesTitle), '# Release notes')
+        const local = await open(notesTitle, leapmuxServer.workerId)
         const { id } = await open(title, workerId)
         await page.clock.install()
         await page.setViewportSize({ width: 1024, height: 768 })
         await loginViaToken(page, server.adminToken)
         await openWorkspace(page, workspaceId)
         for (const [tabId, file] of [
-          [local.id, 'notes.md'],
+          [local.id, notesTitle],
           [id, title],
         ] as const) {
           await tabById(page, tabId).click()
@@ -552,32 +602,50 @@ test.describe('Library metadata', () => {
         const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
         const row = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${workerId}"]`)
         const icon = row.getByRole('img', { name: workerName })
-        await expect(icon.getByTestId('worker-icon')).toBeVisible()
         await expect(row.getByText(workerName, { exact: true })).toHaveCount(0)
         const localRow = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${leapmuxServer.workerId}"]`)
         await expect(localRow.getByRole('img', { name: 'Local' })).toBeVisible()
-        const iconBox = await icon.boundingBox()
-        const titleBox = await row.getByText(title, { exact: true }).boundingBox()
-        expect(iconBox!.x + iconBox!.width).toBeLessThanOrEqual(titleBox!.x)
-        expect(Math.abs(iconBox!.y + iconBox!.height / 2 - titleBox!.y - titleBox!.height / 2)).toBeLessThanOrEqual(1)
+        const label = row.getByText(title, { exact: true })
+        await expectClipsToOneLine(label)
+        await expectEntryLayout(row, label, row.getByText(/^Markdown · v1/u))
         await expect(row.getByRole('button', {
           name: new RegExp(workerName.replace('.', '\\.')),
         })).toContainText(title)
-        const status = row.getByText('Open', { exact: true })
-        await expect(status).toBeVisible()
-        await expect(status).toHaveCSS('text-wrap-mode', 'nowrap')
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
-        await capture(page, 'sidebar')
+        await test.info().attach('sidebar', { body: await sidebar.screenshot(), contentType: 'image/png' })
         await icon.hover()
         await page.clock.fastForward(1000)
         const tooltip = visibleOnly(page.getByRole('tooltip'))
         await expect(tooltip).toHaveText(workerName)
         await page.mouse.move(0, 0)
         await expect(tooltip).toBeHidden()
+        const sidebarDate = await expectLiveDate(page, row, 'sidebar')
         expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+        // The tab host does not identify the source of a multi-Worker view.
+        await expect(selectedTabRow(page).getByTestId('worker-icon')).toBeVisible()
+        await visibleOnly(page.getByTestId('sidebar-open-usage-tab')).first().click()
+        await expect(selectedTabRow(page, 'Usage')).toBeVisible()
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
+        await expect(selectedTabRow(page, 'Artifacts Library')).toBeVisible()
+        for (const type of ['usage', 'artifacts']) {
+          const tab = page.locator(`[data-testid="tab"][data-tab-type="${type}"]:visible`)
+          await expect(tab).toHaveCount(1)
+          const id = (await tab.getAttribute('data-tab-id'))!
+          const leaf = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
+          await expect(leaf).toBeVisible()
+          await expect(tab.getByTestId('worker-icon')).toHaveCount(0)
+          await expect(leaf.getByTestId('worker-icon')).toHaveCount(0)
+        }
         const desktop = await expectLibraryMetadata(page, workerId, false)
+        expect(desktop.full).toBe(sidebarDate.full)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
+        await library.getByRole('checkbox', { name: 'Show hidden' }).check()
+        await library.getByRole('button', { name: `Hide ${notesTitle}`, exact: true }).click()
+        const notes = library.locator('[data-artifact-row]').filter({ hasText: notesTitle })
+        await expectDesktopBadges(notes, 'inline')
+        await test.info().attach('paired-badges', { body: await library.getByRole('treegrid').screenshot(), contentType: 'image/png' })
+        await page.setViewportSize({ width: 1024, height: 768 })
+        await expectDesktopBadges(notes, 'wrapped')
         const checkbox = library.getByRole('checkbox', { name: `Select ${title}`, exact: true })
         await checkbox.focus()
         await expect(checkbox).toBeFocused()
@@ -585,13 +653,29 @@ test.describe('Library metadata', () => {
         const cards = library.getByTestId('artifacts-library-mobile-list')
         const mobileTitle = cards.getByRole('button', { name: title, exact: true })
         await expect(mobileTitle).toBeFocused()
+        const chip = page.getByTestId('tab-chip')
+        await expect(chip).toContainText('Artifacts Library')
+        await expect(chip.getByTestId('worker-icon')).toHaveCount(0)
         await expect(mobileTitle).toHaveAccessibleDescription('')
         await expect(cards.getByText('Selected', { exact: true })).toHaveCount(0)
         await expect(cards.getByRole('checkbox')).toHaveCount(0)
+        // The shell mounts a new Library at the mobile breakpoint.
+        await library.getByRole('checkbox', { name: 'Show hidden' }).check()
+        const notesCard = cards.locator('[data-artifact-mobile-row]').filter({ hasText: notesTitle })
+        const { hidden } = await expectPairedBadges(notesCard)
+        await expectAtRightEdge(notesCard, hidden)
         const mobile = await expectLibraryMetadata(page, workerId, true)
         expect(mobile.full).toBe(desktop.full)
         await mobile.open.click()
         await expect(artifactViewer(page, title)).toBeVisible()
+        await expect(chip.getByTestId('worker-icon')).toBeVisible()
+        await chip.click()
+        const sheet = page.getByTestId('tab-sheet')
+        for (const name of ['Usage', 'Artifacts Library']) {
+          const tab = sheet.getByRole('group', { name, exact: true })
+          await expect(tab).toBeVisible()
+          await expect(tab.getByTestId('worker-icon')).toHaveCount(0)
+        }
       })
     })
   })
@@ -1216,6 +1300,18 @@ for (const mobile of [false, true]) {
             await modelScript.waitForSteps(next)
           }
           await publish('initial')
+          if (!mobile) {
+            const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
+            // A fresh search starts at page one even if live updates retained all 160 rows.
+            await sidebar.getByRole('searchbox').fill(prefix)
+            const more = sidebar.getByRole('button', { name: 'Load More' })
+            await more.scrollIntoViewIfNeeded()
+            const button = (await more.boundingBox())!
+            const row = (await sidebar.locator('[data-artifact-sidebar-row]').last().boundingBox())!
+            await test.info().attach('load-more', { body: await sidebar.screenshot(), contentType: 'image/png' })
+            expect(button.height).toBeLessThanOrEqual(24)
+            expect(button.x + button.width).toBeCloseTo(row.x + row.width, 0)
+          }
           await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
           const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
           await expect(library).toBeVisible()
@@ -1247,7 +1343,7 @@ for (const mobile of [false, true]) {
           const readRows = () => rows.evaluateAll((elements, idAttribute) => elements.map(row => ({
             id: row.getAttribute(idAttribute)!,
             worker: row.getAttribute('data-artifact-worker')!,
-            title: row.querySelector('button')!.textContent!.trim(),
+            title: row.querySelector('[data-artifact-row-action="open-title"] > span')!.textContent!.trim(),
           })), attr)
           const expectedTitles = (first: number) => [
             ...Array.from({ length: 160 - first }, (_, index) => String(first + index).padStart(3, '0')),

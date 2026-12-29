@@ -14,6 +14,12 @@ export const status = style({
     '&:where([data-tone="success"])': { color: 'var(--tab-success-text)', backgroundColor: 'var(--lm-success-subtle)' },
     '&:where([data-tone="error"])': { color: 'var(--tab-error-text)', backgroundColor: 'var(--lm-danger-subtle)' },
     '&[data-layout="sidebar"]': { marginLeft: 'auto' },
+    '&[data-layout="info"]': {
+      minWidth: 0,
+      maxWidth: '100%',
+      borderRadius: 'var(--radius-large)',
+      whiteSpace: 'normal',
+    },
     '&:where([data-percent])': {
       minWidth: 'calc(3ch + 1em + var(--space-4))',
       maxWidth: '124px',
@@ -27,6 +33,14 @@ export const text = style([clippedText, {
   maxWidth: '80px',
   fontWeight: 'var(--font-normal)',
 }])
+
+// The card has room for the full message, even when the tab only fits a percentage.
+globalStyle(`${status}[data-layout="info"] ${text}`, {
+  maxWidth: 'none',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  textOverflow: 'clip',
+})
 
 export const value = style({
   flexShrink: 0,

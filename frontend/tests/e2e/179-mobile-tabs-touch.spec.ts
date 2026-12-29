@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import type { AgentServer } from './helpers/api'
+import type { ModelScript } from './helpers/modelScriptFixture'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -600,12 +601,50 @@ test.describe('mobile drawers (phone)', () => {
     await expect(page.getByTestId('tab-chip')).toContainText('Second Tab')
   })
 
-  test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('closes the drawer when opening Usage from the header or the limits summary', async ({ page, authenticatedWorkspace }) => {
+    const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const usage = page.getByTestId('usage-tab-view')
+
+    await toggle.tap()
+    await drawer.getByTestId('sidebar-open-usage-tab').tap()
+    await expect(usage).toHaveAttribute('data-mode', 'overview')
+    await expect(drawer).not.toBeInViewport()
+
+    await toggle.tap()
+    await drawer.getByTestId('usage-sidebar-strip-trigger').tap()
+    const summary = page.getByTestId('usage-quick-popover')
+    await expect(summary).toBeVisible()
+    await expect(drawer).toBeInViewport()
+    await summary.getByTestId('usage-popover-open-tab').tap()
+    await expect(usage).toHaveAttribute('data-mode', 'limits')
+    await expect(drawer).not.toBeInViewport()
+
+    await toggle.tap()
+    await drawer.getByTestId('sidebar-open-usage-tab').tap()
+    await expect(usage).toHaveAttribute('data-mode', 'overview')
+    await expect(drawer).not.toBeInViewport()
+  })
+
+  async function openTableArtifact(page: Page, modelScript: ModelScript) {
     await sendScriptedMarkdownTurn(page, modelScript, {
       prompt: 'Show a table.',
       answer: 'Mobile summary\n\n```csv\nMetric,Value\nChecks,42\n```',
     })
     await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into Artifact' }).click()
+  }
+
+  test('closes the drawer when expanding Artifacts into the Library', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await openTableArtifact(page, modelScript)
+    const drawer = page.getByTestId('mobile-drawer-right')
+    await page.getByRole('button', { name: 'Toggle Files' }).tap()
+    await drawer.getByTestId('sidebar-artifacts-expand').tap()
+    await expect(page.getByTestId('artifacts-library-tab')).toBeInViewport()
+    await expect(drawer).not.toBeInViewport()
+  })
+
+  test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await openTableArtifact(page, modelScript)
     const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     await toggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')

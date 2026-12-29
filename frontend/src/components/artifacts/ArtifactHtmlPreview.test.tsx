@@ -1016,7 +1016,7 @@ describe('ArtifactHtmlPreview', () => {
       '<style>',
       '.a { backdrop-filter: blur(8px); }',
       '.b { position: fixed; }',
-      '.c::before { color: red; }',
+      '.c::marker { color: red; }',
       '</style>',
       '<p>Preview body</p>',
     ].join('\n')
@@ -1039,7 +1039,7 @@ describe('ArtifactHtmlPreview', () => {
     const list = screen.getByTestId('artifact-html-diagnostic-list')
     expect(list.closest('[role="status"]')).toBeNull()
     expect(list).toHaveTextContent('Line 3: Unsupported style property "backdrop-filter".')
-    expect(list).toHaveTextContent('Line 5: Unsupported CSS selector ".c::before".')
+    expect(list).toHaveTextContent('Line 5: Unsupported CSS selector ".c::marker".')
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
