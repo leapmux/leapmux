@@ -201,14 +201,10 @@ globalStyle('body', {
 // does nothing at all.
 //
 // That is the rule for the whole app: a region declares `touch-action`
-// only to constrain a gesture it owns, never to re-enable one. Three do.
-// Two refuse a gesture — the scroll rail (`touchAction: 'none'`, see
-// ~/components/chat/ChatScrollRail.css.ts), so a finger dragging its
-// thumb scrubs instead of panning the list, and the tiling separator
-// (see ~/components/shell/TilingLayout.css.ts), so a drag resizes the
-// pane instead of scrolling. One narrows a gesture to the single axis it
-// scrolls: the tab strip (`touchAction: 'pan-x'`, see
-// ~/components/shell/TabBar.css.ts).
+// only to constrain a gesture it owns, never to re-enable one.
+// The scroll rail and tiling separator use `none` for dragging. The tab
+// strip allows horizontal panning. A carousel handles horizontal swipes
+// and leaves vertical scrolling and pinch zoom to the browser.
 globalStyle('html, body', {
   overscrollBehavior: 'none',
   touchAction: 'none',

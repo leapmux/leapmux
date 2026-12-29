@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,10 +9,12 @@ import { encodePng } from './helpers/png'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { solidPngBytes } from './helpers/toolImages'
+import { PHONE_METRICS, touchSwipe } from './helpers/touch'
 import {
   agentTabs,
   assistantBubbles,
   readAttached,
+  stableBox,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -100,6 +102,91 @@ async function installSecurityMonitors(page: Page): Promise<PageSecurityMonitors
     },
   }
 }
+
+async function expectSlide(deck: Locator, number: number) {
+  const active = deck.locator(`[data-carousel-slide="${number - 1}"]`)
+  await expect(active).not.toHaveAttribute('inert')
+  await expect(deck.getByRole('button', { name: `Go to Slide ${number}` })).toHaveAttribute('aria-current', 'true')
+  await expect(deck.locator('[data-carousel-slide]:not([inert])')).toHaveCount(1)
+  await expect.poll(() => active.evaluate((el) => {
+    const track = el.parentElement!
+    return Math.abs(el.getBoundingClientRect().left - track.getBoundingClientRect().left)
+  })).toBeLessThanOrEqual(1)
+}
+
+const longDeck = [
+  'Slide navigation check',
+  '',
+  '```carousel',
+  '## First slide',
+  '',
+  'Swipe to read the report.',
+  '<!-- slide -->',
+  '## Release checks',
+  '',
+  'The desktop and mobile builds passed. The remaining checks cover keyboard navigation and touch input.',
+  '',
+  '| Platform | Build | Status |',
+  '| --- | --- | --- |',
+  '| Linux | Desktop | Passed |',
+  '| macOS | Desktop | Passed |',
+  '| Android | Web | Passed |',
+  '',
+  '### Detailed findings',
+  '',
+  ...Array.from({ length: 50 }, (_, index) => `- Report finding ${index + 1}`),
+  '<!-- slide -->',
+  '## Last slide',
+  '',
+  'End of report.',
+  '```',
+].join('\n')
+
+test.describe('carousel touch navigation', () => {
+  test.use(PHONE_METRICS)
+
+  test('swipes between slides inline and expanded without opening drawers or losing vertical scrolling', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show a report on slides.', answer: longDeck })
+    const inline = assistantBubbles(page).locator('[data-carousel-block]').first()
+    const swipe = async (deck: Locator, dx: number, dy = 0) => {
+      const track = deck.locator('[data-carousel-track]')
+      await track.scrollIntoViewIfNeeded()
+      const box = await stableBox(track)
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await touchSwipe(page, { from: { x, y }, to: { x: x + dx, y: y + dy } })
+    }
+    await expectSlide(inline, 1)
+    await swipe(inline, 110)
+    await expectSlide(inline, 1)
+    await swipe(inline, -110)
+    await expectSlide(inline, 2)
+    await swipe(inline, 110)
+    await expectSlide(inline, 1)
+    await expect(page.getByTestId('mobile-drawer-left')).not.toBeInViewport()
+    await expect(page.getByTestId('mobile-drawer-right')).not.toBeInViewport()
+    await inline.getByRole('button', { name: 'Expand Slides' }).tap()
+    const dialog = page.getByTestId('carousel-expand-dialog')
+    await expectSlide(dialog, 1)
+    await swipe(dialog, -110)
+    await expectSlide(dialog, 2)
+    await test.info().attach('mobile-carousel', { body: await dialog.screenshot(), contentType: 'image/png' })
+    await swipe(dialog, 4, -170)
+    await expect.poll(() => dialog.locator('[data-carousel-slide="1"]').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expectSlide(dialog, 2)
+    await swipe(dialog, 110)
+    await expectSlide(dialog, 1)
+    await dialog.getByRole('button', { name: 'Go to Slide 3' }).tap()
+    await expectSlide(dialog, 3)
+    await dialog.getByRole('button', { name: 'Close', exact: true }).tap()
+    await expect(dialog).toBeHidden()
+    await expectSlide(inline, 3)
+    await swipe(inline, -110)
+    await expectSlide(inline, 3)
+    await expect(page.getByTestId('mobile-drawer-right')).not.toBeInViewport()
+  })
+})
 
 test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', () => {
   test('renders Mermaid diagrams with theme palette, source toggle, external/local links, expand pan/zoom + text selection, and zero exfiltration', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -258,7 +345,41 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await monitors.expectClean()
   })
 
-  test('navigates Carousel slides with inert off-screen slides, literal fenced slide comments, local images, nested Mermaid, and expanded full-deck search', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('pages with horizontal trackpad input and scrolls a tall expanded slide below the controls', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the full report on slides.', answer: longDeck })
+    const inline = assistantBubbles(page).locator('[data-carousel-block]').first()
+    await expectSlide(inline, 1)
+    await inline.locator('[data-carousel-track]').hover()
+    await page.mouse.wheel(120, 0)
+    await expectSlide(inline, 2)
+    await inline.getByRole('button', { name: 'Expand Slides' }).click()
+    const dialog = page.getByTestId('carousel-expand-dialog')
+    await expectSlide(dialog, 2)
+    const active = dialog.locator('[data-carousel-slide="1"]')
+    const heading = active.getByRole('heading', { name: 'Release checks' })
+    const box = await stableBox(active)
+    const title = await stableBox(heading)
+    expect(title.x - box.x).toBeGreaterThanOrEqual(12)
+    expect(title.y - box.y).toBeGreaterThanOrEqual(12)
+    expect(box.height).toBeGreaterThan(480)
+    const dots = dialog.getByRole('group', { name: 'Slide navigation' })
+    const nav = await stableBox(dots)
+    await test.info().attach('expanded-carousel', { body: await dialog.screenshot(), contentType: 'image/png' })
+    await active.hover()
+    await page.mouse.wheel(0, 2000)
+    await expect(active.getByText('Report finding 50', { exact: true })).toBeInViewport()
+    expect(await stableBox(dots)).toEqual(nav)
+    await page.mouse.wheel(-120, 0)
+    await expectSlide(dialog, 1)
+    await page.keyboard.press('End')
+    await expectSlide(dialog, 3)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expectSlide(inline, 3)
+  })
+
+  test('navigates Carousel slides with inert off-screen slides, literal fenced slide comments, local images, nested Mermaid, and the expanded carousel', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const monitors = await installSecurityMonitors(page)
 
@@ -317,17 +438,21 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await expect(slide1).toContainText('<!-- slide -->')
     await expect(slide1).toContainText('export const intact = true')
 
-    // Expand opens full-deck search dialog; searching UNIQUE_SLIDE_THREE_MARKER filters to 1 of 3 slides.
     await carousel.getByRole('button', { name: 'Expand Slides' }).click()
     const dialog = page.getByTestId('carousel-expand-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText('3 of 3 slides')
-
-    await dialog.getByPlaceholder('Search slides…').fill('UNIQUE_SLIDE_THREE_MARKER')
+    await expectSlide(dialog, 2)
+    await expect(dialog.getByRole('button', { name: 'Go to Slide', exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('searchbox')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Search Slides' }).click()
+    await expect(dialog.getByRole('searchbox')).toBeFocused()
+    await dialog.getByRole('searchbox').fill('UNIQUE_SLIDE_THREE_MARKER')
     await expect(dialog).toContainText('1 of 3 slides')
-
-    // Clicking "Go to slide" closes the dialog and jumps inline carousel to 3 / 3 with rendered Mermaid SVG.
-    await dialog.getByRole('button', { name: 'Go to Slide' }).click()
+    await expectSlide(dialog, 3)
+    await page.keyboard.press('Escape')
+    await expect(dialog.getByRole('searchbox')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Search Slides' })).toBeFocused()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(dialog).toBeHidden()
     await expect(carousel).toContainText('3 / 3')
     await expect(slide2).not.toHaveAttribute('inert')

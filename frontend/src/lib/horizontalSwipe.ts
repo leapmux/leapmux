@@ -2,8 +2,7 @@ import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
 import { pointIsInsideSelection, SELECTION_REACH_PX, selectionInside } from '~/lib/textSelection'
 
 /**
- * A horizontal finger swipe over a region — the input that opens and closes the
- * mobile drawers.
+ * A horizontal finger swipe opens or closes a mobile drawer or changes a carousel slide.
  *
  * ## Why this refuses the browser's scroll, and how
  *
@@ -194,7 +193,7 @@ function pressBelongsToAnotherOwner(target: Element, root: Element): boolean {
  * the browser's scroll only once it has locked, and it never locks here — so
  * the finger reaches Blink's own scroll arbitration untouched.
  */
-function scrollerConsumesSwipe(target: Element, root: Element, direction: SwipeDirection): boolean {
+export function scrollerConsumesSwipe(target: Element, root: Element, direction: SwipeDirection): boolean {
   for (let el: Element | null = target; el && el !== root; el = el.parentElement) {
     const maxScrollLeft = el.scrollWidth - el.clientWidth
     if (maxScrollLeft <= SCROLL_END_EPSILON_PX)
@@ -285,6 +284,9 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
   }
 
   const onPointerDown = (e: PointerEvent) => {
+    // A new press starts a separate click, even when the user switches to a mouse.
+    if (e.isPrimary)
+      swallowClick = false
     if (e.pointerType !== 'touch' || e.button !== 0)
       return
     // A second finger is a pinch. End the in-flight swipe but keep a
@@ -293,7 +295,6 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
       endGesture()
       return
     }
-    swallowClick = false
     endGesture()
 
     const target = e.target instanceof Element
@@ -413,7 +414,8 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
    * drawer lands on a workspace row and switches workspace.
    */
   const onClickCapture = (e: MouseEvent) => {
-    if (!swallowClick)
+    // Keyboard and assistive activations have no click count.
+    if (!swallowClick || e.detail === 0)
       return
     swallowClick = false
     e.stopPropagation()
