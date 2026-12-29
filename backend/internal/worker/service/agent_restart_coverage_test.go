@@ -662,7 +662,13 @@ func TestRestartAgentRejectsChangedWorktreeBeforeStop(t *testing.T) {
 	writeIdentity([]byte(`{"Path":"/missing-identities"}`))
 	refused()
 	writeIdentity(encoded)
-	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "move", directory, filepath.Join(t.TempDir(), "moved")))
+	// A Git probe scheduled by the successful restart can hold the
+	// worktree as its working directory and block the move on Windows.
+	svc.GitRepos.Stop()
+	moved := filepath.Join(t.TempDir(), "moved")
+	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "move", directory, moved))
+	require.NoDirExists(t, directory)
+	require.DirExists(t, moved)
 	refused()
 }
 

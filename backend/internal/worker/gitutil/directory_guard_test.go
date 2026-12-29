@@ -23,7 +23,9 @@ func TestDirectoryGuard(t *testing.T) {
 	native := g.Path()
 	moved := filepath.Join(root, "repo with spaces")
 	require.NoError(t, os.Rename(dir, moved))
-	after, err := g.handle.CurrentPath()
+	// A case-only rename can also trigger a removal notification on
+	// macOS. Check the OS spelling independently of the guard verdict.
+	after, err := DirectoryFilePath(g.handle.File())
 	require.NoError(t, err)
 	assert.NotEqual(t, native, after)
 	require.Error(t, g.Verify())

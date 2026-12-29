@@ -688,16 +688,6 @@ func TestEnsureExcludedInCommonDir(t *testing.T) {
 			t.Parallel()
 			repo := testutil.NewGitRepo(t)
 			common := filepath.Join(repo, ".git")
-			// Windows refuses to rename a directory containing an open
-			// exclude.lock. Replace a junction to the parent so the
-			// guarded .git leaf itself remains a real directory.
-			var junction string
-			if runtime.GOOS == "windows" && swap >= 3 {
-				junction = filepath.Join(t.TempDir(), "repo")
-				out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", junction, repo).CombinedOutput()
-				require.NoError(t, err, "%s", out)
-				common = filepath.Join(junction, ".git")
-			}
 			held, err := gitutil.OpenDirectoryGuard(common)
 			require.NoError(t, err)
 			defer func() { _ = held.Close() }()
@@ -705,12 +695,14 @@ func TestEnsureExcludedInCommonDir(t *testing.T) {
 			verify := func() error {
 				calls++
 				if calls == swap {
-					if junction != "" {
-						require.NoError(t, os.Remove(junction))
-						require.NoError(t, os.Mkdir(junction, 0700))
-					} else {
-						require.NoError(t, os.Rename(common, filepath.Join(t.TempDir(), "old")))
+					saved := t.TempDir()
+					// Windows cannot move the parent of an open file.
+					// The lock itself allows delete sharing, so move it
+					// first without releasing the lock.
+					if runtime.GOOS == "windows" && swap >= 3 {
+						require.NoError(t, os.Rename(filepath.Join(common, "info", "exclude.lock"), filepath.Join(saved, "exclude.lock")))
 					}
+					require.NoError(t, os.Rename(common, filepath.Join(saved, "old")))
 					require.NoError(t, os.Mkdir(common, 0700))
 				}
 				return held.Verify()

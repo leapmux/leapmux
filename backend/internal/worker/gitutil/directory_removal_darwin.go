@@ -24,12 +24,23 @@ type directoryRemovalWatch struct {
 	removed bool
 }
 
+// Signals can interrupt even a nonblocking kevent call. An interruption
+// gives no information about whether the directory is still present.
+func directoryEventCall(call func() (int, error)) (int, error) {
+	for {
+		n, err := call()
+		if !errors.Is(err, unix.EINTR) {
+			return n, err
+		}
+	}
+}
+
 func (w *directoryRemovalWatch) start(dir *os.File) error {
 	q := &directoryRemovals
 	q.Lock()
 	defer q.Unlock()
 	if len(q.watches) == 0 {
-		fd, err := unix.Kqueue()
+		fd, err := directoryEventCall(unix.Kqueue)
 		if err != nil {
 			return err
 		}
@@ -40,7 +51,9 @@ func (w *directoryRemovalWatch) start(dir *os.File) error {
 	var change unix.Kevent_t
 	unix.SetKevent(&change, int(dir.Fd()), unix.EVFILT_VNODE, unix.EV_ADD|unix.EV_ONESHOT)
 	change.Fflags = unix.NOTE_DELETE | unix.NOTE_REVOKE
-	_, err := unix.Kevent(q.queue, []unix.Kevent_t{change}, nil, nil)
+	_, err := directoryEventCall(func() (int, error) {
+		return unix.Kevent(q.queue, []unix.Kevent_t{change}, nil, nil)
+	})
 	runtime.KeepAlive(dir)
 	if err != nil {
 		if len(q.watches) == 0 {
@@ -64,7 +77,9 @@ func (w *directoryRemovalWatch) verify() error {
 	// when the caller is checking a different directory.
 	var events [16]unix.Kevent_t
 	for !w.removed {
-		n, err := unix.Kevent(q.queue, nil, events[:], &unix.Timespec{})
+		n, err := directoryEventCall(func() (int, error) {
+			return unix.Kevent(q.queue, nil, events[:], &unix.Timespec{})
+		})
 		if err != nil {
 			return err
 		}

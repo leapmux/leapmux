@@ -5,7 +5,31 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
+
+func TestDirectoryEventInterrupted(t *testing.T) {
+	t.Parallel()
+	for _, result := range []error{nil, unix.EBADF} {
+		calls := 0
+		count, err := directoryEventCall(func() (int, error) {
+			calls++
+			require.LessOrEqual(t, calls, 2, "only an interrupted call may repeat")
+			if calls == 1 {
+				return -1, unix.EINTR
+			}
+			if result != nil {
+				return -1, result
+			}
+			return 1, nil
+		})
+		require.Equal(t, 2, calls)
+		require.ErrorIs(t, err, result)
+		if result == nil {
+			require.Equal(t, 1, count)
+		}
+	}
+}
 
 func TestDirectoryRemovalWatchSharesQueue(t *testing.T) {
 	// This test inspects the process-wide queue without parallel guards.
