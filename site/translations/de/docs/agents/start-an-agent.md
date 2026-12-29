@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: 11df91cd570730a53a9c89882d5695b168768dac
+source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -76,13 +76,13 @@ Hermes, Pi und Grok Build arbeiten immer nur in einem einzigen Ordner. Wenn Sie 
 
 ## Ohne Projekt arbeiten {#work-without-a-project}
 
-Ein Scratch-Ordner ist ein neuer Ordner, den LeapMux für einen Agent anlegt. Öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an.
-
-LeapMux erkennt den Ordner an der Datei `.leapmux/scratch-token`. Ihr Inhalt unterscheidet sich von der Ordner-ID. Außerhalb eines Git-Repositorys zeigt [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) auf das lokale Verzeichnis `.leapmux` im Scratch-Ordner. Wenn ein Tool einen leeren Ordner benötigt, legen Sie dafür einen Unterordner an.
-
-Wenn Sie `.leapmux` löschen, löschen Sie auch das Token, die Pläne und die hochgeladenen Dateien. Um die temporären Dateien zu löschen, entfernen Sie nur `.leapmux/tmp`. Das Token bleibt erhalten.
+Wenn Sie etwas ohne Projekt ausprobieren möchten, öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. LeapMux legt für den Agent einen neuen Scratch-Ordner an und hebt Ihre bisherige Ordnerauswahl auf.
 
 Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Agent schließen, und auch, wenn Sie seinen Workspace löschen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Agents erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. LeapMux löscht diese Dateien nie. Löschen Sie den Ordner selbst, wenn Sie ihn nicht mehr benötigen.
+
+Der neue Ordner enthält einen Unterordner namens `.leapmux`. Daran erkennt LeapMux den Scratch-Ordner, wenn Sie ihn erneut öffnen. Wenn ein Tool einen leeren Ordner benötigt, legen Sie dafür einen Unterordner an.
+
+**Behalten Sie `.leapmux`, wenn Sie den Scratch-Ordner erneut öffnen möchten.** Wenn Sie diesen Unterordner löschen, löschen Sie auch alle dort gespeicherten Pläne und hochgeladenen Dateien. Um temporäre Dateien zu entfernen, löschen Sie nur `.leapmux/tmp`.
 
 Ein Scratch-Ordner hat keinen Git-Modus, und Sie können keine Unterhaltung darin fortsetzen oder dorthin forken.
 

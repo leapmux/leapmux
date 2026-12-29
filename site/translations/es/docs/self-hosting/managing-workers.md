@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -57,9 +57,9 @@ El Worker guarda estos archivos en su directorio de datos, que de forma predeter
 | `scratch/` | Las carpetas Scratch que se conservan y sus marcadores | Sí. Las carpetas pueden contener archivos personales. | Junto con `worker.db` y ambos marcadores |
 | `lifecycle/` | Bloqueos | No lo modifique | No |
 
-El Worker usa el ID de la carpeta para localizar la fila en la base de datos. Comprueba el marcador compartido `scratch-base-id` y un token distinto que genera para cada carpeta. El ID de la carpeta y el token son diferentes. Cuando haga una copia de seguridad de las carpetas o las restaure, mantenga juntos los dos marcadores y la base de datos.
+Incluya todo el directorio `scratch/` junto con `worker.db` tanto en la copia de seguridad como en la restauración. Conserve el nombre que el Worker genera para cada carpeta Scratch. El Worker usa ese nombre para localizar la carpeta en la base de datos. Comprueba el archivo compartido `scratch-base-id` y un token distinto para cada carpeta, guardado en el archivo `.leapmux/scratch-token` de esa carpeta.
 
-Por ejemplo, un Worker independiente con `--data-dir /srv/leapmux/worker` guarda estos archivos para una carpeta Scratch.
+Por ejemplo, un Worker independiente con `--data-dir /srv/leapmux/worker` guarda estos archivos para una carpeta Scratch. En la última ruta, el nombre que el Worker genera para la carpeta empieza por `Ab12`.
 
 ```text
 /srv/leapmux/worker/worker.db

@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -57,9 +57,9 @@ Worker는 다음 파일을 데이터 디렉터리에 보관합니다. 기본 위
 | `scratch/` | 보관 중인 스크래치 폴더와 식별 파일 | 필요합니다. 폴더에 개인 파일이 들어 있을 수 있습니다. | `worker.db` 및 식별 파일 두 개와 함께 백업하세요. |
 | `lifecycle/` | 잠금 파일 | 변경하지 마세요. | 필요 없습니다. |
 
-Worker는 폴더 ID로 데이터베이스에서 해당 행을 찾습니다. Worker는 모든 스크래치 폴더가 공유하는 식별 파일 `scratch-base-id`와 폴더마다 따로 생성한 토큰을 확인합니다. 폴더 ID와 토큰은 서로 다릅니다. 폴더를 백업하거나 복원할 때는 식별 파일 두 개와 데이터베이스도 함께 백업하거나 복원하세요.
+`scratch/` 디렉터리 전체를 `worker.db`와 함께 백업하고 복원하세요. Worker가 스크래치 폴더마다 생성한 이름은 그대로 두세요. Worker는 이 이름으로 데이터베이스에서 해당 폴더를 찾습니다. 공용 파일 `scratch-base-id`와 각 폴더의 `.leapmux/scratch-token` 파일에 따로 저장된 토큰을 확인합니다.
 
-예를 들어 `--data-dir /srv/leapmux/worker`로 실행한 독립 실행형 Worker는 스크래치 폴더 하나에 대해 다음 파일을 저장합니다.
+예를 들어 `--data-dir /srv/leapmux/worker`로 실행한 독립 실행형 Worker는 스크래치 폴더 하나에 대해 다음 파일을 저장합니다. 마지막 경로에서 Worker가 생성한 폴더 이름은 `Ab12`로 시작합니다.
 
 ```text
 /srv/leapmux/worker/worker.db

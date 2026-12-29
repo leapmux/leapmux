@@ -3,7 +3,7 @@ title: "Worker verwalten"
 description: "Verwalten Sie LeapMux-Worker: per Skript registrieren, Dateien schützen, Hub wechseln, entfernen, SSH steuern und als Administrator alle Worker auflisten."
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Diese Seite richtet sich an Personen, die einen Hub betreiben oder Rechner mit einem Skript vorbereiten. Sie erklärt, wie Sie einen Rechner per Skript registrieren, welche Dateien ein Worker aufbewahrt, wie Sie einen Worker mit einem anderen Hub verbinden oder ihn entfernen und was ein Administrator sehen kann.
@@ -57,9 +57,9 @@ Der Worker bewahrt diese Dateien in seinem Datenverzeichnis auf, standardmäßig
 | `scratch/` | Aufbewahrte Scratch-Ordner und ihre Markierungsdateien | Ja. Die Ordner können persönliche Dateien enthalten. | Zusammen mit `worker.db` und beiden Markierungsdateien |
 | `lifecycle/` | Sperrdateien | Nicht ändern | Nein |
 
-Der Worker findet den Datenbankeintrag anhand der Ordner-ID. Er prüft die gemeinsame Markierungsdatei `scratch-base-id` und ein eigenes Token, das er für jeden Ordner erzeugt. Die Ordner-ID und das Token unterscheiden sich. Sichern Sie die Ordner zusammen mit beiden Markierungsdateien und der Datenbank und stellen Sie alles zusammen wieder her.
+Sichern Sie das gesamte Verzeichnis `scratch/` zusammen mit `worker.db` und stellen Sie beides zusammen wieder her. Behalten Sie den Namen bei, den der Worker für jeden Scratch-Ordner erzeugt. Anhand dieses Namens findet der Worker den Ordner in der Datenbank. Er prüft die gemeinsame Datei `scratch-base-id` und das Token, das für jeden Ordner separat in der Datei `.leapmux/scratch-token` gespeichert ist.
 
-Ein eigenständiger Worker mit `--data-dir /srv/leapmux/worker` speichert zum Beispiel für einen Scratch-Ordner diese Dateien.
+Ein eigenständiger Worker mit `--data-dir /srv/leapmux/worker` speichert zum Beispiel für einen Scratch-Ordner diese Dateien. Im letzten Pfad beginnt der automatisch erzeugte Ordnername mit `Ab12`.
 
 ```text
 /srv/leapmux/worker/worker.db

@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "通过脚本注册 LeapMux Worker，保护其文件，迁移或移除 Worker，控制其 SSH 连接，并以管理员身份列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 本页面向负责运行 Hub 或通过脚本准备机器的人员。本页说明如何通过脚本注册机器、Worker 保存哪些文件、如何迁移或移除 Worker，以及管理员能够看到哪些内容。
@@ -57,9 +57,9 @@ Worker 将以下文件保存在其数据目录中，默认为 `~/.local/share/le
 | `scratch/` | 保留下来的 Scratch 文件夹及其标记文件 | 是。文件夹中可能包含个人文件。 | 与 `worker.db` 和两个标记文件一起备份 |
 | `lifecycle/` | 锁 | 请勿更改 | 否 |
 
-Worker 通过文件夹 ID 查找数据库中的对应记录。它会检查共享的标记文件 `scratch-base-id` 和为每个文件夹单独生成的令牌。文件夹 ID 与令牌不同。将这些文件夹、两个标记文件和数据库一起备份或还原。
+将整个 `scratch/` 目录与 `worker.db` 一起备份和还原。保留 Worker 为每个 Scratch 文件夹生成的名称。Worker 根据这个名称在数据库中查找对应的文件夹。它会检查共享文件 `scratch-base-id` 和每个文件夹各自的令牌。令牌保存在对应文件夹的 `.leapmux/scratch-token` 文件中。
 
-例如，使用 `--data-dir /srv/leapmux/worker` 的独立 Worker 会为一个 Scratch 文件夹存储以下文件。
+例如，使用 `--data-dir /srv/leapmux/worker` 的独立 Worker 会为一个 Scratch 文件夹存储以下文件。在最后一条路径中，Worker 生成的文件夹名称以 `Ab12` 开头。
 
 ```text
 /srv/leapmux/worker/worker.db

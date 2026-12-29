@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -57,9 +57,9 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 | `scratch/` | 保留下來的 Scratch 資料夾與標記檔 | 是。資料夾中可能包含個人檔案。 | 與 `worker.db` 及 2 個標記檔一起備份 |
 | `lifecycle/` | 鎖定檔 | 請勿變更 | 否 |
 
-Worker 會根據資料夾 ID 找出資料庫中對應的資料列，並檢查共用的標記檔 `scratch-base-id` 與 Worker 為每個資料夾個別產生的權杖。資料夾 ID 與權杖不同。備份或還原資料夾時，請一併備份或還原 2 個標記檔與資料庫。
+將整個 `scratch/` 目錄與 `worker.db` 一起備份，也要一起還原。保留 Worker 為每個 Scratch 資料夾產生的名稱。Worker 會根據這個名稱在資料庫中找出對應的資料夾。每個資料夾都有專屬的權杖，存放在 `.leapmux/scratch-token` 檔案中。Worker 會檢查共用檔案 `scratch-base-id` 與該資料夾的權杖。
 
-例如，以 `--data-dir /srv/leapmux/worker` 啟動的獨立 Worker 會為一個 Scratch 資料夾儲存下列檔案。
+例如，以 `--data-dir /srv/leapmux/worker` 啟動的獨立 Worker 會為一個 Scratch 資料夾儲存下列檔案。最後一個路徑中，Worker 產生的資料夾名稱以 `Ab12` 開頭。
 
 ```text
 /srv/leapmux/worker/worker.db

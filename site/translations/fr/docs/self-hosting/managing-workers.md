@@ -3,7 +3,7 @@ title: "Gérer les Workers"
 description: "Enregistrez un Worker par script, protégez ses fichiers, déplacez-le ou supprimez-le, contrôlez ses connexions SSH et listez tous les Workers (administrateur)."
 type: docs
 weight: 7
-source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Cette page s’adresse à la personne qui gère un Hub, ou qui prépare des machines à l’aide d’un script. Elle explique comment enregistrer une machine depuis un script, quels fichiers un Worker conserve, comment déplacer ou supprimer un Worker, et ce qu’un administrateur peut voir.
@@ -57,9 +57,9 @@ Le Worker conserve ces fichiers dans son répertoire de données, `~/.local/shar
 | `scratch/` | Les dossiers Scratch conservés et leurs marqueurs | Oui. Les dossiers peuvent contenir des fichiers personnels. | Avec `worker.db` et les deux marqueurs |
 | `lifecycle/` | Des verrous | Ne modifiez pas ce répertoire | Non |
 
-Le Worker utilise l’ID du dossier pour retrouver la ligne correspondante dans la base de données. Il vérifie le marqueur commun `scratch-base-id` et un jeton distinct qu’il génère pour chaque dossier. L’ID du dossier et le jeton sont différents. Lorsque vous sauvegardez ou restaurez les dossiers, conservez les deux marqueurs et la base de données ensemble.
+Sauvegardez et restaurez l’intégralité du répertoire `scratch/` en même temps que `worker.db`. Conservez le nom que le Worker génère pour chaque dossier Scratch. Le Worker utilise ce nom pour retrouver le dossier dans la base de données. Il vérifie le fichier commun `scratch-base-id` et un jeton propre à chaque dossier, stocké dans le fichier `.leapmux/scratch-token` de ce dossier.
 
-Par exemple, un Worker autonome lancé avec `--data-dir /srv/leapmux/worker` conserve les fichiers suivants pour un dossier Scratch.
+Par exemple, un Worker autonome lancé avec `--data-dir /srv/leapmux/worker` conserve les fichiers suivants pour un dossier Scratch. Dans le dernier chemin, le nom de dossier généré par le Worker commence par `Ab12`.
 
 ```text
 /srv/leapmux/worker/worker.db

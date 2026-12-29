@@ -56,9 +56,9 @@ The Worker keeps these files in its data directory, `~/.local/share/leapmux/work
 | `scratch/` | Retained scratch folders and their markers | Yes. The folders can contain personal files. | With `worker.db` and both markers |
 | `lifecycle/` | Locks | Do not change it | No |
 
-The Worker uses the folder ID to find the database row. It checks the shared marker `scratch-base-id` and a separate token that it generates for each folder. The folder ID and the token differ. Keep both markers and the database together when you back up or restore the folders.
+Back up and restore the entire `scratch/` directory together with `worker.db`. Keep the name the Worker generates for each scratch folder. The Worker uses that name to find the folder in the database. It checks the shared file `scratch-base-id` and a separate token stored in each folder's `.leapmux/scratch-token` file.
 
-For example, a standalone Worker with `--data-dir /srv/leapmux/worker` stores these files for one scratch folder.
+For example, a standalone Worker with `--data-dir /srv/leapmux/worker` stores these files for one scratch folder. In the last path, the generated folder name starts with `Ab12`.
 
 ```text
 /srv/leapmux/worker/worker.db

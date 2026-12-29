@@ -91,13 +91,13 @@ Hermes, Pi, and Grok Build work in one folder only. When you select Hermes or Pi
 Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.
 {{< /tip-of-the-day >}}
 
-A scratch folder is a new folder that LeapMux creates for one agent. Open the folder list of the launcher, and choose **Use Scratch Folder**. This clears the folders that you selected. If you had added folders or changed the Git mode, a message offers **Undo**.
-
-LeapMux recognizes the folder by the file `.leapmux/scratch-token`. Its contents differ from the folder ID. Outside Git, the folder's local `.leapmux` directory is [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir). If a tool needs an empty folder, create a subfolder for it.
-
-Deleting `.leapmux` also deletes the token, plans, and uploads. To clear temporary files, remove only `.leapmux/tmp`. The token stays in place.
+To try something without a project, open the launcher's folder list and choose **Use Scratch Folder**. LeapMux creates a new scratch folder for the agent and clears your previous folder selection.
 
 The files stay on that machine after you close the agent, and also after you delete its workspace. To find them again, click **View Folders** in the message that appears when you close the agent, or choose **Previous Scratch Folders** in the folder list. LeapMux never deletes these files. Delete the folder yourself when you no longer need it.
+
+The new folder contains a `.leapmux` folder. LeapMux uses it to recognize the scratch folder when you reopen it. If a tool needs an empty folder, create a subfolder for it.
+
+**Keep `.leapmux` if you want to reopen the scratch folder.** Deleting it also removes any plans and uploads stored there. To clear temporary files, delete only `.leapmux/tmp`.
 
 A scratch folder has no Git mode, and you cannot resume or fork a conversation into it.
 

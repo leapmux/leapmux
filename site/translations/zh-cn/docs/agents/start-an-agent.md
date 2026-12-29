@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: 11df91cd570730a53a9c89882d5695b168768dac
+source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -76,13 +76,13 @@ Hermes、Pi 和 Grok Build 只能在一个文件夹中工作。如果在添加�
 
 ## 没有项目时如何工作 {#work-without-a-project}
 
-Scratch 文件夹是 LeapMux 为一个智能体新建的文件夹。打开启动器的文件夹列表，然后选择 **Use Scratch Folder**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。
-
-LeapMux 通过 `.leapmux/scratch-token` 文件识别该文件夹。文件内容与文件夹 ID 不同。如果文件夹不在 Git 仓库中，[`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) 指向该文件夹下的本地 `.leapmux` 目录。如果某个工具需要空文件夹，就为该工具新建一个子文件夹。
-
-删除 `.leapmux` 也会删除令牌、计划和上传的文件。清理临时文件时，只删除 `.leapmux/tmp`。这样会保留令牌。
+如果想在没有项目时做个试验，打开启动器的文件夹列表，然后选择 **Use Scratch Folder**。LeapMux 会为智能体新建一个 Scratch 文件夹，并取消选择您之前选中的文件夹。
 
 关闭智能体后，甚至在删除其工作空间后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
+
+新文件夹中有一个名为 `.leapmux` 的子文件夹。下次打开时，LeapMux 会通过这个子文件夹识别原来的 Scratch 文件夹。如果某个工具需要空文件夹，就为该工具新建一个子文件夹。
+
+**如果还想重新打开 Scratch 文件夹，请保留 `.leapmux`。**\ 删除该子文件夹也会删除保存在其中的计划和上传的文件。清理临时文件时，只删除 `.leapmux/tmp`。
 
 Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中。
 
