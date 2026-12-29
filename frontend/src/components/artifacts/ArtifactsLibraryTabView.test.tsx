@@ -591,7 +591,10 @@ describe('ArtifactsLibraryTabView', () => {
         expect(Boolean(screen.queryByRole('button', { name: 'Filter by Worker' }))).toBe(multiple)
         expect(Boolean(screen.queryByRole('columnheader', { name: /Worker/u }))).toBe(!mobile && multiple)
         expect(Boolean(within(plan).queryByText(host))).toBe(multiple)
+        expect(within(plan).queryAllByTestId('worker-icon')).toHaveLength(multiple ? 1 : 0)
         if (multiple) {
+          expect(within(plan).getByRole('img', { name: host })).toBeVisible()
+          expect(within(row('bad')).getByRole('img', { name: 'w2' })).toBeVisible()
           const short = within(row('bad')).getByText('w2')
           expect(short).toBeVisible()
           const label = within(plan).getByText(host)

@@ -133,6 +133,25 @@ describe('ArtifactsSection', () => {
     })
   })
 
+  it.each(['', 'invalid'])('omits the clock and keeps the version when the date is "%s"', async (createdAt) => {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
+      artifacts: [{
+        latest: {
+          revision: {
+            ref: { artifactId: 'plan', revisionId: 'r1' },
+            title: 'Plan',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+            createdAt,
+          },
+        },
+      }],
+    }))
+    render(() => <ArtifactsSection workers={[{ workerId: 'local' }]} workspaceId="ws" />)
+    const row = await screen.findByRole('button', { name: 'Plan Markdown · v1' })
+    expect(row.querySelectorAll('svg')).toHaveLength(1)
+  })
+
   it('shows a group as one row with its own actions', async () => {
     const group = create(ArtifactGroupSummarySchema, {
       groupId: 'g1',
@@ -172,7 +191,8 @@ describe('ArtifactsSection', () => {
       />
     ))
     const row = await screen.findByRole('button', { name: /^Checkout/u })
-    expect(row).toHaveTextContent(/Group · 6 items · 2m/u)
+    expect(within(row).getByText('Group · 6 items')).toBeVisible()
+    expect(within(row).getByText('2m').querySelector('svg')).toBeInTheDocument()
     expect(row).not.toHaveTextContent('Open')
     fireEvent.click(row)
     const address = expect.objectContaining({ ref: expect.objectContaining({ groupId: 'g1' }), source: expect.objectContaining({ reference: { case: 'library', value: true } }) })

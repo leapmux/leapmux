@@ -50,8 +50,9 @@ import {
   unhideCatalogEntries,
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
+import { ArtifactEntryIcons } from './ArtifactEntryIcons'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { artifactActionGhost, artifactActionOutline, artifactGroupFolderIcon, artifactTableSortButton } from './artifacts.css'
+import { artifactActionGhost, artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 import { createLibraryGroups } from './libraryGroups'
 import { createLibraryPosition } from './libraryPosition'
@@ -558,24 +559,21 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   const renderBadges = (info: () => ReturnType<typeof catalogEntryInfo>) => (
     <>
       <Show when={info().openBadge}>
-        {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
+        {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
       </Show>
       <Show when={info().hidden}>
-        <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
+        <span class="badge compact" data-variant="secondary">Hidden</span>
       </Show>
     </>
   )
 
-  const renderEntryIcon = (entry: ArtifactCatalogEntry) => (
-    <Icon
+  const renderEntryIcons = (entry: ArtifactCatalogEntry) => (
+    <ArtifactEntryIcons
+      entry={entry}
+      showWorker={multiWorker()}
       icon={entry.kind === 'group' && groups.isExpanded(entry)
         ? FolderOpen
         : catalogItemDetails(entry).icon}
-      size="sm"
-      aria-hidden="true"
-      class={entry.kind === 'group'
-        ? artifactGroupFolderIcon
-        : styles.libraryEntryIcon}
     />
   )
 
@@ -671,16 +669,20 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 />
               )}
             </Show>
-            {renderEntryIcon(entry)}
-            <button
-              type="button"
-              class={styles.libraryTitleButton}
-              data-artifact-row-action="open-title"
-              onClick={() => openCatalogEntry(entry, props)}
-            >
-              <span>{info().title}</span>
-            </button>
-            {renderBadges(info)}
+            <div class={styles.libraryTitle}>
+              {renderEntryIcons(entry)}
+              <button
+                type="button"
+                class={styles.libraryTitleButton}
+                data-artifact-row-action="open-title"
+                onClick={() => openCatalogEntry(entry, props)}
+              >
+                <span>{info().title}</span>
+              </button>
+              <Show when={info().openBadge || info().hidden}>
+                <span class={styles.libraryBadges}>{renderBadges(info)}</span>
+              </Show>
+            </div>
           </div>
         </td>
         <td class={styles.libraryTd}>{kindText(entry)}</td>
@@ -724,8 +726,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
               openCatalogEntry(entry, props)
           }}
         >
-          {renderEntryIcon(entry)}
-          <span>
+          {renderEntryIcons(entry)}
+          <span class={styles.libraryTitleText}>
             {entry.kind === 'group'
               ? `${info().title} (${entry.group.itemCount})`
               : info().title}
@@ -775,8 +777,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         data-artifact-worker={entry.workerId}
       >
         <div class={styles.libraryMobileCardHeader}>
-          <span class={styles.libraryMobileCardTitle}>
-            {renderEntryIcon(entry)}
+          <span class={styles.libraryTitle}>
+            {renderEntryIcons(entry)}
             <button
               type="button"
               class={styles.libraryTitleButton}
@@ -788,7 +790,6 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             >
               <span>{info().title}</span>
             </button>
-            {renderBadges(info)}
           </span>
           <Show when={group}>
             {current => (
@@ -809,6 +810,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <div class={styles.libraryMobileCardMeta}>
           <span>{kindText(entry)}</span>
           <Show when={!group}><span>{versionText(entry)}</span></Show>
+          {renderBadges(info)}
           <span>{sourceLabel(entry)}</span>
           <Show when={multiWorker()}>
             <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>

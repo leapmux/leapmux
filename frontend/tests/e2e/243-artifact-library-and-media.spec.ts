@@ -349,10 +349,45 @@ test.describe('Library metadata', () => {
   test.use({ deviceScaleFactor: 2 })
 
   const workerName = `trustin-${'w'.repeat(56)}.local`
-  const title = 'plan.md'
+  const title = 'Plan for the release and the integration tests across all supported platforms.md'
 
   async function capture(page: Page, name: string) {
     await test.info().attach(name, { body: await page.screenshot(), contentType: 'image/png' })
+  }
+
+  async function expectEntryLayout(row: Locator, label: Locator, metadata?: Locator) {
+    const firstLine = await label.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const lines = range.getClientRects()
+      const rect = lines[0]!
+      return { left: rect.left, center: rect.top + rect.height / 2, lines: lines.length }
+    })
+    const kind = (await row.locator('svg').first().boundingBox())!
+    expect(Math.abs(kind.y + kind.height / 2 - firstLine.center)).toBeLessThanOrEqual(1)
+    const worker = row.getByRole('img', { name: workerName })
+    await expect(worker.getByTestId('worker-icon')).toBeVisible()
+    const icon = (await worker.boundingBox())!
+    expect(icon.x).toBeGreaterThanOrEqual(kind.x + kind.width)
+    expect(icon.x + icon.width).toBeLessThanOrEqual(firstLine.left)
+    expect(Math.abs(icon.y + icon.height / 2 - firstLine.center)).toBeLessThanOrEqual(1)
+
+    const text = (await label.boundingBox())!
+    // Even the narrow table must fit whole words from this title on each line.
+    expect(firstLine.lines).toBeLessThanOrEqual(6)
+    const badge = row.getByText('Open', { exact: true })
+    await expect(badge).toBeVisible()
+    await expect(badge).toHaveCSS('text-wrap-mode', 'nowrap')
+    const status = (await badge.boundingBox())!
+    expect(status.y).toBeGreaterThanOrEqual(text.y + text.height)
+    if (metadata) {
+      const meta = (await metadata.boundingBox())!
+      expect(meta.x).toBeCloseTo(kind.x, 0)
+      expect(Math.abs(status.y + status.height / 2 - meta.y - meta.height / 2)).toBeLessThanOrEqual(1)
+    }
+    else {
+      expect(status.x).toBeCloseTo(kind.x, 0)
+    }
   }
 
   async function expectDesktopWorker(page: Page, row: Locator, name: string, clipped: boolean) {
@@ -435,6 +470,45 @@ test.describe('Library metadata', () => {
     return geometry
   }
 
+  async function expectLiveDate(page: Page, row: Locator, view: string) {
+    const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
+    await expect(age.locator('svg')).toHaveCount(1)
+    await expect(row.locator('[data-widest-age]')).toHaveCount(0)
+    await expect(age).toHaveCSS('font-variant-numeric', 'tabular-nums')
+    await expect(age).toHaveCSS('white-space', 'nowrap')
+    const alignment = await age.evaluate((el) => {
+      const clock = el.querySelector('svg')!.getBoundingClientRect()
+      const range = document.createRange()
+      const label = Array.from(el.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
+      if (!label)
+        throw new Error('The clock has no age text.')
+      range.selectNodeContents(label)
+      const text = range.getBoundingClientRect()
+      return {
+        gap: text.left - clock.right,
+        offset: Math.abs(text.top + text.height / 2 - clock.top - clock.height / 2),
+      }
+    })
+    expect(alignment.gap).toBeGreaterThan(0)
+    expect(alignment.offset).toBeLessThanOrEqual(1)
+    const tooltip = visibleOnly(page.getByRole('tooltip'))
+    await age.hover()
+    await expect(tooltip).toHaveText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+\/\d+\/\d{4},? \d+:\d+:\d+ [AP]M \S+$/u)
+    const full = (await tooltip.textContent())!
+    await capture(page, `${view}-hover`)
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toBeHidden()
+    const initial = (await age.textContent())!.trim()
+    await page.clock.fastForward(75000)
+    await expect(age).not.toHaveText(initial)
+    await age.hover()
+    await expect(tooltip).toHaveText(full)
+    const updated = (await age.textContent())!.trim()
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toBeHidden()
+    return { initial, updated, full, ...alignment }
+  }
+
   async function expectLibraryMetadata(page: Page, workerId: string, mobile: boolean) {
     const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
     const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
@@ -454,46 +528,14 @@ test.describe('Library metadata', () => {
       expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
       geometry = { long, short }
     }
-    await expect(row.getByText('Open', { exact: true })).toHaveCSS('text-wrap-mode', 'nowrap')
+    const label = row.getByRole('button', { name: title, exact: true }).getByText(title)
+    await expectEntryLayout(row, label, mobile ? row.getByText('Markdown', { exact: true }) : undefined)
     const size = row.getByText('1.5 KiB', { exact: true })
-    const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
-    await expect(age.locator('svg')).toHaveCount(1)
-    await expect(row.locator('[data-widest-age]')).toHaveCount(0)
-    for (const label of [size, age]) {
-      await expect(label).toHaveCSS('font-variant-numeric', 'tabular-nums')
-      await expect(label).toHaveCSS('white-space', 'nowrap')
-    }
-    const alignment = await age.evaluate((el) => {
-      const clock = el.querySelector('svg')!.getBoundingClientRect()
-      const range = document.createRange()
-      const label = Array.from(el.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
-      if (!label)
-        throw new Error('The clock has no age text.')
-      range.selectNodeContents(label)
-      const text = range.getBoundingClientRect()
-      return {
-        gap: text.left - clock.right,
-        offset: Math.abs(text.top + text.height / 2 - clock.top - clock.height / 2),
-      }
-    })
-    expect(alignment.gap).toBeGreaterThan(0)
-    expect(alignment.offset).toBeLessThanOrEqual(1)
-    await capture(page, mobile ? 'card' : 'table')
-    const tooltip = visibleOnly(page.getByRole('tooltip'))
-    await age.hover()
-    await expect(tooltip).toHaveText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+\/\d+\/\d{4},? \d+:\d+:\d+ [AP]M \S+$/u)
-    const full = (await tooltip.textContent())!
-    await capture(page, mobile ? 'card-hover' : 'table-hover')
-    await page.mouse.move(0, 0)
-    await expect(tooltip).toBeHidden()
-    const initial = (await age.textContent())!.trim()
-    await page.clock.fastForward(75000)
-    await expect(age).not.toHaveText(initial)
-    await age.hover()
-    await expect(tooltip).toHaveText(full)
-    const updated = (await age.textContent())!.trim()
-    await page.mouse.move(0, 0)
-    await expect(tooltip).toBeHidden()
+    await expect(size).toHaveCSS('font-variant-numeric', 'tabular-nums')
+    await expect(size).toHaveCSS('white-space', 'nowrap')
+    const view = mobile ? 'card' : 'table'
+    await capture(page, view)
+    const date = await expectLiveDate(page, row, view)
     let wideWidth: number | undefined
     if ('long' in geometry) {
       await page.setViewportSize({ width: 1600, height: 768 })
@@ -505,20 +547,17 @@ test.describe('Library metadata', () => {
       body: JSON.stringify({
         geometry,
         wideWidth,
-        initial,
-        updated,
-        full,
-        ...alignment,
+        ...date,
       }),
       contentType: 'application/json',
     })
     return {
-      full,
+      full: date.full,
       open: row.getByRole('button', { name: title, exact: true }),
     }
   }
 
-  test('shows Worker icons in the sidebar and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  test('shows Worker icons and live dates in the sidebar and Library', async ({ page, leapmuxServer, agentWorkingDir }) => {
     await withNativeWorker(leapmuxServer, { dataDirPrefix: 'library-worker', workerName }, async ({ workerId, server }) => {
       await withTestWorkspace(server, 'Library metadata', async ({ workspaceId }) => {
         await writeFile(join(agentWorkingDir, title), '# Plan\n'.padEnd(1536, 'x'))
@@ -552,31 +591,28 @@ test.describe('Library metadata', () => {
         const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
         const row = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${workerId}"]`)
         const icon = row.getByRole('img', { name: workerName })
-        await expect(icon.getByTestId('worker-icon')).toBeVisible()
         await expect(row.getByText(workerName, { exact: true })).toHaveCount(0)
         const localRow = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${leapmuxServer.workerId}"]`)
         await expect(localRow.getByRole('img', { name: 'Local' })).toBeVisible()
-        const iconBox = await icon.boundingBox()
-        const titleBox = await row.getByText(title, { exact: true }).boundingBox()
-        expect(iconBox!.x + iconBox!.width).toBeLessThanOrEqual(titleBox!.x)
-        expect(Math.abs(iconBox!.y + iconBox!.height / 2 - titleBox!.y - titleBox!.height / 2)).toBeLessThanOrEqual(1)
+        const label = row.getByText(title, { exact: true })
+        await expectClipsToOneLine(label)
+        await expectEntryLayout(row, label, row.getByText(/^Markdown · v1/u))
         await expect(row.getByRole('button', {
           name: new RegExp(workerName.replace('.', '\\.')),
         })).toContainText(title)
-        const status = row.getByText('Open', { exact: true })
-        await expect(status).toBeVisible()
-        await expect(status).toHaveCSS('text-wrap-mode', 'nowrap')
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
-        await capture(page, 'sidebar')
+        await test.info().attach('sidebar', { body: await sidebar.screenshot(), contentType: 'image/png' })
         await icon.hover()
         await page.clock.fastForward(1000)
         const tooltip = visibleOnly(page.getByRole('tooltip'))
         await expect(tooltip).toHaveText(workerName)
         await page.mouse.move(0, 0)
         await expect(tooltip).toBeHidden()
+        const sidebarDate = await expectLiveDate(page, row, 'sidebar')
         expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
         const desktop = await expectLibraryMetadata(page, workerId, false)
+        expect(desktop.full).toBe(sidebarDate.full)
         const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
         const checkbox = library.getByRole('checkbox', { name: `Select ${title}`, exact: true })
         await checkbox.focus()
@@ -1216,6 +1252,18 @@ for (const mobile of [false, true]) {
             await modelScript.waitForSteps(next)
           }
           await publish('initial')
+          if (!mobile) {
+            const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
+            // A fresh search starts at page one even if live updates retained all 160 rows.
+            await sidebar.getByRole('searchbox').fill(prefix)
+            const more = sidebar.getByRole('button', { name: 'Load More' })
+            await more.scrollIntoViewIfNeeded()
+            const button = (await more.boundingBox())!
+            const row = (await sidebar.locator('[data-artifact-sidebar-row]').last().boundingBox())!
+            await test.info().attach('load-more', { body: await sidebar.screenshot(), contentType: 'image/png' })
+            expect(button.height).toBeLessThanOrEqual(24)
+            expect(button.x + button.width).toBeCloseTo(row.x + row.width, 0)
+          }
           await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
           const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
           await expect(library).toBeVisible()

@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
 import { sidebarActionRight, sidebarRowInsetRight, sidebarRowSurface } from '~/styles/tokens'
 
@@ -93,11 +93,11 @@ export const libraryTd = style({
   verticalAlign: 'middle',
 })
 
-// Without a cap the automatic table uses the entire unbroken Worker label
-// as its minimum width. Let the header and available space size the column.
+// Give the Worker column a share of the table even beside long titles.
+// The longest unbroken Worker name must not set the minimum width.
 export const libraryWorkerCell = style([
   libraryTd,
-  { maxWidth: 0 },
+  { width: '12%', maxWidth: 0 },
 ])
 
 export const libraryNumeric = style({
@@ -109,6 +109,8 @@ export const libraryTime = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
 })
 
 export const libraryRow = style({
@@ -130,13 +132,17 @@ export const libraryChildRow = style({
 
 export const libraryTitleCell = style({
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'flex-start',
   gap: 'var(--space-1)',
   minWidth: 0,
 })
 
-export const libraryEntryIcon = style({
-  color: 'var(--muted-foreground)',
+export const entryIcons = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  alignSelf: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
 })
 
 export const libraryNote = style({
@@ -146,12 +152,28 @@ export const libraryNote = style({
   color: 'var(--muted-foreground)',
 })
 
-export const libraryMobileCardTitle = style({
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-1)',
+// Keep the icons in the first line while the title wraps into the second track.
+export const libraryTitle = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  gridTemplateRows: '1lh auto',
+  columnGap: 'var(--space-1)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--muted-foreground)',
   minWidth: 0,
+  selectors: {
+    // The table scrolls horizontally. Keep room for words after the icons
+    // and the indentation of each group.
+    [`${libraryTitleCell} > &`]: { minWidth: '12rem' },
+  },
+})
+
+export const libraryTitleText = style({
+  gridColumn: 2,
+  gridRow: '1 / span 2',
+  justifySelf: 'start',
+  color: 'var(--foreground)',
+  overflowWrap: 'anywhere',
 })
 
 export const libraryMobileChildren = style({
@@ -179,17 +201,12 @@ export const libraryMobileChild = style({
 
 export const libraryMobileChildMain = style([
   controlReset,
+  libraryTitle,
   {
-    'display': 'flex',
     'flex': '1 1 auto',
-    'alignItems': 'center',
-    'gap': 'var(--space-2)',
-    'minWidth': 0,
+    'alignContent': 'center',
     'minHeight': '36px',
-    'fontSize': 'var(--text-7)',
-    'color': 'var(--foreground)',
     'textAlign': 'left',
-    'overflowWrap': 'anywhere',
     'cursor': 'pointer',
     ':focus-visible': {
       outline: '2px solid var(--ring)',
@@ -236,7 +253,7 @@ export const librarySelection = style({
 
 export const libraryMobileCardHeader = style({
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'flex-start',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
   minWidth: 0,
@@ -252,8 +269,12 @@ export const libraryMobileCardMeta = style({
   fontVariantNumeric: 'tabular-nums',
 })
 
-export const libraryStatus = style({
-  marginLeft: 'var(--space-1)',
+export const libraryBadges = style({
+  gridColumn: '1 / -1',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
+  marginTop: 'var(--space-1)',
 })
 
 export const libraryWorkerLabel = style({
@@ -284,13 +305,9 @@ export const previewDialogBody = style({
 
 export const libraryTitleButton = style([
   controlReset,
+  libraryTitleText,
   {
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'gap': 'var(--space-1)',
-    'fontSize': 'var(--text-7)',
     'fontWeight': 500,
-    'color': 'var(--foreground)',
     'textAlign': 'left',
     'cursor': 'pointer',
     ':hover': {
@@ -415,25 +432,24 @@ export const sectionRow = style({
   },
 })
 
-export const sectionRowIcon = style({
-  color: 'var(--sidebar-meta)',
+globalStyle(`${sectionList} > ${libraryFooter}`, {
+  alignItems: 'flex-end',
+  padding: 'var(--space-1) 0',
 })
 
-export const sectionRowText = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '1px',
-  flex: 1,
-  minWidth: 0,
+globalStyle(`${sectionList} > ${libraryFooter} > button`, {
+  boxSizing: 'border-box',
+  height: '24px',
 })
 
 export const sectionRowMain = style([
   controlReset,
   {
-    'display': 'flex',
-    'alignItems': 'center',
-    'gap': 'var(--space-2)',
+    'display': 'grid',
+    'gridTemplateColumns': 'minmax(0, 1fr)',
+    'gap': '1px',
     'flex': 1,
+    'color': 'var(--sidebar-meta)',
     'minWidth': 0,
     'textAlign': 'left',
     'cursor': 'pointer',
@@ -452,8 +468,7 @@ export const sectionRowTitle = style({
   color: 'var(--sidebar-text)',
 })
 
-export const sectionRowTitleRow = style({
-  width: '100%',
+export const sectionRowLine = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -499,8 +514,8 @@ export const sectionRowLocated = style({
   },
 })
 
-export const sectionRowMeta = style({
+export const sectionRowMeta = style([sectionRowLine, {
   fontSize: 'var(--text-8)',
-  color: 'var(--sidebar-meta)',
+  gap: 'var(--space-2)',
   fontVariantNumeric: 'tabular-nums',
-})
+}])
