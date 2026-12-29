@@ -41,20 +41,25 @@ export function createVisibleTileSelection(opts: TileDisplay & {
   layoutStore: { focusedTileId: () => string, getAllTileIds: () => readonly string[] }
   floatingTileIds: () => readonly string[]
 }) {
-  const keys = createMemo(() => {
+  const visible = createMemo(() => {
     const tiles = opts.isMobileLayout()
       ? [opts.layoutStore.focusedTileId()]
       : [...opts.layoutStore.getAllTileIds(), ...opts.floatingTileIds()]
-    const result = new Map<string, string>()
+    const keys = new Map<string, string>()
+    const agentIds = new Set<string>()
     for (const tileId of tiles) {
       const item = resolveDisplayedTileItem(tileId, opts)
-      if (item?.kind === 'crdt')
-        result.set(tileId, `${item.tab.type}:${item.tab.id}`)
+      if (item?.kind !== 'crdt')
+        continue
+      keys.set(tileId, `${item.tab.type}:${item.tab.id}`)
+      if (item.tab.type === TabType.AGENT)
+        agentIds.add(item.tab.id)
     }
-    return result
+    return { keys, agentIds }
   })
-  return function visibleKeyForTile(tileId: string): string | null {
-    return keys().get(tileId) ?? null
+  return {
+    visibleKeyForTile: (tileId: string) => visible().keys.get(tileId) ?? null,
+    visibleAgentIds: (): ReadonlySet<string> => visible().agentIds,
   }
 }
 

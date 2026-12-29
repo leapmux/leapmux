@@ -24,7 +24,7 @@ const MAX_BYTES = 2 * 1024 * 1024
 const WRITE_INTERVAL_MS = 5000
 
 export interface LayoutCheckpointAttempt {
-  baseline: LayoutBaseline | undefined
+  readonly baseline: LayoutBaseline | undefined
   isValid: () => boolean
 }
 
@@ -179,7 +179,9 @@ export function createLayoutCheckpointStream() {
       const storageGeneration = candidate?.generation
       const attemptGeneration = resetGeneration
       return {
-        baseline: current ?? candidate?.baseline,
+        get baseline() {
+          return resetGeneration === attemptGeneration ? current ?? candidate?.baseline : undefined
+        },
         // Expiry limits new attempts. Each response still requires permission
         // to use the storage generation that supplied its baseline.
         isValid: () => resetGeneration === attemptGeneration && (storageGeneration === undefined

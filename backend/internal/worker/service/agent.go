@@ -1543,35 +1543,35 @@ func (svc *Service) messagePage(ctx context.Context, r *leapmuxv1.ListAgentMessa
 	}, nil
 }
 
-// replayCurrent sends a snapshot of state that live events also replace whole, and sends it again
+// replayCurrentAfter sends a snapshot of state that live events also replace whole, and sends it again
 // while the state differs from what it sent last.
 //
 // The live events of the same state reach the subscriber from another goroutine. One can therefore
 // overtake a snapshot between its read and its send, and the older snapshot would then stay on the
 // client. The last read follows the last send, so the subscriber always ends with the current state.
-func replayCurrent[T proto.Message](sink *replaySink, load func() (T, error), send func(T)) error {
-	var empty T
-	return replayCurrentAfter(sink, empty, load, send)
-}
-
-func replayCurrentAfter[T proto.Message](sink *replaySink, sent T, load func() (T, error), send func(T)) error {
-	if !sink.alive() {
-		return nil
-	}
-	snapshot, err := load()
-	for err == nil && sink.alive() {
-		if proto.Equal(sent, snapshot) {
-			return nil
+func replayCurrentAfter[T proto.Message](sink *replaySink, sent T, load func() (T, error), send func(T, leapmuxv1.ReplayFailureReason)) error {
+	// Recover a failed initial read once per owner and list. A second
+	// failure must leave the other projections free to finish.
+	canRecover := sink.initial
+	for sink.alive() {
+		snapshot, err := load()
+		var reason leapmuxv1.ReplayFailureReason
+		if err != nil && canRecover && sink.alive() {
+			canRecover = false
+			reason = replayReadFailed
+			snapshot, err = load()
 		}
-		failures := sink.failures
-		send(snapshot)
-		if sink.failures != failures || !sink.alive() {
+		if err != nil || !sink.alive() || proto.Equal(sent, snapshot) {
+			return err
+		}
+		failures := len(sink.failedParts)
+		send(snapshot, reason)
+		if len(sink.failedParts) != failures {
 			return nil
 		}
 		sent = snapshot
-		snapshot, err = load()
 	}
-	return err
+	return nil
 }
 
 // replayAgentCatchUp sends messages, task snapshots, session information,
@@ -1624,11 +1624,11 @@ func (svc *Service) replayAgentCatchUp(
 		request := &leapmuxv1.ListAgentMessagesRequest{AgentId: agentID, Anchor: leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_LATEST, IncludeReplyText: agentEntry.GetIncludeReplyText()}
 		page, err := svc.messagePage(bgCtx(), request, dbAgent, resolveMessagePage(request.Anchor, 0, pageLimit))
 		if err != nil {
-			sink.fail(err)
+			sink.failPart(agentID, leapmuxv1.ReplayFailure_PART_PAGE, replayReadFailed)
 		} else {
-			failures := sink.failures
+			failures := len(sink.failedParts)
 			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{AgentId: agentID, Event: &leapmuxv1.AgentEvent_InitialPage{InitialPage: page}})
-			if sink.failures == failures {
+			if len(sink.failedParts) == failures {
 				landed = page
 			}
 		}
@@ -1684,13 +1684,14 @@ func (svc *Service) replayAgentCatchUp(
 		if err := replayCurrentAfter(sink, prior, func() (*leapmuxv1.AgentTodoSnapshot, error) {
 			items, err := svc.Output.LoadTodos(bgCtx(), ownerID)
 			return todoevents.SnapshotToProto(items), err
-		}, func(snapshot *leapmuxv1.AgentTodoSnapshot) {
+		}, func(snapshot *leapmuxv1.AgentTodoSnapshot, reason leapmuxv1.ReplayFailureReason) {
 			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-				AgentId: ownerID, Event: &leapmuxv1.AgentEvent_TodosChanged{TodosChanged: snapshot},
+				AgentId: ownerID, Replay: &leapmuxv1.ReplayOrigin{RecoveryReason: reason},
+				Event: &leapmuxv1.AgentEvent_TodosChanged{TodosChanged: snapshot},
 			})
 		}); err != nil {
 			if sink.initial {
-				sink.fail(err)
+				sink.failPart(ownerID, leapmuxv1.ReplayFailure_PART_TODOS, replayReadFailed)
 			}
 			slog.Warn("failed to load agent_todos for replay", "agent_id", agentID, "owner_agent_id", ownerID, "error", err)
 		}
@@ -1702,13 +1703,14 @@ func (svc *Service) replayAgentCatchUp(
 	if err := replayCurrentAfter(sink, prior, func() (*leapmuxv1.AgentBackgroundTaskSnapshot, error) {
 		items, err := svc.Output.LoadBackgroundTasks(bgCtx(), rootID)
 		return bgtask.SnapshotToProto(items), err
-	}, func(snapshot *leapmuxv1.AgentBackgroundTaskSnapshot) {
+	}, func(snapshot *leapmuxv1.AgentBackgroundTaskSnapshot, reason leapmuxv1.ReplayFailureReason) {
 		broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-			AgentId: rootID, Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: snapshot},
+			AgentId: rootID, Replay: &leapmuxv1.ReplayOrigin{RecoveryReason: reason},
+			Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: snapshot},
 		})
 	}); err != nil {
 		if sink.initial {
-			sink.fail(err)
+			sink.failPart(rootID, leapmuxv1.ReplayFailure_PART_BACKGROUND_TASKS, replayReadFailed)
 		}
 		slog.Warn("failed to load agent_background_tasks for replay", "agent_id", agentID, "error", err)
 	}
@@ -1736,7 +1738,7 @@ func (svc *Service) replayAgentCatchUp(
 
 	if queueSnapshot, queueErr := svc.InputQueue.Snapshot(bgCtx(), agentID); queueErr != nil {
 		if sink.initial {
-			sink.fail(queueErr)
+			sink.failPart(agentID, leapmuxv1.ReplayFailure_PART_INPUT_QUEUE, replayReadFailed)
 		}
 		slog.Warn("failed to load agent input queue for replay", "agent_id", agentID, "error", queueErr)
 	} else {

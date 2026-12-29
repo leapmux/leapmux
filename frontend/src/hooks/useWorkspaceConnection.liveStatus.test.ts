@@ -15,7 +15,6 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
@@ -58,7 +57,7 @@ const deliverWatchEvent = testWatchStreams.deliverFor(WORKER)
 
 function mountConnection(initial: AgentStatus) {
   const harness = installTestLayoutBridge({ workspaceId: WS })
-  const { view, metadata, selection } = createTestTabStores(WS)
+  const { view, metadata, selection, workerOnline } = createTestTabStores(WS)
   addTestTab({
     type: TabType.AGENT,
     id: 'a1',
@@ -72,7 +71,7 @@ function mountConnection(initial: AgentStatus) {
   createRoot((d) => {
     dispose = d
     useWorkspaceConnection({
-      workerOnline: createWorkerOnlineStore(),
+      workerOnline,
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -185,7 +184,7 @@ describe('useWorkspaceConnection live catalog writers', () => {
 
 function mountTerminalConnection(initial: TerminalStatus | undefined) {
   const harness = installTestLayoutBridge({ workspaceId: WS })
-  const { view, metadata, selection } = createTestTabStores(WS)
+  const { view, metadata, selection, workerOnline } = createTestTabStores(WS)
   addTestTab({
     type: TabType.TERMINAL,
     id: 't1',
@@ -200,7 +199,7 @@ function mountTerminalConnection(initial: TerminalStatus | undefined) {
   createRoot((d) => {
     dispose = d
     useWorkspaceConnection({
-      workerOnline: createWorkerOnlineStore(),
+      workerOnline,
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,

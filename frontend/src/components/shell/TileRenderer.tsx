@@ -107,7 +107,7 @@ import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
-import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds, hasMultipleLeaves } from '~/stores/layout.store'
+import { buildTilePredicateMap, CLOSE_MODE_NONE, hasMultipleLeaves } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -156,6 +156,7 @@ function isSyntheticOfflineDocumentUrl(rawUrl: string): boolean {
  * keep the implementation working against familiar names.
  */
 interface TileRendererOpts {
+  visibleAgentIds: Accessor<ReadonlySet<string>>
   storageAccount: Accessor<StorageAccount | null>
   agentComposerActionStates: AgentComposerActionStateStore
   /** Reactive shell stores; stable for the renderer's lifetime. */
@@ -620,23 +621,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
           activeRevealController = undefined
       })
   }
-  const visibleAgentIds = createMemo(() => {
-    const tileIds = isMobileLayout()
-      ? [
-          layoutStore.focusedTileId(),
-        ]
-      : [
-          ...getAllTileIds(layoutStore.state.root),
-          ...floatingWindowStore?.state.windows.flatMap(window => getAllTileIds(window.layoutRoot)) ?? [],
-        ]
-    const agentIds = new Set<string>()
-    for (const tileId of tileIds) {
-      const tab = getActiveTabForTile(tileId)
-      if (tab?.type === TabType.AGENT)
-        agentIds.add(tab.id)
-    }
-    return agentIds
-  })
   const selectionTabs = createMemo(mruEditorDeps.mruTabs)
   const resolveSelectionDestination = createSelectionDestinationResolver({
     ...mruEditorDeps,
@@ -650,7 +634,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         : savedControlCurrentPage(request, group)
       return controlAcceptsComposerText(request, group, currentPage)
     },
-    visibleAgentIds,
+    visibleAgentIds: opts.visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
   })
@@ -2375,7 +2359,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }}
                           onRevisionMeta={(meta) => {
                             host.onRevisionMeta(meta)
-                            metadata.patch(artifactTabId, {
+                            metadata.patchPayload(artifactTabId, {
                               title: meta.title,
                               artifactOriginAgentId: meta.originAgentId,
                               ...(meta.ordinal > 0n

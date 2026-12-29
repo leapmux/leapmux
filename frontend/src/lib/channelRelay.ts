@@ -111,11 +111,6 @@ export class ChannelRelay {
     return this.fatalClose
   }
 
-  /** A successor dial invalidates every open that depended on its predecessor. */
-  get generation(): number {
-    return this.dialGeneration
-  }
-
   /** Whether the current socket is OPEN. */
   isOpen(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN
@@ -145,7 +140,13 @@ export class ChannelRelay {
   }
 
   /** Ensure the shared WebSocket is connected. */
-  ensureWebSocket(): Promise<void> {
+  ensureWebSocket() {
+    const ready = this.dial()
+    const generation = this.dialGeneration
+    return { ready, isCurrent: () => generation === this.dialGeneration && this.isOpen() }
+  }
+
+  private dial(): Promise<void> {
     // Already connected and open.
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve()

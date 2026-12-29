@@ -573,9 +573,9 @@ func TestReplayTerminalStatusDerivesInsideTheQueueLock(t *testing.T) {
 
 	manager := NewWatcherManager()
 	w := newTestWriter()
-	manager.ReplayTerminalStatus("term", newReplaySink(w, 0, nil, nil), func() *leapmuxv1.TerminalEvent {
+	manager.ReplayTerminalStatus("term", newReplaySink(w, 0, nil, nil), func() terminalStatusFrame {
 		assertLockHeld(t, &manager.terminalStatuses.mu, "the derive must hold the queue's lock")
-		return terminalExitedEvent("term")
+		return terminalStatusFrame{event: terminalExitedEvent("term")}
 	})
 	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 		waitForWireTerminalStatuses(t, w, 1))
@@ -624,8 +624,8 @@ func TestTerminalReplayStatusOfARetiredSinkIsDropped(t *testing.T) {
 
 	subscriber := newTestWriter()
 	sink := newReplaySink(subscriber, 0, nil, nil)
-	svc.Watchers.ReplayTerminalStatus(id, sink, func() *leapmuxv1.TerminalEvent {
-		return terminalExitedEvent(id)
+	svc.Watchers.ReplayTerminalStatus(id, sink, func() terminalStatusFrame {
+		return terminalStatusFrame{event: terminalExitedEvent(id)}
 	})
 	sink.retire(channel.ErrTransportGone)
 
@@ -841,10 +841,10 @@ func TestPublishDerivedTerminalStatusDerivesInsideTheQueueLock(t *testing.T) {
 
 	manager := NewWatcherManager()
 	derived := false
-	manager.PublishDerivedTerminalStatus("term", func() *leapmuxv1.TerminalEvent {
+	manager.PublishDerivedTerminalStatus("term", func() terminalStatusFrame {
 		derived = true
 		assertLockHeld(t, &manager.terminalStatuses.mu, "the derive must hold the queue's lock")
-		return &leapmuxv1.TerminalEvent{TerminalId: "term"}
+		return terminalStatusFrame{event: &leapmuxv1.TerminalEvent{TerminalId: "term"}}
 	})
 	assert.True(t, derived)
 }
@@ -863,7 +863,7 @@ func TestPublishDerivedTerminalStatusReachesEveryWatcher(t *testing.T) {
 			[]watchEntry{{id: id}}, w)
 	}
 
-	manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent { return terminalExitedEvent(id) })
+	manager.PublishDerivedTerminalStatus(id, func() terminalStatusFrame { return terminalStatusFrame{event: terminalExitedEvent(id)} })
 
 	exited := []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}
 	assert.Equal(t, exited, wireTerminalStatuses(first))
@@ -898,11 +898,11 @@ func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) 
 
 		var emitters sync.WaitGroup
 		emitters.Go(func() {
-			manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent {
+			manager.PublishDerivedTerminalStatus(id, func() terminalStatusFrame {
 				if running.Load() {
-					return terminalReadyEvent(id)
+					return terminalStatusFrame{event: terminalReadyEvent(id)}
 				}
-				return terminalExitedEvent(id)
+				return terminalStatusFrame{event: terminalExitedEvent(id)}
 			})
 		})
 		emitters.Go(func() {

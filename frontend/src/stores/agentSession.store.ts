@@ -38,7 +38,8 @@ export interface SessionMetadataDelivery {
 }
 
 type SessionField = keyof AgentSessionInfo
-type ReceiptField = SessionField | `goalProgress:${keyof GoalProgress}` | 'modelAPIRetry'
+type EphemeralField = 'compaction' | 'promptSuggestion' | 'turnRetryOffer' | 'toolsCleared' | 'toolsChanged' | `tool:${string}`
+type ReceiptField = SessionField | EphemeralField | `goalProgress:${keyof GoalProgress}` | 'modelAPIRetry'
 
 // A new progress field must supply a clear rule.
 const GOAL_PROGRESS_FIELDS = {
@@ -320,6 +321,14 @@ export function createAgentSessionStore() {
     clearLiveIndicators,
     acceptsReplay,
     acceptsMetadata,
+
+    // Keep span keys only for the lifetime of an actual watch replay.
+    claimEphemeralWrite(agentId: string, field: EphemeralField, delivery: SessionMetadataDelivery) {
+      const receipt = replays.get(agentId)
+      if (!receipt?.active || receipt.replayId === 0n)
+        return acceptsMetadata(agentId, delivery)
+      return claimFieldWrite(agentId, field, delivery)
+    },
 
     claimGoalProgressWrite(agentId: string, field: keyof GoalProgress, delivery: SessionMetadataDelivery): boolean {
       return claimFieldWrite(agentId, `goalProgress:${field}`, delivery)

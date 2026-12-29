@@ -33,10 +33,10 @@ import (
 type replaySink struct {
 	sender   channel.ResponseWriter
 	replayID uint64
-	// Only a dedicated initial replay uses these fields, on the session goroutine.
-	initial  bool
-	failures int
-	onRetire func()
+	// Each initial replay owns these fields on its own goroutine.
+	initial     bool
+	failedParts []*leapmuxv1.ReplayFailure
+	onRetire    func()
 	// current reports whether the session that the replay serves still serves
 	// its stream. A nil current serves no session.
 	current func() bool
@@ -91,10 +91,28 @@ func fitInitialPage(resp *leapmuxv1.WatchEventsResponse, budget int) bool {
 		return true
 	}
 	page := resp.GetAgentEvent().GetInitialPage()
-	if page == nil || len(page.Messages) < 2 {
+	if page == nil {
 		return false
 	}
-	rows := page.Messages
+	// The replay reads these lists again after the transcript. Leave
+	// them off the page when they would displace its newest message.
+	rows, hasMore := page.Messages, page.HasMore
+	if len(rows) > 1 {
+		page.Messages = rows[len(rows)-1:]
+		page.HasMore = true
+	}
+	detachLists := proto.Size(resp) > budget
+	page.Messages, page.HasMore = rows, hasMore
+	if detachLists {
+		page.Todos = nil
+		page.BackgroundTasks = nil
+		if proto.Size(resp) <= budget {
+			return true
+		}
+	}
+	if len(rows) < 2 {
+		return false
+	}
 	page.HasMore = true
 	skip := sort.Search(len(rows), func(i int) bool {
 		page.Messages = rows[i:]
@@ -104,47 +122,8 @@ func fitInitialPage(resp *leapmuxv1.WatchEventsResponse, budget int) bool {
 	return skip < len(rows)
 }
 
-func (s *replaySink) sendInitial(resp *leapmuxv1.WatchEventsResponse) {
-	agent := resp.GetAgentEvent()
-	tail := agent.GetCatchUpComplete()
-	if tail == nil || s.failures == 0 {
-		err := channel.ErrMessageRejected
-		if fitInitialPage(resp, s.sender.MaxPayloadBudget()) {
-			err = broadcastWatchEvent(s.sender, resp)
-		}
-		if err == nil {
-			return
-		}
-		if transportDead(err) {
-			s.retire(err)
-			return
-		}
-		s.fail(err)
-		if tail == nil {
-			return
-		}
-	}
-	if !s.alive() {
-		return
-	}
-	agent.Event = &leapmuxv1.AgentEvent_InitialReplayFailed{InitialReplayFailed: tail}
-	if !fitInitialPage(resp, s.sender.MaxPayloadBudget()) {
-		s.retire(channel.ErrMessageRejected)
-		return
-	}
-	if err := broadcastWatchEvent(s.sender, resp); err != nil {
-		s.retire(err)
-	}
-}
-
-// fail records an initial replay failure or stops a row-by-row replay.
-// Fix the failure before delivery so synchronous reentry cannot continue the burst.
+// A failed row-by-row replay must stop before the next row.
 func (s *replaySink) fail(err error) {
-	if s.initial {
-		s.failures++
-		slog.Warn("could not deliver part of the initial replay", "error", err)
-		return
-	}
 	if s.retire(err) {
 		sendInternalError(s.sender, "failed to prepare transcript replay")
 	}
@@ -347,7 +326,7 @@ func (svc *Service) replayTerminalCatchUp(
 	// EXITED over a restarted shell, or a spinner after a failed startup. The
 	// derive runs inside the queue's lock for the same reason. The screen data
 	// above stays outside, because the client orders it by offset.
-	svc.Watchers.replayTerminalStatus(termID, sink, func() terminalStatusItem {
+	svc.Watchers.ReplayTerminalStatus(termID, sink, func() terminalStatusFrame {
 		item := svc.derivedTerminalStatusEvent(&row, interest.GetScreenGeometry())
 		if row.IsQuake && source != nil && item.event.GetShellInstanceId() == "" {
 			item.event.ShellInstanceId = source.ShellID

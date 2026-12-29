@@ -25,6 +25,7 @@ import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, A
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { createVisibleTileSelection } from '~/hooks/watchPlan'
 import { deleteAccountData, localStorageSet, PREFIX_CONTROL_STATE, setStorageAccount, storageAccountFor, storageAccountId, TEST_HUB } from '~/lib/browserStorage'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -39,6 +40,7 @@ import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
+import { getAllTileIds } from '~/stores/layout.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -478,7 +480,16 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       queues,
       recovery: createAgentInputRecoveryOperations({ view: s.view, store: queues, workerName }),
     })
+    const { visibleAgentIds } = createVisibleTileSelection({
+      view: s.view,
+      selection: s.selection,
+      drafts: s.layoutStore.drafts,
+      layoutStore: s.layoutStore,
+      isMobileLayout: options.isMobileLayout ?? (() => false),
+      floatingTileIds: () => s.floatingWindowStore.state.windows.flatMap(win => getAllTileIds(win.layoutRoot)),
+    })
     const r = createTileRenderer({
+      visibleAgentIds,
       storageAccount: options.storageAccount ?? (() => storageAccountId()),
       agentComposerActionStates: options.agentComposerActionStates ?? createAgentComposerActionStateStore(),
       // Same factory production uses, so the test exercises the real
@@ -5400,6 +5411,34 @@ describe('browser and artifact integration wiring', () => {
     finally {
       infoSpy.mockRestore()
     }
+  })
+
+  it('removes revision metadata with the Worker payload and keeps the local artifact view mode', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const id = 'art-1'
+    addTestTab({ type: TabType.ARTIFACT, id, tileId, position: 'a', workerId: 'w-1' })
+    const artifactAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-family', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: id } },
+    })
+    s.metadata.patchPayload(id, { hydrated: true, artifactAddress }, {
+      source: { workerId: 'w-1', type: TabType.ARTIFACT },
+    })
+    s.metadata.patch(id, { artifactViewMode: 'source' })
+    s.selection.setActive(s.view.getArtifactTab(id)!)
+    renderRenderer(s, tileId)
+    await screen.findByTestId('artifact-reader')
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec', originAgentId: 'agent-a', ordinal: 1n, workingDir: '' })
+    expect(s.metadata.get(id)).toMatchObject({ title: 'Spec', artifactOriginAgentId: 'agent-a', artifactRevisionOrdinal: 1n })
+    expect(s.metadata.getCachedTitle(id)).toBe('Spec')
+
+    s.metadata.revokePayload('w-1', id, TabType.ARTIFACT, s.harness.bridge.speculativeState()!.tabs[id])
+    expect(s.metadata.get(id)?.artifactViewMode).toBe('source')
+    expect(s.metadata.get(id)?.title).toBeUndefined()
+    expect(s.metadata.get(id)?.artifactOriginAgentId).toBeUndefined()
+    expect(s.metadata.get(id)?.artifactRevisionOrdinal).toBeUndefined()
+    expect(s.metadata.getCachedTitle(id)).toBeUndefined()
   })
 
   it('switches same-family artifact revisions in place without remounting ArtifactTabView and routes cross-family opens to onOpenArtifact', async () => {

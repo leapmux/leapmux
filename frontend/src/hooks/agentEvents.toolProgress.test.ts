@@ -799,12 +799,13 @@ describe('dropFinishedToolProgress', () => {
       elapsedMs: 30_000,
       permissionCheck: true,
     })
-    return chatStore
+    return { chatStore, agentSessionStore: createAgentSessionStore() }
   }
 
   it('drops the span when its tool_result row lands', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       // A Claude tool_result arrives as a `user` envelope carrying the block.
       const msg = agentMessage(
         {
@@ -817,7 +818,7 @@ describe('dropFinishedToolProgress', () => {
         },
         { spanId: 'toolu_A' },
       )
-      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
+      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
       dispose()
     })
@@ -828,7 +829,8 @@ describe('dropFinishedToolProgress', () => {
 
   it('drops the span from the resolved result role', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       const msg = agentMessage(
         {
           id: 'native-result',
@@ -845,7 +847,7 @@ describe('dropFinishedToolProgress', () => {
       )
       const parsed = parseMessageContent(msg)
       expect(parsed.parentObject).not.toHaveProperty('sessionUpdate')
-      dropFinishedToolProgress('a1', msg, parsed, chatStore)
+      dropFinishedToolProgress('a1', msg, parsed, stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
       dispose()
     })
@@ -856,7 +858,8 @@ describe('dropFinishedToolProgress', () => {
 
   it('drops nothing for a result row of another provider session', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       const content = {
         type: 'user',
         message: {
@@ -866,11 +869,11 @@ describe('dropFinishedToolProgress', () => {
         },
       }
       const stranger = agentMessage(content, { spanId: 'toolu_A', agentSessionId: 'other-session' })
-      dropFinishedToolProgress('a1', stranger, parseMessageContent(stranger), chatStore)
+      dropFinishedToolProgress('a1', stranger, parseMessageContent(stranger), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
 
       const own = agentMessage(content, { spanId: 'toolu_A' })
-      dropFinishedToolProgress('a1', own, parseMessageContent(own), chatStore)
+      dropFinishedToolProgress('a1', own, parseMessageContent(own), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
       dispose()
     })
@@ -878,7 +881,8 @@ describe('dropFinishedToolProgress', () => {
 
   it('leaves the span alone for the tool_use row that OPENED it', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       const msg = agentMessage(
         {
           type: 'assistant',
@@ -895,7 +899,7 @@ describe('dropFinishedToolProgress', () => {
         },
         { spanId: 'toolu_A' },
       )
-      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
+      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
@@ -903,7 +907,8 @@ describe('dropFinishedToolProgress', () => {
 
   it('leaves the span alone for a row that carries no span at all', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       const msg = agentMessage({
         type: 'assistant',
         message: {
@@ -912,7 +917,7 @@ describe('dropFinishedToolProgress', () => {
           ],
         },
       })
-      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
+      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))?.startedAtMs).toBeTypeOf('number')
       dispose()
     })
@@ -920,7 +925,8 @@ describe('dropFinishedToolProgress', () => {
 
   it('drops only the span whose result landed', () => {
     createRoot((dispose) => {
-      const chatStore = seeded()
+      const stores = seeded()
+      const { chatStore } = stores
       chatStore.applyToolProgress('a1', {
         ...span('toolu_B'),
         elapsedMs: 60_000,
@@ -936,7 +942,7 @@ describe('dropFinishedToolProgress', () => {
         },
         { spanId: 'toolu_A' },
       )
-      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), chatStore)
+      dropFinishedToolProgress('a1', msg, parseMessageContent(msg), stores)
       expect(chatStore.getToolProgress('a1', span('toolu_A'))).toBeUndefined()
       expect(chatStore.getToolProgress('a1', span('toolu_B'))?.startedAtMs).toBeTypeOf('number')
       dispose()

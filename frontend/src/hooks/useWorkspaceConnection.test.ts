@@ -12,15 +12,17 @@ import type { AgentTab, FileTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent, workerAgentInput } from '~/api/workerRpc'
 import { useTabHydrators } from '~/components/shell/useTabHydrators'
 import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentActivityState, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, LandmarkKind, LandmarkSchema, ListAgentInputQueueResponseSchema, ListAgentMessagesResponseSchema, ListAgentsResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentBackgroundTaskSnapshotSchema, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, LandmarkKind, LandmarkSchema, ListAgentInputQueueResponseSchema, ListAgentMessagesResponseSchema, ListAgentsResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
   AgentEventSchema,
+  ReplayFailure_Part,
+  ReplayFailureReason,
   WatchEventsRequestSchema,
   WatchEventsResponseSchema,
   WatchRejectionReason,
@@ -45,13 +47,21 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_LIVE_STATUS_FIELDS } from '~/stores/tab.helpers'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
 import { emitRemoveTab } from '~/stores/tabOps'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { TEST_USER_ID } from '~/test-support/testAccount'
+
+const recoveryBudget = vi.hoisted(() => ({ bytes: undefined as number | undefined }))
+vi.mock('~/generated/contracts/wire', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/generated/contracts/wire')>()
+  return {
+    ...actual,
+    get MAX_CONFIGURABLE_MESSAGE_SIZE() { return recoveryBudget.bytes ?? actual.MAX_CONFIGURABLE_MESSAGE_SIZE },
+  }
+})
 
 vi.mock('~/api/workerRpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/workerRpc')>()
@@ -2292,7 +2302,7 @@ describe('useWorkspaceConnection chat history load', () => {
     createRoot((d) => {
       dispose = d
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline: tabs.workerOnline,
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -2375,7 +2385,7 @@ describe('useWorkspaceConnection chat history load', () => {
       ])
       chatStore.liveTail.bump('a1', 10n + CATCH_UP_GAP_LIMIT + 1n)
       useWorkspaceConnection({
-        workerOnline: createWorkerOnlineStore(),
+        workerOnline: tabs.workerOnline,
         chatStore,
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -2548,7 +2558,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         return handle
       })
       const { workerOnline } = tabs
-      const visibleKeyForTile = createVisibleTileSelection({
+      const { visibleKeyForTile } = createVisibleTileSelection({
         ...tabs,
         isMobileLayout: initial.mobile ?? (() => false),
         floatingTileIds: () => [],
@@ -3092,6 +3102,127 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(s.chatStore.getMessages(s.agentId)).toEqual([])
   })
 
+  function taskPart(event: AgentEvent, more: boolean) {
+    if (event.event.case !== 'backgroundTasksChanged' || !event.replay)
+      throw new Error('Expected a replayed task list')
+    return create(AgentEventSchema, {
+      agentId: event.agentId,
+      replay: { ...event.replay, recoveryReason: ReplayFailureReason.DELIVERY_REJECTED, listContinues: more },
+      event: { case: 'backgroundTasksPart', value: toBinary(AgentBackgroundTaskSnapshotSchema, event.event.value) },
+    })
+  }
+
+  it.each([0, 1])('counts the recovered list once with %i bytes over the cap', async (excess) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    const replayId = requestedEntry(s).replayId
+    const parts = ['alpha', 'beta'].map(value => rootTasksPublication({ replayId, value }))
+    const tasks = parts.flatMap(part => part.event.case === 'backgroundTasksChanged' ? part.event.value.tasks : [])
+    const whole = toBinary(AgentBackgroundTaskSnapshotSchema, create(AgentBackgroundTaskSnapshotSchema, { tasks }))
+    recoveryBudget.bytes = whole.length - excess
+    onTestFinished(() => {
+      recoveryBudget.bytes = undefined
+    })
+    for (const [index, part] of parts.entries())
+      s.handles[0]!.emit(taskPart(part, index === 0))
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(excess ? [] : ['alpha-task', 'beta-task'])
+  })
+
+  it.each(['complete', 'live', 'failed'] as const)('applies a recovered root list atomically on the child receipt (%s)', async (mode) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    const h = s.handles[0]!
+    const replayId = requestedEntry(s).replayId
+    const tasks = () => s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)
+    const part = (value: string, more: boolean) => h.emit(taskPart(rootTasksPublication({ replayId, value }), more))
+    part('a', true)
+    expect(tasks()).toEqual([])
+    if (mode === 'live')
+      h.emit(rootTasksPublication({ replay: false, value: 'new' }))
+    if (mode !== 'failed')
+      part('b', false)
+    replayFrame(s, { case: mode === 'failed' ? 'initialReplayFailed' : 'catchUpComplete', value: { latestSeq: 1n } })
+    await flushStream()
+    expect(tasks()).toEqual(mode === 'failed' ? [] : mode === 'live' ? ['new-task'] : ['a-task', 'b-task'])
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+    part('late', false)
+    expect(tasks()).not.toContain('late-task')
+  })
+
+  it.each([false, true])('reports an unresolved root task read unless a live list arrived (%s)', async (live) => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    if (live)
+      s.handles[0]!.emit(rootTasksPublication({ replay: false, value: 'live' }))
+    replayFrame(s, {
+      case: 'initialReplayFailed',
+      value: {
+        latestSeq: 1n,
+        failedParts: [
+          { ownerId: 'root-1', part: ReplayFailure_Part.BACKGROUND_TASKS, reason: ReplayFailureReason.READ_FAILED },
+          { ownerId: 'unrelated', part: ReplayFailure_Part.BACKGROUND_TASKS, reason: ReplayFailureReason.READ_FAILED },
+        ],
+      },
+    })
+    await flushStream()
+    expect(Boolean(s.chatStore.backgroundTasks.loadFailed('root-1'))).toBe(!live)
+    expect(s.chatStore.backgroundTasks.loadFailed('unrelated')).toBeFalsy()
+    expect(s.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(live ? ['live-task'] : [])
+    expect(workerAgentInput.listAgentInputQueue).not.toHaveBeenCalled()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
+
+  it('keeps a malformed task part from publishing a suffix or discarding recovered to-dos', async () => {
+    const s = mountReplay({ cold: true, agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
+    await flushStream()
+    acknowledgeReplay(s)
+    const h = s.handles[0]!
+    const replayId = requestedEntry(s).replayId
+    const part = taskPart(rootTasksPublication({ replayId }), true)
+    part.event = { case: 'backgroundTasksPart', value: new Uint8Array([0x0A, 0xFF]) }
+    h.emit(part)
+    h.emit(taskPart(rootTasksPublication({ replayId }), false))
+    const replay = { agentId: s.agentId, replayId, recoveryReason: ReplayFailureReason.DELIVERY_REJECTED }
+    for (const id of ['a', 'b']) {
+      const value = toBinary(AgentTodoSnapshotSchema, create(AgentTodoSnapshotSchema, { todos: [{ id, content: id }] }))
+      h.emit(create(AgentEventSchema, {
+        agentId: 'root-1',
+        replay: { ...replay, listContinues: id === 'a' },
+        event: { case: 'todosPart', value },
+      }))
+    }
+    expect(s.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    expect(s.chatStore.todos.get('root-1').map(todo => todo.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps newer live tool fields while restoring missing session fields for a cold replay', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    replayFrame(s, { case: 'initialPage', value: pageReply(1n) })
+    const identity = { agentSessionId: 'session', spanId: 'one' }
+    const progress = (fields: Record<string, unknown>, replay: boolean) =>
+      s.emitMessage({
+        type: 'agent_session_info',
+        info: { running_tool: { agent_session_id: 'session', span_id: 'one', ...fields } },
+      }, { seq: -1n, replay })
+    progress({ output_tail: 'new', permission_check: null }, false)
+    progress({ output_tail: 'old', permission_check: true, elapsed_ms: 10 }, true)
+    const tool = s.chatStore.getToolProgress(s.agentId, identity)
+    expect(tool?.outputTail).toBe('new')
+    expect(tool?.permissionCheck).toBeUndefined()
+    expect(tool?.startedAtMs).toBeDefined()
+    s.emitMessage({ type: 'agent_session_info', info: { running_tool: null } }, { seq: -1n })
+    progress({ permission_check: true }, true)
+    expect(s.chatStore.getToolProgress(s.agentId, identity)).toBeUndefined()
+    expect(workerAgent.listAgentMessages).not.toHaveBeenCalled()
+  })
+
   it('restores session metadata from the unary page after scoped replay failure', async () => {
     const s = mountReplay({ cold: true })
     await flushStream()
@@ -3144,8 +3275,14 @@ describe('useWorkspaceConnection replay ownership', () => {
     await flushStream()
     acknowledgeReplay(s)
     vi.mocked(workerAgent.listAgentMessages).mockResolvedValue(pageReply(1n))
-    replayFrame(s, { case: kind, value: { latestSeq: 1n } })
-    replayFrame(s, { case: kind, value: { latestSeq: 1n } })
+    const failedParts = kind === 'initialReplayFailed'
+      ? [
+          { ownerId: s.agentId, part: ReplayFailure_Part.PAGE, reason: ReplayFailureReason.READ_FAILED },
+          { ownerId: s.agentId, part: ReplayFailure_Part.INPUT_QUEUE, reason: ReplayFailureReason.READ_FAILED },
+        ]
+      : []
+    replayFrame(s, { case: kind, value: { latestSeq: 1n, failedParts } })
+    replayFrame(s, { case: kind, value: { latestSeq: 1n, failedParts } })
     await flushStream()
     expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
     expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
@@ -3247,7 +3384,13 @@ describe('useWorkspaceConnection replay ownership', () => {
     vi.mocked(workerAgentInput.listAgentInputQueue).mockReturnValueOnce(held.promise)
     replayFrame(s, { case: 'initialPage', value: {} })
     replayFrame(s, { case: 'optionGroupsChanged', value: {} })
-    replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 0n } })
+    replayFrame(s, {
+      case: 'initialReplayFailed',
+      value: {
+        latestSeq: 0n,
+        failedParts: [{ ownerId: s.agentId, part: ReplayFailure_Part.INPUT_QUEUE, reason: ReplayFailureReason.DELIVERY_REJECTED }],
+      },
+    })
     expect(s.catalog.mock.calls.every(([, receipt]) => receipt === undefined)).toBe(true)
     expect(workerAgentInput.listAgentInputQueue).toHaveBeenCalledExactlyOnceWith('w1', { agentId: s.agentId }, { retryUnavailable: false, signal: expect.any(AbortSignal) })
     s.handles[0]!.end()
@@ -5143,7 +5286,7 @@ describe('visible draft publication', () => {
       const active = { id: 'old', type: TabType.AGENT as const, tileId: 'tile', workspaceId: 'ws', workerId: 'w' }
       const drafts = createDraftTabStore()
       const [tabs, setTabs] = createSignal<Tab[]>([active])
-      const visible = createVisibleTileSelection({
+      const { visibleKeyForTile: visible } = createVisibleTileSelection({
         drafts,
         selection: { activeTabForTile: () => active },
         view: { forTile: tabs },

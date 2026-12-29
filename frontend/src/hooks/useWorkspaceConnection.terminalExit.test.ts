@@ -18,7 +18,6 @@ import { createControlStore } from '~/stores/control.store'
 import { createQuakeTerminalStore, quakeKeyId } from '~/stores/quakeTerminal.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { emitRemoveTab } from '~/stores/tabOps'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
@@ -167,7 +166,7 @@ async function mount() {
     })
     stores.metadata.patch(TERMINAL_TAB, { terminalStatus: TerminalStatus.READY })
     useWorkspaceConnection({
-      workerOnline: createWorkerOnlineStore(),
+      workerOnline: stores.workerOnline,
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,

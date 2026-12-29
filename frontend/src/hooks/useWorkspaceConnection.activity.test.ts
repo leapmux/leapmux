@@ -15,7 +15,6 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
@@ -59,7 +58,7 @@ const deliverWatchEvent = testWatchStreams.deliverFor(WORKER)
 
 function mountConnection(initialStatus: AgentStatus = AgentStatus.ACTIVE) {
   const harness = installTestLayoutBridge({ workspaceId: WS })
-  const { view, metadata, selection } = createTestTabStores(WS)
+  const { view, metadata, selection, workerOnline } = createTestTabStores(WS)
   const activity = createAgentActivityStore()
   const controlStore = createControlStore()
   const settingsLoading = createLoadingSignal()
@@ -78,7 +77,7 @@ function mountConnection(initialStatus: AgentStatus = AgentStatus.ACTIVE) {
   createRoot((d) => {
     dispose = d
     useWorkspaceConnection({
-      workerOnline: createWorkerOnlineStore(),
+      workerOnline,
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,

@@ -70,7 +70,7 @@ export interface ChannelOpenDeps<T extends OpeningChannel> {
   transport: ChannelOpenTransport
   keyPins: KeyPinStore
   session: ChannelOpenSession
-  relay: Pick<ChannelRelay, 'ensureWebSocket' | 'generation' | 'isOpen'>
+  relay: Pick<ChannelRelay, 'ensureWebSocket'>
   pool: ChannelPool<T>
   testPayloadBudget?: number
   testReassembledCeiling?: number
@@ -161,8 +161,7 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
       // Observe failure immediately, but always collect the Hub reply. Even a
       // late registration needs rollback when the shared relay failed first.
       const dial = this.deps.relay.ensureWebSocket()
-      const generation = this.deps.relay.generation
-      void dial.catch(() => {})
+      void dial.ready.catch(() => {})
       const result = await this.deps.transport.openChannel(workerId, handshake.message1)
       const channelId = result.channelId
 
@@ -233,9 +232,9 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
 
         // 4. Ensure the shared WebSocket is connected.
         scope.assertCurrent()
-        await waitWithAbort(dial, signal)
+        await waitWithAbort(dial.ready, signal)
         scope.assertCurrent()
-        if (generation !== this.deps.relay.generation || !this.deps.relay.isOpen())
+        if (!dial.isCurrent())
           throw new ChannelError('transport', 'The relay closed during channel setup')
 
         channel = ({

@@ -257,8 +257,8 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
 
     const layoutAttempt = opts.layoutStream?.beginAttempt()
     const isLayoutAttemptValid = layoutAttempt?.isValid
-    let baseline = layoutAttempt?.baseline
-    const layoutSync = baseline?.id ?? 'full'
+    let standaloneBaseline: LayoutBaseline | undefined
+    const layoutSync = layoutAttempt?.baseline?.id ?? 'full'
     let pendingBytes = 0
     let pending: Promise<void> | undefined
     let pendingClose: FatalCloseInfo | undefined
@@ -303,12 +303,13 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
               fail()
               return
             }
-            const next = applyLayoutRecords(sync, records, userId, baseline)
+            const next = applyLayoutRecords(sync, records, userId, layoutAttempt?.baseline ?? standaloneBaseline)
             if (dispatchEvent(evt, currentLayout, next) !== 'ok' || !currentLayout()) {
               fail()
               return
             }
-            baseline = next
+            if (!layoutAttempt)
+              standaloneBaseline = next
           })
         }
       }

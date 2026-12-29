@@ -1452,7 +1452,7 @@ func (svc *Service) deriveTerminalStatus(t *terminalRecord) terminalState {
 
 // derivedTerminalStatusEvent reports the current shell state. Screen replay
 // can report a recorded exit with the same event as the live shell exit.
-func (svc *Service) derivedTerminalStatusEvent(t *terminalRecord, reportExit bool) terminalStatusItem {
+func (svc *Service) derivedTerminalStatusEvent(t *terminalRecord, reportExit bool) terminalStatusFrame {
 	state := svc.deriveTerminalStatus(t)
 	exited := state.status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED
 	event := &leapmuxv1.TerminalEvent{TerminalId: t.ID, ShellInstanceId: state.exitedShellID}
@@ -1464,7 +1464,7 @@ func (svc *Service) derivedTerminalStatusEvent(t *terminalRecord, reportExit boo
 		}}
 	}
 	// Process exit can precede both the reader drain and the last notice.
-	return terminalStatusItem{event: event, suppressFull: exited && !state.outputSettled}
+	return terminalStatusFrame{event: event, suppressFull: exited && !state.outputSettled}
 }
 
 func (svc *Service) renameTerminalTitle(terminalID, title string) error {
@@ -1543,7 +1543,7 @@ func (svc *Service) broadcastTerminalFailed(terminalID, errMsg string) {
 // error, the one other field that deriveTerminalStatus reads.
 func (svc *Service) broadcastTerminalStatusAfterStartup(terminalID string) {
 	row := terminalRecord{ID: terminalID}
-	svc.Watchers.publishTerminalStatus(terminalID, func() terminalStatusItem {
+	svc.Watchers.PublishDerivedTerminalStatus(terminalID, func() terminalStatusFrame {
 		return svc.derivedTerminalStatusEvent(&row, false)
 	})
 	svc.publishTerminalState(bgCtx(), terminalID, "", 0)

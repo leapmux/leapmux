@@ -72,8 +72,11 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-function layoutAttempt(baseline?: LayoutBaseline) {
-  return { baseline, isValid: () => true }
+function layoutAttempt(read: () => LayoutBaseline | undefined = () => undefined) {
+  return {
+    get baseline() { return read() },
+    isValid: () => true,
+  }
 }
 
 function frameEvent(evt: WatchUserEvent): ArrayBuffer {
@@ -162,7 +165,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         allowedWorkspaceIds: filter,
         activeClient: createActiveClientStore(),
         layoutStream: {
-          beginAttempt: () => layoutAttempt(baseline),
+          beginAttempt: () => layoutAttempt(() => baseline),
           accept: (next) => { baseline = next },
           discard: () => { baseline = undefined },
         },
@@ -358,7 +361,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         userId: () => 'user',
         activeClient,
         layoutStream: {
-          beginAttempt: () => layoutAttempt(baseline),
+          beginAttempt: () => layoutAttempt(() => baseline),
           accept: (next) => { baseline = next },
           discard: () => { baseline = undefined },
         },
@@ -409,7 +412,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         userId: () => 'user',
         activeClient: createActiveClientStore(),
         layoutStream: {
-          beginAttempt: () => layoutAttempt(baseline),
+          beginAttempt: () => layoutAttempt(() => baseline),
           accept: (next) => {
             accepted.push(next.id)
             baseline = next
@@ -513,7 +516,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         userId: () => 'user',
         activeClient: createActiveClientStore(),
         layoutStream: {
-          beginAttempt: () => layoutAttempt(baseline),
+          beginAttempt: () => layoutAttempt(() => baseline),
           accept: (value) => {
             mark()
             baseline = value

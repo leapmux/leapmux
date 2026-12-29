@@ -450,14 +450,15 @@ describe('createVisibleTileSelection', () => {
       layoutStore: { focusedTileId: () => 'tile-1', getAllTileIds: () => ['tile-1', 'empty'] },
       floatingTileIds: () => ['floating'],
     }
-    const visible = createVisibleTileSelection(display)
+    const { visibleKeyForTile: visible, visibleAgentIds } = createVisibleTileSelection(display)
     expect(visible('tile-1')).toBe('1:a1')
     expect(visible('floating')).toBeNull()
     expect(visible('tile-1')).toBe('1:a1')
+    expect(visibleAgentIds()).toEqual(new Set(['a1']))
     expect(selected).toHaveBeenCalledTimes(1)
     expect(resolveDisplayedTileItem('empty', display)).toBeUndefined()
     const published = agent({ id: 'published' })
     const drafts = { displayedItem: () => ({ kind: 'crdt' as const, tab: published }) }
-    expect(createVisibleTileSelection({ ...display, drafts })('tile-1')).toBe('1:published')
+    expect(createVisibleTileSelection({ ...display, drafts }).visibleKeyForTile('tile-1')).toBe('1:published')
   })
 })

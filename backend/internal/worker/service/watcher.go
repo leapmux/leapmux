@@ -461,13 +461,15 @@ type WatcherManager struct {
 	recordTerminalFact func(string, semanticevents.TerminalFactInput)
 }
 
-// terminalStatusItem is one entry of a terminal's status queue. A live status has
-// no sink and reaches every FULL watcher when EXITED/STARTUP_FAILED/Closed.
-// A replayed status reaches only its sink.
-type terminalStatusItem struct {
+type terminalStatusFrame struct {
 	event        *leapmuxv1.TerminalEvent
-	sink         *replaySink
 	suppressFull bool
+}
+
+// Live statuses have no sink. Replayed statuses reach only their sink.
+type terminalStatusItem struct {
+	terminalStatusFrame
+	sink *replaySink
 }
 
 // NewWatcherManager creates a new WatcherManager.
@@ -664,19 +666,15 @@ func (m *WatcherManager) RecordTerminalFact(terminalID string, input semanticeve
 // PublishTerminalStatus records a terminal status or closed event in the semantic
 // journal and sends in-band Closed / EXITED / STARTUP_FAILED events to FULL watchers.
 func (m *WatcherManager) PublishTerminalStatus(terminalID string, event *leapmuxv1.TerminalEvent) {
-	m.PublishDerivedTerminalStatus(terminalID, func() *leapmuxv1.TerminalEvent { return event })
+	m.PublishDerivedTerminalStatus(terminalID, func() terminalStatusFrame { return terminalStatusFrame{event: event} })
 }
 
 // PublishDerivedTerminalStatus evaluates derive under the per-terminal queue lock,
 // records its semantic fact unconditionally, and delivers EXITED / STARTUP_FAILED /
 // Closed events in-band on FULL WatchEvents streams.
-func (m *WatcherManager) PublishDerivedTerminalStatus(terminalID string, derive func() *leapmuxv1.TerminalEvent) {
-	m.publishTerminalStatus(terminalID, func() terminalStatusItem { return terminalStatusItem{event: derive()} })
-}
-
-func (m *WatcherManager) publishTerminalStatus(terminalID string, derive func() terminalStatusItem) {
+func (m *WatcherManager) PublishDerivedTerminalStatus(terminalID string, derive func() terminalStatusFrame) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
-		item := derive()
+		item := terminalStatusItem{terminalStatusFrame: derive()}
 		event := item.event
 		if m.recordTerminalFact != nil {
 			if fact, ok := terminalFactFromEvent(event); ok {
@@ -699,15 +697,9 @@ func (m *WatcherManager) PublishTerminalStatusSnapshot(terminalID string, event 
 
 // ReplayTerminalStatus queues the status that derive states for one subscriber,
 // and returns before the send.
-func (m *WatcherManager) ReplayTerminalStatus(terminalID string, sink *replaySink, derive func() *leapmuxv1.TerminalEvent) {
-	m.replayTerminalStatus(terminalID, sink, func() terminalStatusItem { return terminalStatusItem{event: derive()} })
-}
-
-func (m *WatcherManager) replayTerminalStatus(terminalID string, sink *replaySink, derive func() terminalStatusItem) {
+func (m *WatcherManager) ReplayTerminalStatus(terminalID string, sink *replaySink, derive func() terminalStatusFrame) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
-		item := derive()
-		item.sink = sink
-		return item
+		return terminalStatusItem{terminalStatusFrame: derive(), sink: sink}
 	})
 	go m.drainTerminalStatuses(terminalID)
 }

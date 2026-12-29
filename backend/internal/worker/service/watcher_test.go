@@ -1415,6 +1415,8 @@ func TestAgentEventOneofContainsOnlyFullWatchEvents(t *testing.T) {
 		"option_groups_changed":    true,
 		"initial_page":             true,
 		"initial_replay_failed":    true,
+		"todos_part":               true,
+		"background_tasks_part":    true,
 	}
 
 	msg := &leapmuxv1.AgentEvent{}

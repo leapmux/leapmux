@@ -636,7 +636,7 @@ export const AppShell: Component = () => {
   // in createMobileOverlayState, not a close-the-other call at each toggle.
   const isMobileLayout = useIsMobileLayout()
   const tileDisplay = { drafts, selection, view: tabView }
-  const visibleKeyForTile = createVisibleTileSelection({
+  const { visibleKeyForTile, visibleAgentIds } = createVisibleTileSelection({
     ...tileDisplay,
     layoutStore,
     isMobileLayout,
@@ -3146,6 +3146,7 @@ export const AppShell: Component = () => {
   }, [], { equals: shallowEqualArrays })
 
   const tileRenderer = createTileRenderer({
+    visibleAgentIds,
     storageAccount: auth.storageAccount,
     agentComposerActionStates,
     mruEditorDeps,

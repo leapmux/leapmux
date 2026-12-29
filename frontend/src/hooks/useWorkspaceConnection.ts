@@ -17,16 +17,19 @@ import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
+import { create, mergeFromBinary } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
 import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { addTerminalInstanceReadyListener, getTerminalInstance } from '~/components/terminal/TerminalView'
-import { LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
+import { AgentBackgroundTaskSnapshotSchema, AgentTodoSnapshotSchema, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { ReplayFailure_Part, ReplayFailureReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { createLogger } from '~/lib/logger'
 import { parseMessageContent } from '~/lib/messageParser'
 import { sameKeys } from '~/lib/sameKeys'
 import { applyTerminalData, bufferHasVisibleContent } from '~/lib/terminal'
@@ -44,6 +47,8 @@ import {
 } from './terminalEvents'
 import { useWatchEventsStreams } from './useWatchEventsStreams'
 import { agentWatchEntry, buildWatchPlans, isTabOnScreen } from './watchPlan'
+
+const log = createLogger('useWorkspaceConnection')
 
 function warnChatHistoryLoadFailed(err: unknown): void {
   showWarnToastUnlessDisconnected('Failed to load chat history', err)
@@ -264,7 +269,11 @@ interface ProjectionRead {
   superseded: Set<string>
 }
 
+type ListEvent = Extract<AgentEvent['event'], { case: 'todosChanged' | 'backgroundTasksChanged' }>
+type ListPart = Extract<AgentEvent['event'], { case: 'todosPart' | 'backgroundTasksPart' }>
+
 interface RequestedReplay extends ProjectionRead {
+  partialLists?: Map<string, { event: ListEvent, bytes: number }>
   lifetime: AbortSignal
   initial: boolean
   accepted: boolean
@@ -477,6 +486,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     return undefined
   }
 
+  function ownsRootList(origin: string, owner: string, receipt: RequestedReplay) {
+    return !!owner && owner === receipt.rootAgentId && replayRootFor(origin, receipt.workerId) === owner
+  }
+
   /** Validate the exact transmitted origin before any replay effect. */
   function activeReplayFor(agentEvent: AgentEvent, streamWorkerId: string): RequestedReplay | undefined {
     const origin = agentEvent.replay?.agentId ?? ''
@@ -495,16 +508,14 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     // The replay of a subagent also carries the state of its root that the sidebar of the subagent tab shows.
     if (agentEvent.agentId !== origin) {
       const kind = agentEvent.event.case
-      if (replayRootFor(origin, streamWorkerId) !== requested.rootAgentId
-        || (kind !== 'backgroundTasksChanged' && kind !== 'todosChanged')
-        || requested.rootAgentId === undefined || agentEvent.agentId !== requested.rootAgentId) {
+      if (!ownsRootList(origin, agentEvent.agentId, requested)
+        || (kind !== 'backgroundTasksChanged' && kind !== 'todosChanged' && kind !== 'todosPart' && kind !== 'backgroundTasksPart')) {
         return undefined
       }
     }
     return requested
   }
 
-  type ListEvent = Extract<AgentEvent['event'], { case: 'todosChanged' | 'backgroundTasksChanged' }>
   interface StagedList {
     owner: string
     event: ListEvent
@@ -605,6 +616,47 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       chatStore.todos.replace(owner, event.value.todos)
     else
       chatStore.backgroundTasks.replace(owner, event.value.tasks)
+  }
+
+  // Count complete encoded rows before decoding. The repeated watch
+  // envelope costs channel bytes but takes no space in the assembled list.
+  function receiveListPart(worker: string, handle: WatchEventsHandle, frame: AgentEvent, part: ListPart, receipt: RequestedReplay) {
+    const owner = frame.agentId
+    const key = projectionKey(owner, part.case === 'todosPart' ? 'todos' : 'tasks')
+    if (receipt.superseded.has(key))
+      return
+    const pending = receipt.partialLists?.get(key)
+    const bytes = (pending?.bytes ?? 0) + part.value.byteLength
+    if (bytes > MAX_CONFIGURABLE_MESSAGE_SIZE) {
+      receipt.partialLists?.delete(key)
+      receipt.superseded.add(key)
+      log.warn('The recovered list exceeds the message limit.', { owner })
+      return
+    }
+    let event: ListEvent
+    try {
+      if (part.case === 'todosPart') {
+        const target = pending?.event.case === 'todosChanged' ? pending.event.value : create(AgentTodoSnapshotSchema)
+        event = { case: 'todosChanged', value: mergeFromBinary(AgentTodoSnapshotSchema, target, part.value) }
+      }
+      else {
+        const target = pending?.event.case === 'backgroundTasksChanged' ? pending.event.value : create(AgentBackgroundTaskSnapshotSchema)
+        event = { case: 'backgroundTasksChanged', value: mergeFromBinary(AgentBackgroundTaskSnapshotSchema, target, part.value) }
+      }
+    }
+    catch (error) {
+      receipt.partialLists?.delete(key)
+      receipt.superseded.add(key)
+      log.warn('Could not decode a recovered list.', { owner, error })
+      return
+    }
+    if (frame.replay?.listContinues) {
+      receipt.partialLists ??= new Map()
+      receipt.partialLists.set(key, { event, bytes })
+      return
+    }
+    receipt.partialLists?.delete(key)
+    applyList(worker, handle, owner, event, receipt)
   }
 
   function confirmInterests(handle: WatchEventsHandle, actual: ReadonlyMap<string, bigint>, worker: string) {
@@ -757,6 +809,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'backgroundTasksChanged':
         applyList(streamWorkerId, handle, agentId, inner, requested)
         break
+      case 'todosPart':
+      case 'backgroundTasksPart':
+        if (requested?.initial && agentEvent.replay?.recoveryReason === ReplayFailureReason.DELIVERY_REJECTED)
+          receiveListPart(streamWorkerId, handle, agentEvent, inner, requested)
+        break
       case 'catchUpStart': {
         const needsAnchor = batch(() => {
           if (requested) {
@@ -778,6 +835,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'catchUpComplete': {
         if (!requested || (inner.case === 'initialReplayFailed' && !requested.initial))
           break
+        delete requested.partialLists
         requested.finished = true
         agentSessionStore.retireReplay(agentId, replayId)
         batch(() => {
@@ -799,8 +857,19 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           else if (!requested.initial || requested.pageLanded) {
             void chatStore.loadLandmarks(streamWorkerId, agentId, requested.lifetime)
           }
-          if (inner.case === 'initialReplayFailed' && !requested.queueReceived)
-            recoverQueue(agentId, requested)
+          if (inner.case === 'initialReplayFailed') {
+            const failures = inner.value.failedParts
+            if (!requested.queueReceived && failures.some(f => f.part === ReplayFailure_Part.INPUT_QUEUE && f.ownerId === agentId))
+              recoverQueue(agentId, requested)
+            for (const { ownerId, part, reason } of failures) {
+              if (ownerId !== agentId && !ownsRootList(agentId, ownerId, requested))
+                continue
+              if (part === ReplayFailure_Part.BACKGROUND_TASKS && !requested.superseded.has(projectionKey(ownerId, 'tasks')))
+                chatStore.backgroundTasks.markLoadFailed(ownerId)
+              if (part === ReplayFailure_Part.TODOS || part === ReplayFailure_Part.BACKGROUND_TASKS || part === ReplayFailure_Part.SESSION_INFO)
+                log.warn('The Worker could not recover an initial replay snapshot.', { ownerId, part, reason })
+            }
+          }
           chatStore.setCatchingUp(agentId, false)
         })
         break
@@ -996,6 +1065,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           else
             agentSessionStore.retireReplay(agentId, replayId)
           if (requested?.replayId === replayId) {
+            delete requested.partialLists
             chatStore.cancelInitialReplay(agentId, requested.lifetime)
             for (const pending of staged.values()) {
               for (const [key, list] of pending) {

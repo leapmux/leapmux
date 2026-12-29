@@ -190,6 +190,6 @@ func (p *privateActivityProjection) addCounts(rows []db.ListPrivateTaskCountsByR
 	}
 	for key, size := range sizes {
 		// Paused tasks occupy display slots even though they do no work.
-		p.totals[key.root] += int32(size.active + min(size.finished, max(0, bgtask.MaxTasks-size.active)))
+		p.totals[key.root] += int32(size.active + min(size.finished, backgroundTaskFinishedSlots(bgtask.MaxTasks, size.active)))
 	}
 }

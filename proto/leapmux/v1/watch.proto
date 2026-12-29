@@ -357,6 +357,12 @@ message AgentEvent {
     AgentOptionGroupsChanged option_groups_changed = 17;
     ListAgentMessagesResponse initial_page = 18;
     CatchUpComplete initial_replay_failed = 19;
+    // Each part encodes complete rows of the indicated snapshot. Their
+    // combined byte count equals the unsplit snapshot size. Count these
+    // bytes against MaxConfigurableMessageSize, excluding all envelopes.
+    // Each WatchEventsResponse separately obeys the channel payload limit.
+    bytes todos_part = 20; // AgentTodoSnapshot
+    bytes background_tasks_part = 21; // AgentBackgroundTaskSnapshot
   }
 }
 
@@ -387,6 +393,34 @@ message ReplayOrigin {
   // For AFTER rows, the preceding sequence in the query, or its cursor
   // for the first row. A failed delivery must leave a visible gap.
   int64 previous_seq = 3;
+  // An initial replay recovers the failed projection under the same
+  // receipt. AgentEvent supplies its owner and kind.
+  ReplayFailureReason recovery_reason = 4;
+  // Only recovered to-do and task lists can span events. Replace the
+  // list once, when the final part arrives for this owner and receipt.
+  bool list_continues = 5;
+}
+
+enum ReplayFailureReason {
+  REPLAY_FAILURE_REASON_UNSPECIFIED = 0;
+  REPLAY_FAILURE_REASON_READ_FAILED = 1;
+  REPLAY_FAILURE_REASON_DELIVERY_REJECTED = 2;
+}
+
+message ReplayFailure {
+  enum Part {
+    PART_UNSPECIFIED = 0;
+    PART_PAGE = 1;
+    PART_TODOS = 2;
+    PART_BACKGROUND_TASKS = 3;
+    PART_SESSION_INFO = 4;
+    PART_OPTIONS = 5;
+    PART_INPUT_QUEUE = 6;
+    PART_TAIL = 7;
+  }
+  string owner_id = 1;
+  Part part = 2;
+  ReplayFailureReason reason = 3;
 }
 
 // AgentTurnEnd reports a provider turn boundary in SemanticTabFact.
@@ -430,6 +464,9 @@ message CatchUpComplete {
   // them). Same explicit presence as latest_seq; UNSET disables the band exemption (the
   // client falls back to reaping above latest_seq, matching the pre-field behavior).
   optional int64 start_tail_seq = 2;
+  // Only initial_replay_failed carries unresolved parts. Each owner
+  // and part appears once even if several session events failed.
+  repeated ReplayFailure failed_parts = 3;
 }
 
 message TerminalEvent {

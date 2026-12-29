@@ -78,12 +78,12 @@ function openHarness(overrides?: {
       steps.push(`hub close ${channelId}`)
     }),
   }
+  const isCurrent = vi.fn(() => true)
   const relay = {
-    generation: 1,
-    isOpen: () => true,
-    ensureWebSocket: vi.fn(async () => {
+    isCurrent,
+    ensureWebSocket: vi.fn(() => {
       steps.push('ensureWebSocket')
-      await overrides?.ensureWebSocket?.()
+      return { ready: overrides?.ensureWebSocket?.() ?? Promise.resolve(), isCurrent }
     }),
   }
   const pool = new ChannelPool<OpeningChannel>()
@@ -216,7 +216,7 @@ describe('ChannelOpen openUncached', () => {
     await settle()
     expect(h.steps).not.toContain('verifySession')
     if (order === 'superseded')
-      h.relay.generation++
+      h.relay.isCurrent.mockReturnValue(false)
     rpc.resolve({ channelId: 'ch-1', handshakePayload: new Uint8Array([2]), userId: 'user-1', maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE })
     await settle()
     if (order === 'late failure')
