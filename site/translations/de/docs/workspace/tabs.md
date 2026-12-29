@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
+source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -38,7 +38,11 @@ Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. De
 
 Ein Skript oder ein Agent kann [auf seinem Tab einen Status anzeigen](/docs/cli/inside-a-tab/). Wenn das Skript oder der Agent den Fortschritt in Prozent meldet, füllt sich das Badge entsprechend. Tippen Sie auf einem Smartphone auf den Tab-Namen, um den im Ring dargestellten Fortschritt als Prozentzahl zu sehen.
 
-Bewegen Sie den Mauszeiger über den Tab-Titel oder das Badge, um den vollständigen Titel, den Status und den Fortschritt zusammen zu sehen. Der Tooltip kennzeichnet angeheftete Tabs und zeigt die Anzahl der direkt untergeordneten Tabs im gesamten Workspace an.
+Bewegen Sie den Mauszeiger über den Tab-Titel oder das Status-Badge, um den vollständigen Titel, den Status und den Fortschritt zu sehen. Sie sehen auch, ob der Tab angeheftet ist und wie viele Tabs ihm direkt untergeordnet sind.
+
+Bewegen Sie bei einem Agent den Mauszeiger über das Symbol, den Titel oder das Status-Badge des Tabs in der Tab-Leiste, der Tab-Liste oder der Seitenleiste. **Agent Info** zeigt die Sitzungsdetails und das Status-Badge, sofern vorhanden, ohne dass Sie den Tab wechseln müssen. Bewegen Sie den Mauszeiger auf die Karte und klicken Sie neben dem gewünschten Wert auf die Kopierschaltfläche.
+
+Wenn ein [untergeordneter Tab](/docs/workspace/open-a-tab/#open-a-child-tab) einen anderen Checkout oder Ordner als der übergeordnete Tab verwendet, zeigt die Seitenleiste vor dem Titel des untergeordneten Tabs ein Branch- oder Ordnersymbol. Bewegen Sie den Mauszeiger über das Symbol, um den Pfad zu sehen. Wenn der Workspace nicht archiviert ist, klicken Sie auf das Symbol, um das Menü für diesen Checkout oder Ordner zu öffnen.
 
 ## Tab-Benachrichtigungen {#tab-notifications}
 

@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
+source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -38,7 +38,11 @@ Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto 
 
 Un script o un agente puede [mostrar un estado en su pestaña](/docs/cli/inside-a-tab/). Cuando indica un porcentaje, el distintivo se va llenando a medida que avanza el trabajo. En un teléfono, toque el nombre de la pestaña para ver el porcentaje que representa el anillo.
 
-Sitúe el puntero sobre el título de la pestaña o sobre el distintivo para ver a la vez el título completo, el estado y el progreso. La descripción emergente identifica las pestañas ancladas e indica cuántas pestañas hijas directas tiene esa pestaña en todo el espacio de trabajo.
+Sitúe el puntero sobre el título de una pestaña o sobre el distintivo de estado para ver el título completo, el estado y el progreso. También puede ver si la pestaña está anclada y cuántas pestañas hijas directas tiene.
+
+En una pestaña de agente, sitúe el puntero sobre el icono, el título o el distintivo de estado en la barra de pestañas, la lista de pestañas o la barra lateral. **Agent Info** muestra los detalles de la sesión y el distintivo de estado, si lo hay, sin cambiar de pestaña. Mueva el puntero a la tarjeta y haga clic en el botón de copia situado junto al valor que desea copiar.
+
+Cuando una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab) usa un checkout o una carpeta distintos de los de la pestaña padre, la barra lateral muestra un icono de rama o de carpeta antes del título de la pestaña hija. Sitúe el puntero sobre el icono para ver la ubicación. Si el espacio de trabajo no está archivado, haga clic en el icono para abrir el menú de esa ubicación.
 
 ## Notificaciones de pestañas {#tab-notifications}
 

@@ -1,7 +1,7 @@
 /**
  * The pure model behind the sidebar's tab tree: root-anchored flat Places
  * (`Checkout`, `Directory`, `Viewers`, `Pending`), nested child/subagent
- * subtrees, structured cross-context child pills, and the fingerprint that
+ * subtrees, structured cross-context child location buttons, and the fingerprint that
  * decides when the tree rebuilds.
  *
  * Separate from `./WorkspaceTabTree.tsx` on purpose. Nothing here touches a
@@ -60,7 +60,7 @@ export function checkoutQualifierText(qualifier: string) {
 
 /**
  * Shared `<shortRepo> · <branch>` formatting for checkout Places, cross-context
- * child pills, and Needs Attention subtitles.
+ * child location buttons, and Needs Attention subtitles.
  */
 export function formatCheckoutLabel(shortRepo: string, branchName: string | null): string {
   return shortRepo + checkoutBranchText(branchName)
@@ -226,7 +226,7 @@ export interface BranchRef {
   tabs: Tab[]
 }
 
-/** Shared checkout metadata carried by both `CheckoutPlace` rows and `ChildContext` pills. */
+/** Shared checkout metadata carried by both `CheckoutPlace` rows and `ChildContext` buttons. */
 export interface CheckoutDescriptor {
   pinIds?: string[] | undefined
   workerId: string
@@ -246,7 +246,7 @@ export interface CheckoutDescriptor {
   diffUntracked: number
 }
 
-/** Shared directory metadata carried by both `DirectoryPlace` rows and `ChildContext` pills. */
+/** Shared directory metadata carried by both `DirectoryPlace` rows and `ChildContext` buttons. */
 export interface DirectoryDescriptor {
   pinIds?: string[] | undefined
   workerId: string
@@ -325,7 +325,7 @@ export interface TabTree {
 }
 
 /**
- * Structured context pill rendered on a nested child row whenever the child
+ * Location button rendered on a nested child row whenever the child
  * lives on a different checkout, directory, or Worker than its parent.
  */
 export type ChildContext
@@ -499,7 +499,7 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
 }
 
 /**
- * Compute structured checkout/directory pill info when a nested child tab
+ * Compute checkout or directory details when a nested child tab
  * differs from its parent's `(workerId, gitToplevel || effectiveDir)`.
  */
 export function childContextFor(

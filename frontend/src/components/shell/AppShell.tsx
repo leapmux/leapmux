@@ -152,6 +152,7 @@ import { createWorkspaceStore } from '~/stores/workspace.store'
 import { srOnly } from '~/styles/shared.css'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
+import { AgentTabHoverProvider } from './AgentTabHoverProvider'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
@@ -3842,7 +3843,9 @@ export const AppShell: Component = () => {
                       ? undefined
                       : true}
                   >
-                    <WorkspaceShellLayer />
+                    <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
+                      <WorkspaceShellLayer />
+                    </AgentTabHoverProvider>
                   </div>
 
                   {/*

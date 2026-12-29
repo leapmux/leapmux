@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
+source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -38,7 +38,11 @@ Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce 
 
 Un script ou un agent peut [afficher un état sur son onglet](/docs/cli/inside-a-tab/). S’il indique un pourcentage, le badge se remplit à mesure que le travail avance. Sur un téléphone, appuyez sur le nom de l’onglet pour voir le pourcentage que représente l’anneau.
 
-Survolez le titre de l’onglet ou le badge pour voir à la fois le titre complet, l’état et la progression. L’infobulle indique si l’onglet est épinglé et donne le nombre de ses onglets enfants directs dans l’ensemble de l’espace de travail.
+Survolez le titre d’un onglet ou son badge d’état pour voir le titre complet, l’état et la progression. Vous pouvez aussi voir si l’onglet est épinglé et combien d’onglets enfants directs il possède.
+
+Pour un agent, survolez l’icône, le titre ou le badge d’état de son onglet dans la barre d’onglets, la liste des onglets ou la barre latérale. **Agent Info** affiche les détails de la session et le badge d’état, le cas échéant, sans changer d’onglet. Déplacez le pointeur sur la carte et cliquez sur le bouton de copie à côté de la valeur souhaitée.
+
+Lorsqu’un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab) utilise un autre checkout ou un autre dossier que l’onglet parent, la barre latérale affiche une icône de branche ou de dossier avant le titre de l’onglet enfant. Survolez l’icône pour voir l’emplacement. Si l’espace de travail n’est pas archivé, cliquez sur l’icône pour ouvrir le menu de cet emplacement.
 
 ## Notifications des onglets {#tab-notifications}
 

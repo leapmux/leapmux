@@ -3,12 +3,14 @@ import type { AgentInfo, AgentProvider } from '~/generated/proto/leapmux/v1/agen
 import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { RepoGitView } from '~/stores/repoGit'
+import type { TabDetails } from '~/stores/tab.helpers'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
 import { PathTail } from '~/components/common/PathTail'
+import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { workingTreeBranchRowLabel, WorkingTreeIcon } from '~/components/common/WorkingTree'
@@ -30,6 +32,7 @@ export interface AgentInfoCardProps {
   // state here rather than an invalid construction.
   agent?: AgentInfo | undefined
   agentSessionInfo?: AgentSessionInfo | undefined
+  tabDetails?: TabDetails | undefined
   /** Branch label from {@link repoGitView}. */
   branchName?: string | undefined
   /** Git flags and ahead/behind from {@link repoGitView}. */
@@ -123,6 +126,10 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
    */
   const agent = createMemo(() => props.agent)
   const sessionInfo = createMemo(() => props.agentSessionInfo)
+  const statusDetails = createMemo(() => {
+    const details = props.tabDetails
+    return details?.badge ? details : undefined
+  })
   const gitView = createMemo(() => props.gitView)
   const branchLabel = createMemo(() => props.branchName)
   const homeDir = createMemo(() => props.homeDir)
@@ -142,7 +149,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
 
   const sessionDisplaySource = () => agent()?.resumeHandle || agent()?.agentSessionId
 
-  const showInfoTrigger = () => !!sessionDisplaySource() || hasContextInfo()
+  const showInfoTrigger = () => !!statusDetails() || !!sessionDisplaySource() || hasContextInfo()
 
   const sessionIdDisplay = createMemo(() => {
     const sessionId = sessionDisplaySource()
@@ -231,6 +238,14 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           agents. The keyed callbacks below are the second layer -- they hand the
           body the exact value the guard admitted, which keeps a row total even
           if someone later reaches past the memo. */}
+      <Show when={statusDetails()}>
+        {details => (
+          <div class={styles.infoRow} data-testid="info-row-tab-status">
+            <span class={styles.infoLabel}>Status</span>
+            <TabStatusBadge details={details()} layout="info" disableTooltip />
+          </div>
+        )}
+      </Show>
       <Show when={agentProviderRow()} keyed>
         {row => (
           <div class={styles.infoRow} data-testid="info-row-agent-type">
@@ -315,7 +330,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       </Show>
       <Show when={hasStatusRow()}>
         <div class={styles.infoRow} data-testid="info-row-status">
-          <span class={styles.infoLabel}>Status</span>
+          <span class={styles.infoLabel}>Git status</span>
           <span class={`${styles.infoValueText} ${styles.infoValueWithIcon}`}>
             <Show when={statusInfo().stats}>
               {s => <DiffStatsBadge stats={s()} />}

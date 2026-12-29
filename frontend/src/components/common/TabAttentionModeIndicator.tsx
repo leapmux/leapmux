@@ -51,6 +51,7 @@ export const TabAttentionModeIndicator: Component<TabAttentionModeIndicatorProps
         <Tooltip text={info().label}>
           <span
             class={props.class ? `${styles.indicator} ${props.class}` : styles.indicator}
+            data-tab-hover-detail=""
             data-testid="tab-attention-mode"
             data-attention-mode={info().attr}
             aria-label={info().label}

@@ -27,7 +27,7 @@ export interface FolderContextMenuProps extends ContextMenuTargetProps {
 
 /**
  * Context menu for a non-git `DirectoryPlace` row (and non-git cross-context
- * child pills): New agent / terminal here, Mention in chat, Copy path, and
+ * child location buttons): New agent / terminal here, Mention in chat, Copy path, and
  * local file manager / external app actions.
  */
 export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {

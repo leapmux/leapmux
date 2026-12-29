@@ -313,15 +313,19 @@ function resolveCardPaddings(popoverPadding: string): { oat: string, popover: st
 
 test.describe('agent info card', () => {
   /**
-   * The card opens from two places -- the status bar's context-usage trigger and
-   * the `[+]` menu's "Agent Info" item -- and shows the same rows in both. They
-   * inset those rows differently for as long as each call site sets its own
-   * padding, which is what this asserts against.
+   * The two composer controls and the tab hover card share the same inset.
    */
-  test('both surfaces inset the card by the shared popover-card padding', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('all three surfaces inset the card by the shared popover-card padding', async ({ page, authenticatedWorkspace, modelScript }) => {
     await openAgentViaUI(page)
     await sendScriptedTurn(page, modelScript)
 
+    const active = page.locator('[data-testid="tab"][data-tab-type="agent"][aria-selected="true"]:visible')
+    await active.getByRole('tab').hover()
+    const hoverCard = page.getByTestId('agent-tab-info')
+    await expect(hoverCard).toBeVisible()
+    const hoverPadding = await hoverCard.evaluate(readPadding)
+    await page.mouse.move(0, 0)
+    await expect(hoverCard).toBeHidden()
     const statusBarCard = await openAgentInfoCard(page)
     const statusBarPadding = await statusBarCard.evaluate(readPadding)
 
@@ -336,6 +340,7 @@ test.describe('agent info card', () => {
     const plusMenuPadding = await plusMenuCard.evaluate(readPadding)
 
     const padding = await page.evaluate(resolveCardPaddings, POPOVER_CARD_PADDING)
+    expect(hoverPadding).toBe(padding.popover)
     expect(statusBarPadding, 'the status bar\'s card must use the popover-card padding').toBe(padding.popover)
     expect(plusMenuPadding, 'the `[+]` menu\'s card must use the popover-card padding').toBe(padding.popover)
 

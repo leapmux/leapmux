@@ -17,6 +17,7 @@ import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
 import type { TurnRetryOffer } from '~/stores/chatTurnRetryOffer'
 import type { ControlRequest } from '~/stores/control.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { TabDetails } from '~/stores/tab.helpers'
 import type { AgentRestartAction, Tab } from '~/stores/tab.types'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
@@ -180,6 +181,7 @@ export interface AgentEditorPanelProps {
    */
   onRetryTurn?: (turnId: string, model: string) => Promise<boolean>
   agentSessionInfo?: AgentSessionInfo
+  tabDetails?: TabDetails
   /** The activity level the Worker last published; the Interrupt button reads it. */
   agentActivity?: AgentActivityState
   /**
@@ -913,6 +915,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const info = useAgentInfoCard({
     get agent() { return props.agent },
     get agentSessionInfo() { return props.agentSessionInfo },
+    get tabDetails() { return props.tabDetails },
     get branchName() { return branchGitView()?.branchLabel },
     get gitView() { return branchGitView() },
     get homeDir() { return workerHomeDir() },

@@ -14,8 +14,8 @@ export const list = style({
 /**
  * The workspace tree's row container, constrained to the sidebar width.
  *
- * Keeping `width: 100%` (instead of `max-content`) lets long checkout labels,
- * directory paths, and child context pills ellipsize cleanly inside the
+ * Keeping `width: 100%` (instead of `max-content`) lets long checkout labels
+ * and directory paths ellipsize cleanly inside the
  * sidebar without shifting hover action buttons or introducing horizontal
  * scrollbar jitter.
  */

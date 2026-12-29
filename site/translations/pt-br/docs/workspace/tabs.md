@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 191fda7058332dc557e9ccc56137ef02869741cc
+source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -38,7 +38,11 @@ Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quan
 
 Um script ou um agente pode [mostrar um status na própria aba](/docs/cli/inside-a-tab/). Quando o script ou o agente informa uma porcentagem, o selo se preenche à medida que o trabalho avança. No celular, toque no nome da aba para ver a porcentagem indicada pelo anel.
 
-Passe o ponteiro sobre o título da aba ou sobre o selo para ver o título completo, o status e o progresso juntos. A dica de ferramenta indica se a aba está fixada e mostra quantas abas filhas diretas ela tem em todo o workspace.
+Passe o ponteiro sobre o título de uma aba ou sobre o selo de status para ver o título completo, o status e o progresso. Você também pode ver se a aba está fixada e quantas abas filhas diretas ela tem.
+
+Em uma aba de agente, passe o ponteiro sobre o ícone, o título ou o selo de status na barra de abas, na lista de abas ou na barra lateral. **Agent Info** mostra os detalhes da sessão e o selo de status, se houver, sem trocar de aba. Para copiar um valor, mova o ponteiro para o cartão e clique no botão de cópia ao lado do valor.
+
+Quando uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab) usa um checkout ou uma pasta diferente do que a aba pai usa, a barra lateral mostra um ícone de branch ou de pasta antes do título da aba filha. Passe o ponteiro sobre o ícone para ver o local. Se o workspace não estiver arquivado, clique no ícone para abrir o menu desse local.
 
 ## Notificações de abas {#tab-notifications}
 

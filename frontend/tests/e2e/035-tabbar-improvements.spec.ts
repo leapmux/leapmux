@@ -58,6 +58,23 @@ test.describe('TabBar Improvements', () => {
     const text = await sessionIdValue.textContent()
     expect(text?.length ?? 0).toBeGreaterThan(0)
     await expect(local).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    const other = tabById(page, authenticatedWorkspace.agentId)
+    const id = (await newAgent.getAttribute('data-tab-id'))!
+    await other.click()
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await expect(composerEditor(page)).toBeFocused()
+    const background = tabById(page, id)
+    await background.getByRole('tab').hover()
+    const hover = page.getByTestId('agent-tab-info')
+    await expect(hover.getByTestId('session-id-value')).toHaveText(text!)
+    await expect(other).toHaveAttribute('aria-selected', 'true')
+    await hover.getByTestId('session-id-copy').click()
+    await expect(hover).toBeVisible()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(text!)
+    await background.getByTestId('tab-close').hover()
+    await expect(hover).toBeHidden()
+    await expect(background).toHaveAttribute('aria-selected', 'false')
   })
 
   /**

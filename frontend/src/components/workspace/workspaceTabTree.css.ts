@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { base as iconButton, sizeSm } from '~/components/common/IconButton.css'
 import { clippedText } from '~/styles/shared.css'
 import { closingTabSelectors, closingTabTransition } from '~/styles/tokens'
 import { primaryAction } from '../tree/sidebarActions.css'
@@ -88,37 +89,9 @@ export const tabLabel = style([
   },
 ])
 
-export const childContextPill = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  maxWidth: '120px',
-  padding: '0 var(--space-1)',
-  height: '18px',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--secondary)',
+export const childContextButton = style([iconButton, sizeSm, {
   color: 'var(--sidebar-meta)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1,
-  cursor: 'pointer',
-  flex: '0 1 auto',
-  minWidth: 0,
-  overflow: 'hidden',
-  selectors: {
-    '&:hover': {
-      color: 'var(--foreground)',
-      borderColor: 'var(--ring)',
-    },
-  },
-})
-
-export const childContextPillText = style([
-  clippedText,
-  {
-    flex: '0 1 auto',
-  },
-])
+}])
 
 globalStyle(`${leafNode}[data-active="true"] ${tabLabel}`, {
   fontWeight: 'var(--font-medium)',
