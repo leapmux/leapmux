@@ -3515,6 +3515,8 @@ export const AppShell: Component = () => {
     onEditWorkerAppearance: workerSection.openEditAppearance,
     onOpenVersionMismatch: workerSection.openVersionMismatchDetails,
     onOpenUsageTab: (mode?: UsageViewMode) => {
+      if (isMobileLayout())
+        closeMobileOverlay()
       void tabOps.handleOpenUsageTab(undefined, mode)
     },
     resolvePendingReason: (workerId: string): PendingReason => {
