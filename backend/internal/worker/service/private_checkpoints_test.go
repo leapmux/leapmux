@@ -358,3 +358,28 @@ func BenchmarkDirtyPrivateLevel(b *testing.B) {
 		bus.checkpoints.markDirty(token, u)
 	}
 }
+
+func TestPrivateCheckpointDirtyAttentionNeedsFullFallbackOnlyWhenAbsent(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("owner")
+	caller := channel.NewCaller(owner, mustScopes("worker:read agent:read"))
+	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	opts := PrivateSubscribeOptions{BatchSnapshot: true, ClientID: "page", caller: caller}
+	sub := privateEventSubscriber{owner: owner}
+	attention := &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabAttention{
+		TabAttention: &leapmuxv1.TabAttentionState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "a"}},
+	}}
+	snap := PrivateSnapshotResult{Updates: []*leapmuxv1.WorkerStateUpdate{attention}}
+	_, base, _ := sub.snapshotChanges(opts, snap, nil)
+	token := bus.checkpoints.admit(base)
+	bus.checkpoints.markDirty(token, attention)
+	require.Positive(t, base.size)
+	changed, _, resumed := sub.snapshotChanges(opts, snap, base)
+	assert.Equal(t, token, resumed)
+	assert.Equal(t, snap.Updates, changed)
+	_, next, resumed := sub.snapshotChanges(opts, PrivateSnapshotResult{}, base)
+	assert.Empty(t, resumed)
+	assert.NotNil(t, next)
+}

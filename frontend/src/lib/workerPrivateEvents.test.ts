@@ -242,6 +242,30 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     }
   })
 
+  it.each(['owner', 'overflow'])('discards partial controls on %s mismatch', async (reason) => {
+    const onAgentControls = vi.fn()
+    const sub = openWorkerPrivateEventStream({ workerId: 'w', onAgentControls })
+    try {
+      await tick(0)
+      const stream = streamAt(0)
+      stream.emitMessage(snapshotBatch())
+      const part = (agentId: string, moreRequests: boolean) => snapshotBatch({
+        updates: [{ update: { case: 'agentControls', value: { agentId, requests: [{ requestId: agentId }], moreRequests } } }],
+      })
+      stream.emitMessage(part('a', true), 40_000_000)
+      expect(stream.cancel).not.toHaveBeenCalled()
+      if (reason === 'owner')
+        stream.emitMessage(part('b', false))
+      else
+        stream.emitMessage(part('a', false), 40_000_000)
+      expect(onAgentControls).not.toHaveBeenCalled()
+      expect(stream.cancel).toHaveBeenCalledOnce()
+    }
+    finally {
+      sub.close()
+    }
+  })
+
   it('applies split controls once after the final request', async () => {
     const onAgentControls = vi.fn()
     const sub = openWorkerPrivateEventStream({ workerId: 'w', onAgentControls })

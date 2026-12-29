@@ -85,13 +85,20 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
   // No measurement notification follows the keyed move. With three trees
   // the long tree keeps its index while the preceding height changes.
   reorder([...ids].reverse())
-  expect(tree(ids[count - 1]!)).toBe(trees[count - 1])
+  for (const [i, id] of ids.entries())
+    expect(tree(id)).toBe(trees[i])
   expect(mounted(count - 1)).toBeGreaterThan(0)
   expect(mounted(0)).toBe(0)
   for (const read of reads)
     read.mockClear()
-  scrollTo(height(count - 1) + (count === 3 ? 500 : 0))
-  expect(mounted(count - 2)).toBeGreaterThan(0)
+  const second = count - 2
+  scrollTo(height(count - 1) + 28 * 18)
+  const leaf = (index: number) => trees[second]!.querySelector(`[data-tab-id="${ids[second]}-${index}"]`)
+  expect(leaf(18)).toBeInTheDocument()
+  expect(leaf(0)).toBeNull()
+  scrollTo(height(count - 1) + 28 * 40)
+  expect(leaf(40)).toBeInTheDocument()
+  expect(leaf(18)).toBeNull()
   for (const read of reads)
     expect(read).not.toHaveBeenCalled()
 })

@@ -1852,3 +1852,21 @@ func TestWatcherTerminalDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaySinkRetiresWhenTheScreenBarrierFails(t *testing.T) {
+	t.Parallel()
+	w := newTestWatcher("screen")
+	w.failSends(channel.ErrMessageRejected)
+	retired := 0
+	sink := newReplaySink(w, 0, func() { retired++ }, nil)
+	for range 2 {
+		sink.send(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
+			TerminalEvent: &leapmuxv1.TerminalEvent{TerminalId: "t", Event: &leapmuxv1.TerminalEvent_Data{
+				Data: &leapmuxv1.TerminalData{ReplayComplete: true},
+			}},
+		}})
+	}
+	assert.False(t, sink.alive())
+	assert.Equal(t, 1, retired)
+	assert.Equal(t, int64(1), w.streamCount.Load())
+}
