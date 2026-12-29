@@ -489,6 +489,7 @@ export const AppShell: Component = () => {
     isWorkspaceMutatable: isWorkspaceMutatableById,
     pendingAckSeq: tabAttentionAck.pendingAckSeq,
     agentActivity: agentActivityStore,
+    isWorkerOnline: workerOnline.isOnline,
     isDelegatedFailOpen: delegatedFailOpen.isFailOpen,
     hasLiveControlRequests: tabId => controlStore.getRequests(tabId).length > 0,
   })

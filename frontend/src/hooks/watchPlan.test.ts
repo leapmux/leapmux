@@ -187,9 +187,8 @@ describe('buildWatchPlans', () => {
     ])
     expect(plan?.agents.filter(entry => entry.agentId === 'child-1')).toHaveLength(1)
     expect(plan?.terminals).toEqual([
-      { terminalId: 'terminal-1', afterOffset: 17n },
+      { terminalId: 'terminal-1', afterOffset: 17n, resyncId: 0n },
     ])
-    expect(plan?.terminalResync.size).toBe(0)
   })
 
   // A quake shell has no tab placement. Supply it separately when open so its panel receives output.
@@ -222,12 +221,12 @@ describe('buildWatchPlans', () => {
         () => null,
         {
           terminalAfterOffset: () => 500,
-          terminalNeedsResync: (id: string) => id === 'q1',
+          terminalResyncId: (id: string) => id === 'q1' ? 1n : 0n,
           detachedTerminals: detached,
         },
       )
       expect(plans.get('w1')?.terminals[0]?.afterOffset).toBe(BigInt(0))
-      expect(plans.get('w1')?.terminalResync.has('q1')).toBe(true)
+      expect(plans.get('w1')?.terminals[0]?.resyncId).toBe(1n)
     })
 
     it('resumes from the cursor when there is no hole', () => {
@@ -237,7 +236,7 @@ describe('buildWatchPlans', () => {
         () => null,
         {
           terminalAfterOffset: () => 500,
-          terminalNeedsResync: () => false,
+          terminalResyncId: () => 0n,
           detachedTerminals: detached,
         },
       )
@@ -310,7 +309,6 @@ describe('watchPlanKey', () => {
         agentWatchEntry('other', 0n, 0n),
       ],
       terminals: [],
-      terminalResync: new Set<string>(),
       agentReplayIdentities: new Map([
         ['child', 'root-a'],
         ['other', 'other-root'],
@@ -343,7 +341,6 @@ describe('watchPlanKey', () => {
         agentWatchEntry('child', 0n, 0n),
       ],
       terminals: [],
-      terminalResync: new Set<string>(),
     }
     expect(watchPlanKey(plan)).toBe('a:child|t:')
     const keys = [
@@ -373,7 +370,6 @@ describe('watchPlanKey', () => {
         } as never,
       ],
       terminals: [] as never[],
-      terminalResync: new Set<string>(),
     }
     const b = {
       agents: [
@@ -383,12 +379,10 @@ describe('watchPlanKey', () => {
         } as never,
       ],
       terminals: [] as never[],
-      terminalResync: new Set<string>(),
     }
     const c = {
       agents: [] as never[],
       terminals: [] as never[],
-      terminalResync: new Set<string>(),
     }
     expect(watchPlanKey(a)).toBe(watchPlanKey(b))
     expect(watchPlanKey(a)).not.toBe(watchPlanKey(c))
@@ -403,7 +397,6 @@ describe('watchPlanKey', () => {
           afterOffset: BigInt(400),
         } as never,
       ],
-      terminalResync: new Set<string>(),
     }
     const flagged = {
       agents: [] as never[],
@@ -411,9 +404,9 @@ describe('watchPlanKey', () => {
         {
           terminalId: 't1',
           afterOffset: BigInt(0),
+          resyncId: 1n,
         } as never,
       ],
-      terminalResync: new Set(['t1']),
     }
     expect(watchPlanKey(clean)).not.toBe(watchPlanKey(flagged))
   })
@@ -424,12 +417,12 @@ describe('terminal resync plans', () => {
     const tab = terminal()
     const plans = buildWatchPlans([tab], 'ws-1', () => `${TabType.TERMINAL}:t1`, {
       terminalAfterOffset: () => 400,
-      terminalNeedsResync: () => true,
+      terminalResyncId: () => 1n,
     })
     const plan = plans.get('w1')!
     expect(plan.terminals).toHaveLength(1)
     expect(plan.terminals[0]?.afterOffset).toBe(BigInt(0))
-    expect(plan.terminalResync.has('t1')).toBe(true)
+    expect(plan.terminals[0]?.resyncId).toBe(1n)
   })
 })
 

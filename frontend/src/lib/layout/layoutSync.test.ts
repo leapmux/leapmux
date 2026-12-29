@@ -37,6 +37,23 @@ function full() {
 }
 
 describe('applyLayoutRecords', () => {
+  it('advances a revision without walking an unchanged graph', () => {
+    const sync = full()
+    const original = applyLayoutRecords(sync, baseRecords(), 'u')
+    const ownKeys = vi.fn(Reflect.ownKeys)
+    const tabs = new Proxy<typeof original.state.tabs>(original.state.tabs, { ownKeys })
+    const baseline = { ...original, state: { ...original.state, tabs } }
+    const patch = { ...sync, baseId: a, snapshotId: b, rev: 2n }
+    const records = create(LayoutRecordsSchema)
+    const next = applyLayoutRecords(patch, records, 'u', baseline)
+    expect(next.id).toBe(b)
+    expect(next.state.rev).toBe(2n)
+    expect(next.state.tabs).toBe(tabs)
+    expect(ownKeys).not.toHaveBeenCalled()
+    expect(() => applyLayoutRecords({ ...patch, rev: 0n }, records, 'u', baseline)).toThrow()
+    expect(() => applyLayoutRecords(patch, records, 'other', baseline)).toThrow()
+  })
+
   it('reconstructs portable identifiers, exact ranks and optional zero and shares unchanged records', async () => {
     const sync = full()
     const original = applyLayoutRecords(sync, await decodeLayoutRecords(sync), 'u')

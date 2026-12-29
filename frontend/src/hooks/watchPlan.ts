@@ -20,12 +20,6 @@ import { isPayloadBackedTabType } from '~/stores/tab.types'
 export interface WatchPlan {
   agents: WatchAgentEntry[]
   terminals: WatchTerminalEntry[]
-  /**
-   * Terminals that need a full snapshot because incremental catch-up cannot restore missing bytes.
-   * Keep this local set outside the entries that the request serializes.
-   * watchPlanKey includes this set so a resync change sends a new request.
-   */
-  terminalResync: Set<string>
   /** Local context that requires a new FULL replay when it changes. Never sent on the wire. */
   agentReplayIdentities?: ReadonlyMap<string, string>
 }
@@ -131,7 +125,7 @@ export interface BuildWatchPlansOpts {
   /** Capture the authority needed by each FULL replay. Empty means unresolved. */
   agentReplayIdentity?: (agentId: string) => string
   terminalAfterOffset?: (terminalId: string) => bigint | number
-  terminalNeedsResync?: (terminalId: string) => boolean
+  terminalResyncId?: (terminalId: string) => bigint
   /**
    * Include active terminals with no tab placement, such as an open quake shell in the focused panel.
    * Without these entries, the worker sends no output and the panel stays blank while the shell runs.
@@ -150,7 +144,7 @@ export function buildWatchPlans(
     agentWindowTailSeq = () => 0n,
     agentReplayIdentity,
     terminalAfterOffset = () => 0,
-    terminalNeedsResync = () => false,
+    terminalResyncId = () => 0n,
     detachedTerminals = [],
   } = opts
   const plans = new Map<string, WatchPlan>()
@@ -169,7 +163,6 @@ export function buildWatchPlans(
       plan = {
         agents: [],
         terminals: [],
-        terminalResync: new Set(),
       }
       plans.set(workerId, plan)
     }
@@ -202,7 +195,6 @@ export function buildWatchPlans(
       plan = {
         agents: [],
         terminals: [],
-        terminalResync: new Set(),
       }
       plans.set(detached.workerId, plan)
     }
@@ -228,14 +220,13 @@ export function buildWatchPlans(
    * A separate rule for detached terminals could make a quake shell and a placed terminal recover differently.
    */
   function pushTerminal(plan: WatchPlan, terminalId: string): void {
-    const resync = terminalNeedsResync(terminalId)
-    const after = resync
+    const resyncId = terminalResyncId(terminalId)
+    const after = resyncId
       ? 0
       : terminalAfterOffset(terminalId)
-    if (resync)
-      plan.terminalResync.add(terminalId)
     plan.terminals.push({
       terminalId,
+      resyncId,
       afterOffset: typeof after === 'bigint'
         ? after
         : BigInt(after),
@@ -263,9 +254,7 @@ export function watchPlanKey(plan: WatchPlan): string {
     .toSorted()
     .join(',')
   const terminals = plan.terminals
-    .map(t => `${t.terminalId}${plan.terminalResync.has(t.terminalId)
-      ? ':r'
-      : ''}`)
+    .map(t => t.resyncId ? `${t.terminalId}:r${t.resyncId}` : t.terminalId)
     .toSorted()
     .join(',')
   return `a:${agents}|t:${terminals}`

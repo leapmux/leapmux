@@ -1973,3 +1973,31 @@ func TestPrivateEventsBus_FlushReusedPayloadVersion(t *testing.T) {
 	assert.Zero(t, events[1].AckedClientSeq)
 	assert.Equal(t, uint64(1), events[2].AckedClientSeq)
 }
+
+func TestPrivateBatchSplitsControls(t *testing.T) {
+	t.Parallel()
+	const budget = 65511
+	var requests []*leapmuxv1.AgentControlRequest
+	for i := range 4 {
+		requests = append(requests, &leapmuxv1.AgentControlRequest{RequestId: fmt.Sprint(i), Payload: make([]byte, 32000)})
+	}
+	controls := &leapmuxv1.AgentControlsState{AgentId: "a", Requests: requests}
+	var parts []*leapmuxv1.AgentControlsState
+	sender := privateBatchSender{ctx: t.Context(), budget: budget, send: func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+		require.LessOrEqual(t, proto.Size(evt), budget)
+		for _, u := range evt.GetStateBatch().GetUpdates() {
+			parts = append(parts, u.GetAgentControls())
+		}
+		return nil
+	}}
+	sender.begin("")
+	require.NoError(t, sender.add(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentControls{AgentControls: controls}}))
+	require.NoError(t, sender.flush())
+	require.Len(t, parts, 2)
+	assert.Len(t, controls.Requests, 4)
+	for i, p := range parts {
+		assert.Equal(t, "a", p.AgentId)
+		assert.Equal(t, requests[2*i:2*i+2], p.Requests)
+		assert.Equal(t, i == 0, p.MoreRequests)
+	}
+}

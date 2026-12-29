@@ -8,6 +8,7 @@ import (
 	"time"
 
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -26,6 +27,7 @@ type terminalRecord struct {
 	WorkspaceArchived bool
 	CreatedAt         time.Time
 	IsQuake           bool
+	watchScreen       *terminal.ScreenSource
 }
 
 func terminalRecordFromDB(row db.Terminal) terminalRecord {

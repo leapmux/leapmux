@@ -23,6 +23,7 @@ type registration struct {
 	channelID        string
 	sender           channel.ResponseWriter
 	geometry         bool
+	resyncID         uint64
 	includeReplyText bool
 	rootID           string
 	replay           agentReplayTuple
@@ -49,6 +50,7 @@ type agentReplayTuple struct {
 type watchEntry struct {
 	id               string
 	geometry         bool
+	resyncID         uint64
 	includeReplyText bool
 	// rootID is the root agent of a subagent, and empty for any other entity. The sidebar of a
 	// subagent tab shows the background tasks and the to-dos of that root, so the watch carries
@@ -115,6 +117,7 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 			channelID:        channelID,
 			sender:           sender,
 			geometry:         entry.geometry,
+			resyncID:         entry.resyncID,
 			includeReplyText: entry.includeReplyText,
 			rootID:           entry.rootID,
 			replay:           entry.replay,
@@ -133,6 +136,7 @@ func (r *watcherRegistry) entriesForChannelLocked(channelID string) map[string]w
 				id:               entityID,
 				replay:           reg.replay,
 				geometry:         reg.geometry,
+				resyncID:         reg.resyncID,
 				includeReplyText: reg.includeReplyText,
 				rootID:           reg.rootID,
 			}
@@ -516,14 +520,30 @@ func (m *WatcherManager) ApplyAgentWatchesForSession(channelID string, sessionID
 	return previous, current, true, err
 }
 
-// SetTerminalWatchesForSession replaces terminal subscriptions only while this session owns the channel.
-func (m *WatcherManager) SetTerminalWatchesForSession(channelID string, sessionID uint64, entries []watchEntry, sender channel.ResponseWriter) []<-chan struct{} {
+type terminalWatchTransition struct {
+	previous map[string]watchEntry
+	current  map[string]watchEntry
+	detached []<-chan struct{}
+}
+
+// ApplyTerminalWatchesForSession takes both snapshots under the registry lock.
+// A failed delivery can retire a registration independently of session ownership.
+func (m *WatcherManager) ApplyTerminalWatchesForSession(channelID string, sessionID uint64, entries []watchEntry, apply bool, sender channel.ResponseWriter) (terminalWatchTransition, bool) {
 	m.ownerMu.Lock()
 	defer m.ownerMu.Unlock()
 	if !m.ownsSessionLocked(channelID, sessionID) {
-		return nil
+		return terminalWatchTransition{}, false
 	}
-	return m.terminals.setWatches(channelID, entries, sender)
+	r := m.terminals
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	before := r.entriesForChannelLocked(channelID)
+	change := terminalWatchTransition{previous: before, current: before}
+	if apply {
+		change.detached = r.replaceWatchesLocked(channelID, entries, sender)
+		change.current = r.entriesForChannelLocked(channelID)
+	}
+	return change, true
 }
 
 // AgentWatchesForChannel returns the current FULL agent interests for channelID.

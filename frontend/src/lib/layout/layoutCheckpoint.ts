@@ -17,7 +17,7 @@ import {
   storageAccountUserId,
 } from '~/lib/browserStorage'
 import { cancelIdle, requestIdle } from '~/lib/idleCallback'
-import { applyLayoutRecords } from './layoutSync'
+import { applyLayoutRecords, sameLayoutGraph } from './layoutSync'
 import { comparePinnedFirst } from './state'
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -61,14 +61,6 @@ function usable(candidate: Candidate | undefined): candidate is Candidate {
 
 export function handOffLayoutCheckpoint(candidate?: Candidate): void {
   prepared = usable(candidate) ? candidate : undefined
-}
-
-function takeLayoutCheckpoint(account: StorageAccount): Candidate | undefined {
-  const candidate = prepared
-  prepared = undefined
-  if (usable(candidate) && candidate.account === account)
-    return candidate
-  return undefined
 }
 
 function compare(a: string, b: string) {
@@ -123,11 +115,6 @@ export function saveLayoutCheckpoint(account: StorageAccount, baseline: LayoutBa
     localStorageStore(KEY_LAYOUT_CHECKPOINT, bytes)
 }
 
-function sameGraph(a: LayoutState | undefined, b: LayoutState) {
-  return a && a.tabs === b.tabs && a.nodes === b.nodes
-    && a.workspaces === b.workspaces && a.floatingWindows === b.floatingWindows
-}
-
 // Each layout runtime owns its pending write. Storage captures the account,
 // generation and bytes synchronously, so no completion can change this state.
 export function createLayoutCheckpointStream() {
@@ -159,13 +146,13 @@ export function createLayoutCheckpointStream() {
     const account = storageAccountId()
     candidate = undefined
     current = next
-    if (!account || sameGraph(saved, next.state) || idle !== undefined || timer !== undefined)
+    if (!account || sameLayoutGraph(saved, next.state) || idle !== undefined || timer !== undefined)
       return
     function schedule() {
       timer = undefined
       idle = requestIdle(() => {
         idle = undefined
-        if (!account || !current || sameGraph(saved, current.state))
+        if (!account || !current || sameLayoutGraph(saved, current.state))
           return
         saveLayoutCheckpoint(account, current)
         saved = current.state
@@ -181,8 +168,10 @@ export function createLayoutCheckpointStream() {
 
   return {
     beginAttempt(account: StorageAccount | null): LayoutCheckpointAttempt {
-      if (!current && account)
-        candidate ??= takeLayoutCheckpoint(account)
+      if (!current && account && !candidate) {
+        candidate = prepared
+        prepared = undefined
+      }
       if (candidate && (!usable(candidate) || candidate.account !== account))
         candidate = undefined
       if (candidate)

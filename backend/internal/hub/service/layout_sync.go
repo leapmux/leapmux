@@ -24,7 +24,7 @@ type layoutBaseline struct {
 	size     int
 }
 
-func changedLayoutRecords[T proto.Message](before, after []T, key func(T) string) ([]T, []string) {
+func diffRecords[T proto.Message](before, after []T, key func(T) string) ([]T, []string) {
 	prior := make(map[string]T, len(before))
 	for _, row := range before {
 		prior[key(row)] = row
@@ -37,8 +37,13 @@ func changedLayoutRecords[T proto.Message](before, after []T, key func(T) string
 		}
 		delete(prior, k)
 	}
-	slices.SortFunc(changed, func(a, b T) int { return strings.Compare(key(a), key(b)) })
 	return changed, slices.Sorted(maps.Keys(prior))
+}
+
+func changedLayoutRecords[T proto.Message](before, after []T, key func(T) string) ([]T, []string) {
+	changed, removed := diffRecords(before, after, key)
+	slices.SortFunc(changed, func(a, b T) int { return strings.Compare(key(a), key(b)) })
+	return changed, removed
 }
 
 func diffLayout(before, after *leapmuxv1.LayoutStateSnapshot) *leapmuxv1.LayoutRecords {
@@ -46,7 +51,7 @@ func diffLayout(before, after *leapmuxv1.LayoutStateSnapshot) *leapmuxv1.LayoutR
 	records.Workspaces, records.RemovedWorkspaceIds = changedLayoutRecords(before.GetWorkspaces(), after.Workspaces, (*leapmuxv1.WorkspaceLayoutSummary).GetWorkspaceId)
 	records.Nodes, records.RemovedNodeIds = changedLayoutRecords(before.GetNodes(), after.Nodes, (*leapmuxv1.LayoutNodeRecord).GetNodeId)
 	records.FloatingWindows, records.RemovedWindowIds = changedLayoutRecords(before.GetFloatingWindows(), after.FloatingWindows, (*leapmuxv1.LayoutFloatingWindowRecord).GetWindowId)
-	tabs, removed := changedLayoutRecords(before.GetTabs(), after.Tabs, func(t *leapmuxv1.LayoutTabRecord) string { return t.GetTab().GetTabId() })
+	tabs, removed := diffRecords(before.GetTabs(), after.Tabs, func(t *leapmuxv1.LayoutTabRecord) string { return t.GetTab().GetTabId() })
 	records.RemovedTabIds = removed
 	records.Groups = groupLayoutTabs(tabs)
 	return records
@@ -122,6 +127,34 @@ func encodeLayoutRecords(next *layoutBaseline, base string, records *leapmuxv1.L
 	return event, nil
 }
 
+// Tab IDs appear verbatim in the full protobuf. Each distinct adjacent
+// byte pair needs at least one bit even under DEFLATE. A literal introduces
+// at most one pair. A back-reference copies all its internal pairs from
+// earlier output, so only the pair across its start can be new.
+// Stop as soon as the full encoding cannot beat the patch.
+func patchFitsWithinTabIDs(tabs []*leapmuxv1.LayoutTabRecord, patchBytes int) bool {
+	var seen [1 << 10]uint64 // One bit per possible pair of bytes.
+	remaining := patchBytes * 8
+	if remaining > len(seen)*64 {
+		return false
+	}
+	for _, tab := range tabs {
+		id := tab.GetTab().GetTabId()
+		for i := 1; i < len(id); i++ {
+			pair := uint16(id[i-1])<<8 | uint16(id[i])
+			word, bit := pair>>6, uint64(1)<<(pair&63)
+			if seen[word]&bit == 0 {
+				seen[word] |= bit
+				remaining--
+				if remaining == 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func encodeLayoutSync(prev *layoutBaseline, snapshot *leapmuxv1.LayoutStateSnapshot) (*leapmuxv1.LayoutSync, *layoutBaseline, error) {
 	remaining := contracts.MaxMessageSize
 	for _, tab := range snapshot.Tabs {
@@ -134,13 +167,13 @@ func encodeLayoutSync(prev *layoutBaseline, snapshot *leapmuxv1.LayoutStateSnaps
 	var patch *leapmuxv1.LayoutSync
 	if prev != nil && prev.snapshot.UserId == snapshot.UserId {
 		records := diffLayout(prev.snapshot, snapshot)
-		if proto.Size(records) <= contracts.MaxMessageSize {
+		if size := proto.Size(records); size <= contracts.MaxMessageSize {
 			var err error
 			patch, err = encodeLayoutRecords(next, prev.id, records)
 			if err != nil {
 				return nil, nil, err
 			}
-			if proto.Size(records) == 0 {
+			if size == 0 || patchFitsWithinTabIDs(snapshot.Tabs, proto.Size(patch)) {
 				return patch, next, nil
 			}
 		}

@@ -717,21 +717,22 @@ func (m *Manager) WaitForExitContext(ctx context.Context, terminalID string) err
 	}
 }
 
-// ExitHandlerFinished reports completion of the current instance's reader drain
-// and exit handler. An absent registration has no handler to wait for.
+// ExitHandlerFinished checks every shell that can still publish an exit for
+// this tab. A close removes the current registration before it commits the
+// database change. If that write fails, the tab can accept a restart.
 func (m *Manager) ExitHandlerFinished(terminalID string) bool {
 	m.mu.RLock()
-	registration, ok := m.current[terminalID]
-	m.mu.RUnlock()
-	if !ok {
-		return true
+	defer m.mu.RUnlock()
+	for registration := range m.draining {
+		if registration.id == terminalID {
+			select {
+			case <-registration.done:
+			default:
+				return false
+			}
+		}
 	}
-	select {
-	case <-registration.done:
-		return true
-	default:
-		return false
-	}
+	return true
 }
 
 // IsExited returns true if the terminal exists and has exited.
@@ -840,6 +841,33 @@ func (m *Manager) takePendingTitleLocked(terminalID string) (string, bool) {
 		delete(m.pendingTitles, terminalID)
 	}
 	return title, ok
+}
+
+// ScreenSource keeps an admitted screen replay available during Quake
+// retirement. It holds only the buffer and its original shell identity.
+type ScreenSource struct {
+	buffer  *ScreenBuffer
+	ShellID string
+}
+
+func (m *Manager) ScreenSource(id string) *ScreenSource {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if r := m.current[id]; r != nil {
+		return &ScreenSource{buffer: r.terminal.screenBuf, ShellID: r.shellID}
+	}
+	return nil
+}
+
+// DeliverSnapshot serializes a forced replacement with live output so a
+// delayed snapshot cannot erase a newer write on an existing watch.
+func (s *ScreenSource) DeliverSnapshot(offset int64, force bool, send func([]byte, int64, bool)) {
+	if force {
+		s.buffer.deliverMu.Lock()
+		defer s.buffer.deliverMu.Unlock()
+		offset = 0
+	}
+	send(s.buffer.SnapshotSince(offset))
 }
 
 // ScreenSnapshotSince returns the bytes a subscriber needs to advance

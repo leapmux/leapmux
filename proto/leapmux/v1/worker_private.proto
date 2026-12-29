@@ -432,6 +432,8 @@ message TerminalStateLevel {
 message TerminalStateRemoved {
   string terminal_id = 1;
   bool is_quake = 2;
+  // A natural Quake exit still has a final screen on the content stream.
+  string exited_shell_id = 3;
 }
 
 // Complete active control set for one agent (live pending blocking and SQLite
@@ -441,6 +443,9 @@ message TerminalStateRemoved {
 message AgentControlsState {
   string agent_id = 1;
   repeated AgentControlRequest requests = 2;
+  // Only in a batched snapshot. Append consecutive parts for this agent
+  // and replace its controls once, when the final part arrives.
+  bool more_requests = 3;
 }
 
 message GitRepoStateLevel {

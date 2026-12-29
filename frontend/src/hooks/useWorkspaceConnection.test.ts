@@ -2229,7 +2229,7 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       title: 'Allow macOS Keychain access',
     })
     const tabs = makeTabStores()
-    const workerOnline = createWorkerOnlineStore()
+    const { workerOnline } = tabs
     tabs.addAgent('offline-agent', {
       workerId: 'w-offline',
       agentStatus: AgentStatus.STARTING,
@@ -2266,6 +2266,8 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       workerOnline.setOnline('w-offline', false)
       expect(tabs.view.getAgentTab('offline-agent')?.startupPrompt).toBeNull()
       expect(tabs.view.getAgentTab('online-agent')?.startupPrompt).toEqual(prompt)
+      workerOnline.setOnline('w-offline', true)
+      expect(tabs.view.getAgentTab('offline-agent')?.startupPrompt).toEqual(prompt)
     }
     finally {
       dispose()
@@ -2545,7 +2547,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         })
         return handle
       })
-      const workerOnline = createWorkerOnlineStore()
+      const { workerOnline } = tabs
       const visibleKeyForTile = createVisibleTileSelection({
         ...tabs,
         isMobileLayout: initial.mobile ?? (() => false),
@@ -2583,7 +2585,6 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       return {
         ...tabs,
-        workerOnline,
         addAgent(id: string, meta: Record<string, unknown> = {}, opts: { tileId?: string, activate?: boolean } = {}) {
           tabs.addAgent(id, meta, { ...opts, tileId: opts.tileId ?? primaryTile() })
         },
@@ -2595,7 +2596,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         controlStore,
       }
     })
-    const emitMessage = (content: unknown, options: { seq?: bigint, replay?: boolean, replayId?: bigint, transcriptOnly?: boolean, origin?: string } = {}) => {
+    const emitMessage = (content: unknown, options: { seq?: bigint, replay?: boolean, replayId?: bigint, transcriptOnly?: boolean, origin?: string, previousSeq?: bigint } = {}) => {
       const current = handles.at(-1)
       if (!current)
         throw new Error('The test requires an open watch stream.')
@@ -2622,6 +2623,8 @@ describe('useWorkspaceConnection replay ownership', () => {
           }),
         },
       }, options.origin ?? (options.replay ? agentId : ''))
+      if (frame.replay && options.previousSeq !== undefined)
+        frame.replay.previousSeq = options.previousSeq
       current.emit(frame)
       if (frame.event.case !== 'agentMessage')
         throw new Error('The fixture requires a message frame.')
@@ -2947,6 +2950,20 @@ describe('useWorkspaceConnection replay ownership', () => {
     latest.resolve(pageReply(24n))
     await flushStream()
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(7n)
+  })
+
+  it.each([10n, 11n])('checks the queried predecessor %s before jumping a sequence gap', async (previousSeq) => {
+    const s = mountReplay({ seq: 10n })
+    await flushStream()
+    acknowledgeReplay(s)
+    const entry = requestedEntry(s)
+    const replay = { agentId: s.agentId, replayId: entry.replayId, previousSeq }
+    s.handles[0]!.emit(create(AgentEventSchema, {
+      agentId: s.agentId,
+      replay,
+      event: { case: 'agentMessage', value: { id: '12', seq: 12n, source: MessageSource.USER } },
+    }))
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(previousSeq === 10n ? 12n : 10n)
   })
 
   it('extends contiguous replay with one negotiated page at the gap limit', async () => {
@@ -3539,7 +3556,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     state.emitMessage({ type: 'assistant' }, { seq: 3n })
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(1n)
 
-    state.emitMessage({ type: 'assistant' }, { seq: 3n, replay: true })
+    state.emitMessage({ type: 'assistant' }, { seq: 3n, replay: true, previousSeq: 1n })
 
     expect(state.chatStore.getMessages(state.agentId).map(row => row.seq)).toEqual([1n, 3n])
   })
@@ -5077,6 +5094,28 @@ describe('useWorkspaceConnection replay ownership', () => {
     await flushStream()
     expect(workerAgent.listAgentMessages).toHaveBeenCalledOnce()
     expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+  })
+
+  it.each(['page', 'failure'])('handles an initial %s during a private stream outage', async (kind) => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    s.workerOnline.setOnline('w1', false)
+    await flushStream()
+    vi.mocked(workerAgent.listAgentMessages).mockResolvedValueOnce(pageReply(7n))
+    if (kind === 'page') {
+      replayFrame(s, { case: 'initialPage', value: pageReply(7n) })
+      replayFrame(s, { case: 'catchUpComplete', value: { latestSeq: 7n } })
+    }
+    else {
+      replayFrame(s, { case: 'initialReplayFailed', value: { latestSeq: 7n } })
+    }
+    s.workerOnline.setOnline('w1', true)
+    await flushStream()
+    expect(s.chatStore.getLastSeq(s.agentId)).toBe(7n)
+    expect(s.chatStore.isInitialLoadComplete(s.agentId)).toBe(true)
+    expect(workerAgent.listAgentMessages).toHaveBeenCalledTimes(kind === 'page' ? 0 : 1)
+    expect(s.transmitted).toHaveLength(1)
   })
 
   it('avoids recovery while offline and accepts the new page when the Worker returns', async () => {

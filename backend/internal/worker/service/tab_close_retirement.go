@@ -151,7 +151,7 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		}
 		if svc.PrivateEvents != nil {
 			unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, key.tabID)
-			svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), key.tabID, false)
+			svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), &leapmuxv1.TerminalStateRemoved{TerminalId: key.tabID})
 			unlockTerm()
 		}
 	}

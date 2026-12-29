@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
@@ -319,4 +320,41 @@ func TestPrivateCheckpointRequiresOwner(t *testing.T) {
 	entry.owner = owner
 	require.Nil(t, bus.checkpoints.claim(empty, bus.BootID(), opts))
 	require.Same(t, entry, bus.checkpoints.claim(owner, bus.BootID(), opts))
+}
+
+func TestPrivateCheckpointDirtyRetention(t *testing.T) {
+	t.Parallel()
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	clock := quartz.NewMock(t)
+	cache := &bus.checkpoints
+	cache.clock = clock
+	entry := &privateCheckpoint{id: "key", levels: make(map[privateStateKey]privateLevel)}
+	token := cache.admit(entry)
+	u := tabPayloadRegisteredUpdate("a", filePayloadFor("/repo/very-long-path"), nil, nil)
+	key, ok := classifyWorkerStateUpdate(u)
+	require.True(t, ok)
+	cache.markDirty(token, u)
+	level := entry.levels[key]
+	require.True(t, level.dirty)
+	assert.Equal(t, "a", level.update.GetTabPayloadRevoked().GetTabId())
+	assert.Less(t, entry.size, proto.Size(u))
+	assert.Equal(t, entry.size, cache.bytes)
+	clock.Advance(privateCheckpointIdle).MustWait(t.Context())
+	cache.markDirty(token, u)
+	assert.Empty(t, cache.entries)
+	assert.Zero(t, cache.bytes)
+}
+
+func BenchmarkDirtyPrivateLevel(b *testing.B) {
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	var token string
+	for range privateCheckpointCount {
+		token = bus.checkpoints.admit(&privateCheckpoint{id: id.Generate(), levels: make(map[privateStateKey]privateLevel)})
+	}
+	u := tabStatusChangedUpdate(leapmuxv1.TabType_TAB_TYPE_AGENT, "id", &leapmuxv1.TabStatus{Text: "working"})
+	for b.Loop() {
+		bus.checkpoints.markDirty(token, u)
+	}
 }

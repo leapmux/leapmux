@@ -590,7 +590,7 @@ func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.
 	if err != nil {
 		return result, err
 	}
-	tabIDs := make([]string, 0, len(rows))
+	result.updates = make([]*leapmuxv1.WorkerStateUpdate, 0, len(rows))
 	payloads := make([]*leapmuxv1.TabPayload, 0, len(rows))
 	for _, r := range rows {
 		if r.TabID == priorityID {
@@ -604,18 +604,18 @@ func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.
 			result.incomplete = true
 			continue
 		}
-		tabIDs = append(tabIDs, r.TabID)
+		result.updates = append(result.updates, tabPayloadRegisteredUpdate(r.TabID, payload, nil, nil))
 		payloads = append(payloads, payload)
 	}
 	details, err := s.viewerDetails(ctx, owner, payloads...)
 	if err != nil {
-		return result, err
+		return payloadSnapshot{}, err
 	}
-	out := make([]*leapmuxv1.WorkerStateUpdate, len(payloads))
-	for i, payload := range payloads {
-		out[i] = tabPayloadRegisteredUpdate(tabIDs[i], payload, details.artifact(payload), details.group(payload))
+	for _, update := range result.updates {
+		registered := update.GetTabPayloadRegistered()
+		registered.ArtifactDetails = details.artifact(registered.Payload)
+		registered.ArtifactGroupDetails = details.group(registered.Payload)
 	}
-	result.updates = out
 	return result, nil
 }
 

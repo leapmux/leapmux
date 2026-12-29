@@ -1298,6 +1298,9 @@ type terminalLauncher func(context.Context, terminal.Options, terminal.OutputHan
 // admission serializes this preparation with archive and explicit restart.
 func (svc *Service) terminalProcessLauncher(ctx context.Context, terminalID string) (terminalLauncher, error) {
 	if !svc.Terminals.HasTerminal(terminalID) {
+		if err := svc.Terminals.WaitForTabPublishers(ctx, terminalID); err != nil {
+			return nil, err
+		}
 		return svc.Terminals.StartTerminal, nil
 	}
 	if svc.Terminals.IsRunning(terminalID) {

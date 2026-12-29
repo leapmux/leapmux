@@ -66,6 +66,12 @@ func (s *replaySink) send(resp *leapmuxv1.WatchEventsResponse) {
 	if err == nil {
 		return
 	}
+	// A subscriber waiting for the screen before applying an exit cannot
+	// recover from a missing completion marker on the same stream.
+	if resp.GetTerminalEvent().GetData().GetReplayComplete() {
+		s.retire(err)
+		return
+	}
 	// Match live broadcast: keep replaying after a per-message size reject,
 	// but leave a warn so oversized historical events are not silent.
 	if errors.Is(err, channel.ErrMessageRejected) {
@@ -270,7 +276,22 @@ func (svc *Service) replayTerminalCatchUp(
 	// cold-subscribing. Every WatchEvents catch-up frame sets
 	// replay_complete=true even when data is empty so subscribers can order
 	// catch-up before live chunks.
+	send := func(screen *leapmuxv1.TerminalData) {
+		screen.ReplayComplete = true
+		sink.send(&leapmuxv1.WatchEventsResponse{
+			Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
+				TerminalEvent: &leapmuxv1.TerminalEvent{
+					TerminalId: termID,
+					Event:      &leapmuxv1.TerminalEvent_Data{Data: screen},
+				},
+			},
+		})
+	}
 	var screen *leapmuxv1.TerminalData
+	source := row.watchScreen
+	if source == nil {
+		source = svc.Terminals.ScreenSource(termID)
+	}
 	if interest.GetScreenGeometry() {
 		if replay, ok := svc.Terminals.ScreenReplaySince(
 			termID,
@@ -285,14 +306,14 @@ func (svc *Service) replayTerminalCatchUp(
 				ScreenTimeline: terminalScreenTimelineProto(&replay.Timeline),
 			}
 		}
-	} else if data, endOffset, isSnapshot, ok := svc.Terminals.ScreenSnapshotSince(termID, interest.GetAfterOffset()); ok {
-		screen = &leapmuxv1.TerminalData{
-			Data:       data,
-			EndOffset:  endOffset,
-			IsSnapshot: isSnapshot,
-		}
 	}
-	if screen == nil {
+	if !interest.GetScreenGeometry() && source != nil {
+		source.DeliverSnapshot(interest.GetAfterOffset(), interest.GetResyncId() != 0, func(data []byte, end int64, snapshot bool) {
+			send(&leapmuxv1.TerminalData{Data: data, EndOffset: end, IsSnapshot: snapshot})
+		})
+	} else if screen != nil {
+		send(screen)
+	} else {
 		screen = &leapmuxv1.TerminalData{}
 		afterOffset := interest.GetAfterOffset()
 		if afterOffset <= 0 && len(row.Screen) > 0 {
@@ -310,16 +331,8 @@ func (svc *Service) replayTerminalCatchUp(
 			// carries no native geometry cursor.
 			screen.ScreenTimeline = &leapmuxv1.TerminalScreenTimeline{}
 		}
+		send(screen)
 	}
-	screen.ReplayComplete = true
-	sink.send(&leapmuxv1.WatchEventsResponse{
-		Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
-			TerminalEvent: &leapmuxv1.TerminalEvent{
-				TerminalId: termID,
-				Event:      &leapmuxv1.TerminalEvent_Data{Data: screen},
-			},
-		},
-	})
 
 	// Replay current startup status so a subscriber that joins after
 	// READY / STARTUP_FAILED was broadcast still converges (the prior
@@ -335,6 +348,10 @@ func (svc *Service) replayTerminalCatchUp(
 	// derive runs inside the queue's lock for the same reason. The screen data
 	// above stays outside, because the client orders it by offset.
 	svc.Watchers.replayTerminalStatus(termID, sink, func() terminalStatusItem {
-		return svc.derivedTerminalStatusEvent(&row, interest.GetScreenGeometry())
+		item := svc.derivedTerminalStatusEvent(&row, interest.GetScreenGeometry())
+		if row.IsQuake && source != nil && item.event.GetShellInstanceId() == "" {
+			item.event.ShellInstanceId = source.ShellID
+		}
+		return item
 	})
 }

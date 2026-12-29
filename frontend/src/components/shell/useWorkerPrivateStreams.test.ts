@@ -1775,7 +1775,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
   const running: TabStatusView = { text: 'Running the tests', progressPercent: 40, tone: 'warning' }
 
   /** Mount with an agent tab a1 on w1 and an agent tab a2 on w2. */
-  function mountTwoWorkers() {
+  function mountTwoWorkers(agentActivityStore = createAgentActivityStore()) {
     const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
     const publisher = createCanonicalTabPublisher(harness)
@@ -1785,6 +1785,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     const revealTab = vi.fn<(tab: Tab) => void>()
     const controls = createControlStore()
     useWorkerPrivateStreams({
+      agentActivityStore,
       controlStore: controls,
       state: () => getLayoutBridge()?.speculativeState() ?? null,
       view: stores.view,
@@ -1872,6 +1873,28 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         old.onTabStatusChanged({ tabId: 'a1', status: running })
         expect.soft(s.controls.getRequests('a1')).toEqual([])
         expect(s.stores.view.getAgentTab('a1')?.tabStatus).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('restores unchanged published activity after the offline sweep', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const activity = createAgentActivityStore()
+        const s = mountTwoWorkers(activity)
+        await flush()
+        const stream = s.streamOf('w1')
+        const complete = () => stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'one' }))
+        stream.onSubscribed()
+        stream.onAgentState(create(AgentStateLevelSchema, { agentId: 'a1', publishedActivityState: AgentActivityState.WORKING }))
+        complete()
+        stream.onDisconnected!()
+        activity.forget('a1')
+        expect(activity.isBusy('a1')).toBe(false)
+        stream.onSubscribed(true)
+        complete()
+        expect(activity.isBusy('a1')).toBe(true)
       }
       finally { dispose() }
     })

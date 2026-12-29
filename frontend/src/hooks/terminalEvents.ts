@@ -250,6 +250,9 @@ interface TerminalDelivery {
   privateLevel?: { shell: string, status: TerminalStatus }
   deferred?: { shell: string, quake: boolean }
   drained?: string
+  screenReady?: boolean
+  earlyQuakeExit?: string
+  quakeRemoved?: boolean
 }
 
 export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
@@ -279,8 +282,8 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
     else
       workers.delete(workerId)
     for (const [id, state] of previous ?? []) {
-      if (!ids.has(id) && state.deferred)
-        applyShellExit(workerId, id, state.deferred.quake)
+      if (!ids.has(id) && (state.deferred || state.earlyQuakeExit !== undefined))
+        applyShellExit(workerId, id, state.deferred?.quake ?? true)
     }
   }
 
@@ -292,6 +295,12 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
 
   function onFullExit(workerId: string, id: string, shell: string) {
     const current = workers.get(workerId)?.get(id)
+    // The Worker registers live output before sending the initial screen.
+    // A Quake exit retracts the panel, so it must wait for that screen.
+    if (current && !current.screenReady && quakeStore.isQuakeTerminal(id)) {
+      current.earlyQuakeExit = shell
+      return
+    }
     const cached = metadata.get(id)
     const knownShell = current?.privateLevel?.shell ?? cached?.shellInstanceId
     const status = current?.privateLevel?.status ?? cached?.terminalStatus
@@ -315,6 +324,28 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
       return
     }
     applyShellExit(workerId, id, quakeStore.isQuakeTerminal(id))
+  }
+
+  function onScreenReady(workerId: string, id: string) {
+    const current = workers.get(workerId)?.get(id)
+    if (!current)
+      return
+    current.screenReady = true
+    if (current.earlyQuakeExit !== undefined) {
+      const shell = current.earlyQuakeExit
+      delete current.earlyQuakeExit
+      onFullExit(workerId, id, shell)
+    }
+  }
+
+  function deferQuakeRemoval(workerId: string, id: string, shell: string) {
+    const current = workers.get(workerId)?.get(id)
+    if (!current || !shell || current.drained === shell)
+      return false
+    // Private coalescing can replace EXITED with this removal.
+    current.quakeRemoved = true
+    current.deferred = { shell, quake: true }
+    return true
   }
 
   function deferPrivateExit(workerId: string, level: TerminalStateLevel) {
@@ -341,7 +372,8 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
 
   function replacePrivateSnapshot(workerId: string) {
     for (const state of workers.get(workerId)?.values() ?? []) {
-      delete state.deferred
+      if (!state.quakeRemoved)
+        delete state.deferred
       delete state.privateLevel
     }
   }
@@ -365,5 +397,5 @@ export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
     }
   }
 
-  return { onTerminalInterestChanged, onFullExit, deferPrivateExit, resetTerminal, replacePrivateSnapshot, onWorkerBootChanged, resetWorker, clear: () => workers.clear() }
+  return { onTerminalInterestChanged, onFullExit, onScreenReady, deferQuakeRemoval, deferPrivateExit, resetTerminal, replacePrivateSnapshot, onWorkerBootChanged, resetWorker, clear: () => workers.clear() }
 }

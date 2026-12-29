@@ -242,7 +242,30 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     }
   })
 
+  it('applies split controls once after the final request', async () => {
+    const onAgentControls = vi.fn()
+    const sub = openWorkerPrivateEventStream({ workerId: 'w', onAgentControls })
+    await tick(0)
+    streamAt(0).emitMessage(snapshotBatch())
+    for (const requestId of ['first', 'second', 'last']) {
+      expect(onAgentControls).not.toHaveBeenCalled()
+      streamAt(0).emitMessage(snapshotBatch({ updates: [{ update: {
+        case: 'agentControls',
+        value: { agentId: 'a', requests: [{ requestId }], moreRequests: requestId !== 'last' },
+      } }] }))
+    }
+    expect(onAgentControls).toHaveBeenCalledOnce()
+    expect(onAgentControls.mock.calls[0]![0]).toMatchObject({
+      agentId: 'a',
+      requests: [{ requestId: 'first' }, { requestId: 'second' }, { requestId: 'last' }],
+      moreRequests: false,
+    })
+    sub.close()
+  })
+
   it.each([
+    ['incomplete controls', [snapshotBatch({ baseCheckpointId: '', updates: [{ update: { case: 'agentControls', value: { agentId: 'a', requests: [{}], moreRequests: true } } }] }), stateUpdateEvent({ case: 'bootstrapComplete', value: {} })]],
+    ['empty controls part', [snapshotBatch({ baseCheckpointId: '', updates: [{ update: { case: 'agentControls', value: { agentId: 'a', moreRequests: true } } }] })]],
     ['invalid registration', [snapshotBatch({ baseCheckpointId: '', updates: [{ update: { case: 'tabPayloadRegistered', value: { tabId: 'x' } } }] })]],
     ['missing first marker', [snapshotBatch({})]],
     ['wrong base', [snapshotBatch({ baseCheckpointId: 'unknown' })]],

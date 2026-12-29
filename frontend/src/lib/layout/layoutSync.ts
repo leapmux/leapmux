@@ -212,6 +212,11 @@ function validateLayout(state: LayoutState) {
   }
 }
 
+export function sameLayoutGraph(a: LayoutState | undefined, b: LayoutState) {
+  return a !== undefined && a.tabs === b.tabs && a.nodes === b.nodes
+    && a.workspaces === b.workspaces && a.floatingWindows === b.floatingWindows
+}
+
 /** Construct and validate the full graph before publishing a single record. */
 export function applyLayoutRecords(sync: LayoutSync, records: LayoutRecords, userId: string, baseline?: LayoutBaseline): LayoutBaseline {
   check(userId && sync.userId === userId && snapshotId.test(sync.snapshotId))
@@ -229,6 +234,7 @@ export function applyLayoutRecords(sync: LayoutSync, records: LayoutRecords, use
     floatingWindows: updateRecords(prior.floatingWindows, records.removedWindowIds, records.floatingWindows.map(floatingWindowFromProto), w => w.windowId),
     tabs: updateRecords(prior.tabs, records.removedTabIds, expandTabs(records, DEFAULT_MAX_MESSAGE_SIZE - retained), t => t.tabId),
   }
-  validateLayout(state)
+  if (!sync.baseId || !sameLayoutGraph(prior, state))
+    validateLayout(state)
   return { id: sync.snapshotId, state }
 }

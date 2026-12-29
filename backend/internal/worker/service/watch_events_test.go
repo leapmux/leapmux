@@ -28,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
 
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -2162,4 +2163,107 @@ func TestWatchEventsInitialPageRefusalFailureRetiresStream(t *testing.T) {
 	assert.Equal(t, 1, refused)
 	assert.False(t, s.current())
 	assert.Zero(t, countCatchUpCompletes(w))
+}
+
+func TestReplayAfterRejectedRow(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	rows := createReplayIdentityRows(t, svc, "agent")
+	writer := &initialPageWriter{testResponseWriter: w, reject: func(event *leapmuxv1.AgentEvent) bool {
+		return event.GetAgentMessage().GetSeq() == rows[1].Seq
+	}}
+	session := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), writer)
+	defer session.OnCancel()
+	session.apply(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{
+		AgentId: "agent", ReplayId: 1, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, CursorSeq: rows[0].Seq,
+	}}})
+	var received []int64
+	for _, evt := range decodeAgentEvents(w) {
+		if msg := evt.GetAgentMessage(); msg.GetSeq() > 0 {
+			received = append(received, msg.Seq)
+			assert.Equal(t, rows[1].Seq, evt.GetReplay().GetPreviousSeq())
+		}
+	}
+	assert.Equal(t, []int64{rows[2].Seq}, received)
+	assert.Equal(t, 1, countCatchUpCompletes(w))
+}
+
+func TestWatchEventsRetainedTerminalResync(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	seedTerminal(t, svc, "term")
+	session := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), w)
+	defer session.OnCancel()
+	for i, request := range []struct {
+		resync uint64
+		want   int
+	}{{0, 1}, {7, 2}, {7, 2}, {0, 2}, {8, 3}} {
+		session.apply(&leapmuxv1.WatchEventsRequest{
+			UpdateId:  uint64(i + 1),
+			Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term", ResyncId: request.resync}},
+		})
+		frames := collectTerminalData(t, w, "term")
+		require.Len(t, frames, request.want)
+		require.True(t, frames[len(frames)-1].ReplayComplete)
+	}
+}
+
+func TestRetainQuakeScreenDuringAck(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	const id = "quake"
+	dir := t.TempDir()
+	_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: id, WorkingDir: dir})
+	require.True(t, created)
+	require.NoError(t, svc.Terminals.StartTerminal(t.Context(), terminal.Options{
+		ID: id, Shell: testutil.TestShell(), WorkingDir: dir, Cols: 80, Rows: 24,
+	}, func(terminal.Output) {}, nil))
+	testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
+	require.True(t, svc.Terminals.AppendOutput(id, []byte("last screen")))
+	writer := &replayIdentityWriter{testResponseWriter: w, onSend: func(frame *leapmuxv1.InnerStreamMessage) {
+		var response leapmuxv1.WatchEventsResponse
+		if proto.Unmarshal(frame.Payload, &response) == nil && response.GetUpdateAck() != nil {
+			svc.closeQuakeTerminal(id)
+		}
+	}}
+	s := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), writer)
+	defer s.OnCancel()
+	s.apply(&leapmuxv1.WatchEventsRequest{Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: id}}})
+	frames := collectTerminalData(t, w, id)
+	require.Len(t, frames, 1)
+	assert.Contains(t, string(frames[0].Data), "last screen")
+}
+
+func TestColdSplitLoadsPeerWhileRootIsBlocked(t *testing.T) {
+	t.Parallel()
+	svc, _, child, root := setupChildAgentTest(t)
+	seedAgent(t, svc, "peer")
+	peerPage := make(chan struct{}, 1)
+	writer := &replayIdentityWriter{testResponseWriter: newTestWriter(), onSend: func(frame *leapmuxv1.InnerStreamMessage) {
+		var response leapmuxv1.WatchEventsResponse
+		if proto.Unmarshal(frame.Payload, &response) == nil && response.GetAgentEvent().GetAgentId() == "peer" && response.GetAgentEvent().GetInitialPage() != nil {
+			peerPage <- struct{}{}
+		}
+	}}
+	session := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), writer)
+	defer session.OnCancel()
+	cache := svc.Output.todoCache(root)
+	cache.Mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		session.apply(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{
+			{AgentId: child, ReplayId: 1, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE},
+			{AgentId: "peer", ReplayId: 1, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE},
+		}})
+	}()
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-peerPage:
+	case <-ctx.Done():
+		t.Error("the peer page waited for another agent's root")
+	}
+	cache.Mu.Unlock()
+	<-done
+	assert.Equal(t, 2, countCatchUpCompletes(writer.testResponseWriter))
 }

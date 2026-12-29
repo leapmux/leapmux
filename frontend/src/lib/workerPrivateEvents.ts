@@ -404,6 +404,8 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
           let ended = false
           let resumed = false
           let subscribed = true
+          let controls: AgentControlsState | undefined
+          let controlBytes = 0
           let snapshotMeta: WorkerPrivateEventMeta | undefined
           const catalogs = new Map<number, ProviderPresets>()
           const slice = createWorkSlicer()
@@ -429,6 +431,8 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             activeStalledCancel = cancelActiveHandle
           wakeStream = finish
           function dispatchUpdate(u: WorkerStateUpdate['update'], meta: WorkerPrivateEventMeta) {
+            if (controls && u.case !== 'agentControls')
+              throw new Error('The Worker interrupted a controls snapshot')
             switch (u.case) {
               case 'bootstrapComplete':
                 hasTimedOutBootstrap = false
@@ -458,7 +462,23 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                 opts.onTerminalRemoved?.(u.value, meta)
                 break
               case 'agentControls':
-                opts.onAgentControls?.(u.value, meta)
+                if (controls || u.value.moreRequests) {
+                  if (bootstrapCompleted || !u.value.requests.length || (controls && controls.agentId !== u.value.agentId))
+                    throw new Error('Invalid controls snapshot part')
+                  if (!controls)
+                    controls = { ...u.value, requests: [], moreRequests: false }
+                  for (const request of u.value.requests)
+                    controls.requests.push(request)
+                  if (u.value.moreRequests)
+                    break
+                  const complete = controls
+                  controls = undefined
+                  controlBytes = 0
+                  opts.onAgentControls?.(complete, meta)
+                }
+                else {
+                  opts.onAgentControls?.(u.value, meta)
+                }
                 break
               case 'tabAttention':
                 opts.onTabAttention?.(u.value, meta)
@@ -581,7 +601,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
             }
           }
 
-          function dispatch(evt: WorkerPrivateEvent) {
+          function dispatch(evt: WorkerPrivateEvent, bytes: number) {
             const meta = { rev: evt.rev, ackedClientSeq: evt.ackedClientSeq }
             const payload = evt.payload
             if (bootstrapCompleted) {
@@ -604,6 +624,11 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
               throw new Error('Inconsistent private snapshot metadata')
             if (payload.case === 'stateBatch') {
               const { baseCheckpointId, updates, catalogs: additions } = payload.value
+              if (controls || updates.some(u => u.update.case === 'agentControls' && u.update.value.moreRequests)) {
+                controlBytes += bytes
+                if (controlBytes > MAX_CONFIGURABLE_MESSAGE_SIZE)
+                  throw new Error('The controls snapshot exceeds the message limit')
+              }
               if (snapshotMeta) {
                 if (baseCheckpointId !== undefined)
                   throw new Error('Duplicate private snapshot marker')
@@ -662,7 +687,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                   break
                 const { event, bytes } = pending[index]!
                 queuedBytes -= bytes
-                dispatch(event)
+                dispatch(event, bytes)
                 if (import.meta.env.LEAPMUX_TEST_HOOKS && event.payload.case === 'stateBatch'
                   && event.payload.value.baseCheckpointId !== undefined) {
                   const hooks = window as Window & { __leapmuxAfterFirstPrivateBatch?: () => Promise<void> | undefined }

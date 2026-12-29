@@ -258,3 +258,30 @@ func TestLayoutSyncUsesPatchWhenFullRecordsExceedLimit(t *testing.T) {
 	assert.Equal(t, patch.SnapshotId, next.id)
 	assert.True(t, proto.Equal(diffLayout(before, after), unpackLayout(t, patch)))
 }
+
+func TestLayoutSyncPatchSizeProof(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 1, 64, 2000} {
+		snapshot := sampleLayout(n)
+		for i, tab := range snapshot.Tabs {
+			tab.Tab.TabId = fmt.Sprintf("%048d", i)
+		}
+		for _, repeated := range []bool{true, false} {
+			if !repeated {
+				for i, tab := range snapshot.Tabs {
+					tab.Tab.TabId = strings.Repeat("ab", 24) + fmt.Sprint(i)
+				}
+			}
+			full, _, err := encodeLayoutSync(nil, snapshot)
+			require.NoError(t, err)
+			assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, proto.Size(full)+1))
+		}
+	}
+	// There are exactly eight distinct adjacent pairs across these IDs.
+	snapshot := sampleLayout(2)
+	snapshot.Tabs[0].Tab.TabId = "abcdefghi"
+	snapshot.Tabs[1].Tab.TabId = "bcdefg"
+	assert.True(t, patchFitsWithinTabIDs(snapshot.Tabs, 1))
+	assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, 2))
+	assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, 8193))
+}

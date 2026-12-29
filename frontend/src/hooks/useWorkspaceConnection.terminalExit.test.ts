@@ -439,6 +439,32 @@ describe('useWorkspaceConnection shell exit', () => {
     s.dispose()
   })
 
+  it('issues a new screen request for each overflow before mounting', async () => {
+    const s = await mount()
+    s.selection.setActiveById(TabType.TERMINAL, TERMINAL_TAB)
+    const id = () => testWatchStreams.getOptions().plans().get(WORKER)?.terminals.find(t => t.terminalId === TERMINAL_TAB)?.resyncId ?? 0n
+    const overflow = () => {
+      for (let i = 0; i <= MAX_PENDING_TERMINAL_FRAMES; i++) {
+        deliverWatchEvent(terminalEvent(TERMINAL_TAB, {
+          case: 'data',
+          value: { data: new Uint8Array([1]), endOffset: BigInt(i + 1) },
+        }))
+      }
+    }
+    try {
+      overflow()
+      const first = id()
+      expect(first).toBeGreaterThan(0n)
+      deliverWatchEvent(snapshotFrame(TERMINAL_TAB, [1, 2]))
+      expect(id()).toBe(0n)
+      overflow()
+      expect(id()).toBeGreaterThan(first)
+    }
+    finally {
+      s.dispose()
+    }
+  })
+
   it('skips empty non-snapshot frames before the xterm instance mounts', async () => {
     const s = await mount()
     deliverWatchEvent(snapshotFrame(TERMINAL_TAB, [7, 8]))
@@ -455,7 +481,7 @@ describe('useWorkspaceConnection shell exit', () => {
       }))
     }
 
-    expect(s.metadata.get(TERMINAL_TAB)?.needsResync).not.toBe(true)
+    expect(s.metadata.get(TERMINAL_TAB)?.resyncId ?? 0n).toBe(0n)
     mountInstance(TERMINAL_TAB)
 
     expect(written).toEqual([
@@ -479,7 +505,7 @@ describe('useWorkspaceConnection shell exit', () => {
       },
     }))
 
-    expect(s.metadata.get(TERMINAL_TAB)?.needsResync).not.toBe(true)
+    expect(s.metadata.get(TERMINAL_TAB)?.resyncId ?? 0n).toBe(0n)
     mountInstance(TERMINAL_TAB)
 
     expect(written).toEqual([])

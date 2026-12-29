@@ -22,8 +22,8 @@ import (
 )
 
 // ChannelRelayHandler handles multiplexed WebSocket connections for encrypted
-// channel relay. Frontend connects after OpenChannel succeeds, and all
-// subsequent traffic is opaque ciphertext relayed between Frontend and Worker.
+// channel relay. The frontend can open the shared socket while the Hub
+// registers a channel. The Hub relays encrypted traffic after registration.
 //
 // Authentication accepts:
 //   - Solo mode: auto-authed as the solo user.

@@ -89,11 +89,29 @@ func (s *privateBatchSender) add(u *leapmuxv1.WorkerStateUpdate) error {
 		})
 		u = &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level}}
 	}
+	// A complete controls level can span several application messages.
+	// Split only between requests. The receiver replaces the list atomically.
+	if controls := u.GetAgentControls(); controls != nil && s.budget > 0 {
+		size := s.header + 1 + protowire.SizeBytes(1+protowire.SizeBytes(proto.Size(u)))
+		if size > s.budget && len(controls.Requests) > 1 {
+			mid := len(controls.Requests) / 2
+			if err := s.add(controlPart(controls.AgentId, controls.Requests[:mid], true)); err != nil {
+				return err
+			}
+			return s.add(controlPart(controls.AgentId, controls.Requests[mid:], controls.MoreRequests))
+		}
+	}
 	if err := s.reserve(u); err != nil {
 		return err
 	}
 	s.batch.Updates = append(s.batch.Updates, u)
 	return nil
+}
+
+func controlPart(id string, requests []*leapmuxv1.AgentControlRequest, more bool) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
+		AgentControls: &leapmuxv1.AgentControlsState{AgentId: id, Requests: requests, MoreRequests: more},
+	}}
 }
 
 func (s *privateEventSubscriber) authorized(u *leapmuxv1.WorkerStateUpdate) bool {

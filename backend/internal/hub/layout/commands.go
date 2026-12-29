@@ -502,10 +502,15 @@ func (c *batchExecContext) executeOne(ctx context.Context, env *leapmuxv1.Layout
 	}
 }
 
+// Compact layout records require nonempty IDs without NUL on every database.
+func validLayoutID(value string) bool {
+	return value != "" && !strings.ContainsRune(value, '\x00')
+}
+
 func (c *batchExecContext) execSplitTile(ctx context.Context, cmd *leapmuxv1.SplitTileCommand) (cmdOutcome, error) {
 	tileID, childA, childB := cmd.GetTileId(), cmd.GetChildAId(), cmd.GetChildBId()
-	if tileID == "" || childA == "" || childB == "" || childA == childB || childA == tileID || childB == tileID {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "split requires distinct non-empty tile and child IDs"), nil
+	if tileID == "" || !validLayoutID(childA) || !validLayoutID(childB) || childA == childB || childA == tileID || childB == tileID {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "split requires distinct valid tile and child IDs"), nil
 	}
 	dir := cmd.GetDirection()
 	if dir != leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL && dir != leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL {
@@ -609,7 +614,7 @@ func (c *batchExecContext) execMakeGrid(ctx context.Context, cmd *leapmuxv1.Make
 	var firstCellID string
 	for _, cell := range cells {
 		cid := cell.GetNodeId()
-		if cid == "" || cid == tileID {
+		if !validLayoutID(cid) || cid == tileID {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid grid cell node ID"), nil
 		}
 		if _, dup := seenIDs[cid]; dup {
@@ -867,7 +872,7 @@ func (c *batchExecContext) execSwapTiles(ctx context.Context, cmd *leapmuxv1.Swa
 
 func (c *batchExecContext) execAddFloatingWindow(ctx context.Context, cmd *leapmuxv1.AddFloatingWindowCommand) (cmdOutcome, error) {
 	winID, wsID, rootID := cmd.GetWindowId(), cmd.GetWorkspaceId(), cmd.GetRootNodeId()
-	if winID == "" || wsID == "" || rootID == "" || !ValidFloatingGeometry(cmd.GetX(), cmd.GetY(), cmd.GetWidth(), cmd.GetHeight(), cmd.GetOpacity()) {
+	if !validLayoutID(winID) || wsID == "" || !validLayoutID(rootID) || !ValidFloatingGeometry(cmd.GetX(), cmd.GetY(), cmd.GetWidth(), cmd.GetHeight(), cmd.GetOpacity()) {
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid floating window parameters"), nil
 	}
 	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, wsID); err != nil || reason != 0 {
@@ -2228,8 +2233,8 @@ func (c *batchExecContext) execReplaceGridWithLeaf(ctx context.Context, cmd *lea
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "root grid replacement must leave replacement_leaf_id empty"), nil
 		}
 	} else {
-		if replacementID == "" {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "non-root grid replacement requires replacement_leaf_id"), nil
+		if !validLayoutID(replacementID) {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "non-root grid replacement requires a valid replacement_leaf_id"), nil
 		}
 		if _, err := ls.GetNode(ctx, owner, replacementID); err == nil {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID, "replacement_leaf_id already exists"), nil
@@ -2440,8 +2445,8 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 	var foreignCheckIDs []string
 	for _, rec := range cmd.GetNodes() {
 		nid := rec.GetNodeId()
-		if nid == "" {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "node_id is required"), nil
+		if !validLayoutID(nid) {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid node_id"), nil
 		}
 		if rec.GetWorkspaceId() != "" && rec.GetWorkspaceId() != wsID {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "node workspace_id does not match rewrite workspace"), nil
@@ -2517,7 +2522,7 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 	if cmd.GetReplaceFloatingWindows() {
 		for _, fw := range cmd.GetFloatingWindows() {
 			wid, rid := fw.GetWindowId(), fw.GetRootNodeId()
-			if wid == "" || rid == "" || (fw.GetWorkspaceId() != "" && fw.GetWorkspaceId() != wsID) ||
+			if !validLayoutID(wid) || !validLayoutID(rid) || (fw.GetWorkspaceId() != "" && fw.GetWorkspaceId() != wsID) ||
 				!ValidFloatingGeometry(fw.GetX(), fw.GetY(), fw.GetWidth(), fw.GetHeight(), fw.GetOpacity()) {
 				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid floating window in rewrite"), nil
 			}

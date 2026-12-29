@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -161,9 +162,6 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		return
 	}
 
-	// Snapshot prior modes from the registry BEFORE replacing watches so
-	// promotion detection has a single source of truth (no session-local maps).
-	previousTerminals := s.svc.Watchers.TerminalWatchesForChannel(s.channelID)
 	previousAgents, currentAgents, owned, err := s.svc.Watchers.ApplyAgentWatchesForSession(s.channelID, s.sessionID, agentResult.entries, agentResult.applied, s.sender)
 	if !owned {
 		return
@@ -173,24 +171,20 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		sendInvalidArgument(s.sender, err.Error())
 		return
 	}
-	if termResult.applied {
-		detached := s.svc.Watchers.SetTerminalWatchesForSession(s.channelID, s.sessionID, termResult.entries, s.sender)
-		for _, done := range detached {
-			select {
-			case <-done:
-			case <-s.ctx.Done():
-				return
-			}
+	terminals, owned := s.svc.Watchers.ApplyTerminalWatchesForSession(s.channelID, s.sessionID, termResult.entries, termResult.applied, s.sender)
+	if !owned {
+		return
+	}
+	for _, done := range terminals.detached {
+		select {
+		case <-done:
+		case <-s.ctx.Done():
+			return
 		}
 	}
-	terminalIDs := slices.Sorted(maps.Keys(s.svc.Watchers.TerminalWatchesForChannel(s.channelID)))
+	terminalIDs := slices.Sorted(maps.Keys(terminals.current))
 
-	// Re-check ownership before the ack: SetAgentWatchesForSession /
-	// SetTerminalWatchesForSession silently no-op when a successor has claimed
-	// the channel, so an unconditional ack here would report "applied" for a
-	// revision whose registrations were never installed — the client would
-	// commit it as authority and believe a FULL interest the worker does not
-	// hold. A superseded session sends nothing; the successor owns the ack.
+	// A successor may have claimed the channel during the delivery wait.
 	if !s.current() {
 		return
 	}
@@ -231,8 +225,8 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 	var promotedTermRows []terminalRecord
 	if termResult.applied {
 		for i, e := range termResult.entries {
-			previous, exists := previousTerminals[e.id]
-			if !exists || e.geometry != previous.geometry {
+			previous, exists := terminals.previous[e.id]
+			if !exists || e.geometry != previous.geometry || (e.resyncID != 0 && e.resyncID != previous.resyncID) {
 				promotedTerminals = append(promotedTerminals, termResult.termReqs[i])
 				promotedTermRows = append(promotedTermRows, termResult.termRows[i])
 			}
@@ -260,19 +254,43 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		s.svc.replayTerminalCatchUp(sink, entry, promotedTermRows[i])
 	}
 
-	for i, agentEntry := range promotedAgents {
+	// Cold panes need independent pages. A child can wait for its root's
+	// task lists after receiving its own page. Keep a separate ordered sink
+	// per replay and join this revision before applying the next one.
+	var cold []int
+	for i, entry := range promotedAgents {
+		if entry.GetReplay() == leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE {
+			cold = append(cold, i)
+		}
+	}
+	var pages sync.WaitGroup
+	const maxConcurrentPages = 4
+	var next atomic.Int64
+	for range min(len(cold), maxConcurrentPages) {
+		pages.Go(func() {
+			for s.current() {
+				i := int(next.Add(1)) - 1
+				if i >= len(cold) {
+					return
+				}
+				index := cold[i]
+				entry := promotedAgents[index]
+				initial := newReplaySink(s.sender, entry.GetReplayId(), s.OnCancel, s.current)
+				initial.initial = true
+				s.svc.replayAgentCatchUp(initial, entry, promotedAgentRows[index])
+			}
+		})
+	}
+	for i, entry := range promotedAgents {
 		if !sink.alive() {
 			break
 		}
-		if agentEntry.GetReplay() == leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE {
-			initial := newReplaySink(s.sender, agentEntry.GetReplayId(), s.OnCancel, s.current)
-			initial.initial = true
-			s.svc.replayAgentCatchUp(initial, agentEntry, promotedAgentRows[i])
-			continue
+		if entry.GetReplay() != leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE {
+			sink.replayID = entry.GetReplayId()
+			s.svc.replayAgentCatchUp(sink, entry, promotedAgentRows[i])
 		}
-		sink.replayID = agentEntry.GetReplayId()
-		s.svc.replayAgentCatchUp(sink, agentEntry, promotedAgentRows[i])
 	}
+	pages.Wait()
 }
 
 // lookupFailedRejections builds a LOOKUP_FAILED rejection for every requested
@@ -404,7 +422,11 @@ func (s *watchSession) resolveTerminals(terminals []*leapmuxv1.WatchTerminalEntr
 			continue
 		}
 		request := requests[id]
-		outEntries = append(outEntries, watchEntry{id: id, geometry: request.GetScreenGeometry()})
+		// A Quake terminal has no persisted screen after retirement.
+		if row.IsQuake {
+			row.watchScreen = s.svc.Terminals.ScreenSource(id)
+		}
+		outEntries = append(outEntries, watchEntry{id: id, geometry: request.GetScreenGeometry(), resyncID: request.GetResyncId()})
 		outRows = append(outRows, row)
 		outReqs = append(outReqs, request)
 	}

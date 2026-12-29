@@ -64,8 +64,9 @@ func (svc *Service) privateAgentRoots(ctx context.Context, agents []db.Agent) (m
 }
 
 type privateActivityProjection struct {
-	activity map[string]backgroundTaskActivity
-	totals   map[string]int32
+	activity   map[string]backgroundTaskActivity
+	totals     map[string]int32
+	incomplete bool
 }
 
 func (h *OutputHandler) projectWarmTasks(root string, p *privateActivityProjection) bool {
@@ -128,6 +129,7 @@ func (svc *Service) loadPrivateActivity(ctx context.Context, agents []db.Agent, 
 		return nil, ctx.Err()
 	}
 	if err != nil {
+		p.incomplete = true
 		slog.Warn("could not load background tasks for private state", "error", err)
 	}
 	return p, nil

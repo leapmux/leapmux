@@ -1770,7 +1770,7 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 			},
 		})
 		svc.publishTerminalState(bgCtx(), tid, "", 0)
-		svc.closeQuakeTerminalOnShellExit(tid)
+		svc.closeQuakeTerminalOnShellExit(tid, shell.InstanceID)
 	}
 }
 
@@ -1781,10 +1781,9 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 // there is no pane to leave behind, and the panel retracts -- so its exit IS
 // its end.
 //
-// On its own goroutine, because the caller is the terminal's own reader: the
-// teardown calls RemoveTerminal, which stops the terminal this handler is
-// running inside.
-func (svc *Service) closeQuakeTerminalOnShellExit(terminalID string) {
+// Retirement joins the exit handler. Start it separately so this handler
+// can return while the service tracks cleanup.
+func (svc *Service) closeQuakeTerminalOnShellExit(terminalID, shellID string) {
 	if !svc.QuakeTerminals.Has(terminalID) {
 		return
 	}
@@ -1795,7 +1794,7 @@ func (svc *Service) closeQuakeTerminalOnShellExit(terminalID string) {
 	}
 	go func() {
 		defer svc.Cleanup.Done()
-		svc.closeQuakeTerminal(terminalID)
+		svc.retireQuakeTerminal(terminalID, shellID)
 	}()
 }
 

@@ -23,7 +23,8 @@ import { WORKSPACE_DROP_PREFIX } from '~/components/shell/TabDragContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
-import { ROW_WINDOW_THRESHOLD } from '~/lib/rowWindow'
+import { createStableKeys } from '~/lib/keyedRows'
+import { measureRowWindows, ROW_WINDOW_THRESHOLD } from '~/lib/rowWindow'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { runTabSwitchTrace } from '~/lib/tabSwitchPerf'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
@@ -194,14 +195,21 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const largeSection = createMemo(() => {
     let count = 0
     for (const workspace of props.workspaces) {
-      count += props.getTabsForWorkspace(workspace.id).length
+      count += props.getTabsForWorkspace(workspace.id).length + (pins?.forWorkspace(workspace.id).length ?? 0)
       if (count > ROW_WINDOW_THRESHOLD)
         return true
     }
     return false
   })
 
-  const workspaceIds = () => props.workspaces.map(w => w.id)
+  const workspaceIds = createStableKeys(() => props.workspaces, w => w.id)
+  // A tree can keep its index while taller siblings move above it.
+  // Measure all offsets after the keyed rows move, even without a resize.
+  createEffect(on(workspaceIds, () => {
+    const scroller = props.scroller?.()
+    if (scroller)
+      measureRowWindows(scroller)
+  }, { defer: true }))
 
   const workspaceById = createMemo(() => {
     const map = new Map<string, Workspace>()
@@ -319,7 +327,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           )}
         >
           <For each={workspaceIds()}>
-            {(id, index) => {
+            {(id) => {
               const workspace = () => workspaceById().get(id)!
 
               // The sidebar belongs to every workspace. Only drop targets inside
@@ -596,7 +604,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           tabs={tabs()}
                           scroller={props.scroller}
                           largeSection={largeSection()}
-                          workspaceIndex={index()}
                           tileOrder={props.getTileOrderForWorkspace(id)}
                           activeTabKey={isActive() && expanded()
                             ? props.displayedTabKey

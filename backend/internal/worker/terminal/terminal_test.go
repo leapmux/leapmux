@@ -2140,3 +2140,15 @@ func TestManagerRootPIDs(t *testing.T) {
 	assert.True(t, m.HasTerminal(id), "the exited terminal stays registered")
 	assert.Empty(t, m.RootPIDs(), "an exited shell's PID can belong to another process")
 }
+
+func TestRemovedTerminalExitStillBlocksRestart(t *testing.T) {
+	t.Parallel()
+	m := NewManager()
+	done := make(chan struct{})
+	// A failed close has removed the current shell but left its tab open.
+	m.draining[&terminalRegistration{id: "tab", done: done}] = struct{}{}
+	assert.False(t, m.ExitHandlerFinished("tab"))
+	assert.True(t, m.ExitHandlerFinished("other"))
+	close(done)
+	assert.True(t, m.ExitHandlerFinished("tab"))
+}

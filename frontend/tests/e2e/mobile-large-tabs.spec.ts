@@ -195,17 +195,26 @@ test('keeps a large mobile tab list small while navigating to either end', async
   const tree = workspaceChildren(page, workspaceId).getByTestId('workspace-tab-tree')
   await expect(tree).toBeInViewport()
   expect(await leaves.count()).toBeLessThan(60)
+  const focused = leaves.filter({ hasText: 'file-1002.txt' })
+  await expect(leaves.first()).toHaveCSS('height', '36px')
   const section = tree.locator('xpath=ancestor::*[@data-testid="sidebar-section-scroll"]')
   // The selected row can stay mounted outside the viewport. Check a different
   // row in the middle to prove that scrolling mounts new rows.
   await section.evaluate((el) => {
     el.scrollTop = el.scrollHeight / 2
   })
-  await expect(leaves.filter({ hasText: 'file-1002.txt' })).toBeInViewport()
+  await expect(focused).toBeInViewport()
+  await focused.focus()
   await section.evaluate((el) => {
     el.scrollTop = el.scrollHeight
   })
   await expect(leaves.filter({ hasText: `file-${count - 1}.txt` })).toBeInViewport()
+  await expect(focused).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  const preceding = leaves.filter({ hasText: 'file-1001.txt' })
+  await expect(preceding).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(focused).toBeFocused()
   expect(await leaves.count()).toBeLessThan(60)
   await section.evaluate((el) => {
     el.scrollTop = 0

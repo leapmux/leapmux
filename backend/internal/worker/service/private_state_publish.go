@@ -666,7 +666,7 @@ func (svc *Service) publishTerminalState(ctx context.Context, terminalID, client
 	row, err := svc.Queries.GetTerminal(ctx, terminalID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ClosedAt.Valid) {
 		isQuake := svc.QuakeTerminals != nil && svc.QuakeTerminals.IsKnownQuake(terminalID)
-		svc.PrivateEvents.PublishTerminalRemoved(owner, terminalID, isQuake)
+		svc.PrivateEvents.PublishTerminalRemoved(owner, &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID, IsQuake: isQuake})
 		return
 	}
 	if err != nil {
@@ -1023,6 +1023,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		if err != nil {
 			return failSnapshot("read agent activity", err)
 		}
+		res.activityIncomplete = projection.incomplete
 		// Batch-read todo counts for cold agents not yet cached in RAM.
 		var coldTodoIDs []string
 		for i := range openAgents {

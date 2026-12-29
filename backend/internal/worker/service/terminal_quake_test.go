@@ -224,6 +224,9 @@ func TestQuakeTerminal_ShellExitClosesTheRow(t *testing.T) {
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	shellID := svc.Terminals.ShellStatus(terminalID).InstanceID
+	require.NotEmpty(t, shellID)
 	sendShellLine(t, d, terminalID, []byte("exit 0"+testutil.TestShellEnter()))
 
 	testutil.AssertEventually(t, func() bool {
@@ -234,6 +237,17 @@ func TestQuakeTerminal_ShellExitClosesTheRow(t *testing.T) {
 	testutil.AssertEventually(t, func() bool {
 		return !svc.Terminals.HasTerminal(terminalID)
 	}, "the quake terminal leaves the manager too")
+	var removed *leapmuxv1.TerminalStateRemoved
+	testutil.AssertEventually(t, func() bool {
+		for _, event := range rec.snapshot() {
+			if r := event.GetStateUpdate().GetTerminalRemoved(); r.GetTerminalId() == terminalID {
+				removed = r
+				return true
+			}
+		}
+		return false
+	}, "the Worker reports the natural removal")
+	assert.Equal(t, shellID, removed.ExitedShellId)
 }
 
 // The mirror, and the reason the branch is keyed on is_quake: an ordinary
@@ -1039,7 +1053,7 @@ func TestQuakeCloseIsJoinedByServiceCleanup(t *testing.T) {
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	svc.closeQuakeTerminalOnShellExit(terminalID)
+	svc.closeQuakeTerminalOnShellExit(terminalID, svc.Terminals.ShellStatus(terminalID).InstanceID)
 	svc.Output.SetShuttingDown()
 	<-svc.Cleanup.DoneChan()
 
@@ -1088,7 +1102,7 @@ func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
 		finish := sync.OnceFunc(func() { close(release) })
 		defer finish()
 		svc.terminalCleanups.register(terminalID, func() { close(entered); <-release })
-		svc.closeQuakeTerminalOnShellExit(terminalID)
+		svc.closeQuakeTerminalOnShellExit(terminalID, svc.Terminals.ShellStatus(terminalID).InstanceID)
 		<-entered
 		done := make(chan struct{})
 		go func() { svc.Shutdown(); close(done) }()
@@ -1242,7 +1256,7 @@ func TestRestartTerminal_ExitedQuakeTerminalReturnsFailedPrecondition(t *testing
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
 	// Simulate the shell exiting so closeQuakeTerminalOnShellExit removes the active entry.
-	svc.closeQuakeTerminalOnShellExit(terminalID)
+	svc.closeQuakeTerminalOnShellExit(terminalID, svc.Terminals.ShellStatus(terminalID).InstanceID)
 	require.Eventually(t, func() bool {
 		return !svc.QuakeTerminals.Has(terminalID)
 	}, 30*time.Second, 10*time.Millisecond)

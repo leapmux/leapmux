@@ -15,6 +15,7 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browserStorage'
+import { measureRowWindows } from '~/lib/rowWindow'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -154,6 +155,79 @@ function makeTab(type: TabType, id: string, title?: string): Tab {
 }
 
 describe('WorkspaceTabTree interactions', () => {
+  it('preserves the rename input and selection across the windowing threshold', async () => {
+    const [large, setLarge] = createSignal(false)
+    const scroller = document.createElement('div')
+    Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+    const tabs = [makeTab(TabType.AGENT, 'editing', 'Original title')]
+    renderTree(() => (
+      <WorkspaceTabTree
+        tabs={tabs}
+        workspaceId="threshold"
+        repoGitStore={repoGitStore}
+        scroller={() => scroller}
+        largeSection={large()}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{ onRename: vi.fn() }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+      />
+    ))
+    await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
+    const input = screen.getByDisplayValue<HTMLInputElement>('Original title')
+    input.focus()
+    input.setSelectionRange(2, 5)
+    for (const enabled of [true, false]) {
+      setLarge(enabled)
+      expect(screen.getByDisplayValue('Original title')).toBe(input)
+      expect(input).toHaveFocus()
+      expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5])
+    }
+  })
+
+  it('keeps keyboard neighbors when a focused row scrolls out of the window', () => {
+    const tabs = Array.from({ length: 120 }, (_, i) => makeTab(TabType.AGENT, String(i)))
+    let scroller!: HTMLDivElement
+    renderTree(() => (
+      <div ref={(el) => {
+        Object.defineProperty(el, 'clientHeight', { value: 200 })
+        scroller = el
+      }}
+      >
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={tabs}
+          scroller={() => scroller}
+          activeTabKey={null}
+          onTabClick={() => {}}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workspaceId="keyboard"
+        />
+      </div>
+    ))
+    const scroll = (offset: number) => {
+      scroller.scrollTop = offset
+      scroller.dispatchEvent(new Event('scroll'))
+    }
+    scroll(1400)
+    const leaves = screen.getAllByTestId('tab-tree-leaf')
+    const focused = leaves[9]!
+    const previous = leaves[8]!
+    focused.focus()
+    expect(focused).toHaveFocus()
+    scroll(3100)
+    expect(focused).toHaveFocus()
+    expect(previous).toBeInTheDocument()
+    expect(leaves[10]).toBeInTheDocument()
+    previous.focus()
+    expect(previous).toHaveFocus()
+    scroll(1400)
+    expect(previous).toHaveFocus()
+    expect(screen.getAllByTestId('tab-tree-leaf').length).toBeLessThan(40)
+  })
+
   it('limits mounted rows across many folders and keeps the current and requested tabs reachable', () => {
     const tabs = Array.from({ length: 1000 }, (_, i) => ({
       ...makeTab(TabType.AGENT, String(i)),
@@ -194,13 +268,11 @@ describe('WorkspaceTabTree interactions', () => {
     const tabs = Array.from({ length: 100 }, (_, i) => makeTab(TabType.AGENT, String(i)))
     const scroller = document.createElement('div')
     Object.defineProperty(scroller, 'clientHeight', { value: 200 })
-    const [position, setPosition] = createSignal(0)
     renderTree(() => (
       <WorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs}
         scroller={() => scroller}
-        workspaceIndex={position()}
         activeTabKey={null}
         onTabClick={() => {}}
         isLocalWorkerFn={() => false}
@@ -215,10 +287,10 @@ describe('WorkspaceTabTree interactions', () => {
     expect(mounted).toBeGreaterThan(0)
     expect(draggableData.length - initialDraggables).toBe(mounted)
     top = 3000
-    setPosition(1)
+    measureRowWindows(scroller)
     expect(screen.queryAllByTestId('tab-tree-leaf')).toHaveLength(0)
     top = 0
-    setPosition(0)
+    measureRowWindows(scroller)
     expect(screen.queryAllByTestId('tab-tree-leaf').length).toBeGreaterThan(0)
   })
 

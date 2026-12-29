@@ -1,5 +1,5 @@
 import type { Accessor } from 'solid-js'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { createRafResizeObserver } from './resizeObserver'
 import { shallowEqualArrays } from './shallowEqual'
 
@@ -14,7 +14,63 @@ interface RowWindowOptions {
   scroller: Accessor<HTMLElement | undefined>
   rowHeight: number
   enabled?: Accessor<boolean>
+  focusKey?: Accessor<string | undefined>
   retain: Accessor<readonly (string | null | undefined)[]>
+}
+
+// Measure each list relative to the scroll origin when layout changes.
+// During scrolling only the shared offset and viewport height change.
+const viewports = new WeakMap<HTMLElement, ReturnType<typeof observeViewport>>()
+
+function observeViewport(scroller: HTMLElement) {
+  const lists = new Map<Element, { offset: number, update: (top: number, height: number) => void }>()
+  const scroll = () => {
+    const top = scroller.scrollTop
+    const height = scroller.clientHeight
+    const focused = document.activeElement
+    batch(() => {
+      for (const item of lists.values())
+        item.update(top - item.offset, height)
+    })
+    // Solid can detach a retained row with replaceChild while filling a gap
+    // around it. Restore only that same control if the browser lost focus.
+    if (focused instanceof HTMLElement && focused !== document.body
+      && document.activeElement === document.body && scroller.contains(focused)) {
+      focused.focus({ preventScroll: true })
+    }
+  }
+  const measure = () => {
+    const origin = scroller.getBoundingClientRect().top - scroller.scrollTop
+    for (const [list, item] of lists)
+      item.offset = list.getBoundingClientRect().top - origin
+    scroll()
+  }
+  const resize = createRafResizeObserver(measure)
+  resize?.observe(scroller)
+  if (scroller.firstElementChild)
+    resize?.observe(scroller.firstElementChild)
+  scroller.addEventListener('scroll', scroll, { passive: true })
+  const subscribe = (list: Element, update: (top: number, height: number) => void) => {
+    const top = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top
+    lists.set(list, { offset: scroller.scrollTop - top, update })
+    resize?.observe(list)
+    update(top, scroller.clientHeight)
+    onCleanup(() => {
+      lists.delete(list)
+      resize?.unobserve(list)
+      if (!lists.size) {
+        resize?.disconnect()
+        scroller.removeEventListener('scroll', scroll)
+        viewports.delete(scroller)
+      }
+    })
+  }
+  return { subscribe, measure }
+}
+
+/** A keyed move can change a list's position without changing any size. */
+export function measureRowWindows(scroller: HTMLElement) {
+  viewports.get(scroller)?.measure()
 }
 
 /**
@@ -41,27 +97,18 @@ export function createRowWindow(options: RowWindowOptions) {
     const scroller = options.scroller()
     if (!list || !scroller)
       return
-    const measure = () => {
-      const top = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top
-      const height = scroller.clientHeight
+    let viewport = viewports.get(scroller)
+    if (!viewport) {
+      viewport = observeViewport(scroller)
+      viewports.set(scroller, viewport)
+    }
+    viewport.subscribe(list, (top, height) => {
       if (height > 0) {
         setRange({
           start: Math.max(0, Math.floor(top / rowHeight) - OVERSCAN),
           end: Math.ceil((top + height) / rowHeight) + OVERSCAN,
         })
       }
-    }
-    measure()
-    scroller.addEventListener('scroll', measure, { passive: true })
-    const resize = createRafResizeObserver(measure)
-    resize?.observe(scroller)
-    resize?.observe(list)
-    // A workspace above this tree can expand without resizing the scroller.
-    if (scroller.firstElementChild)
-      resize?.observe(scroller.firstElementChild)
-    onCleanup(() => {
-      scroller.removeEventListener('scroll', measure)
-      resize?.disconnect()
     })
   })
 
@@ -79,6 +126,21 @@ export function createRowWindow(options: RowWindowOptions) {
       const i = key && index.get(key)
       if (typeof i === 'number')
         positions.add(i)
+    }
+
+    // Keep native Tab order through an off-screen focus or a boundary
+    // between trees. Each focus change mounts the next pair of neighbors.
+    if (options.focusKey && all.length) {
+      const key = options.focusKey()
+      const focused = key === undefined ? undefined : index.get(key)
+      if (focused !== undefined) {
+        for (let i = Math.max(0, focused - 1); i <= Math.min(all.length - 1, focused + 1); i++)
+          positions.add(i)
+      }
+      if (positions.size) {
+        positions.add(0)
+        positions.add(all.length - 1)
+      }
     }
 
     const visible: string[] = []

@@ -22,7 +22,7 @@ import { workerAgentInput } from '~/api/workerRpc'
 import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { addTerminalInstanceReadyListener, getTerminalInstance } from '~/components/terminal/TerminalView'
-import { AgentStatus, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -98,7 +98,7 @@ export const MAX_PENDING_TERMINAL_FRAMES = 256
  * Queue TerminalData until an xterm instance mounts. A snapshot removes the earlier deltas.
  * Return true when the frame limit removes the oldest frames.
  * The caller must then request a full snapshot because incremental catch-up cannot restore those bytes.
- * See TerminalMeta.needsResync.
+ * See TerminalMeta.resyncId.
  */
 export function enqueuePendingTerminalData(
   pending: Map<string, PendingTerminalDataFrame[]>,
@@ -154,8 +154,8 @@ export function clearOfflineAgentState(
   // Remove its stored activity level so the view removes the spinner and the unusable Interrupt button.
   stores.agentActivityStore?.forget(agentId)
   stores.chatStore.clearLiveCompaction(agentId)
-  // Progress revisions restart with the Worker. Discard the old watch and its watermark.
-  stores.agentSessionStore.forgetAgentWatch(agentId)
+  // The private stream can disconnect while a content replay still owns its page.
+  stores.agentSessionStore.clearLiveIndicators(agentId)
   clearPerTurnLiveState(agentId, stores)
 }
 
@@ -277,7 +277,6 @@ interface RequestedReplay extends ProjectionRead {
   rootAgentId: string | undefined
   cursorSeq: bigint
   observedThrough: bigint
-  replayCoveredThrough: bigint | undefined
 }
 
 export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
@@ -352,6 +351,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
   // Retain TerminalData until the xterm instance mounts.
   // A snapshot removes earlier deltas that it replaces.
+  let nextResyncId = 0n
   const pendingTerminalData = new Map<string, PendingTerminalDataFrame[]>()
 
   function flushPendingTerminalData(terminalId: string): void {
@@ -371,8 +371,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           metadata.patch(terminalId, { contentReady: true })
       }
       lastOffset = applyTerminalData(instance, terminalDataPayload(frame, lastOffset, onParsed))
-      if (frame.isSnapshot)
-        metadata.patch(terminalId, { needsResync: false })
     }
     metadata.patch(terminalId, { lastOffset })
   }
@@ -434,10 +432,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       visibleKeyForTile,
       {
         agentReplayIdentity: agentId => replayRootFor(agentId, view.getAgentTab(agentId)?.workerId ?? '') ?? '',
-        terminalAfterOffset: terminalId => untrack(() => metadata.get(terminalId)?.lastOffset ?? 0),
-        // Track the resync flag so each set or clear sends the updated plan.
-        // Do not track lastOffset, which changes for each pseudoterminal output chunk.
-        terminalNeedsResync: terminalId => metadata.get(terminalId)?.needsResync === true,
+        terminalResyncId: terminalId => metadata.get(terminalId)?.resyncId ?? 0n,
         // Subscribe only to the open quake panel that belongs to the focused tab.
         // Closed quake panels receive status and exit updates over Option 1b.
         detachedTerminals: params.quakeStore.liveEntries()
@@ -655,8 +650,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const { workerId } = receipt
     if (recoveries.has(id))
       return
+    // A replay failure on an open content watch proves the Worker can reply
+    // even if its independent private subscription is still reconnecting.
     if (disposed || receipt.rejection !== undefined || !isAgentVisible(id)
-      || view.getAgentTab(id)?.workerId !== workerId || !params.workerOnline.isOnline(workerId)
+      || view.getAgentTab(id)?.workerId !== workerId || (receipt.lifetime.aborted && !params.workerOnline.isOnline(workerId))
       || chatStore.isInitialLoadComplete(id) || chatStore.viewportJumpPending(id)) {
       agentSessionStore.finishInitialHistory(id, receipt.replayId)
       return
@@ -706,11 +703,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'agentMessage': {
         if (!isReplay && view.getAgentTab(agentId)?.workerId !== streamWorkerId)
           break
-        // The Worker emits the result of one ordered AFTER query for this receipt.
-        const previousCoverage = requested?.replayCoveredThrough
-        const extendsCoverage = previousCoverage !== undefined && inner.value.seq > previousCoverage
-        if (requested && extendsCoverage)
-          requested.replayCoveredThrough = inner.value.seq
+        // The queried predecessor includes rows that failed delivery.
+        // The last received row alone cannot prove a sequence was deleted.
+        const previous = agentEvent.replay?.previousSeq
+        const coversGap = requested && requested.cursorSeq > 0n && previous !== undefined
+          && previous >= requested.cursorSeq && previous < inner.value.seq
         if (chatStore.isMessageRetracted(agentId, inner.value.seq, handle))
           break
         handleAgentMessage(
@@ -722,7 +719,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           isReplay && !requested
             ? 'retain-transcript'
             : 'apply-current-state',
-          extendsCoverage ? previousCoverage : undefined,
+          coversGap ? previous : undefined,
         )
         retireControl(agentId, inner.value)
         break
@@ -842,8 +839,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           // An earlier advance would skip catch-up and leave a late instance blank.
           // Request a full snapshot if the frame limit removes bytes that incremental catch-up cannot restore.
           const evicted = enqueuePendingTerminalData(pendingTerminalData, terminalId, frame)
-          if (evicted)
-            metadata.patch(terminalId, { needsResync: true })
+          if (isSnapshot)
+            metadata.patch(terminalId, { resyncId: 0n })
+          else if (evicted && !metadata.get(terminalId)?.resyncId)
+            metadata.patch(terminalId, { resyncId: ++nextResyncId })
           break
         }
         const tab = view.getTerminalTab(terminalId)
@@ -861,7 +860,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         metadata.patch(terminalId, {
           lastOffset: newOffset,
           ...(isSnapshot
-            ? { needsResync: false }
+            ? { resyncId: 0n }
             : {}),
         })
         break
@@ -888,6 +887,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case undefined:
         break
     }
+    if (termEvent.event.case === 'data' && termEvent.event.value.replayComplete)
+      terminalWatch.onScreenReady(streamWorkerId, terminalId)
   }
 
   const streams = useWatchEventsStreams({
@@ -895,6 +896,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     plans: watchPlans,
     onBeforeUnload: resetReads,
     onTerminalInterestChanged: terminalWatch.onTerminalInterestChanged,
+    // Read output cursors at transmission. Ordinary PTY output must not
+    // rebuild the interest plan or leave a reconnect using its old offset.
+    readTerminalOffset: id => BigInt(metadata.get(id)?.lastOffset ?? 0),
     readAgentReplay: (agentId) => {
       if (!chatStore.isInitialLoadComplete(agentId) && !chatStore.viewportJumpPending(agentId))
         return { ...agentWatchEntry(agentId, 0n, 0n), replay: WatchReplayMode.INITIAL_PAGE }
@@ -960,9 +964,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             replayId,
             cursorSeq: entry.cursorSeq,
             observedThrough: chatStore.getResumeAfterSeq(entry.agentId),
-            replayCoveredThrough: entry.replay === WatchReplayMode.AFTER_CURSOR || entry.replay === WatchReplayMode.AFTER_CURSOR_OR_NONE
-              ? entry.cursorSeq
-              : undefined,
           }
           resumeTails.set(entry.agentId, receipt)
           if (receipt.initial) {
@@ -1056,16 +1057,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       const agents = collectOfflineAgents(params.view.all(), offline)
       batch(() => {
         for (const tab of agents) {
-          // This direct status patch does not call handleAgentInactive.
-          // Clear the live indicators here before that patch.
           clearOfflineAgentState(tab.id, { chatStore, agentSessionStore, agentActivityStore })
-          const patch: Partial<AgentTab> = {}
-          if (tab.agentStatus === AgentStatus.ACTIVE)
-            patch.agentStatus = AgentStatus.INACTIVE
-          if (tab.startupPrompt != null)
-            patch.startupPrompt = null
-          if (Object.keys(patch).length > 0)
-            metadata.patch(tab.id, patch)
         }
       })
     })

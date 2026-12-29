@@ -58,7 +58,7 @@ const (
 type ScreenBuffer struct {
 	// deliverMu serializes WriteAndDeliver, so that the ring write and
 	// the delivery to the OutputHandler are one step for every writer of
-	// this buffer. It is never held by a reader. Lock order is deliverMu
+	// this buffer. Forced resync also holds it while sending. Lock order is deliverMu
 	// then mu; nothing takes them the other way round, and the delivery
 	// runs with mu released so a handler can read the buffer.
 	deliverMu sync.Mutex

@@ -334,10 +334,11 @@ test.describe('Multi-Workspace', () => {
 
     // The temporary group before Worker hydration has a different storage key.
     const groupToggle = (target: Page) => workspaceChildren(target, ws1)
-      .locator('[data-place]:not([data-place="pending"]) button[aria-label="Toggle Group"]:visible')
+      .locator('[data-place]:not([data-testid="tab-tree-pending-group"]) button[aria-label="Toggle Group"]:visible')
       .first()
     const ws1GroupToggle = groupToggle(page)
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'true')
+    const place = await ws1GroupToggle.evaluate(el => el.closest<HTMLElement>('[data-place]')!.dataset.place!)
     await ws1GroupToggle.click()
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'false')
 
@@ -374,7 +375,7 @@ test.describe('Multi-Workspace', () => {
         : {}
       return expandedIds.includes(ws1)
         && expandedIds.includes(ws2)
-        && Object.values(tabTreeMap).includes(true)
+        && tabTreeMap[place] === true
         && sidebarState.leftOpenSections?.[archivedSectionId] === true
     }, 'IndexedDB keys must commit before reloading').toBe(true)
 

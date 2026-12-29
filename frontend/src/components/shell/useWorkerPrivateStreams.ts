@@ -726,8 +726,16 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             }
           })
           const openTabKeys = new Set<string>()
-          for (const agentId of streamEntry.seenAgentIds)
+          for (const agentId of streamEntry.seenAgentIds) {
             openTabKeys.add(attentionStorageTabKey('agent', agentId))
+            // Disconnect clears live indicators. The retained metadata still
+            // holds the last published level for agents omitted on resume.
+            if (!fullSnapshot && opts.agentActivityStore?.publishedStateIfKnown(agentId) === undefined) {
+              const activity = opts.metadata.get(agentId)?.publishedActivityState
+              if (activity !== undefined)
+                opts.agentActivityStore?.seedPublished(agentId, activity)
+            }
+          }
           for (const terminalId of streamEntry.seenTerminalIds)
             openTabKeys.add(attentionStorageTabKey('terminal', terminalId))
           opts.onWorkerBootstrapComplete?.(workerId, evt.workerBootId, {
@@ -906,7 +914,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             return
           if (evt.isQuake && opts.quakeStore.entryForTerminal(evt.terminalId)?.workerId !== workerId)
             return
-          terminalWatch.resetTerminal(workerId, evt.terminalId)
+          const draining = evt.isQuake && terminalWatch.deferQuakeRemoval(workerId, evt.terminalId, evt.exitedShellId)
+          if (!draining)
+            terminalWatch.resetTerminal(workerId, evt.terminalId)
           streamEntry.seenTerminalIds.delete(evt.terminalId)
           streamEntry.seenAttentionKeys.delete(tabAttentionKey(TabTypeEnum.TERMINAL, evt.terminalId))
           streamEntry.seenAttentionByStorageKey.delete(attentionStorageTabKey('terminal', evt.terminalId))
@@ -914,9 +924,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             streamEntry.bootstrapTerminalTitles.delete(evt.terminalId)
           else
             metaSync.applyAuthoritative(workerId, { terminalRemoved: evt.terminalId }, meta.ackedClientSeq)
-          opts.metadata.removeTerminalState(workerId, evt.terminalId)
+          // The panel owns the output cursor until its last write drains.
+          if (!draining)
+            opts.metadata.removeTerminalState(workerId, evt.terminalId)
           opts.onTabRemoved?.(workerId, 'terminal', evt.terminalId)
-          if (evt.isQuake)
+          if (evt.isQuake && !draining)
             opts.quakeStore.handleShellExit(evt.terminalId)
         },
         onAgentControls: (evt) => {

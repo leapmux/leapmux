@@ -173,12 +173,31 @@ func TestPrivateActivityWarmAndCold(t *testing.T) {
 
 func TestPrivateActivityFailedCountPreservesLevel(t *testing.T) {
 	logs := testutil.CaptureDefaultLogger(t)
-	svc, _, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t)
 	seedAgent(t, svc, "root")
+	caller := channel.NewCaller(userid.MustNew("user-1"), mustScopes("worker:read agent:read"))
+	caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	req := &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true, ClientId: "page"}
+	initial := privateBootstrapFrames(t, dispatcher, caller, req)
+	boot := initial[len(initial)-1].GetStateUpdate().GetBootstrapComplete()
+	require.NotEmpty(t, boot.CheckpointId)
+	req.WorkerBootId, req.CheckpointId = boot.WorkerBootId, boot.CheckpointId
 	_, err := svc.DB.ExecContext(t.Context(), "DROP TABLE agent_background_tasks")
 	require.NoError(t, err)
 	assert.Contains(t, privateActivitySnapshot(t, svc), "root")
 	assert.Contains(t, logs.String(), "could not load background tasks")
+	events := privateBootstrapFrames(t, dispatcher, caller, req)
+	assert.Empty(t, events[0].GetStateBatch().GetBaseCheckpointId())
+	assert.Empty(t, events[len(events)-1].GetStateUpdate().GetBootstrapComplete().GetCheckpointId())
+	var agents []string
+	for _, e := range events {
+		for _, u := range e.GetStateBatch().GetUpdates() {
+			if a := u.GetAgentState(); a != nil {
+				agents = append(agents, a.AgentId)
+			}
+		}
+	}
+	assert.Equal(t, []string{"root"}, agents)
 }
 
 func TestPrivateActivityChildPublicationDuringRead(t *testing.T) {

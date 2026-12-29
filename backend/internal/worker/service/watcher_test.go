@@ -707,7 +707,7 @@ func TestWatcher_AnotherChannelRegisteringDoesNotDisarmTheSweep(t *testing.T) {
 
 // TestWatcher_TerminalRegistrationDoesNotDisarmTheAgentSweep is the
 // cross-registry twin, and models the real handler shape: a watchSession
-// calls SetAgentWatchesForSession and SetTerminalWatchesForSession
+// calls SetAgentWatchesForSession and ApplyTerminalWatchesForSession
 // separately, so an agent broadcast can land between the two. The terminal
 // call must not perturb the agent registration's generation.
 func TestWatcher_TerminalRegistrationDoesNotDisarmTheAgentSweep(t *testing.T) {
@@ -1789,7 +1789,7 @@ func TestWatcherTerminalDelivery(t *testing.T) {
 				session := newWatchSession(ctx, svc, channel.LocalAgentCaller(userid.MustNew("user-1")), w)
 				t.Cleanup(session.OnCancel)
 				sessions[i] = session
-				svc.Watchers.SetTerminalWatchesForSession(w.channelID, session.sessionID, []watchEntry{{id: "t"}}, w)
+				svc.Watchers.ApplyTerminalWatchesForSession(w.channelID, session.sessionID, []watchEntry{{id: "t"}}, true, w)
 			}
 			done := make(chan struct{})
 			go func() {

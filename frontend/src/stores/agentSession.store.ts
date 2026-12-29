@@ -204,6 +204,11 @@ export function createAgentSessionStore() {
     })
   }
 
+  function clearLiveIndicators(agentId: string) {
+    setState('progressByAgent', agentId, undefined)
+    setState('modelAPIRetryByAgent', agentId, undefined)
+  }
+
   const acceptsReplay = (agentId: string, replayId: bigint): boolean => {
     const receipt = replays.get(agentId)
     return receipt
@@ -309,10 +314,10 @@ export function createAgentSessionStore() {
       if (replayId !== undefined && replays.get(agentId)?.replayId !== replayId)
         return
       replays.delete(agentId)
-      setState('progressByAgent', agentId, undefined)
-      setState('modelAPIRetryByAgent', agentId, undefined)
+      clearLiveIndicators(agentId)
     },
 
+    clearLiveIndicators,
     acceptsReplay,
     acceptsMetadata,
 

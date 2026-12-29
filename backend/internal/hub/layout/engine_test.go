@@ -3960,3 +3960,28 @@ func TestEngine_TabPinning(t *testing.T) {
 		require.NoError(t, f.engine.CloseArtifactViewer(ctx, f.owner, f.worker1, "art-gone"))
 	})
 }
+
+func TestLayoutRejectsNUL(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	const bad = "bad\x00id"
+	cmds := []*leapmuxv1.LayoutCommand{
+		{Kind: &leapmuxv1.LayoutCommand_SplitTile{SplitTile: &leapmuxv1.SplitTileCommand{
+			TileId: f.ws1Root, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, ChildAId: bad, ChildBId: "b",
+		}}},
+		{Kind: &leapmuxv1.LayoutCommand_MakeGrid{MakeGrid: &leapmuxv1.MakeGridCommand{
+			TileId: f.ws2Root, Rows: 1, Cols: 1, Cells: []*leapmuxv1.GridCellSeed{{NodeId: bad + "-grid", Position: "0,0"}},
+		}}},
+	}
+	for _, pair := range [][2]string{{bad, "root"}, {"win", bad + "-root"}} {
+		cmds = append(cmds, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{
+			AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{
+				WindowId: pair[0], WorkspaceId: f.ws1, RootNodeId: pair[1], Width: 600, Height: 400, Opacity: 1,
+			},
+		}})
+	}
+	for i, cmd := range cmds {
+		resp := f.exec(t, "c:layout", env(uint64(i+1), fmt.Sprint(i), cmd))
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason(), "command %d", i)
+	}
+}

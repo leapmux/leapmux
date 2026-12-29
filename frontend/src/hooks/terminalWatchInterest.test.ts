@@ -12,7 +12,7 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListTerminalsResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WatchEventsResponseSchema, WatchRejectionReason } from '~/generated/proto/leapmux/v1/watch_pb'
-import { TerminalStateLevelSchema, WorkerBootstrapCompleteSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TerminalStateLevelSchema, TerminalStateRemovedSchema, WorkerBootstrapCompleteSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
@@ -235,6 +235,46 @@ describe('terminal watch interest', () => {
     expect(s.writes).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['early close', 'private removal', 'both'])('keeps the Quake screen until replay completes after %s', async (kind) => {
+    const s = await mount(true)
+    renderTerminal(s)
+    await s.attach()
+    const instance = getTerminalInstance('t')!
+    const contents: string[] = []
+    const dispose = instance.dispose.bind(instance)
+    vi.spyOn(instance, 'dispose').mockImplementation(() => {
+      contents.push(instance.terminal.buffer.active.getLine(0)!.translateToString(true))
+      dispose()
+    })
+    if (kind !== 'private removal')
+      s.exit('A')
+    if (kind !== 'early close')
+      s.privateStream.onTerminalRemoved!(create(TerminalStateRemovedSchema, { terminalId: 't', isQuake: true, exitedShellId: 'A' }), meta)
+    s.ack(true)
+    expect(s.quakeStore.entryForTerminal('t')?.open).toBe(true)
+    s.data('last screen', { isSnapshot: true, replayComplete: true })
+    if (kind === 'private removal') {
+      expect(s.quakeStore.entryForTerminal('t')?.open).toBe(true)
+      s.exit('A')
+    }
+    await waitFor(() => expect(contents).toEqual(['last screen']))
+  })
+
+  it.each(['explicit', 'rejected'])('releases a Quake removal on %s close or watch rejection', async (kind) => {
+    const s = await mount(true)
+    await s.attach()
+    s.privateStream.onTerminalRemoved!(create(TerminalStateRemovedSchema, {
+      terminalId: 't',
+      isQuake: true,
+      exitedShellId: kind === 'explicit' ? '' : 'A',
+    }), meta)
+    if (kind === 'rejected') {
+      expect(s.quakeStore.entryForTerminal('t')?.open).toBe(true)
+      s.ack(false)
+    }
+    expect(s.quakeStore.entryForTerminal('t')).toBeUndefined()
+  })
+
   it.each([
     { kind: 'live data and close', isSnapshot: false, replayComplete: false },
     { kind: 'snapshot and replayed exit', isSnapshot: true, replayComplete: true },
@@ -254,6 +294,8 @@ describe('terminal watch interest', () => {
       dispose()
     })
 
+    if (!replayComplete)
+      s.data('')
     s.data('trailing output', { isSnapshot, replayComplete })
     if (isSnapshot)
       s.replayExit('A')

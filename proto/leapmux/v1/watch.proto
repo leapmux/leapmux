@@ -263,6 +263,8 @@ message WatchTerminalEntry {
   // The epoch and geometry revision most recently applied by the watcher.
   string screen_epoch = 4;
   uint64 after_geometry_revision = 5;
+  // A new nonzero ID requests a fresh screen on a retained watch.
+  uint64 resync_id = 6;
 }
 
 message WatchEventsResponse {
@@ -382,6 +384,9 @@ message ReplayOrigin {
   // The watched agent that produced this replay. Root goal and task projections
   // can use a different destination AgentEvent.agent_id.
   string agent_id = 2;
+  // For AFTER rows, the preceding sequence in the query, or its cursor
+  // for the first row. A failed delivery must leave a visible gap.
+  int64 previous_seq = 3;
 }
 
 // AgentTurnEnd reports a provider turn boundary in SemanticTabFact.

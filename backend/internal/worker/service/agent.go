@@ -1644,6 +1644,7 @@ func (svc *Service) replayAgentCatchUp(
 			sink.fail(replayErr)
 			return
 		}
+		previousSeq := replayPlan.bound
 		for j := range replayMessages {
 			message, supplement, err := messageToProtoWithSupplement(&replayMessages[j], dbAgent.AgentProvider)
 			if err != nil {
@@ -1654,12 +1655,15 @@ func (svc *Service) replayAgentCatchUp(
 			if agentEntry.GetIncludeReplyText() {
 				message.ReplyText = svc.replyTextOf(message, supplement)
 			}
-			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
+			event := &leapmuxv1.AgentEvent{
 				AgentId: agentID,
-				Event: &leapmuxv1.AgentEvent_AgentMessage{
-					AgentMessage: message,
-				},
-			})
+				Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: message},
+			}
+			if replayAnchor == leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_AFTER {
+				event.Replay = &leapmuxv1.ReplayOrigin{PreviousSeq: previousSeq}
+				previousSeq = message.Seq
+			}
+			broadcastReplayAgentEvent(sink, agentID, event)
 		}
 	}
 
@@ -5016,7 +5020,11 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 // re-spelled (and the AgentId mis-filled) per event.
 func broadcastReplayAgentEvent(sink *replaySink, replayAgentID string, event *leapmuxv1.AgentEvent) {
 	// The watched agent owns the replay lifetime, including projected root state.
-	event.Replay = &leapmuxv1.ReplayOrigin{ReplayId: sink.replayID, AgentId: replayAgentID}
+	if event.Replay == nil {
+		event.Replay = &leapmuxv1.ReplayOrigin{}
+	}
+	event.Replay.ReplayId = sink.replayID
+	event.Replay.AgentId = replayAgentID
 	sink.send(&leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: event},
 	})

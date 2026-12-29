@@ -57,7 +57,12 @@ func retainedPrivateLevel(u *leapmuxv1.WorkerStateUpdate) bool {
 }
 
 func (c *privateCheckpoint) put(key privateStateKey, u *leapmuxv1.WorkerStateUpdate, dirty bool) {
-	c.size += proto.Size(u) - proto.Size(c.levels[key].update)
+	old, exists := c.levels[key]
+	if !exists {
+		// A dirty key without a removal still occupies space.
+		c.size += len(key.entityKey)
+	}
+	c.size += proto.Size(u) - proto.Size(old.update)
 	c.levels[key] = privateLevel{update: u, dirty: dirty}
 }
 
@@ -65,7 +70,9 @@ func (c *privateCheckpoint) put(key privateStateKey, u *leapmuxv1.WorkerStateUpd
 // the shared presets. Never infer a removal when the pass lost a payload.
 func (s *privateEventSubscriber) snapshotChanges(opts PrivateSubscribeOptions, snap PrivateSnapshotResult, base *privateCheckpoint) ([]*leapmuxv1.WorkerStateUpdate, *privateCheckpoint, string) {
 	var next *privateCheckpoint
-	if opts.canResume(s.owner) && !snap.payloadsIncomplete {
+	// Best-effort task counts can populate the display, but cannot prove
+	// that a retained level still matches the Worker.
+	if opts.canResume(s.owner) && !snap.payloadsIncomplete && !snap.activityIncomplete {
 		next = &privateCheckpoint{
 			id: id.Generate(), owner: s.owner, client: opts.ClientID,
 			origin: opts.caller.Origin, grants: opts.caller.Scopes,
@@ -104,7 +111,10 @@ func (s *privateEventSubscriber) snapshotChanges(opts PrivateSubscribeOptions, s
 		if _, ok := next.levels[key]; ok {
 			continue
 		}
-		removed := privateRemoval(level.update)
+		removed := level.update
+		if !level.dirty {
+			removed = privateRemoval(level.update)
+		}
 		if !s.authorized(removed) {
 			return full, next, ""
 		}
@@ -201,21 +211,33 @@ func (c *privateCheckpoints) markDirty(token string, u *leapmuxv1.WorkerStateUpd
 	if token == "" || !retainedPrivateLevel(u) {
 		return
 	}
+	key, ok := classifyWorkerStateUpdate(u)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	entry := c.entries[token]
+	if entry == nil {
+		return
+	}
 	now := c.clock.Now()
-	c.trim(now)
-	if entry := c.entries[token]; entry != nil {
-		key, ok := classifyWorkerStateUpdate(u)
-		c.bytes -= entry.size
-		if !ok || key.entityKey == "" {
-			delete(c.entries, token)
-			return
-		}
-		entry.put(key, u, true)
-		entry.used = now
-		c.bytes += entry.size
-		c.trim(entry.used)
+	c.bytes -= entry.size
+	if !ok || key.entityKey == "" || now.Sub(entry.used) >= privateCheckpointIdle {
+		delete(c.entries, token)
+		return
+	}
+	// A dirty key is always resent. If it disappears we need only the
+	// removal, or nil to require a full snapshot for an unsupported clear.
+	// The key alone identifies agent removals, attention and status clears.
+	// Terminal removals and payload revocations also carry type or shell data.
+	if !entry.levels[key].dirty || u.GetTerminalState() != nil || u.GetTerminalRemoved() != nil ||
+		u.GetTabPayloadRegistered() != nil || u.GetTabPayloadRevoked() != nil {
+		entry.put(key, privateRemoval(u), true)
+	}
+	entry.used = now
+	c.bytes += entry.size
+	// Admission and lookup already purge expired entries. A live write
+	// never adds a token, so only the byte limit can require eviction.
+	if c.bytes > privateCheckpointBytes {
+		c.trim(now)
 	}
 }
 

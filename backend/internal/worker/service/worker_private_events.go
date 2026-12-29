@@ -113,6 +113,7 @@ type PrivateSubscribeOptions struct {
 // together with the per-entity version map captured immediately before each
 // domain's read.
 type PrivateSnapshotResult struct {
+	activityIncomplete     bool
 	payloadsIncomplete     bool
 	priorityPayloadPresent bool
 	payloadCaptureRev      uint64
@@ -725,10 +726,10 @@ func (b *PrivateEventsBus) PublishTerminalState(owner userid.UserID, level *leap
 	}, clientID, clientSeq)
 }
 
-func (b *PrivateEventsBus) PublishTerminalRemoved(owner userid.UserID, terminalID string, isQuake bool) {
+func (b *PrivateEventsBus) PublishTerminalRemoved(owner userid.UserID, removed *leapmuxv1.TerminalStateRemoved) {
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TerminalRemoved{
-			TerminalRemoved: &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID, IsQuake: isQuake},
+			TerminalRemoved: removed,
 		},
 	})
 }
