@@ -148,6 +148,8 @@ export interface BrowserPreferences {
    */
   showComposerStatusBar?: boolean
   showDevtoolsReminders?: boolean
+  /** Unix time in milliseconds when this device may show a setup reminder again. */
+  devtoolsRemindersPausedUntil?: number
   /**
    * Optional device override of the account `steer_on_send` tier.
    * Whether the composer's primary send chord also steers the message into a

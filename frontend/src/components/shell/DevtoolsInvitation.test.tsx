@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   workerGet: vi.fn(),
   saveAccount: vi.fn(),
   saveDevice: vi.fn(),
+  snooze: vi.fn(),
   enabled: (): boolean => true,
   override: null as boolean | null,
   getDevtools: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('~/context/PreferencesContext', () => ({
       },
     },
     showDevtoolsReminders: mocks.enabled,
+    snoozeDevtoolsReminders: mocks.snooze,
     updateUserSetting: mocks.saveAccount,
   }),
 }))
@@ -84,6 +86,7 @@ describe('DevtoolsInvitation', () => {
     mocks.enabled = () => true
     mocks.saveAccount.mockReset().mockResolvedValue(undefined)
     mocks.saveDevice.mockReset()
+    mocks.snooze.mockReset()
     mocks.override = null
     mocks.getDevtools.mockReset().mockResolvedValue({
       status: setupHost('local', {
@@ -115,6 +118,35 @@ describe('DevtoolsInvitation', () => {
     expect(dialog).toHaveTextContent('Preferences → Developer Tools → Show setup reminders')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('button', { name: 'Set Up' })).toBeVisible()
+    expect(mocks.saveAccount).not.toHaveBeenCalled()
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    expect(mocks.snooze).not.toHaveBeenCalled()
+  })
+
+  it('defers reminders without changing either preference and checks again after the delay', async () => {
+    const [enabled, setEnabled] = createSignal(true)
+    mocks.enabled = enabled
+    mocks.snooze.mockImplementation(() => setEnabled(false))
+    mocks.override = true
+    renderDesktopInvitation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('24 hours')
+    fireEvent.click(screen.getByRole('button', { name: 'Remind Me Later' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(mocks.saveAccount).not.toHaveBeenCalled()
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    const on = { state: SetupCapabilityState.ON }
+    mocks.getDevtools.mockResolvedValueOnce({ status: setupHost('local', { terminal: on, agents: on }) })
+    setEnabled(true)
+    await waitFor(() => expect(mocks.getDevtools).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('uses Remind Me Later as the default action for Enter', async () => {
+    renderDesktopInvitation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    expect(mocks.snooze).toHaveBeenCalledOnce()
     expect(mocks.saveAccount).not.toHaveBeenCalled()
     expect(mocks.saveDevice).not.toHaveBeenCalled()
   })
@@ -370,6 +402,7 @@ describe('DevtoolsInvitation', () => {
     expect(mocks.saveAccount).toHaveBeenCalledExactlyOnceWith('show_devtools_reminders', false)
     expect(mocks.saveDevice).not.toHaveBeenCalled()
     expect(account).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remind Me Later' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Turn Off on This Device' })).toBeDisabled()
     pending.resolve()

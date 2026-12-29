@@ -28,7 +28,7 @@ import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -38,6 +38,28 @@ async function openDevtools(page: Page) {
   await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
   return panel
 }
+
+test('pauses reminders on this device for 24 hours across reloads without changing the switch', setupFixtureRequired, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  void authenticatedWorkspace
+  const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+  await invitation.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+  await expect(dialog).toContainText('24 hours')
+  const before = await page.evaluate(() => Date.now())
+  await dialog.getByRole('button', { name: 'Remind Me Later' }).click()
+  await expect(invitation).toBeHidden()
+  const day = 24 * 60 * 60 * 1000
+  const after = await page.evaluate(() => Date.now())
+  await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'devtoolsRemindersPausedUntil')).toBeGreaterThanOrEqual(before + day)
+  await page.reload()
+  await openDevtools(page)
+  await expect(preferenceScopeChip(page, 'devtools.reminders')).toHaveText(/Account default/)
+  await expect(page.getByRole('switch', { name: 'Show setup reminders' })).toBeChecked()
+  expect(await getBrowserPrefValue(page, leapmuxServer.adminUserId, 'devtoolsRemindersPausedUntil')).toBeLessThanOrEqual(after + day)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('devtools')).toBeHidden()
+  await expect(invitation).toBeHidden()
+})
 
 test('confirms account-wide dismissal on mobile and restores setup reminders on the web', setupFixtureRequired, async ({ page, authenticatedWorkspace }) => {
   void authenticatedWorkspace
@@ -53,7 +75,7 @@ test('confirms account-wide dismissal on mobile and restores setup reminders on 
   await expect(invitation).toBeVisible()
   const dismiss = invitation.getByRole('button', { name: 'Dismiss' })
   await dismiss.click()
-  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
   await expect(dialog.getByRole('button', { name: 'Turn Off on This Device' })).toBeVisible()
   await expect(dialog).toContainText('devices that use the account default')
   await expect(dialog).toContainText('Preferences → Developer Tools → Show setup reminders')
@@ -82,7 +104,7 @@ test('keeps dismissal on this device until the user restores the account default
   const toggle = page.getByRole('switch', { name: 'Show setup reminders' })
   const chip = preferenceScopeChip(page, 'devtools.reminders')
   await invitation.getByRole('button', { name: 'Dismiss' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
   await expect(dialog.getByRole('button', { name: 'Turn Off for Account' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Turn Off on This Device' }).click()
   await expect(invitation).toBeHidden()
@@ -110,7 +132,7 @@ test('removes an enabled device override when turning off reminders for the acco
   await expect(toggle).toBeHidden()
 
   await invitation.getByRole('button', { name: 'Dismiss' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Turn off setup reminders?' })
+  const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
   await expect(dialog).toContainText('removes the reminder override on this device')
   await dialog.getByRole('button', { name: 'Turn Off for Account' }).click()
   await expect(invitation).toBeHidden()

@@ -137,7 +137,13 @@ This category installs two things on each of your machines:
 - **Terminal:** the `leapmux` command and shell completion, for your own terminals. The terminals in LeapMux have the command without this switch.
 - **Coding agents:** the [Agent Skills](/docs/cli/agent-skills/), which teach your agents to use LeapMux. They work in LeapMux tabs and in your own terminals.
 
-**Show setup reminders** is on by default for your account. LeapMux shows a banner when a connected machine needs setup or repair. Click × on the banner to choose where to turn off reminders. **Turn Off on This Device** changes only this device. **Turn Off for Account** changes the account default and clears the override on this device. Other devices keep their overrides. Turn the switch back on to restore reminders.
+**Show setup reminders** is on by default for your account. LeapMux shows a banner when a connected machine needs setup or repair. Click × on the banner to pause or turn off reminders.
+
+- **Remind Me Later** hides the banner on this device for 24 hours, even if you reload the page or restart the app. It leaves the switch unchanged.
+- **Turn Off on This Device** changes only this device.
+- **Turn Off for Account** changes the account default and clears the override on this device. Other devices keep their overrides.
+
+If you turn off reminders, turn **Show setup reminders** back on to restore them.
 
 A dot beside **Developer Tools** means that something on a machine needs a repair. Open the category to see it. [Set Up Developer Tools](/docs/cli/developer-tools/) explains the setup and the repairs.
 

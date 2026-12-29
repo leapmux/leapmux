@@ -113,25 +113,35 @@ function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () =
   }
 
   return (
-    <Dialog title="Turn off setup reminders?" class={styles.dismissDialog} busy={saving()} onClose={props.onCancel}>
-      <section>
-        <p>
-          Turning off reminders for your account affects this device and other devices that use the account default.
-          <Show when={reminders.browser() === true}>
-            {' It also removes the reminder override on this device.'}
-          </Show>
-        </p>
-        <div>To turn them back on, go to Preferences → Developer Tools → Show setup reminders.</div>
-        <Show when={error()}>{message => <Alert variant="error">{message()}</Alert>}</Show>
-      </section>
-      <footer class={styles.dismissActions}>
-        <button type="button" class="outline" disabled={saving()} onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" class="outline" disabled={saving()} onClick={() => void turnOffForAccount()}>
-          <Show when={saving()}><Spinner size="xs" /></Show>
-          Turn Off for Account
-        </button>
-        <button type="button" disabled={saving()} onClick={() => reminders.setBrowser(false)}>Turn Off on This Device</button>
-      </footer>
+    <Dialog title="Pause or turn off setup reminders?" class={styles.dismissDialog} busy={saving()} onClose={props.onCancel}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!saving())
+            prefs.snoozeDevtoolsReminders()
+        }}
+      >
+        <section>
+          <p>Remind Me Later hides the banner on this device for 24 hours.</p>
+          <p>
+            Turning off reminders for your account affects this device and other devices that use the account default.
+            <Show when={reminders.browser() === true}>
+              {' It also removes the reminder override on this device.'}
+            </Show>
+          </p>
+          <div>To turn them back on, go to Preferences → Developer Tools → Show setup reminders.</div>
+          <Show when={error()}>{message => <Alert variant="error">{message()}</Alert>}</Show>
+        </section>
+        <footer class={styles.dismissActions}>
+          <button type="button" class="outline" disabled={saving()} onClick={() => props.onCancel()}>Cancel</button>
+          <button type="button" class="outline" disabled={saving()} onClick={() => void turnOffForAccount()}>
+            <Show when={saving()}><Spinner size="xs" /></Show>
+            Turn Off for Account
+          </button>
+          <button type="button" class="outline" disabled={saving()} onClick={() => reminders.setBrowser(false)}>Turn Off on This Device</button>
+          <button type="submit" disabled={saving()}>Remind Me Later</button>
+        </footer>
+      </form>
     </Dialog>
   )
 }

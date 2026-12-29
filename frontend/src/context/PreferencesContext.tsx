@@ -84,6 +84,7 @@ import { NAME_BYTE_LIMIT } from '~/generated/contracts/validate'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
 import { hasStorageAccount, KEY_BROWSER_PREFS, KEY_PREFERRED_EXTERNAL_APP, localStorageGet, localStorageRemove, localStorageSet, onStorageAccountChange, onStorageChanged, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatErrorMessage } from '~/lib/errors'
 import { buildFontFamily, DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { createKeyedQueue } from '~/lib/keyedQueue'
@@ -100,6 +101,7 @@ import { sanitizeName } from '~/lib/validate'
 import { useOptionalAuth } from './AuthContext'
 
 const log = createLogger('PreferencesContext')
+const DEVTOOLS_REMINDER_PAUSE_MS = 24 * 60 * 60 * 1000
 
 export type DiffViewPreference = 'unified' | 'split'
 export type TurnEndSoundPreference = 'none' | 'ding-dong'
@@ -203,7 +205,9 @@ export interface PreferencesState {
    */
   showComposerStatusBar: () => boolean
   setShowComposerStatusBar: (value: boolean) => Promise<void>
+  /** Whether the banner may appear now, including any temporary pause on this device. */
   showDevtoolsReminders: () => boolean
+  snoozeDevtoolsReminders: () => void
   /**
    * Resolved preference for whether the composer's primary send chord also
    * steers the message into a running turn ("Send and Steer"). Default on.
@@ -741,6 +745,39 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
   const [showSidebarUsageStrip, setShowSidebarUsageStrip] = createBrowserToggle('showSidebarUsageStrip', true)
   const [usageRedactPii, setUsageRedactPii] = createBrowserToggle('usageRedactPii', false)
+
+  const [remindersPausedUntil, setRemindersPausedUntil] = createSignal(0)
+  deviceTier.push({
+    storageName: KEY_BROWSER_PREFS,
+    seed: (prefs) => {
+      const until = prefs?.devtoolsRemindersPausedUntil
+      const now = Date.now()
+      setRemindersPausedUntil(typeof until === 'number' && until > now && until <= now + DEVTOOLS_REMINDER_PAUSE_MS
+        ? until
+        : 0)
+    },
+  })
+  function snoozeDevtoolsReminders() {
+    const until = Date.now() + DEVTOOLS_REMINDER_PAUSE_MS
+    setRemindersPausedUntil(until)
+    updateBrowserPref('devtoolsRemindersPausedUntil', until)
+  }
+
+  // A suspended page can miss the deadline. Recompute the delay on return.
+  // Expiry needs no storage write, which could erase a newer pause from another tab.
+  const visible = useDocumentVisibility()
+  createEffect(() => {
+    const until = remindersPausedUntil()
+    if (!until || !visible())
+      return
+    const remaining = until - Date.now()
+    if (remaining <= 0) {
+      setRemindersPausedUntil(0)
+      return
+    }
+    const timer = setTimeout(() => setRemindersPausedUntil(0), remaining)
+    onCleanup(() => clearTimeout(timer))
+  })
 
   const [usagePaceMode, setUsagePaceModeSignal] = createSignal<UsagePaceMode>('workday')
   deviceTier.push({
@@ -1660,7 +1697,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setDataAtLogOut,
       showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
-      showDevtoolsReminders: dualSettings.showDevtoolsReminders.resolved,
+      showDevtoolsReminders: () => dualSettings.showDevtoolsReminders.resolved() && !remindersPausedUntil(),
+      snoozeDevtoolsReminders,
       steerOnSend: dualSettings.steerOnSend.resolved,
       setSteerOnSend,
 

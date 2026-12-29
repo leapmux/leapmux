@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 37f5a3780dabcb52c6c0986d0bfd5c76d07cf0d0
+source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -118,7 +118,13 @@ Cette catégorie installe deux éléments sur chacune de vos machines :
 - **Terminal :** la commande `leapmux` et l’autocomplétion du shell, pour vos propres terminaux. Les terminaux de LeapMux disposent de la commande même si cet interrupteur est désactivé.
 - **Coding agents :** les [Agent Skills](/docs/cli/agent-skills/), qui apprennent à vos agents à utiliser LeapMux. Ces skills fonctionnent dans les onglets de LeapMux et dans vos propres terminaux.
 
-L’interrupteur **Show setup reminders** est activé par défaut pour votre compte. LeapMux affiche une bannière lorsque des outils doivent être installés ou réparés sur une machine connectée. Cliquez sur × dans la bannière pour choisir où désactiver les rappels. **Turn Off on This Device** ne concerne que cet appareil. **Turn Off for Account** modifie la valeur par défaut du compte et supprime la valeur propre à cet appareil. Les autres appareils conservent leurs propres paramètres de rappel. Réactivez l’interrupteur pour recevoir de nouveau les rappels.
+L’interrupteur **Show setup reminders** est activé par défaut pour votre compte. LeapMux affiche une bannière lorsque des outils doivent être installés ou réparés sur une machine connectée. Cliquez sur × dans la bannière pour suspendre ou désactiver les rappels.
+
+- **Remind Me Later** masque la bannière sur cet appareil pendant 24 heures, même si vous rechargez la page ou redémarrez l’application. L’interrupteur reste dans la même position.
+- **Turn Off on This Device** ne concerne que cet appareil.
+- **Turn Off for Account** modifie la valeur par défaut du compte et supprime la valeur propre à cet appareil. Les autres appareils conservent leurs propres paramètres de rappel.
+
+Si vous avez désactivé les rappels, réactivez **Show setup reminders** pour les recevoir de nouveau.
 
 Un point à côté de **Developer Tools** signifie qu’un élément doit être réparé sur une machine. Ouvrez la catégorie pour voir lequel. La page [Configurer les outils de développement](/docs/cli/developer-tools/) décrit l’installation et les réparations.
 

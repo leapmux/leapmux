@@ -2051,6 +2051,58 @@ describe('PreferencesContext — cross-tab sync', () => {
       : new Set([key]))
   }
 
+  it('keeps a 24-hour pause across reloads without changing either reminder preference', () => {
+    vi.useFakeTimers()
+    try {
+      const day = 24 * 60 * 60 * 1000
+      const prefs = captureContext().get()
+      prefs.dual.showDevtoolsReminders.setBrowser(true)
+      prefs.snoozeDevtoolsReminders()
+      expect(prefs.showDevtoolsReminders()).toBe(false)
+      expect(prefs.dual.showDevtoolsReminders.browser()).toBe(true)
+      expect(updateUserSetting).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(day / 2)
+      const reloaded = captureContext().get()
+      expect(reloaded.showDevtoolsReminders()).toBe(false)
+      vi.advanceTimersByTime(day / 2 - 1)
+      expect(reloaded.showDevtoolsReminders()).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(reloaded.showDevtoolsReminders()).toBe(true)
+      expect(prefs.showDevtoolsReminders()).toBe(true)
+      expect(captureContext().get().showDevtoolsReminders()).toBe(true)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('adopts a later pause from another tab and respects a disabled preference at expiry', () => {
+    vi.useFakeTimers()
+    try {
+      const prefs = captureContext().get()
+      localStorageSet(KEY_BROWSER_PREFS, { devtoolsRemindersPausedUntil: Date.now() + 500 })
+      announceWrite()
+      expect(prefs.showDevtoolsReminders()).toBe(false)
+      localStorageSet(KEY_BROWSER_PREFS, { devtoolsRemindersPausedUntil: Date.now() + 1000 })
+      announceWrite()
+      vi.advanceTimersByTime(500)
+      expect(prefs.showDevtoolsReminders()).toBe(false)
+      prefs.dual.showDevtoolsReminders.setBrowser(false)
+      vi.advanceTimersByTime(500)
+      expect(prefs.showDevtoolsReminders()).toBe(false)
+      prefs.dual.showDevtoolsReminders.setBrowser(null)
+      expect(prefs.showDevtoolsReminders()).toBe(true)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([0, -1, Number.MAX_SAFE_INTEGER, 'tomorrow'])('ignores an invalid or expired pause of %s', (until) => {
+    localStorageSet(KEY_BROWSER_PREFS, { devtoolsRemindersPausedUntil: until })
+    expect(captureContext().get().showDevtoolsReminders()).toBe(true)
+  })
+
   it('syncs a terminal font size change and reset from another tab', () => {
     const prefs = captureContext().get()
     localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.75 })
@@ -2241,6 +2293,15 @@ describe('PreferencesContext — the device tier follows the account', () => {
 
   afterEach(() => {
     setStorageAccountForTests(TEST_USER_ID)
+  })
+
+  it('keeps a temporary setup reminder pause with its account', () => {
+    const prefs = captureContext().get()
+    prefs.snoozeDevtoolsReminders()
+    setStorageAccountForTests(OTHER)
+    expect(prefs.showDevtoolsReminders()).toBe(true)
+    setStorageAccountForTests(TEST_USER_ID)
+    expect(prefs.showDevtoolsReminders()).toBe(false)
   })
 
   it('seeds every device-tier family from the signed-in account', async () => {

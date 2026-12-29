@@ -88,7 +88,7 @@ export const dismissButton = style({
 
 export const dismissDialog = style({
   '@media': {
-    [`(min-width: ${breakpoints.sm}px)`]: { width: '600px' },
+    [`(min-width: ${breakpoints.md}px)`]: { width: '736px' },
   },
 })
 
@@ -96,7 +96,11 @@ export const dismissActions = style([
   actionsFooter,
   {
     '@media': {
-      [`(max-width: ${breakpoints.sm - 1}px)`]: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' },
+      [`(max-width: ${breakpoints.md - 1}px)`]: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+      },
+      '(max-width: 479px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
     },
   },
 ])
