@@ -14,7 +14,7 @@ import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
 import { installRpcListeners } from './helpers/timingFixture'
 import { clearRecordedToasts, dangerToasts } from './helpers/toast'
-import { composerEditor, openFileInDiffMode, tabById, treeRow, visibleOnly, visibleText } from './helpers/ui'
+import { composerEditor, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, openFileInDiffMode, tabById, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, git, initGitRepo } from './helpers/worktree'
 
@@ -200,7 +200,8 @@ test.describe('Git File Status', () => {
 
     // Switch to Changed tab and enable flat list for easier targeting.
     await page.locator('[data-testid="files-filter-changed"]').click()
-    await expect(treeRow(page, 'untracked.txt')).toBeVisible()
+    const treeFile = treeRow(page, 'untracked.txt')
+    await expectSidebarBadgeOverlay(treeFile, treeFile.getByTestId('git-diff-stats'), treeFile.getByTestId('tree-context-button'))
     await page.locator('[data-testid="files-flat-list-toggle"]').click()
     await expect(page.locator('[data-testid="files-flat-list"]:visible')).toBeVisible()
 
@@ -210,6 +211,7 @@ test.describe('Git File Status', () => {
     const badge = untrackedRow.locator('[data-testid="git-diff-stats"]')
     await expect(badge).toBeVisible()
     await expect(badge).toContainText('*1')
+    await expectSidebarBadgeAtRight(untrackedRow, badge)
 
     // It should also have the untracked status indicator.
     await expect(untrackedRow.locator('[data-testid="git-status-untracked"]')).toBeVisible()

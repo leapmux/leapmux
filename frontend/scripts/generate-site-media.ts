@@ -29,6 +29,7 @@ import { createRequire } from 'node:module'
 import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { SETTING_KEY_SHOW_DEVTOOLS_REMINDERS } from '../src/generated/contracts/user-settings'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { AppClientType, AppVisibility } from '../src/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
@@ -37,7 +38,7 @@ import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/termina
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { testKeyPinHex } from '../src/test-support/keyPins'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
-import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
+import { callHub, closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup, finishCleanupInOrder } from '../tests/e2e/helpers/cleanup'
@@ -2205,6 +2206,12 @@ async function main(runDir: string): Promise<void> {
       }
       return
     }
+
+    // A setup reminder pushes the sidebar down and leaves a blank band in its crop.
+    await callHub(state.hubUrl, 'UserService/UpdateUserSetting', {
+      key: SETTING_KEY_SHOW_DEVTOOLS_REMINDERS,
+      partialJson: 'false',
+    }, { cookie: state.adminToken, operation: 'Disable setup reminders for the workspace screenshots' })
 
     console.log('Creating realistic workspaces and opening Claude Code, Codex, and Antigravity agents ...')
 

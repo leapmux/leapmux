@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree un espacio de trabajo y úselo en varios dispositivos, encuentre la pestaña que le necesita, ancle un repositorio y archive o elimine trabajo antiguo."
 type: docs
 weight: 1
-source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
+source_blob: 3b83e516b2926382b25b0139a6c37a1337afd93a
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo apartar el trabajo antiguo.
@@ -36,7 +36,7 @@ Debajo de cada espacio de trabajo, la barra lateral agrupa las pestañas por ubi
 
 {{< screenshot src="sidebar-workspaces" alt="Barra lateral izquierda con tres espacios de trabajo, uno de ellos abierto con tres checkouts y sus pestañas, la sección Archived, dos Workers y la sección Usage" caption="Cada espacio de trabajo enumera sus pestañas debajo del repositorio y la rama que usan." >}}
 
-Una marca de verificación indica la pestaña que está viendo. El número situado al final de la fila de un espacio de trabajo indica cuántas pestañas abiertas tiene ese espacio de trabajo.
+Una marca de verificación indica la pestaña que está viendo. El distintivo a la derecha de cada espacio de trabajo indica cuántas pestañas tiene abiertas. **No tabs** significa que aún hay un checkout o una carpeta anclados en ese espacio de trabajo. **Empty** significa que no hay pestañas abiertas ni elementos anclados.
 
 | Para | Haga esto |
 | --- | --- |
@@ -156,7 +156,9 @@ Coloque el puntero sobre la fila para ver la ruta guardada y el motivo. Después
 | **Inaccessible** | LeapMux no puede leer la carpeta. | Corrija los permisos y seleccione **Retry**. |
 | **Replaced** | La ruta contiene otra carpeta u otro repositorio. | Abra allí una pestaña, ancle la fila nueva y desancle la fila anterior. |
 
-Puede desanclar una fila incluso mientras la máquina de esa fila está sin conexión. Si un espacio de trabajo muestra el botón **Retry Pin Change**, el Hub no confirmó la última acción de anclar o desanclar. Haga clic en el botón para enviarla de nuevo.
+Cuando el Worker está sin conexión, aparece **Offline** a la derecha de la fila de cada carpeta o checkout anclado. Aunque el Worker esté sin conexión, puede desanclar la carpeta o el checkout. Cuando el Worker vuelva a conectarse, podrá volver a abrir una pestaña allí.
+
+Si un espacio de trabajo muestra el botón **Retry Pin Change**, el Hub no confirmó la última acción de anclar o desanclar. Haga clic en el botón para enviarla de nuevo.
 
 ### Un segundo dispositivo no muestra un cambio {#a-second-device-does-not-show-a-change}
 

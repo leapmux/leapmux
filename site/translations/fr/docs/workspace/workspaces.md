@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez, archivez ou supprimez un espace de travail, utilisez-le sur plusieurs appareils, trouvez l’onglet qui a besoin de vous et épinglez un dépôt."
 type: docs
 weight: 1
-source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
+source_blob: 3b83e516b2926382b25b0139a6c37a1337afd93a
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment archiver ou supprimer un espace de travail dont vous n’avez plus besoin.
@@ -36,7 +36,7 @@ Sous chaque espace de travail, la barre latérale regroupe les onglets par empla
 
 {{< screenshot src="sidebar-workspaces" alt="Barre latérale gauche avec trois espaces de travail, dont un ouvert avec trois checkouts et leurs onglets, la section Archived, deux Workers et la section Usage" caption="Chaque espace de travail répertorie ses onglets sous le dépôt et la branche qu’ils utilisent." >}}
 
-Une coche indique l’onglet que vous consultez. Le nombre à la fin de la ligne d’un espace de travail indique combien d’onglets y sont ouverts.
+Une coche indique l’onglet que vous consultez. Le badge à droite de chaque espace de travail indique le nombre d’onglets ouverts. **No tabs** signifie qu’un checkout ou un dossier est encore épinglé dans cet espace de travail. **Empty** signifie qu’il n’y a ni onglet ouvert ni élément épinglé.
 
 | Votre objectif | Procédure |
 | --- | --- |
@@ -156,7 +156,9 @@ Placez le pointeur sur la ligne pour voir le chemin enregistré et la raison. Ut
 | **Inaccessible** | LeapMux ne peut pas lire le dossier. | Corrigez les autorisations, et choisissez **Retry**. |
 | **Replaced** | Le chemin désigne un autre dossier ou un autre dépôt. | Ouvrez-y un onglet, épinglez la nouvelle ligne et désépinglez l’ancienne. |
 
-Vous pouvez désépingler une ligne même lorsque sa machine est hors ligne. Si un espace de travail affiche le bouton **Retry Pin Change**, le Hub n’a pas confirmé la dernière épingle que vous avez ajoutée ou retirée. Cliquez sur le bouton pour renvoyer cette modification.
+Lorsque le Worker est hors ligne, **Offline** s’affiche à droite de la ligne du dossier ou du checkout épinglé. Vous pouvez toujours désépingler le dossier ou le checkout. Lorsque le Worker se reconnecte, vous pouvez de nouveau y ouvrir un onglet.
+
+Si un espace de travail affiche le bouton **Retry Pin Change**, le Hub n’a pas confirmé la dernière épingle que vous avez ajoutée ou retirée. Cliquez sur le bouton pour renvoyer cette modification.
 
 ### Un second appareil n’affiche pas une modification {#a-second-device-does-not-show-a-change}
 

@@ -1,6 +1,7 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { iconSize, sidebarActionRight, sidebarRowInsetRight, sidebarRowSurface } from '~/styles/tokens'
+import { sidebarActions, sidebarActionsSticky } from './sidebarActions.css'
 
 export const node = style({
   'position': 'relative',
@@ -105,17 +106,51 @@ export const childrenInner = style({
   minWidth: 0,
 })
 
+// Only the group takes the spare width. Separate auto margins would split
+// the space between badges, or between a badge and the row controls.
+export const rowBadges = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  marginLeft: 'auto',
+  selectors: {
+    '&:empty': { display: 'none' },
+  },
+})
+
+globalStyle(`${node} > .badge`, { marginLeft: 'auto' })
+globalStyle(`${node} > :is(.badge, ${rowBadges}:not(:empty)) + ${sidebarActions}`, { marginLeft: 0 })
+
 // Wraps a row's label + diff-stats badge so a single Tooltip target covers
-// both. Inner gap matches `node`'s flex gap. `minWidth: 0` + `overflow: hidden`
-// lets the label text shrink and ellipsize while keeping the diff-stats badge
-// visible beside it.
+// both. Clip the label without creating another scroll container. The badge
+// and the menu both stick to the right edge of the file tree.
 export const labelWithStats = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
   flex: '0 1 auto',
   minWidth: 0,
-  overflow: 'hidden',
+  overflow: 'clip',
+  selectors: {
+    '&:has(> .badge)': { flexGrow: 1 },
+  },
+})
+
+globalStyle(`${rowBadges} > .badge`, { marginLeft: 0 })
+globalStyle(`${labelWithStats} > .badge`, { marginLeft: 'auto' })
+
+// The sticky menu stays in the flex row even when hidden. Overlap its
+// button and the gap so the badge and button share the same right edge.
+globalStyle(`${node} ${labelWithStats} > .badge`, {
+  position: 'sticky',
+  right: sidebarActionRight,
+})
+
+globalStyle(`${node}:has(${labelWithStats} > .badge) > ${sidebarActionsSticky}`, {
+  'marginLeft': 'calc(-1 * var(--space-1))',
+  '@media': {
+    '(pointer: fine)': { marginLeft: `calc(-1 * (${iconSize.container.md} + var(--space-1)))` },
+  },
 })
 
 export const labelWithStatsText = style([

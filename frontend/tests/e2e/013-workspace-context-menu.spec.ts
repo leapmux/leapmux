@@ -1,12 +1,21 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import type { ServerInfo } from './fixtures'
 import { expect } from '@playwright/test'
 import { motion } from '../../src/styles/tokens'
 import { colorAlpha } from '../../src/test-support/color'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
-import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, resolvedColor, sidebarLeaves, stableBox, visibleLauncher, workspaceChildren, workspaceRow } from './helpers/ui'
+import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, expectSidebarBadgeOverlay, loginViaToken, openWorkspace, openWorkspaceRowMenu, resolvedColor, setInitialBrowserPref, sidebarLeaves, stableBox, useQueuedSendByDefault, visibleLauncher, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
+
+// A setup reminder can move the whole sidebar between measurements or during a hold.
+async function openWorkspaceWithoutReminders(page: Page, server: ServerInfo, workspaceId: string) {
+  await loginViaToken(page, server.adminToken)
+  await useQueuedSendByDefault(page, server)
+  await setInitialBrowserPref(page, server.adminUserId, 'showDevtoolsReminders', false)
+  await openWorkspace(page, workspaceId)
+}
 
 async function expectTranslucentTray(row: Locator, button: Locator) {
   const style = await button.evaluate((el) => {
@@ -47,20 +56,19 @@ test.describe('Workspace Context Menu', () => {
   // It also asserts the row RHYTHM, which no unit test can reach: a row has no
   // height of its own, so a 24px action button decides it, and a row that draws
   // no action must reserve the same height or the list looks ragged.
-  test('sidebar row actions use a 24px button without changing the row height', async ({ page, authenticatedWorkspace }) => {
-    const workspaceItem = workspaceRow(page, authenticatedWorkspace.workspaceId)
+  test('sidebar row actions use a 24px button without changing the row height', async ({ page, workspace, leapmuxServer }) => {
+    await openWorkspaceWithoutReminders(page, leapmuxServer, workspace.workspaceId)
+    const workspaceItem = workspaceRow(page, workspace.workspaceId)
     await expect(workspaceItem).toBeVisible()
     const count = workspaceItem.locator('.badge[data-variant="secondary"][data-tab-count="1"]')
     await expect(count).toHaveCSS('opacity', '1')
     await expect(workspaceItem.getByTestId('workspace-title')).toHaveCSS('font-weight', '600')
-    await workspaceItem.hover()
-    await expect(count).toHaveCSS('opacity', '0')
-
     const menuButton = workspaceItem.getByTestId('workspace-row-menu-trigger')
+    await expectSidebarBadgeOverlay(workspaceItem, count, menuButton)
     await expect(menuButton).toHaveCSS('width', '24px')
     await expect(menuButton).toHaveCSS('height', '24px')
 
-    const tabRow = sidebarLeaves(page, authenticatedWorkspace.workspaceId).first()
+    const tabRow = sidebarLeaves(page, workspace.workspaceId).first()
     await expect(tabRow).toBeVisible()
     const closeButton = tabRow.getByTestId('workspace-tab-close')
     const tabMenuButton = tabRow.getByTestId('workspace-tab-menu-trigger')
@@ -97,7 +105,7 @@ test.describe('Workspace Context Menu', () => {
     const workspaceHeight = (await workspaceItem.boundingBox())!.height
     // Labelled, because the bare count this used to compare named neither the
     // heights nor the row that broke the rhythm.
-    const leafHeights = await sidebarLeaves(page, authenticatedWorkspace.workspaceId)
+    const leafHeights = await sidebarLeaves(page, workspace.workspaceId)
       .evaluateAll(rows => rows.map(row => ({
         label: (row.textContent ?? '').trim().slice(0, 40),
         height: row.getBoundingClientRect().height,
@@ -351,8 +359,9 @@ test.describe('Workspace Context Menu', () => {
     // `pointerType` in JS, not on a `(pointer: coarse)` media query.
     test.use({ hasTouch: true })
 
-    test('a long press opens the menu; a press that scrolls away does not', async ({ page, authenticatedWorkspace }) => {
-      const workspaceItem = workspaceRow(page, authenticatedWorkspace.workspaceId)
+    test('a long press opens the menu; a press that scrolls away does not', async ({ page, workspace, leapmuxServer }) => {
+      await openWorkspaceWithoutReminders(page, leapmuxServer, workspace.workspaceId)
+      const workspaceItem = workspaceRow(page, workspace.workspaceId)
       await expect(workspaceItem).toBeVisible()
 
       const before = await workspaceItem.getAttribute('data-active')

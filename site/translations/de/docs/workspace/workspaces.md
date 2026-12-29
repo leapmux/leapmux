@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Erstellen Sie Workspaces, finden Sie wartende Tabs, heften Sie Repositorys an, archivieren oder löschen Sie alte Arbeit und arbeiten Sie auf mehreren Geräten."
 type: docs
 weight: 1
-source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
+source_blob: 3b83e516b2926382b25b0139a6c37a1337afd93a
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Workspaces archivieren oder löschen.
@@ -36,7 +36,7 @@ Unter jedem Workspace gruppiert die Seitenleiste die Tabs nach ihrem Ort:
 
 {{< screenshot src="sidebar-workspaces" alt="Linke Seitenleiste mit drei Workspaces, von denen einer mit drei Checkouts und deren Tabs geöffnet ist, dem Abschnitt Archived, zwei Workern und dem Abschnitt Usage" caption="Jeder Workspace listet seine Tabs unter dem Repository und dem Branch auf, die sie verwenden." >}}
 
-Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Die Zahl am Ende einer Workspace-Zeile gibt an, wie viele Tabs darin geöffnet sind.
+Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Das Badge rechts in der Workspace-Zeile zeigt die Anzahl der geöffneten Tabs. **No tabs** bedeutet, dass im Workspace noch ein Checkout oder Ordner angeheftet ist. Bei **Empty** ist kein Tab geöffnet und nichts angeheftet.
 
 | Ihr Ziel | Vorgehen |
 | --- | --- |
@@ -156,7 +156,9 @@ Zeigen Sie auf die Zeile, um den gespeicherten Pfad und den Grund zu sehen. Verw
 | **Inaccessible** | LeapMux kann den Ordner nicht lesen. | Korrigieren Sie die Berechtigungen und wählen Sie **Retry**. |
 | **Replaced** | Unter dem Pfad liegt ein anderer Ordner oder ein anderes Repository. | Öffnen Sie dort einen Tab, heften Sie die neue Zeile an und heben Sie das Anheften der alten auf. |
 
-Sie können das Anheften einer Zeile auch aufheben, während ihr Rechner offline ist. Wenn ein Workspace die Schaltfläche **Retry Pin Change** zeigt, hat der Hub das letzte Anheften oder Aufheben nicht bestätigt. Klicken Sie auf die Schaltfläche, um die Änderung noch einmal zu senden.
+Wenn der Worker offline ist, steht rechts in der Zeile eines angehefteten Ordners oder Checkouts **Offline**. Sie können das Anheften trotzdem aufheben. Sobald der Worker wieder verbunden ist, können Sie dort wieder einen Tab öffnen.
+
+Wenn ein Workspace die Schaltfläche **Retry Pin Change** zeigt, hat der Hub das letzte Anheften oder Aufheben nicht bestätigt. Klicken Sie auf die Schaltfläche, um die Änderung noch einmal zu senden.
 
 ### Ein zweites Gerät zeigt eine Änderung nicht an {#a-second-device-does-not-show-a-change}
 

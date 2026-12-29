@@ -3466,6 +3466,7 @@ it('keeps a pinned location actionable without fake children or a drop target', 
   const row = screen.getByTestId('tab-tree-directory-group')
   expect(row).not.toHaveAttribute('aria-expanded')
   expect(row).not.toHaveAttribute('data-detach-drop')
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
   expect(row.nextElementSibling).toBeNull()
   expect(screen.queryByTestId('tab-tree-leaf')).toBeNull()
 })
@@ -3967,7 +3968,7 @@ it('skips resolvePendingReason on hydrated workspaces and preserves PendingPlace
   expect(screen.getByTestId('tab-tree-pending-group').querySelector('svg')).toBe(svgBefore)
 })
 
-it('keeps a pinned checkout label stable without status text while its worker goes offline and retries', () => {
+it('shows Offline beside a pinned checkout only while its Worker is offline', () => {
   const [online, setOnline] = createSignal(true)
   const [state, setState] = createSignal<'ready' | 'offline' | 'loading' | 'unknown'>('ready')
   const resolvePins = vi.fn()
@@ -4010,13 +4011,14 @@ it('keeps a pinned checkout label stable without status text while its worker go
   // Ready pin online: Retry is not offered in the row menu.
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
-  // Worker drops offline: same row and label, no "Worker offline" suffix, launch and Retry hidden.
+  // The badge stays separate from the checkout label.
   setOnline(false)
   setState('offline')
   expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
   expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
   expect(row).toHaveTextContent('app · main')
-  expect(row).not.toHaveTextContent('Worker offline')
+  expect(within(row).getByTestId('checkout-label')).toHaveTextContent(/^app · main$/)
+  expect(within(row).getByText('Offline')).toBeVisible()
   expect(within(row).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
@@ -4025,6 +4027,7 @@ it('keeps a pinned checkout label stable without status text while its worker go
   setState('loading')
   expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
   expect(row).toHaveTextContent('app · main')
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
   expect(row).not.toHaveTextContent('Loading')
 
   setState('unknown')
@@ -4095,23 +4098,24 @@ it('keeps pinned home and directory labels tildified and stable across offline a
   expect(notesRow).toHaveTextContent('~/notes')
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
-  // Going offline keeps both labels tildified without expanding /home/dev or showing status text.
+  // Both folders keep their abbreviated paths when the Worker goes offline.
   setOnline(false)
   setState('offline')
   expect(screen.getAllByTestId('tab-tree-directory-group')).toEqual([homeRow, notesRow])
   expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
   expect(homeRow).toHaveTextContent('~')
   expect(homeRow).not.toHaveTextContent('/home/dev')
-  expect(homeRow).not.toHaveTextContent('Worker offline')
+  expect(within(homeRow).getByText('Offline')).toBeVisible()
   expect(notesRow).toHaveTextContent('~/notes')
   expect(notesRow).not.toHaveTextContent('/home/dev')
-  expect(notesRow).not.toHaveTextContent('Worker offline')
+  expect(within(notesRow).getByText('Offline')).toBeVisible()
   expect(within(homeRow).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
   // Coming online while pin verification is unknown keeps labels unchanged and exposes Retry.
   setOnline(true)
   setState('unknown')
+  expect(screen.queryByText('Offline')).not.toBeInTheDocument()
   expect(homeRow).toHaveTextContent('~')
   expect(notesRow).toHaveTextContent('~/notes')
   fireEvent.keyDown(notesRow, { key: 'F10', shiftKey: true })

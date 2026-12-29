@@ -70,12 +70,12 @@ import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { isCoarsePointerDevice } from '~/lib/softKeyboard'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
-import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
+import { diffStatsFromRepo, hasDiffStats, repoKey } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { isImageTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
-import { RowLabelWithStats } from '../tree/gitStatusUtils'
+import { DiffStatsBadge, RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import {
   actionSlot,
@@ -641,10 +641,12 @@ const TabLeaf: Component<{
           <PinnedMarker class={css.pin} testId="sidebar-tab-pin" />
         </Tooltip>
       </Show>
-      <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
-        {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-tab-hover-detail="" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
-      </Show>
-      <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
+      <div class={shared.rowBadges}>
+        <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
+          {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-tab-hover-detail="" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
+        </Show>
+        <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
+      </div>
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
       <div class={sidebarActions}>
         <Show when={canCloseLeaf()}>
@@ -848,7 +850,10 @@ const PlaceRowShell: Component<{
     })
   }
   const containsCurrent = () => sel.currentAncestor() === props.placeKey
-  const hasStart = () => !sel.archived() && Boolean(props.start)
+  const actions = useBranchActions()
+  const workerOffline = createMemo(() => !!props.scopeWorkerId && actions.isWorkerKnownOnline?.(props.scopeWorkerId) === false)
+  const showOffline = () => props.pinned && workerOffline()
+  const hasStart = () => !sel.archived() && !workerOffline() && Boolean(props.start)
   // Read `sel.isCollapsed` first so an expanded group never subscribes to its
   // children's per-tab notification signals.
   const hasRolledUpNotification = createMemo(() =>
@@ -917,18 +922,17 @@ const PlaceRowShell: Component<{
         {props.label}
         <Show when={props.pinned}>
           <Tooltip text="Pinned">
-            <PinnedMarker class={props.start
-              ? css.pin
-              : `${actionSlot} ${css.pin}`}
-            />
+            <PinnedMarker class={css.pin} />
           </Tooltip>
         </Show>
-        {props.trailing}
+        <div class={shared.rowBadges}>
+          {props.trailing}
+          <Show when={showOffline()}>
+            <span class="badge compact" data-variant="secondary">Offline</span>
+          </Show>
+        </div>
         <Show when={hasStart() || rowActions() !== undefined || hasRolledUpNotification()}>
-          <div class={hasStart()
-            ? sidebarActionsCluster
-            : sidebarActions}
-          >
+          <div class={hasStart() ? sidebarActionsCluster : sidebarActions}>
             <Show when={hasStart() && props.start}>
               {start => (
                 <IconButton
@@ -964,7 +968,6 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
   const sel = useRowSelection()
   const actions = useBranchActions()
   const [rowEl, setRowEl] = createContextMenuAnchor()
-  const disabled = () => actions.isWorkerKnownOnline?.(props.place().workerId) === false
   const stats = createMemo(() => {
     const place = props.place()
     if (place.nodes.length)
@@ -975,12 +978,14 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
       : undefined
   })
 
+  const tooltip = () => <CheckoutTooltipRows checkout={props.place()} stats={stats()} />
+
   return (
     <PlaceRowShell
       placeKey={props.place().key}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
-      start={actions.startActions && !disabled()
+      start={actions.startActions
         ? () => actions.startActions?.onNewAgentAt({
             workspaceId: sel.workspaceId(),
             workerId: props.place().workerId,
@@ -1013,9 +1018,18 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
             </span>
           )}
           showWhen="always"
-          tooltipContent={<CheckoutTooltipRows checkout={props.place()} stats={stats()} />}
-          stats={stats()}
+          tooltipContent={tooltip()}
+          stats={undefined}
         />
+      )}
+      trailing={(
+        <Show when={hasDiffStats(stats()) && stats()}>
+          {diff => (
+            <Tooltip contentFactory={tooltip}>
+              <DiffStatsBadge stats={diff()} />
+            </Tooltip>
+          )}
+        </Show>
       )}
       actions={(
         <Show when={!sel.archived() && props.place().gitToplevel !== ''
@@ -1057,9 +1071,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
       placeKey={props.place().key}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
-      start={!menuDisabledReason()
-        ? folderActions()?.onNewAgentAdvanced
-        : undefined}
+      start={folderActions()?.onNewAgentAdvanced}
       testId="tab-tree-directory-group"
       onRowEl={setRowEl}
       icon={(
@@ -1104,6 +1116,12 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
       pinExplanation(pin),
     ].filter(Boolean).join('\n')
   }
+  const tooltip = () => (
+    <>
+      <Show when={props.place().pin.path}>{path => <div>{path()}</div>}</Show>
+      <div>{pinExplanation(props.place().pin)}</div>
+    </>
+  )
   return (
     <PlaceRowShell
       pinned
@@ -1114,21 +1132,18 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
       onRowEl={setRowEl}
       icon={<CheckoutRefIcons kind="folder" workerId={props.place().pin.workerId} size="sm" />}
       label={(
-        <Tooltip
-          content={(
-            <>
-              <Show when={props.place().pin.path}>{path => <div>{path()}</div>}</Show>
-              <div>{pinExplanation(props.place().pin)}</div>
-            </>
-          )}
-        >
-          <span class={shared.labelWithStats}>
-            <span class={css.tabLabel}>{props.place().displayLabel}</span>
-            <Show when={props.place().statusLabel}>
-              {status => <span class="badge compact" data-variant="warning">{status()}</span>}
-            </Show>
-          </span>
+        <Tooltip contentFactory={tooltip}>
+          <span class={css.tabLabel}>{props.place().displayLabel}</span>
         </Tooltip>
+      )}
+      trailing={(
+        <Show when={props.place().statusLabel}>
+          {status => (
+            <Tooltip contentFactory={tooltip}>
+              <span class="badge compact" data-variant="warning">{status()}</span>
+            </Tooltip>
+          )}
+        </Show>
       )}
       actions={(
         <DropdownMenu contextMenuFor={rowEl} trigger={rowContextMenuTrigger({ 'data-testid': 'unavailable-pin-menu' })}>

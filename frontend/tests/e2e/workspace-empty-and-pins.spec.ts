@@ -8,8 +8,10 @@ import { boxCenter } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expectPrimaryDirectory, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { PHONE_METRICS } from './helpers/touch'
+import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, directoryGroupRow, expectPrimaryDirectory, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, stableBox, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createUserEventsHold } from './helpers/userEventsHold'
+import { closeNativeAgentAndWait } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { createGitRepo, git, initGitRepo } from './helpers/worktree'
 import { ensureWorkerOnline, processTest, restartWorker, stopWorker, waitForWorkerOffline } from './process-control-fixtures'
@@ -159,12 +161,11 @@ test('creates a workspace with no Workers and shares the pin without publishing 
         const status = unavailable.first().locator('.badge[data-variant="warning"]')
         await expect(status).toHaveText('Replaced')
         expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await expectSidebarBadgeOverlay(unavailable.first(), status, unavailable.first().getByTestId('unavailable-pin-menu'))
         await status.hover()
         await expect(page.getByRole('tooltip')).toContainText(repo)
         await expect(page.getByRole('tooltip')).toContainText('The folder is no longer a Git checkout.')
-        const statusRight = await status.evaluate(el => el.getBoundingClientRect().right)
-        const menuLeft = await unavailable.first().getByTestId('unavailable-pin-menu').evaluate(el => el.getBoundingClientRect().left)
-        expect(statusRight).toBeLessThanOrEqual(menuLeft)
+        await test.info().attach('unavailable-checkout', { body: await unavailable.first().screenshot(), contentType: 'image/png' })
         await test.info().attach('pin-reason', { body: await page.screenshot(), contentType: 'image/png' })
         await unavailable.first().click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Retry', exact: true }).click()
@@ -192,6 +193,43 @@ test('creates a workspace with no Workers and shares the pin without publishing 
   }
 })
 
+processTest.describe('pinned folders on a phone', () => {
+  processTest.use({ ...PHONE_METRICS, colorScheme: 'dark' })
+
+  processTest('keeps the pin beside the folder when the Worker goes offline', async ({ page, authenticatedWorkspace, separateHubWorker: server }, testInfo) => {
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
+    const folder = directoryGroupRow(workspaceChildren(page, authenticatedWorkspace.workspaceId))
+    await folder.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Pin Folder', exact: true }).click()
+    const pin = folder.getByLabel('Pinned').locator('svg')
+    const plus = folder.getByRole('button', { name: 'New Tab Here' })
+    const badge = folder.getByText('Offline', { exact: true })
+    await expect(pin).toBeVisible()
+    await closeNativeAgentAndWait({ leapmuxServer: server }, authenticatedWorkspace.agentId)
+    const workspace = workspaceRow(page, authenticatedWorkspace.workspaceId)
+    await expectSidebarBadgeAtRight(workspace, workspace.getByText('No tabs', { exact: true }))
+    const onlinePin = await stableBox(pin)
+    const onlinePlus = await stableBox(plus)
+    await expect(badge).toHaveCount(0)
+    await testInfo.attach('online-folder', { body: await folder.screenshot(), contentType: 'image/png' })
+    try {
+      await stopWorker(server)
+      await waitForWorkerOffline(server)
+      await expect(plus).toHaveCount(0)
+      expect((await stableBox(pin)).x).toBeCloseTo(onlinePin.x)
+      await expect(badge).toBeVisible()
+      const offlineBadge = await stableBox(badge)
+      expect(offlineBadge.x + offlineBadge.width).toBeCloseTo(onlinePlus.x + onlinePlus.width)
+      await testInfo.attach('offline-folder', { body: await folder.screenshot(), contentType: 'image/png' })
+    }
+    finally {
+      await ensureWorkerOnline(server)
+    }
+    await expect(plus).toBeVisible()
+    await expect(badge).toHaveCount(0)
+  })
+})
+
 processTest('retains a last-known checkout while offline and resolves its new branch after reconnect', async ({ page, separateHubWorker: server }, testInfo) => {
   await ensureWorkerOnline(server)
   const repo = createGitRepo(server.dataDir, 'offline-pin')
@@ -208,28 +246,33 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await expect(page.getByTestId('tab')).toHaveCount(0)
     const hint = row.getByText('No tabs', { exact: true })
     await expect(hint).toHaveCSS('opacity', '1')
-    const dots = menu.locator('svg circle')
-    const lastDot = await dots.evaluateAll(circles => Math.max(...circles.map(dot => dot.getBoundingClientRect().right)))
-    const right = await hint.evaluate(el => el.getBoundingClientRect().right)
-    expect(Math.abs(right - lastDot)).toBeLessThanOrEqual(1)
+    await expect(hint).toHaveAttribute('data-variant', 'secondary')
+    await expectSidebarBadgeAtRight(row, hint)
     await testInfo.attach('workspace-no-tabs', { body: await row.screenshot(), contentType: 'image/png' })
-    await expect(branchGroupRow(page)).toContainText('main')
+    const checkout = branchGroupRow(page)
+    await expect(checkout).toContainText('main')
     await stopWorker(server)
     await waitForWorkerOffline(server)
-    await expect(branchGroupRow(page)).toContainText('offline-pin')
-    await expect(branchGroupRow(page)).toContainText('main')
-    await expect(branchGroupRow(page)).not.toContainText('Worker offline')
+    await expect(checkout).toContainText('offline-pin')
+    await expect(checkout).toContainText('main')
+    const badge = checkout.getByText('Offline', { exact: true })
+    await expect(badge).toBeVisible()
+    await page.mouse.move(0, 0)
+    await testInfo.attach('offline-checkout', { body: await checkout.screenshot(), contentType: 'image/png' })
+    await expectSidebarBadgeOverlay(checkout, badge, checkout.locator('[data-dropdown-trigger]'))
+    await testInfo.attach('offline-checkout-hover', { body: await checkout.screenshot(), contentType: 'image/png' })
     await expect(page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })).toHaveCount(0)
-    await expect(branchGroupRow(page).getByRole('button', { name: 'New Tab Here' })).toHaveCount(0)
+    await expect(checkout.getByRole('button', { name: 'New Tab Here' })).toHaveCount(0)
     git(repo, ['switch', '-c', 'reconnected'])
     await restartWorker(server)
-    await expect(branchGroupRow(page)).toContainText('reconnected')
+    await expect(checkout).toContainText('reconnected')
+    await expect(badge).toHaveCount(0)
     await stopWorker(server)
     await waitForWorkerOffline(server)
     await page.reload()
     const offline = page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })
     await expect(offline).toContainText('Pinned location')
-    await expect(offline).not.toContainText('Worker offline')
+    await expect(offline.getByText('Offline', { exact: true })).toBeVisible()
     await expect(offline).not.toContainText('Loading')
     await offline.hover()
     await offline.getByTestId('unavailable-pin-menu').click()

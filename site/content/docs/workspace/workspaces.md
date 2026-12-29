@@ -43,7 +43,7 @@ Below each workspace, the sidebar groups the tabs by location:
 
 {{< screenshot src="sidebar-workspaces" alt="Left sidebar with three workspaces, one of them open with three checkouts and their tabs, the Archived section, two Workers, and the Usage section" caption="Each workspace lists its tabs below the repository and the branch that they use." >}}
 
-A check mark shows the tab that you look at. The number at the end of a workspace row counts its open tabs.
+A check mark shows the tab that you look at. The badge on the right of a workspace shows how many tabs are open. **No tabs** means the workspace still has a pinned checkout or folder. **Empty** means it has no tabs or pins.
 
 | To | Do this |
 | --- | --- |
@@ -179,7 +179,9 @@ Point at the row to see the saved path and the reason. Then use the menu of the 
 | **Inaccessible** | LeapMux cannot read the folder. | Correct the permissions, and choose **Retry**. |
 | **Replaced** | The path holds another folder or repository. | Open a tab there, pin the new row, and unpin the old row. |
 
-You can unpin a row also while its machine is offline. If a workspace shows the button **Retry Pin Change**, the Hub did not confirm your last pin or unpin. Click the button to send it again.
+When the Worker is offline, a pinned folder or checkout shows **Offline** on the right. You can still unpin it. When the Worker reconnects, you can open a tab there again.
+
+If a workspace shows the button **Retry Pin Change**, the Hub did not confirm your last pin or unpin. Click the button to send it again.
 
 ### A second device does not show a change
 
