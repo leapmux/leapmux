@@ -4,6 +4,138 @@ import { HTML_PREVIEW_LIMITS, projectionUpdateTargets } from './artifactHtmlProt
 import { readPreviewTree, readProjectionPatches } from './artifactHtmlValidation'
 
 describe('parseArtifactHtml', () => {
+  it('keeps forward CSS aliases, relative colors and composed shadows in the cascade', () => {
+    const parsed = parseArtifactHtml(`
+      <style>
+        :root {
+          --overlay-shadow: var(--shadow),inset 0 .5px 0 #ffffffbf;
+          --shadow: 0 10px 26px -4px rgb(from var(--ink) r g b / 0.14), 0 2px 6px rgb(from var(--ink) r g b / 0.08);
+          --surface: color-mix(in oklab,var(--base) 84%,transparent);
+          --border: rgb(from var(--ink) r g b/.12);
+          --ink: var(--base);
+        }
+        :root { --base: rgb(20 40 60) }
+        .card { box-shadow: var(--overlay-shadow); background: var(--surface) }
+      </style>
+      <div style="--label:var(--base); color:rgb(from var(--label) r g b / 50%)"></div>`)
+    expect(parsed.diagnostics).toEqual([])
+    const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+    expect(tree.style[0]?.declarations).toHaveLength(5)
+    expect(tree.nodes.find(node => node.tag === 'div')?.declarations).toContainEqual({ property: '--label', value: 'var(--base)' })
+  })
+
+  it('caps variable depth and repeated expansion and rejects cycles across scopes at both checks', () => {
+    const chain = (count: number) => Array.from({ length: count }, (_, i) => `--c${i + 1}:var(--c${i});`).join('')
+    const atLimit = parseArtifactHtml(`<style>:root { --c0: teal; ${chain(8)} }</style>`)
+    expect(atLimit.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(atLimit))).toBeDefined()
+    const branch = (n: number) => `--s${n}:var(--s${n - 1}),var(--s${n - 1}),var(--s${n - 1});`
+    for (const markup of [
+      ':root { --a:var(--a) }',
+      ':root { --a:var(--b) } @media screen { .other { --b:var(--a) } }',
+      ':root { --a:var(--absent) }',
+      ':root { --color:rgb(from var(--ink) r g b / 101%); --ink:red }',
+      ':root { --base:teal; --alias:var(--base, url(picture.png)) }',
+    ]) {
+      const page = parseArtifactHtml(`<style>${markup}</style><p>Still visible</p>`)
+      expect(page.diagnostics.some(item => !item.warning), markup).toBe(true)
+      expect(readPreviewTree(toPreviewTreePayload(page)), markup).toBeDefined()
+    }
+    const tooDeep = parseArtifactHtml(`<style>:root { --c0:red; ${chain(9)} }</style>`)
+    expect(tooDeep.diagnostics[0]?.reason).toContain('8 levels')
+    const tooLarge = parseArtifactHtml(`<style>:root { --s0:0 0 1px red; ${[1, 2, 3, 4, 5].map(branch).join('')} }</style>`)
+    expect(tooLarge.diagnostics[0]?.reason).toContain('expansion limit')
+    const payload = toPreviewTreePayload(atLimit)
+    const loop = [{ property: '--c0', value: 'var(--c8)' }]
+    expect(readPreviewTree({ ...payload, bodyDeclarations: loop })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, style: [...payload.style, { selector: 'p', declarations: loop }] })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, keyframes: [{ name: 'ink', steps: [{ percent: 0, declarations: loop }] }] })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, bodyDeclarations: [{ property: '--c9', value: 'var(--c8)' }] })).toBeUndefined()
+  })
+
+  it('accepts forward fill and stroke references to gradients defined inside the same SVG', () => {
+    const parsed = parseArtifactHtml(`
+      <svg viewBox="0 0 24 24">
+        <path fill="url(#ink)" stroke="url(#halo)" d="M0 0L1 1"/>
+        <defs>
+          <linearGradient gradientUnits="userSpaceOnUse" id="ink" x1="12" x2="12" y1="3" y2="21">
+            <stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/>
+          </linearGradient>
+          <radialGradient id="halo" cx="50%" cy="50%" r="50%" fx=".1" fy=".2">
+            <stop offset="0%" stop-color="teal" stop-opacity=".25"/><stop offset="100%" stop-opacity="1"/>
+          </radialGradient>
+        </defs>
+      </svg>`)
+    expect(parsed.diagnostics).toEqual([])
+    const payload = toPreviewTreePayload(parsed)
+    const tree = readPreviewTree(payload)!
+    const path = tree.nodes.find(node => node.tag === 'path')!
+    const gradient = tree.nodes.find(node => node.tag === 'linearGradient')!
+    const stop = tree.nodes.find(node => node.tag === 'stop')!
+    const targets = projectionUpdateTargets(tree.nodes)
+    expect(readProjectionPatches([{ nodeId: path.id, attribute: 'fill', value: 'url(#ink)' }], targets)).toBeUndefined()
+    expect(readProjectionPatches([{ nodeId: gradient.id, attribute: 'x1', value: '2' }], targets)).toBeUndefined()
+    expect(readProjectionPatches([{ nodeId: stop.id, text: 'text' }], targets)).toBeUndefined()
+    expect(readProjectionPatches([{ nodeId: path.id, attribute: 'fill', value: 'red' }], targets)).toHaveLength(1)
+    const second = { ...tree.nodes.find(node => node.tag === 'svg')!, id: 'n9000' }
+    const moved = tree.nodes.map(node => node.tag === 'defs' ? { ...node, parentId: second.id } : node)
+    expect(readPreviewTree({ ...payload, nodes: [second, ...moved] })).toBeUndefined()
+    expect(readPreviewTree({ ...payload, nodes: [second, ...tree.nodes.map(node => node === gradient ? { ...node, parentId: second.id } : node)] })).toBeUndefined()
+    for (const value of ['url(#missing)', 'url(https://example.test/icon.svg#ink)', 'url(#ink) red']) {
+      const nodes = tree.nodes.map(node => node === path ? { ...node, attributes: [{ name: 'fill', value }] } : node)
+      expect(readPreviewTree({ ...payload, nodes }), value).toBeUndefined()
+    }
+  })
+
+  it('checks the stop count, IDs and attributes again before rendering a gradient', () => {
+    const stops = '<stop offset=".25" stop-color="blue"/>'.repeat(32)
+    const svg = (more = '') => `<svg><defs><linearGradient id="g">${stops}${more}</linearGradient></defs></svg>`
+    const full = parseArtifactHtml(svg())
+    expect(full.diagnostics).toEqual([])
+    const payload = toPreviewTreePayload(full)
+    const nodes = full.nodes
+    expect(readPreviewTree(payload)).toBeDefined()
+    const extra = parseArtifactHtml(svg('<stop/>'))
+    expect(extra.diagnostics[0]?.reason).toContain('32-stop limit')
+    expect(readPreviewTree(toPreviewTreePayload(extra))).toBeDefined()
+    expect(readPreviewTree({ ...payload, nodes: [...nodes, { ...nodes.at(-1), id: 'n99' }] })).toBeUndefined()
+    const gradient = nodes.find(node => node.tag === 'linearGradient')!
+    expect(readPreviewTree({ ...payload, nodes: [...nodes, { ...gradient, id: 'n99' }] })).toBeUndefined()
+    for (const change of [
+      { attributes: [{ name: 'href', value: '#g' }] },
+      { attributes: [{ name: 'offset', value: '125%' }] },
+      { attributes: [{ name: 'stop-color', value: 'url(#g)' }] },
+      { declarations: [{ property: 'color', value: 'red' }] },
+    ]) {
+      const updated = [...nodes.slice(0, -1), { ...nodes.at(-1), ...change }]
+      expect(readPreviewTree({ ...payload, nodes: updated })).toBeUndefined()
+    }
+  })
+
+  it('omits invalid SVG paint and diagnoses unsupported gradient markup without losing other content', () => {
+    const defs = '<defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs>'
+    for (const svg of [
+      '<defs><path d="M0 0"/></defs>',
+      '<linearGradient id="g"/>',
+      '<stop offset="1"/>',
+      '<defs><linearGradient id="g" href="#other"/></defs>',
+      '<defs><radialGradient id="g" r="-1"/></defs>',
+      '<defs><linearGradient id="g"><stop offset="101%"/></linearGradient></defs>',
+      '<defs><linearGradient id="g"><stop stop-color="url(#g)"/></linearGradient></defs>',
+      '<defs><linearGradient id="g"><stop stop-opacity="-1"/></linearGradient></defs>',
+      '<path id="other"/><rect fill="url(#other)"/>',
+      `${defs}<svg><rect fill="url(#g)"/></svg>`,
+      `${defs}</svg><svg><rect stroke="url(#g)"/>`,
+      `${defs}${defs}`,
+    ]) {
+      const page = parseArtifactHtml(`<svg>${svg}</svg><p>Caption</p>`)
+      expect(page.diagnostics.some(item => !item.warning), svg).toBe(true)
+      const tree = readPreviewTree(toPreviewTreePayload(page))
+      expect(tree?.nodes.at(-1)?.text, svg).toBe('Caption')
+      expect(tree?.nodes.flatMap(node => node.attributes).some(attr => String(attr.value).includes('url(')), svg).toBe(false)
+    }
+  })
+
   it('allows larger root rules without expanding the stylesheet or inline budgets', () => {
     const tokens = (n: number) => Array.from({ length: n }, (_, i) => `--c${i}: teal;`).join('')
     const rule = `:root {${tokens(128)}}`
@@ -302,7 +434,7 @@ describe('parseArtifactHtml', () => {
       '<style>.x { background: url(https://evil.test/leak.png); }</style><div class="x"></div>',
       '<style>:root { --leak: url(https://evil.test/leak.png); }</style>',
       '<style>.x { position: fixed; top: 0; }</style><div class="x"></div>',
-      '<style>:root { --a: #fff; --b: var(--a); }</style>',
+      '<style>:root { --a: var(--b); --b: var(--a); }</style>',
       '<style>.x { color: var(--a, var(--b)); }</style><div class="x"></div>',
       '<style>.x { z-index: 99999; }</style><div class="x"></div>',
       '<style>a[href="https://evil.test"] { color: red; }</style>',

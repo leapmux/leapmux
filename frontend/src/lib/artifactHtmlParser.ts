@@ -9,6 +9,7 @@ import { defaultTreeAdapter, parse } from 'parse5'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { snapUtf16CutBackward } from '~/lib/utf16Cut'
 import { allowProjectionContainerQuery, allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery, isKnownProjectionProperty, maxStyleValueLength } from './artifactHtmlCss'
+import { allowGradientChild, gradientPaintId, invalidGradientPaints, isGradient, isGradientDefinition, maxGradientStops } from './artifactHtmlGradients'
 import {
   allowBodyAttribute,
   allowProjectionAttribute,
@@ -26,6 +27,7 @@ import {
 } from './artifactHtmlProtocol'
 import { allowProjectionSelector, styleTarget } from './artifactHtmlSelectors'
 import { dataAttributeName, identityToken } from './artifactHtmlSyntax'
+import { discardVariableDefinitions, invalidVariableDefinitions } from './artifactHtmlVariables'
 
 type ParseNode = DefaultTreeAdapterTypes.ChildNode
 
@@ -76,6 +78,10 @@ const preserveWhitespaceTags = new Set([
   'tspan',
 ])
 const nonTextContainerTags = new Set([
+  'defs',
+  'linearGradient',
+  'radialGradient',
+  'stop',
   'svg',
   'g',
   'table',
@@ -625,6 +631,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     diagnostic(undefined, 'HTML exceeds the preview size limit.')
     return result
   }
+  const variableLines = new Map<AllowedDeclaration, number>()
   let remainingDeclarations = maxStyleDeclarations
   type CssAst = ReturnType<typeof parseCSS>
   const declarations = (css: Iterable<CssAst>, baseLine: number, inKeyframes: boolean, getContextLabel?: () => string, target: StyleTarget = 'element'): AllowedDeclaration[] => {
@@ -678,9 +685,12 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         diagnostic(entryLine, reason, isCosmeticOmission(property, value))
         continue
       }
-      allowed.push(isImportant
+      const declaration = isImportant
         ? { property, value, important: true }
-        : { property, value })
+        : { property, value }
+      if (property.startsWith('--') && value.includes('var('))
+        variableLines.set(declaration, entryLine)
+      allowed.push(declaration)
     }
     return allowed
   }
@@ -889,6 +899,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   const nodeLimit = projectionNodeLimit(hasScript)
   const geometry = new SvgGeometryBudget()
   const ids = new Set<string>()
+  const paintLines = new Map<AttributeValue, number>()
   let limitReported = false
   function canProject(line: number | undefined, depth: number) {
     if (depth <= HTML_PREVIEW_LIMITS.nodeDepth && result.nodes.length < nodeLimit)
@@ -907,12 +918,24 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     inHead: boolean,
     preserveWhitespace: boolean,
   ) {
+    let stops = 0
     for (let i = 0; i < siblings.length; i++) {
       if (limitReported)
         return
       if (isFormattingWhitespaceNode(siblings, i, parentTag, preserveWhitespace))
         continue
-      visit(siblings[i]!, parentId, depth, inSvg, inHead, preserveWhitespace)
+      const child = siblings[i]!
+      if (inSvg && child.nodeName !== '#comment') {
+        if (!allowGradientChild(parentTag, child.nodeName)) {
+          diagnostic(child.sourceCodeLocation?.startLine, `Unsupported child of <${parentTag}> in SVG.`)
+          continue
+        }
+        if (isGradient(parentTag) && ++stops > maxGradientStops) {
+          diagnostic(child.sourceCodeLocation?.startLine, `A gradient exceeds the ${maxGradientStops}-stop limit.`)
+          return
+        }
+      }
+      visit(child, parentId, depth, inSvg, inHead, preserveWhitespace)
     }
   }
 
@@ -1013,7 +1036,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     for (const attribute of node.attrs.slice(0, 24)) {
       const { name } = attribute
       const attributeLine = node.sourceCodeLocation?.attrs?.[name]?.startLine ?? lineNumber
-      if (name === 'style' && attribute.namespace === undefined) {
+      if (name === 'style' && attribute.namespace === undefined && !isGradientDefinition(tag)) {
         projected.declarations = readCss(attribute.value, attributeLine, true)
         continue
       }
@@ -1059,7 +1082,10 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       }
       if (name === 'id')
         ids.add(attribute.value)
-      projected.attributes.push({ name, value })
+      const entry = { name, value }
+      if (gradientPaintId(name, value))
+        paintLines.set(entry, attributeLine)
+      projected.attributes.push(entry)
     }
     result.nodes.push(projected)
     visitChildren(node.childNodes, projected.id, tag, depth + 1, isSvgProjectionTag(tag), inHead, preserveWhitespace || preserveWhitespaceTags.has(tag))
@@ -1067,5 +1093,21 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   if (treeDiagnostic)
     diagnostic(treeDiagnostic.line, treeDiagnostic.reason)
   visitChildren(document.childNodes, null, 'body', 0, false, false, false)
+  if (paintLines.size) {
+    const invalid = new Set(invalidGradientPaints(result.nodes))
+    for (const attribute of invalid)
+      diagnostic(paintLines.get(attribute), `The ${attribute.name} must refer to a gradient in the same SVG.`)
+    if (invalid.size) {
+      for (const node of result.nodes)
+        node.attributes = node.attributes.filter(attribute => !invalid.has(attribute))
+    }
+  }
+  if (variableLines.size) {
+    const invalid = invalidVariableDefinitions(result)
+    for (const [declaration, reason] of invalid)
+      diagnostic(variableLines.get(declaration), reason)
+    if (invalid.size)
+      discardVariableDefinitions(result, invalid)
+  }
   return result
 }

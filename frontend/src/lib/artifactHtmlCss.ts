@@ -195,8 +195,19 @@ function isColorMixValue(value: string, allowVars: boolean): boolean {
   return true
 }
 
+// Preserve RGB channels and replace only the alpha of a literal or variable color.
+function isRelativeRgb(value: string, allowVars: boolean): boolean {
+  const parts = /^rgb\(from (.+) r g b *\/ *((?:\d{1,3}(?:\.\d{1,5})?|\.\d{1,5})%?)\)$/u.exec(value)
+  if (!parts)
+    return false
+  const base = parts[1]!
+  const alpha = parts[2]!
+  return Number.parseFloat(alpha) <= (alpha.endsWith('%') ? 100 : 1)
+    && (isLiteralPaint(base) || (allowVars && isCssVarRef(base, isLiteralPaint)))
+}
+
 function isPaintValue(value: string, allowVars: boolean): boolean {
-  if (isLiteralPaint(value) || isColorMixValue(value, allowVars))
+  if (isLiteralPaint(value) || isColorMixValue(value, allowVars) || isRelativeRgb(value, allowVars))
     return true
   return allowVars && isCssVarRef(value, fallback => isLiteralPaint(fallback) || isColorMixValue(fallback, false))
 }
@@ -310,8 +321,6 @@ function isBackgroundValue(value: string): boolean {
 function isShadowValue(value: string, allowVars: boolean, allowInset: boolean): boolean {
   if (value === 'none')
     return true
-  if (allowVars && isCssVarRef(value, fallback => isShadowValue(fallback, false, allowInset)))
-    return true
   const shadows = splitCssArgs(value, ',')
   if (!shadows || shadows.length === 0 || shadows.length > 3)
     return false
@@ -322,6 +331,8 @@ function isShadowValue(value: string, allowVars: boolean, allowInset: boolean): 
     ? 4
     : 3
   return shadows.every((shadow) => {
+    if (allowVars && isCssVarRef(shadow, fallback => isShadowValue(fallback, false, allowInset)))
+      return true
     const tokens = splitCssArgs(shadow, ' ')
     if (!tokens || tokens.length < 2 || tokens.length > maxTokens)
       return false
@@ -1027,8 +1038,11 @@ export function allowProjectionMediaQuery(value: string): boolean {
 
 function allowCustomPropertyValue(value: string): boolean {
   const lower = value.toLowerCase()
-  if (lower.includes('var(') || lower.includes('url(') || backgroundAttachment.test(value.trim()))
+  if (lower.includes('url(') || backgroundAttachment.test(value.trim()))
     return false
+  // The dependency check runs on the complete document, after declaration validation.
+  if (lower.includes('var('))
+    return isCssVarRef(value, allowCustomPropertyValue) || isPaintValue(value, true) || isShadowValue(value, true, true)
   return isPaintValue(value, false)
     || isLiteralLength(value)
     || isShadowValue(value, false, true)

@@ -3,6 +3,7 @@ import type { AllowedDeclaration, PreviewTreePayload, ProjectionControlValue, Pr
 import type { UntrustedLinkConfirm, UntrustedLinkPolicy } from '~/lib/untrustedLinks'
 import { MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
 import { isAnimationKeyword } from '~/lib/artifactHtmlCss'
+import { gradientPaintId, isGradient } from '~/lib/artifactHtmlGradients'
 import { BODY_PROJECTION_NODE_ID, classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
 import { base64ToUint8Array } from '~/lib/base64'
 import { LOCAL_LINK_ATTRIBUTE, tooltipPathForLocalLink } from '~/lib/localLinks'
@@ -140,6 +141,8 @@ export function mountArtifactHtmlProjection(
     }
     return value
   }
+  // Authored IDs cannot start with a hyphen. Keep these IDs private to each mount.
+  const gradientId = (id: string) => `-${scope}-gradient-${id}`
   // Use a private name so a container outside the preview cannot match a query.
   const containerName = `${scope}-container`
   const applyInlineStyle = (element: HTMLElement | SVGElement, declarations: readonly AllowedDeclaration[]) => {
@@ -244,7 +247,12 @@ export function mountArtifactHtmlProjection(
         element.setAttribute('src', url)
         continue
       }
-      writeStaticAttribute(element, attribute.name, attribute.value)
+      if (attribute.name === 'id' && isGradient(item.tag)) {
+        element.id = gradientId(String(attribute.value))
+        continue
+      }
+      const gradient = gradientPaintId(attribute.name, attribute.value)
+      writeStaticAttribute(element, attribute.name, gradient ? `url(#${gradientId(gradient)})` : attribute.value)
     }
     if (authoredTitle && localAnchors.length > 0 && localAnchors.at(-1)?.element === element)
       localAnchors.at(-1)!.authoredTitle = true

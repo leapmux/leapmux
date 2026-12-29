@@ -1,6 +1,7 @@
 import type { StyleTarget } from './artifactHtmlSelectors'
 import { isObject } from '~/lib/jsonPick'
 import { allowProjectionDeclaration } from './artifactHtmlCss'
+import { allowGradientAttribute, gradientPaintId, isGradientDefinition } from './artifactHtmlGradients'
 import { SELECTOR_LIMITS, selectorSafeAttributes, simpleAttrSelector, simpleTagToken } from './artifactHtmlSelectors'
 import { dataAttributeName, identityToken, lengthValue, transformValue } from './artifactHtmlSyntax'
 import { isLocalLinkHref } from './localLinks'
@@ -118,6 +119,10 @@ const allowedHtml = [
 
 const allowedSvg = [
   'svg',
+  'defs',
+  'linearGradient',
+  'radialGradient',
+  'stop',
   'g',
   'path',
   'circle',
@@ -434,7 +439,7 @@ export function projectionUpdateTargets(nodes: readonly ProjectionNode[]) {
   for (const { id, tag, attributes } of nodes) {
     for (const { name, value } of attributes)
       geometry.tryApply(id, name, value)
-    if (tag !== '#text') {
+    if (tag !== '#text' && !isGradientDefinition(tag)) {
       elements.set(id, {
         tag,
         acceptsText: !containers.has(id)
@@ -510,7 +515,16 @@ function allowIdRefAttribute(name: string, value: string): boolean {
     && tokenList.test(value)
 }
 
+/** Only the initial tree can define gradients or refer to them. */
 export function allowProjectionAttribute(tag: AllowedTag, name: string, value: string | boolean): boolean {
+  if (isGradientDefinition(tag))
+    return allowGradientAttribute(tag, name, value)
+  if (gradientPaintId(name, value))
+    return isSvgProjectionTag(tag)
+  return allowElementAttribute(tag, name, value)
+}
+
+function allowElementAttribute(tag: AllowedTag, name: string, value: string | boolean): boolean {
   if (tag === '#text')
     return false
   if (booleanAttributes.has(name)) {
@@ -605,6 +619,8 @@ export function allowBodyPatch(name: string, value: string | number | boolean | 
 
 /** Guest writes cannot change an element identity, resource, style, or control type. */
 export function allowProjectionPatch(tag: AllowedTag, name: string, value: string | number | boolean | null): boolean {
+  if (isGradientDefinition(tag))
+    return false
   const allowedName = name === 'class'
     || name === 'value'
     || name === 'checked'
@@ -627,7 +643,7 @@ export function allowProjectionPatch(tag: AllowedTag, name: string, value: strin
     ))
   if (!allowedName)
     return false
-  return value === null || allowProjectionAttribute(tag, name, typeof value === 'number'
+  return value === null || allowElementAttribute(tag, name, typeof value === 'number'
     ? String(value)
     : value)
 }

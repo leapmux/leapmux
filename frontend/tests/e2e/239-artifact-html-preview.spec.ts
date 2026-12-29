@@ -337,6 +337,88 @@ test('renders a responsive menu with scoped decorations before and after startin
   await expect(item).toHaveCSS('color', 'rgb(0, 128, 128)')
 })
 
+test('paints local SVG gradients and recalculates dependent colors on a theme change', async ({ page, authenticatedWorkspace, modelScript }) => {
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'colors.html'), `
+    <style>
+      .panel {
+        --soft: rgb(from var(--ink) r g b / .5);
+        --edge: var(--shadow), inset 0 1px 0 #fff;
+        --shadow: 0 2px 6px rgb(from var(--ink) r g b / 0.14);
+        --ink: var(--accent);
+        --accent: red;
+        background: var(--soft);
+        box-shadow: var(--edge);
+        width: 80px;
+        height: 40px;
+      }
+      .panel.alternate { --accent: blue }
+    </style>
+    <div class="panel" id="panel"></div>
+    <svg width="160" height="80" viewBox="0 0 160 80">
+      <rect width="80" height="80" fill="url(#line)"/>
+      <rect x="80" width="80" height="80" fill="url(#spot)"/>
+      <defs>
+        <linearGradient id="line" x1="0" x2="80" gradientUnits="userSpaceOnUse">
+          <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+        </linearGradient>
+        <radialGradient id="spot">
+          <stop stop-color="red"/><stop offset="100%" stop-color="blue"/>
+        </radialGradient>
+      </defs>
+    </svg>
+    <button id="theme">Change theme</button>
+    <script>
+      document.getElementById('theme').addEventListener('click', () => document.getElementById('panel').classList.toggle('alternate'))
+    </script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the gradients.',
+    answer: 'Open the [color samples](./colors.html).',
+  })
+  await assistantBubbles(page).getByRole('button', { name: 'color samples' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const svg = preview.locator('svg')
+  await expect(svg).toBeVisible()
+  await expect(file.getByTestId('artifact-html-diagnostic')).toHaveCount(0)
+  const ids = await svg.locator('defs > *').evaluateAll(elements => elements.map(el => el.id))
+  expect(ids).toHaveLength(2)
+  expect(ids).not.toContain('line')
+  expect(ids).not.toContain('spot')
+  for (const [i, id] of ids.entries())
+    await expect(svg.locator('rect').nth(i)).toHaveAttribute('fill', `url(#${id})`)
+
+  // Sample the rendered colors, including a forward reference to each gradient.
+  const pixels = await page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0))
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+    const ctx = new OffscreenCanvas(160, 80).getContext('2d')!
+    ctx.drawImage(image, 0, 0, 160, 80)
+    image.close()
+    return [8, 72, 120, 156].map((x) => {
+      const data = ctx.getImageData(x, 40, 1, 1).data
+      return data[0]! - data[2]!
+    })
+  }, (await svg.screenshot()).toString('base64'))
+  expect(pixels[0]).toBeGreaterThan(150)
+  expect(pixels[1]).toBeLessThan(-150)
+  expect(pixels[2]).toBeGreaterThan(150)
+  expect(pixels[3]).toBeLessThan(-150)
+
+  const panel = preview.locator('.panel')
+  const panelColor = () => panel.evaluate((el) => {
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d')!
+    ctx.fillStyle = getComputedStyle(el).backgroundColor
+    ctx.fillRect(0, 0, 1, 1)
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+  })
+  expect(await panelColor()).toEqual([255, 0, 0, 128])
+  await expect(panel).toHaveCSS('box-shadow', /inset/u)
+  await file.getByRole('button', { name: 'Run Preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  await preview.getByRole('button', { name: 'Change theme' }).click()
+  await expect.poll(panelColor).toEqual([0, 0, 255, 128])
+})
+
 test('runs a watch size toggle after dropping an unsupported presentation hint', async ({ page, authenticatedWorkspace, modelScript }) => {
   const path = Array.from({ length: 320 }, (_, i) => `M${i % 25} ${Math.floor(i / 25)}h1v1h-1z`).join('')
   expect(path.length).toBeGreaterThan(HTML_PREVIEW_LIMITS.stringLength)
