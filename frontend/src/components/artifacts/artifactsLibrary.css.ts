@@ -93,13 +93,6 @@ export const libraryTd = style({
   verticalAlign: 'middle',
 })
 
-// Give the Worker column a share of the table even beside long titles.
-// The longest unbroken Worker name must not set the minimum width.
-export const libraryWorkerCell = style([
-  libraryTd,
-  { width: '12%', maxWidth: 0 },
-])
-
 export const libraryNumeric = style({
   whiteSpace: 'nowrap',
   fontVariantNumeric: 'tabular-nums',
@@ -143,6 +136,15 @@ export const entryIcons = style({
   alignSelf: 'center',
   gap: 'var(--space-1)',
   flexShrink: 0,
+})
+
+export const entryWorkerIcon = style({
+  'display': 'inline-flex',
+  ':focus-visible': {
+    outline: '2px solid var(--ring)',
+    outlineOffset: '1px',
+    borderRadius: 'var(--radius-small)',
+  },
 })
 
 export const libraryNote = style({
@@ -270,14 +272,15 @@ export const libraryMobileCardMeta = style({
 })
 
 export const libraryBadges = style({
-  gridColumn: '1 / -1',
-  display: 'flex',
-  flexWrap: 'wrap',
-  justifyContent: 'flex-end',
-  marginInlineStart: 'auto',
+  display: 'inline-flex',
   gap: 'var(--space-1)',
+  verticalAlign: 'middle',
   selectors: {
-    [`${libraryTitle} > &`]: { marginTop: 'var(--space-1)' },
+    [`${libraryMobileCardMeta} &`]: {
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      marginInlineStart: 'auto',
+    },
   },
 })
 
@@ -292,13 +295,6 @@ export const libraryMobileSummary = style({
       gap: 'inherit',
       width: '100%',
     },
-  },
-})
-
-export const libraryWorkerLabel = style({
-  ':focus-visible': {
-    outline: '2px solid var(--ring)',
-    outlineOffset: '1px',
   },
 })
 
@@ -330,8 +326,6 @@ export const libraryTitleButton = style([
     'cursor': 'pointer',
     ':hover': {
       color: 'var(--primary)',
-      textDecoration: 'underline',
-      textUnderlineOffset: '2px',
     },
     ':focus-visible': {
       outline: '2px solid var(--ring)',
@@ -340,6 +334,11 @@ export const libraryTitleButton = style([
     },
   },
 ])
+
+globalStyle(`${libraryTitleButton}:hover > span:first-child`, {
+  textDecoration: 'underline',
+  textUnderlineOffset: '2px',
+})
 
 export const libraryRowActions = style({
   display: 'inline-flex',

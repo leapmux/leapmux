@@ -4,7 +4,6 @@ import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
-import { inlineFlex } from '~/styles/shared.css'
 import { artifactGroupFolderIcon } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
@@ -12,6 +11,7 @@ export function ArtifactEntryIcons(props: {
   entry: ArtifactCatalogEntry
   icon: LucideIcon
   showWorker: boolean
+  focusableWorker?: boolean
 }) {
   return (
     <span class={styles.entryIcons}>
@@ -23,7 +23,12 @@ export function ArtifactEntryIcons(props: {
       />
       <Show when={props.showWorker}>
         <Tooltip text={props.entry.workerName || props.entry.workerId} ariaLabel>
-          <span class={inlineFlex} role="img">
+          <span
+            class={styles.entryWorkerIcon}
+            role="img"
+            tabIndex={props.focusableWorker ? 0 : undefined}
+            data-artifact-row-action={props.focusableWorker ? 'worker' : undefined}
+          >
             <WorkerIcon workerId={props.entry.workerId} size="xs" />
           </span>
         </Tooltip>
