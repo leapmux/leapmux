@@ -3,7 +3,7 @@ title: "워크트리 닫기와 삭제"
 description: "Git 워크트리의 마지막 탭을 닫을 때 작업을 어떻게 할지 정하고, 커밋을 잃지 않고 워크트리를 삭제하고, 오래된 워크트리를 정리하는 방법을 설명합니다."
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 이 페이지에서는 [워크트리](/docs/workspace/worktrees-and-branches/)를 닫거나 삭제할 때 잃을 수 있는 것과, 더 이상 필요하지 않은 워크트리를 찾아 삭제하는 방법을 설명합니다.
@@ -126,6 +126,12 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 ### 삭제한 뒤에도 워크트리가 남아 있는 경우 {#the-worktree-is-still-there-after-the-deletion}
 
 LeapMux는 탭이 닫힌 뒤에 워크트리를 다시 확인합니다. 그사이에 에이전트가 커밋을 만들었거나 파일을 변경했으면, LeapMux는 워크트리를 유지하고 이유를 표시합니다. [오래된 워크트리 정리하기](#clean-up-old-worktrees)의 단계를 따르세요.
+
+승인을 기다리는 요청이 너무 많으면 Worker가 새 검토 요청을 거부할 수 있습니다. 진행 중인 검토를 마치거나 만료될 때까지 기다리세요. 그런 다음 검토를 다시 요청하세요.
+
+연결된 워크트리의 Git 관리 디렉터리에 있는 파일은 그대로 두세요. Worker는 `leapmux/worktree-id`로 사용자가 선택한 워크트리를 식별합니다. `leapmux/removal-<digest>-<suffix>` 파일 하나는 삭제 작업 하나를 식별합니다. Worker는 탭에 워크트리를 등록하지 않고도 삭제를 준비할 수 있습니다.
+
+Worker가 도중에 멈춘 취소 작업을 재개할 때 워크트리가 이미 사라졌다면, 남아 있는 브랜치는 그대로 둡니다. 브랜치를 삭제할지 결정하기 전에 내용을 확인하세요.
 
 ### 푸시나 삭제 중에 연결이 끊어진 경우 {#the-connection-failed-during-a-push-or-a-deletion}
 

@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: 11df91cd570730a53a9c89882d5695b168768dac
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -76,7 +76,11 @@ Hermes、Pi 與 Grok Build 只能在一個資料夾中工作。如果您在新�
 
 ## 在沒有專案的情況下工作 {#work-without-a-project}
 
-Scratch 資料夾是 LeapMux 為單一代理程式建立的全新空白資料夾。開啟啟動器的資料夾清單，然後選取 **Use Scratch Folder**。這會清除您先前選取的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
+Scratch 資料夾是 LeapMux 為單一代理程式建立的新資料夾。開啟啟動器的資料夾清單，然後選取 **Use Scratch Folder**。先前選取的資料夾就會全部取消選取。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
+
+LeapMux 會透過 `.leapmux/scratch-token` 檔案識別資料夾。檔案內容與資料夾 ID 不同。在 Git 儲存庫之外，[`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) 指向該資料夾內的 `.leapmux` 目錄。如果工具需要空白資料夾，請為該工具建立子資料夾。
+
+刪除 `.leapmux` 也會一併刪除權杖（token）、計畫與上傳的檔案。若要清除暫存檔案，請只刪除 `.leapmux/tmp`。這樣就能保留權杖。
 
 關閉代理程式後，檔案仍會留在該機器上，即使刪除其工作空間也一樣。若要再次找到這些檔案，請在關閉代理程式時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。LeapMux 絕不會刪除這些檔案。當您不再需要該資料夾時，請自行刪除。
 

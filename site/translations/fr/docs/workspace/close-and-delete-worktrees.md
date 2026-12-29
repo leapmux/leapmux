@@ -3,7 +3,7 @@ title: "Fermer et supprimer des worktrees"
 description: "Décidez du sort du travail à la fermeture du dernier onglet d’un worktree Git, supprimez un worktree sans perdre de commits et nettoyez les anciens worktrees."
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 Cette page montre ce que vous pouvez perdre lorsque vous fermez ou supprimez un [worktree](/docs/workspace/worktrees-and-branches/), et comment trouver et supprimer ceux dont vous n’avez plus besoin.
@@ -126,6 +126,12 @@ La boîte de dialogue affiche la raison. Une suppression forcée ne résout pas 
 ### Le worktree existe toujours après la suppression {#the-worktree-is-still-there-after-the-deletion}
 
 LeapMux vérifie de nouveau le worktree après la fermeture des onglets. Si un agent a créé un commit ou modifié un fichier entre-temps, LeapMux conserve le worktree et affiche la raison. Suivez la procédure de la section [Nettoyer les anciens worktrees](#clean-up-old-worktrees).
+
+Si trop de demandes d’approbation sont en attente, le Worker peut refuser un nouvel examen. Terminez un examen en cours ou laissez-le expirer. Demandez ensuite un nouvel examen.
+
+Laissez intacts les fichiers du répertoire d’administration Git du worktree lié. Le Worker utilise `leapmux/worktree-id` pour reconnaître le worktree que vous avez sélectionné. Chaque fichier `leapmux/removal-<digest>-<suffix>` identifie une suppression. Le Worker peut préparer une suppression sans enregistrer le worktree pour un onglet.
+
+Si le Worker reprend une annulation interrompue alors que le worktree n’existe plus, il conserve la branche si elle existe encore. Examinez la branche avant de décider de la supprimer ou de la conserver.
 
 ### La connexion a échoué pendant un push ou une suppression {#the-connection-failed-during-a-push-or-a-deletion}
 

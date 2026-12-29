@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: 11df91cd570730a53a9c89882d5695b168768dac
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -76,7 +76,11 @@ Hermes, Pi et Grok Build ne travaillent que dans un seul dossier. Lorsque vous s
 
 ## Travailler sans projet {#work-without-a-project}
 
-Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
+Un dossier Scratch est un nouveau dossier que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
+
+LeapMux reconnaît le dossier grâce au fichier `.leapmux/scratch-token`. Le contenu de ce fichier diffère de l’ID du dossier. En dehors d’un dépôt Git, [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) désigne le répertoire `.leapmux` du dossier Scratch. Si un outil a besoin d’un dossier vide, créez un sous-dossier pour cet outil.
+
+Si vous supprimez `.leapmux`, vous supprimez aussi le jeton, les plans et les fichiers téléversés. Pour effacer les fichiers temporaires, supprimez uniquement `.leapmux/tmp`. Le jeton reste en place.
 
 Les fichiers restent sur cette machine après la fermeture de l’agent, et même après la suppression de son espace de travail. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’agent, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. LeapMux ne supprime jamais ces fichiers. Supprimez vous-même le dossier lorsque vous n’en avez plus besoin.
 

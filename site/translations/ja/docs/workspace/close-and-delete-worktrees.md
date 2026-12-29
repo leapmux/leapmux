@@ -3,7 +3,7 @@ title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
@@ -126,6 +126,12 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 ### 削除した後もworktreeが残っている {#the-worktree-is-still-there-after-the-deletion}
 
 LeapMuxは、タブを閉じた後にworktreeをもう一度確認します。その間にエージェントがコミットを作成したりファイルを変更したりした場合、LeapMuxはworktreeを残し、理由を表示します。「[古いworktreeを整理する](#clean-up-old-worktrees)」の手順に従ってください。
+
+承認待ちの件数が多すぎると、Workerが新しいレビューのリクエストを拒否する場合があります。進行中のレビューを終えるか、有効期限が切れるまで待ってください。その後、新しいレビューをリクエストしてください。
+
+リンクされたworktreeのGit管理ディレクトリにあるファイルは、そのまま残してください。Workerは`leapmux/worktree-id`を使って、選択したworktreeを識別します。`leapmux/removal-<digest>-<suffix>`ファイルは、それぞれ1件の削除操作を識別します。Workerは、タブ用にworktreeを登録せずに削除の準備を進めることもできます。
+
+中断したキャンセル処理をWorkerが再開した時点でworktreeがすでにない場合、Workerは残っているブランチを削除しません。ブランチを確認してから、削除するかどうかを決めてください。
 
 ### プッシュ中または削除中に接続が失敗した {#the-connection-failed-during-a-push-or-a-deletion}
 

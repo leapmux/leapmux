@@ -171,8 +171,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		selection := prepare()
 		previous := requests.Load()
 		moved := filepath.Join(t.TempDir(), "original")
-		require.NoError(t, os.Rename(source, moved))
-		require.NoError(t, os.CopyFS(source, os.DirFS(moved)))
+		require.NoError(t, replaceLaunchDirectory(source, moved, ".git"))
 		t.Cleanup(func() {
 			require.NoError(t, os.Rename(source, filepath.Join(t.TempDir(), "copy")))
 			require.NoError(t, os.Rename(moved, source))

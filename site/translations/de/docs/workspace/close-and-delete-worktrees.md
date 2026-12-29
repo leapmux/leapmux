@@ -3,7 +3,7 @@ title: "Worktrees schließen und löschen"
 description: "Entscheiden Sie, was mit der Arbeit geschieht, wenn Sie den letzten Tab eines Git-Worktrees schließen, und löschen Sie Worktrees, ohne Commits zu verlieren."
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 Diese Seite zeigt, was Sie verlieren können, wenn Sie einen [Worktree](/docs/workspace/worktrees-and-branches/) schließen oder löschen, und wie Sie die Worktrees finden und löschen, die Sie nicht mehr benötigen.
@@ -126,6 +126,12 @@ Der Dialog zeigt den Grund. In diesen Fällen hilft auch erzwungenes Löschen ni
 ### Der Worktree ist nach dem Löschen noch vorhanden {#the-worktree-is-still-there-after-the-deletion}
 
 LeapMux prüft den Worktree noch einmal, nachdem die Tabs geschlossen sind. Wenn ein Agent in der Zwischenzeit einen Commit erstellt oder eine Datei geändert hat, behält LeapMux den Worktree und zeigt den Grund. Folgen Sie den Schritten unter [Alte Worktrees aufräumen](#clean-up-old-worktrees).
+
+Wenn zu viele Genehmigungen ausstehen, kann der Worker eine neue Prüfung ablehnen. Schließen Sie eine laufende Prüfung ab oder lassen Sie sie ablaufen. Fordern Sie dann eine neue Prüfung an.
+
+Lassen Sie die Dateien im Git-Verwaltungsverzeichnis des verknüpften Worktrees unverändert. Der Worker erkennt den ausgewählten Worktree an `leapmux/worktree-id`. Jede Datei `leapmux/removal-<digest>-<suffix>` kennzeichnet einen einzelnen Löschvorgang. Der Worker kann das Löschen vorbereiten, ohne den Worktree für einen Tab zu registrieren.
+
+Wenn der Worker nach einer Unterbrechung den Abbruch fortsetzt und der Worktree bereits entfernt ist, bleibt ein noch vorhandener Branch erhalten. Prüfen Sie den Branch, bevor Sie entscheiden, ob Sie ihn löschen.
 
 ### Die Verbindung ist beim Pushen oder Löschen abgebrochen {#the-connection-failed-during-a-push-or-a-deletion}
 

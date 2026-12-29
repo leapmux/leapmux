@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -54,7 +54,20 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 | --- | --- | --- | --- |
 | `credentials.json` | Hub 的位址、Worker 的權杖（token），以及 Worker 的私密金鑰 | 是。持有副本的人可以冒用此 Worker 的身分。 | 是 |
 | `worker.db` | 對話與終端機輸出，未加密 | 是。其中可能包含原始碼與密碼。 | 若要保留歷程記錄，則需要 |
+| `scratch/` | 保留下來的 Scratch 資料夾與標記檔 | 是。資料夾中可能包含個人檔案。 | 與 `worker.db` 及 2 個標記檔一起備份 |
 | `lifecycle/` | 鎖定檔 | 請勿變更 | 否 |
+
+Worker 會根據資料夾 ID 找出資料庫中對應的資料列，並檢查共用的標記檔 `scratch-base-id` 與 Worker 為每個資料夾個別產生的權杖。資料夾 ID 與權杖不同。備份或還原資料夾時，請一併備份或還原 2 個標記檔與資料庫。
+
+例如，以 `--data-dir /srv/leapmux/worker` 啟動的獨立 Worker 會為一個 Scratch 資料夾儲存下列檔案。
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+如果稍後才初始化 Git，權杖仍會留在 Scratch 資料夾中。Git 可能會將 `.leapmux/scratch-token` 列為未追蹤的檔案。提交前，請先檢查已暫存的檔案。
 
 狀態目錄預設為 `~/.local/state/leapmux/worker`，其中存放記錄檔、已儲存的服務旗標，以及此 Worker 所信任的其他 Worker 的金鑰。在註冊尚未完成時，其中還會有 `pending-registration.json`，該檔案包含私密金鑰。
 

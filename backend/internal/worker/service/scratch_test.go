@@ -29,6 +29,21 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestScratchCreationRefusesZeroAndForeignOwners(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	base, err := svc.scratchBase()
+	require.NoError(t, err)
+	_, err = svc.loadScratchBaseToken(t.Context(), userid.UserID{}, nil)
+	require.ErrorIs(t, err, errCreationOwnerMissing)
+	for _, owner := range []userid.UserID{{}, userid.MustNew("another-owner")} {
+		allocation, err := svc.createScratchFolder(t.Context(), owner)
+		require.ErrorIs(t, err, errCreationOwnerMissing)
+		require.Nil(t, allocation)
+		require.NoDirExists(t, base)
+	}
+}
+
 func TestScratchLifecycle(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupTestService(t)
@@ -74,6 +89,7 @@ func TestScratchLifecycle(t *testing.T) {
 	require.Len(t, list(), 2)
 	reopened := open(&pb.OpenAgentRequest{WorkingDir: a.WorkingDir, Creation: creationIntent("reopen")})
 	require.Equal(t, a.ScratchId, reopened.ScratchId)
+	svc.AgentStartup.WaitForInFlight()
 	require.NoError(t, os.Rename(a.WorkingDir, a.WorkingDir+"-moved"))
 	require.NoError(t, os.Mkdir(a.WorkingDir, 0700))
 	require.Error(t, svc.verifyScratchFolder(t.Context(), svc.RegisteredBy(), a.ScratchId, a.WorkingDir))
@@ -116,9 +132,9 @@ func TestScratchRollbackAndIndeterminateCommit(t *testing.T) {
 		case "hidden":
 			require.NoError(t, os.WriteFile(filepath.Join(a.path, ".hidden"), nil, 0600))
 		case "copy":
-			replaceGitDirectory(t, a.path)
+			require.NoError(t, replaceLaunchDirectory(a.path, a.path+"-original", scratchMetadataDir))
 		case "substituted":
-			require.NoError(t, os.Rename(a.path, a.path+"-original"))
+			require.NoError(t, moveGuardedTestDirectory(a.path, a.path+"-original", scratchMetadataDir))
 			require.NoError(t, os.Mkdir(a.path, 0700))
 		}
 		a.finish(&creationOperation{commitAttempted: kind == "unknown"})

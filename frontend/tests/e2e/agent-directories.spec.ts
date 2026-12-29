@@ -53,11 +53,11 @@ test('keeps Scratch folders across process restart and reopens the exact saved d
     const result = await channel.callWorker(server.workerId, WorkerPrivateService.method.listScratchFolders, {})
     return result.folders.map(folder => folder.scratchId)
   }
-  await expect.poll(inventory).toEqual(expect.arrayContaining([first.scratchId, second.scratchId]))
+  await retryUntilPass(async () => expect(await inventory()).toEqual(expect.arrayContaining([first.scratchId, second.scratchId])))
   const otherFile = join(second.workingDir, 'saved.txt')
   writeFileSync(otherFile, 'second')
   unlinkSync(join(second.workingDir, '.leapmux', 'scratch-token'))
-  await expect.poll(inventory).toEqual([first.scratchId])
+  await retryUntilPass(async () => expect(await inventory()).toEqual([first.scratchId]))
   expect(readFileSync(otherFile, 'utf8')).toBe('second')
   await restartWorker(server)
   expect((await listWorkspacesViaAPI(server.hubUrl, server.adminToken)).map(w => w.id)).toContain(authenticatedWorkspace.workspaceId)

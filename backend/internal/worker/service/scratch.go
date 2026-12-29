@@ -41,7 +41,11 @@ type scratchAllocation struct {
 
 // A paged read can wait for a transaction. Do it without scratchMu and
 // check the owner object again before installing any result.
-func (svc *Service) loadScratchBaseToken(ctx context.Context, user string, registered map[string]bool) (string, error) {
+func (svc *Service) loadScratchBaseToken(ctx context.Context, owner userid.UserID, registered map[string]bool) (string, error) {
+	user, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return "", errCreationOwnerMissing
+	}
 	var expected, after string
 	for {
 		rows, err := svc.Queries.ListScratchFolders(ctx, db.ListScratchFoldersParams{OwnerUserID: user, AfterID: after, PageSize: scratchPageSize})
@@ -70,16 +74,12 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 	if owner == nil || svc.Queries == nil || svc.DataDir == "" {
 		return
 	}
-	user, ok := userid.OwnerFilter(owner.id)
-	if !ok {
-		return
-	}
 	base, err := svc.scratchBase()
 	if err != nil {
 		return
 	}
 	registered := make(map[string]bool)
-	token, err := svc.loadScratchBaseToken(ctx, user, registered)
+	token, err := svc.loadScratchBaseToken(ctx, owner.id, registered)
 	if err != nil {
 		slog.Warn("Cannot check the Scratch inventory", "error", err)
 		return
@@ -153,9 +153,8 @@ func (svc *Service) createScratchFolder(ctx context.Context, owner userid.UserID
 }
 
 func (svc *Service) createScratchWithHooks(ctx context.Context, owner userid.UserID, hooks *markerHooks) (*scratchAllocation, error) {
-	user, ok := userid.OwnerFilter(owner)
 	registration := svc.owner.Load()
-	if !ok || registration == nil || !registration.id.MatchesUser(owner) {
+	if registration == nil || !registration.id.MatchesUser(owner) {
 		return nil, errCreationOwnerMissing
 	}
 	base, err := svc.scratchBase()
@@ -169,7 +168,7 @@ func (svc *Service) createScratchWithHooks(ctx context.Context, owner userid.Use
 	expected := svc.scratchBaseToken
 	svc.scratchMu.Unlock()
 	if expected == "" {
-		expected, err = svc.loadScratchBaseToken(ctx, user, nil)
+		expected, err = svc.loadScratchBaseToken(ctx, owner, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +183,7 @@ func (svc *Service) createScratchWithHooks(ctx context.Context, owner userid.Use
 	if err != nil {
 		return nil, err
 	}
-	allocation, err := allocateScratch(root, token, user)
+	allocation, err := allocateScratch(root, token, owner.String())
 	if err != nil {
 		root.close()
 		return nil, err

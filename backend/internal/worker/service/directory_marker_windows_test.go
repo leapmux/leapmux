@@ -224,15 +224,24 @@ func TestWorktreeMarkerWindowsPointerPaths(t *testing.T) {
 			t.Parallel()
 			repo := initRepo(t)
 			parent := t.TempDir()
+			dir := filepath.Join(parent, "topic")
+			// Git for Windows passes the checkout's .git path as GIT_DIR
+			// during worktree add. Its length limit applies even with
+			// core.longpaths. Move the checkout and repair its backlink.
+			run(t, repo, "git", "worktree", "add", "-b", "topic", dir)
 			if long {
+				initial, err := queryGitPathInfo(t.Context(), dir)
+				require.NoError(t, err)
 				parent = filepath.Join(parent, strings.Repeat("p", 140), strings.Repeat("q", 140))
 				require.NoError(t, os.MkdirAll(parent, 0700))
-			}
-			dir := filepath.Join(parent, "topic")
-			if long {
+				moved := filepath.Join(parent, "topic")
+				require.NoError(t, os.Rename(dir, moved))
+				dir, err = nativeDirectory(moved)
+				require.NoError(t, err)
 				require.Greater(t, len(dir), 260)
+				backlink := filepath.ToSlash(filepath.Join(dir, ".git")) + "\n"
+				require.NoError(t, os.WriteFile(filepath.Join(initial.GitDir, "gitdir"), []byte(backlink), 0600))
 			}
-			run(t, repo, "git", "worktree", "add", "-b", "topic", dir)
 			info, err := queryGitPathInfo(t.Context(), dir)
 			require.NoError(t, err)
 			if !long {

@@ -68,6 +68,24 @@ func TestDirectoryGuard(t *testing.T) {
 	})
 }
 
+func TestDirectoryGuardRejectsRecreatedDirectory(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "checkout")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	guard, err := OpenDirectoryGuard(dir)
+	require.NoError(t, err)
+	defer func() { _ = guard.Close() }()
+	require.NoError(t, guard.Verify())
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.Error(t, guard.Verify())
+	fresh, err := OpenDirectoryGuard(dir)
+	require.NoError(t, err)
+	defer func() { _ = fresh.Close() }()
+	require.Equal(t, guard.Path(), fresh.Path())
+	require.NoError(t, fresh.Verify())
+}
+
 func TestSameRepositoryDirectoryPaths(t *testing.T) {
 	t.Parallel()
 	first := t.TempDir()

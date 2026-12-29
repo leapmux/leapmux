@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
+source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -212,7 +212,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Scratch folder（Scratch 文件夹） {#scratch-folder}
 
-LeapMux 创建的全新空文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，LeapMux 绝不会删除它们。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
+LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，LeapMux 绝不会删除它们。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
 
 ### Scroll rail（滚动轨道） {#scroll-rail}
 

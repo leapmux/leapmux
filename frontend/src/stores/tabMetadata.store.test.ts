@@ -12,6 +12,7 @@ import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { AgentStateLevelSchema, ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
+import { runTestResetHooks } from '~/lib/testResetHooks'
 import { inRoot } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabAttentionKey, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
@@ -41,6 +42,20 @@ afterEach(() => {
 })
 
 describe('tabMetadata', () => {
+  it('stops receiving peer changes after test teardown even without a Solid owner', () => {
+    const previous = createTabMetadataStore()
+    localStorageSet(KEY_TAB_MRU, { a: 1 })
+    deliverStorageChangeForTests(null)
+    expect(previous.getMru('a')).toBe(1)
+
+    runTestResetHooks('afterWorkers')
+    const current = createTabMetadataStore()
+    localStorageSet(KEY_TAB_MRU, { a: 2 })
+    deliverStorageChangeForTests(null)
+    expect(current.getMru('a')).toBe(2)
+    expect(previous.getMru('a')).toBe(1)
+  })
+
   it('keeps the inspected folder separate from the primary and drops it at account end', () => {
     const metadata = createTabMetadataStore()
     metadata.patch('a', {

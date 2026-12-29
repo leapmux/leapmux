@@ -3,7 +3,7 @@ title: "Iniciar un agente"
 description: "Inicie un agente en LeapMux: elija su carpeta, su worktree de Git, su modelo y sus permisos, y envíe el primer mensaje. También puede iniciar varios a la vez."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: 11df91cd570730a53a9c89882d5695b168768dac
 ---
 
 Inicie un agente de programación en la carpeta que elija, con o sin un primer mensaje.
@@ -76,7 +76,11 @@ Hermes, Pi y Grok Build trabajan en una sola carpeta. Si selecciona Hermes o Pi 
 
 ## Trabajar sin un proyecto {#work-without-a-project}
 
-Una carpeta Scratch es una carpeta nueva y vacía que LeapMux crea para un agente. Abra la lista de carpetas del lanzador y seleccione **Use Scratch Folder**. Esto deselecciona las carpetas que había elegido. Si había añadido carpetas o cambiado el modo de Git, un mensaje ofrece **Undo**.
+Una carpeta Scratch es una carpeta nueva que LeapMux crea para un agente. Abra la lista de carpetas del lanzador y seleccione **Use Scratch Folder**. Esto deselecciona las carpetas que había elegido. Si había añadido carpetas o cambiado el modo de Git, un mensaje ofrece **Undo**.
+
+LeapMux reconoce la carpeta por el archivo `.leapmux/scratch-token`. El contenido del archivo es distinto del ID de la carpeta. Fuera de Git, [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) apunta al directorio local `.leapmux` de la carpeta. Si una herramienta necesita una carpeta vacía, cree una subcarpeta para esa herramienta.
+
+Si elimina `.leapmux`, también elimina el token, los planes y los archivos subidos. Para borrar los archivos temporales, elimine solo `.leapmux/tmp`. El token se conserva.
 
 Los archivos permanecen en esa máquina después de cerrar el agente, y también después de eliminar su espacio de trabajo. Para volver a encontrarlos, haga clic en **View Folders** en el mensaje que aparece al cerrar el agente, o seleccione **Previous Scratch Folders** en la lista de carpetas. LeapMux nunca elimina estos archivos. Elimine usted la carpeta cuando ya no la necesite.
 

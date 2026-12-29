@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -34,8 +35,31 @@ func (lookup *launchSelectionLookup) QueryRowContext(ctx context.Context, query 
 	return lookup.DBTX.QueryRowContext(ctx, query, args...)
 }
 
-func replaceLaunchDirectory(path, original string) error {
+// Windows allows moving a directory held with delete sharing, but refuses
+// to move its parent. Move the held descendants out first and put them
+// back in the original tree before copying or inspecting it.
+func moveGuardedTestDirectory(path, original string, descendants ...string) error {
+	if runtime.GOOS != "windows" {
+		return os.Rename(path, original)
+	}
+	for _, child := range descendants {
+		if err := os.Rename(filepath.Join(path, child), original+"-"+filepath.Base(child)); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(path, original); err != nil {
+		return err
+	}
+	for _, child := range descendants {
+		if err := os.Rename(original+"-"+filepath.Base(child), filepath.Join(original, child)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func replaceLaunchDirectory(path, original string, descendants ...string) error {
+	if err := moveGuardedTestDirectory(path, original, descendants...); err != nil {
 		return err
 	}
 	return os.CopyFS(path, os.DirFS(original))
@@ -169,11 +193,11 @@ func TestScratchLaunchRejectsCopyDuringSavedLookup(t *testing.T) {
 			svc.Queries = db.New(&launchSelectionLookup{DBTX: svc.DB, beforeRead: func() {
 				row, err := db.New(svc.DB).GetAgentByID(ctx, tab)
 				if err == nil {
-					path := row.WorkingDir
-					if scenario != "new child" {
-						path = filepath.Join(path, scratchMetadataDir)
+					if scenario == "new child" {
+						err = replaceLaunchDirectory(row.WorkingDir, original, scratchMetadataDir)
+					} else {
+						err = replaceLaunchDirectory(filepath.Join(row.WorkingDir, scratchMetadataDir), original)
 					}
-					err = replaceLaunchDirectory(path, original)
 				}
 				replaced <- err
 			}})

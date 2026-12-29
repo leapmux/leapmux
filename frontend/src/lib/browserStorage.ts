@@ -105,6 +105,7 @@ import {
 import { isIndexedDbAvailable } from './idb'
 import { cancelIdle, requestIdle } from './idleCallback'
 import { createLogger } from './logger'
+import { registerTestResetHook } from './testResetHooks'
 import { isCompositeWorkerKeyHex } from './workerKeyBundle'
 
 const log = createLogger('browserStorage')
@@ -1154,7 +1155,7 @@ export function hasStorageAccount(): boolean {
 }
 
 /**
- * Drop the account namespace and every listener. FOR TESTS ONLY.
+ * Drop the account namespace and its account listeners. FOR TESTS ONLY.
  *
  * Production has no path back to "no account": see `setStorageAccount`.
  */
@@ -3350,6 +3351,11 @@ export async function runCleanup(opts: { checkRegistrations: boolean } = { check
 
 /** Subscribers to another tab's committed changes. */
 const changeListeners = new Set<(storedKeys: ReadonlySet<string> | null) => void>()
+
+// Stores created without a Solid owner cannot unsubscribe on unmount.
+// Clear their listeners between tests in a shared Vitest worker. Module
+// singletons subscribe again in the afterStorageAccount phase.
+registerTestResetHook(() => changeListeners.clear())
 
 function notifyPreferenceChange(key: string): void {
   if (storedKeyFor(KEY_BROWSER_PREFS) === key) {

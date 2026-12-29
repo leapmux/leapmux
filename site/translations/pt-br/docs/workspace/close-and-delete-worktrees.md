@@ -3,7 +3,7 @@ title: "Fechar e excluir worktrees"
 description: "Decida o que acontece com o trabalho ao fechar a última aba de uma worktree do Git, exclua uma worktree sem perder commits e limpe worktrees antigas."
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 Esta página mostra o que você pode perder ao fechar ou excluir uma [worktree](/docs/workspace/worktrees-and-branches/) e como encontrar e excluir as worktrees de que você não precisa mais.
@@ -126,6 +126,12 @@ A caixa de diálogo mostra o motivo. Uma exclusão forçada não ajuda nestes ca
 ### A worktree ainda existe depois da exclusão {#the-worktree-is-still-there-after-the-deletion}
 
 O LeapMux verifica a worktree novamente depois que as abas são fechadas. Se, nesse meio-tempo, um agente fez um commit ou alterou um arquivo, o LeapMux mantém a worktree e mostra o motivo. Siga as instruções de [Limpar worktrees antigas](#clean-up-old-worktrees).
+
+Se houver aprovações demais em aberto, o Worker poderá recusar uma nova revisão. Conclua uma revisão em andamento ou deixe que ela expire. Em seguida, solicite uma nova revisão.
+
+Mantenha intactos os arquivos do diretório administrativo do Git da worktree vinculada. O Worker usa `leapmux/worktree-id` para reconhecer a worktree que você selecionou. Cada arquivo `leapmux/removal-<digest>-<suffix>` identifica uma remoção. O Worker pode preparar uma remoção sem registrar a worktree para uma aba.
+
+Se a worktree já não existir quando o Worker retomar um cancelamento que não chegou a concluir, ele manterá qualquer branch que ainda exista. Examine o branch antes de decidir se vai excluí-lo.
 
 ### A conexão falhou durante um push ou uma exclusão {#the-connection-failed-during-a-push-or-a-deletion}
 

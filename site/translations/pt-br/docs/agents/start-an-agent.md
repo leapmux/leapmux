@@ -3,7 +3,7 @@ title: "Iniciar um agente"
 description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: 11df91cd570730a53a9c89882d5695b168768dac
 ---
 
 Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
@@ -76,7 +76,11 @@ O Hermes, o Pi e o Grok Build trabalham com apenas uma pasta. Se você seleciona
 
 ## Trabalhar sem um projeto {#work-without-a-project}
 
-Uma pasta Scratch é uma pasta nova e vazia que o LeapMux cria para um único agente. Abra a lista de pastas do launcher e escolha **Use Scratch Folder**. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**.
+Uma pasta Scratch é uma pasta nova que o LeapMux cria para um único agente. Abra a lista de pastas do launcher e escolha **Use Scratch Folder**. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**.
+
+O LeapMux reconhece a pasta pelo arquivo `.leapmux/scratch-token`. O conteúdo do arquivo é diferente do ID da pasta. Fora do Git, [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) aponta para o diretório local `.leapmux` da pasta. Se uma ferramenta precisar de uma pasta vazia, crie uma subpasta para essa ferramenta.
+
+Ao excluir `.leapmux`, você também exclui o token, os planos e os arquivos enviados. Para limpar os arquivos temporários, remova apenas `.leapmux/tmp`. O token permanece no lugar.
 
 Os arquivos permanecem nessa máquina depois que você fecha o agente e também depois que você exclui o workspace dele. Para encontrá-los novamente, clique em **View Folders** na mensagem que aparece quando você fecha o agente ou escolha **Previous Scratch Folders** na lista de pastas. O LeapMux nunca exclui esses arquivos. Exclua a pasta você mesmo quando não precisar mais dela.
 

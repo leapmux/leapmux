@@ -3,7 +3,7 @@ title: "Workerを管理する"
 description: "スクリプトからのLeapMux Workerの登録、ファイルの保護、Workerの移動または削除、SSH接続の制御、管理者によるすべてのWorkerの一覧表示について説明します。"
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
 ---
 
 このページは、Hubを運用する人や、スクリプトでマシンを準備する人を対象としています。スクリプトからマシンを登録する方法、Workerが保持するファイル、Workerを移動または削除する方法、管理者が確認できる内容を説明します。
@@ -54,7 +54,20 @@ Workerは、次のファイルをデータディレクトリに保存します�
 | --- | --- | --- | --- |
 | `credentials.json` | Hubのアドレス、Workerのトークン、Workerの秘密鍵 | 必要。コピーを持つ人は、このWorkerになりすませます。 | 必要 |
 | `worker.db` | 会話とターミナルの出力（暗号化なし） | 必要。ソースコードやパスワードが含まれる場合があります。 | 履歴を残す場合は必要 |
+| `scratch/` | 保存されているスクラッチフォルダーとそのマーカー | 必要。個人のファイルが含まれる場合があります。 | `worker.db`および2つのマーカーと一緒に保存 |
 | `lifecycle/` | ロック | 変更しないでください。 | 不要 |
+
+WorkerはフォルダーIDを使って、データベースから該当する行を探します。全フォルダー共通のマーカー`scratch-base-id`と、フォルダーごとに生成した個別のトークンを確認します。フォルダーIDとトークンは異なります。フォルダーをバックアップしたり復元したりするときは、2つのマーカーとデータベースも一緒に扱ってください。
+
+たとえば、`--data-dir /srv/leapmux/worker`を指定して起動したスタンドアロンのWorkerは、1つのスクラッチフォルダーに対して次のファイルを保存します。
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+後からGitリポジトリを初期化しても、トークンはスクラッチフォルダーに残ります。Gitが`.leapmux/scratch-token`を未追跡ファイルとして表示する場合があります。コミットする前に、ステージ済みのファイルを確認してください。
 
 状態ディレクトリには、ログ、サービス用に保存されたフラグ、このWorkerが信頼するほかのWorkerの鍵が保存されます。デフォルトは`~/.local/state/leapmux/worker`です。登録が完了するまでの間は、秘密鍵を含む`pending-registration.json`も保存されます。
 

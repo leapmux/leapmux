@@ -122,7 +122,10 @@ func TestGitReposSupportLongWorktreeMarkerPaths(t *testing.T) {
 				git(t, dir, "config", "user.email", "test@test.com")
 				git(t, dir, "commit", "--allow-empty", "-m", "init")
 			}
-			wt := filepath.Join(t.TempDir(), strings.Repeat("w", 120))
+			// Git for Windows limits GIT_DIR even with core.longpaths.
+			// Make the removal marker cross MAX_PATH inside a shorter Git directory.
+			parent := filepath.Join(dir, ".git", "worktrees")
+			wt := filepath.Join(t.TempDir(), strings.Repeat("w", max(1, 150-len(parent))))
 			git(t, dir, "worktree", "add", "-b", "long-marker", wt)
 			gitDir := git(t, wt, "rev-parse", "--path-format=absolute", "--git-dir")
 			metadata := filepath.Join(gitDir, "leapmux")

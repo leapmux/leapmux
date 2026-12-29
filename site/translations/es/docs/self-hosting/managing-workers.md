@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: b5cfe16c4c26aa7539647a66297b4dab457ed69a
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -54,7 +54,20 @@ El Worker guarda estos archivos en su directorio de datos, que de forma predeter
 | --- | --- | --- | --- |
 | `credentials.json` | La dirección del Hub, el token del Worker y sus claves privadas | Sí. Una copia puede actuar como este Worker. | Sí |
 | `worker.db` | Las conversaciones y la salida de las terminales, sin cifrar | Sí. Pueden contener código fuente y contraseñas. | Para conservar el historial |
+| `scratch/` | Las carpetas Scratch que se conservan y sus marcadores | Sí. Las carpetas pueden contener archivos personales. | Junto con `worker.db` y ambos marcadores |
 | `lifecycle/` | Bloqueos | No lo modifique | No |
+
+El Worker usa el ID de la carpeta para localizar la fila en la base de datos. Comprueba el marcador compartido `scratch-base-id` y un token distinto que genera para cada carpeta. El ID de la carpeta y el token son diferentes. Cuando haga una copia de seguridad de las carpetas o las restaure, mantenga juntos los dos marcadores y la base de datos.
+
+Por ejemplo, un Worker independiente con `--data-dir /srv/leapmux/worker` guarda estos archivos para una carpeta Scratch.
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+Si inicializa Git más adelante, el token permanece en la carpeta Scratch. Git puede mostrar `.leapmux/scratch-token` como un archivo sin seguimiento. Revise los archivos preparados (staged) antes de confirmar los cambios.
 
 El directorio de estado, que de forma predeterminada es `~/.local/state/leapmux/worker`, contiene los logs, las opciones guardadas del servicio y las claves de otros Workers en los que confía este Worker. Mientras un registro está sin terminar, contiene también `pending-registration.json`, que incluye claves privadas.
 

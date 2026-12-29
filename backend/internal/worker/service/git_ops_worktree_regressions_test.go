@@ -717,9 +717,8 @@ func TestDirectCreationAncestorGuard(t *testing.T) {
 			dir := filepath.Join(parent, "checkout")
 			moved := filepath.Join(t.TempDir(), "original")
 			var exclude []byte
-			swap := func(path string) {
-				require.NoError(t, os.Rename(path, moved))
-				require.NoError(t, os.CopyFS(path, os.DirFS(moved)))
+			swap := func(path string, descendants ...string) {
+				require.NoError(t, replaceLaunchDirectory(path, moved, descendants...))
 			}
 			switch phase {
 			case "admission":
@@ -727,7 +726,7 @@ func TestDirectCreationAncestorGuard(t *testing.T) {
 			case "index":
 				svc.beforeGitIndexLockFn = func(string) { swap(parent) }
 			case "source":
-				svc.beforeGitIndexLockFn = func(string) { swap(repo) }
+				svc.beforeGitIndexLockFn = func(string) { swap(repo, ".git") }
 			default:
 				substitute := initRepo(t)
 				var err error
@@ -774,7 +773,9 @@ func TestGuardedWorktreeTracking(t *testing.T) {
 			svc, d, w := setupTestService(t)
 			svc.GitRepos.Stop()
 			repo := canonicalRepoDir(t)
-			dir := filepath.Join(t.TempDir(), "checkout")
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			dir := filepath.Join(parent, "checkout")
 			createAgentForPath(t, svc, "candidate", dir)
 			other := initRepo(t)
 			moved := filepath.Join(t.TempDir(), "original")
@@ -872,7 +873,7 @@ func TestRemoveGitWorktreeRejectsReplacement(t *testing.T) {
 				case "removed":
 					return
 				case "changed common directory":
-					require.NoError(t, os.Rename(repo, moved))
+					require.NoError(t, moveGuardedTestDirectory(repo, moved, ".git"))
 					require.NoError(t, os.Rename(replacement, repo))
 					originalRepo = moved
 					return

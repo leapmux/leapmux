@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: 11df91cd570730a53a9c89882d5695b168768dac
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -76,7 +76,11 @@ Hermes, Pi und Grok Build arbeiten immer nur in einem einzigen Ordner. Wenn Sie 
 
 ## Ohne Projekt arbeiten {#work-without-a-project}
 
-Ein Scratch-Ordner ist ein neuer, leerer Ordner, den LeapMux für einen Agent anlegt. Öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an.
+Ein Scratch-Ordner ist ein neuer Ordner, den LeapMux für einen Agent anlegt. Öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an.
+
+LeapMux erkennt den Ordner an der Datei `.leapmux/scratch-token`. Ihr Inhalt unterscheidet sich von der Ordner-ID. Außerhalb eines Git-Repositorys zeigt [`LEAPMUX_DIR`](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) auf das lokale Verzeichnis `.leapmux` im Scratch-Ordner. Wenn ein Tool einen leeren Ordner benötigt, legen Sie dafür einen Unterordner an.
+
+Wenn Sie `.leapmux` löschen, löschen Sie auch das Token, die Pläne und die hochgeladenen Dateien. Um die temporären Dateien zu löschen, entfernen Sie nur `.leapmux/tmp`. Das Token bleibt erhalten.
 
 Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Agent schließen, und auch, wenn Sie seinen Workspace löschen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Agents erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. LeapMux löscht diese Dateien nie. Löschen Sie den Ordner selbst, wenn Sie ihn nicht mehr benötigen.
 

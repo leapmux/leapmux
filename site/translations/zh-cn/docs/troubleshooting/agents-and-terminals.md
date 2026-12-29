@@ -3,7 +3,7 @@ title: "解决智能体与终端问题"
 description: "解决以下问题：智能体缺失、无法启动或没有响应，终端已结束，缺少 shell，以及标签页中出现“no Hub selected”错误。"
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 如果智能体或终端无法启动、没有响应，或者其行为与在您自己的 shell 中不同，请参阅本页。请在运行该智能体的机器上执行每项检查。最快的方法是使用该机器上的 LeapMux 终端标签页，但要求使用您自己的终端的步骤除外。
@@ -41,6 +41,14 @@ source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 5. 返回该智能体的标签页，在错误信息下方选择 **Restart Agent…**。
 
 标签页会保留其聊天和设置。如果智能体无法继续对话，处理方法请参阅[重启、恢复与分叉](/docs/agents/restart-and-fork/)。
+
+如果 Worker 报告所选的 Git worktree 已更改，先保留您的文件。检查 checkout 路径和所选的分支。Worker 会检查该 worktree 的 Git 管理目录中的 `leapmux/worktree-id` 文件。如果文件缺失或内容已更改，Worker 会拒绝重启标签页。确认 checkout 无误后，在新标签页中打开它。
+
+如果某个 Scratch 文件夹从列表中消失，保留原文件夹。如果标记文件缺失或已更改，Worker 就无法验证该文件夹。创建一个[新的 Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。将您的文件复制过去，包括需要保留的计划和上传的文件，但不要覆盖新文件夹中的 `.leapmux/scratch-token`。只清理 `.leapmux/tmp` 不会影响令牌。
+
+如果缺少 [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker)，已注册的 Scratch 文件夹可能不会出现在列表中。仅凭列表为空，无法判断之前是否注册过文件夹。
+
+只有确认以下两点后，才能移走基础目录。第一，Worker 首次创建 Scratch 文件夹时，还没写入标记文件就已停止。第二，此后 Worker 从未成功创建过 Scratch 文件夹。先停止 Worker。将整个 `scratch` 目录移到其他位置，保留其中的全部内容。启动 Worker，重新创建一个 Scratch 文件夹。
 
 ### 启动时间超过 5 分钟 {#the-start-takes-longer-than-five-minutes}
 

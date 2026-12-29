@@ -212,7 +212,13 @@ func TestDirectoryMarker(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, token, got)
 	require.NoError(t, os.Rename(marker, marker+"-other"))
+	entries, err := d.readEntryNames()
+	require.NoError(t, err)
+	require.Equal(t, []string{"marker-other"}, entries)
 	require.NoError(t, os.Mkdir(filepath.Join(root, "real"), 0700))
+	entries, err = d.readEntryNames()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"marker-other", "real"}, entries)
 	for _, test := range []struct{ op, name, target string }{{"open marker", "marker", "marker-other"}, {"open child", "folder", "real"}} {
 		d.hooks = &markerHooks{before: func(op, path string) error {
 			if op == test.op {

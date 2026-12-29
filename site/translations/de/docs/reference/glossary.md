@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
+source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -212,7 +212,7 @@ Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitre
 
 ### Scratch folder (Scratch-Ordner) {#scratch-folder}
 
-Ein neuer, leerer Ordner, den LeapMux für ein Experiment außerhalb eines Repositorys erstellt. Seine Dateien bleiben auf dem Rechner, auch wenn Sie den Tab schließen, und LeapMux löscht sie nie. Siehe [Einen Agent starten](/docs/agents/start-an-agent/#work-without-a-project).
+Ein neuer Ordner, den LeapMux für ein Experiment außerhalb eines Repositorys erstellt. Seine Dateien bleiben auf dem Rechner, auch wenn Sie den Tab schließen, und LeapMux löscht sie nie. Siehe [Einen Agent starten](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (Scroll-Leiste) {#scroll-rail}
 

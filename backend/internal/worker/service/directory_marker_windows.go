@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/procutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -117,16 +118,13 @@ func (d *markerDirectory) publish(name, token string, _ markerPublication) error
 	return atomicfile.CreateFileDurable(gitutil.ExtendedDirectoryPath(filepath.Join(d.path, name)), []byte(token), 0600)
 }
 
-// A new cursor on the same directory starts at the beginning.
-var reopenMarkerDirectory = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
-
+// ReOpenFile can deny access to a directory opened through NtCreateFile.
+// A fresh os.File starts enumeration with a restart query on the same handle.
 func readDirectoryNames(file *os.File) ([]string, error) {
-	h, _, err := reopenMarkerDirectory.Call(file.Fd(), directoryAccess, markerSharing, windows.FILE_FLAG_BACKUP_SEMANTICS)
-	runtime.KeepAlive(file)
-	if windows.Handle(h) == windows.InvalidHandle {
+	reader, err := procutil.DuplicateFile(file)
+	if err != nil {
 		return nil, err
 	}
-	reader := os.NewFile(h, file.Name())
 	defer func() { _ = reader.Close() }()
 	return reader.Readdirnames(-1)
 }

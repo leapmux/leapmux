@@ -3,7 +3,7 @@ title: "Probleme mit Agents und Terminals beheben"
 description: "Hilfe bei einem Agent, der fehlt, nicht startet oder nicht antwortet, einem beendeten Terminal, einer fehlenden Shell und dem Fehler „no Hub selected“ im Tab."
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 Diese Seite hilft, wenn ein Agent oder ein Terminal nicht startet, nicht antwortet oder sich anders verhält als in Ihrer eigenen Shell. Führen Sie jede Prüfung auf dem Rechner aus, auf dem der Agent läuft. Am schnellsten geht das in einem Terminal-Tab von LeapMux auf diesem Rechner, außer wenn ein Schritt Ihr eigenes Terminal verlangt.
@@ -41,6 +41,14 @@ Der Tab zeigt eine Meldung wie **Claude Code failed to start** und darunter eine
 5. Kehren Sie zum Tab des Agents zurück und wählen Sie unter dem Fehler **Restart Agent…**.
 
 Der Tab behält seinen Chat und seine Einstellungen. Die Seite [Neu starten, fortsetzen und forken](/docs/agents/restart-and-fork/) beschreibt, was zu tun ist, wenn der Agent die Unterhaltung nicht fortsetzen kann.
+
+Wenn der Worker meldet, dass sich der ausgewählte Git-Worktree geändert hat, bewahren Sie Ihre Dateien auf. Prüfen Sie den Pfad des Checkouts und den ausgewählten Branch. Der Worker prüft die Datei `leapmux/worktree-id` im Git-Verwaltungsverzeichnis des Worktrees. Fehlt die Datei oder hat sich ihr Inhalt geändert, verweigert der Worker den Neustart des Tabs. Öffnen Sie den Checkout nach der Prüfung in einem neuen Tab.
+
+Wenn ein Scratch-Ordner aus der Liste verschwindet, behalten Sie den alten Ordner. Fehlt eine Markierungsdatei oder hat sie sich geändert, kann der Worker den Ordner nicht mehr überprüfen. Erstellen Sie einen [neuen Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). Kopieren Sie Ihre Dateien einschließlich aller benötigten Pläne und hochgeladenen Dateien, ohne `.leapmux/scratch-token` im neuen Ordner zu ersetzen. Wenn Sie nur `.leapmux/tmp` löschen, bleibt das Token erhalten.
+
+Fehlt die Datei [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker), können registrierte Scratch-Ordner in der Liste fehlen. An einer leeren Liste allein erkennen Sie nicht, ob Ordner registriert wurden.
+
+Verschieben Sie das Basisverzeichnis nur, wenn Sie sicher wissen, dass der Worker beim Anlegen des ersten Scratch-Ordners vor dem Schreiben der Markierungsdatei stoppte und kein späterer Versuch erfolgreich war. Stoppen Sie den Worker. Verschieben Sie das gesamte Verzeichnis `scratch` an einen anderen Ort und bewahren Sie den Inhalt auf. Starten Sie den Worker und legen Sie erneut einen Scratch-Ordner an.
 
 ### Der Start dauert länger als fünf Minuten {#the-start-takes-longer-than-five-minutes}
 

@@ -688,6 +688,16 @@ func TestEnsureExcludedInCommonDir(t *testing.T) {
 			t.Parallel()
 			repo := testutil.NewGitRepo(t)
 			common := filepath.Join(repo, ".git")
+			// Windows refuses to rename a directory containing an open
+			// exclude.lock. Replace the junction to that directory while
+			// the lock is held, so the original directory stays open.
+			lockedJunction := runtime.GOOS == "windows" && swap >= 3
+			if lockedJunction {
+				link := filepath.Join(t.TempDir(), "common")
+				out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, common).CombinedOutput()
+				require.NoError(t, err, "%s", out)
+				common = link
+			}
 			held, err := gitutil.OpenDirectoryGuard(common)
 			require.NoError(t, err)
 			defer func() { _ = held.Close() }()
@@ -695,7 +705,11 @@ func TestEnsureExcludedInCommonDir(t *testing.T) {
 			verify := func() error {
 				calls++
 				if calls == swap {
-					require.NoError(t, os.Rename(common, filepath.Join(t.TempDir(), "old")))
+					if lockedJunction {
+						require.NoError(t, os.Remove(common))
+					} else {
+						require.NoError(t, os.Rename(common, filepath.Join(t.TempDir(), "old")))
+					}
 					require.NoError(t, os.Mkdir(common, 0700))
 				}
 				return held.Verify()
@@ -703,6 +717,7 @@ func TestEnsureExcludedInCommonDir(t *testing.T) {
 			err = EnsureExcludedInCommonDir(common, verify)
 			if swap != 0 {
 				require.Error(t, err)
+				require.Equal(t, swap, calls)
 				entries, err := os.ReadDir(common)
 				require.NoError(t, err)
 				require.Empty(t, entries)

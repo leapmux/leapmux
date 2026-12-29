@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
+source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -212,7 +212,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Scratch folder(스크래치 폴더) {#scratch-folder}
 
-저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 빈 폴더입니다. 폴더의 파일은 탭을 닫은 뒤에도 컴퓨터에 남으며, LeapMux가 이 파일을 삭제하는 경우는 없습니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
+저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 폴더입니다. 폴더의 파일은 탭을 닫은 뒤에도 컴퓨터에 남으며, LeapMux가 이 파일을 삭제하는 경우는 없습니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
 
 ### Scroll rail(스크롤 레일) {#scroll-rail}
 

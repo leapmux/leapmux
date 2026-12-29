@@ -349,11 +349,12 @@ func TestSourceGuardBeforeGitMutation(t *testing.T) {
  BEGIN INSERT INTO mutations VALUES(NEW.tab_id); END`)
 			require.NoError(t, err)
 			original := filepath.Join(t.TempDir(), "original")
-			swap := func() error {
-				if err := os.Rename(repo, original); err != nil {
-					return err
+			swap := func() {
+				// Returning a fixture error from PublishTab would make the
+				// creation coordinator retry publication indefinitely.
+				if err := replaceLaunchDirectory(repo, original, ".git"); err != nil {
+					t.Errorf("replace the guarded repository: %v", err)
 				}
-				return os.CopyFS(repo, os.DirFS(original))
 			}
 			setup := createBranchSetup("topic", "")
 			if mode == "checkout" {
@@ -367,17 +368,13 @@ func TestSourceGuardBeforeGitMutation(t *testing.T) {
 			svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 				starts.Add(1)
 				if mode == "rollback" {
-					if err := swap(); err != nil {
-						return nil, err
-					}
+					swap()
 				}
 				return nil, errors.New("controlled failure")
 			}
 			svc.PublishTab = func(ctx context.Context, req *pb.TabPublication) (*pb.PublishTabResponse, error) {
 				if mode != "rollback" {
-					if err := swap(); err != nil {
-						return nil, err
-					}
+					swap()
 				}
 				return fixturePublishTab(ctx, req)
 			}

@@ -217,7 +217,7 @@ func TestReviewedHeadChange(t *testing.T) {
 func substituteCommonRepository(t *testing.T, repo string, checkedOut bool) {
 	t.Helper()
 	original := filepath.Join(t.TempDir(), "original")
-	require.NoError(t, os.Rename(repo, original))
+	require.NoError(t, moveGuardedTestDirectory(repo, original, ".git"))
 	run(t, filepath.Dir(repo), "git", "clone", "--no-local", original, repo)
 	testutil.PinGitTestConfig(t, repo)
 	run(t, repo, "git", "branch", "topic", "HEAD")
@@ -296,7 +296,7 @@ func TestWorktreeBranchGuard(t *testing.T) {
 
 func TestWorktreeBranchGuardAfterRefWrite(t *testing.T) {
 	t.Parallel()
-	repo := initRepo(t)
+	repo := canonicalRepoDir(t)
 	run(t, repo, "git", "branch", "topic")
 	tip := headCommitOf(t, repo)
 	common, err := openRemovalCommon(filepath.Join(repo, ".git"))
