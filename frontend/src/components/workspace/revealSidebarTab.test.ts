@@ -435,29 +435,62 @@ describe('isTabPlacementSettling', () => {
     const terminal: Tab = { ...location, type: TabType.TERMINAL, id: 't1', status: TerminalStatus.READY }
     const agent: Tab = { ...location, type: TabType.AGENT, id: 'a1', agentStatus: AgentStatus.ACTIVE }
 
-    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(true)
-    expect(isTabPlacementSettling(agent, store, online, true)).toBe(true)
-    expect(isTabPlacementSettling({ ...terminal, gitToplevel: location.workingDir }, store, online, true)).toBe(true)
-    expect(isTabPlacementSettling(terminal, store, offline, true)).toBe(false)
-    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.EXITED }, store, online, true)).toBe(false)
-    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.STARTUP_FAILED }, store, online, true)).toBe(false)
-    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.STARTUP_FAILED }, store, online, true)).toBe(false)
-    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.INACTIVE }, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling(terminal, store, online, 'feat')).toBe(true)
+    expect(isTabPlacementSettling(agent, store, online, 'feat')).toBe(true)
+    expect(isTabPlacementSettling({ ...terminal, gitToplevel: location.workingDir }, store, online, 'feat')).toBe(true)
+    expect(isTabPlacementSettling(terminal, store, offline, 'feat')).toBe(false)
+    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.EXITED }, store, online, 'feat')).toBe(false)
+    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.STARTUP_FAILED }, store, online, 'feat')).toBe(false)
+    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.STARTUP_FAILED }, store, online, 'feat')).toBe(false)
+    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.INACTIVE }, store, online, 'feat')).toBe(false)
 
     const key = repoKey('w1', location.workingDir)
     store.upsert(key, { workerId: 'w1', errorHint: 'Git could not inspect the worktree.' })
-    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(false)
-    expect(isTabPlacementSettling(agent, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling(terminal, store, online, 'feat')).toBe(false)
+    expect(isTabPlacementSettling(agent, store, online, 'feat')).toBe(false)
     store.upsert(key, { errorHint: '' })
-    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(true)
+    expect(isTabPlacementSettling(terminal, store, online, 'feat')).toBe(true)
     store.upsert(key, {
       workerId: 'w1',
       toplevel: location.workingDir,
       branch: 'feat',
       isWorktree: true,
     })
-    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(false)
-    expect(isTabPlacementSettling(agent, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling(terminal, store, online, 'feat')).toBe(false)
+    expect(isTabPlacementSettling(agent, store, online, 'feat')).toBe(false)
+  })
+
+  it('waits for a new branch when an enclosing or previous checkout is cached', () => {
+    const store = createRepoGitStore()
+    const tab: Tab = {
+      type: TabType.AGENT,
+      id: 'agent',
+      workerId: 'w',
+      workspaceId: 'ws',
+      workingDir: '/repo/topic',
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    store.upsert(repoKey('w', '/repo'), { workerId: 'w', toplevel: '/repo', branch: 'main' })
+    expect(isTabPlacementSettling(tab, store, online, 'feat')).toBe(true)
+    const key = repoKey('w', '/repo/topic')
+    store.upsert(key, { workerId: 'w', toplevel: '/repo/topic', branch: 'old', isWorktree: true })
+    expect(isTabPlacementSettling(tab, store, online, 'feat')).toBe(true)
+    store.upsert(key, { branch: 'feat' })
+    expect(isTabPlacementSettling(tab, store, online, 'feat')).toBe(false)
+  })
+
+  it('finishes after a negative Git probe without a diagnostic', () => {
+    const store = createRepoGitStore()
+    const tab: Tab = {
+      type: TabType.TERMINAL,
+      id: 'terminal',
+      workerId: 'w',
+      workspaceId: 'ws',
+      workingDir: '/topic',
+      status: TerminalStatus.READY,
+    }
+    store.upsert(repoKey('w', '/topic'), { workerId: 'w', gitStatusSeen: true, errorHint: '' })
+    expect(isTabPlacementSettling(tab, store, online, 'feat')).toBe(false)
   })
 
   it('does not wait when the tab worker is offline or disconnected', () => {

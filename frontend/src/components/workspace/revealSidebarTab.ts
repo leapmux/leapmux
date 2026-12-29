@@ -6,7 +6,7 @@ import { createEffect, onCleanup } from 'solid-js'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createRafCoalescer } from '~/lib/rafCoalesce'
-import { repoGitView } from '~/stores/repoGit'
+import { repoGitView, repoKey } from '~/stores/repoGit'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { createSidebarScrollReveal } from './revealWorkspaceRow'
 import { isPendingCandidateTab } from './workspaceTabTree.model'
@@ -48,19 +48,25 @@ export function isTabPlacementSettling(
   tab: Tab,
   store: RepoGitStore,
   resolvePendingReason?: (workerId: string) => PendingReason,
-  expectsWorktree = false,
+  expectedWorktreeBranch?: string,
 ): boolean {
   if (tab.workerId && resolvePendingReason && resolvePendingReason(tab.workerId) !== 'loading')
     return false
   // Startup can finish before the Worker publishes the Git probe. Even
   // the toplevel alone cannot place a new branch in alphabetical order.
-  if (expectsWorktree) {
+  if (expectedWorktreeBranch) {
     if (isTerminalTab(tab) && (tab.status === TerminalStatus.EXITED || tab.status === TerminalStatus.STARTUP_FAILED))
       return false
     if (isAgentTab(tab) && (tab.agentStatus === AgentStatus.INACTIVE || tab.agentStatus === AgentStatus.STARTUP_FAILED))
       return false
-    const git = repoGitView(tab, store)
-    return !git.errorHint && !git.isGitRepo
+    if (!tab.workerId || !tab.workingDir)
+      return true
+    // The normal view can borrow a parent checkout. Only the new
+    // checkout can confirm its branch and final position.
+    const git = store.get(repoKey(tab.workerId, tab.workingDir))
+    if (git?.errorHint || (git?.gitStatusSeen && !git.toplevel))
+      return false
+    return git?.toplevel !== tab.workingDir || git.branch !== expectedWorktreeBranch
   }
   if (tab.gitToplevel || repoGitView(tab, store).toplevel)
     return false

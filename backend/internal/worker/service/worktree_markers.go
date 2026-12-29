@@ -58,7 +58,7 @@ func ensureWorktreeMarkers(admin *markerDirectory) (*markerDirectory, error) {
 		return markers, err
 	}
 	markers, err = admin.mkdir(worktreeMarkerDirName)
-	if errors.Is(err, os.ErrExist) {
+	if markerCollisionOnly(err) {
 		return openWorktreeMarkers(admin)
 	}
 	return markers, err
@@ -75,7 +75,7 @@ func readGitPointer(parent *markerDirectory, name, prefix string) (string, error
 		return "", err
 	}
 	raw, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), prefix)
-	if !ok || raw == "" || !utf8.ValidString(raw) || strings.ContainsAny(raw, "\r\n\x00") {
+	if !ok || raw == "" || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return "", errSelectedWorktreeChanged
 	}
 	path := filepath.FromSlash(raw)
@@ -231,6 +231,10 @@ func verifyWorktreeRegistrationWithMarkers(paths checkoutPaths, token string, op
 		return errSelectedWorktreeChanged
 	}
 	actual, err := readWorktreeRegistration(paths, openMarkers)
+	return checkRegistrationToken(token, actual, err)
+}
+
+func checkRegistrationToken(token, actual string, err error) error {
 	if err != nil || actual != token {
 		return errors.Join(errSelectedWorktreeChanged, err)
 	}
@@ -249,12 +253,4 @@ func readWorktreeRegistration(paths checkoutPaths, openMarkers func(*markerDirec
 	}
 	defer markers.close()
 	return readDirectoryMarker(markers, worktreeRegistrationMarker)
-}
-
-func verifyWorktreeRegistrationMarker(markers *markerDirectory, token string) error {
-	actual, err := readDirectoryMarker(markers, worktreeRegistrationMarker)
-	if err != nil || actual != token {
-		return errors.Join(errSelectedWorktreeChanged, err)
-	}
-	return nil
 }

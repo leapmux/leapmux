@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -1064,7 +1065,15 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		opts.Rows = rows
 	}
 
-	startErr := svc.startTerminal(ctx, opts, outputFn, exitFn, func() error {
+	startErr := func() error {
+		start := svc.startTerminalFn
+		if start == nil {
+			var err error
+			start, err = svc.terminalProcessLauncher(ctx, terminalID)
+			if err != nil {
+				return err
+			}
+		}
 		if err := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx); err != nil {
 			return err
 		}
@@ -1073,19 +1082,12 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 				return err
 			}
 		}
-		if err := svc.verifyCreatedGitBeforeLaunch(ctx, gm); err != nil {
+		if err := svc.prepareTerminalLaunch(ctx, &opts, h); err != nil {
 			gm.Rollback.CreatedWorktree = nil
 			return err
 		}
-		if err := h.launchDirectories.verify(); err != nil {
-			return err
-		}
-		if err := h.destinationGuards.verify(); err != nil {
-			gm.Rollback.CreatedWorktree = nil
-			return errors.Join(errSelectedWorktreeChanged, err)
-		}
-		return nil
-	})
+		return start(ctx, opts, outputFn, exitFn)
+	}()
 
 	closedDuringSpawn, archivedDuringSpawn := svc.readInitialTerminalMetadata(terminalID, spawnInfo.IsQuake, startErr == nil)
 	switch svc.TerminalStartup.interruptionOf(h, closedDuringSpawn, archivedDuringSpawn) {
@@ -1215,10 +1217,7 @@ func (svc *Service) runTerminalRestart(
 	svc.TerminalStartup.setMessage(terminalID, shellMsg)
 	svc.broadcastTerminalStarting(terminalID, shellMsg, gs)
 
-	startErr := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, opts.WorkingDir)
-	if startErr == nil {
-		startErr = h.destinationGuards.verify()
-	}
+	startErr := svc.prepareTerminalLaunch(ctx, &opts, h)
 	if startErr == nil {
 		startErr = svc.Terminals.RestartTerminal(ctx, opts, fallbackOffset, outputFn, exitFn)
 	}
@@ -1858,4 +1857,31 @@ func (svc *Service) clearTerminalBellCoalesce(terminalID string) {
 	svc.terminalBellMu.Lock()
 	delete(svc.lastBellAt, terminalID)
 	svc.terminalBellMu.Unlock()
+}
+
+// Keep the same proof across exclusion, shell setup and PTY dispatch.
+func (svc *Service) prepareTerminalLaunch(ctx context.Context, opts *terminal.Options, h *startupEntry) error {
+	selection, err := svc.tabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir)
+	if err != nil {
+		return err
+	}
+	v := &launch.Verification{}
+	if selection != nil {
+		v = selection.launchVerification()
+	}
+	registration := v.VerifyDirectories
+	v.VerifyDirectories = func() error {
+		if err := h.launchDirectories.verify(); err != nil {
+			return err
+		}
+		if err := h.destinationGuards.verify(); err != nil {
+			return errors.Join(errSelectedWorktreeChanged, err)
+		}
+		if registration != nil {
+			return registration()
+		}
+		return nil
+	}
+	opts.LaunchVerification = v
+	return v.VerifyDirectories()
 }

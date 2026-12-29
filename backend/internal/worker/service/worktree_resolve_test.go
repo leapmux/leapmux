@@ -452,3 +452,18 @@ func TestTabCreationRefusesChangedWorktreeSelection(t *testing.T) {
 	require.Zero(t, countAgentRows(t, svc))
 	require.Zero(t, countTerminalRows(t, svc))
 }
+
+func TestResolveGitWorktreeCase(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	parent := t.TempDir()
+	path, other := filepath.Join(parent, "topic"), filepath.Join(parent, "Topic")
+	run(t, repo, "git", "worktree", "add", "-b", "topic", path)
+	if _, err := os.Stat(other); err == nil {
+		t.Skip("the volume folds case")
+	}
+	run(t, repo, "git", "worktree", "add", "--force", other, "topic")
+	_, _, err := svc.resolveGitWorktree(t.Context(), repo, branchWorktreeSelector("topic"))
+	require.ErrorIs(t, err, errGitWorktreeAmbiguous)
+}

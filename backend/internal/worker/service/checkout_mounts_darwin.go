@@ -27,6 +27,9 @@ func readCheckoutMounts(top string) (checkoutMounts, error) {
 		return checkoutMounts{}, err
 	}
 	return checkoutMounts{checkDirectory: func(path string, entry fs.DirEntry) error {
+		if path == root {
+			return errCheckoutBoundary
+		}
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}

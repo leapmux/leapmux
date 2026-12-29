@@ -52,10 +52,10 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 	if err := moveMarkerDirectoryNoReplace(parent, stage, name); err != nil {
 		defer child.close()
 		if verifyErr := child.verify(); verifyErr != nil {
-			return nil, fmt.Errorf("cannot verify the private marker directory after a failed move (%v): %w", err, verifyErr)
+			return nil, fmt.Errorf("cannot verify the private marker directory after a failed move (%w): %w", err, verifyErr)
 		}
 		if cleanupErr := d.unlinkDirectory(stage); cleanupErr != nil {
-			return nil, fmt.Errorf("cannot remove the private marker directory after a failed move (%v): %w", err, cleanupErr)
+			return nil, fmt.Errorf("cannot remove the private marker directory after a failed move (%w): %w", err, cleanupErr)
 		}
 		return nil, err
 	}
@@ -90,10 +90,10 @@ func (d *markerDirectory) syncMarkerFile(file *os.File, name string) error {
 	return file.Sync()
 }
 
-func (d *markerDirectory) publish(name, token string) (result error) {
+func (d *markerDirectory) publish(name, token string, mode markerPublication) (result error) {
 	// Scratch has one writer and never adopts an existing folder marker.
 	// Git registrations can race, so expose only a completely synced file.
-	private := name != scratchBaseMarker && name != scratchFolderMarker
+	private := mode == stagedMarker
 	entry := name
 	if private {
 		entry = ".pending-" + id.Generate()

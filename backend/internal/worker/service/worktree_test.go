@@ -29,7 +29,7 @@ func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 			common, err := gitutil.OpenDirectoryGuard(filepath.Join(repo, ".git"))
 			require.NoError(t, err)
 			defer func() { _ = common.Close() }()
-			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, "topic", tip)
+			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, "topic", tip, func(commitLoss) bool { return false })
 			require.NotNil(t, cleanup)
 			assert.Equal(t, "topic", cleanup.GetBranchName())
 			assert.Empty(t, cleanup.GetDeletedCommit())
@@ -120,7 +120,7 @@ func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 			common, err := gitutil.OpenDirectoryGuard(filepath.Join(repo, ".git"))
 			require.NoError(t, err)
 			defer func() { _ = common.Close() }()
-			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, branch, commit)
+			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, branch, commit, func(commitLoss) bool { return false })
 
 			if tc.absent {
 				assert.Nil(t, cleanup)
@@ -318,4 +318,80 @@ func canConfirmMissingBranch(t *testing.T, repo string) bool {
 	_, err := gitutil.Output(t.Context(), repo, "show-ref", "--exists", "--", "refs/heads/absent-probe")
 	exit := nativeGitExit(err)
 	return exit != nil && exit.ExitCode() == 2
+}
+
+func TestAutomaticRollbackLateIgnored(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("ignored.txt\n"), 0600))
+	wt := createWorktreeForTest(t, svc, repo, "topic")
+	file := filepath.Join(wt.WorkingDir, "ignored.txt")
+	written := false
+	svc.worktreeLifecycle.mounts = func(top string) (checkoutMounts, error) {
+		m, err := readCheckoutMounts(top)
+		if err == nil && !written && top == wt.WorkingDir {
+			info, probeErr := queryGitPathInfo(t.Context(), top)
+			require.NoError(t, probeErr)
+			pending, err := filepath.Glob(filepath.Join(info.GitDir, worktreeMarkerDirName, removalMarkerPrefix+"*"))
+			require.NoError(t, err)
+			if len(pending) > 0 {
+				require.NoError(t, os.WriteFile(file, []byte("keep"), 0600))
+				written = true
+			}
+		}
+		return m, err
+	}
+	svc.rollbackGitMode(wt)
+	require.True(t, written)
+	require.FileExists(t, file)
+	require.True(t, localBranchExists(t, repo, "topic"))
+}
+
+func TestBranchCleanupRecountsAfterRemoval(t *testing.T) {
+	t.Parallel()
+	svc, wt, _, key := nativeRemovalFixture(t)
+	run(t, wt.WorktreePath, "git", "commit", "--allow-empty", "-m", "unique")
+	run(t, wt.WorktreePath, "git", "branch", "backup")
+	identity, err := svc.captureWorktreeRemovalIdentity(t.Context(), wt, key)
+	require.NoError(t, err)
+	journal := &swapAfterRemoval{swap: func() { run(t, wt.RepoRoot, "git", "branch", "-D", "backup") }}
+	journal.identity = identity
+	result, err := svc.removeWorktreeFromDiskRecorded(t.Context(), wt, journal, ownedTabKey{})
+	require.NoError(t, err)
+	require.NoDirExists(t, wt.WorktreePath)
+	require.True(t, localBranchExists(t, wt.RepoRoot, "topic"))
+	require.NotEmpty(t, result.GetKeptReason())
+	require.Empty(t, result.GetDeletedCommit())
+}
+
+func TestRemoveGitWorktreeKeepsForeignRow(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	dir := addLinkedWorktree(t, repo, "topic")
+	other := canonicalRepoDir(t)
+	prior, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{ID: "prior", WorktreePath: dir, RepoRoot: other, RepoGitDir: filepath.Join(other, ".git"), BranchName: "topic"})
+	require.NoError(t, err)
+	removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+	require.NoDirExists(t, dir)
+	current, err := svc.Queries.GetWorktreeByID(t.Context(), prior.ID)
+	require.NoError(t, err)
+	require.False(t, current.DeletedAt.Valid)
+}
+
+func TestTrackingRejectsEnclosing(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	nested := filepath.Join(repo, "nested")
+	require.NoError(t, os.Mkdir(nested, 0700))
+	common := filepath.Join(repo, ".git")
+	stale, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{ID: "stale", WorktreePath: nested, RepoRoot: repo, RepoGitDir: common, BranchName: "old"})
+	require.NoError(t, err)
+	_, err = verifyTrackedWorktree(t.Context(), svc.Queries, stale, nested, common, currentBranchName(t, repo))
+	require.Error(t, err)
+	current, err := svc.Queries.GetWorktreeByID(t.Context(), stale.ID)
+	require.NoError(t, err)
+	require.Equal(t, "old", current.BranchName)
 }

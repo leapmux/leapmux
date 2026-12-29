@@ -35,6 +35,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	launchcheck "github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 	"github.com/leapmux/leapmux/util/validate"
@@ -2204,10 +2205,8 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 				}
 			}
 			if created := gm.CreatedGitIdentity; created != nil {
-				selection := selectedWorktreeIdentity{
-					Path: gm.WorkingDir, GitDir: created.GitDir, CommonDir: created.CommonDir, RegistrationToken: created.RegistrationToken,
-				}
-				opts.LaunchVerification = &agent.LaunchVerification{
+				selection := created.selection(gm.WorkingDir)
+				opts.LaunchVerification = &launchcheck.Verification{
 					GitCommonDir: created.CommonDir,
 					VerifyDirectories: func() error {
 						err := verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
@@ -2216,7 +2215,7 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 						}
 						return err
 					},
-					VerifyWorktree: func(ctx context.Context) error {
+					VerifyDestination: func(ctx context.Context) error {
 						_, err := selection.read(ctx)
 						if err != nil {
 							gm.Rollback.CreatedWorktree = nil
@@ -2461,7 +2460,7 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked, nil)
+		confirmed, launched, launchErr := svc.restartAgentLocked(hold.launchContext(), fallback, opts, sink)
 		if launchErr == nil {
 			hold.keepContext()
 		}
@@ -3531,7 +3530,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked, nil)
+		confirmed, launched, launchErr := svc.restartAgentLocked(hold.launchContext(), current, agentOpts, sink)
 		if launchErr != nil {
 			launchErr = svc.classifyHoldLaunchError(hold.handle, launchErr)
 			rowUnavailable = isLaunchRowUnavailableError(launchErr)
@@ -4110,6 +4109,12 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	guards, err := svc.guardSavedAgentDestination(bgCtx(), svc.RegisteredBy(), dbAgent)
+	if err != nil {
+		return nil, err
+	}
+	defer guards.close()
+
 	// Broadcast STARTING so frontends gate the thinking indicator and
 	// startup panel correctly while the process is bouncing. Without this,
 	// an agent whose status was non-ACTIVE before /clear (e.g. INACTIVE
@@ -4168,7 +4173,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 			return nil, sourceErr
 		}
 		sink.ClearGoal(false)
-		return svc.mintAndLaunch(launchCtx, "clear", launchOptions, sink, svc.startAgent)
+		return svc.mintAndLaunch(launchCtx, "clear", launchOptions, sink, svc.guardedAgentLauncher(guards, svc.agentLauncher()))
 	}()
 	if err != nil {
 		slog.Error("clear context: failed to restart agent", "agent_id", agentID, "error", err)
@@ -4896,6 +4901,12 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 	if err != nil {
 		return "", err
 	}
+	guards, err := svc.guardSavedAgentDestination(bgCtx(), svc.RegisteredBy(), dbAgent)
+	if err != nil {
+		return "", err
+	}
+	defer guards.close()
+
 	// Hold the startup before the stop, and announce the outcome after the entry
 	// is back.
 	hold := svc.holdRelaunch(agentID, dbAgent.AgentProvider)
@@ -4918,9 +4929,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 		contracts.NotificationFieldPlanFilePath: dbAgent.PlanFilePath,
 	})
 
-	// Restart agent with plan content. Use svc.startAgent — the
-	// test-injectable wrapper that forwards to svc.Agents.StartAgent in
-	// production — so unit tests can stub the restart out.
+	// Restart the agent with the plan in a fresh session.
 	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	// Plan execution leaves plan mode, and takes the target permission mode when the
 	// approval states one (e.g. acceptEdits). applyDBSettingsToAgentOptions populated a
@@ -4936,7 +4945,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 			return nil, sourceErr
 		}
 		sink.ClearGoal(false)
-		return svc.mintAndLaunch(hold.launchContext(), "restart", launchOptions, sink, svc.startAgent)
+		return svc.mintAndLaunch(hold.launchContext(), "restart", launchOptions, sink, svc.guardedAgentLauncher(guards, svc.agentLauncher()))
 	}()
 	if err != nil {
 		err = svc.classifyHoldLaunchError(hold.handle, err)

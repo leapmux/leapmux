@@ -45,10 +45,12 @@ func TestTerminalLaunchRejectsCheckoutCopiedDuringSavedLookup(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []struct {
 		name   string
+		plain  bool
 		create bool
 		stub   bool
 	}{
 		{name: "selected", stub: true},
+		{name: "plain", plain: true, stub: true},
 		{name: "created", create: true, stub: true},
 		{name: "created with real launcher", create: true},
 	} {
@@ -63,7 +65,11 @@ func TestTerminalLaunchRejectsCheckoutCopiedDuringSavedLookup(t *testing.T) {
 			const branch = "topic"
 			path := expectedWorktreePath(t, repo, branch)
 			gitSetup := createWorktreeSetup(branch, "")
-			if !scenario.create {
+			if scenario.plain {
+				path = t.TempDir()
+				repo = path
+				gitSetup = nil
+			} else if !scenario.create {
 				path = addLinkedWorktree(t, repo, branch)
 				gitSetup = useWorktreePathSetup(path)
 			}
@@ -93,6 +99,10 @@ func TestTerminalLaunchRejectsCheckoutCopiedDuringSavedLookup(t *testing.T) {
 			require.False(t, svc.Terminals.IsRunning(terminalID))
 			row, err := svc.Queries.GetTerminal(ctx, terminalID)
 			require.NoError(t, err)
+			if scenario.plain {
+				require.Contains(t, row.StartupError, "changed")
+				return
+			}
 			require.Contains(t, row.StartupError, "the selected Git worktree changed")
 			require.FileExists(t, filepath.Join(original, ".git"))
 			require.FileExists(t, filepath.Join(path, ".git"))
@@ -266,4 +276,120 @@ func TestEnqueueAgentInputRejectsDirectoryCopyDuringColdMint(t *testing.T) {
 			require.False(t, svc.Agents.HasAgent(tab))
 		})
 	}
+}
+
+func TestCreatedWorktreeKeepsRegistration(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := manualRestartFixture(t)
+	svc.GitRepos.Stop()
+	repo := canonicalRepoDir(t)
+	const tab = "created-restart"
+	w := newTestWriter()
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent(tab), WorkingDir: repo, GitSetup: createWorktreeSetup("new-topic", ""), AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}, w)
+	requireNoRejection(t, w)
+	svc.AgentStartup.WaitForInFlight()
+	require.Equal(t, 1, starts.count())
+	require.True(t, svc.Agents.StopAndWaitAgent(tab))
+	path := requireAgentRow(t, svc, tab).WorkingDir
+	info, err := queryGitPathInfo(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(info.GitDir, worktreeMarkerDirName, worktreeRegistrationMarker)))
+	_, err = svc.restartAgent(t.Context(), &pb.RestartAgentRequest{AgentId: tab})
+	require.ErrorIs(t, err, errSelectedWorktreeChanged)
+	require.Equal(t, 1, starts.count())
+	snapshot := svc.prepareTabClose(t.Context(), pb.TabType_TAB_TYPE_AGENT, tab, svc.RegisteredBy().String(), pb.WorktreeAction_WORKTREE_ACTION_REMOVE, func() {})
+	require.Equal(t, pb.WorktreeAction_WORKTREE_ACTION_KEEP, snapshot.Action)
+	require.Nil(t, snapshot.RemovalIdentity)
+}
+
+func TestAgentRelaunchRejectsCopy(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"clear", "plan", "settings", "startup settings", "additional", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ipc := &guardedAgentMint{}
+			svc, d, starts := manualRestartFixture(t, withRemoteIPC(ipc))
+			const tab = "relaunch"
+			w := newTestWriter()
+			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}
+			if mode == "ordinary" || mode == "additional" {
+				request.Scratch = false
+				request.WorkingDir = t.TempDir()
+			}
+			if mode == "additional" {
+				request.AdditionalDirs = []string{t.TempDir()}
+			}
+			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, request, w)
+			requireNoRejection(t, w)
+			svc.AgentStartup.WaitForInFlight()
+			require.Equal(t, 1, starts.count())
+			row := requireAgentRow(t, svc, tab)
+			saved := filepath.Join(t.TempDir(), "original")
+			swapped := make(chan error, 1)
+			ipc.replace = func(path string) {
+				if request.Scratch {
+					path = filepath.Join(path, scratchMetadataDir)
+				}
+				if mode == "additional" {
+					path = request.AdditionalDirs[0]
+				}
+				swapped <- replaceLaunchDirectory(path, saved)
+			}
+			switch mode {
+			case "clear":
+				_, _ = svc.prepareClearContext(tab)
+			case "plan":
+				_ = svc.initiatePlanExecutionRestart(tab, "")
+			case "settings":
+				svc.applySettingsViaRestart(row, OptionMap{agent.OptionIDModel: "new"}, parseOptions(row.Options), nil)
+			case "startup settings":
+				roots, err := storedAgentDirectories(row)
+				require.NoError(t, err)
+				svc.relaunchForStartupSettingsChange(tab, row.AgentProvider, svc.launchOptionsForAgent(row, roots), row)
+			default:
+				_, _ = svc.restartAgent(t.Context(), &pb.RestartAgentRequest{AgentId: tab})
+			}
+			require.NoError(t, testutil.Receive(t, swapped, "directory substitution"))
+			require.Equal(t, 1, starts.count())
+		})
+	}
+}
+
+func TestScratchDispatchRejectsTokenLoss(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := manualRestartFixture(t)
+	start := svc.startAgentFn
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		if err := os.Remove(filepath.Join(opts.WorkingDir, scratchMetadataDir, scratchFolderMarker)); err != nil {
+			return nil, err
+		}
+		return start(ctx, opts, sink)
+	}
+	w := newTestWriter()
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("token-loss"), Scratch: true, AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}, w)
+	requireNoRejection(t, w)
+	svc.AgentStartup.WaitForInFlight()
+	require.Zero(t, starts.count())
+	require.Contains(t, requireAgentRow(t, svc, "token-loss").StartupError, "Scratch")
+}
+
+func TestInputRouteGuard(t *testing.T) {
+	t.Parallel()
+	dir := canonicalRepoDir(t)
+	g, err := guardDirectories(dir)
+	require.NoError(t, err)
+	defer g.close()
+	require.Error(t, g.addInput(t.TempDir(), dir))
+}
+
+func TestSelectionGuardsIndexWait(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	dir := addLinkedWorktree(t, repo, "topic")
+	svc.beforeGitIndexLockFn = func(string) { replaceGitDirectory(t, dir) }
+	g := &directoryGuards{}
+	defer g.close()
+	_, err := svc.validateUseWorktree(t.Context(), repo, useWorktreePathSetup(dir).GetUseWorktree(), g)
+	require.Error(t, err)
 }

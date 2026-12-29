@@ -56,6 +56,10 @@ func capturePin(ctx context.Context, path string) (*pinnedLocation, error) {
 	if _, err := verifyWorktreeDirectory(canonical); err != nil {
 		return nil, err
 	}
+	canonical, err = nativeDirectory(canonical)
+	if err != nil {
+		return nil, err
+	}
 	info, err := queryGitPathInfo(ctx, canonical)
 	loc := &pinnedLocation{Path: canonical}
 	if err == nil {
@@ -86,14 +90,14 @@ func (m pinMismatch) Error() string { return errPinChanged.Error() }
 func (m pinMismatch) Unwrap() error { return errPinChanged }
 
 func comparePinPath(label, saved, current string) error {
-	if !pathutil.SamePath(saved, current) {
+	if saved != current {
 		return pinMismatch(fmt.Sprintf("%s path changed from %q to %q.", label, saved, current))
 	}
 	return nil
 }
 
 func (p *pinGitPaths) sameRepository(commonDir string) bool {
-	return p != nil && pathutil.SamePath(p.CommonDir, commonDir)
+	return p != nil && p.CommonDir == commonDir
 }
 
 func (p *pinGitPaths) compare(other *pinGitPaths) error {
@@ -270,6 +274,12 @@ func (svc *Service) verifyCheckoutPin(ctx context.Context, owner userid.UserID, 
 		return nil, err
 	}
 	if len(rows) != 1 || !pathutil.SamePath(literal, rows[0].Path) {
+		return nil, errPinChanged
+	}
+	// A case-insensitive spelling is valid only if the filesystem resolves
+	// it to the exact directory saved in the pin.
+	actual, err := nativeDirectory(literal)
+	if err != nil || actual != rows[0].Path {
 		return nil, errPinChanged
 	}
 	loc, _, _ := readPin(ctx, rows[0])

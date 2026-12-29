@@ -16,6 +16,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
@@ -145,4 +146,43 @@ func watchExcludeLockOpen(t *testing.T, path string) *os.File {
 	require.NoError(t, err)
 	require.NoError(t, file.SetReadDeadline(time.Now().Add(inputQueueWait)))
 	return file
+}
+
+func TestTerminalRejectsCopyDuringExclusion(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	resize, stop := testutil.NewTimerTraps(t, clock, startupPendingResizeTimerTag)
+	svc, d, w := setupTestService(t, withClock(clock))
+	svc.GitRepos.Stop()
+	repo := canonicalRepoDir(t)
+	dir := addLinkedWorktree(t, repo, "topic")
+	ctx := testutil.WallClockContext(t)
+	_, err := svc.ensureTrackedWorktree(ctx, dir)
+	require.NoError(t, err)
+	file := filepath.Join(repo, ".git", "info", "exclude")
+	require.NoError(t, os.WriteFile(file, []byte("# keep\n"), 0600))
+	lock, err := filelock.Open(file+".lock", false)
+	require.NoError(t, err)
+	defer func() { _ = lock.Close() }()
+	require.NoError(t, filelock.Lock(ctx, lock))
+	waiting := watchExcludeLockOpen(t, file+".lock")
+	dispatch(d, rpc.WorkerTerminalServiceOpenTerminalProcedure, &pb.OpenTerminalRequest{WorkingDir: repo, Shell: testutil.TestShell(), GitSetup: useWorktreePathSetup(dir)}, w)
+	requireNoRejection(t, w)
+	tab := collectTerminalIDs(w)[0]
+	testutil.RegisterTerminalCleanup(t, svc.Terminals, tab)
+	delay := testutil.WaitForTimer(t, ctx, resize)
+	testutil.AdvanceAndAwaitStop(t, ctx, clock, delay, stop)
+	var event [unix.SizeofInotifyEvent]byte
+	_, err = waiting.Read(event[:])
+	require.NoError(t, err)
+	replaceGitDirectory(t, dir)
+	require.NoError(t, filelock.Unlock(lock))
+	svc.TerminalStartup.WaitForInFlight()
+	row, err := svc.Queries.GetTerminal(ctx, tab)
+	require.NoError(t, err)
+	assert.Contains(t, row.StartupError, "changed")
+	assert.False(t, svc.Terminals.IsRunning(tab))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "# keep\n", string(data))
 }

@@ -538,3 +538,9 @@ func TestPinnedLinkedCheckoutFollowsPathsButRemovalRequiresFreshReview(t *testin
 		})
 	}
 }
+
+func TestPinPathCase(t *testing.T) {
+	t.Parallel()
+	require.Error(t, comparePinPath("Folder", "Project", "project"))
+	require.False(t, (&pinGitPaths{CommonDir: "Project"}).sameRepository("project"))
+}

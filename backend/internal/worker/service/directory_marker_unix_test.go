@@ -334,3 +334,50 @@ func TestWorktreeMarkerCollisionDoesNotHideCleanupFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, winner, string(raw))
 }
+
+func TestMoveCollisionAndCleanup(t *testing.T) {
+	t.Parallel()
+	_, _, info, _ := nativeRemovalFixture(t)
+	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
+	require.NoError(t, err)
+	defer admin.close()
+	admin.hooks = &markerHooks{before: func(op, path string) error {
+		if op == "open child" && filepath.Base(path) != worktreeMarkerDirName {
+			require.NoError(t, os.Mkdir(filepath.Join(info.GitDir, worktreeMarkerDirName), 0700))
+			return os.WriteFile(filepath.Join(path, "keep"), nil, 0600)
+		}
+		return nil
+	}}
+	markers, err := ensureWorktreeMarkers(admin)
+	if markers != nil {
+		markers.close()
+	}
+	require.ErrorIs(t, err, unix.EEXIST)
+	require.ErrorIs(t, err, unix.ENOTEMPTY)
+	require.False(t, markerCollisionOnly(err))
+}
+
+func TestWorktreePointerLiteral(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"admin:name", "admin\\name", "embedded\nbreak"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := canonicalRepoDir(t)
+			path := filepath.Join(t.TempDir(), name)
+			run(t, repo, "git", "worktree", "add", "-b", "topic", path)
+			info, err := queryGitPathInfo(t.Context(), path)
+			require.NoError(t, err)
+			if name != "embedded\nbreak" {
+				admin := filepath.Join(info.CommonDir, "worktrees", name)
+				require.NoError(t, os.Rename(info.GitDir, admin))
+				require.NoError(t, os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: "+admin+"\n"), 0600))
+				info, err = queryGitPathInfo(t.Context(), path)
+				require.NoError(t, err)
+				require.Equal(t, admin, info.GitDir)
+			}
+			selected, err := captureSelectedWorktree(info)
+			require.NoError(t, err)
+			require.NoError(t, selected.verify(info, false))
+		})
+	}
+}

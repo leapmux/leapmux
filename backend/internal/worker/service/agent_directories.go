@@ -35,7 +35,11 @@ type launchDirectorySelection struct {
 }
 
 func captureLaunchDirectory(path string) (launchDirectorySelection, error) {
-	canonical, err := nativeDirectory(path)
+	return (*directoryGuards)(nil).captureLaunchDirectory(path)
+}
+
+func (g *directoryGuards) captureLaunchDirectory(path string) (launchDirectorySelection, error) {
+	canonical, err := g.hold(path)
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
@@ -105,6 +109,10 @@ func storedAgentDirectories(row db.Agent) (agentDirectories, error) {
 }
 
 func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]launchDirectorySelection, error) {
+	return (*directoryGuards)(nil).validateAdditionalDirs(primary, dirs)
+}
+
+func (g *directoryGuards) validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]launchDirectorySelection, error) {
 	if len(dirs) > maxAdditionalDirs {
 		return nil, fmt.Errorf("choose at most %d additional directories", maxAdditionalDirs)
 	}
@@ -117,7 +125,7 @@ func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]
 		if err != nil {
 			return nil, err
 		}
-		root, err := captureLaunchDirectory(literal)
+		root, err := g.captureLaunchDirectory(literal)
 		if err != nil {
 			return nil, err
 		}
@@ -187,17 +195,19 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			return roots, err
 		}
 	}
+	guards := &directoryGuards{}
+	defer func() { guards.close() }()
 	explicitPrimary := req.GetGitSetup().GetUseWorktree() == nil && pin == nil && req.WorkingDir != ""
 	roots.AdditionalDirs = []string{}
 	if explicitPrimary || len(req.AdditionalDirs) > 0 {
-		primary, err := captureLaunchDirectory(roots.WorkingDir)
+		primary, err := guards.captureLaunchDirectory(roots.WorkingDir)
 		if err != nil {
 			return roots, err
 		}
 		roots.Selection.Primary = &primary
 		if len(req.AdditionalDirs) > 0 {
 			roots.WorkingDir = primary.Path
-			roots.Selection.Additional, err = validateAdditionalDirs(primary, req.AdditionalDirs)
+			roots.Selection.Additional, err = guards.validateAdditionalDirs(primary, req.AdditionalDirs)
 			if err != nil {
 				return roots, err
 			}
@@ -224,24 +234,28 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			return roots, err
 		}
 	}
-	roots.guards = &directoryGuards{}
-	if roots.Selection.Primary != nil {
-		err = roots.guards.addInput(roots.WorkingDir, roots.Selection.Primary.Path)
-	}
-	if err == nil {
-		err = roots.guards.add(roots.AdditionalDirs...)
-	}
-	if err != nil {
-		roots.guards.close()
-	}
-	return roots, err
+	roots.guards = guards
+	guards = nil
+	return roots, nil
 }
 
 func (svc *Service) guardSavedAgentDestination(ctx context.Context, owner userid.UserID, row db.Agent) (*directoryGuards, error) {
 	if row.ScratchID != "" {
 		return svc.guardScratchFolder(ctx, owner, row.ScratchID, row.WorkingDir)
 	}
-	return svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, row.ID, row.WorkingDir)
+	extras, err := decodeAdditionalDirs(row.AdditionalDirs)
+	if err != nil {
+		return nil, err
+	}
+	guards, err := svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, row.ID, row.WorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := guards.add(extras...); err != nil {
+		guards.close()
+		return nil, err
+	}
+	return guards, nil
 }
 
 func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirectories) error {

@@ -227,11 +227,6 @@ func projectDirectory(path string) (projected, ancestor string, err error) {
 	}
 }
 
-func nearestWorktreeDirectory(path string) (string, error) {
-	_, ancestor, err := projectDirectory(path)
-	return ancestor, err
-}
-
 func resolvePlannedDirectory(path string) (string, string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", "", errors.New("invalid worktree path")
@@ -244,7 +239,7 @@ func resolvePlannedDirectory(path string) (string, string, error) {
 }
 
 func (p gitModePlan) verifyWorktreeAncestor() error {
-	actual, err := nearestWorktreeDirectory(p.WorktreeAncestorPath)
+	_, actual, err := projectDirectory(p.WorktreeAncestorPath)
 	if err != nil || actual != p.WorktreeAncestorPath {
 		return errors.New("an ancestor of the planned worktree changed before creation")
 	}
@@ -271,6 +266,12 @@ type worktreeContainment struct {
 	nestedGitPaths []string
 }
 
+// A possible mount alias counts as a dependency. Only an unblocked
+// observation can identify a tab or shell for closure.
+func (o worktreeContainment) confirms(dir string) bool {
+	return o.blocked == nil && o.matched[dir]
+}
+
 func observeWorktreeContainment(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
 	return observeWithMounts(ctx, top, dirs, protected, readCheckoutMounts)
 }
@@ -288,7 +289,18 @@ func observeWithMounts(ctx context.Context, top string, dirs, protected []string
 	if err != nil {
 		return observation, err
 	}
-	return mounts.observe(ctx, top, dirs, protected)
+	observation, err = mounts.observe(ctx, top, dirs, protected)
+	if err != nil || observation.blocked != nil || protected == nil || mounts.checkTree == nil {
+		return observation, err
+	}
+	// The walk can outlive the Linux snapshot. Check for mounts added
+	// anywhere in the tree, including paths already visited.
+	current, err := read(top)
+	if err != nil {
+		return observation, err
+	}
+	observation.blocked = current.checkTree(top)
+	return observation, nil
 }
 
 func (m checkoutMounts) observe(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
@@ -418,7 +430,7 @@ func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.Us
 	}
 	response := &leapmuxv1.InspectWorktreeRemovalResponse{}
 	for _, tab := range owned {
-		if observation.matched[tab.workingDir] || observation.matched[tab.linkDir] {
+		if observation.confirms(tab.workingDir) || observation.confirms(tab.linkDir) {
 			response.LiveTabs = append(response.LiveTabs, &leapmuxv1.TabIdent{TabId: tab.key.tabID, TabType: tab.key.tabType})
 		} else if tab.secondaryOnly(observation.matched) {
 			response.BlockedReason = secondaryCheckoutBlock

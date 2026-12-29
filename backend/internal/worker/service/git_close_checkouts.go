@@ -346,7 +346,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 					block(errors.New(secondaryCheckoutBlock))
 					return
 				}
-				if !containment.matched[tab.workingDir] && !containment.matched[tab.linkDir] {
+				if !containment.confirms(tab.workingDir) && !containment.confirms(tab.linkDir) {
 					continue
 				}
 				if ident := inspection.closing[tab.key]; ident != nil {

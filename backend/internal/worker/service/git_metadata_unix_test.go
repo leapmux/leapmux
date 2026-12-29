@@ -34,6 +34,8 @@ func installGitFailureProgram(t *testing.T, mode string) {
 case "$LEAPMUX_TEST_GIT_FAILURE" in
 unsupported)
  case " $* " in *" show-ref --exists "*) exit 129 ;; esac ;;
+reoccupied)
+ case " $* " in *" worktree list --porcelain -z "*) mkdir "$LEAPMUX_TEST_WORKTREE" || exit 1 ;; esac ;;
 inventory|truncated)
  case " $* " in
  *" worktree list --porcelain -z "*)
@@ -228,4 +230,17 @@ func TestResumedCancellationUnsupportedRefLookup(t *testing.T) {
 	require.Equal(t, "topic", result.GetBranchCleanup().GetBranchName())
 	require.Contains(t, result.GetBranchCleanup().GetKeptReason(), "could not confirm")
 	require.Empty(t, result.GetBranchCleanup().GetDeletedCommit())
+}
+
+func TestWorktreeAbsenceAfterInventory(t *testing.T) {
+	svc, wt, _, _ := nativeRemovalFixture(t)
+	svc.GitRepos.Stop()
+	run(t, wt.RepoRoot, "git", "worktree", "remove", wt.WorktreePath)
+	common, err := openRemovalCommon(wt.RepoGitDir)
+	require.NoError(t, err)
+	defer func() { _ = common.Close() }()
+	t.Setenv("LEAPMUX_TEST_WORKTREE", wt.WorktreePath)
+	installGitFailureProgram(t, "reoccupied")
+	require.False(t, svc.confirmWorktreeAbsent(t.Context(), wt, common))
+	require.DirExists(t, wt.WorktreePath)
 }

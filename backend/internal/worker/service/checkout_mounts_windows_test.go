@@ -20,6 +20,15 @@ func TestWindowsReparseDirectory(t *testing.T) {
 	require.ErrorIs(t, checkReparseDirectory(attrs, 0), errCheckoutBoundary)
 	require.ErrorIs(t, checkReparseDirectory(attrs, windows.IO_REPARSE_TAG_MOUNT_POINT), errCheckoutBoundary)
 	require.NoError(t, checkReparseDirectory(windows.FILE_ATTRIBUTE_REPARSE_POINT, ioReparseTagDedup))
+	root := t.TempDir()
+	path := filepath.Join(root, "regular")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+	mounts, err := readCheckoutMounts(root)
+	require.NoError(t, err)
+	require.NoError(t, mounts.checkDirectory(path, entries[0]), "regular files need no second lookup")
 }
 
 func TestContainmentMountBoundary(t *testing.T) {

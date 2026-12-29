@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/repopaths"
 )
@@ -457,13 +458,14 @@ type Terminal struct {
 
 // Options configures a new Terminal.
 type Options struct {
-	ID            string
-	Shell         string
-	WorkingDir    string
-	ShellStartDir string
-	Title         string
-	Cols          uint16
-	Rows          uint16
+	LaunchVerification *launch.Verification
+	ID                 string
+	Shell              string
+	WorkingDir         string
+	ShellStartDir      string
+	Title              string
+	Cols               uint16
+	Rows               uint16
 	// ExtraEnv holds the LEAPMUX_CONTROL_* variables of the spawn. The
 	// service.Service mints them so scripts inside the shell can drive LeapMux
 	// via `leapmux control`. spawnEnv applies them through controlenv.Apply:
@@ -604,9 +606,15 @@ func spawnTerminal(
 	program := shell
 	// Best effort: Git keeps showing the LeapMux directory when the exclude
 	// file cannot be written, and the shell still works.
-	if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+	verification := opts.LaunchVerification
+	opts.LaunchVerification = nil
+	excludeErr, verifyErr := verification.EnsureExcluded(opts.WorkingDir)
+	if verifyErr != nil {
+		return nil, verifyErr
+	}
+	if excludeErr != nil {
 		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
-			"terminal_id", opts.ID, "working_dir", opts.WorkingDir, "error", err)
+			"terminal_id", opts.ID, "working_dir", opts.WorkingDir, "error", excludeErr)
 	}
 	env := spawnEnv(os.Environ(), opts.WorkingDir, opts.ExtraEnv)
 	var bootstrap *initialCommandBootstrap
@@ -668,6 +676,13 @@ func spawnTerminal(
 		return nil, fmt.Errorf("resize pty: %w", err)
 	}
 
+	if err := verification.Verify(ctx); err != nil {
+		_ = ptmx.Close()
+		if bootstrap != nil {
+			bootstrap.close()
+		}
+		return nil, err
+	}
 	if err := owner.Start(); err != nil {
 		_ = ptmx.Close()
 		if bootstrap != nil {

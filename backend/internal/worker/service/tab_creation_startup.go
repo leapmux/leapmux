@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -185,6 +186,10 @@ type createdWorktreeGitIdentity struct {
 	RegistrationToken string `json:"registrationToken"`
 }
 
+func (saved *createdWorktreeGitIdentity) selection(path string) selectedWorktreeIdentity {
+	return selectedWorktreeIdentity{Path: path, GitDir: saved.GitDir, CommonDir: saved.CommonDir, RegistrationToken: saved.RegistrationToken}
+}
+
 func (saved *createdWorktreeGitIdentity) matches(current *createdWorktreeGitIdentity) bool {
 	return saved != nil && current != nil && id.IsGenerated(saved.RegistrationToken) && *saved == *current
 }
@@ -256,7 +261,14 @@ func (op *creationOperation) checkpointPhase0(ctx context.Context, result gitMod
 	if !live {
 		return errors.New("the tab closed or was archived during Git startup")
 	}
-	changed, err := q.SaveTabCreationRuntime(ctx, db.SaveTabCreationRuntimeParams{RuntimePayload: payload, UserID: validatedOwner, WorkerID: svc.WorkerID, TabID: op.key().tabID, State: creationPublished})
+	var created []byte
+	if identity := result.CreatedGitIdentity; identity != nil {
+		created, err = json.Marshal(identity.selection(result.WorkingDir))
+		if err != nil {
+			return err
+		}
+	}
+	changed, err := q.SaveTabCreationRuntime(ctx, db.SaveTabCreationRuntimeParams{RuntimePayload: payload, CreatedWorktreeIdentity: created, UserID: validatedOwner, WorkerID: svc.WorkerID, TabID: op.key().tabID, State: creationPublished})
 	if err != nil {
 		return err
 	}
@@ -303,7 +315,7 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 			if !info.IsWorktree || info.TopLevel != plan.WorktreePath || info.CommonDir != plan.RepoGitDir || info.BranchName != plan.BranchName || !matchesBase(plan.WorktreePath, info.HeadSHA) {
 				return gitModeResult{}, false, errors.New("the interrupted creation's worktree conflicts with current Git state; existing files were kept")
 			}
-			result, err := svc.recordCreatedWorktree(ctx, plan, info, false, false)
+			result, err := svc.recordCreatedWorktree(ctx, plan, info, recoveredRegistration)
 			return result, true, err
 		}
 		if _, statErr := os.Stat(plan.WorktreePath); !errors.Is(statErr, os.ErrNotExist) {

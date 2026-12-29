@@ -81,7 +81,7 @@ function reassignTabWorker(harness: ReturnType<typeof installTestLayoutBridge>, 
 function setup(
   pendingAxes: () => ReadonlySet<string> = () => new Set(),
   interactionRevision?: () => number,
-  onTabActivated?: (tab: import('~/stores/tab.types').Tab, expectsWorktree: boolean) => void,
+  onTabActivated?: (tab: import('~/stores/tab.types').Tab, expectedWorktreeBranch: string | undefined) => void,
 ) {
   return createRoot((dispose) => {
     disposers.push(dispose)
@@ -2028,11 +2028,11 @@ describe('useTabCreation Worker Open* tile barrier', () => {
       ...s.origin,
       request: { workingDir: '/repo', cols: 80, rows: 24, gitSetup },
     })).toBe(true)
-    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.TERMINAL }), true)
+    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.TERMINAL }), 'feat')
 
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, gitSetup } })).toBe(true)
-    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.AGENT }), true)
+    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.AGENT }), 'feat')
   })
 
   it('notifies onTabActivated only when a newly created tab activates', async () => {
@@ -2044,7 +2044,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(onTabActivated).toHaveBeenCalledTimes(1)
     expect(onTabActivated.mock.calls[0]![0]).toMatchObject({ workspaceId: 'ws', title: 'active-tab' })
 
-    expect(onTabActivated.mock.calls[0]![1]).toBe(false)
+    expect(onTabActivated.mock.calls[0]![1]).toBeUndefined()
 
     // Background opens (select: false) do not activate or request a reveal.
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))

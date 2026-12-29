@@ -12,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -51,7 +50,7 @@ func (svc *Service) resolveGitWorktree(ctx context.Context, repoDir string, sele
 			return nil, selected, fmt.Errorf("invalid worktree path: %w", err)
 		}
 		absolutePath := path
-		path, err = canonicalGitDirectory(absolutePath)
+		path, err = nativeDirectory(absolutePath)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, selected, fmt.Errorf("%w for path %q", errGitWorktreeNotFound, absolutePath)
 		}
@@ -82,6 +81,10 @@ func (svc *Service) resolveGitWorktree(ctx context.Context, repoDir string, sele
 		}
 		return nil, selected, fmt.Errorf("%w: read the selected repository: %w", errGitWorktreeLookup, err)
 	}
+	commonDir, err = nativeDirectory(commonDir)
+	if err != nil {
+		return nil, selected, fmt.Errorf("%w: %w", errGitWorktreeLookup, err)
+	}
 	entries, err := (gitutil.Repository{GitDir: commonDir}).Worktrees(ctx)
 	if err != nil {
 		return nil, selected, fmt.Errorf("%w: %w", errGitWorktreeLookup, err)
@@ -92,24 +95,22 @@ func (svc *Service) resolveGitWorktree(ctx context.Context, repoDir string, sele
 			continue
 		}
 		var canonicalPath string
-		if path != "" && pathutil.SamePath(path, entry.Path) {
+		if path != "" && path == entry.Path {
 			canonicalPath = path
 		} else {
 			var err error
-			canonicalPath, err = canonicalGitDirectory(entry.Path)
+			canonicalPath, err = nativeDirectory(entry.Path)
 			if errors.Is(err, os.ErrNotExist) || err != nil && path != "" {
 				continue
 			}
 			if err != nil {
 				return nil, selected, fmt.Errorf("%w: %w", errGitWorktreeLookup, err)
 			}
-			if path != "" && !pathutil.SamePath(path, canonicalPath) {
+			if path != "" && path != canonicalPath {
 				continue
 			}
 		}
-		if slices.ContainsFunc(matches, func(match string) bool {
-			return pathutil.SamePath(match, canonicalPath)
-		}) {
+		if slices.Contains(matches, canonicalPath) {
 			continue
 		}
 		matches = append(matches, canonicalPath)
@@ -134,7 +135,7 @@ func (svc *Service) resolveGitWorktree(ctx context.Context, repoDir string, sele
 	if err != nil {
 		return nil, selected, fmt.Errorf("%w: %w", errGitWorktreeLookup, err)
 	}
-	if !pathutil.SamePath(info.TopLevel, selected.Path) || !pathutil.SamePath(info.CommonDir, commonDir) ||
+	if info.TopLevel != selected.Path || info.CommonDir != commonDir ||
 		branch != "" && info.BranchName != branch {
 		return nil, selected, errSelectedWorktreeChanged
 	}

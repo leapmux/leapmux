@@ -165,7 +165,8 @@ func readVerifiedRemovalWorktreeWithMarkers(ctx context.Context, wt db.Worktree,
 	}
 	defer markers.close()
 	if selection := identity.Selection; selection != nil {
-		if err := verifyWorktreeRegistrationMarker(markers, selection.RegistrationToken); err != nil {
+		registration, err := readDirectoryMarker(markers, worktreeRegistrationMarker)
+		if err := checkRegistrationToken(selection.RegistrationToken, registration, err); err != nil {
 			return nil, err
 		}
 	}

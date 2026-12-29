@@ -101,8 +101,15 @@ func (paths mountPaths) observation(top string) (checkoutMounts, error) {
 	if _, _, err := paths.mountRelativePath(top); err != nil {
 		return checkoutMounts{}, err
 	}
-	return checkoutMounts{coordinate: paths.mountRelativePath, checkDirectory: func(path string, _ fs.DirEntry) error {
-		if _, ok := paths[path]; ok && path != top {
+	return checkoutMounts{coordinate: paths.mountRelativePath, checkTree: func(root string) error {
+		for point := range paths {
+			if nativePathContains(root, point) {
+				return errCheckoutBoundary
+			}
+		}
+		return nil
+	}, checkDirectory: func(path string, _ fs.DirEntry) error {
+		if _, ok := paths[path]; ok {
 			return errCheckoutBoundary
 		}
 		return nil

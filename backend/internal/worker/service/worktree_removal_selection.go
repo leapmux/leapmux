@@ -664,7 +664,9 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 			Outcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED,
 			// The branch goes with the worktree, under the same index lock,
 			// at the commit that the user reviewed.
-			BranchCleanup: deleteRemovedWorktreeBranch(ctx, common, selection.branch, selection.head),
+			BranchCleanup: deleteRemovedWorktreeBranch(ctx, common, selection.branch, selection.head, func(loss commitLoss) bool {
+				return request.GetForce() && slices.Contains(selection.forceReasons, worktreeForceReason{kind: worktreeForceReasonCommitLoss, loss: loss})
+			}),
 		}
 		if err := svc.retireRemovedCheckoutTracking(ctx, info); err != nil {
 			response.CleanupWarning = err.Error()
@@ -763,7 +765,7 @@ func (svc *Service) reapCheckoutQuakeShells(ctx context.Context, selection workt
 		return containment.blocked
 	}
 	for _, shell := range unused {
-		if len(byDir[shell.WorkingDir]) == 0 && containment.matched[shell.WorkingDir] {
+		if len(byDir[shell.WorkingDir]) == 0 && containment.confirms(shell.WorkingDir) {
 			if _, err := selection.verify(ctx); err != nil {
 				return err
 			}

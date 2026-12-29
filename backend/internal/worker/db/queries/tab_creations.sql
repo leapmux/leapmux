@@ -106,8 +106,10 @@ UPDATE tab_creations SET state = ?, request_payload = X'', runtime_payload = X''
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
 -- name: SaveTabCreationRuntime :execrows
-UPDATE tab_creations SET runtime_payload = ?
-WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
+UPDATE tab_creations SET runtime_payload = sqlc.arg(runtime_payload),
+    selected_worktree_identity = COALESCE(sqlc.narg(created_worktree_identity), selected_worktree_identity)
+WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
+    AND tab_id = sqlc.arg(tab_id) AND state = sqlc.arg(state);
 
 -- name: ClaimTerminalInitialCommand :execrows
 UPDATE tab_creations SET initial_command_claimed = TRUE

@@ -224,7 +224,7 @@ func (svc *Service) prepareScratchBase(ctx context.Context, owner *workerOwner, 
 	}
 	if fresh {
 		expected = id.Generate()
-		if err := createDirectoryMarker(root, scratchBaseMarker, expected); err != nil {
+		if err := root.createMarker(scratchBaseMarker, expected, singleWriterMarker); err != nil {
 			root.close()
 			return nil, "", err
 		}
@@ -309,7 +309,7 @@ func allocateScratch(root *markerDirectory, baseToken, user string) (*scratchAll
 	if err := a.verifyGuards(); err != nil {
 		return nil, err
 	}
-	if err := createDirectoryMarker(metadata, scratchFolderMarker, a.identity.DirectoryToken); err != nil {
+	if err := metadata.createMarker(scratchFolderMarker, a.identity.DirectoryToken, singleWriterMarker); err != nil {
 		return nil, err
 	}
 	if err := child.sync(); err != nil {

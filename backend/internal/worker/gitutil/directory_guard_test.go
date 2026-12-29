@@ -95,6 +95,7 @@ func TestSameRepositoryDirectoryPaths(t *testing.T) {
 }
 
 func TestProbeRepositoryRejectsRetargetingDuringNegativeScan(t *testing.T) {
+	t.Parallel()
 	first, second := t.TempDir(), t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(second, ".git"), 0700))
 	alias := filepath.Join(t.TempDir(), "alias")

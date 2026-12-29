@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 )
 
 // DefaultAPITimeout is the fallback timeout for JSON-RPC requests to the
@@ -147,18 +148,6 @@ func (s SessionInit) Validate() error {
 	return nil
 }
 
-// LaunchVerification carries checks that the Manager runs during startup.
-type LaunchVerification struct {
-	// VerifyDirectories checks the admission's live directories and registration
-	// without acquiring Git or database locks. It also runs during exclusion.
-	VerifyDirectories func() error
-	// GitCommonDir is the verified exclusion route when startup has Git evidence.
-	GitCommonDir string
-	// VerifyWorktree checks Git paths, registration and any required branch
-	// at the provider boundary.
-	VerifyWorktree func(context.Context) error
-}
-
 // Options configures one agent process start.
 type Options struct {
 	ResumeOutput   *ResumeOutput `json:"-"`
@@ -169,7 +158,7 @@ type Options struct {
 	// SkipGitExclude preserves the Git exclude file during an explicit restart.
 	SkipGitExclude bool `json:"-"`
 	// LaunchVerification belongs to the startup caller. Providers never receive it.
-	LaunchVerification *LaunchVerification `json:"-"`
+	LaunchVerification *launch.Verification `json:"-"`
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit

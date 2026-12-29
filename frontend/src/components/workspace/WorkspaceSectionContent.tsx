@@ -212,7 +212,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         return { key: '', settling: false }
       return {
         key: tabBuildKey(tab, props.repoGitStore),
-        settling: isTabPlacementSettling(tab, props.repoGitStore, props.resolvePendingReason, req.expectsWorktree),
+        settling: isTabPlacementSettling(tab, props.repoGitStore, props.resolvePendingReason, req.expectedWorktreeBranch),
       }
     },
   })

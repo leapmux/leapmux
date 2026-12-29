@@ -63,6 +63,7 @@ func TestMountPaths(t *testing.T) {
 	observed, err := mounts.observe(t.Context(), top, []string{alias}, nil)
 	require.NoError(t, err)
 	require.True(t, observed.matched[alias])
+	require.False(t, observed.confirms(alias))
 	require.Error(t, observed.blocked)
 	observed, err = mounts.observe(t.Context(), top, nil, []string{})
 	require.NoError(t, err)
@@ -141,6 +142,33 @@ func TestMountPathsBlockActionsOnCoincidentRoots(t *testing.T) {
 			}
 			require.DirExists(t, wt.WorktreePath)
 			require.True(t, localBranchExists(t, wt.RepoRoot, wt.BranchName))
+		})
+	}
+}
+
+func TestMountWalkRejectsRootAndLateMount(t *testing.T) {
+	t.Parallel()
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("late=%t", late), func(t *testing.T) {
+			t.Parallel()
+			top := t.TempDir()
+			path := top
+			if late {
+				path = filepath.Join(top, "nested")
+				require.NoError(t, os.Mkdir(path, 0700))
+			}
+			reads := 0
+			read := func(root string) (checkoutMounts, error) {
+				reads++
+				paths := mountPaths{"/": {point: "/", root: "/"}}
+				if !late || reads > 1 {
+					paths[path] = mountPath{point: path, root: "/other"}
+				}
+				return paths.observation(root)
+			}
+			observation, err := observeWithMounts(t.Context(), top, nil, []string{}, read)
+			require.NoError(t, err)
+			require.ErrorIs(t, observation.blocked, errCheckoutBoundary)
 		})
 	}
 }

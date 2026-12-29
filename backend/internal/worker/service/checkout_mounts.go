@@ -10,6 +10,7 @@ var errCheckoutBoundary = errors.New("the Worker cannot verify the filesystem bo
 // A mount coordinate can only rule out a removal or serialize two operations.
 // Only a verified native path can identify a checkout for an action.
 type checkoutMounts struct {
+	checkTree      func(string) error
 	checkDirectory func(string, fs.DirEntry) error
 	coordinate     func(string) (string, string, error)
 }

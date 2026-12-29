@@ -434,3 +434,33 @@ func TestSourceGuardRejectsRetargetedWorkingDirectory(t *testing.T) {
 	require.Equal(t, "sibling", currentBranchName(t, sibling))
 	require.Equal(t, "main", currentBranchName(t, repo))
 }
+
+func TestBranchMutationRejectsSibling(t *testing.T) {
+	t.Parallel()
+	for _, create := range []bool{true, false} {
+		t.Run(fmt.Sprint(create), func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			repo := canonicalRepoDir(t)
+			first := addLinkedWorktree(t, repo, "first")
+			other := addLinkedWorktree(t, repo, "other")
+			setup := createBranchSetup("new-topic", "")
+			if !create {
+				run(t, repo, "git", "branch", "new-topic")
+				setup = checkoutBranchSetup("new-topic")
+			}
+			guards := &directoryGuards{}
+			defer guards.close()
+			plan, err := svc.validateLaunchGitMode(t.Context(), first, setup, guards, nil)
+			require.NoError(t, err)
+			plan.sourceGuards = guards
+			require.NoError(t, guards.guardSource(t.Context(), plan))
+			pointer, err := os.ReadFile(filepath.Join(other, ".git"))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(first, ".git"), pointer, 0600))
+			_, err = svc.executeGitMode(t.Context(), plan)
+			require.Error(t, err)
+			require.Equal(t, "other", currentBranchName(t, other))
+		})
+	}
+}

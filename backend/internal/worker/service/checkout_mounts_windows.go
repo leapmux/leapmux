@@ -16,7 +16,11 @@ func checkReparseDirectory(attrs uint32, tag uint32) error {
 }
 
 func readCheckoutMounts(string) (checkoutMounts, error) {
-	return checkoutMounts{checkDirectory: func(path string, _ fs.DirEntry) error {
+	return checkoutMounts{checkDirectory: func(path string, entry fs.DirEntry) error {
+		// Go reports a directory reparse point as a directory, symlink or irregular entry.
+		if entry.Type().IsRegular() {
+			return nil
+		}
 		name, err := windows.UTF16PtrFromString(gitutil.ExtendedDirectoryPath(path))
 		if err != nil {
 			return err

@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -596,15 +595,8 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			return nil
 		}
 
-		// Clean up any LeapMux tracking row only if the removed directory is still absent.
-		if _, statErr := os.Stat(canonicalPath); errors.Is(statErr, os.ErrNotExist) {
-			if tracked, terr := svc.Queries.GetWorktreeByPath(ctx, canonicalPath); terr == nil {
-				if delErr := svc.Queries.DeleteWorktree(ctx, tracked.ID); delErr != nil {
-					slog.Warn("failed to delete removed worktree tracking row", "worktree_id", tracked.ID, "error", delErr)
-				}
-			} else if !errors.Is(terr, sql.ErrNoRows) {
-				slog.Warn("failed to look up removed worktree row", "path", canonicalPath, "error", terr)
-			}
+		if err := svc.retireRemovedCheckoutTracking(ctx, finalInfo); err != nil {
+			slog.Warn("The Worker could not retire worktree tracking.", "path", canonicalPath, "error", err)
 		}
 
 		// The deletion uses the commit that the removal read, so a branch that
@@ -612,7 +604,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		if finalInfo.BranchName == "" {
 			response.DetachedHeadCommit = finalInfo.HeadSHA
 		} else if !r.GetKeepBranch() {
-			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, finalInfo.BranchName, finalInfo.HeadSHA)
+			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, finalInfo.BranchName, finalInfo.HeadSHA, func(commitLoss) bool { return r.GetForce() })
 		}
 		return nil
 	})

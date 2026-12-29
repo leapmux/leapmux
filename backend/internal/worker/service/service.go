@@ -41,6 +41,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/usage"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
@@ -1173,16 +1174,12 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 		return nil, err
 	}
 	if selection != nil {
-		opts.LaunchVerification = &agent.LaunchVerification{
-			GitCommonDir: selection.CommonDir,
-			VerifyDirectories: func() error {
-				return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
-			},
-			VerifyWorktree: func(ctx context.Context) error {
-				_, err := selection.read(ctx)
-				return err
-			},
-		}
+		opts.LaunchVerification = selection.launchVerification()
+	} else if opts.ScratchID != "" {
+		owner, id, path := svc.RegisteredBy(), opts.ScratchID, opts.WorkingDir
+		opts.LaunchVerification = &launch.Verification{VerifyDestination: func(ctx context.Context) error {
+			return svc.verifyScratchFolder(ctx, owner, id, path)
+		}}
 	}
 	if err := svc.retireStoppedProcessControls(opts.AgentID); err != nil {
 		return nil, fmt.Errorf("%w: %w", errAgentProcessStartBlocked, notReadyStoreFault(err))
@@ -1233,10 +1230,10 @@ func (svc *Service) guardedAgentLauncher(destination *directoryGuards, start age
 	return func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		return svc.startAgentWithTurnReset(ctx, opts, sink, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 			if destination != nil {
-				isScratch := opts.ScratchID != ""
+				isWorktree := opts.LaunchVerification != nil && opts.LaunchVerification.GitCommonDir != ""
 				if err := guardAgentLaunch(&opts, func() error {
 					err := destination.verify()
-					if err != nil && !isScratch {
+					if err != nil && isWorktree {
 						return errors.Join(errSelectedWorktreeChanged, err)
 					}
 					return err
@@ -1252,7 +1249,7 @@ func (svc *Service) guardedAgentLauncher(destination *directoryGuards, start age
 // Check before the service launcher seam and carry the same check through
 // the Manager's waits. A launcher that uses the seam may dispatch directly.
 func guardAgentLaunch(opts *agent.Options, verify func() error) error {
-	verification := agent.LaunchVerification{VerifyDirectories: verify}
+	verification := launch.Verification{VerifyDirectories: verify}
 	if opts.LaunchVerification != nil {
 		verification = *opts.LaunchVerification
 		verifyRegistration := verification.VerifyDirectories
@@ -1260,7 +1257,10 @@ func guardAgentLaunch(opts *agent.Options, verify func() error) error {
 			if err := verify(); err != nil {
 				return err
 			}
-			return verifyRegistration()
+			if verifyRegistration != nil {
+				return verifyRegistration()
+			}
+			return nil
 		}
 	}
 	opts.LaunchVerification = &verification
@@ -1277,30 +1277,20 @@ func guardAgentLaunch(opts *agent.Options, verify func() error) error {
 // same tab id, and two relaunches for one tab that interleaved those two steps
 // would leave one socket registered to nobody. LockAgent is not reentrant, so
 // the mint and the restart cannot each take it.
-func (svc *Service) restartAgentLocked(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-	svc.Agents.StopAndWaitAgent(opts.AgentID)
-	return svc.startAgent(ctx, opts, sink)
+func (svc *Service) restartAgentLocked(ctx context.Context, row db.Agent, opts agent.Options, sink agent.ProviderServices) (map[string]string, bool, error) {
+	guards, err := svc.guardSavedAgentDestination(ctx, svc.RegisteredBy(), row)
+	if err != nil {
+		return nil, false, err
+	}
+	defer guards.close()
+	start := svc.guardedAgentLauncher(guards, svc.agentLauncher())
+	return svc.mintAndLaunchReportingStep(ctx, "restart", opts, sink, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		svc.Agents.StopAndWaitAgent(opts.AgentID)
+		return start(ctx, opts, sink)
+	}, nil)
 }
 
 type terminalLauncher func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error
-
-func (svc *Service) startTerminal(ctx context.Context, opts terminal.Options, outputFn terminal.OutputHandler, exitFn terminal.ExitHandler, beforeLaunch func() error) error {
-	start := svc.startTerminalFn
-	if start == nil {
-		var err error
-		start, err = svc.terminalProcessLauncher(ctx, opts.ID)
-		if err != nil {
-			return err
-		}
-	}
-	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir); err != nil {
-		return err
-	}
-	if err := beforeLaunch(); err != nil {
-		return err
-	}
-	return start(ctx, opts, outputFn, exitFn)
-}
 
 // Restore a stopped shell without losing its screen or metadata. Startup
 // admission serializes this preparation with archive and explicit restart.

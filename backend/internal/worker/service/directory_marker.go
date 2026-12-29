@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -36,7 +37,7 @@ func (d *markerDirectory) before(operation, name string) error {
 }
 
 func markerComponent(name string) bool {
-	return filepath.IsLocal(name) && name != "." && !strings.ContainsAny(name, "/\\:\x00")
+	return filepath.IsLocal(name) && name != "." && !strings.ContainsAny(name, "/\x00") && (runtime.GOOS != "windows" || !strings.ContainsAny(name, "\\:"))
 }
 
 func openMarkerDirectory(path string) (*markerDirectory, error) {
@@ -181,7 +182,18 @@ func readMarkerToken(file *os.File) (string, error) {
 	return string(data), err
 }
 
+type markerPublication uint8
+
+const (
+	stagedMarker markerPublication = iota
+	singleWriterMarker
+)
+
 func createDirectoryMarker(d *markerDirectory, name, token string) error {
+	return d.createMarker(name, token, stagedMarker)
+}
+
+func (d *markerDirectory) createMarker(name, token string, mode markerPublication) error {
 	if !markerComponent(name) || !id.IsGenerated(token) {
 		return errInvalidMarker
 	}
@@ -191,7 +203,7 @@ func createDirectoryMarker(d *markerDirectory, name, token string) error {
 	if err := d.verify(); err != nil {
 		return err
 	}
-	if err := d.publish(name, token); err != nil {
+	if err := d.publish(name, token, mode); err != nil {
 		return fmt.Errorf("publish directory marker: %w", err)
 	}
 	if err := d.sync(); err != nil {

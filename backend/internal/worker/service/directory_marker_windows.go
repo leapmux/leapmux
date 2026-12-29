@@ -91,7 +91,7 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 	if err := move(gitutil.ExtendedDirectoryPath(file.Name()), gitutil.ExtendedDirectoryPath(dest)); err != nil {
 		cleanupErr := d.deleteEntry(stage, true, "", file)
 		if cleanupErr != nil {
-			return nil, errors.Join(errors.New("could not publish the marker directory"), cleanupErr)
+			return nil, errors.Join(err, cleanupErr)
 		}
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 	return final, nil
 }
 
-func (d *markerDirectory) publish(name, token string) error {
+func (d *markerDirectory) publish(name, token string, _ markerPublication) error {
 	if err := d.before("publish", name); err != nil {
 		return err
 	}

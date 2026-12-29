@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 )
 
 var (
@@ -71,6 +72,19 @@ func (selection selectedWorktreeIdentity) read(ctx context.Context) (*gitPathInf
 	return info, nil
 }
 
+func (selection selectedWorktreeIdentity) launchVerification() *launch.Verification {
+	return &launch.Verification{
+		GitCommonDir: selection.CommonDir,
+		VerifyDirectories: func() error {
+			return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+		},
+		VerifyDestination: func(ctx context.Context) error {
+			_, err := selection.read(ctx)
+			return err
+		},
+	}
+}
+
 func (svc *Service) verifyTabWorktreeForLaunch(ctx context.Context, tabType leapmuxv1.TabType, tabID, workingDir string) error {
 	_, err := svc.tabWorktreeForLaunch(ctx, tabType, tabID, workingDir)
 	return err
@@ -119,8 +133,15 @@ func (svc *Service) readTabWorktreeSelection(ctx context.Context, tabType leapmu
 
 func (svc *Service) guardTabWorktreeForRestart(ctx context.Context, kind leapmuxv1.TabType, tabID, workingDir string) (*directoryGuards, error) {
 	selection, err := svc.readTabWorktreeSelection(ctx, kind, tabID, svc.RegisteredBy())
-	if err != nil || selection == nil {
+	if err != nil {
 		return nil, err
+	}
+	if selection == nil {
+		g := &directoryGuards{}
+		if _, err := g.hold(workingDir); err != nil {
+			return nil, err
+		}
+		return g, nil
 	}
 	if workingDir != selection.Path {
 		return nil, errSelectedWorktreeChanged

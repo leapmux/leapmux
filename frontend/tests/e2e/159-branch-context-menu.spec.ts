@@ -1535,6 +1535,9 @@ test.describe('Branch context menu', () => {
   }) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'worktree-reveal-repo')
+    // A cached enclosing checkout must not settle the nested tab's placement.
+    const parent = createGitRepo(dataDir, 'worktree-reveal-repo-worktrees')
+    git(parent, ['branch', '-m', 'parent'])
     const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Worktree Reveal WS', { workingDir: repoDir })
     await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
 
@@ -1548,7 +1551,7 @@ test.describe('Branch context menu', () => {
         '--worker',
         workerId,
         '--dir',
-        repoDir,
+        i === 0 ? parent : repoDir,
         '--title',
         `Filler shell ${i}`,
       ])
@@ -1568,6 +1571,7 @@ test.describe('Branch context menu', () => {
       subtree.locator('[data-testid="tab-tree-branch-group"]:visible').filter({ hasText: branch })
 
     // 1. Create an agent worktree whose alphabetical branch sorts below the tall `main` group.
+    await expect(branchRow('parent')).toBeVisible()
     const mainRow = branchRow('main')
     await expect(mainRow).toBeInViewport({ ratio: 0.99 })
     await clickBranchMenuItem(page, mainRow, 'Create New Worktree…')

@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1267,7 +1268,7 @@ func TestManagerVerifiesDirectoriesAfterWaitingForStartupSlot(t *testing.T) {
 		moved := errors.New("the launch directory moved")
 		opts := agent.Options{
 			AgentID: "queued", WorkingDir: t.TempDir(), SkipGitExclude: true,
-			LaunchVerification: &agent.LaunchVerification{VerifyDirectories: func() error {
+			LaunchVerification: &launch.Verification{VerifyDirectories: func() error {
 				if changed.Load() {
 					return moved
 				}
@@ -1347,7 +1348,7 @@ func TestManagerOwnedStartFailureSkipsUninvokedStarts(t *testing.T) {
 					cancel()
 				case "canceled during directory verification":
 					opts.SkipGitExclude = true
-					opts.LaunchVerification = &agent.LaunchVerification{VerifyDirectories: func() error {
+					opts.LaunchVerification = &launch.Verification{VerifyDirectories: func() error {
 						cancel()
 						return nil
 					}}

@@ -435,10 +435,10 @@ func (svc *Service) validateUseWorktree(ctx context.Context, workingDir string, 
 	if !checkout.IsWorktree {
 		return gitModePlan{}, errors.New("select a linked worktree or open the main checkout as the working directory")
 	}
-	defer svc.lockGitIndex(checkout.CommonDir)()
 	if err := guards.add(checkout.TopLevel, checkout.GitDir, checkout.CommonDir); err != nil {
 		return gitModePlan{}, err
 	}
+	defer svc.lockGitIndex(checkout.CommonDir)()
 	check := func() error {
 		current, err := queryGitPathInfo(ctx, checkout.TopLevel)
 		if err != nil {
@@ -761,10 +761,24 @@ func (svc *Service) enrollCreatedWorktreeLocked(ctx context.Context, plan gitMod
 	if err != nil || info.HeadSHA != initial {
 		return gitModeResult{}, fmt.Errorf("the new worktree was kept on disk: %w", errors.Join(errSelectedWorktreeChanged, err))
 	}
-	return svc.recordCreatedWorktree(ctx, plan, info, true, ownsAdd)
+	origin := recoveredAdd
+	if ownsAdd {
+		origin = originalAdd
+	}
+	return svc.recordCreatedWorktree(ctx, plan, info, origin)
 }
 
-func (svc *Service) recordCreatedWorktree(ctx context.Context, plan gitModePlan, info *gitPathInfo, fresh, ownsAdd bool) (gitModeResult, error) {
+// Only the uninterrupted add can roll back. Both successful adds must
+// publish a new registration. Adoption must verify the saved one.
+type worktreeOrigin uint8
+
+const (
+	recoveredRegistration worktreeOrigin = iota
+	recoveredAdd
+	originalAdd
+)
+
+func (svc *Service) recordCreatedWorktree(ctx context.Context, plan gitModePlan, info *gitPathInfo, origin worktreeOrigin) (gitModeResult, error) {
 	result := gitModeResult{WorkingDir: plan.WorktreePath, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir}
 	kept := func(err error) (gitModeResult, error) {
 		result.Rollback = gitModeRollback{}
@@ -782,7 +796,7 @@ func (svc *Service) recordCreatedWorktree(ctx context.Context, plan gitModePlan,
 		return kept(err)
 	}
 	identity := &selectedWorktreeIdentity{Path: info.TopLevel, CommonDir: info.CommonDir, GitDir: info.GitDir, RegistrationToken: plan.PlannedRegistrationToken}
-	if fresh {
+	if origin != recoveredRegistration {
 		admin, err := identity.paths().openAdmin()
 		if err != nil {
 			return kept(err)
@@ -812,7 +826,7 @@ func (svc *Service) recordCreatedWorktree(ctx context.Context, plan gitModePlan,
 	}
 	result.CreatedDirectory = &launchDirectorySelection{Path: info.TopLevel}
 	result.CreatedGitIdentity = &createdWorktreeGitIdentity{GitDir: info.GitDir, CommonDir: info.CommonDir, RegistrationToken: identity.RegistrationToken}
-	if ownsAdd {
+	if origin == originalAdd {
 		result.Rollback.CreatedWorktree = &rollbackWorktree{createdIdentity: identity, destinationGuards: plan.destinationGuards, WorktreePath: info.TopLevel, RepoRoot: plan.RepoRoot, RepoGitDir: info.CommonDir, BranchName: info.BranchName, initialBranchCommit: info.HeadSHA}
 	}
 	row, err := svc.trackWorktree(ctx, db.CreateWorktreeParams{WorktreePath: info.TopLevel, RepoRoot: plan.RepoRoot, RepoGitDir: info.CommonDir, BranchName: info.BranchName}, info, verify, plan.afterUpsert)
@@ -823,7 +837,7 @@ func (svc *Service) recordCreatedWorktree(ctx context.Context, plan gitModePlan,
 		return result, fmt.Errorf("failed to track worktree: %w", err)
 	}
 	result.WorktreeID = row.ID
-	if ownsAdd {
+	if origin == originalAdd {
 		result.Rollback.CreatedWorktree.WorktreeID = row.ID
 	}
 	return result, nil
@@ -956,7 +970,7 @@ func (svc *Service) executeCreateBranch(ctx context.Context, plan gitModePlan) (
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := plan.sourceGuards.verify(); err != nil {
+		if err := plan.sourceGuards.verifySource(ctx, plan.WorkingDir); err != nil {
 			return err
 		}
 		target.sourceGuards = plan.sourceGuards
@@ -997,7 +1011,7 @@ func (svc *Service) executeCheckoutBranch(ctx context.Context, plan gitModePlan)
 		if plan.RepoGitDir != "" && plan.RepoGitDir != current.CommonDir {
 			return errors.New("the planned checkout belongs to a different git repository")
 		}
-		if err := plan.sourceGuards.verify(); err != nil {
+		if err := plan.sourceGuards.verifySource(ctx, plan.WorkingDir); err != nil {
 			return err
 		}
 		// Register before checkout: a failed association must leave HEAD alone.
@@ -1007,7 +1021,7 @@ func (svc *Service) executeCheckoutBranch(ctx context.Context, plan gitModePlan)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := plan.sourceGuards.verify(); err != nil {
+		if err := plan.sourceGuards.verifySource(ctx, plan.WorkingDir); err != nil {
 			return err
 		}
 		if err := checkoutBranchInDir(ctx, plan.WorkingDir, plan.CheckoutTarget); err != nil {
@@ -1179,11 +1193,16 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 	return row.ID, err
 }
 
-func storeTrackedWorktree(ctx context.Context, q *db.Queries, params db.CreateWorktreeParams, info *gitPathInfo) (db.Worktree, error) {
+func storeTrackedWorktree(ctx context.Context, q *db.Queries, params db.CreateWorktreeParams, info *gitPathInfo, afterWrite func() error) (db.Worktree, error) {
 	params.ID = id.Generate()
 	winner, err := q.CreateWorktree(ctx, params)
 	if err != nil {
 		return db.Worktree{}, err
+	}
+	if afterWrite != nil {
+		if err := afterWrite(); err != nil {
+			return db.Worktree{}, err
+		}
 	}
 	return verifyTrackedWorktreeWithInfo(ctx, q, winner, params.WorktreePath, params.RepoGitDir, params.BranchName, info)
 }
@@ -1200,7 +1219,7 @@ func (svc *Service) trackWorktree(ctx context.Context, params db.CreateWorktreeP
 		if found {
 			row, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, prior, path, common, params.BranchName, info)
 		} else {
-			row, err = storeTrackedWorktree(ctx, svc.Queries, params, info)
+			row, err = storeTrackedWorktree(ctx, svc.Queries, params, info, nil)
 		}
 		if err != nil {
 			return db.Worktree{}, err
@@ -1229,21 +1248,12 @@ func (svc *Service) storeGuardedWorktree(ctx context.Context, params db.CreateWo
 	path, common := params.WorktreePath, params.RepoGitDir
 	candidates := svc.worktreeLinkCandidates(ctx, db.Worktree{WorktreePath: path, RepoGitDir: common})
 	return svc.commitGuardedWorktreeTracking(ctx, verify, func(q *db.Queries) (db.Worktree, error) {
-		params.ID = id.Generate()
-		winner, err := q.CreateWorktree(ctx, params)
-		if err != nil {
-			return db.Worktree{}, err
-		}
-		if afterUpsert != nil {
-			afterUpsert()
-		}
-		if err := verify(); err != nil {
-			return db.Worktree{}, err
-		}
-		if winner.WorktreePath != path || winner.RepoGitDir != common {
-			return db.Worktree{}, errTrackedWorktreeRepository
-		}
-		winner, err = verifyTrackedWorktreeWithInfo(ctx, q, winner, path, common, params.BranchName, info)
+		winner, err := storeTrackedWorktree(ctx, q, params, info, func() error {
+			if afterUpsert != nil {
+				afterUpsert()
+			}
+			return verify()
+		})
 		if err != nil {
 			return db.Worktree{}, err
 		}
@@ -1300,7 +1310,7 @@ func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Wo
 			return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 		}
 	}
-	if info.CommonDir != commonDir || info.BranchName != branch {
+	if !info.IsWorktree || info.TopLevel != checkout || info.CommonDir != commonDir || info.BranchName != branch {
 		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 	}
 	if err := q.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
@@ -1350,7 +1360,11 @@ func (svc *Service) gitStillListsWorktree(ctx context.Context, wt db.Worktree) b
 // closes. It reports what the removal did with the worktree's branch.
 func (svc *Service) removeWorktreeFromDiskRecorded(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, excluded ownedTabKey) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	defer svc.lockGitIndex(wt.RepoGitDir)()
-	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, journal.ForceRemoval()), excluded, excluded.tabID != "", nil)
+	check := checkNativeRemoval
+	if excluded.tabID != "" {
+		check = checkReviewedRemoval
+	}
+	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, journal.ForceRemoval()), excluded, check, nil)
 }
 
 // checkoutChange is how a pinned checkout differs from the commit that the
@@ -1410,12 +1424,20 @@ func reviewedHeadChange(expected string, info *gitPathInfo) error {
 	return nil
 }
 
+type removalCheck uint8
+
+const (
+	checkNativeRemoval removalCheck = iota
+	checkReviewedRemoval
+	checkAutomaticRollback
+)
+
 // The caller holds the index lock. Removal owners take the outer removal and
 // lifecycle locks before entering this function. It reports what the removal
 // did with the worktree's branch: nil before the branch step runs, or when the
 // removal knew no branch.
 // The rollback caller owns the original destination guards through cleanup.
-func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string, excluded ownedTabKey, reviewed bool, originalDestination *directoryGuards) (*leapmuxv1.WorktreeBranchCleanup, error) {
+func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string, excluded ownedTabKey, policy removalCheck, originalDestination *directoryGuards) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	checkpoint := journal.Checkpoint()
 	if checkpoint != nil && !checkpoint.matches(wt) {
 		return nil, errors.New("the saved removal identifies a different worktree")
@@ -1480,7 +1502,7 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 			if err != nil {
 				return nil, err
 			}
-			if reviewed {
+			if policy == checkReviewedRemoval {
 				policy, err := svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, info, observation, policyEvalOptions{skipCommitLoss: true})
 				if err != nil {
 					return nil, err
@@ -1503,6 +1525,11 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 			}
 			if loss != nil && !journal.AcceptsCommitLoss(*loss) {
 				return nil, &commitLossError{*loss}
+			}
+			if policy == checkAutomaticRollback {
+				if err := verifyAutomaticRollback(ctx, wt.WorktreePath); err != nil {
+					return nil, err
+				}
 			}
 			// Recheck the operation marker and attachment before invoking Git.
 			final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
@@ -1539,7 +1566,7 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 		cleanup = observeRemovedWorktreeBranch(ctx, common, *checkpoint, reason)
 		common = nil
 	}
-	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint, common, cleanup)
+	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint, common, cleanup, journal.AcceptsCommitLoss)
 	if err != nil {
 		return branchCleanup, journal.TrackingCleanupFailed(err)
 	}
@@ -1570,24 +1597,27 @@ func (svc *Service) confirmWorktreeAbsent(ctx context.Context, wt db.Worktree, c
 	if common.Verify() != nil || !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	listed := svc.gitStillListsWorktree(ctx, wt)
-	return common.Verify() == nil && !listed
+	if svc.gitStillListsWorktree(ctx, wt) {
+		return false
+	}
+	_, err = os.Lstat(wt.WorktreePath)
+	return common.Verify() == nil && errors.Is(err, os.ErrNotExist)
 }
 
 // A live removal retains its original common directory through both writes.
 // A resumed removal supplies an observation and has no branch deletion rights.
-func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint, common *gitutil.DirectoryGuard, branchCleanup *leapmuxv1.WorktreeBranchCleanup) (*leapmuxv1.WorktreeBranchCleanup, error) {
+func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint, common *gitutil.DirectoryGuard, branchCleanup *leapmuxv1.WorktreeBranchCleanup, acceptsLoss func(commitLoss) bool) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	var cleanup errgroup.Group
 	if common != nil && checkpoint.Branch != "" && checkpoint.Commit != "" {
 		cleanup.Go(func() error {
-			branchCleanup = deleteRemovedWorktreeBranch(ctx, common, checkpoint.Branch, checkpoint.Commit)
+			branchCleanup = deleteRemovedWorktreeBranch(ctx, common, checkpoint.Branch, checkpoint.Commit, acceptsLoss)
 			return nil
 		})
 	}
 	cleanup.Go(func() error {
 		// A path created after confirmed removal belongs to a new filesystem object.
 		// Preserve its tracking row rather than detach a newly admitted resource.
-		if _, err := os.Stat(wt.WorktreePath); err == nil {
+		if _, err := os.Lstat(wt.WorktreePath); err == nil {
 			return nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1677,7 +1707,7 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		}
 		defer releaseRemovalIdentityBestEffort(identity)
 		journal := &memoryWorktreeRemovalJournal{identity: identity, forceRemoval: force, acceptsAnyCommitLoss: force}
-		if _, err := svc.removeWorktreeFromDiskRecordedLocked(bgCtx(), wt, journal, worktreeRemoveArgs(wt.WorktreePath, force), created.startup.key, false, created.destinationGuards); err != nil {
+		if _, err := svc.removeWorktreeFromDiskRecordedLocked(bgCtx(), wt, journal, worktreeRemoveArgs(wt.WorktreePath, force), created.startup.key, checkNativeRemoval, created.destinationGuards); err != nil {
 			slog.Warn("confirmed created-worktree removal failed", "worktree_path", created.WorktreePath, "error", err)
 		}
 	case keepWorktreeOnClose:
@@ -1707,6 +1737,21 @@ func (svc *Service) rollbackGitMode(result gitModeResult) {
 	if result.Rollback.CreatedWorktree != nil {
 		svc.rollbackCreatedWorktree(*result.Rollback.CreatedWorktree)
 	}
+}
+
+func verifyAutomaticRollback(ctx context.Context, path string) error {
+	// Rule out executable local Git filters before running `git status` so
+	// automatic startup rollback never executes untrusted repository filters.
+	if cfg, cfgErr := readLocalGitConfigRegexp(ctx, path, `^filter\..*\.(clean|process)$`); cfgErr != nil || len(cfg) > 0 {
+		return errors.Join(errors.New("repository defines local Git filters or config is unreadable"), cfgErr)
+	}
+	// Git can remove ignored files without --force. Check them after inventory,
+	// while skipping submodule status so submodule clean filters never execute.
+	status, err := gitutil.Output(ctx, path, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all")
+	if err != nil || strings.TrimSpace(status) != "" {
+		return errors.Join(errors.New("working-tree state is changed or unreadable"), err)
+	}
+	return nil
 }
 
 func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
@@ -1749,19 +1794,6 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("unverified containment", err)
 		return
 	}
-	// Rule out executable local Git filters before running `git status` so
-	// automatic startup rollback never executes untrusted repository filters.
-	if cfg, cfgErr := readLocalGitConfigRegexp(ctx, r.WorktreePath, `^filter\..*\.(clean|process)$`); cfgErr != nil || len(cfg) > 0 {
-		preserve("repository defines local Git filters or config is unreadable", cfgErr)
-		return
-	}
-	// Git can remove ignored files without --force. Include them in progress,
-	// while skipping submodule status so submodule clean filters never execute.
-	status, err := gitutil.Output(ctx, r.WorktreePath, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all")
-	if err != nil || strings.TrimSpace(status) != "" {
-		preserve("working-tree state is changed or unreadable", err)
-		return
-	}
 	if reason, err := svc.worktreeRemovalBlockedReason(ctx, r.WorktreePath, info); err != nil || reason != "" {
 		preserve("Git refuses worktree removal", err)
 		return
@@ -1794,7 +1826,7 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("a lifecycle interruption owns the decision", nil)
 		return
 	}
-	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, false), r.startup.key, false, r.destinationGuards); err != nil {
+	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, false), r.startup.key, checkAutomaticRollback, r.destinationGuards); err != nil {
 		preserve("native removal did not complete", err)
 	}
 }
@@ -1839,7 +1871,7 @@ func (svc *Service) rollbackCreatedBranch(r rollbackBranch) {
 	// Preserve a later successful checkout. If restoration itself fails after
 	// changing HEAD, owned-ref cleanup must still inspect whether deletion is safe.
 	var restoreErr error
-	if err := r.sourceGuards.verify(); err != nil {
+	if err := r.sourceGuards.verifySource(ctx, r.WorkingDir); err != nil {
 		return
 	}
 	if current.BranchName == r.CreatedBranch {
@@ -1852,7 +1884,7 @@ func (svc *Service) rollbackCreatedBranch(r rollbackBranch) {
 			slog.Warn("failed to restore checkout before branch rollback", "working_dir", r.WorkingDir, "error", restoreErr)
 		}
 	}
-	if err := r.sourceGuards.verify(); err != nil {
+	if err := r.sourceGuards.verifySource(ctx, r.WorkingDir); err != nil {
 		return
 	}
 	if _, err := deleteUnusedBranchAtCommit(ctx, repository, r.CreatedBranch, r.initialBranchCommit, r.sourceGuards.verify); err != nil {
@@ -2040,11 +2072,24 @@ func removalBranchOutcome(ctx context.Context, common *gitutil.DirectoryGuard, b
 	return cleanup
 }
 
-func deleteRemovedWorktreeBranch(ctx context.Context, common *gitutil.DirectoryGuard, branch, commit string) *leapmuxv1.WorktreeBranchCleanup {
+func deleteRemovedWorktreeBranch(ctx context.Context, common *gitutil.DirectoryGuard, branch, commit string, acceptsLoss func(commitLoss) bool) *leapmuxv1.WorktreeBranchCleanup {
 	if branch == "" || commit == "" {
 		return nil
 	}
-	deleted, err := deleteUnusedBranchAtCommit(ctx, gitutil.Repository{GitDir: common.Path()}, branch, commit, common.Verify)
+	repository := gitutil.Repository{GitDir: common.Path()}
+	if err := common.Verify(); err != nil {
+		return &leapmuxv1.WorktreeBranchCleanup{BranchName: branch, KeptReason: branchRepositoryChanged}
+	}
+	// Removing the directory and recording the result can take time.
+	// Another ref may have stopped holding the commits since the review.
+	loss, err := readCommitLoss(ctx, repository, branch, commit)
+	if err != nil {
+		return removalBranchOutcome(ctx, common, branch, commit, branchStateUnknown)
+	}
+	if loss != nil && !acceptsLoss(*loss) {
+		return removalBranchOutcome(ctx, common, branch, commit, loss.String()+".")
+	}
+	deleted, err := deleteUnusedBranchAtCommit(ctx, repository, branch, commit, common.Verify)
 	if deleted {
 		if err != nil {
 			slog.Warn("Git deleted the branch but could not finish configuration cleanup", "branch", branch, "error", err)

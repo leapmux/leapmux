@@ -12,6 +12,7 @@ import (
 // The entry owns these handles until startup, including rollback, finishes.
 // Reviews share a set across inspection, consumption and expiry.
 type directoryGuards struct {
+	source  *gitutil.WorktreePaths
 	mu      sync.Mutex
 	closed  bool
 	handles map[string]*gitutil.DirectoryGuard
@@ -41,27 +42,37 @@ func (g *directoryGuards) addInput(input, expected string) error {
 	if g == nil || input == "" {
 		return nil
 	}
+	path, err := g.hold(input)
+	if err != nil {
+		return err
+	}
+	if path != expected {
+		return fmt.Errorf("the selected directory changed: %s", input)
+	}
+	return nil
+}
+
+func (g *directoryGuards) hold(input string) (string, error) {
+	if g == nil {
+		return nativeDirectory(input)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
-		return errSelectedWorktreeChanged
+		return "", errSelectedWorktreeChanged
 	}
-	if g.handles[expected] != nil {
-		return nil
+	if h := g.handles[input]; h != nil {
+		return h.Path(), h.Verify()
 	}
-	guard, err := gitutil.OpenDirectoryGuard(input)
+	h, err := gitutil.OpenDirectoryGuard(input)
 	if err != nil {
-		return fmt.Errorf("the selected directory changed: %w", err)
-	}
-	if guard.Path() != expected {
-		_ = guard.Close()
-		return fmt.Errorf("the selected directory changed: %s", input)
+		return "", fmt.Errorf("the selected directory changed: %w", err)
 	}
 	if g.handles == nil {
 		g.handles = make(map[string]*gitutil.DirectoryGuard)
 	}
-	g.handles[expected] = guard
-	return nil
+	g.handles[input] = h
+	return h.Path(), nil
 }
 
 func (g *directoryGuards) verify() error {
@@ -92,7 +103,7 @@ func (g *directoryGuards) releasePrimary(additional []launchDirectorySelection) 
 	for path, h := range g.handles {
 		keep := false
 		for _, extra := range additional {
-			if extra.Path == path {
+			if extra.Path == h.Path() {
 				keep = true
 				break
 			}
@@ -128,12 +139,15 @@ func nativeDirectory(path string) (string, error) {
 
 func (g *directoryGuards) guardSource(ctx context.Context, plan gitModePlan) error {
 	switch plan.Mode {
-	case gitModeCreateBranch, gitModeCheckoutBranch, gitModeCreateWorktree:
-		dir, err := nativeDirectory(plan.WorkingDir)
-		if err != nil {
-			return err
+	case gitModeUseCurrent:
+		if plan.WorkingDir != "" {
+			if _, err := g.hold(plan.WorkingDir); err != nil {
+				return err
+			}
 		}
-		if err = g.addInput(plan.WorkingDir, dir); err != nil {
+	case gitModeCreateBranch, gitModeCheckoutBranch, gitModeCreateWorktree:
+		_, err := g.hold(plan.WorkingDir)
+		if err != nil {
 			return err
 		}
 		if err = g.add(plan.WorktreeAncestorPath); err != nil {
@@ -146,10 +160,24 @@ func (g *directoryGuards) guardSource(ctx context.Context, plan gitModePlan) err
 		if plan.RepoGitDir != "" && plan.RepoGitDir != info.CommonDir {
 			return errors.New("the source repository changed")
 		}
+		g.source = &gitutil.WorktreePaths{TopLevel: info.TopLevel, GitDir: info.GitDir, CommonDir: info.CommonDir}
 		if err = g.add(info.TopLevel, info.GitDir, info.CommonDir); err != nil {
 			return err
 		}
 	default:
+	}
+	return g.verify()
+}
+
+func (g *directoryGuards) verifySource(ctx context.Context, dir string) error {
+	if g != nil && g.source != nil {
+		paths, err := gitutil.QueryWorktreePaths(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if paths != *g.source {
+			return errSelectedWorktreeChanged
+		}
 	}
 	return g.verify()
 }
