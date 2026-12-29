@@ -5,6 +5,7 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WS_PARAM_CLIENT_ID, WS_PARAM_LAYOUT_SYNC, WS_PARAM_WORKSPACE_IDS } from '~/generated/contracts/wire'
+import { ContentCompression } from '~/generated/proto/leapmux/v1/agent_pb'
 import { LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   AccountStateChangedSchema,
@@ -71,6 +72,10 @@ vi.mock('~/api/platformBridge', () => ({
     },
   },
 }))
+
+function compressedBody() {
+  return { case: 'compressedRecords', value: { compression: ContentCompression.ZSTD, data: new Uint8Array() } } as const
+}
 
 function layoutAttempt(read: () => LayoutBaseline | undefined = () => undefined) {
   return {
@@ -256,7 +261,7 @@ describe('useUserEvents (websocket dispatch)', () => {
             snapshotId: second,
             baseId: first,
             rev: 2n,
-            body: { case: 'gzipRecords', value: new Uint8Array() },
+            body: compressedBody(),
           },
         } } }))
         if (scenario === 'expires during decode')
@@ -317,7 +322,7 @@ describe('useUserEvents (websocket dispatch)', () => {
       await vi.advanceTimersByTimeAsync(0)
       const bootstrap = create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
         userId: 'user',
-        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: { case: 'gzipRecords', value: new Uint8Array() } },
+        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: compressedBody() },
       } } })
       const fatal = { code: 1008, reason: 'forbidden' }
       if (transport === 'native') {
@@ -376,7 +381,7 @@ describe('useUserEvents (websocket dispatch)', () => {
       socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
         userId: 'user',
         activeClientId: 'original',
-        layoutSync: { userId: 'user', snapshotId: first, body: { case: 'gzipRecords', value: new Uint8Array() } },
+        layoutSync: { userId: 'user', snapshotId: first, body: compressedBody() },
       } } }))
       socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'presence', value: { activeClientId: 'successor' } } }))
       socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
@@ -486,12 +491,12 @@ describe('useUserEvents (websocket dispatch)', () => {
     try {
       decode.mockImplementationOnce(async (sync) => {
         await pause.promise
-        expect(sync.body.case).toBe('gzipRecords')
+        expect(sync.body.case).toBe('compressedRecords')
         return create(LayoutRecordsSchema)
       })
       FakeSocket.instances[0]!.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
         userId: 'user',
-        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: { case: 'gzipRecords', value: new Uint8Array() } },
+        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: compressedBody() },
       } } }))
       expect(decode).toHaveBeenCalled()
       if (stage === 'decode')

@@ -1,9 +1,7 @@
 package service
 
 import (
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"errors"
 	"maps"
 	"slices"
@@ -12,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -107,52 +106,17 @@ func encodeLayoutRecords(next *layoutBaseline, base string, records *leapmuxv1.L
 	if err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	w, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = w.Write(raw); err != nil {
-		return nil, err
-	}
-	if err = w.Close(); err != nil {
-		return nil, err
-	}
+	data, compression := msgcodec.Compress(raw)
 	plain := event.Body
 	plainSize := proto.Size(event)
-	event.Body = &leapmuxv1.LayoutSync_GzipRecords{GzipRecords: buf.Bytes()}
+	event.Body = &leapmuxv1.LayoutSync_CompressedRecords{CompressedRecords: &leapmuxv1.CompressedLayoutRecords{
+		Compression: compression,
+		Data:        data,
+	}}
 	if proto.Size(event)*10 > plainSize*9 {
 		event.Body = plain
 	}
 	return event, nil
-}
-
-// Tab IDs appear verbatim in the full protobuf. Each distinct adjacent
-// byte pair needs at least one bit even under DEFLATE. A literal introduces
-// at most one pair. A back-reference copies all its internal pairs from
-// earlier output, so only the pair across its start can be new.
-// Stop as soon as the full encoding cannot beat the patch.
-func patchFitsWithinTabIDs(tabs []*leapmuxv1.LayoutTabRecord, patchBytes int) bool {
-	var seen [1 << 10]uint64 // One bit per possible pair of bytes.
-	remaining := patchBytes * 8
-	if remaining > len(seen)*64 {
-		return false
-	}
-	for _, tab := range tabs {
-		id := tab.GetTab().GetTabId()
-		for i := 1; i < len(id); i++ {
-			pair := uint16(id[i-1])<<8 | uint16(id[i])
-			word, bit := pair>>6, uint64(1)<<(pair&63)
-			if seen[word]&bit == 0 {
-				seen[word] |= bit
-				remaining--
-				if remaining == 0 {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func encodeLayoutSync(prev *layoutBaseline, snapshot *leapmuxv1.LayoutStateSnapshot) (*leapmuxv1.LayoutSync, *layoutBaseline, error) {
@@ -173,7 +137,7 @@ func encodeLayoutSync(prev *layoutBaseline, snapshot *leapmuxv1.LayoutStateSnaps
 			if err != nil {
 				return nil, nil, err
 			}
-			if size == 0 || patchFitsWithinTabIDs(snapshot.Tabs, proto.Size(patch)) {
+			if size == 0 {
 				return patch, next, nil
 			}
 		}

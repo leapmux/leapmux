@@ -426,6 +426,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/workerMessageQueue.test.ts',
   'src/lib/workerPriorityGate.test.ts',
   'src/lib/workspaceSort.test.ts',
+  'src/lib/zstd.test.ts',
   'src/models/todo.test.ts',
   'src/stores/devtoolsAttention.test.ts',
   'src/stores/chatBackgroundTasks.test.ts',

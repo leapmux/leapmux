@@ -3,12 +3,12 @@ import type { WatchUpdateAck } from '../../../src/generated/proto/leapmux/v1/wat
 import type { SessionCommand, SessionEvent } from '../../../src/lib/channelSessionProtocol'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { WS_CHANNEL_ROUTE, WS_PARAM_LAYOUT_SYNC, WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
-import { ListAgentMessagesRequestSchema, ListAgentMessagesResponseSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { ContentCompression, ListAgentMessagesRequestSchema, ListAgentMessagesResponseSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { InnerMessageSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { ResolveCheckoutRootsRequestSchema, ResolveCheckoutRootsResponseSchema } from '../../../src/generated/proto/leapmux/v1/git_pb'
 import { NodeKind } from '../../../src/generated/proto/leapmux/v1/layout_pb'
-import { LayoutRecordsSchema, LayoutSyncSchema, WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
+import { CompressedLayoutRecordsSchema, LayoutRecordsSchema, LayoutSyncSchema, WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { WatchEventsRequestSchema, WatchEventsResponseSchema } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { WorkerPrivateEventSchema } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { unframeBytes } from '../../../src/lib/channelFraming'
@@ -50,7 +50,7 @@ function emptySummary() {
     sockets: {} as Record<string, Traffic>,
     requests: {} as Record<string, number>,
     responses: {} as Record<string, number>,
-    layouts: [] as { bytes: number, tabs: number, raw: number, compressed: number, patch: number, decodeMs: number, matched: number, encodingsMatch: boolean | null }[],
+    layouts: [] as { bytes: number, tabs: number, raw: number, compressed: number, patch: number, decodeMs: number, syncDecodeMs: number, matched: number, encodingsMatch: boolean | null }[],
     watches: [] as number[],
     replays: [] as number[],
     checkoutPaths: 0,
@@ -81,7 +81,13 @@ function emptySummary() {
   }
 }
 
-// Keep all decoding in the isolated document. Only counters leave the browser.
+// The browser decodes the records. Playwright compresses test inputs with
+// Node's zstd encoder outside the measured interval.
+async function compressRecords(raw: Uint8Array) {
+  const data = Uint8Array.from(await window.compressProtocolRecords(Array.from(raw)))
+  return { case: 'compressedRecords', value: create(CompressedLayoutRecordsSchema, { compression: ContentCompression.ZSTD, data }) } as const
+}
+
 export function protocolCounters(expectedIds: string[] = []) {
   const summary = emptySummary()
   const channels = new Map<string, Map<number, ObservedRequest>>()
@@ -115,20 +121,19 @@ export function protocolCounters(expectedIds: string[] = []) {
     const bytes = data.byteLength
     layouts = layouts.then(async () => {
       const start = performance.now()
-      const records = await decodeLayoutRecords(sync)
+      const pending = decodeLayoutRecords(sync)
+      const syncDecodeMs = performance.now() - start
+      const records = await pending
       const decodeMs = performance.now() - start
       const rows = records.groups.flatMap(group => group.tabs)
       const raw = toBinary(LayoutRecordsSchema, records)
-      const compressed = sync.body.case === 'gzipRecords' ? sync.body.value.length : 0
+      const compressed = sync.body.case === 'compressedRecords' ? sync.body.value.data.length : 0
       let encodingsMatch: boolean | null = null
       if (!sync.baseId && expectedIds.length && rows.length) {
         const original = applyLayoutRecords(sync, records, sync.userId)
-        let alternate: typeof sync = { ...sync, body: { case: 'records', value: records } }
-        if (sync.body.case === 'records') {
-          const zipped = new Blob([raw.slice()]).stream().pipeThrough(new CompressionStream('gzip'))
-          const value = new Uint8Array(await new Response(zipped).arrayBuffer())
-          alternate = { ...sync, body: { case: 'gzipRecords', value } }
-        }
+        const alternate = { ...sync, body: sync.body.case === 'records'
+          ? await compressRecords(raw)
+          : { case: 'records' as const, value: records } }
         const copy = applyLayoutRecords(alternate, await decodeLayoutRecords(alternate), alternate.userId)
         const serialize = (value: typeof original) =>
           JSON.stringify(value, (_, field) => typeof field === 'bigint' ? field.toString() : field)
@@ -142,6 +147,7 @@ export function protocolCounters(expectedIds: string[] = []) {
         compressed,
         patch: Number(Boolean(sync.baseId)),
         decodeMs,
+        syncDecodeMs,
         matched: rows.filter((row, i) => row.tab?.tabId === expectedIds[i]).length,
         encodingsMatch,
       })
@@ -366,13 +372,12 @@ async function measureLayoutDecode() {
       groups: [{ workspaceId: 'ws', tileId: 'leaf', workerId: 'worker', tabs, sharedPrefixLengths: prefixes }],
     })
     const raw = toBinary(LayoutRecordsSchema, records)
-    const zipped = new Blob([raw.slice()]).stream().pipeThrough(new CompressionStream('gzip'))
-    const value = new Uint8Array(await new Response(zipped).arrayBuffer())
-    const sync = create(LayoutSyncSchema, { snapshotId: 'A'.repeat(48), userId: 'u', body: { case: 'gzipRecords', value } })
+    const body = await compressRecords(raw)
+    const sync = create(LayoutSyncSchema, { snapshotId: 'A'.repeat(48), userId: 'u', body })
     const start = performance.now()
     const graph = applyLayoutRecords(sync, await decodeLayoutRecords(sync), 'u')
     const decodeMs = performance.now() - start
-    results.push({ shape, decodeMs, raw: raw.length, compressed: value.length, tabs: Object.keys(graph.state.tabs).length })
+    results.push({ shape, decodeMs, raw: raw.length, compressed: body.value.data.length, tabs: Object.keys(graph.state.tabs).length })
   }
   return results
 }
@@ -381,6 +386,7 @@ declare global {
   interface Window {
     disconnectProtocol: (channel: boolean) => Promise<void>
     releaseProtocol: () => void
+    compressProtocolRecords: (data: number[]) => Promise<number[]>
     measureLayoutDecode: typeof measureLayoutDecode
     protocolObserverOptions: ProtocolObserverOptions
     matchesFirstProtocolResume: (checkpointId: string) => boolean
@@ -570,12 +576,16 @@ export async function observeProtocol(page: Page, options: ProtocolObserverOptio
     '--target=browser',
     '--format=iife',
     '--external=node:child_process',
+    '--external=node:zlib',
     '--define',
     'process.env.LEAPMUX_PROTOCOL_OBSERVER="1"',
   ], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
+  const { zstdCompressSync } = await import('node:zlib')
+  const encoder = await page.exposeFunction('compressProtocolRecords', (data: number[]) => Array.from(zstdCompressSync(Uint8Array.from(data))))
   const script = await page.addInitScript({ content: `window.protocolObserverOptions = ${JSON.stringify(options)};\n${content}` })
   return { async [Symbol.asyncDispose]() {
     await script.dispose()
+    await encoder.dispose()
     if (!page.isClosed())
       await page.evaluate(() => window.stopProtocolMeasurements?.())
   } }

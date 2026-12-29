@@ -1,10 +1,7 @@
 package service
 
 import (
-	"bytes"
-	"compress/gzip"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -13,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -33,11 +31,10 @@ func unpackLayout(t *testing.T, event *leapmuxv1.LayoutSync) *leapmuxv1.LayoutRe
 	if records := event.GetRecords(); records != nil {
 		return records
 	}
-	r, err := gzip.NewReader(bytes.NewReader(event.GetGzipRecords()))
+	compressed := event.GetCompressedRecords()
+	require.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD, compressed.GetCompression())
+	b, err := msgcodec.Decompress(compressed.Data, compressed.Compression)
 	require.NoError(t, err)
-	b, err := io.ReadAll(r)
-	require.NoError(t, err)
-	require.NoError(t, r.Close())
 	var records leapmuxv1.LayoutRecords
 	require.NoError(t, proto.Unmarshal(b, &records))
 	return &records
@@ -57,7 +54,7 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 			encoded, base, err := encodeLayoutSync(nil, s)
 			require.NoError(t, err)
 			if n == 2000 {
-				assert.NotEmpty(t, encoded.GetGzipRecords())
+				assert.NotEmpty(t, encoded.GetCompressedRecords().GetData())
 				assert.Less(t, proto.Size(encoded), 180000)
 			} else {
 				assert.NotNil(t, encoded.GetRecords())
@@ -197,7 +194,7 @@ func TestLayoutSyncCompressionThreshold(t *testing.T) {
 	require.Equal(t, 16<<10, proto.Size(records))
 	compressed, err := encodeLayoutRecords(next, base, records)
 	require.NoError(t, err)
-	require.NotEmpty(t, compressed.GetGzipRecords())
+	require.NotEmpty(t, compressed.GetCompressedRecords().GetData())
 	require.True(t, proto.Equal(records, unpackLayout(t, compressed)))
 
 	records.RemovedTabIds[0] = records.RemovedTabIds[0][1:]
@@ -259,29 +256,29 @@ func TestLayoutSyncUsesPatchWhenFullRecordsExceedLimit(t *testing.T) {
 	assert.True(t, proto.Equal(diffLayout(before, after), unpackLayout(t, patch)))
 }
 
-func TestLayoutSyncPatchSizeProof(t *testing.T) {
+func TestLayoutSyncChoosesSmallerEncoding(t *testing.T) {
 	t.Parallel()
-	for _, n := range []int{0, 1, 64, 2000} {
-		snapshot := sampleLayout(n)
-		for i, tab := range snapshot.Tabs {
-			tab.Tab.TabId = fmt.Sprintf("%048d", i)
-		}
-		for _, repeated := range []bool{true, false} {
-			if !repeated {
-				for i, tab := range snapshot.Tabs {
-					tab.Tab.TabId = strings.Repeat("ab", 24) + fmt.Sprint(i)
-				}
+	for _, repeated := range []bool{true, false} {
+		snapshot := sampleLayout(2000)
+		if repeated {
+			for i, tab := range snapshot.Tabs {
+				tab.Tab.TabId = fmt.Sprintf("%048d", i)
 			}
-			full, _, err := encodeLayoutSync(nil, snapshot)
+		}
+		base := &layoutBaseline{id: id.Generate(), snapshot: snapshot}
+		for _, count := range []int{1, 500, 2000} {
+			after := proto.CloneOf(snapshot)
+			after.Rev++
+			for _, tab := range after.Tabs[:count] {
+				tab.Pinned = true
+			}
+			chosen, next, err := encodeLayoutSync(base, after)
 			require.NoError(t, err)
-			assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, proto.Size(full)+1))
+			full, err := encodeLayoutRecords(next, "", diffLayout(nil, after))
+			require.NoError(t, err)
+			patch, err := encodeLayoutRecords(next, base.id, diffLayout(snapshot, after))
+			require.NoError(t, err)
+			assert.Equal(t, min(proto.Size(full), proto.Size(patch)), proto.Size(chosen))
 		}
 	}
-	// There are exactly eight distinct adjacent pairs across these IDs.
-	snapshot := sampleLayout(2)
-	snapshot.Tabs[0].Tab.TabId = "abcdefghi"
-	snapshot.Tabs[1].Tab.TabId = "bcdefg"
-	assert.True(t, patchFitsWithinTabIDs(snapshot.Tabs, 1))
-	assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, 2))
-	assert.False(t, patchFitsWithinTabIDs(snapshot.Tabs, 8193))
 }

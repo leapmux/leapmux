@@ -2,11 +2,13 @@ import type { LayoutState, LayoutTab } from './state'
 import type { LayoutRecords, LayoutSync } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
+import { ContentCompression } from '~/generated/proto/leapmux/v1/agent_pb'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutRecordsSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { isValidRank } from '~/lib/lexorank'
+import { decompressZstdFrame } from '~/lib/zstd'
 import { canParentTab, isOrdinaryTab, MAX_GRID_DIMENSION, parseGridCellPosition, validFloatingGeometry, validRatios } from './reducer'
 import { emptyLayoutState, floatingWindowFromProto, nodeFromProto, tabFromProto, workspaceFromProto } from './state'
 
@@ -37,28 +39,14 @@ export async function decodeLayoutRecords(sync: LayoutSync): Promise<LayoutRecor
     check(toBinary(LayoutRecordsSchema, sync.body.value).length <= DEFAULT_MAX_MESSAGE_SIZE)
     return sync.body.value
   }
-  check(sync.body.case === 'gzipRecords')
-  const reader = new Blob([new Uint8Array(sync.body.value)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
-  const parts: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const result = await reader.read()
-    if (result.done)
-      break
-    size += result.value.byteLength
-    if (size > DEFAULT_MAX_MESSAGE_SIZE) {
-      await reader.cancel()
-      throw new Error('The expanded layout exceeds the message limit')
-    }
-    parts.push(result.value)
+  check(sync.body.case === 'compressedRecords')
+  const { compression, data } = sync.body.value
+  switch (compression) {
+    case ContentCompression.ZSTD:
+      return fromBinary(LayoutRecordsSchema, decompressZstdFrame(data, DEFAULT_MAX_MESSAGE_SIZE))
+    default:
+      throw new Error('Unsupported layout compression')
   }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const part of parts) {
-    bytes.set(part, offset)
-    offset += part.length
-  }
-  return fromBinary(LayoutRecordsSchema, bytes)
 }
 
 function updateRecords<T>(prior: Readonly<Record<string, T>>, removed: string[], updates: T[], key: (item: T) => string) {

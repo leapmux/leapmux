@@ -1,7 +1,8 @@
-import { gzipSync } from 'node:zlib'
+import { zstdCompressSync } from 'node:zlib'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
+import { ContentCompression } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutRecordsSchema, LayoutSyncSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
@@ -50,8 +51,8 @@ describe('applyLayoutRecords', () => {
     expect(next.state.rev).toBe(2n)
     expect(next.state.tabs).toBe(tabs)
     expect(ownKeys).not.toHaveBeenCalled()
-    expect(() => applyLayoutRecords({ ...patch, rev: 0n }, records, 'u', baseline)).toThrow()
-    expect(() => applyLayoutRecords(patch, records, 'other', baseline)).toThrow()
+    expect(() => applyLayoutRecords({ ...patch, rev: 0n }, records, 'u', baseline)).toThrow('Invalid layout update')
+    expect(() => applyLayoutRecords(patch, records, 'other', baseline)).toThrow('Invalid layout update')
   })
 
   it('reconstructs portable identifiers, exact ranks and optional zero and shares unchanged records', async () => {
@@ -66,9 +67,9 @@ describe('applyLayoutRecords', () => {
     expect(next.state.tabs[ids[0]!]).toBe(original.state.tabs[ids[0]!])
     expect(next.state.tabs[a]).toBeUndefined()
     expect(original.state.tabs[a]).toBeDefined()
-    expect(() => applyLayoutRecords(patch, records, 'u', next)).toThrow()
-    expect(() => applyLayoutRecords(patch, records, 'other', original)).toThrow()
-    expect(() => applyLayoutRecords(patch, records, 'u')).toThrow()
+    expect(() => applyLayoutRecords(patch, records, 'u', next)).toThrow('Invalid layout update')
+    expect(() => applyLayoutRecords(patch, records, 'other', original)).toThrow('Invalid layout update')
+    expect(() => applyLayoutRecords(patch, records, 'u')).toThrow('Invalid layout update')
     expect(Object.keys(applyLayoutRecords(sync, create(LayoutRecordsSchema), 'u', original).state.tabs)).toEqual([])
   })
 
@@ -88,10 +89,10 @@ describe('applyLayoutRecords', () => {
     ]) {
       const records = baseRecords()
       corrupt(records)
-      expect(() => applyLayoutRecords({ ...sync, baseId: a, snapshotId: b }, records, 'u', base)).toThrow()
+      expect(() => applyLayoutRecords({ ...sync, baseId: a, snapshotId: b }, records, 'u', base)).toThrow('Invalid layout update')
       expect(base.state.tabs[a]?.position).toBe('nbb')
     }
-    expect(() => applyLayoutRecords({ ...sync, snapshotId: 'bad' }, baseRecords(), 'u')).toThrow()
+    expect(() => applyLayoutRecords({ ...sync, snapshotId: 'bad' }, baseRecords(), 'u')).toThrow('Invalid layout update')
   })
 
   it.each(['rows', 'columns'])('rejects a grid with too many %s even without children', (axis) => {
@@ -210,7 +211,7 @@ describe('applyLayoutRecords', () => {
         sharedPrefixLengths: [0],
       }],
     })
-    expect(() => applyLayoutRecords({ ...sync, baseId: a, snapshotId: b }, patch, 'u', baseline)).toThrow()
+    expect(() => applyLayoutRecords({ ...sync, baseId: a, snapshotId: b }, patch, 'u', baseline)).toThrow('Invalid layout update')
     expect(baseline.state.tabs[ids[0]!]!.parentTabId).toBe('')
     expect(baseline.state.tabs[ids[1]!]!.parentTabId).toBe(second.parentTabId)
   })
@@ -264,7 +265,7 @@ describe('applyLayoutRecords', () => {
     const base = applyLayoutRecords(full(), records, 'u')
     expect(base.state.tabs['255']?.position.length).toBe(length)
     group.tabs.at(-1)!.position = 'b'
-    expect(() => applyLayoutRecords(full(), records, 'u')).toThrow()
+    expect(() => applyLayoutRecords(full(), records, 'u')).toThrow('Invalid layout update')
     const patch = { ...full(), baseId: a, snapshotId: b }
     const convert = vi.spyOn(layoutState, 'tabFromProto')
     try {
@@ -341,13 +342,26 @@ describe('applyLayoutRecords', () => {
 })
 
 describe('decodeLayoutRecords', () => {
-  it('reconstructs compressed bytes and rejects truncation and excess output', async () => {
-    const raw = toBinary(LayoutRecordsSchema, baseRecords())
-    const gzip = gzipSync(raw)
-    const decode = (value: Uint8Array) => decodeLayoutRecords(create(LayoutSyncSchema, { body: { case: 'gzipRecords', value } }))
-    expect(toBinary(LayoutRecordsSchema, await decode(gzip))).toEqual(raw)
-    await expect(decode(gzip.subarray(0, -2))).rejects.toThrow()
-    await expect(decode(gzipSync(new Uint8Array(DEFAULT_MAX_MESSAGE_SIZE + 1)))).rejects.toThrow()
-    await expect(decodeLayoutRecords(create(LayoutSyncSchema))).rejects.toThrow()
+  const raw = toBinary(LayoutRecordsSchema, baseRecords())
+  const compressed = zstdCompressSync(raw)
+  function decode(data: Uint8Array, compression = ContentCompression.ZSTD) {
+    return decodeLayoutRecords(create(LayoutSyncSchema, { body: { case: 'compressedRecords', value: { compression, data } } }))
+  }
+
+  it('reconstructs zstd records byte for byte', async () => {
+    expect(toBinary(LayoutRecordsSchema, await decode(compressed))).toEqual(raw)
+  })
+
+  it('rejects an absent body and missing or unsupported compression', async () => {
+    await expect(decodeLayoutRecords(create(LayoutSyncSchema))).rejects.toThrow('Invalid layout update')
+    for (const compression of [ContentCompression.UNSPECIFIED, ContentCompression.NONE, 999])
+      await expect(decode(compressed, compression)).rejects.toThrow('Unsupported layout compression')
+  })
+
+  it('rejects empty, truncated, concatenated and oversized frames', async () => {
+    await expect(decode(new Uint8Array())).rejects.toThrow('Invalid zstd frame header')
+    await expect(decode(compressed.subarray(0, -2))).rejects.toThrow('Invalid zstd frame length')
+    await expect(decode(new Uint8Array([...compressed, ...compressed]))).rejects.toThrow('Invalid zstd frame length')
+    await expect(decode(zstdCompressSync(new Uint8Array(DEFAULT_MAX_MESSAGE_SIZE + 1)))).rejects.toThrow('Invalid decompressed message size')
   })
 })

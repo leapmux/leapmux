@@ -962,35 +962,48 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 		t.Run(fmt.Sprintf("reader=%t", holdReader), func(t *testing.T) {
 			t.Parallel()
 			const id = "draining"
+			const marker = "trailing"
 			svc, d, w := setupTestService(t)
 			ctx := testutil.WallClockContext(t)
 			seedTerminal(t, svc, id)
 			held, release := make(chan struct{}), make(chan struct{})
 			resume := sync.OnceFunc(func() { close(release) })
-			hold := sync.OnceFunc(func() { close(held); <-release })
+			var paused sync.Once
+			var heldData []byte
+			hold := func(data []byte) {
+				paused.Do(func() {
+					heldData = slices.Clone(data)
+					close(held)
+					<-release
+				})
+			}
 			output := svc.makeTerminalOutputFn(id)
 			exit := svc.makeTerminalExitFn()
 			require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{ID: id, Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Cols: 200, Rows: 24}, func(o terminal.Output) {
-				if holdReader && len(o.Data) > 0 {
-					hold()
+				// A login prompt or PTY input echo can arrive before the shell
+				// executes the command. Only the executed command prints marker.
+				if holdReader && len(o.Data) > 0 && screenContains(t, svc, id, marker) {
+					hold(o.Data)
 				}
 				output(o)
 			}, func(id string, code int) {
 				if !holdReader {
-					hold()
+					hold(nil)
 				}
 				exit(id, code)
 			}))
 			testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
 			defer resume()
 			shell := svc.Terminals.ShellStatus(id)
-			sendShellLine(t, d, id, []byte("echo trailing"+testutil.TestShellEnter()+"exit"+testutil.TestShellEnter()))
+			require.Empty(t, runShellCommand(t, d, id, marker).errors)
+			testutil.RequireEventually(t, func() bool { return screenContains(t, svc, id, marker) }, "shell must execute the command")
+			sendShellLine(t, d, id, []byte("exit"+testutil.TestShellEnter()))
 			select {
 			case <-held:
 			case <-ctx.Done():
 				t.Fatal("output never paused")
 			}
-			testutil.AssertEventually(t, func() bool { return svc.Terminals.IsExited(id) }, "shell must exit")
+			testutil.RequireEventually(t, func() bool { return svc.Terminals.IsExited(id) }, "shell must exit")
 			watchTerminal(svc, id, w)
 			row, err := svc.terminalCatalog().get(ctx, id)
 			require.NoError(t, err)
@@ -1006,7 +1019,7 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 			assert.Len(t, wireTerminalStatuses(sibling), 1)
 			resume()
 			svc.Terminals.WaitForExit(id)
-			var data []byte
+			var replay, live []byte
 			found := false
 			for _, frame := range w.streamsSnapshot() {
 				var resp leapmuxv1.WatchEventsResponse
@@ -1017,15 +1030,22 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 					found = true
 					break
 				}
-				if !e.GetData().GetReplayComplete() {
-					data = append(data, e.GetData().GetData()...)
+				if e.GetData().GetReplayComplete() {
+					replay = append(replay, e.GetData().GetData()...)
+				} else {
+					live = append(live, e.GetData().GetData()...)
 				}
 			}
 			assert.True(t, found)
+			assert.Contains(t, string(replay), marker)
 			if holdReader {
-				assert.Contains(t, string(data), "trailing")
+				// A PTY read can split the marker. The live stream must start
+				// with the entire chunk that completed it.
+				require.NotEmpty(t, heldData)
+				require.GreaterOrEqual(t, len(live), len(heldData))
+				assert.Equal(t, heldData, live[:len(heldData)])
 			}
-			assert.Contains(t, string(data), "Terminal process exited")
+			assert.Contains(t, string(live), "Terminal process exited")
 			later := newTestWriter()
 			svc.replayTerminalCatchUp(newReplaySink(later, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
 			assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}, waitForWireTerminalStatuses(t, later, 1))

@@ -158,8 +158,17 @@ func oneofFields(m proto.Message, name string) []string {
 // prints nothing. A new protobuf branch fails here until someone decides its
 // CLI event kind.
 func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
-	assert.ElementsMatch(t, []string{"state_update", "command"}, oneofFields(&leapmuxv1.WorkerPrivateEvent{}, "payload"),
+	assert.ElementsMatch(t, []string{"state_update", "command", "state_batch"}, oneofFields(&leapmuxv1.WorkerPrivateEvent{}, "payload"),
 		"every branch of WorkerPrivateEvent needs a decision here")
+
+	// The CLI requests individual updates. A snapshot batch has no CLI event kind.
+	t.Run("WorkerStateBatch", func(t *testing.T) {
+		d := newDirectStream(t)
+		batch := &leapmuxv1.WorkerStateBatch{Updates: []*leapmuxv1.WorkerStateUpdate{terminalStateLevelUpdate(directTerminal)}}
+		event := &leapmuxv1.WorkerPrivateEvent{Payload: &leapmuxv1.WorkerPrivateEvent_StateBatch{StateBatch: batch}}
+		require.NoError(t, d.onFeed(feedOutput{feed: d.feed, kind: feedEvent, event: event}))
+		assert.Empty(t, d.events(t))
+	})
 
 	ready := leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY
 
