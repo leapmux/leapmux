@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,35 +14,39 @@ import (
 
 // testGitSelection is the smallest payload the store accepts: an owner and a path.
 type testGitSelection struct {
-	owner userid.UserID
-	path  string
+	owner    userid.UserID
+	path     string
+	releases *atomic.Int32
 }
 
+func (s testGitSelection) releaseReview() {
+	if s.releases != nil {
+		s.releases.Add(1)
+	}
+}
 func (s testGitSelection) reviewOwner() userid.UserID { return s.owner }
 
 func (s testGitSelection) matchesReviewPath(path string) bool { return path == s.path }
 
 func TestReviewedGitSelectionsRejectZeroOwners(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(1_700_000_000, 0)
+	clock := testutil.NewQuartzMock(t)
+	now := clock.Now()
 	owner := userid.MustNew("owner")
-	store := reviewedGitSelections[testGitSelection]{}
+	store := reviewedGitSelections[testGitSelection]{clock: clock}
 	stored := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
-	storedForNobody := store.put(testGitSelection{path: "/checkout"}, now)
+	require.NotEmpty(t, stored)
+	var rejected atomic.Int32
+	require.Empty(t, store.put(testGitSelection{path: "/checkout", releases: &rejected}, now))
+	require.EqualValues(t, 1, rejected.Load(), "a rejected review must release its handles immediately")
+	t.Cleanup(func() {
+		store.shutdown()
+		assert.EqualValues(t, 1, rejected.Load(), "the rejected review must not remain in the store")
+	})
 
 	t.Run("it refuses a zero caller of a stored owner", func(t *testing.T) {
 		t.Parallel()
 		_, ok := store.read(stored, userid.UserID{}, "/checkout", now, false)
-		assert.False(t, ok)
-	})
-	t.Run("it refuses a real caller of a zero stored owner", func(t *testing.T) {
-		t.Parallel()
-		_, ok := store.read(storedForNobody, owner, "/checkout", now, false)
-		assert.False(t, ok)
-	})
-	t.Run("it refuses a zero caller of a zero stored owner", func(t *testing.T) {
-		t.Parallel()
-		_, ok := store.read(storedForNobody, userid.UserID{}, "/checkout", now, false)
 		assert.False(t, ok)
 	})
 	t.Run("it returns a selection to its matching owner", func(t *testing.T) {
@@ -54,14 +59,6 @@ func TestReviewedGitSelectionsRejectZeroOwners(t *testing.T) {
 		t.Parallel()
 		assert.False(t, store.renew(stored, userid.UserID{}, "/checkout", now, now.Add(time.Minute)))
 	})
-	t.Run("it refuses a real caller renewing a zero stored owner", func(t *testing.T) {
-		t.Parallel()
-		assert.False(t, store.renew(storedForNobody, owner, "/checkout", now, now.Add(time.Minute)))
-	})
-	t.Run("it refuses a zero caller renewing a zero stored owner", func(t *testing.T) {
-		t.Parallel()
-		assert.False(t, store.renew(storedForNobody, userid.UserID{}, "/checkout", now, now.Add(time.Minute)))
-	})
 	t.Run("it lets the matching owner renew", func(t *testing.T) {
 		t.Parallel()
 		assert.True(t, store.renew(stored, owner, "/checkout", now, now.Add(time.Minute)))
@@ -71,9 +68,10 @@ func TestReviewedGitSelectionsRejectZeroOwners(t *testing.T) {
 // The subtests share one selection and run in order. Only the last one consumes it.
 func TestReviewedGitSelectionsExpireAtTheDeadlineAndConsumeOnce(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(1_700_000_000, 0)
+	clock := testutil.NewQuartzMock(t)
+	now := clock.Now()
 	owner := userid.MustNew("owner")
-	store := reviewedGitSelections[testGitSelection]{}
+	store := reviewedGitSelections[testGitSelection]{clock: clock}
 	selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
 
 	t.Run("it keeps a selection across two reads that do not consume it", func(t *testing.T) {
@@ -124,12 +122,12 @@ func TestReviewedGitSelectionsExpireAtTheDeadlineAndConsumeOnce(t *testing.T) {
 
 func TestReviewedGitSelectionPathPoliciesMatchTheirOwnOperation(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(1_700_000_000, 0)
 	owner := userid.MustNew("owner")
 
 	t.Run("it lets push match only the exact working directory", func(t *testing.T) {
 		t.Parallel()
-		pushes := reviewedPushSelections{}
+		pushes := reviewedPushSelections{clock: testutil.NewQuartzMock(t)}
+		now := pushes.clock.Now()
 		selection := pushes.put(reviewedPushSelection{owner: owner, workingDir: "/checkout/sub"}, now)
 		_, err := pushes.read(selection, owner, "/checkout/sub", now, false)
 		require.NoError(t, err)
@@ -140,14 +138,17 @@ func TestReviewedGitSelectionPathPoliciesMatchTheirOwnOperation(t *testing.T) {
 	})
 	t.Run("it lets removal match an equivalent spelling of the checkout", func(t *testing.T) {
 		t.Parallel()
-		removals := worktreeRemovalSelections{}
+		removals := worktreeRemovalSelections{clock: testutil.NewQuartzMock(t)}
+		now := removals.clock.Now()
 		selection := removals.put(worktreeRemovalSelection{
-			owner: owner, identity: selectedWorktreeIdentity{Path: "/checkout/reviewed"},
+			owner: owner, identity: checkoutPaths{Path: "/checkout/reviewed"},
 		}, now)
 		for _, spelling := range []string{"/checkout/reviewed", "/checkout/reviewed/", "/checkout/nested/../reviewed"} {
 			_, err := removals.read(selection, owner, spelling, now, false)
 			assert.NoError(t, err, "%s names the reviewed checkout", spelling)
 		}
+		_, caseErr := removals.read(selection, owner, "/checkout/Reviewed", now, false)
+		require.Error(t, caseErr)
 		_, err := removals.read(selection, owner, "/checkout/other", now, false)
 		assert.Error(t, err, "another checkout must not match the review")
 	})
@@ -155,14 +156,14 @@ func TestReviewedGitSelectionPathPoliciesMatchTheirOwnOperation(t *testing.T) {
 
 func TestReviewedGitSelectionsRenew(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(1_700_000_000, 0)
 	owner := userid.MustNew("owner")
-	later := now.Add(checkoutSelectionLifetime + time.Minute)
 
 	t.Run("it extends the lifetime to the later deadline", func(t *testing.T) {
 		t.Parallel()
-		store := reviewedGitSelections[testGitSelection]{}
+		store := reviewedGitSelections[testGitSelection]{clock: testutil.NewQuartzMock(t)}
+		now := store.clock.Now()
 		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		later := now.Add(checkoutSelectionLifetime + time.Minute)
 		require.True(t, store.renew(selection, owner, "/checkout", now, later))
 		_, ok := store.read(selection, owner, "/checkout", later.Add(-time.Nanosecond), false)
 		assert.True(t, ok, "the renewed selection holds until its new deadline")
@@ -171,7 +172,8 @@ func TestReviewedGitSelectionsRenew(t *testing.T) {
 	})
 	t.Run("it never shortens the lifetime", func(t *testing.T) {
 		t.Parallel()
-		store := reviewedGitSelections[testGitSelection]{}
+		store := reviewedGitSelections[testGitSelection]{clock: testutil.NewQuartzMock(t)}
+		now := store.clock.Now()
 		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
 		require.True(t, store.renew(selection, owner, "/checkout", now, now.Add(time.Second)))
 		_, ok := store.read(selection, owner, "/checkout", now.Add(checkoutSelectionLifetime-time.Nanosecond), false)
@@ -179,8 +181,10 @@ func TestReviewedGitSelectionsRenew(t *testing.T) {
 	})
 	t.Run("it refuses what read refuses and changes nothing", func(t *testing.T) {
 		t.Parallel()
-		store := reviewedGitSelections[testGitSelection]{}
+		store := reviewedGitSelections[testGitSelection]{clock: testutil.NewQuartzMock(t)}
+		now := store.clock.Now()
 		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		later := now.Add(checkoutSelectionLifetime + time.Minute)
 		assert.False(t, store.renew("missing", owner, "/checkout", now, later))
 		assert.False(t, store.renew(selection, userid.MustNew("other"), "/checkout", now, later))
 		assert.False(t, store.renew(selection, owner, "/other", now, later))
@@ -191,10 +195,72 @@ func TestReviewedGitSelectionsRenew(t *testing.T) {
 	})
 	t.Run("it does not renew a consumed selection", func(t *testing.T) {
 		t.Parallel()
-		store := reviewedGitSelections[testGitSelection]{}
+		store := reviewedGitSelections[testGitSelection]{clock: testutil.NewQuartzMock(t)}
+		now := store.clock.Now()
 		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
 		_, ok := store.read(selection, owner, "/checkout", now, true)
 		require.True(t, ok)
-		assert.False(t, store.renew(selection, owner, "/checkout", now, later))
+		assert.False(t, store.renew(selection, owner, "/checkout", now, now.Add(checkoutSelectionLifetime+time.Minute)))
 	})
+}
+
+func TestReviewGuardRelease(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"consumed", "expired", "renewed", "shutdown", "capacity"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			clock := testutil.NewQuartzMock(t)
+			store := reviewedGitSelections[testGitSelection]{clock: clock}
+			var releases atomic.Int32
+			owner := userid.MustNew("owner")
+			sel := testGitSelection{owner: owner, path: "/checkout", releases: &releases}
+			now := clock.Now()
+			token := store.put(sel, now)
+			require.NotEmpty(t, token)
+			_, ok := store.read(token, owner, "/other", now, true)
+			require.False(t, ok)
+			var readers sync.WaitGroup
+			for range 8 {
+				readers.Go(func() { store.read(token, owner, sel.path, now, false) })
+			}
+			switch when {
+			case "consumed":
+				_, ok = store.read(token, owner, sel.path, now, true)
+				require.True(t, ok)
+			case "expired":
+				clock.Advance(checkoutSelectionLifetime).MustWait(t.Context())
+			case "renewed":
+				require.True(t, store.renew(token, owner, sel.path, now, now.Add(2*checkoutSelectionLifetime)))
+				clock.Advance(checkoutSelectionLifetime).MustWait(t.Context())
+				require.Zero(t, releases.Load())
+				clock.Advance(checkoutSelectionLifetime).MustWait(t.Context())
+			case "capacity":
+				other := testGitSelection{owner: userid.MustNew("other"), path: "/other"}
+				for range 31 { // The first owner already holds one of the 32 reviews.
+					require.NotEmpty(t, store.put(other, now))
+				}
+				var refused atomic.Int32
+				other.releases = &refused
+				require.Empty(t, store.put(other, now))
+				require.EqualValues(t, 1, refused.Load())
+				_, ok = store.read(token, owner, sel.path, now, true)
+				require.True(t, ok)
+				replacement := store.put(other, now)
+				require.NotEmpty(t, replacement)
+				_, ok = store.read(replacement, other.owner, other.path, now, false)
+				require.True(t, ok)
+				require.EqualValues(t, 1, refused.Load())
+				store.shutdown()
+				require.EqualValues(t, 2, refused.Load())
+			case "shutdown":
+				store.shutdown()
+			}
+			readers.Wait()
+			require.EqualValues(t, 1, releases.Load())
+			store.shutdown()
+			require.EqualValues(t, 1, releases.Load())
+			require.Empty(t, store.put(sel, clock.Now()))
+			require.EqualValues(t, 2, releases.Load())
+		})
+	}
 }

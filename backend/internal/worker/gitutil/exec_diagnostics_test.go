@@ -60,6 +60,9 @@ func TestRepositoryNULFraming(t *testing.T) {
 	assert.Equal(t, "feature/x", entries[1].Branch)
 	assert.Equal(t, "reason\nwith-space ", entries[1].LockReason)
 	assert.True(t, entries[1].Locked)
+	truncated, err := parseWorktrees(output[:len(output)-1])
+	assert.Error(t, err)
+	assert.Empty(t, truncated)
 	for _, malformed := range [][]byte{nil, []byte("branch refs/heads/main\x00"), []byte("worktree \x00")} {
 		_, err := parseWorktrees(malformed)
 		require.Error(t, err)

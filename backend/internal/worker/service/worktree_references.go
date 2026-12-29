@@ -16,7 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/util/pathutil"
+
 	"golang.org/x/sync/errgroup"
 )
 
@@ -87,30 +87,14 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 // unrelatedMissingDirectory proves that an absent directory is outside the target.
 // Stop at a symlink or an unreadable component because either can hide the target.
 func unrelatedMissingDirectory(dir, target string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	for candidate := dir; ; candidate = filepath.Dir(candidate) {
-		resolved, err := canonicalGitDirectory(candidate)
-		if err == nil {
-			suffix, relErr := filepath.Rel(candidate, dir)
-			return relErr == nil && !pathutil.HasPathPrefix(filepath.Join(resolved, suffix), target)
-		}
-		if !os.IsNotExist(err) {
-			return false
-		}
-		if _, statErr := os.Lstat(candidate); !os.IsNotExist(statErr) {
-			return false
-		}
-		if filepath.Dir(candidate) == candidate {
-			return false
-		}
-	}
+	projected, _, err := projectDirectory(dir)
+	return err == nil && !nativePathContains(target, projected)
 }
 
 type worktreeDirectoryMatch struct {
-	matches bool
-	err     error
+	commonDir string
+	matches   bool
+	err       error
 }
 
 // worktreeDirectoryCandidate returns a physical path that deletion would remove.
@@ -119,14 +103,14 @@ func worktreeDirectoryCandidate(dir, top string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
-	canonical, err := canonicalGitDirectory(dir)
+	canonical, err := nativeDirectory(dir)
 	if err != nil {
 		if unrelatedMissingDirectory(dir, top) {
 			return "", nil
 		}
 		return "", err
 	}
-	if !pathutil.HasPathPrefix(canonical, top) {
+	if !nativePathContains(top, canonical) {
 		return "", nil
 	}
 	return canonical, nil
@@ -167,7 +151,8 @@ func matchWorktreeDirectories(ctx context.Context, top string, dirs []string, pr
 			if err != nil {
 				matched[index].err = err
 			} else {
-				matched[index].matches = pathutil.SamePath(info.TopLevel, top)
+				matched[index].matches = info.TopLevel == top
+				matched[index].commonDir = info.CommonDir
 			}
 			return nil
 		})
@@ -182,10 +167,15 @@ func matchWorktreeDirectories(ctx context.Context, top string, dirs []string, pr
 // backfillWorktreeLinks associates each live tab with its physical worktree.
 // The caller detaches this best-effort operation from startup cancellation after the tracking write.
 func (svc *Service) backfillWorktreeLinks(ctx context.Context, wt db.Worktree) {
+	addWorktreeLinks(ctx, svc.Queries, wt.ID, svc.worktreeLinkCandidates(ctx, wt))
+}
+
+func (svc *Service) worktreeLinkCandidates(ctx context.Context, wt db.Worktree) []ownedTabKey {
+	var candidates []ownedTabKey
 	tabs, err := svc.liveWorktreeTabs(ctx)
 	if err != nil {
 		slog.Warn("cannot read live tabs for worktree tracking", "worktree_id", wt.ID, "error", err)
-		return
+		return nil
 	}
 	dirs := make([]string, 0, len(tabs))
 	for _, tab := range tabs {
@@ -198,51 +188,78 @@ func (svc *Service) backfillWorktreeLinks(ctx context.Context, wt db.Worktree) {
 			slog.Warn("cannot resolve a live tab during worktree tracking", "tab_id", tab.key.tabID, "error", err)
 			continue
 		}
-		if !match.matches {
+		if !match.matches || match.commonDir != wt.RepoGitDir {
 			continue
 		}
-		if err := svc.Queries.AddWorktreeTab(ctx, db.AddWorktreeTabParams{
-			WorktreeID: wt.ID, TabType: tab.key.tabType, TabID: tab.key.tabID, UserID: tab.key.userID,
+		candidates = append(candidates, tab.key)
+	}
+	return candidates
+}
+
+func addWorktreeLinks(ctx context.Context, q *db.Queries, worktreeID string, candidates []ownedTabKey) {
+	for _, tab := range candidates {
+		if err := q.AddWorktreeTab(ctx, db.AddWorktreeTabParams{
+			WorktreeID: worktreeID, TabType: tab.tabType, TabID: tab.tabID, UserID: tab.userID,
 		}); err != nil {
-			slog.Warn("cannot link a live tab during worktree tracking", "tab_id", tab.key.tabID, "error", err)
+			slog.Warn("cannot link a live tab during worktree tracking", "tab_id", tab.tabID, "error", err)
 		}
 	}
 }
 
-// nearestWorktreeDirectory captures the closest existing ancestor of path,
-// while refusing unresolved symlinks and unreadable components.
-func nearestWorktreeDirectory(path string) (string, worktreeDirectoryID, error) {
-	if !filepath.IsAbs(path) {
-		return "", worktreeDirectoryID{}, errors.New("a worktree directory must be absolute")
+// projectDirectory resolves the deepest existing directory and appends
+// only genuinely missing components. A dangling symlink is an existing entry.
+func projectDirectory(path string) (projected, ancestor string, err error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", "", errors.New("a worktree directory must be a clean absolute path")
 	}
 	for candidate := path; ; candidate = filepath.Dir(candidate) {
-		canonical, err := canonicalGitDirectory(candidate)
+		canonical, err := nativeDirectory(candidate)
 		if err == nil {
-			identity, err := worktreeDirectoryIdentity(canonical)
+			suffix, err := filepath.Rel(candidate, path)
 			if err != nil {
-				return "", worktreeDirectoryID{}, err
+				return "", "", err
 			}
-			if !identity.known() {
-				return "", worktreeDirectoryID{}, errSelectedWorktreeUnproved
-			}
-			return canonical, identity, nil
+			return filepath.Join(canonical, suffix), canonical, nil
 		}
-		if _, statErr := os.Lstat(candidate); !os.IsNotExist(err) || !os.IsNotExist(statErr) || filepath.Dir(candidate) == candidate {
-			return "", worktreeDirectoryID{}, err
+		if _, statErr := os.Lstat(candidate); !errors.Is(err, os.ErrNotExist) || !errors.Is(statErr, os.ErrNotExist) || filepath.Dir(candidate) == candidate {
+			return "", "", err
 		}
 	}
+}
+
+func nearestWorktreeDirectory(path string) (string, error) {
+	_, ancestor, err := projectDirectory(path)
+	return ancestor, err
+}
+
+func resolvePlannedDirectory(path string) (string, string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", "", errors.New("invalid worktree path")
+	}
+	parent, ancestor, err := projectDirectory(filepath.Dir(path))
+	if err != nil {
+		return "", "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), ancestor, nil
 }
 
 func (p gitModePlan) verifyWorktreeAncestor() error {
-	if !p.WorktreeAncestorID.known() ||
-		!pathutil.SamePath(p.WorktreePath, pathutil.CanonicalizeAbsent(p.WorktreePath)) {
-		return errors.New("the Worker cannot verify the planned worktree directory")
-	}
-	actual, err := worktreeDirectoryIdentity(p.WorktreeAncestorPath)
-	if err != nil || !p.WorktreeAncestorID.matches(actual) {
+	actual, err := nearestWorktreeDirectory(p.WorktreeAncestorPath)
+	if err != nil || actual != p.WorktreeAncestorPath {
 		return errors.New("an ancestor of the planned worktree changed before creation")
 	}
+	if err := p.sourceGuards.verify(); err != nil {
+		return err
+	}
+	planned, _, err := resolvePlannedDirectory(p.WorktreePath)
+	if err != nil || planned != p.WorktreePath || actual == planned || !nativePathContains(actual, planned) {
+		return errors.New("the Worker cannot verify the planned worktree directory")
+	}
 	return nil
+}
+
+func nativePathContains(root, path string) bool {
+	return root == path || strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
 // worktreeContainment records aliases, hard-blocking containment failures,
@@ -255,104 +272,92 @@ type worktreeContainment struct {
 }
 
 func observeWorktreeContainment(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
+	return observeWithMounts(ctx, top, dirs, protected, readCheckoutMounts)
+}
+
+func observeWithMounts(ctx context.Context, top string, dirs, protected []string, read func(string) (checkoutMounts, error)) (worktreeContainment, error) {
+	var observation worktreeContainment
+	if err := ctx.Err(); err != nil {
+		return observation, err
+	}
+	top, err := nativeDirectory(top)
+	if err != nil {
+		return observation, err
+	}
+	mounts, err := read(top)
+	if err != nil {
+		return observation, err
+	}
+	return mounts.observe(ctx, top, dirs, protected)
+}
+
+func (m checkoutMounts) observe(ctx context.Context, top string, dirs, protected []string) (worktreeContainment, error) {
 	observation := worktreeContainment{matched: make(map[string]bool, len(dirs)+len(protected))}
-	top, err := canonicalGitDirectory(top)
-	if err != nil {
-		return observation, err
-	}
-	rootID, err := worktreeDirectoryIdentity(top)
-	if err != nil || !rootID.known() {
-		return observation, errors.Join(errSelectedWorktreeUnproved, err)
-	}
-	rootMount, err := worktreeMountID(top, rootID)
-	if err != nil {
-		return observation, err
-	}
-	candidates := make(map[worktreeDirectoryID][]string)
 	protectedDirs := make(map[string]bool, len(protected))
 	for _, dir := range protected {
 		protectedDirs[dir] = true
 	}
 	for _, paths := range [][]string{dirs, protected} {
 		for _, dir := range paths {
+			if err := ctx.Err(); err != nil {
+				return observation, err
+			}
 			if _, done := observation.matched[dir]; done || dir == "" {
 				continue
 			}
-			ancestor, identity, err := nearestWorktreeDirectory(dir)
+			candidate, ancestor, err := projectDirectory(dir)
 			if err != nil {
 				return observation, err
 			}
-			contained := pathutil.HasPathPrefix(ancestor, top)
+			contained := nativePathContains(top, candidate)
 			observation.matched[dir] = contained
 			if !contained {
-				candidates[identity] = append(candidates[identity], dir)
-			}
-			if protectedDirs[dir] && contained && !pathutil.SamePath(pathutil.CanonicalizeAbsent(dir), top) &&
-				(!rootID.matches(identity) || !pathutil.SamePath(pathutil.CanonicalizeAbsent(dir), ancestor)) {
+				possible, err := m.mayContainAlias(top, candidate)
+				if err != nil {
+					return observation, err
+				}
+				if possible {
+					observation.matched[dir] = true
+					observation.blocked = fmt.Errorf("%w at %s", errCheckoutBoundary, dir)
+				}
+			} else if !protectedDirs[dir] && candidate != ancestor {
+				observation.blocked = fmt.Errorf("cannot verify a missing directory in this worktree: %s", dir)
+			} else if protectedDirs[dir] && candidate != top {
 				observation.blocked = fmt.Errorf("this worktree contains another worktree at %s", dir)
 			}
 		}
 	}
-	if protected == nil && len(candidates) == 0 {
+	if protected == nil {
 		return observation, nil
 	}
-	seen := map[worktreeDirectoryID]bool{}
-	err = filepath.WalkDir(top, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(top, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		gitEntry := path != top && isGitEntryName(entry.Name())
-		if gitEntry {
-			if protected != nil && !pathutil.SamePath(filepath.Dir(path), top) {
-				observation.nestedGitPaths = append(observation.nestedGitPaths, relativeNestedGitPath(top, filepath.Dir(path)))
-			}
-			if !entry.IsDir() {
-				return nil
-			}
-			// Continue descending into nested .git directories so mount crossings,
-			// cycles, and live/protected directory aliases inside them are still
-			// hard-blocked even under forced removal.
-		}
-		if !entry.IsDir() {
-			return nil
-		}
-		identity, mount, err := worktreeDirectoryIdentityAndMount(path)
-		if err != nil {
-			if errors.Is(err, errSelectedWorktreeUnproved) || identity.known() {
-				observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
+		if err := m.checkDirectory(path, entry); err != nil {
+			observation.blocked = fmt.Errorf("%w at %s", errCheckoutBoundary, path)
+			if entry.IsDir() {
 				return filepath.SkipDir
 			}
-			return fmt.Errorf("cannot verify the checkout directory %s", path)
+			return nil
 		}
-		if !identity.known() {
-			return fmt.Errorf("cannot verify the checkout directory %s", path)
+		if path == top {
+			return nil
 		}
-		if mount != rootMount || seen[identity] {
-			observation.blocked = fmt.Errorf("the Worker cannot verify the filesystem boundary at %s", path)
-			return filepath.SkipDir
-		}
-		seen[identity] = true
-		for _, dir := range candidates[identity] {
-			observation.matched[dir] = true
-			if protectedDirs[dir] && path != top {
-				observation.blocked = fmt.Errorf("this worktree contains another worktree at %s", dir)
+		if isGitEntryName(entry.Name()) {
+			if filepath.Dir(path) != top {
+				observation.nestedGitPaths = append(observation.nestedGitPaths, relativeNestedGitPath(top, filepath.Dir(path)))
 			}
-		}
-		delete(candidates, identity)
-		if protected == nil && len(candidates) == 0 {
-			return filepath.SkipAll
-		}
-		if protected != nil && path != top && !gitEntry && bareRepositoryAt(path) {
+		} else if entry.IsDir() && bareRepositoryAt(path) {
 			rel := relativeNestedGitPath(top, path)
 			if !isPathAtOrInside(rel, observation.nestedGitPaths) {
 				observation.nestedGitPaths = append(observation.nestedGitPaths, rel)
 			}
-			// Continue descending into bare-repository-shaped directories so mount
-			// crossings, cycles, and protected/live aliases remain hard-blocked.
 		}
+		// Keep walking nested repositories to detect deeper mount crossings.
 		return nil
 	})
 	if len(observation.nestedGitPaths) > 1 {
@@ -382,7 +387,7 @@ func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.Us
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsWorktree || !sameCheckoutDirectory(path, info.TopLevel) {
+	if _, err := verifiedWorktreePaths(info); err != nil || !sameCheckoutDirectory(path, info.TopLevel) {
 		return nil, errSelectedWorktreeChanged
 	}
 	live, err := svc.liveWorktreeTabs(ctx)
@@ -407,7 +412,7 @@ func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.Us
 	if err != nil {
 		return nil, err
 	}
-	observation, err := observeWorktreeContainment(ctx, info.TopLevel, append(dirs, retiringDirs...), nil)
+	observation, err := observeWithMounts(ctx, info.TopLevel, append(dirs, retiringDirs...), nil, svc.worktreeLifecycle.readMounts)
 	if err := errors.Join(err, observation.blocked); err != nil {
 		return nil, err
 	}

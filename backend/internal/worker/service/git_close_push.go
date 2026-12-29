@@ -20,16 +20,16 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
-	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 type reviewedPushSelection struct {
 	owner      userid.UserID
 	workingDir string
 	commonDir  string
-	commonID   worktreeDirectoryID
+	gitDir     string
+	isWorktree bool
 	checkout   string
-	checkoutID worktreeDirectoryID
+	guards     *directoryGuards
 	sourceRef  string
 	commit     string
 	remote     string
@@ -48,6 +48,8 @@ func (s *reviewedPushSelections) read(selectionID string, owner userid.UserID, d
 	return selection, nil
 }
 
+func (selection reviewedPushSelection) releaseReview() { selection.guards.close() }
+
 func (selection reviewedPushSelection) reviewOwner() userid.UserID { return selection.owner }
 
 // matchesReviewPath accepts only the exact working directory string that the
@@ -57,13 +59,22 @@ func (selection reviewedPushSelection) matchesReviewPath(dir string) bool {
 }
 
 func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID, workingDir string, info *gitPathInfo) (*leapmuxv1.TabCloseReviewedPush, error) {
+	guards, err := guardDirectories(info.TopLevel, info.GitDir, info.CommonDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { guards.close() }()
 	actual, err := queryGitPathInfo(ctx, workingDir)
-	if err != nil || !pathutil.SamePath(actual.TopLevel, info.TopLevel) ||
-		!pathutil.SamePath(actual.CommonDir, info.CommonDir) || actual.BranchName != info.BranchName || actual.HeadSHA != info.HeadSHA {
+	if err != nil || actual.TopLevel != info.TopLevel || actual.GitDir != info.GitDir || actual.IsWorktree != info.IsWorktree ||
+		actual.CommonDir != info.CommonDir || actual.BranchName != info.BranchName || actual.HeadSHA != info.HeadSHA {
 		return nil, errors.New("the live tab no longer uses the reviewed checkout")
 	}
 	selection, err := svc.reviewPushTarget(ctx, owner, workingDir, actual)
 	if err != nil {
+		return nil, err
+	}
+	selection.guards = guards
+	if err := guards.verify(); err != nil {
 		return nil, err
 	}
 	runPath, _, _, alreadyPublished, err := svc.prepareVerifiedPushTransport(ctx, selection)
@@ -81,7 +92,14 @@ func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID
 		return nil, errors.New("the Worker could not verify the destination label")
 	}
 	now := svc.Clock.Now()
+	if err := guards.verify(); err != nil {
+		return nil, err
+	}
 	token := svc.reviewedPushSelections.put(selection, now)
+	guards = nil
+	if token == "" {
+		return nil, errors.New("review the commit and destination again before pushing")
+	}
 	return &leapmuxv1.TabCloseReviewedPush{
 		SelectionId: token, WorkingDir: workingDir, SourceRef: selection.sourceRef,
 		SourceCommit: selection.commit, DestinationRef: selection.destRef, DestinationLabel: "origin (" + endpoint.Host + ")",
@@ -116,6 +134,11 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 	if owner.IsZero() || info.BranchName == "" || info.HeadSHA == "" {
 		return reviewedPushSelection{}, errors.New("reviewed push requires an attached local branch")
 	}
+	if info.IsWorktree {
+		if _, err := verifiedWorktreePaths(info); err != nil {
+			return reviewedPushSelection{}, err
+		}
+	}
 	if err := reviewedPushHookAbsent(ctx, info.TopLevel); err != nil {
 		return reviewedPushSelection{}, err
 	}
@@ -131,17 +154,9 @@ func (svc *Service) reviewPushTarget(ctx context.Context, owner userid.UserID, w
 	if err != nil {
 		return reviewedPushSelection{}, err
 	}
-	commonID, err := worktreeDirectoryIdentity(info.CommonDir)
-	if err != nil || !commonID.known() {
-		return reviewedPushSelection{}, errors.New("the Worker could not verify the repository")
-	}
-	checkoutID, err := worktreeDirectoryIdentity(info.TopLevel)
-	if err != nil || !checkoutID.known() {
-		return reviewedPushSelection{}, errors.New("the Worker could not verify the checkout")
-	}
 	return reviewedPushSelection{
-		owner: owner, workingDir: workingDir, commonDir: info.CommonDir, commonID: commonID,
-		checkout: info.TopLevel, checkoutID: checkoutID, sourceRef: "refs/heads/" + info.BranchName,
+		owner: owner, workingDir: workingDir, commonDir: info.CommonDir, gitDir: info.GitDir, isWorktree: info.IsWorktree,
+		checkout: info.TopLevel, sourceRef: "refs/heads/" + info.BranchName,
 		commit: info.HeadSHA, remote: remote, destRef: destination,
 	}, nil
 }
@@ -252,8 +267,7 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 		if err != nil {
 			return err
 		}
-		if !pathutil.SamePath(current.commonDir, selection.commonDir) || !pathutil.SamePath(current.checkout, selection.checkout) ||
-			!selection.commonID.matches(current.commonID) || !selection.checkoutID.matches(current.checkoutID) ||
+		if current.commonDir != selection.commonDir || current.checkout != selection.checkout || current.gitDir != selection.gitDir || current.isWorktree != selection.isWorktree || selection.guards.verify() != nil ||
 			current.sourceRef != selection.sourceRef || current.commit != selection.commit ||
 			current.remote != selection.remote || current.destRef != selection.destRef {
 			return errors.New("the checkout, commit, or push destination changed. Review it again")
@@ -271,6 +285,9 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 	// slow network round-trip does not block git operations across the repo.
 	credentialEnv, alreadyPublished, err = svc.verifyPreparedPushTransport(ctx, runPath, args, selection)
 	if err != nil {
+		return result(refused, err.Error())
+	}
+	if err := selection.guards.verify(); err != nil {
 		return result(refused, err.Error())
 	}
 	if _, err := svc.reviewedPushSelections.read(request.GetReviewedPushSelectionId(), caller.UserID, request.GetWorkingDir(), svc.Clock.Now(), true); err != nil {

@@ -432,6 +432,7 @@ export interface AgentRestartAction {
 }
 
 export interface SidebarTabRevealRequest {
+  expectsWorktree?: boolean
   workspaceId: string
   tabKey: string
   revision: number

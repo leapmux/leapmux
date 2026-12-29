@@ -12,10 +12,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/regularfile"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/util/atomicfile"
-	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // Git removes its per-worktree administrative directory with the worktree.
@@ -35,37 +32,43 @@ func readRemovalWorktree(ctx context.Context, wt db.Worktree) (*gitPathInfo, err
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsWorktree || !pathutil.SamePath(info.TopLevel, pathutil.Canonicalize(wt.WorktreePath)) || !pathutil.SamePath(info.CommonDir, pathutil.Canonicalize(wt.RepoGitDir)) {
+	if !info.IsWorktree || wt.WorktreePath != info.TopLevel || wt.RepoGitDir != info.CommonDir {
 		return nil, errors.New("the removal target is no longer the tracked linked worktree")
+	}
+	if _, err := verifiedWorktreePaths(info); err != nil {
+		return nil, err
 	}
 	return info, nil
 }
 
-func readRemovalMarker(path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() != 48 {
-		return "", errors.New("the worktree removal marker is invalid")
-	}
-	payload, err := regularfile.Read(path, 48)
-	if err != nil {
-		return "", err
-	}
-	return string(payload), nil
+const removalMarkerPrefix = "removal-"
+
+func newRemovalMarkerName(wt db.Worktree, key ownedTabKey) string {
+	digest := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s\x00%s", wt.ID, key.tabType, key.tabID, key.userID))
+	return removalMarkerPrefix + hex.EncodeToString(digest[:]) + "-" + id.Generate()
 }
 
-// captureWorktreeRemovalIdentity runs before resource retirement. Recovery with
-// a saved snapshot only validates this identity and never creates a new marker.
-func (svc *Service) captureWorktreeRemovalIdentity(ctx context.Context, wt db.Worktree, key ownedTabKey) (*worktreeRemovalIdentity, error) {
-	defer svc.lockGitIndex(wt.RepoGitDir)()
-	return svc.captureWorktreeRemovalIdentityLocked(ctx, wt, key, nil)
+func validateRemovalIdentity(identity *worktreeRemovalIdentity) error {
+	if identity == nil || !validAbsolutePath(identity.GitDir) || filepath.Base(filepath.Dir(identity.GitDir)) != "worktrees" || !markerComponent(filepath.Base(identity.GitDir)) || !id.IsGenerated(identity.Token) {
+		return errInvalidMarker
+	}
+	rest, ok := strings.CutPrefix(identity.MarkerName, removalMarkerPrefix)
+	digest, suffix, split := strings.Cut(rest, "-")
+	if !ok || !split || len(digest) != sha256.Size*2 || strings.ToLower(digest) != digest || !id.IsGenerated(suffix) {
+		return errInvalidMarker
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return errInvalidMarker
+	}
+	if s := identity.Selection; s != nil && (!s.paths().valid() || s.GitDir != identity.GitDir || !id.IsGenerated(s.RegistrationToken) || s.RegistrationToken == identity.Token) {
+		return errInvalidMarker
+	}
+	return nil
 }
 
 // The caller holds the repository index lock.
 func (svc *Service) captureWorktreeRemovalIdentityLocked(ctx context.Context, wt db.Worktree, key ownedTabKey, selection *selectedWorktreeIdentity) (*worktreeRemovalIdentity, error) {
-	if selection != nil && (!pathutil.SamePath(selection.Path, wt.WorktreePath) || !pathutil.SamePath(selection.CommonDir, wt.RepoGitDir)) {
+	if selection != nil && (selection.Path != wt.WorktreePath || selection.CommonDir != wt.RepoGitDir) {
 		return nil, errSelectedWorktreeChanged
 	}
 	info, err := readRemovalWorktree(ctx, wt)
@@ -77,78 +80,59 @@ func (svc *Service) captureWorktreeRemovalIdentityLocked(ctx context.Context, wt
 			return nil, err
 		}
 	}
-	directory := info.GitDir
-	digest := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s\x00%s", wt.ID, key.tabType, key.tabID, key.userID))
-	marker := "leapmux-removal-" + hex.EncodeToString(digest[:]) + "-" + id.Generate()
-	path := filepath.Join(directory, marker)
-	// A unique destination prevents atomic replacement from changing a saved
-	// marker or one owned by a concurrent ordinary close.
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("the fresh removal marker destination is unavailable")
-	}
-	token := id.Generate()
-	if err := atomicfile.WriteFileDurable(path, []byte(token), 0o600); err != nil {
-		_ = os.Remove(path)
+	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
+	if err != nil {
 		return nil, err
 	}
-	return &worktreeRemovalIdentity{GitDir: directory, MarkerName: marker, Token: token, Selection: selection}, nil
+	defer admin.close()
+	identity := &worktreeRemovalIdentity{GitDir: info.GitDir, MarkerName: newRemovalMarkerName(wt, key), Token: id.Generate(), Selection: selection}
+	if _, err := publishWorktreeMarker(admin, identity.MarkerName, identity.Token, false); err != nil {
+		return nil, err
+	}
+	if _, err := readVerifiedRemovalWorktree(ctx, wt, identity); err != nil {
+		return nil, errors.Join(err, releaseWorktreeRemovalIdentity(identity))
+	}
+	return identity, nil
 }
 
-// releaseWorktreeRemovalIdentity deletes only the marker this snapshot owns.
-// A changed marker belongs to another filesystem state and must survive.
+// A saved operation can outlive its checkout. Cleanup requires only the
+// administrative path and the exact operation marker.
 func releaseWorktreeRemovalIdentity(identity *worktreeRemovalIdentity) error {
-	return releaseRemovalIdentity(identity, atomicfile.SyncDirectory)
+	return releaseRemovalIdentity(identity, (*markerDirectory).sync)
 }
 
-func releaseRemovalIdentity(identity *worktreeRemovalIdentity, syncDirectory func(string) error) error {
+func releaseRemovalIdentity(identity *worktreeRemovalIdentity, syncDirectory func(*markerDirectory) error) error {
 	if identity == nil {
 		return nil
 	}
-	if filepath.Base(identity.MarkerName) != identity.MarkerName || !strings.HasPrefix(identity.MarkerName, "leapmux-removal-") || !filepath.IsAbs(identity.GitDir) {
-		return errors.New("the saved removal marker path is invalid")
-	}
-	path := filepath.Join(identity.GitDir, identity.MarkerName)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return syncRemovalMarkerDirectory(identity.GitDir, syncDirectory)
-	}
-	if err != nil {
+	if err := validateRemovalIdentity(identity); err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() != 48 {
-		return nil
-	}
-	token, err := readRemovalMarker(path)
-	if err != nil {
-		return err
-	}
-	if token != identity.Token {
-		return nil
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return syncRemovalMarkerDirectory(identity.GitDir, syncDirectory)
-}
-
-// An absent marker may follow a successful unlink whose directory sync failed.
-// Retry the barrier while its parent exists. A removed Git registration has no
-// remaining marker entry to synchronize.
-func syncRemovalMarkerDirectory(directory string, syncDirectory func(string) error) error {
-	info, err := os.Stat(directory)
+	admin, err := openWorktreeAdmin(filepath.Dir(filepath.Dir(identity.GitDir)), identity.GitDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
+	defer admin.close()
+	markers, err := openWorktreeMarkers(admin)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err := syncDirectory(directory); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return err
 	}
-	return nil
+	defer markers.close()
+	err = markers.removeMarker(identity.MarkerName, identity.Token)
+	if errors.Is(err, errInvalidMarker) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// A prior unlink may have succeeded without completing its barrier.
+	return syncDirectory(markers)
 }
 
 func releaseRemovalIdentityBestEffort(identity *worktreeRemovalIdentity) {
@@ -158,8 +142,8 @@ func releaseRemovalIdentityBestEffort(identity *worktreeRemovalIdentity) {
 }
 
 func readVerifiedRemovalWorktree(ctx context.Context, wt db.Worktree, identity *worktreeRemovalIdentity) (*gitPathInfo, error) {
-	if identity == nil || len(identity.Token) != 48 || filepath.Base(identity.MarkerName) != identity.MarkerName || !strings.HasPrefix(identity.MarkerName, "leapmux-removal-") {
-		return nil, errors.New("the worktree removal has no valid saved identity")
+	if err := validateRemovalIdentity(identity); err != nil {
+		return nil, err
 	}
 	info, err := readRemovalWorktree(ctx, wt)
 	if err != nil {
@@ -170,10 +154,20 @@ func readVerifiedRemovalWorktree(ctx context.Context, wt db.Worktree, identity *
 			return nil, err
 		}
 	}
-	if !pathutil.SamePath(info.GitDir, identity.GitDir) {
+	if info.GitDir != identity.GitDir {
 		return nil, errors.New("the worktree administrative directory changed before removal")
 	}
-	token, err := readRemovalMarker(filepath.Join(info.GitDir, identity.MarkerName))
+	admin, err := openWorktreeAdmin(info.CommonDir, identity.GitDir)
+	if err != nil {
+		return nil, err
+	}
+	defer admin.close()
+	markers, err := openWorktreeMarkers(admin)
+	if err != nil {
+		return nil, err
+	}
+	defer markers.close()
+	token, err := readDirectoryMarker(markers, identity.MarkerName)
 	if err != nil {
 		return nil, fmt.Errorf("validate the original worktree removal marker: %w", err)
 	}

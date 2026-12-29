@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -350,7 +349,11 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 	ctx, cancel := context.WithTimeout(bgCtx(), branchMutationTimeout)
 	defer cancel()
 
+	source, destination := &directoryGuards{}, &directoryGuards{}
+	defer source.close()
+	defer destination.close()
 	plan, err := svc.validateCreateWorktree(ctx, createWorktreeValidation{
+		sourceGuards:    source,
 		workingDir:      dirPath,
 		branch:          branch,
 		baseBranch:      baseBranch,
@@ -366,6 +369,7 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
+	plan.destinationGuards = destination
 	res, err := svc.executeCreateWorktree(ctx, plan)
 	if err != nil {
 		if res.Rollback.CreatedWorktree != nil {
@@ -422,62 +426,86 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 
 	// Capture the canonical path BEFORE deletion so DB tracking cleanup matches
 	// even through symlinked roots (e.g. macOS /var -> /private/var).
-	canonicalPath := pathutil.Canonicalize(info.TopLevel)
+	paths, err := verifiedWorktreePaths(info)
+	if err != nil {
+		sendFailedPrecondition(sender, err.Error())
+		return
+	}
+	canonicalPath := paths.Path
+	guards, err := guardDirectories(paths.Path, paths.GitDir, paths.CommonDir)
+	if err != nil {
+		sendFailedPrecondition(sender, err.Error())
+		return
+	}
+	defer guards.close()
+	common, err := openRemovalCommon(info.CommonDir)
+	if err != nil {
+		sendFailedPrecondition(sender, err.Error())
+		return
+	}
+	defer func() { _ = common.Close() }()
 
 	// Serialize against concurrent tab admission and verify no live tab uses
 	// this worktree while holding the removal write lock.
 	unlock := svc.worktreeLifecycle.remove(canonicalPath)
 	defer unlock()
 
-	if usage, refErr := svc.liveWorktreeUsage(ctx, canonicalPath); refErr != nil {
-		sendInternalError(sender, fmt.Sprintf("check live tabs in worktree: %v", refErr))
-		return
-	} else if usage.secondaryOnly > 0 {
-		sendFailedPrecondition(sender, secondaryCheckoutBlock)
-		return
-	} else if usage.primary > 0 {
-		sendFailedPrecondition(sender, fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, usage.primary))
-		return
-	}
-
-	retiring, err := svc.retiringWorktreeTabs(ctx)
-	if err != nil {
-		sendInternalError(sender, err.Error())
-		return
-	}
-	if retiringUsage, err := classifyWorktreeUsers(retiring, canonicalPath); err != nil {
-		sendInternalError(sender, err.Error())
-		return
-	} else if retiringUsage.primary > 0 || retiringUsage.secondaryOnly > 0 {
-		sendFailedPrecondition(sender, "a tab in this worktree is still stopping")
-		return
-	}
-
 	// A detached HEAD has no branch to keep, so its commits go also with
 	// keep_branch.
 	keepsCommits := func(info *gitPathInfo) bool { return r.GetKeepBranch() && info.BranchName != "" }
 
-	// Run the read-only containment walk and removal policy check before
-	// taking the repository-wide index lock so large working trees do not block
-	// concurrent Git operations across sibling worktrees.
-	policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
-		hardBlocksOnly:    r.GetForce(),
-		needStatusDetails: false,
-		skipCommitLoss:    keepsCommits(info),
-	})
-	if policyErr != nil {
-		sendInternalError(sender, policyErr.Error())
-		return
-	}
-	if policy.hardBlock != "" {
-		sendFailedPrecondition(sender, policy.hardBlock)
-		return
-	}
-	if !r.GetForce() && len(policy.forceReasons) > 0 {
-		sendForceRequired(sender, worktreeRemoveForceMessage(policy.forceReasons))
-		return
-	}
+	_, statErr := os.Lstat(canonicalPath)
+	if !errors.Is(statErr, os.ErrNotExist) {
+		if err := guards.verify(); err != nil {
+			sendFailedPrecondition(sender, err.Error())
+			return
+		}
+		if usage, refErr := svc.liveWorktreeUsage(ctx, canonicalPath); refErr != nil {
+			sendInternalError(sender, fmt.Sprintf("check live tabs in worktree: %v", refErr))
+			return
+		} else if usage.secondaryOnly > 0 {
+			sendFailedPrecondition(sender, secondaryCheckoutBlock)
+			return
+		} else if usage.primary > 0 {
+			sendFailedPrecondition(sender, fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, usage.primary))
+			return
+		}
 
+		retiring, err := svc.retiringWorktreeTabs(ctx)
+		if err != nil {
+			sendInternalError(sender, err.Error())
+			return
+		}
+		if retiringUsage, err := classifyWorktreeUsers(retiring, canonicalPath); err != nil {
+			sendInternalError(sender, err.Error())
+			return
+		} else if retiringUsage.primary > 0 || retiringUsage.secondaryOnly > 0 {
+			sendFailedPrecondition(sender, "a tab in this worktree is still stopping")
+			return
+		}
+
+		// Run the read-only containment walk and removal policy check before
+		// taking the repository-wide index lock so large working trees do not block
+		// concurrent Git operations across sibling worktrees.
+		policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
+			hardBlocksOnly:    r.GetForce(),
+			needStatusDetails: false,
+			skipCommitLoss:    keepsCommits(info),
+		})
+		if policyErr != nil {
+			sendInternalError(sender, policyErr.Error())
+			return
+		}
+		if policy.hardBlock != "" {
+			sendFailedPrecondition(sender, policy.hardBlock)
+			return
+		}
+		if !r.GetForce() && len(policy.forceReasons) > 0 {
+			sendForceRequired(sender, worktreeRemoveForceMessage(policy.forceReasons))
+			return
+		}
+
+	}
 	var (
 		preconditionErr error
 		internalErr     error
@@ -488,17 +516,21 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	// and the branch deletion run under one index lock, so the state verified
 	// here is the state removed.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
+		wt := db.Worktree{WorktreePath: paths.Path, RepoRoot: info.RepoRoot, RepoGitDir: paths.CommonDir}
+		if svc.confirmWorktreeAbsent(ctx, wt, common) {
+			return nil
+		}
+		if err := guards.verify(); err != nil {
+			preconditionErr = errSelectedWorktreeChanged
+			return nil
+		}
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
-			if _, statErr := os.Stat(info.TopLevel); errors.Is(statErr, os.ErrNotExist) &&
-				!svc.gitStillListsWorktree(ctx, db.Worktree{WorktreePath: info.TopLevel, RepoRoot: info.RepoRoot, RepoGitDir: info.CommonDir}) {
-				// Already removed concurrently.
-				return nil
-			}
 			internalErr = probeErr
 			return nil
 		}
-		if !liveInfo.IsWorktree || !pathutil.SamePath(liveInfo.TopLevel, info.TopLevel) || !pathutil.SamePath(liveInfo.CommonDir, info.CommonDir) {
+		current, err := verifiedWorktreePaths(liveInfo)
+		if err != nil || paths != current {
 			preconditionErr = errSelectedWorktreeChanged
 			return nil
 		}
@@ -522,9 +554,17 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			}
 		}
 
+		if _, err := svc.verifyFinalWorktreeContainment(ctx, paths.Path, ownedTabKey{}); err != nil {
+			preconditionErr = err
+			return nil
+		}
+		if err := errors.Join(common.Verify(), guards.verify()); err != nil {
+			preconditionErr = err
+			return nil
+		}
 		if removeErr := repository.Run(ctx, worktreeRemoveArgs(liveInfo.TopLevel, r.GetForce())...); removeErr != nil {
-			wt := db.Worktree{WorktreePath: liveInfo.TopLevel, RepoRoot: liveInfo.RepoRoot, RepoGitDir: liveInfo.CommonDir}
-			if _, statErr := os.Stat(liveInfo.TopLevel); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(ctx, wt) {
+
+			if !svc.confirmWorktreeAbsent(ctx, wt, common) {
 				msg := removeErr.Error()
 				if native := nativeGitExit(removeErr); native != nil && native.ExitCode() == 128 {
 					lower := strings.ToLower(string(native.Stderr))
@@ -537,6 +577,12 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 				internalErr = errors.New(msg)
 				return nil
 			}
+			if liveInfo.BranchName == "" {
+				response.DetachedHeadCommit = liveInfo.HeadSHA
+			} else if !r.GetKeepBranch() {
+				response.BranchCleanup = observeRemovedWorktreeBranch(ctx, common, worktreeRemovalCheckpoint{Branch: liveInfo.BranchName, Commit: liveInfo.HeadSHA}, branchKeptUnconfirmed)
+			}
+			return nil
 		}
 
 		// Clean up any LeapMux tracking row only if the removed directory is still absent.
@@ -555,7 +601,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		if liveInfo.BranchName == "" {
 			response.DetachedHeadCommit = liveInfo.HeadSHA
 		} else if !r.GetKeepBranch() {
-			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
+			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, liveInfo.BranchName, liveInfo.HeadSHA)
 		}
 		return nil
 	})
@@ -618,50 +664,18 @@ func (svc *Service) liveWorktreeUsage(ctx context.Context, canonicalTop string) 
 }
 
 func classifyWorktreeUsers(tabs []liveWorktreeTab, top string) (worktreeTabUsage, error) {
-	matched := make(map[string]bool)
-	checkDir := func(dir string) (bool, error) {
-		if dir == "" {
-			return false, nil
-		}
-		if hit, seen := matched[dir]; seen {
-			return hit, nil
-		}
-		candidate, err := worktreeDirectoryCandidate(dir, top)
-		if err != nil {
-			return false, err
-		}
-		hit := candidate != ""
-		matched[dir] = hit
-		return hit, nil
+	dirs, err := worktreeReferenceDirs(tabs)
+	if err != nil {
+		return worktreeTabUsage{}, err
 	}
-
+	observed, err := observeWorktreeContainment(bgCtx(), top, dirs, nil)
+	if err := errors.Join(err, observed.blocked); err != nil {
+		return worktreeTabUsage{}, err
+	}
+	matched := observed.matched
 	primary := make(map[ownedTabKey]bool)
 	secondary := make(map[ownedTabKey]bool)
 	for _, tab := range tabs {
-		if tab.err != nil {
-			return worktreeTabUsage{}, tab.err
-		}
-		hit, err := checkDir(tab.workingDir)
-		if err != nil {
-			return worktreeTabUsage{}, err
-		}
-		if !hit && tab.linkDir != tab.workingDir {
-			hit, err = checkDir(tab.linkDir)
-			if err != nil {
-				return worktreeTabUsage{}, err
-			}
-		}
-		if !hit {
-			for _, dir := range tab.additionalDirs {
-				dirHit, err := checkDir(dir)
-				if err != nil {
-					return worktreeTabUsage{}, err
-				}
-				if dirHit {
-					break
-				}
-			}
-		}
 		if !tab.touchesCheckout(matched) {
 			continue
 		}

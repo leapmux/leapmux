@@ -1,0 +1,114 @@
+package service
+
+import (
+	"io/fs"
+	"path/filepath"
+	"strings"
+
+	"github.com/leapmux/leapmux/internal/util/regularfile"
+)
+
+type mountPath struct{ root, point string }
+type mountPaths map[string]mountPath
+
+func decodeMountPath(raw string) (string, error) {
+	var path strings.Builder
+	for {
+		part, rest, escaped := strings.Cut(raw, "\\")
+		path.WriteString(part)
+		if !escaped {
+			break
+		}
+		if len(rest) < 3 {
+			return "", errCheckoutBoundary
+		}
+		switch rest[:3] {
+		case "040":
+			path.WriteByte(' ')
+		case "011":
+			path.WriteByte('\t')
+		case "012":
+			path.WriteByte('\n')
+		case "134":
+			path.WriteByte('\\')
+		default:
+			return "", errCheckoutBoundary
+		}
+		raw = rest[3:]
+	}
+	value := path.String()
+	if !filepath.IsAbs(value) || filepath.Clean(value) != value {
+		return "", errCheckoutBoundary
+	}
+	return value, nil
+}
+
+func parseMountPaths(data string) (mountPaths, error) {
+	paths := make(mountPaths)
+	for line := range strings.SplitSeq(strings.TrimSuffix(data, "\n"), "\n") {
+		prefix, post, ok := strings.Cut(line, " - ")
+		fields := strings.Split(prefix, " ")
+		if !ok || len(fields) < 6 || len(strings.Split(post, " ")) < 3 {
+			return nil, errCheckoutBoundary
+		}
+		root, err := decodeMountPath(fields[3])
+		if err != nil {
+			return nil, err
+		}
+		point, err := decodeMountPath(fields[4])
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := paths[point]; exists {
+			paths[point] = mountPath{}
+			continue
+		}
+		paths[point] = mountPath{root: root, point: point}
+	}
+	if paths["/"].root == "" {
+		return nil, errCheckoutBoundary
+	}
+	return paths, nil
+}
+
+func (paths mountPaths) mountRelativePath(path string) (string, string, error) {
+	for parent := path; ; parent = filepath.Dir(parent) {
+		if mount, ok := paths[parent]; ok {
+			if mount.root == "" {
+				return "", "", errCheckoutBoundary
+			}
+			suffix, err := filepath.Rel(mount.point, path)
+			if err != nil {
+				return "", "", err
+			}
+			return mount.point, filepath.Join(mount.root, suffix), nil
+		}
+		if filepath.Dir(parent) == parent {
+			return "", "", errCheckoutBoundary
+		}
+	}
+}
+
+func (paths mountPaths) observation(top string) (checkoutMounts, error) {
+	if _, _, err := paths.mountRelativePath(top); err != nil {
+		return checkoutMounts{}, err
+	}
+	return checkoutMounts{coordinate: paths.mountRelativePath, checkDirectory: func(path string, _ fs.DirEntry) error {
+		if _, ok := paths[path]; ok && path != top {
+			return errCheckoutBoundary
+		}
+		return nil
+	}}, nil
+}
+
+func readCheckoutMounts(top string) (checkoutMounts, error) {
+	data, err := regularfile.Read("/proc/self/mountinfo", regularfile.ConfigLimit)
+	if err != nil {
+		return checkoutMounts{}, err
+	}
+	paths, err := parseMountPaths(string(data))
+	if err != nil {
+		return checkoutMounts{}, err
+	}
+	return paths.observation(top)
+}

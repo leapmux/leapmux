@@ -217,10 +217,18 @@ func EnsureExcluded(dir string) error {
 	if !ok {
 		return nil
 	}
-	return ensureExcludedAt(excludePath)
+	return ensureExcludedAt(excludePath, nil)
 }
 
-func ensureExcludedAt(excludePath string) error {
+// EnsureExcludedInCommonDir writes only through a verified Git common directory.
+func EnsureExcludedInCommonDir(commonDir string, verify func() error) error {
+	if !filepath.IsAbs(commonDir) || verify == nil {
+		return errors.New("a verified absolute Git common directory is required")
+	}
+	return ensureExcludedAt(filepath.Join(commonDir, "info", "exclude"), verify)
+}
+
+func ensureExcludedAt(excludePath string, verify func() error) error {
 	excludeMu.Lock()
 	defer excludeMu.Unlock()
 
@@ -228,11 +236,21 @@ func ensureExcludedAt(excludePath string) error {
 	// with a template that has none. The Git directory itself must exist: a
 	// .git file can point at a Git directory that somebody moved or deleted,
 	// and this call must not rebuild that directory outside the checkout.
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	infoDir := filepath.Dir(excludePath)
 	if err := os.Mkdir(infoDir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("create git info directory %s: %w", infoDir, err)
 	}
 
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	lockPath := excludePath + ".lock"
 	lockFile, err := filelock.Open(lockPath, false)
 	if err != nil {
@@ -247,6 +265,11 @@ func ensureExcludedAt(excludePath string) error {
 	}
 	defer func() { _ = filelock.Unlock(lockFile) }()
 
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	// Preserve a symlinked info/exclude file by resolving its target before
 	// atomic replacement so the symlink itself is never replaced with a regular
 	// file.
@@ -295,6 +318,11 @@ func ensureExcludedAt(excludePath string) error {
 		b.WriteByte('\n')
 	}
 
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	if err := atomicfile.WriteFile(targetPath, []byte(b.String()), mode); err != nil {
 		return fmt.Errorf("write git exclude file %s: %w", targetPath, err)
 	}
@@ -395,5 +423,5 @@ func EnsureExcludedIfInside(path string) error {
 	if !ok {
 		return nil
 	}
-	return ensureExcludedAt(excludePath)
+	return ensureExcludedAt(excludePath, nil)
 }

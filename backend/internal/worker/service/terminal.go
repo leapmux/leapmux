@@ -402,6 +402,13 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			if replaceShellID != "" {
+				guards, guardErr := svc.guardTabWorktreeForRestart(startupCtx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, live.WorkingDir)
+				if guardErr != nil {
+					svc.TerminalStartup.abandon(startupHandle)
+					sendFailedPrecondition(sender, guardErr.Error())
+					return
+				}
+				startupHandle.destinationGuards = guards
 				// The old exit is visible before the response. A wait that follows
 				// the response can observe startup without ending on that exit.
 				stopCtx, cancelStop := context.WithTimeout(startupCtx, svc.creationAttemptTimeout())
@@ -1058,6 +1065,9 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 	}
 
 	startErr := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx)
+	if startErr == nil {
+		startErr = h.launchDirectories.verify()
+	}
 	if startErr == nil && gm.CreatedDirectory != nil {
 		startErr = gm.CreatedDirectory.verify(opts.WorkingDir)
 	}
@@ -1065,6 +1075,12 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		startErr = svc.verifyCreatedGitBeforeLaunch(ctx, gm)
 		if startErr != nil {
 			gm.Rollback.CreatedWorktree = nil
+		}
+	}
+	if startErr == nil {
+		if err := h.destinationGuards.verify(); err != nil {
+			gm.Rollback.CreatedWorktree = nil
+			startErr = errors.Join(errSelectedWorktreeChanged, err)
 		}
 	}
 	if startErr == nil {
@@ -1151,6 +1167,15 @@ func (svc *Service) runTerminalRestart(
 	terminalID := opts.ID
 	defer svc.TerminalStartup.finishEntry(h)
 
+	if h.destinationGuards == nil {
+		guards, err := svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, opts.WorkingDir)
+		if err != nil {
+			svc.terminalCleanups.retire(terminalID)
+			svc.failTerminalStartup(terminalID, gitModeResult{}, err, h)
+			return
+		}
+		h.destinationGuards = guards
+	}
 	// Swap the previous spawn's LEAPMUX_CONTROL_* token for a fresh one.
 	// remintControlIPC owns the ORDER -- retire, then mint -- because both
 	// tokens are keyed by terminalID and both listen on the same per-tab socket
@@ -1191,6 +1216,9 @@ func (svc *Service) runTerminalRestart(
 	svc.broadcastTerminalStarting(terminalID, shellMsg, gs)
 
 	startErr := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, opts.WorkingDir)
+	if startErr == nil {
+		startErr = h.destinationGuards.verify()
+	}
 	if startErr == nil {
 		startErr = svc.Terminals.RestartTerminal(ctx, opts, fallbackOffset, outputFn, exitFn)
 	}

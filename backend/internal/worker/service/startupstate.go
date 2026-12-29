@@ -42,6 +42,8 @@ const (
 //     PTY was registered in the Manager, so runTerminalStartup can apply
 //     it the moment StartTerminal returns.
 type startupEntry struct {
+	launchDirectories *directoryGuards
+	destinationGuards *directoryGuards
 	manualRestart     bool
 	creation          *creationOperation
 	creationResult    creationStartupOutcome
@@ -548,15 +550,15 @@ func (r *startupCore) awaitInFlight(id string, limit time.Duration) startupWait 
 // entry whose `finished` nobody ever closes, and the next archive of that tab
 // would block for ever waiting on it.
 //
-// The entry carries no other cleanup: its close disposition lives on the handle
-// the goroutine is about to drop, so the garbage collector takes the entry with
-// that handle.
+// Release directory handles before signaling completion and outside the registry mutex.
 //
 // When the entry is the newest claim of its id, the slot goes back to the nearest
 // claim behind it whose goroutine still runs, so a close that lands later still
 // reaches that goroutine. The slot is empty when no such claim exists.
 func (r *startupCore) finishEntry(entry *startupEntry) {
 	if entry != nil {
+		entry.launchDirectories.close()
+		entry.destinationGuards.close()
 		r.mu.Lock()
 		close(entry.finished)
 		if r.inflight[entry.id] == entry {

@@ -429,6 +429,37 @@ describe('isTabPlacementSettling', () => {
     expect(isTabPlacementSettling(storeResolvedAgent, store, online)).toBe(false)
   })
 
+  it('follows a new worktree after startup until the Git probe places its checkout', () => {
+    const store = createRepoGitStore()
+    const location = { workspaceId: 'ws-1', workerId: 'w1', workingDir: '/repo-worktrees/feat' }
+    const terminal: Tab = { ...location, type: TabType.TERMINAL, id: 't1', status: TerminalStatus.READY }
+    const agent: Tab = { ...location, type: TabType.AGENT, id: 'a1', agentStatus: AgentStatus.ACTIVE }
+
+    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(true)
+    expect(isTabPlacementSettling(agent, store, online, true)).toBe(true)
+    expect(isTabPlacementSettling({ ...terminal, gitToplevel: location.workingDir }, store, online, true)).toBe(true)
+    expect(isTabPlacementSettling(terminal, store, offline, true)).toBe(false)
+    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.EXITED }, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling({ ...terminal, status: TerminalStatus.STARTUP_FAILED }, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.STARTUP_FAILED }, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling({ ...agent, agentStatus: AgentStatus.INACTIVE }, store, online, true)).toBe(false)
+
+    const key = repoKey('w1', location.workingDir)
+    store.upsert(key, { workerId: 'w1', errorHint: 'Git could not inspect the worktree.' })
+    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling(agent, store, online, true)).toBe(false)
+    store.upsert(key, { errorHint: '' })
+    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(true)
+    store.upsert(key, {
+      workerId: 'w1',
+      toplevel: location.workingDir,
+      branch: 'feat',
+      isWorktree: true,
+    })
+    expect(isTabPlacementSettling(terminal, store, online, true)).toBe(false)
+    expect(isTabPlacementSettling(agent, store, online, true)).toBe(false)
+  })
+
   it('does not wait when the tab worker is offline or disconnected', () => {
     const store = createRepoGitStore()
     const startingAgent: Tab = {

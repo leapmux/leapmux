@@ -32,6 +32,31 @@ func installGitFailureProgram(t *testing.T, mode string) {
 	}
 	testutil.WriteExecutable(t, program, `#!/bin/sh
 case "$LEAPMUX_TEST_GIT_FAILURE" in
+unsupported)
+ case " $* " in *" show-ref --exists "*) exit 129 ;; esac ;;
+inventory|truncated)
+ case " $* " in
+ *" worktree list --porcelain -z "*)
+ if [ "$LEAPMUX_TEST_GIT_FAILURE" = truncated ]; then printf 'worktree /path\000HEAD abc\000'; exit 0; fi
+ exit 128 ;;
+ esac ;;
+removed|refused|swapped|observed)
+ case " $* " in
+ *" show-ref --verify --hash -- refs/heads/topic "*)
+ if [ "$LEAPMUX_TEST_GIT_FAILURE" = observed ] && [ ! -d "$LEAPMUX_TEST_WORKTREE" ]; then
+ mv "$LEAPMUX_TEST_REPO" "$LEAPMUX_TEST_REPO.old" && mv "$LEAPMUX_TEST_COPY" "$LEAPMUX_TEST_REPO" || exit 1
+ fi ;;
+ *" worktree remove "*)
+ if [ "$LEAPMUX_TEST_GIT_FAILURE" != refused ]; then
+ PATH="$LEAPMUX_TEST_REAL_GIT_PATH" "$LEAPMUX_TEST_NATIVE_GIT" "$@" || exit 1
+ fi
+ if [ "$LEAPMUX_TEST_GIT_FAILURE" = swapped ]; then
+ mv "$LEAPMUX_TEST_REPO" "$LEAPMUX_TEST_REPO.old" && mv "$LEAPMUX_TEST_COPY" "$LEAPMUX_TEST_REPO" || exit 1
+ fi
+ printf 'removal failed\n' >&2
+ exit 1 ;;
+ esac ;;
+
 config)
     case " $* " in
         *" config -z --get-regexp "*) printf 'config read refused\n' >&2; exit 1 ;;
@@ -111,4 +136,96 @@ func TestBlobLookupKeepsWhitespaceRootAndSymlink(t *testing.T) {
 		require.True(t, response.Exists)
 		assert.Equal(t, "tracked", string(response.Content))
 	}
+}
+
+func TestRemoveGitWorktreeAfterFailure(t *testing.T) {
+	for _, mode := range []string{"removed", "refused", "swapped", "observed"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, d, _ := setupTestService(t)
+			repo := initRepo(t)
+			run(t, repo, "git", "config", "branch.topic.description", "independent")
+			wt := createWorktreeForTest(t, svc, repo, "topic")
+			tip := headCommitOf(t, repo)
+			if mode == "swapped" || mode == "observed" {
+				t.Setenv("LEAPMUX_TEST_WORKTREE", wt.WorkingDir)
+				other := filepath.Join(t.TempDir(), "copy")
+				run(t, repo, "git", "clone", "--no-local", repo, other)
+				testutil.PinGitTestConfig(t, other)
+				run(t, other, "git", "branch", "topic")
+				run(t, other, "git", "config", "branch.topic.description", "independent")
+				t.Setenv("LEAPMUX_TEST_REPO", repo)
+				t.Setenv("LEAPMUX_TEST_COPY", other)
+			}
+			installGitFailureProgram(t, mode)
+			w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: wt.WorkingDir})
+			if mode == "removed" || mode == "observed" {
+				require.NoDirExists(t, wt.WorkingDir)
+				result := removedWorktreeResponse(t, w)
+				assertReplacementBranch(t, repo, tip, result.GetBranchCleanup())
+				if mode == "observed" {
+					assert.Contains(t, result.GetBranchCleanup().GetKeptReason(), "repository changed")
+					require.NoDirExists(t, os.Getenv("LEAPMUX_TEST_COPY"))
+				} else {
+					assert.Contains(t, result.GetBranchCleanup().GetKeptReason(), "did not confirm")
+				}
+			} else {
+				require.Len(t, w.errors, 1)
+				assert.Contains(t, w.errors[0].message, "removal failed")
+				if mode == "refused" {
+					require.DirExists(t, wt.WorkingDir)
+				}
+				assert.True(t, localBranchExists(t, repo, "topic"))
+			}
+			_, err := svc.Queries.GetWorktreeByPath(t.Context(), wt.WorkingDir)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestContainmentInventoryFailure(t *testing.T) {
+	for _, mode := range []string{"inventory", "truncated"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, _, _ := setupTestService(t)
+			repo := initRepo(t)
+			dir := addLinkedWorktree(t, repo, "topic")
+			ctx := t.Context()
+			info, err := queryGitPathInfo(ctx, dir)
+			require.NoError(t, err)
+			token := storeWorktreeRemovalTestSelection(t, svc, svc.RegisteredBy(), info)
+			installGitFailureProgram(t, mode)
+			_, err = queryGitPathInfo(ctx, dir)
+			require.NoError(t, err)
+			_, err = svc.observeReviewedCheckout(ctx, dir, nil, nil)
+			assert.Error(t, err)
+			review, err := svc.inspectReviewedBranchDeletion(ctx, channel.LocalAgentCaller(svc.RegisteredBy()), dir, nil)
+			require.NoError(t, err)
+			require.Empty(t, review.GetRemovalSelectionId())
+			require.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+			result := svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.RemoveReviewedWorktreeRequest{Path: dir, RemovalSelectionId: token, Force: true}, dir)
+			assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome(), result)
+			assert.DirExists(t, dir)
+			assert.True(t, localBranchExists(t, repo, "topic"))
+		})
+	}
+}
+
+func TestResumedCancellationUnsupportedRefLookup(t *testing.T) {
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	wt := createWorktreeForTest(t, svc, repo, "topic")
+	row := savedPayloadCancellation(t, svc, wt.WorkingDir)
+	ctx := t.Context()
+	_, err := svc.DB.ExecContext(ctx, `CREATE TRIGGER interrupt BEFORE UPDATE OF deleted_at ON worktrees BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	require.NoError(t, err)
+	_, err = svc.runCreationCancellation(ctx, row)
+	require.ErrorContains(t, err, "interrupted")
+	require.NoDirExists(t, wt.WorkingDir)
+	_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER interrupt")
+	require.NoError(t, err)
+	installGitFailureProgram(t, "unsupported")
+	result, err := svc.runCreationCancellation(ctx, row)
+	require.NoError(t, err)
+	require.Equal(t, "topic", result.GetBranchCleanup().GetBranchName())
+	require.Contains(t, result.GetBranchCleanup().GetKeptReason(), "could not confirm")
+	require.Empty(t, result.GetBranchCleanup().GetDeletedCommit())
 }

@@ -48,9 +48,20 @@ export function isTabPlacementSettling(
   tab: Tab,
   store: RepoGitStore,
   resolvePendingReason?: (workerId: string) => PendingReason,
+  expectsWorktree = false,
 ): boolean {
   if (tab.workerId && resolvePendingReason && resolvePendingReason(tab.workerId) !== 'loading')
     return false
+  // Startup can finish before the Worker publishes the Git probe. Even
+  // the toplevel alone cannot place a new branch in alphabetical order.
+  if (expectsWorktree) {
+    if (isTerminalTab(tab) && (tab.status === TerminalStatus.EXITED || tab.status === TerminalStatus.STARTUP_FAILED))
+      return false
+    if (isAgentTab(tab) && (tab.agentStatus === AgentStatus.INACTIVE || tab.agentStatus === AgentStatus.STARTUP_FAILED))
+      return false
+    const git = repoGitView(tab, store)
+    return !git.errorHint && !git.isGitRepo
+  }
   if (tab.gitToplevel || repoGitView(tab, store).toplevel)
     return false
   if (isAgentTab(tab)) {

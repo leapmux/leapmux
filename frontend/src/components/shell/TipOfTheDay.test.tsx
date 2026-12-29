@@ -12,6 +12,15 @@ afterEach(() => {
 })
 
 describe('TipOfTheDay', () => {
+  it('shows the Scratch tip with a link to the folder instructions', () => {
+    const url = 'https://leapmux.dev/docs/agents/start-an-agent/#work-without-a-project'
+    const tip = SITE_TIPS.find(candidate => candidate.url === url)
+    expect(tip).toBeDefined()
+    render(() => <TipOfTheDay tip={tip} />)
+    expect(screen.getByTestId('launcher-tip')).toHaveTextContent('Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.')
+    expect(screen.getByTestId('launcher-tip-link')).toHaveAttribute('href', url)
+  })
+
   it('shuffles tips without mutating the input and preserves order when random returns 0', () => {
     const tips = [
       { text: 'First tip.', url: 'https://leapmux.dev/docs/a/#one', section: 'One' },

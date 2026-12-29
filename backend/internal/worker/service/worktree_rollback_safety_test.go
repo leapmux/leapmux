@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -283,8 +284,15 @@ func TestAutomaticWorktreeRollback_CleansAnUntrackedOwnedCreation(t *testing.T) 
 	run(t, repo, "git", "worktree", "add", "-b", plan.BranchName, plan.WorktreePath, initial)
 	_, err = svc.Queries.GetWorktreeByPath(t.Context(), plan.WorktreePath)
 	require.ErrorIs(t, err, sql.ErrNoRows)
+	info, err := queryGitPathInfo(t.Context(), plan.WorktreePath)
+	require.NoError(t, err)
+	selection, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	svc.rollbackCreatedWorktree(rollbackWorktree{WorktreePath: plan.WorktreePath, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir, BranchName: plan.BranchName, initialBranchCommit: initial})
+	require.DirExists(t, plan.WorktreePath)
 	svc.rollbackCreatedWorktree(rollbackWorktree{
-		WorktreePath: plan.WorktreePath, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir,
+		createdIdentity: &selection,
+		WorktreePath:    plan.WorktreePath, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir,
 		BranchName: plan.BranchName, initialBranchCommit: initial,
 	})
 	_, err = os.Stat(plan.WorktreePath)
@@ -311,4 +319,62 @@ func TestAutomaticWorktreeRollback_PreservesLocalGitFilterWithoutRunningIt(t *te
 	svc.rollbackCreatedWorktree(*result.Rollback.CreatedWorktree)
 	assert.DirExists(t, result.WorkingDir, "rollback must preserve worktree when local Git filters prevent safe inspection")
 	assert.NoFileExists(t, marker, "rollback must never execute local Git clean filters")
+}
+
+func TestCreatedWorktreeEarlyRollback(t *testing.T) {
+	t.Parallel()
+	for _, action := range []closeWorktreeDisposition{keepWorktreeOnClose, removeWorktreeOnClose, forceRemoveWorktreeOnClose} {
+		t.Run(fmt.Sprint(action), func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			repo := initRepo(t)
+			plan, err := svc.validateGitMode(t.Context(), repo, createWorktreeSetup("topic", ""))
+			require.NoError(t, err)
+			svc.Queries = db.New(&faultingDBTX{real: svc.DB, failSubstr: "FROM worktrees WHERE worktree_path"})
+			result, err := svc.executeGitMode(t.Context(), plan)
+			require.ErrorContains(t, err, "failed to track worktree")
+			svc.Queries = db.New(svc.DB)
+			require.NotNil(t, result.Rollback.CreatedWorktree)
+			run(t, repo, "git", "worktree", "remove", plan.WorktreePath)
+			run(t, repo, "git", "worktree", "add", plan.WorktreePath, "topic")
+			sentinel := filepath.Join(plan.WorktreePath, "keep")
+			if action == forceRemoveWorktreeOnClose {
+				require.NoError(t, os.WriteFile(sentinel, nil, 0600))
+			}
+			svc.rollbackGitModeAfterStartup(result, action, action != keepWorktreeOnClose)
+			assert.DirExists(t, plan.WorktreePath)
+			assert.True(t, localBranchExists(t, repo, "topic"))
+			if action == forceRemoveWorktreeOnClose {
+				assert.FileExists(t, sentinel)
+			}
+		})
+	}
+}
+
+func TestCreatedWorktreeRollbackKeepsReplacement(t *testing.T) {
+	t.Parallel()
+	repo := canonicalRepoDir(t)
+	svc, d, w := setupTestService(t)
+	svc.GitRepos.Stop()
+	entered, release := make(chan string, 1), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer drainAllInFlight(svc)
+	defer resume()
+	svc.startTerminalFn = func(_ context.Context, opt terminal.Options, _ terminal.OutputHandler, _ terminal.ExitHandler) error {
+		entered <- opt.WorkingDir
+		<-release
+		return errors.New("controlled startup failure")
+	}
+	dispatch(d, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{WorkingDir: repo, GitSetup: createWorktreeSetup("topic", ""), Shell: testutil.TestShell()}, w)
+	requireNoRejection(t, w)
+	dir := testutil.Receive(t, entered, "created checkout")
+	run(t, repo, "git", "worktree", "remove", dir)
+	run(t, repo, "git", "worktree", "add", dir, "topic")
+	_, err := svc.validateGitMode(t.Context(), repo, useWorktreePathSetup(dir))
+	require.NoError(t, err)
+	require.Empty(t, run(t, dir, "git", "status", "--porcelain"))
+	resume()
+	waitForStartupFailure(t, svc, collectTerminalIDs(w)[0])
+	assert.DirExists(t, dir)
+	assert.True(t, localBranchExists(t, repo, "topic"))
 }

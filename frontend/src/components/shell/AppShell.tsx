@@ -718,10 +718,11 @@ export const AppShell: Component = () => {
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
     focusEditor,
-    onTabActivated: (tab) => {
+    onTabActivated: (tab, expectsWorktree) => {
       setSidebarTabReveal({
         workspaceId: tab.workspaceId,
         tabKey: tabKey(tab),
+        expectsWorktree,
         revision: ++sidebarTabRevealRevision,
       })
     },

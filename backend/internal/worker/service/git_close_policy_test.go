@@ -333,3 +333,35 @@ func TestWorktreeRemovalIgnoresArtifactsLibraryTab(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, other, "TAB_TYPE_ARTIFACTS must not block worktree removal")
 }
+
+func TestCloseCheckoutCanonicalGroups(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	first, second := addLinkedWorktree(t, repo, "one"), addLinkedWorktree(t, repo, "two")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skip(err)
+	}
+	svc, _, _ := setupTestService(t)
+	createAgentForPath(t, svc, "first", first)
+	createAgentForPath(t, svc, "alias", alias)
+	createAgentForPath(t, svc, "second", second)
+	response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("alias"), agentTabIdent("second")}, svc.RegisteredBy(), true)
+	require.NoError(t, err)
+	require.Len(t, response.Checkouts, 2)
+	require.Len(t, response.Checkouts[0].Tabs, 2)
+	require.Len(t, response.Checkouts[1].Tabs, 1)
+	info, err := queryGitPathInfo(t.Context(), first)
+	require.NoError(t, err)
+	info.HeadSHA = "different"
+	_, err = registeredCheckoutPath(t.Context(), info)
+	require.Error(t, err)
+	copyDir := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, os.CopyFS(copyDir, os.DirFS(first)))
+	createAgentForPath(t, svc, "copy", copyDir)
+	response, err = svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("copy")}, svc.RegisteredBy(), true)
+	require.NoError(t, err)
+	require.Len(t, response.Checkouts, 1)
+	require.Empty(t, response.Checkouts[0].RemovalSelectionId)
+	require.NotEmpty(t, response.Checkouts[0].ErrorHint)
+}

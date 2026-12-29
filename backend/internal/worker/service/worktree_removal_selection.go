@@ -46,8 +46,8 @@ func (svc *Service) reviewedRemovalTeardownWait() time.Duration {
 
 type worktreeRemovalSelection struct {
 	owner        userid.UserID
-	identity     selectedWorktreeIdentity
-	commonID     worktreeDirectoryID
+	identity     checkoutPaths
+	guards       *directoryGuards
 	branch       string
 	head         string
 	forceReasons []worktreeForceReason
@@ -77,30 +77,26 @@ func (s *worktreeRemovalSelections) renew(selectionID string, owner userid.UserI
 
 func (selection worktreeRemovalSelection) reviewOwner() userid.UserID { return selection.owner }
 
-// matchesReviewPath accepts the recorded checkout top-level under the host's
-// path rules, so an equivalent spelling of the same directory still matches.
 func (selection worktreeRemovalSelection) matchesReviewPath(path string) bool {
-	return pathutil.SamePath(path, selection.identity.Path)
+	return filepath.Clean(path) == filepath.Clean(selection.identity.Path)
 }
 
+func (selection worktreeRemovalSelection) releaseReview() { selection.guards.close() }
+
 func captureRemovalSelection(owner userid.UserID, info *gitPathInfo) (worktreeRemovalSelection, error) {
-	if owner.IsZero() || !info.IsWorktree || info.BranchName == "" || info.HeadSHA == "" {
+	if owner.IsZero() || info == nil || !info.IsWorktree || info.BranchName == "" || info.HeadSHA == "" {
 		return worktreeRemovalSelection{}, errors.New("the worktree must have an attached branch that keeps its current commit")
 	}
-	identity, err := captureSelectedWorktree(info)
+	guards, err := guardDirectories(info.TopLevel, info.GitDir, info.CommonDir)
 	if err != nil {
 		return worktreeRemovalSelection{}, err
 	}
-	commonID, err := worktreeDirectoryIdentity(info.CommonDir)
+	identity, err := verifiedWorktreePaths(info)
 	if err != nil {
+		guards.close()
 		return worktreeRemovalSelection{}, err
 	}
-	if !commonID.known() || !identity.CheckoutID.known() || !identity.GitDirID.known() {
-		return worktreeRemovalSelection{}, errSelectedWorktreeUnproved
-	}
-	return worktreeRemovalSelection{
-		owner: owner, identity: identity, commonID: commonID, branch: info.BranchName, head: info.HeadSHA,
-	}, nil
+	return worktreeRemovalSelection{owner: owner, identity: identity, guards: guards, branch: info.BranchName, head: info.HeadSHA}, nil
 }
 
 func (svc *Service) storeRemovalSelection(selection worktreeRemovalSelection) string {
@@ -108,16 +104,18 @@ func (svc *Service) storeRemovalSelection(selection worktreeRemovalSelection) st
 }
 
 func (selection worktreeRemovalSelection) verify(ctx context.Context) (*gitPathInfo, error) {
+	if selection.owner.IsZero() || selection.guards == nil || selection.guards.verify() != nil {
+		return nil, errSelectedWorktreeChanged
+	}
 	info, err := queryGitPathInfo(ctx, selection.identity.Path)
 	if err != nil {
 		return nil, errors.New("the selected checkout is unavailable. Review it again")
 	}
-	if err := selection.identity.verify(info, true); err != nil {
-		return nil, err
+	current, err := verifiedWorktreePaths(info)
+	if err != nil || current != selection.identity || selection.guards.verify() != nil {
+		return nil, errSelectedWorktreeChanged
 	}
-	commonID, err := worktreeDirectoryIdentity(info.CommonDir)
-	if err != nil || !selection.commonID.matches(commonID) ||
-		info.BranchName != selection.branch || info.HeadSHA != selection.head {
+	if info.BranchName != selection.branch || info.HeadSHA != selection.head {
 		return nil, errors.New("the selected checkout changed. Review it again")
 	}
 	return info, nil
@@ -494,18 +492,16 @@ func (svc *Service) observeReviewedCheckout(ctx context.Context, top string, dir
 			return worktreeContainment{}, err
 		}
 	}
-	// Include linked worktrees listed by Git itself so nested worktrees created
-	// outside LeapMux (including locked ones) remain hard-blocked even with --force.
-	if gitWorktrees, err := listGitWorktreePaths(ctx, top); err == nil {
-		tracked = append(tracked, gitWorktrees...)
-	}
-	return observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots)
+	return svc.observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots)
 }
 
 func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
 	info, err := queryGitPathInfo(ctx, top)
-	if err != nil || info.CommonDir == "" {
+	if err != nil {
 		return nil, err
+	}
+	if info.CommonDir == "" {
+		return nil, errSelectedWorktreeUnproved
 	}
 	entries, err := listRepositoryWorktrees(ctx, gitutil.Repository{GitDir: info.CommonDir})
 	if err != nil {
@@ -513,18 +509,25 @@ func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
 	}
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if p := entry.GetPath(); p != "" {
-			paths = append(paths, p)
+		p := entry.GetPath()
+		if !validAbsolutePath(p) {
+			return nil, errors.New("the worktree path from Git is invalid")
 		}
+		paths = append(paths, p)
 	}
 	return paths, nil
 }
 
-func observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string) (worktreeContainment, error) {
-	protected := make([]string, 0, len(tracked)+len(reviewRoots))
+func (svc *Service) observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string) (worktreeContainment, error) {
+	native, err := listGitWorktreePaths(ctx, top)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	protected := make([]string, 0, len(native)+len(tracked)+len(reviewRoots))
+	protected = append(protected, native...)
 	protected = append(protected, tracked...)
 	protected = append(protected, reviewRoots...)
-	return observeWorktreeContainment(ctx, top, dirs, protected)
+	return observeWithMounts(ctx, top, dirs, protected, svc.worktreeLifecycle.readMounts)
 }
 
 func reviewedCheckoutSnapshot(ctx context.Context, info *gitPathInfo, policy worktreeRemovalPolicy) (branchSnapshot, error, error) {
@@ -600,7 +603,10 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 			ErrorHint: reviewedGitDiagnostic(err.Error()),
 		}
 	}
-	canonical := pathutil.CanonicalizeAbsent(path)
+	canonical, err := nativeDirectory(path)
+	if err != nil {
+		return refuse(errSelectedWorktreeChanged)
+	}
 	now := svc.Clock.Now()
 	selection, err := svc.worktreeRemovalSelections.read(request.GetRemovalSelectionId(), caller.UserID, canonical, now, false)
 	if err != nil {
@@ -610,9 +616,9 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	if err := svc.worktreeRemovalSelections.renew(request.GetRemovalSelectionId(), caller.UserID, canonical, now, until); err != nil {
 		return refuse(err)
 	}
-	// The wait holds no lock, so a waiting removal never blocks a tab
-	// admission. The verification below decides every refusal.
-	if err := svc.awaitClosingTabs(ctx, caller.UserID, selection.identity.Path, request.GetClosingTabs()); err != nil {
+	// Poll without a lock. Only the decision to close unused shells
+	// needs to exclude a concurrent admission.
+	if err := svc.awaitClosingTabs(ctx, caller.UserID, selection, request.GetClosingTabs()); err != nil {
 		return refuse(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, branchMutationTimeout)
@@ -630,6 +636,11 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 		if err := svc.verifyReviewedRemovalEligibility(ctx, info, true, request.GetForce(), selection.forceReasons); err != nil {
 			return err
 		}
+		common, err := openRemovalCommon(info.CommonDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = common.Close() }()
 		if _, err := selection.verify(ctx); err != nil {
 			return err
 		}
@@ -654,7 +665,7 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 			Outcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED,
 			// The branch goes with the worktree, under the same index lock,
 			// at the commit that the user reviewed.
-			BranchCleanup: deleteRemovedWorktreeBranch(ctx, repository, selection.branch, selection.head),
+			BranchCleanup: deleteRemovedWorktreeBranch(ctx, common, selection.branch, selection.head),
 		}
 		if err := svc.retireRemovedCheckoutTracking(ctx, info); err != nil {
 			response.CleanupWarning = err.Error()
@@ -670,18 +681,15 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	return response
 }
 
-// awaitClosingTabs waits for the tabs that the caller closes for a removal of
-// checkout, in two stages:
-//  1. While a tab of closing is live, or is in a teardown or a cancellation.
-//  2. Then it reaps each open quake shell inside checkout that no live tab
-//     uses, as closeQuakeTerminalIfUnused would, and waits while a quake shell
-//     inside checkout is retiring.
+// awaitClosingTabs waits for the listed tabs to close, including teardown and
+// cancellation. It then closes unused quake shells in the verified checkout
+// and waits for retiring shells. Even an archived tab protects its shell here.
 //
 // It polls on svc.Clock, and stops waiting after reviewedRemovalTeardownWait.
 // It returns nil when both stages end or when that time passes, because the
 // verification after it decides every refusal. It returns an error when the
 // Worker shuts down or a read fails.
-func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, checkout string, closing []*leapmuxv1.TabIdent) error {
+func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, selection worktreeRemovalSelection, closing []*leapmuxv1.TabIdent) error {
 	deadline := svc.Clock.Now().Add(svc.reviewedRemovalTeardownWait())
 	waitWhile := func(busy func() (bool, error)) error {
 		for {
@@ -704,10 +712,10 @@ func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, c
 	if err := waitWhile(func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
 		return err
 	}
-	if err := svc.reapCheckoutQuakeShells(ctx, checkout); err != nil {
+	if err := svc.reapCheckoutQuakeShells(ctx, selection); err != nil {
 		return err
 	}
-	return waitWhile(func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, checkout) })
+	return waitWhile(func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, selection.identity.Path) })
 }
 
 // closingTabsRemain reports whether a tab of closing is live, or is in a
@@ -733,10 +741,14 @@ func (svc *Service) closingTabsRemain(ctx context.Context, owner userid.UserID, 
 }
 
 // reapCheckoutQuakeShells closes each open quake shell whose directory is
-// inside checkout and has no live tab. The review ignored such a shell, so the
-// user confirmed a deletion that the shell cannot keep.
-func (svc *Service) reapCheckoutQuakeShells(ctx context.Context, checkout string) error {
-	unused, _, err := unusedQuakeTerminals(ctx, svc.Queries, svc.QuakeTerminals.ListOpen)
+// inside the verified checkout and has no open tab, including archived tabs.
+func (svc *Service) reapCheckoutQuakeShells(ctx context.Context, selection worktreeRemovalSelection) error {
+	if len(svc.QuakeTerminals.ListOpen()) == 0 {
+		return nil
+	}
+	checkout := selection.identity.Path
+	defer svc.worktreeLifecycle.remove(checkout)()
+	unused, byDir, err := unusedQuakeTerminals(ctx, svc.Queries, svc.QuakeTerminals.ListOpen)
 	if err != nil || len(unused) == 0 {
 		return err
 	}
@@ -748,8 +760,14 @@ func (svc *Service) reapCheckoutQuakeShells(ctx context.Context, checkout string
 	if err != nil {
 		return err
 	}
+	if containment.blocked != nil {
+		return containment.blocked
+	}
 	for _, shell := range unused {
-		if containment.matched[shell.WorkingDir] {
+		if len(byDir[shell.WorkingDir]) == 0 && containment.matched[shell.WorkingDir] {
+			if _, err := selection.verify(ctx); err != nil {
+				return err
+			}
 			svc.closeQuakeTerminal(shell.ID)
 		}
 	}
@@ -767,6 +785,9 @@ func (svc *Service) checkoutQuakeShellRetiring(ctx context.Context, checkout str
 	containment, err := svc.observeReviewedCheckout(ctx, checkout, dirs, nil)
 	if err != nil {
 		return false, err
+	}
+	if containment.blocked != nil {
+		return false, containment.blocked
 	}
 	for _, dir := range dirs {
 		if containment.matched[dir] {
@@ -917,6 +938,7 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return nil, err
 	}
 	selection, selectionErr := captureRemovalSelection(caller.UserID, info)
+	defer func() { selection.releaseReview() }()
 	live, err := svc.liveWorktreeTabs(ctx)
 	if err != nil {
 		return nil, err
@@ -946,6 +968,10 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 			response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(secondaryCheckoutBlock)
 			return response, nil
 		}
+	}
+	if containment.blocked != nil {
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(containment.blocked.Error())
+		return response, nil
 	}
 	for _, dir := range dirs {
 		if containment.matched[dir] {
@@ -998,5 +1024,38 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		}
 	}
 	response.RemovalSelectionId = svc.storeRemovalSelection(selection)
+	selection.guards = nil
+	if response.RemovalSelectionId == "" {
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("review the worktree again before deleting it")
+	}
 	return response, nil
+}
+
+// The caller holds the lifecycle and index locks. Read live tabs before
+// retiring tabs so a close cannot fall between both observations.
+func (svc *Service) verifyFinalWorktreeContainment(ctx context.Context, top string, excluded ownedTabKey) (worktreeContainment, error) {
+	live, err := svc.liveWorktreeTabs(ctx)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	retiring, err := svc.retiringWorktreeTabs(ctx)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	tabs := slices.DeleteFunc(append(live, retiring...), func(tab liveWorktreeTab) bool { return tab.key == excluded })
+	dirs, err := worktreeReferenceDirs(tabs)
+	if err != nil {
+		return worktreeContainment{}, err
+	}
+	dirs = append(dirs, svc.QuakeTerminals.removalReferenceDirs(true)...)
+	observation, err := svc.observeReviewedCheckout(ctx, top, dirs, nil)
+	if err = errors.Join(err, observation.blocked); err != nil {
+		return observation, err
+	}
+	for _, dir := range dirs {
+		if observation.matched[dir] {
+			return observation, errors.New("a tab or a shell still uses this checkout")
+		}
+	}
+	return observation, nil
 }

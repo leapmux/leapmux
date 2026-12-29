@@ -52,15 +52,26 @@ func ProbeRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 // on a case-insensitive filesystem.
 func SameRepositoryDirectory(ctx context.Context, first, second string) (bool, error) {
 	return inspectRepositoryFilesystem(ctx, func(ctx context.Context) (bool, error) {
-		firstInfo, err := os.Stat(first)
+		a, err := OpenDirectoryGuard(first)
 		if err != nil {
 			return false, err
 		}
+		defer func() { _ = a.Close() }()
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		secondInfo, err := os.Stat(second)
-		return err == nil && secondInfo.IsDir() && firstInfo.IsDir() && os.SameFile(firstInfo, secondInfo), err
+		b, err := OpenDirectoryGuard(second)
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = b.Close() }()
+		if a.Path() != b.Path() {
+			return false, nil
+		}
+		if err := a.Verify(); err != nil {
+			return false, err
+		}
+		return true, nil
 	})
 }
 
@@ -109,31 +120,28 @@ func scanRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 	if err := ctx.Err(); err != nil {
 		return RepositoryProbe{}, err
 	}
-	resolved := nativeRepositoryDirectory(dir)
-	physicalSpelling := resolved != ""
-	if !physicalSpelling {
-		var err error
-		resolved, err = filepath.EvalSymlinks(dir)
-		if err != nil {
-			return RepositoryProbe{}, fmt.Errorf("resolve Git working directory: %w", err)
+	guard, err := OpenDirectoryGuard(dir)
+	if err != nil {
+		if errors.Is(err, errNativePathUnavailable) {
+			return RepositoryProbe{}, nil
 		}
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return RepositoryProbe{}, fmt.Errorf("working directory %q is not a directory", dir)
+		}
+		return RepositoryProbe{}, fmt.Errorf("resolve Git working directory: %w", err)
 	}
-	info, err := os.Stat(resolved)
+	defer func() { _ = guard.Close() }()
+	resolved := guard.Path()
+	info, err := guard.file.Stat()
 	if err != nil {
 		return RepositoryProbe{}, fmt.Errorf("inspect Git working directory: %w", err)
-	}
-	if !info.IsDir() {
-		return RepositoryProbe{}, fmt.Errorf("working directory %q is not a directory", dir)
 	}
 	probe := RepositoryProbe{Directory: resolved}
 	acrossFilesystems, recognized := gitDiscoveryAcrossFilesystems()
 	if _, explicit := os.LookupEnv("GIT_DIR"); explicit || !recognized {
 		return probe, nil
 	}
-	var ceilings map[string]bool
-	if physicalSpelling {
-		ceilings = gitDiscoveryCeilings(ctx)
-	}
+	ceilings := gitDiscoveryCeilings(ctx)
 	for ancestor := resolved; ; {
 		if err := ctx.Err(); err != nil {
 			return RepositoryProbe{}, err
@@ -161,12 +169,11 @@ func scanRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 	if err := ctx.Err(); err != nil {
 		return RepositoryProbe{}, err
 	}
-	current, err := os.Stat(dir)
-	if err != nil {
-		return probe, fmt.Errorf("recheck Git working directory: %w", err)
-	}
-	if !os.SameFile(info, current) {
-		return probe, fmt.Errorf("working directory %q changed during Git discovery", dir)
+	if err := guard.Verify(); err != nil {
+		if errors.Is(err, errNativePathUnavailable) {
+			return RepositoryProbe{}, nil
+		}
+		return RepositoryProbe{}, fmt.Errorf("recheck Git working directory: %w", err)
 	}
 	probe.Absent = true
 	return probe, nil

@@ -3,13 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -18,6 +16,10 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 )
 
 // TestEnsureAgentRunning_SerializesConcurrentColdStarts is the regression guard for [C11]:
@@ -863,4 +865,71 @@ func TestEnsureAgentRunningRefusedAfterCloseClaims(t *testing.T) {
 	require.ErrorIs(t, err, errWorkerShuttingDown)
 	assert.Zero(t, starts, "the worker is shutting down and starts no process")
 	assert.False(t, svc.Agents.HasAgent("agent-1"))
+}
+
+func TestEnqueueAgentInput_SelectedWorktreeAfterRemount(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"volume", "index", "birth", "no birth", "volume without birth"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			ctx := creationOutcomeContext(t)
+			hub := newRecoveryPublicationHub(t)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "worker.db")
+			database := openRecoveryDatabase(t, path)
+			old, dispatcher := newRecoveryService(t, hub.config(database, dir))
+			old.startAgentFn = startWith(old.Agents, claudetest.StartEcho)
+			repo := initRepo(t)
+			checkout := filepath.Join(t.TempDir(), "checkout")
+			run(t, repo, "git", "worktree", "add", "-b", "topic", checkout)
+			const tabID = "selected-agent"
+			w := newTestWriter()
+			dispatchRecoveryRequest(ctx, old, dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+				Creation: hub.intent(tabID), WorkingDir: repo, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+				GitSetup: &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: branchWorktreeSelector("topic")}},
+			}, w)
+			requireNoRejection(t, w)
+			old.AgentStartup.WaitForInFlight()
+			require.True(t, old.Agents.HasAgent(tabID))
+			old.Agents.StopAgent(tabID)
+			old.Shutdown()
+			require.NoError(t, database.Close())
+			reopened := openRecoveryDatabase(t, path)
+			remountTab(t, reopened, tabID, change)
+			svc, d := newRecoveryService(t, hub.config(reopened, dir))
+			require.False(t, svc.Agents.HasAgent(tabID))
+			defer svc.Agents.StopAgent(tabID)
+			var launches atomic.Int32
+			start := startWith(svc.Agents, claudetest.StartEcho)
+			svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+				launches.Add(1)
+				assert.Equal(t, pathutil.Canonicalize(checkout), opts.WorkingDir)
+				return start(ctx, opts, sink)
+			}
+			input := newTestAgentInputID()
+			reply := newTestWriter()
+			dispatchRecoveryRequest(ctx, svc, d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+				InputId: input, AgentId: tabID, Text: "hello", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+			}, reply)
+			requireNoRejection(t, reply)
+			var failure string
+			var delivered int
+			require.Eventually(t, func() bool {
+				queue, err := svc.InputQueue.Snapshot(ctx, tabID)
+				if err != nil {
+					return false
+				}
+				for _, item := range queue.Items {
+					if item.ID == input && item.Error != "" {
+						failure = item.Error
+						return true
+					}
+				}
+				return reopened.QueryRowContext(ctx, "SELECT count(*) FROM messages WHERE agent_id=? AND id=?", tabID, input).Scan(&delivered) == nil && delivered > 0
+			}, inputQueueWait, 10*time.Millisecond)
+			require.Empty(t, failure)
+			require.Equal(t, 1, delivered)
+			require.EqualValues(t, 1, launches.Load())
+		})
+	}
 }

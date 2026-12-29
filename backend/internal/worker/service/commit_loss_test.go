@@ -671,9 +671,9 @@ func TestCreationCancellationNeedsForceToLoseCommits(t *testing.T) {
 	}
 }
 
-// The branch of a removal that resumes after its directory went away can lose
-// its last other holder before the resume, so the resume counts again.
-func TestResumedCancellationNeedsForceToLoseTheCommitsOfTheBranch(t *testing.T) {
+// A resumed cancellation can report a surviving branch, but it cannot
+// delete the branch once the registration has gone.
+func TestResumedCancellationKeepsAnExistingBranch(t *testing.T) {
 	t.Parallel()
 	const reason = `Branch "feat" has 1 commit that no other branch, tag, or remote holds`
 	const failRemoved = `CREATE TRIGGER fail_removed BEFORE UPDATE OF cancel_progress_payload ON tab_creations WHEN json_extract(CAST(NEW.cancel_progress_payload AS TEXT), '$.Removal.DirectoryRemoved') = 1 BEGIN SELECT RAISE(ABORT, 'interrupted'); END`
@@ -688,10 +688,10 @@ func TestResumedCancellationNeedsForceToLoseTheCommitsOfTheBranch(t *testing.T) 
 		reviewed   []string
 		kept       string
 	}{
-		{name: "before the Worker recorded the removal", trigger: failRemoved, kept: reason + "."},
-		{name: "after the Worker recorded the removal", trigger: failTracking, recreate: true, kept: reason + "."},
-		{name: "with the holder", trigger: failRemoved, keepHolder: true},
-		{name: "with the reviewed loss", trigger: failRemoved, reviewed: []string{reason}},
+		{name: "before the Worker recorded the removal", trigger: failRemoved, kept: branchKeptResumed},
+		{name: "after the Worker recorded the removal", trigger: failTracking, recreate: true, kept: branchKeptResumed},
+		{name: "with the holder", trigger: failRemoved, keepHolder: true, kept: branchKeptResumed},
+		{name: "with the reviewed loss", trigger: failRemoved, reviewed: []string{reason}, kept: branchKeptResumed},
 		{name: "after the first attempt deleted the branch", trigger: failTracking},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -726,6 +726,12 @@ func TestResumedCancellationNeedsForceToLoseTheCommitsOfTheBranch(t *testing.T) 
 			assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, outcome.GetWorktreeRemoval(), outcome)
 			want := &leapmuxv1.WorktreeBranchCleanup{BranchName: "feat", KeptReason: tc.kept}
 			if tc.kept == "" {
+				if !canConfirmMissingBranch(t, repo) {
+					require.Empty(t, outcome.GetBranchCleanup().GetDeletedCommit())
+					require.Contains(t, outcome.GetBranchCleanup().GetKeptReason(), "could not confirm")
+					require.False(t, localBranchExists(t, repo, "feat"))
+					return
+				}
 				want.DeletedCommit = tip
 			}
 			assert.True(t, proto.Equal(want, outcome.GetBranchCleanup()), "%v", outcome.GetBranchCleanup())
@@ -764,4 +770,39 @@ func TestReadCommitLossReturnsACancellation(t *testing.T) {
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, loss, "a canceled count is no force reason")
+}
+
+func TestResumedCancellationKeepsReplacementBranch(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []string{"record removal", "tracking"} {
+		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			repo := initRepo(t)
+			wt := createWorktreeForTest(t, svc, repo, "topic")
+			tip := headCommitOf(t, repo)
+			row := savedPayloadCancellation(t, svc, wt.WorkingDir)
+			trigger := `CREATE TRIGGER interrupt BEFORE UPDATE OF cancel_progress_payload ON tab_creations WHEN json_extract(CAST(NEW.cancel_progress_payload AS TEXT), '$.Removal.DirectoryRemoved') = 1 BEGIN SELECT RAISE(ABORT, 'interrupted'); END`
+			if boundary == "tracking" {
+				trigger = `CREATE TRIGGER interrupt BEFORE UPDATE OF deleted_at ON worktrees BEGIN SELECT RAISE(ABORT, 'interrupted'); END`
+			}
+			ctx := t.Context()
+			_, err := svc.DB.ExecContext(ctx, trigger)
+			require.NoError(t, err)
+			_, err = svc.runCreationCancellation(ctx, row)
+			require.ErrorContains(t, err, "interrupted")
+			require.NoDirExists(t, wt.WorkingDir)
+			_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER interrupt")
+			require.NoError(t, err)
+			substituteCommonRepository(t, repo, false)
+			result, err := svc.runCreationCancellation(ctx, row)
+			require.NoError(t, err)
+			require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
+			again, err := svc.runCreationCancellation(ctx, row)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(result, again))
+			require.NoDirExists(t, filepath.Join(repo, ".git", "worktrees"))
+			assertReplacementBranch(t, repo, tip, result.GetBranchCleanup())
+		})
+	}
 }

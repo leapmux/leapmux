@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,4 +42,12 @@ func TestScratchLaunchExportsAllocatedDirectory(t *testing.T) {
 	runs := probe.Runs(t, 1)
 	require.Len(t, runs, 1)
 	require.Equal(t, []string{filepath.Join(row.WorkingDir, ".leapmux")}, runs[0].Values(repopaths.DirVariable))
+	require.Equal(t, row.ScratchID, filepath.Base(row.WorkingDir))
+	data, err := os.ReadFile(filepath.Join(runs[0].Values(repopaths.DirVariable)[0], "scratch-token"))
+	require.NoError(t, err)
+	var raw string
+	require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT identity_json FROM scratch_folders WHERE scratch_id=?", row.ScratchID).Scan(&raw))
+	var saved scratchIdentity
+	require.NoError(t, json.Unmarshal([]byte(raw), &saved))
+	require.Equal(t, saved.DirectoryToken, string(data))
 }

@@ -12,6 +12,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from './helpers/api'
 import { getUserEventsSubscription } from './helpers/layoutSync'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { getRecordedToasts } from './helpers/toast'
 import { branchGroupRow, clickBranchMenuItem, deleteWorkspaceViaUI, expectPrimaryDirectory, loginViaToken, openWorkspace, setWorkingDir, tabById, visibleLauncher } from './helpers/ui'
 import { inspectLastTabCloseViaAPI, listTerminalsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
@@ -163,6 +164,31 @@ test.describe('worktree close safety', () => {
     await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
     await waitForPathDeleted(paths.worktree)
     await expect.poll(() => branchExists(paths.repo, paths.branch)).toBe(false)
+  })
+
+  test('reports a kept branch without a restore action', async ({ page, leapmuxServer }) => {
+    const paths = checkout(leapmuxServer.dataDir, 'safety-kept')
+    const { workspaceId, agentIds } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Shared branch', { workingDir: paths.worktree })
+    await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspaceId)
+    await clickClose(page, agentIds[0]!)
+    const dialog = closeDialog(page)
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
+    const confirm = dialog.getByRole('button', { name: 'Confirm?' })
+    await expect(confirm).toBeVisible()
+    const sibling = `${paths.worktree}-sibling`
+    execFileSync('git', ['worktree', 'add', '--force', sibling, paths.branch], { cwd: paths.repo })
+    await confirm.click()
+    await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
+    await waitForPathDeleted(paths.worktree)
+    await expect.poll(async () => (await getRecordedToasts(page)).map(toast => toast.message)).toEqual(expect.arrayContaining([
+      'Worktree removed',
+      `Kept branch ${paths.branch}. Another worktree has this branch checked out.`,
+    ]))
+    await expect(page.getByRole('button', { name: 'Copy Commit ID' })).toHaveCount(0)
+    expect(branchExists(paths.repo, paths.branch)).toBe(true)
+    expect(readFileSync(join(sibling, 'frontend', 'src', 'committed.txt'), 'utf8')).toBe('preserve me\n')
   })
 
   test('closes a clean main working tree on an arbitrary branch without Git confirmation', async ({ page, leapmuxServer }) => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
+import { SITE_TIPS } from '../../src/generated/tips/tips'
 import { test } from './fixtures'
 import { deleteWorkspaceViaAPI, listWorkspacesViaAPI } from './helpers/api'
 import { dangerToasts } from './helpers/toast'
@@ -18,6 +19,26 @@ test.describe('workspace navigation', () => {
     await openNewWorkspaceDialog(page)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeHidden()
+  })
+
+  test('shows the Scratch tip and links to the folder instructions', async ({ page, leapmuxServer }) => {
+    const url = 'https://leapmux.dev/docs/agents/start-an-agent/#work-without-a-project'
+    const index = SITE_TIPS.findIndex(tip => tip.url === url)
+    expect(index).toBeGreaterThanOrEqual(0)
+    const welcome = await page.context().newPage()
+    try {
+      await welcome.addInitScript((value) => {
+        Math.random = () => value
+      }, (index + 0.5) / SITE_TIPS.length)
+      await openAppAs(welcome, leapmuxServer.newuserToken)
+      const tip = visibleLauncher(welcome).getByTestId('launcher-tip')
+      await expect(tip).toBeVisible()
+      await expect(tip.getByTestId('launcher-tip-link')).toHaveAttribute('href', url)
+      await expect(tip).toContainText('Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.')
+    }
+    finally {
+      await welcome.close()
+    }
   })
 
   test('shows the New Tab launcher with footer links and switches mode via shortcuts when no workspace exists', async ({ page, leapmuxServer }) => {

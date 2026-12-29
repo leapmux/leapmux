@@ -294,3 +294,46 @@ func TestRestartAgentRejectsForcedStopDuringReadiness(t *testing.T) {
 	assert.Equal(t, 1, starts.count())
 	assert.True(t, svc.Agents.AgentAlive(row.ID))
 }
+
+func TestRestartAgentGuardsSelectedWorktree(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"checkout", "admin"} {
+		for _, when := range []string{"before", "during"} {
+			t.Run(role+"/"+when, func(t *testing.T) {
+				t.Parallel()
+				svc, _, starts := manualRestartFixture(t)
+				svc.GitRepos.Stop()
+				dir := addLinkedWorktree(t, initRepo(t), "topic")
+				info, err := queryGitPathInfo(t.Context(), dir)
+				require.NoError(t, err)
+				const tab = "restart-selection"
+				seedTranscriptSource(t, svc, tab, info.TopLevel, "thread", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, false)
+				saveSelectedTab(t, svc, tab, info)
+				target := info.TopLevel
+				if role == "admin" {
+					target = info.GitDir
+				}
+				req := &leapmuxv1.RestartAgentRequest{AgentId: tab}
+				if when == "before" {
+					replaceGitDirectory(t, target)
+					_, err = svc.restartAgent(t.Context(), req)
+					require.NoError(t, err)
+					require.Equal(t, 1, starts.count())
+					return
+				}
+				ipc := &heldRestartMint{entered: make(chan struct{}), release: make(chan struct{})}
+				svc.ControlIPC = ipc
+				release := sync.OnceFunc(func() { close(ipc.release) })
+				defer release()
+				result := make(chan error, 1)
+				go func() { _, err := svc.restartAgent(t.Context(), req); result <- err }()
+				testutil.Receive(t, ipc.entered, "restart mint")
+				replaceGitDirectory(t, target)
+				release()
+				require.Error(t, testutil.Receive(t, result, "restart refusal"))
+				require.Zero(t, starts.count())
+				require.Equal(t, []string{"mint:token-1", "cleanup:token-1"}, ipc.log())
+			})
+		}
+	}
+}

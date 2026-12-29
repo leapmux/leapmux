@@ -2,25 +2,27 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/protobuf/proto"
-
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestGitOps_SanitizeUTF8TruncatedPreservesValidTailAndRespectsBudget(t *testing.T) {
@@ -243,52 +245,56 @@ func TestGitOps_SendGitReadErrorRequiresNativeExitCode(t *testing.T) {
 	assert.Equal(t, int32(codes.Internal), wCanceled.errors[0].code)
 }
 
-func TestSelectedWorktreeIdentity_FallsBackToFileIDWithoutBirthTime(t *testing.T) {
+func TestSelectedWorktreeRegistration(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	repoDir := filepath.Join(t.TempDir(), "repo")
-	require.NoError(t, os.MkdirAll(repoDir, 0o755))
-	runGit := func(args ...string) {
-		t.Helper()
-		_, err := gitutil.Output(ctx, repoDir, args...)
-		require.NoError(t, err)
+	svc, wt, info, _ := nativeRemovalFixture(t)
+	ctx := t.Context()
+	const n = 6
+	selections := make(chan *selectedWorktreeIdentity, n)
+	for range n {
+		go func() {
+			plan, err := svc.validateGitMode(ctx, wt.RepoRoot, useWorktreePathSetup(wt.WorktreePath))
+			assert.NoError(t, err)
+			selections <- plan.SelectedWorktree
+		}()
 	}
-	runGit("init")
-	runGit("config", "core.fsmonitor", "false")
-	runGit("config", "gc.auto", "0")
-	runGit("config", "maintenance.auto", "false")
-	runGit("config", "user.name", "Test")
-	runGit("config", "user.email", "test@example.com")
-	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("a\n"), 0o644))
-	runGit("add", "a.txt")
-	runGit("commit", "-m", "init")
-
-	wtDir := filepath.Join(t.TempDir(), "wt")
-	runGit("worktree", "add", "-b", "feat-fallback", wtDir)
-
-	info, err := queryGitPathInfo(ctx, wtDir)
-	require.NoError(t, err)
-	captured, err := captureSelectedWorktree(info)
-	require.NoError(t, err)
-	if !captured.CheckoutID.hasFileID() || !captured.GitDirID.hasFileID() {
-		t.Skip("platform did not report directory file identity")
+	first := <-selections
+	require.NotNil(t, first)
+	for range n - 1 {
+		require.Equal(t, first, <-selections)
 	}
-
-	// Simulate a filesystem without birth time: CreatedAtUnixNanos == 0, Volume/FileIndex set.
-	noBirth := captured
-	noBirth.CheckoutID.CreatedAtUnixNanos = 0
-	noBirth.GitDirID.CreatedAtUnixNanos = 0
-	assert.NoError(t, noBirth.verify(info, true), "matching (Volume, FileIndex) must allow removal when birth time is unavailable")
-
-	// Mismatched FileIndex must still be rejected as changed.
-	wrongIndex := noBirth
-	wrongIndex.CheckoutID.FileIndex++
-	assert.ErrorIs(t, wrongIndex.verify(info, true), errSelectedWorktreeChanged)
-
-	// Missing both birth time and file identity must still fail closed on removal.
-	unproved := captured
-	unproved.CheckoutID = worktreeDirectoryID{}
-	assert.ErrorIs(t, unproved.verify(info, true), errSelectedWorktreeUnproved)
+	marker := filepath.Join(info.GitDir, "leapmux", "worktree-id")
+	token, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.True(t, id.IsGenerated(string(token)))
+	require.Equal(t, string(token), first.RegistrationToken)
+	require.NoFileExists(t, filepath.Join(info.GitDir, "worktree-id"))
+	require.NoDirExists(t, filepath.Join(info.TopLevel, "leapmux"))
+	require.Empty(t, run(t, info.TopLevel, "git", "status", "--porcelain"))
+	for _, change := range []func(*gitPathInfo){
+		func(i *gitPathInfo) { i.IsWorktree = false },
+		func(i *gitPathInfo) { i.TopLevel = t.TempDir() },
+		func(i *gitPathInfo) { i.CommonDir = t.TempDir() },
+		func(i *gitPathInfo) { i.GitDir = t.TempDir() },
+	} {
+		other := *info
+		change(&other)
+		require.ErrorIs(t, first.verify(&other, false), errSelectedWorktreeChanged)
+	}
+	first.RequiredBranch = "other"
+	require.ErrorContains(t, first.verify(info, false), "branch")
+	require.NoError(t, first.verify(info, true))
+	first.RequiredBranch = ""
+	for _, value := range []string{id.Generate(), "bad", ""} {
+		if value == "" {
+			require.NoError(t, os.Remove(marker))
+		} else {
+			require.NoError(t, os.WriteFile(marker, []byte(value), 0600))
+		}
+		require.ErrorIs(t, first.verify(info, false), errSelectedWorktreeChanged)
+		require.ErrorIs(t, first.verify(info, true), errSelectedWorktreeChanged)
+	}
+	require.NoFileExists(t, marker)
 }
 
 func TestGitOps_CreateWorktreeExistingPathAndDirtyRemovePreconditions(t *testing.T) {
@@ -671,4 +677,216 @@ func TestRemoveGitWorktree_SubmodulesAndNestedTrackedWorktree(t *testing.T) {
 		assert.Contains(t, w.errors[0].message, "locked")
 		assert.DirExists(t, dir)
 	})
+}
+
+type copyBeforeTracking struct {
+	db.DBTX
+	query string
+	swap  func()
+	fail  bool
+	once  sync.Once
+}
+
+func (p *copyBeforeTracking) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	if strings.Contains(q, p.query) {
+		failed := false
+		p.once.Do(func() { p.swap(); failed = p.fail })
+		if failed {
+			return p.DBTX.QueryRowContext(ctx, "SELECT nonexistent_column")
+		}
+	}
+	return p.DBTX.QueryRowContext(ctx, q, args...)
+}
+
+func (p *copyBeforeTracking) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(q, p.query) {
+		p.once.Do(p.swap)
+	}
+	return p.DBTX.QueryContext(ctx, q, args...)
+}
+
+func TestDirectCreationAncestorGuard(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"admission", "index", "source", "tracking failure", "substitute"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			svc.GitRepos.Stop()
+			repo := canonicalRepoDir(t)
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "checkout")
+			moved := filepath.Join(t.TempDir(), "original")
+			var exclude []byte
+			swap := func(path string) {
+				require.NoError(t, os.Rename(path, moved))
+				require.NoError(t, os.CopyFS(path, os.DirFS(moved)))
+			}
+			switch phase {
+			case "admission":
+				svc.worktreeLifecycle.beforeCreationAdmissionFn = func() { swap(parent) }
+			case "index":
+				svc.beforeGitIndexLockFn = func(string) { swap(parent) }
+			case "source":
+				svc.beforeGitIndexLockFn = func(string) { swap(repo) }
+			default:
+				substitute := initRepo(t)
+				var err error
+				exclude, err = os.ReadFile(filepath.Join(substitute, ".git", "info", "exclude"))
+				require.NoError(t, err)
+				svc.Queries = db.New(&copyBeforeTracking{DBTX: svc.DB, query: "GetWorktreeByPath", fail: phase == "tracking failure", swap: func() {
+					if phase == "tracking failure" {
+						swap(dir)
+						return
+					}
+					require.NoError(t, os.Rename(dir, moved))
+					require.NoError(t, os.Rename(substitute, dir))
+				}})
+			}
+			dispatch(d, leapmuxv1connect.WorkerGitServiceCreateGitWorktreeProcedure, &leapmuxv1.CreateGitWorktreeRequest{Path: repo, Branch: "topic", WorktreePath: dir}, w)
+			require.DirExists(t, moved)
+			assert.NotEmpty(t, w.errors)
+			_, err := svc.Queries.GetWorktreeByPath(t.Context(), dir)
+			assert.ErrorIs(t, err, sql.ErrNoRows)
+			if phase == "tracking failure" || phase == "substitute" {
+				assert.DirExists(t, dir)
+				assert.True(t, localBranchExists(t, repo, "topic"))
+				if phase == "substitute" {
+					got, err := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude"))
+					require.NoError(t, err)
+					assert.Equal(t, exclude, got)
+				}
+			} else {
+				assert.NoDirExists(t, dir)
+				assert.False(t, localBranchExists(t, repo, "topic"))
+				if phase == "source" {
+					assert.False(t, localBranchExists(t, moved, "topic"))
+				}
+			}
+		})
+	}
+}
+
+func TestGuardedWorktreeTracking(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"positive", "ListLiveTabWorkingDirs", "CreateWorktree", "prior winner", "case conflict"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			svc.GitRepos.Stop()
+			repo := canonicalRepoDir(t)
+			dir := filepath.Join(t.TempDir(), "checkout")
+			createAgentForPath(t, svc, "candidate", dir)
+			other := initRepo(t)
+			moved := filepath.Join(t.TempDir(), "original")
+			if phase == "case conflict" {
+				if runtime.GOOS != "windows" {
+					t.Skip("Windows case-sensitive directories only")
+				}
+				common := filepath.Join(repo, ".GIT")
+				if _, err := os.Stat(common); err == nil {
+					t.Skip("case-insensitive filesystem")
+				}
+				require.NoError(t, os.Mkdir(common, 0700))
+				_, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{ID: "prior", WorktreePath: dir, RepoRoot: repo, RepoGitDir: common, BranchName: "topic"})
+				require.NoError(t, err)
+			}
+			swap := func() {
+				require.NoError(t, os.Rename(dir, moved))
+				require.NoError(t, os.Rename(other, dir))
+			}
+			if phase == "prior winner" {
+				_, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{ID: "prior", WorktreePath: dir, RepoRoot: repo, RepoGitDir: filepath.Join(repo, ".git"), BranchName: "topic"})
+				require.NoError(t, err)
+			}
+			if phase == "CreateWorktree" || phase == "prior winner" {
+				plan, err := svc.validateCreateWorktree(t.Context(), createWorktreeValidation{workingDir: repo, branch: "topic", explicitPath: dir})
+				require.NoError(t, err)
+				plan.afterUpsert = swap
+				result, err := svc.executeCreateWorktree(t.Context(), plan)
+				require.Error(t, err)
+				require.Zero(t, result.Rollback)
+			} else {
+				if phase == "ListLiveTabWorkingDirs" {
+					svc.Queries = db.New(&copyBeforeTracking{DBTX: svc.DB, query: phase, swap: swap})
+				}
+				dispatch(d, leapmuxv1connect.WorkerGitServiceCreateGitWorktreeProcedure, &leapmuxv1.CreateGitWorktreeRequest{Path: repo, Branch: "topic", WorktreePath: dir}, w)
+				if phase != "positive" {
+					assert.NotEmpty(t, w.errors)
+				}
+			}
+			row, err := svc.Queries.GetWorktreeByPath(t.Context(), dir)
+			if phase == "positive" {
+				requireNoRejection(t, w)
+				require.NoError(t, err)
+				count, err := svc.Queries.CountWorktreeTabs(t.Context(), row.ID)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, count)
+				return
+			}
+			if phase == "case conflict" || phase == "prior winner" {
+				require.NoError(t, err)
+				count, err := svc.Queries.CountWorktreeTabs(t.Context(), row.ID)
+				require.NoError(t, err)
+				require.Zero(t, count)
+				require.Equal(t, "prior", row.ID)
+				return
+			}
+			assert.ErrorIs(t, err, sql.ErrNoRows)
+			require.DirExists(t, moved)
+			require.DirExists(t, filepath.Join(dir, ".git"))
+			var links int
+			require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM worktree_tabs WHERE tab_id=?", "candidate").Scan(&links))
+			assert.Zero(t, links)
+		})
+	}
+}
+
+func TestRemoveGitWorktreeRejectsReplacement(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"admission", "index", "removed", "listed", "unchanged"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+			repo := initRepo(t)
+			wt := createWorktreeForTest(t, svc, repo, "topic")
+			svc.GitRepos.Stop()
+			dir := wt.WorkingDir
+			sentinel := filepath.Join(dir, "keep")
+			swap := func() {
+				if phase == "listed" {
+					require.NoError(t, os.Rename(dir, filepath.Join(t.TempDir(), "moved")))
+					return
+				}
+				run(t, repo, "git", "worktree", "remove", dir)
+				if phase == "removed" {
+					return
+				}
+				run(t, repo, "git", "worktree", "add", dir, "topic")
+				require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0600))
+			}
+			if phase == "admission" {
+				svc.worktreeLifecycle.beforeRemovalAdmissionFn = swap
+			} else if phase != "unchanged" {
+				svc.beforeGitIndexLockFn = func(string) { swap() }
+			}
+			w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true})
+			if phase == "unchanged" {
+				requireNoRejection(t, w)
+				require.NoDirExists(t, dir)
+				return
+			}
+			if phase == "removed" {
+				requireNoRejection(t, w)
+			} else {
+				assert.NotEmpty(t, w.errors)
+			}
+			if phase == "index" || phase == "admission" {
+				assert.FileExists(t, sentinel)
+			}
+			assert.True(t, localBranchExists(t, repo, "topic"))
+			row, err := svc.Queries.GetWorktreeByPath(t.Context(), dir)
+			require.NoError(t, err)
+			require.Equal(t, wt.WorktreeID, row.ID)
+		})
+	}
 }

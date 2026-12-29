@@ -134,7 +134,8 @@ func TestWorktreeBranchSetupPreservesTheCheckoutAndItsAttachedRef(t *testing.T) 
 	byPath, err := svc.validateGitMode(t.Context(), repo, useWorktreePathSetup(path))
 	require.NoError(t, err)
 	assert.Empty(t, byPath.SelectedWorktree.RequiredBranch)
-	assert.Equal(t, plan.SelectedWorktree.CheckoutID, byPath.SelectedWorktree.CheckoutID)
+	require.Equal(t, plan.SelectedWorktree.paths(), byPath.SelectedWorktree.paths())
+	require.Equal(t, plan.SelectedWorktree.RegistrationToken, byPath.SelectedWorktree.RegistrationToken)
 }
 
 func TestGetGitWorktreeSelfUsesTheAuthenticatedTabDirectory(t *testing.T) {
@@ -262,11 +263,15 @@ func TestTerminalLaunchRechecksTheSelectedWorktreeBranch(t *testing.T) {
 			if !beforeFirstLaunch {
 				require.Len(t, spawned, 1)
 				assert.Equal(t, pathutil.Canonicalize(path), <-spawned)
+				remountTab(t, svc.DB, id, "volume")
 				restarted := newTestWriter()
 				dispatchRestart(dispatcher, id, restarted)
 				requireOK(t, restarted)
 				svc.TerminalStartup.WaitForInFlight()
-				require.True(t, svc.Terminals.IsRunning(id))
+				row, err := svc.Queries.GetTerminal(ctx, id)
+				require.NoError(t, err)
+				require.True(t, svc.Terminals.IsRunning(id), row.StartupError)
+				require.Equal(t, pathutil.Canonicalize(path), row.WorkingDir)
 				svc.Terminals.StopTerminal(id)
 				require.NoError(t, svc.Terminals.WaitForExitContext(ctx, id))
 				run(t, path, "git", "switch", "-c", "replacement")

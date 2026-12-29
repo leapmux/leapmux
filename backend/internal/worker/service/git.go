@@ -799,7 +799,12 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			if refuseUngranted(sender, caller, leapmuxv1.Scope_SCOPE_GIT_WRITE) {
 				return
 			}
-			selection, err := svc.worktreeRemovalSelections.read(selectionID, caller.UserID, pathutil.CanonicalizeAbsent(dirPath), svc.Clock.Now(), false)
+			canonical, err := nativeDirectory(dirPath)
+			if err != nil {
+				sendProtoResponse(sender, &leapmuxv1.InspectWorktreeRemovalResponse{BlockedReason: errSelectedWorktreeChanged.Error()})
+				return
+			}
+			selection, err := svc.worktreeRemovalSelections.read(selectionID, caller.UserID, canonical, svc.Clock.Now(), false)
 			if err == nil {
 				var info *gitPathInfo
 				info, err = selection.verify(ctx)
@@ -811,7 +816,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				}
 			}
 			if err == nil {
-				_, err = svc.worktreeRemovalSelections.read(selectionID, caller.UserID, pathutil.CanonicalizeAbsent(dirPath), svc.Clock.Now(), false)
+				_, err = svc.worktreeRemovalSelections.read(selectionID, caller.UserID, canonical, svc.Clock.Now(), false)
 			}
 			resp := &leapmuxv1.InspectWorktreeRemovalResponse{}
 			if err != nil {

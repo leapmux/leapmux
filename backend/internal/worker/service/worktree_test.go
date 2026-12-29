@@ -1,20 +1,44 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/worker/gitutil"
 )
 
 func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 	t.Parallel()
+	for _, content := range []string{"broken\n", "ref: refs/heads/missing\n"} {
+		t.Run(strings.TrimSpace(content), func(t *testing.T) {
+			t.Parallel()
+			repo := initRepo(t)
+			tip := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
+			ref := filepath.Join(repo, ".git", "refs", "heads", "topic")
+			require.NoError(t, os.WriteFile(ref, []byte(content), 0600))
+			require.NoError(t, os.WriteFile(ref+".lock", nil, 0600))
+			common, err := gitutil.OpenDirectoryGuard(filepath.Join(repo, ".git"))
+			require.NoError(t, err)
+			defer func() { _ = common.Close() }()
+			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, "topic", tip)
+			require.NotNil(t, cleanup)
+			assert.Equal(t, "topic", cleanup.GetBranchName())
+			assert.Empty(t, cleanup.GetDeletedCommit())
+			assert.Contains(t, cleanup.GetKeptReason(), "could not confirm")
+			got, err := os.ReadFile(ref)
+			require.NoError(t, err)
+			require.Equal(t, content, string(got))
+		})
+	}
 	const (
 		moved      = "The branch moved to another commit before the Worker could delete it."
 		checkedOut = "Another worktree has this branch checked out."
@@ -93,7 +117,10 @@ func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 				before = strings.TrimSpace(run(t, repo, "git", "rev-parse", "refs/heads/b"))
 			}
 
-			cleanup := deleteRemovedWorktreeBranch(t.Context(), gitutil.Repository{GitDir: filepath.Join(repo, ".git")}, branch, commit)
+			common, err := gitutil.OpenDirectoryGuard(filepath.Join(repo, ".git"))
+			require.NoError(t, err)
+			defer func() { _ = common.Close() }()
+			cleanup := deleteRemovedWorktreeBranch(t.Context(), common, branch, commit)
 
 			if tc.absent {
 				assert.Nil(t, cleanup)
@@ -102,6 +129,11 @@ func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 			require.NotNil(t, cleanup)
 			assert.Equal(t, branch, cleanup.GetBranchName())
 			if tc.deleted {
+				if tc.name == "a branch that is already gone" && !canConfirmMissingBranch(t, repo) {
+					require.Empty(t, cleanup.GetDeletedCommit())
+					require.Contains(t, cleanup.GetKeptReason(), "could not confirm")
+					return
+				}
 				assert.Empty(t, cleanup.GetKeptReason())
 				assert.Equal(t, c1, cleanup.GetDeletedCommit(), "the commit restores the branch")
 				assert.False(t, localBranchExists(t, repo, "b"))
@@ -133,7 +165,7 @@ func TestRemoveWorktreeFromDiskRecordedRefusesAnUnreadableHead(t *testing.T) {
 	// A .git file that names no Git directory makes HEAD unreadable.
 	require.NoError(t, os.WriteFile(filepath.Join(worktree.WorkingDir, ".git"), []byte("garbage\n"), 0o600))
 
-	_, err = svc.removeWorktreeFromDiskRecorded(t.Context(), tracked, &memoryWorktreeRemovalJournal{identity: identity, expectedHeadCommit: &reviewed})
+	_, err = svc.removeWorktreeFromDiskRecorded(t.Context(), tracked, &memoryWorktreeRemovalJournal{identity: identity, expectedHeadCommit: &reviewed}, ownedTabKey{})
 
 	var changed *checkoutChangedAfterReviewError
 	require.ErrorAs(t, err, &changed)
@@ -180,4 +212,110 @@ func TestReviewedHeadChange(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "HEAD changed after the Close Last Tab dialog read it.", (&checkoutChangedAfterReviewError{}).Error())
 	})
+}
+
+func substituteCommonRepository(t *testing.T, repo string, checkedOut bool) {
+	t.Helper()
+	original := filepath.Join(t.TempDir(), "original")
+	require.NoError(t, os.Rename(repo, original))
+	run(t, filepath.Dir(repo), "git", "clone", "--no-local", original, repo)
+	testutil.PinGitTestConfig(t, repo)
+	run(t, repo, "git", "branch", "topic", "HEAD")
+	run(t, repo, "git", "config", "branch.topic.description", "independent")
+	if checkedOut {
+		run(t, repo, "git", "switch", "topic")
+	}
+}
+
+func assertReplacementBranch(t *testing.T, repo, tip string, outcome *leapmuxv1.WorktreeBranchCleanup) {
+	t.Helper()
+	require.NotNil(t, outcome)
+	assert.Equal(t, "topic", outcome.GetBranchName())
+	assert.NotEmpty(t, outcome.GetKeptReason())
+	assert.Empty(t, outcome.GetDeletedCommit())
+	require.True(t, localBranchExists(t, repo, "topic"))
+	assert.Equal(t, tip, strings.TrimSpace(run(t, repo, "git", "rev-parse", "refs/heads/topic")))
+	assert.Equal(t, "independent", strings.TrimSpace(run(t, repo, "git", "config", "branch.topic.description")))
+}
+
+type swapAfterRemoval struct {
+	memoryWorktreeRemovalJournal
+	swap func()
+}
+
+func (j *swapAfterRemoval) SaveRemoved(ctx context.Context, checkpoint worktreeRemovalCheckpoint) error {
+	j.swap()
+	return j.memoryWorktreeRemovalJournal.SaveRemoved(ctx, checkpoint)
+}
+
+func TestWorktreeBranchGuard(t *testing.T) {
+	t.Parallel()
+	for _, route := range []string{"recorded", "direct", "reviewed"} {
+		for _, checkedOut := range []bool{true, false} {
+			name := route + "/unused"
+			if checkedOut {
+				name = route + "/checked out"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				svc, d, _ := setupTestService(t)
+				repo := initRepo(t)
+				wt := createWorktreeForTest(t, svc, repo, "topic")
+				ctx := t.Context()
+				info, err := queryGitPathInfo(ctx, wt.WorkingDir)
+				require.NoError(t, err)
+				swap := func() { substituteCommonRepository(t, repo, checkedOut) }
+				var cleanup *leapmuxv1.WorktreeBranchCleanup
+				switch route {
+				case "direct":
+					svc.Queries = db.New(&copyBeforeTracking{DBTX: svc.DB, query: "GetWorktreeByPath", swap: swap})
+					cleanup = removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: wt.WorkingDir})).GetBranchCleanup()
+				case "reviewed":
+					owner := svc.RegisteredBy()
+					token := storeWorktreeRemovalTestSelection(t, svc, owner, info)
+					svc.reviewedWorktreeRemoveRun = reviewedRemovalAfterRemove(t, swap)
+					response := svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{Path: wt.WorkingDir, RemovalSelectionId: token}, wt.WorkingDir)
+					require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, response.GetOutcome(), response)
+					cleanup = response.GetBranchCleanup()
+				case "recorded":
+					tracked, err := svc.Queries.GetWorktreeByID(ctx, wt.WorktreeID)
+					require.NoError(t, err)
+					identity, err := svc.captureWorktreeRemovalIdentity(ctx, tracked, ownedTabKey{})
+					require.NoError(t, err)
+					journal := &swapAfterRemoval{identity: identity, swap: swap}
+					cleanup, err = svc.removeWorktreeFromDiskRecorded(ctx, tracked, journal, ownedTabKey{})
+					require.NoError(t, err)
+				}
+				require.NoDirExists(t, wt.WorkingDir)
+				assert.Contains(t, cleanup.GetKeptReason(), "repository changed")
+				assertReplacementBranch(t, repo, info.HeadSHA, cleanup)
+			})
+		}
+	}
+}
+
+func TestWorktreeBranchGuardAfterRefWrite(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	run(t, repo, "git", "branch", "topic")
+	tip := headCommitOf(t, repo)
+	common, err := openRemovalCommon(filepath.Join(repo, ".git"))
+	require.NoError(t, err)
+	defer func() { _ = common.Close() }()
+	deleted, err := deleteUnusedBranchAtCommit(t.Context(), gitutil.Repository{GitDir: common.Path()}, "topic", tip, func() error {
+		if !localBranchExists(t, repo, "topic") {
+			substituteCommonRepository(t, repo, false)
+		}
+		return common.Verify()
+	})
+	require.Error(t, err)
+	require.True(t, deleted)
+	require.Equal(t, "independent", strings.TrimSpace(run(t, repo, "git", "config", "branch.topic.description")))
+}
+
+func canConfirmMissingBranch(t *testing.T, repo string) bool {
+	t.Helper()
+	_, err := gitutil.Output(t.Context(), repo, "show-ref", "--exists", "--", "refs/heads/absent-probe")
+	exit := nativeGitExit(err)
+	return exit != nil && exit.ExitCode() == 2
 }

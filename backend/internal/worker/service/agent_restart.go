@@ -685,8 +685,10 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 	if err == nil {
 		err = svc.verifyAgentDirectories(ctx, roots)
 	}
+	var guards *directoryGuards
+	defer func() { guards.close() }()
 	if err == nil {
-		err = svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, id, roots.WorkingDir)
+		guards, err = svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, id, roots.WorkingDir)
 	}
 	if err == nil {
 		err = svc.checkRestartFile(row, cmp.Or(storedResumeHandle(row), row.FailedResumeHandle))
@@ -703,6 +705,8 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 		op.cancel()
 		return nil, errRestartActivity
 	}
+	op.claim.destinationGuards = guards
+	guards = nil
 	svc.restartOwners.Store(id, registration)
 	defer func() {
 		for child := range op.held {
@@ -760,6 +764,9 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 	label := agentStartupLabel("Restarting", row.AgentProvider)
 	svc.AgentStartup.setMessage(id, label)
 	svc.broadcastAgentStarting(&row, label, nil, nil)
+	if err = op.claim.destinationGuards.verify(); err != nil {
+		return nil, err
+	}
 	if !original.snapshot.Stopped {
 		svc.Agents.StopAndWaitAgent(id)
 	}
@@ -809,7 +816,15 @@ func (op *manualRestart) launch() (db.Agent, error) {
 	if opts.Session.IsResume() {
 		opts.ResumeOutput = svc.resumeDecision(op.ctx, op.cancel, op.sink, row)
 	}
-	confirmed, _, err := svc.mintAndLaunchReportingStep(op.ctx, "restart", opts, agent.NewProviderServices(op.sink), svc.startAgent, &op.registration)
+	launch := func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		return svc.startAgentWithTurnReset(ctx, options, sink, func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+			if err := op.claim.destinationGuards.verify(); err != nil {
+				return nil, errors.Join(errSelectedWorktreeChanged, err)
+			}
+			return svc.agentLauncher()(ctx, options, sink)
+		})
+	}
+	confirmed, _, err := svc.mintAndLaunchReportingStep(op.ctx, "restart", opts, agent.NewProviderServices(op.sink), launch, &op.registration)
 	if err != nil {
 		return row, err
 	}

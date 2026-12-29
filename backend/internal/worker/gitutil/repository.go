@@ -118,6 +118,9 @@ func parseWorktrees(output []byte) ([]WorktreeEntry, error) {
 			current.LockReason = strings.TrimPrefix(field, "locked ")
 		}
 	}
+	if current != nil {
+		return nil, errors.New("git returned an incomplete worktree record")
+	}
 	if len(entries) == 0 {
 		return nil, errors.New("git returned no repository worktree entry")
 	}

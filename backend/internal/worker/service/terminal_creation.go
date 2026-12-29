@@ -80,8 +80,12 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 
 	// Validate git-mode options on the sync path so bad input fails
 	// the RPC with InvalidArgument before we create any DB row. The
-	// actual mutation happens inside runTerminalStartup.
-	plan, gmErr := svc.validateGitMode(ctx, workingDir, r.GetGitSetup())
+	// selection can enroll a worktree before runTerminalStartup changes Git state.
+	source := &directoryGuards{}
+	defer func() { source.close() }()
+	destination := &directoryGuards{}
+	defer func() { destination.close() }()
+	plan, gmErr := svc.validateLaunchGitMode(ctx, workingDir, r.GetGitSetup(), source, destination)
 	if gmErr != nil {
 		sendGitCreationValidationError(sender, gmErr)
 		return
@@ -169,6 +173,19 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		return
 	}
 
+	startupHandle.launchDirectories = source
+	source = nil
+	startupHandle.destinationGuards = destination
+	plan.destinationGuards = destination
+	destination = nil
+	plan.sourceGuards = startupHandle.launchDirectories
+	if err := plan.sourceGuards.guardSource(ctx, plan); err != nil {
+		if op == nil {
+			svc.TerminalStartup.abandon(startupHandle)
+		}
+		sendCreationRefused(sender, err.Error())
+		return
+	}
 	// Persist the initial terminal record using the planned working
 	// dir, so tab sync and post-refresh reads see the eventual path
 	// even before git-mode execution creates the worktree.
@@ -225,6 +242,14 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			return
 		}
 
+		if err := errors.Join(plan.sourceGuards.verify(), plan.destinationGuards.verify()); err != nil {
+			releaseWorktree()
+			if op == nil {
+				svc.TerminalStartup.abandon(startupHandle)
+			}
+			sendCreationRefused(sender, err.Error())
+			return
+		}
 		params := db.UpsertTerminalParams{
 			ID:             terminalID,
 			WorkingDir:     plan.PlannedWorkingDir,
@@ -363,6 +388,7 @@ func (svc *Service) restoreTerminalCreation(op *creationOperation, sender channe
 		sendFailedPrecondition(sender, "a terminal startup already owns this creation")
 		return
 	}
+	runtime.Startup.guardErr = handle.restoreDirectories(ctx, &runtime.Startup, agentDirectorySelection{})
 	svc.terminalCleanups.claim(row.ID)
 	svc.finishTerminalCreation(op, op.caller, sender, &runtime, ctx, handle, false)
 }

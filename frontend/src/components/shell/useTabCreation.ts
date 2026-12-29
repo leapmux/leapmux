@@ -121,7 +121,7 @@ export interface UseTabCreationOptions {
   selectWorkspace: (id: string) => void
   focusEditor: (isCurrent?: () => boolean) => void
   /** Called after a newly created tab is observed and activated in the shell. */
-  onTabActivated?: (tab: Tab) => void
+  onTabActivated?: (tab: Tab, expectsWorktree: boolean) => void
 }
 
 interface AccountLifetime {
@@ -171,6 +171,7 @@ interface PreparedTabCreation {
   seenLive: boolean
   publication: PublishedTab | undefined
   primaryDirectory?: string
+  expectsWorktree: boolean
   send: () => Promise<PublishedTab>
   onCommitted: TabCreationOrigin['onCommitted']
   observers: Set<CreationObserver>
@@ -595,7 +596,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             options.selection.setActive(tab)
             if (tab.tileId)
               focusTile(options.layoutStore, options.floatingWindowStore, tab.tileId, tab.workspaceId)
-            runLocalCallback(() => options.onTabActivated?.(tab))
+            runLocalCallback(() => options.onTabActivated?.(tab, attempt.expectsWorktree))
           }
           runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)
@@ -814,6 +815,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         signal: operation.controller.signal,
         sending: false,
         seenLive: false,
+        expectsWorktree: false,
         publication: undefined,
         onCommitted: origin.onCommitted,
         observers: new Set(),
@@ -899,6 +901,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
+        prepared.expectsWorktree = request.gitSetup?.mode.case === 'createWorktree'
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
@@ -976,6 +979,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         frame,
         placement: () => capturePlacement(input),
         prepare: (prepared) => {
+          prepared.expectsWorktree = request.gitSetup?.mode.case === 'createWorktree'
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
             ...(!request.gitSetup && request.workingDir

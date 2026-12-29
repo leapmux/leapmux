@@ -353,11 +353,17 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		return
 	}
 
+	if roots.guards == nil {
+		roots.guards = &directoryGuards{}
+	}
+	defer func() { roots.guards.close() }()
 	// Validate git-mode options on the sync path so bad input (invalid
 	// branch name, non-existent base branch, worktree path collision,
-	// etc.) fails the RPC with InvalidArgument before we mutate any
-	// state. The actual mutation happens inside runAgentStartup.
-	plan, gmErr := svc.validateGitMode(ctx, roots.WorkingDir, r.GetGitSetup())
+	// etc.) fails before tab persistence. Selection can enroll a worktree.
+	// Branch changes and worktree creation run in runAgentStartup.
+	destination := &directoryGuards{}
+	defer func() { destination.close() }()
+	plan, gmErr := svc.validateLaunchGitMode(ctx, roots.WorkingDir, r.GetGitSetup(), roots.guards, destination)
 	if gmErr != nil {
 		sendGitCreationValidationError(sender, gmErr)
 		return
@@ -416,6 +422,16 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		return
 	}
 
+	startupHandle.launchDirectories = roots.guards
+	roots.guards = nil
+	startupHandle.destinationGuards = destination
+	plan.destinationGuards = destination
+	destination = nil
+	plan.sourceGuards = startupHandle.launchDirectories
+	if err := plan.sourceGuards.guardSource(ctx, plan); err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
 	var scratch *scratchAllocation
 	if r.Scratch {
 		scratch, err = svc.createScratchFolder(ctx, caller.UserID)
@@ -435,6 +451,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 	releaseWorktree = sync.OnceFunc(releaseWorktree)
 	defer releaseWorktree()
+	if err := errors.Join(plan.sourceGuards.verify(), plan.destinationGuards.verify()); err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
 	if err := roots.checkPlannedPrimary(plan.PlannedWorkingDir); err != nil {
 		sendCreationRefused(sender, err.Error())
 		return
@@ -526,6 +546,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		runtime.SourceSequence = forkPrep.source.MessageSeqHwm
 	}
 
+	if err := errors.Join(plan.sourceGuards.verify(), plan.destinationGuards.verify()); err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
 	if err := op.persist(runtime, func(ctx context.Context, q *db.Queries, tx *sql.Tx) error {
 		params := db.CreateAgentParams{
 			ID:                    agentID,
@@ -671,6 +695,7 @@ func (svc *Service) restoreAgentCreation(op *creationOperation, sender channel.R
 		return
 	}
 
+	runtime.Startup.guardErr = handle.restoreDirectories(ctx, &runtime.Startup, runtime.Directories)
 	svc.agentCleanups.claim(row.ID)
 	svc.finishAgentCreation(op, sender, row, &runtime, ctx, handle)
 }

@@ -1042,9 +1042,7 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 			}
 		}
 
-		plan, err := svc.validateUseWorktree(ctx, repo, &leapmuxv1.GitWorktreeSelector{
-			Selector: &leapmuxv1.GitWorktreeSelector_Path{Path: wtDir},
-		})
+		plan, err := svc.validateGitMode(ctx, repo, useWorktreePathSetup(wtDir))
 		require.NoError(t, err)
 
 		res, err := svc.executeGitMode(ctx, plan)

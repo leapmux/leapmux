@@ -2184,6 +2184,9 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 		}
 		start := launch
 		launch = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+			if err := h.launchDirectories.verify(); err != nil {
+				return nil, err
+			}
 			if err := selection.verify(opts.WorkingDir, opts.AdditionalDirs); err != nil {
 				return nil, err
 			}
@@ -2202,6 +2205,10 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 				if src.MessageSeqHwm != h.creation.runtime.(*agentCreationRuntime).SourceSequence || storedResumeHandle(src) != opts.Session.ForkID() || svc.isAgentBusyForFork(&src) {
 					return nil, errors.New("the source conversation changed before the native fork. Create a new fork")
 				}
+			}
+			if err := h.destinationGuards.verify(); err != nil {
+				gm.Rollback.CreatedWorktree = nil
+				return nil, errors.Join(errSelectedWorktreeChanged, err)
 			}
 			return start(ctx, opts, sink)
 		}

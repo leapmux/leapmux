@@ -45,6 +45,12 @@ The tab shows a message such as **Claude Code failed to start**, with an error b
 
 The tab keeps its chat and its settings. [Restart, Resume, and Fork](/docs/agents/restart-and-fork/) describes what to do when the agent cannot continue the conversation.
 
+If the Worker reports that the selected Git worktree changed, preserve your files. Check the checkout path and the branch you selected. The Worker checks `leapmux/worktree-id` in the worktree's Git administrative directory. If the file is missing or its contents changed, the Worker refuses to restart the tab. After you verify the checkout, open it in a new tab.
+
+If a scratch folder disappears from the list, keep the old folder. A missing or changed marker prevents the Worker from verifying it. Create a [new scratch folder](/docs/agents/start-an-agent/#work-without-a-project). Copy your files, including any plans and uploads you need, without replacing the new folder's `.leapmux/scratch-token`. Clearing only `.leapmux/tmp` leaves the token intact.
+
+If the first allocation stopped before the Worker wrote [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker), check for registered scratch folders first. Only if there are none, stop the Worker and move the entire `scratch` directory aside. Keep its contents. Start the Worker and create a scratch folder again.
+
 ### The start takes longer than five minutes
 
 LeapMux stops an agent that is not ready after five minutes. Give a slow machine more time. The new limit applies after a restart, and **a restart ends every shell and every agent turn on that machine**.

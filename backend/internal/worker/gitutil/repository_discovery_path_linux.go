@@ -2,21 +2,19 @@ package gitutil
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"golang.org/x/sys/unix"
 )
 
-func nativeRepositoryDirectory(dir string) string {
+func openDirectoryFile(dir string) (*os.File, error) {
 	fd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return ""
+		return nil, &os.PathError{Op: "open directory", Path: dir, Err: err}
 	}
-	defer func() { _ = unix.Close(fd) }()
-	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
-	if err != nil || !filepath.IsAbs(path) {
-		return ""
-	}
-	return path
+	return os.NewFile(uintptr(fd), dir), nil
+}
+
+func directoryFilePath(fd uintptr) (string, error) {
+	return os.Readlink("/proc/self/fd/" + strconv.FormatUint(uint64(fd), 10))
 }

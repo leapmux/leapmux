@@ -21,20 +21,20 @@ import (
 const maxAdditionalDirs = 32
 
 type agentDirectories struct {
+	guards         *directoryGuards
 	WorkingDir     string
 	AdditionalDirs []string
 	ScratchID      string
 	Selection      agentDirectorySelection
 }
 
-// launchDirectorySelection binds a launch path to its physical directory until startup completes.
+// A saved launch selection records the resolved path. Startup holds live guards separately.
 type launchDirectorySelection struct {
 	Path string
-	ID   worktreeDirectoryID
 }
 
 func captureLaunchDirectory(path string) (launchDirectorySelection, error) {
-	canonical, err := filepath.EvalSymlinks(path)
+	canonical, err := nativeDirectory(path)
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
@@ -42,11 +42,11 @@ func captureLaunchDirectory(path string) (launchDirectorySelection, error) {
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
-	identity, err := knownDirectory(canonical)
+	_, err = verifyWorktreeDirectory(canonical)
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
-	return launchDirectorySelection{Path: canonical, ID: identity}, nil
+	return launchDirectorySelection{Path: canonical}, nil
 }
 
 func (selected launchDirectorySelection) verify(path string) error {
@@ -54,7 +54,7 @@ func (selected launchDirectorySelection) verify(path string) error {
 	if err != nil {
 		return fmt.Errorf("the selected launch directory changed: %w", err)
 	}
-	if !pathutil.SamePath(selected.Path, current.Path) || !selected.ID.matches(current.ID) {
+	if selected.Path != current.Path {
 		return fmt.Errorf("the selected launch directory changed: %s", path)
 	}
 	return nil
@@ -70,9 +70,6 @@ func (selection agentDirectorySelection) verify(primary string, additional []str
 		if err := selection.Primary.verify(primary); err != nil {
 			return err
 		}
-	}
-	if len(selection.Additional) == 0 {
-		return nil
 	}
 	if len(selection.Additional) != len(additional) {
 		return errors.New("the selected additional agent directories changed")
@@ -129,7 +126,7 @@ func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]
 		}
 		_ = f.Close()
 		matches := func(prior launchDirectorySelection) bool {
-			return pathutil.SamePath(root.Path, prior.Path) || root.ID.matches(prior.ID)
+			return root.Path == prior.Path
 		}
 		if matches(primary) || slices.ContainsFunc(selected, matches) {
 			return nil, fmt.Errorf("directory selected more than once: %s", dir)
@@ -143,10 +140,18 @@ func (dirs agentDirectories) checkPlannedPrimary(plannedDir string) error {
 	if err := dirs.Selection.verify(dirs.WorkingDir, dirs.AdditionalDirs); err != nil {
 		return err
 	}
-	for _, path := range dirs.AdditionalDirs {
-		if pathutil.SamePath(path, plannedDir) {
-			return errors.New("an additional agent directory overlaps the planned working directory")
-		}
+	if len(dirs.AdditionalDirs) == 0 {
+		return nil
+	}
+	planned, err := nativeDirectory(plannedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if slices.Contains(dirs.AdditionalDirs, planned) {
+		return errors.New("an additional agent directory overlaps the planned working directory")
 	}
 	return nil
 }
@@ -204,7 +209,9 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 		base := filepath.Join(pathutil.Canonicalize(svc.DataDir), "scratch")
 		selected := pathutil.Canonicalize(roots.WorkingDir)
 		if pathutil.SamePath(filepath.Dir(selected), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), filepath.Join(svc.DataDir, "scratch")) {
-			if !pathutil.SamePath(filepath.Dir(selected), base) {
+			// A generated child ID selects its own database row. Never let a
+			// link inside the base choose the identity of a different child.
+			if filepath.Dir(selected) != base || filepath.Base(roots.WorkingDir) != filepath.Base(selected) {
 				return roots, errors.New("the selected Scratch folder was replaced")
 			}
 			roots.WorkingDir = selected
@@ -214,6 +221,19 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			}
 			err = svc.verifyScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
 		}
+	}
+	if err != nil {
+		return roots, err
+	}
+	roots.guards = &directoryGuards{}
+	if roots.Selection.Primary != nil {
+		err = roots.guards.addInput(roots.WorkingDir, roots.Selection.Primary.Path)
+	}
+	if err == nil {
+		err = roots.guards.add(roots.AdditionalDirs...)
+	}
+	if err != nil {
+		roots.guards.close()
 	}
 	return roots, err
 }
@@ -235,7 +255,7 @@ func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirec
 		return err
 	}
 	for i, dir := range selected {
-		if !pathutil.SamePath(dir.Path, roots.AdditionalDirs[i]) {
+		if dir.Path != roots.AdditionalDirs[i] {
 			return errors.New("an additional agent directory changed")
 		}
 	}

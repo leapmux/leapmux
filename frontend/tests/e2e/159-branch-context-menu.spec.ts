@@ -205,11 +205,8 @@ test.describe('Branch context menu', () => {
       await refresh.click()
       await expect(refresh).toBeEnabled()
       await expect(options).toHaveCount(refreshedCommands.length)
-      // One click also asks each agent for its models. Command Code reads them
-      // from its files, so its command does not start.
-      await expect.poll(startedCommands).toEqual(refreshedCommands
-        .filter(command => command !== PROVIDER_EXECUTABLES[AgentProvider.COMMAND_CODE][0])
-        .sort())
+      // Command Code checks its CLI version before reading its local models.
+      await expect.poll(startedCommands).toEqual(refreshedCommands.toSorted())
       // Each start scans the shell, so the scan counts below need all of them to end.
       await expect(page.locator('[data-testid^="launcher-provider-refresh-"]:visible')).toHaveCount(refreshedCommands.length)
       await expect(page.locator('[data-testid^="launcher-provider-refresh-"][data-refreshing="true"]')).toHaveCount(0)

@@ -96,7 +96,7 @@ type Service struct {
 	Config
 
 	scratchMu           sync.Mutex
-	scratchBaseID       worktreeDirectoryID
+	scratchBaseToken    string
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
@@ -958,6 +958,8 @@ func New(cfg Config) *Service {
 	svc.groupUploads.label = "artifact group upload"
 	svc.thumbnailCache = newArtifactThumbnailCache()
 	svc.archiveCache = newArtifactArchiveCache()
+	svc.reviewedPushSelections.clock = cfg.Clock
+	svc.worktreeRemovalSelections.clock = cfg.Clock
 	svc.startedAt = cfg.Clock.Now()
 	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
@@ -1527,6 +1529,8 @@ func (svc *Service) Shutdown() {
 	svc.lifecycleMu.Unlock()
 	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
+	svc.reviewedPushSelections.shutdown()
+	svc.worktreeRemovalSelections.shutdown()
 	defer close(done)
 	svc.shutdown()
 }
@@ -2070,10 +2074,21 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 	}
 	svc.ownerChangeMu.Lock()
 	defer svc.ownerChangeMu.Unlock()
-	if !svc.RegisteredBy().MatchesUser(userID) {
+	svc.publishOwner(&workerOwner{id: userID}, !svc.RegisteredBy().MatchesUser(userID))
+}
+
+// The caller holds ownerChangeMu. Scratch inventory and allocation see
+// the new owner and its empty cache together.
+func (svc *Service) publishOwner(next *workerOwner, changed bool) {
+	if changed {
 		svc.workerLifecycle.invalidate()
 	}
-	svc.owner.Store(&workerOwner{id: userID})
+	svc.scratchMu.Lock()
+	defer svc.scratchMu.Unlock()
+	if changed {
+		svc.scratchBaseToken = ""
+	}
+	svc.owner.Store(next)
 }
 
 // SetStopBackgroundLoops registers a function that stops the service's background
@@ -2147,15 +2162,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 				"previous", prev.id, "current", uid)
 		}
 	}
-	if outcome == IdentityNewOwner {
-		svc.workerLifecycle.invalidate()
-	}
-	svc.owner.Store(next)
+	svc.publishOwner(next, outcome == IdentityNewOwner)
 	svc.ownerChangeMu.Unlock()
 	if outcome == IdentityNewOwner {
-		svc.scratchMu.Lock()
-		svc.scratchBaseID = worktreeDirectoryID{}
-		svc.scratchMu.Unlock()
 		svc.inspectScratchInventory(bgCtx())
 	}
 	svc.bindSemanticEvents()

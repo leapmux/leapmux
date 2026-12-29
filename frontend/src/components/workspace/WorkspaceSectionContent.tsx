@@ -212,7 +212,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         return { key: '', settling: false }
       return {
         key: tabBuildKey(tab, props.repoGitStore),
-        settling: isTabPlacementSettling(tab, props.repoGitStore, props.resolvePendingReason),
+        settling: isTabPlacementSettling(tab, props.repoGitStore, props.resolvePendingReason, req.expectsWorktree),
       }
     },
   })
@@ -311,10 +311,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             {(id) => {
               const workspace = () => workspaceById().get(id)!
 
-              const dragRow = createGuardedSortableRow(`ws-${id}`, {
-                sectionId: props.sectionId,
-                workspaceId: id,
-              }, 'y')
+              // The sidebar belongs to every workspace. Only drop targets inside
+              // a workspace layer carry workspaceId for the visibility check.
+              const dragRow = createGuardedSortableRow(`ws-${id}`, { sectionId: props.sectionId }, 'y')
               const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
               const isActive = () => id === props.activeWorkspaceId
               const isRenaming = () => renameSession.editingKey() === id

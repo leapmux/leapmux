@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode/utf8"
-
-	"github.com/leapmux/leapmux/internal/util/userid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -28,6 +27,9 @@ func (r *terminalCreationRuntime) startupIntent() *creationStartupIntent { retur
 
 // creationStartupIntent keeps one validated plan and its durable Git checkpoint.
 type creationStartupIntent struct {
+	// Restore acquires the holds before publication. Only a published
+	// creation can checkpoint a startup failure and wake its input queue.
+	guardErr       error
 	Plan           gitModePlan
 	ExpectedCommit string
 	OriginalHead   string
@@ -107,6 +109,27 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 	if intent == nil {
 		return gitModeResult{}, errors.New("tab creation has no startup intent")
 	}
+	if intent.guardErr != nil {
+		return gitModeResult{}, intent.guardErr
+	}
+	if runtime, ok := op.runtime.(*agentCreationRuntime); ok {
+		for _, dir := range runtime.Directories.Additional {
+			current, err := nativeDirectory(dir.Path)
+			if err != nil {
+				return gitModeResult{}, err
+			}
+			if current != dir.Path {
+				return gitModeResult{}, errors.New("an additional agent directory changed")
+			}
+		}
+	}
+	if intent.Plan.Mode == gitModeCreateWorktree || intent.Plan.Mode == gitModeUseWorktree {
+		var extra []launchDirectorySelection
+		if runtime, ok := op.runtime.(*agentCreationRuntime); ok {
+			extra = runtime.Directories.Additional
+		}
+		defer intent.Plan.sourceGuards.releasePrimary(extra)
+	}
 	if intent.Result != nil {
 		result := *intent.Result
 		result.Rollback = gitModeRollback{}
@@ -118,7 +141,8 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 	var result gitModeResult
 	var err error
 	recovered := false
-	if intent.Started {
+	interrupted := intent.Started
+	if interrupted {
 		result, recovered, err = op.recoverCreationGit(ctx, intent)
 		if err != nil {
 			return result, err
@@ -130,26 +154,21 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 			return gitModeResult{}, err
 		}
 		result, err = op.coordinator.svc.executeGitMode(ctx, intent.Plan)
+		if interrupted {
+			result.Rollback = gitModeRollback{}
+		}
 		if err != nil {
 			return result, err
 		}
 	}
 	if intent.Plan.Mode == gitModeCreateWorktree {
-		selection, err := captureLaunchDirectory(result.WorkingDir)
-		if err != nil {
+		if err := errors.Join(intent.Plan.destinationGuards.verify(), op.coordinator.svc.verifyCreatedGitBeforeLaunch(ctx, result)); err != nil {
+			result.Rollback.CreatedWorktree = nil
 			return result, err
 		}
-		result.CreatedDirectory = &selection
-		if pin := intent.Plan.PinnedSource; pin != nil {
-			result.CreatedGitIdentity, err = op.coordinator.svc.readCreatedWorktreeGitIdentity(ctx, result.WorkingDir, intent.Plan.RepoGitDir)
-			if err != nil {
-				result.Rollback.CreatedWorktree = nil
-				return result, err
-			}
-			if !pin.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
-				result.Rollback.CreatedWorktree = nil
-				return result, errPinChanged
-			}
+		if pin := intent.Plan.PinnedSource; pin != nil && !pin.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
+			result.Rollback.CreatedWorktree = nil
+			return result, errPinChanged
 		}
 	}
 	intent.Result = &result
@@ -164,14 +183,11 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 // reject a different destination even when the source pin still resolves.
 type createdWorktreeGitIdentity struct {
 	pinGitPaths
-	GitDirID    worktreeDirectoryID `json:"gitDirID"`
-	CommonDirID worktreeDirectoryID `json:"commonDirID"`
+	RegistrationToken string `json:"registrationToken"`
 }
 
 func (saved *createdWorktreeGitIdentity) matches(current *createdWorktreeGitIdentity) bool {
-	return saved.GitDirID.known() && saved.CommonDirID.known() &&
-		saved.compare(&current.pinGitPaths) == nil &&
-		saved.GitDirID.matches(current.GitDirID) && saved.CommonDirID.matches(current.CommonDirID)
+	return saved != nil && current != nil && id.IsGenerated(saved.RegistrationToken) && *saved == *current
 }
 
 func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingDir, commonGitDir string) (*createdWorktreeGitIdentity, error) {
@@ -184,25 +200,32 @@ func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingD
 }
 
 func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*createdWorktreeGitIdentity, error) {
-	if !info.IsWorktree || !pathutil.SamePath(workingDir, info.TopLevel) || !utf8.ValidString(info.GitDir) || !utf8.ValidString(info.CommonDir) {
+	if !info.IsWorktree || workingDir != info.TopLevel {
 		return nil, errSelectedWorktreeChanged
 	}
-	gitDirID, err := knownDirectory(info.GitDir)
+	paths := checkoutPaths{Path: workingDir, CommonDir: info.CommonDir, GitDir: info.GitDir}
+	admin, err := paths.openAdmin()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
+		return nil, errors.Join(errSelectedWorktreeChanged, err)
 	}
-	commonDirID, err := knownDirectory(info.CommonDir)
+	defer admin.close()
+	markers, err := openWorktreeMarkers(admin)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
+		return nil, errors.Join(errSelectedWorktreeChanged, err)
 	}
-	return &createdWorktreeGitIdentity{
-		GitDir: info.GitDir, CommonDir: info.CommonDir,
-		GitDirID: gitDirID, CommonDirID: commonDirID,
-	}, nil
+	defer markers.close()
+	token, err := readDirectoryMarker(markers, worktreeRegistrationMarker)
+	if err != nil {
+		return nil, errors.Join(errSelectedWorktreeChanged, err)
+	}
+	return &createdWorktreeGitIdentity{GitDir: info.GitDir, CommonDir: info.CommonDir, RegistrationToken: token}, nil
 }
 
 func (svc *Service) verifyCreatedGitBeforeLaunch(ctx context.Context, result gitModeResult) error {
 	if result.CreatedGitIdentity == nil {
+		if result.CreatedDirectory != nil {
+			return errSelectedWorktreeChanged
+		}
 		return nil
 	}
 	current, err := svc.readCreatedWorktreeGitIdentity(ctx, result.WorkingDir, result.CreatedGitIdentity.CommonDir)
@@ -259,6 +282,9 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 	svc := op.coordinator.svc
 	plan := intent.Plan
 	if plan.Mode == gitModeCreateWorktree {
+		if !id.IsGenerated(plan.PlannedRegistrationToken) {
+			return gitModeResult{}, false, errSelectedWorktreeChanged
+		}
 		releaseAdmission := svc.worktreeLifecycle.beginCreation(plan.WorktreePath, plan.WorktreeAncestorPath)
 		defer releaseAdmission()
 		if err := plan.verifyWorktreeAncestor(); err != nil {
@@ -284,8 +310,8 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 			if !info.IsWorktree || pathutil.Canonicalize(info.TopLevel) != pathutil.Canonicalize(plan.WorktreePath) || !pathutil.SamePath(info.CommonDir, plan.RepoGitDir) || info.BranchName != plan.BranchName || !matchesBase(plan.WorktreePath, info.HeadSHA) {
 				return gitModeResult{}, false, errors.New("the interrupted creation's worktree conflicts with current Git state; existing files were kept")
 			}
-			worktreeID, err := svc.ensureTrackedWorktreeWith(ctx, plan.WorktreePath, plan.RepoRoot, plan.RepoGitDir, plan.BranchName)
-			return gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: worktreeID, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir}, true, err
+			result, err := svc.recordCreatedWorktree(ctx, plan, info, false, false)
+			return result, true, err
 		}
 		if _, statErr := os.Stat(plan.WorktreePath); !errors.Is(statErr, os.ErrNotExist) {
 			return gitModeResult{}, false, errors.New("the interrupted creation's path is unavailable or already occupied; existing files were kept")
@@ -297,11 +323,14 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 		if strings.TrimSpace(branchCommit) != intent.ExpectedCommit {
 			return gitModeResult{}, false, errors.New("the interrupted creation's branch differs from its expected commit; existing files were kept")
 		}
+		if err := plan.verifyWorktreeAncestor(); err != nil {
+			return gitModeResult{}, false, err
+		}
 		if err := (gitutil.Repository{GitDir: plan.RepoGitDir}).Run(ctx, "worktree", "add", plan.WorktreePath, plan.BranchName); err != nil {
 			return gitModeResult{}, false, err
 		}
-		worktreeID, err := svc.ensureTrackedWorktreeWith(ctx, plan.WorktreePath, plan.RepoRoot, plan.RepoGitDir, plan.BranchName)
-		return gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: worktreeID, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir}, true, err
+		result, err := svc.enrollCreatedWorktreeLocked(ctx, plan, intent.ExpectedCommit, false)
+		return result, true, err
 	case gitModeCreateBranch, gitModeCheckoutBranch:
 		if err := plan.PinnedSource.verify(ctx); err != nil {
 			return gitModeResult{}, false, err
@@ -701,8 +730,12 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	plan := intent.Plan
 	pin := plan.sourcePinForWorkingDir(result.WorkingDir)
 	switch {
-	case plan.Mode == gitModeCreateWorktree && plan.PinnedSource != nil:
-		if result.CreatedGitIdentity == nil || !plan.PinnedSource.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
+	case plan.Mode == gitModeCreateWorktree:
+		if result.CreatedGitIdentity == nil || result.CreatedDirectory == nil || result.WorktreeID == "" ||
+			!id.IsGenerated(plan.PlannedRegistrationToken) || result.CreatedGitIdentity.RegistrationToken != plan.PlannedRegistrationToken ||
+			result.WorkingDir != plan.WorktreePath || result.WorkingDir != plan.PlannedWorkingDir || result.CreatedDirectory.Path != result.WorkingDir ||
+			result.CreatedGitIdentity.CommonDir != plan.RepoGitDir || result.RepoGitDir != plan.RepoGitDir || plan.RepoGitDir == "" ||
+			plan.PinnedSource != nil && !plan.PinnedSource.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
 			return errSelectedWorktreeChanged
 		}
 		defer op.coordinator.svc.lockGitIndex(result.CreatedGitIdentity.CommonDir)()
@@ -710,6 +743,12 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 		defer op.coordinator.svc.lockGitIndex(pin.Identity.Git.CommonDir)()
 	}
 	if err := pin.verify(ctx); err != nil {
+		return err
+	}
+	if plan.Mode != gitModeCreateWorktree && (result.CreatedDirectory != nil || result.CreatedGitIdentity != nil || plan.PlannedRegistrationToken != "") {
+		return errSelectedWorktreeChanged
+	}
+	if err := plan.destinationGuards.verify(); err != nil {
 		return err
 	}
 	if result.CreatedDirectory != nil {
@@ -754,7 +793,7 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	}
 	if intent.Plan.Mode == gitModeUseWorktree {
 		selection := intent.Plan.SelectedWorktree
-		if selection == nil || result.WorktreeID == "" || !pathutil.SamePath(result.WorkingDir, selection.Path) {
+		if selection == nil || result.WorktreeID == "" || result.WorkingDir != selection.Path {
 			return errSelectedWorktreeChanged
 		}
 		if err := selection.verify(info, false); err != nil {
@@ -766,7 +805,7 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 		if err != nil {
 			return fmt.Errorf("read the saved tracked worktree: %w", err)
 		}
-		if tracked.DeletedAt.Valid || !pathutil.SamePath(tracked.RepoGitDir, expectedGitDir) || !info.IsWorktree || !pathutil.SamePath(pathutil.Canonicalize(tracked.WorktreePath), pathutil.Canonicalize(info.TopLevel)) {
+		if tracked.DeletedAt.Valid || tracked.RepoGitDir != expectedGitDir || !info.IsWorktree || tracked.WorktreePath != info.TopLevel {
 			return errors.New("the saved tracked worktree no longer matches this startup; existing files were kept")
 		}
 	}
