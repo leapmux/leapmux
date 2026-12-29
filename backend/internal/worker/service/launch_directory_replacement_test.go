@@ -291,12 +291,19 @@ func TestCreatedWorktreeKeepsRegistration(t *testing.T) {
 	require.Equal(t, 1, starts.count())
 	require.True(t, svc.Agents.StopAndWaitAgent(tab))
 	path := requireAgentRow(t, svc, tab).WorkingDir
+	// A completed creation follows its registration across a restore
+	// and a branch switch, without retaining the initial branch as a pin.
+	replaceGitDirectory(t, path)
+	run(t, path, "git", "switch", "-c", "after-restore")
+	require.NotNil(t, restartRPC(t, d, tab, nil).GetRestarted().GetActiveStatus())
+	require.Equal(t, 2, starts.count())
+	require.True(t, svc.Agents.StopAndWaitAgent(tab))
 	info, err := queryGitPathInfo(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(info.GitDir, worktreeMarkerDirName, worktreeRegistrationMarker)))
 	_, err = svc.restartAgent(t.Context(), &pb.RestartAgentRequest{AgentId: tab})
 	require.ErrorIs(t, err, errSelectedWorktreeChanged)
-	require.Equal(t, 1, starts.count())
+	require.Equal(t, 2, starts.count())
 	snapshot := svc.prepareTabClose(t.Context(), pb.TabType_TAB_TYPE_AGENT, tab, svc.RegisteredBy().String(), pb.WorktreeAction_WORKTREE_ACTION_REMOVE, func() {})
 	require.Equal(t, pb.WorktreeAction_WORKTREE_ACTION_KEEP, snapshot.Action)
 	require.Nil(t, snapshot.RemovalIdentity)
@@ -337,9 +344,11 @@ func TestAgentRelaunchRejectsCopy(t *testing.T) {
 			}
 			switch mode {
 			case "clear":
-				_, _ = svc.prepareClearContext(tab)
+				_, err := svc.prepareClearContext(tab)
+				require.ErrorContains(t, err, "changed")
 			case "plan":
-				_ = svc.initiatePlanExecutionRestart(tab, "")
+				err := svc.initiatePlanExecutionRestart(tab, "")
+				require.ErrorContains(t, err, "changed")
 			case "settings":
 				svc.applySettingsViaRestart(row, OptionMap{agent.OptionIDModel: "new"}, parseOptions(row.Options), nil)
 			case "startup settings":
@@ -347,7 +356,8 @@ func TestAgentRelaunchRejectsCopy(t *testing.T) {
 				require.NoError(t, err)
 				svc.relaunchForStartupSettingsChange(tab, row.AgentProvider, svc.launchOptionsForAgent(row, roots), row)
 			default:
-				_, _ = svc.restartAgent(t.Context(), &pb.RestartAgentRequest{AgentId: tab})
+				_, err := svc.restartAgent(t.Context(), &pb.RestartAgentRequest{AgentId: tab})
+				require.ErrorContains(t, err, "changed")
 			}
 			require.NoError(t, testutil.Receive(t, swapped, "directory substitution"))
 			require.Equal(t, 1, starts.count())
