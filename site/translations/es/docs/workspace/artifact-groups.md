@@ -3,7 +3,7 @@ title: "Grupos de artefactos"
 description: "Reúna capturas de pantalla, informes y tablas relacionados de un agente en un grupo. Recorra la galería, descárguelo como archivo ZIP y publique una carpeta."
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 Un **grupo de artefactos** es una carpeta de [artefactos](/docs/workspace/artifacts/) relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Puede contener subgrupos, y cada artefacto en su interior conserva sus propias versiones.
@@ -22,12 +22,14 @@ Cuando el agente modifica un archivo y vuelve a publicar la carpeta, ese archivo
 
 ## Explorar un grupo {#look-through-a-group}
 
-La pestaña de un grupo se abre en su galería. Una lista a la izquierda muestra sus subgrupos y sus artefactos. En un teléfono, un menú en la parte superior sustituye a la lista.
+La pestaña de un grupo se abre en su galería. Una lista a la izquierda muestra sus subgrupos y sus artefactos. En un tile estrecho, la lista aparece encima de la galería. En un teléfono, un menú en la parte superior sustituye a la lista.
 
 - **Elegir qué ver:** **This Folder** muestra los subgrupos y los artefactos de una carpeta. **All Items** muestra juntos los artefactos de todos los subgrupos. Los botones situados debajo del título muestran solo un tipo, como las imágenes. **List** muestra filas en lugar de miniaturas.
 - **Abrir un artefacto:** Haga clic en su tarjeta. La pestaña muestra el artefacto con sus versiones, igual que en una [pestaña propia](/docs/workspace/artifacts/#read-and-compare). **Open in Tab** abre una pestaña de ese tipo.
 - **Pasar al siguiente:** Haga clic en **Previous Item** o **Next Item**, o presione `[` o `]`. De este modo recorre los artefactos que mostraba la galería, así que filtre primero la galería por imágenes para ver solo imágenes. `Esc` vuelve a la galería.
 - **Abrir un subgrupo:** Haga clic en él en la galería o en la lista. **Open Group in Tab** lo abre en una pestaña propia.
+
+La ruta que aparece encima de un artefacto o subgrupo comienza con **Gallery**. Haga clic en ese botón para volver a la raíz del grupo. Si no hay espacio suficiente en la ruta para los nombres de las carpetas, abra **Parent Folders** (⋯) y seleccione una carpeta.
 
 ## Conservar, enlazar y ocultar un grupo {#keep-link-and-hide-a-group}
 

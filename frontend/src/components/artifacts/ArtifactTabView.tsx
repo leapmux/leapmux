@@ -22,7 +22,8 @@ import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import Table from 'lucide-solid/icons/table'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -42,7 +43,6 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
-import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
@@ -72,6 +72,7 @@ import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createBackToMessage } from './createBackToMessage'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
+import { useViewerWidth } from './useViewerWidth'
 
 export interface ArtifactRevisionMeta {
   title: string
@@ -147,21 +148,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const [choosingRevision, setChoosingRevision] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactAddress>()
   const mobile = useIsMobileLayout()
-  const [narrow, setNarrow] = createSignal(false)
-  let pane!: HTMLElement
-  onMount(() => {
-    const measure = () => {
-      const width = pane.clientWidth
-      if (width > 0)
-        setNarrow(width < breakpoints.sm)
-    }
-    measure()
-    const observer = createRafResizeObserver(measure)
-    observer?.observe(pane)
-    onCleanup(() => observer?.disconnect())
-  })
-  const compact = () => mobile() || narrow()
   const embedded = () => props.embeddedBreadcrumb !== undefined
+  let pane!: HTMLElement
+  const width = useViewerWidth(() => pane)
+  // A group also needs the path and the previous and next buttons.
+  const compact = createMemo(() => mobile() || width() < (embedded() ? breakpoints.md : breakpoints.sm))
   const currentKnown = () => {
     const entry = known()
     if (!entry)
@@ -242,7 +233,6 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     : undefined
   const kind = () => revision()?.kind
   const media = () => kind() === ArtifactKind.MERMAID || kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG
-  const compactMedia = () => compact() && media()
   const supportsSource = (value: ArtifactKind | undefined) => value !== undefined
     && value !== ArtifactKind.BINARY
     && value !== ArtifactKind.IMAGE
@@ -289,10 +279,10 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   })
   const showsData = () => dataAvailability()?.available === true
   const viewOptions = createMemo<PillOptions<ArtifactViewMode>>(() => {
-    const preview = { key: 'preview', label: 'Preview', ...(compactMedia() ? { icon: Eye } : {}) } as const
-    const compare = { key: 'compare', label: 'Compare', ...(compactMedia() ? { icon: Columns2 } : {}) } as const
-    const data = { key: 'data', label: 'Data' } as const
-    const source = { key: 'source', label: 'Source', ...(compactMedia() ? { icon: CodeXml } : {}) } as const
+    const preview = { key: 'preview', label: 'Preview', ...(compact() ? { icon: Eye } : {}) } as const
+    const compare = { key: 'compare', label: 'Compare', ...(compact() ? { icon: Columns2 } : {}) } as const
+    const data = { key: 'data', label: 'Data', ...(compact() ? { icon: Table } : {}) } as const
+    const source = { key: 'source', label: 'Source', ...(compact() ? { icon: CodeXml } : {}) } as const
     if (!supportsSource(kind())) {
       return supportsCompare()
         ? [preview, compare]
@@ -650,7 +640,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         <ArtifactVersionMenu
           versions={revisions.versions()}
           current={metadata().ordinal}
-          compact={compactMedia()}
+          compact={compact()}
           currentTitle={metadata().title}
           earlier={revisions.earlier()}
           loading={revisions.loading()}
@@ -685,17 +675,16 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         <ViewerHeader
           testId="artifact-tab-header"
           title={embedded() ? undefined : title()}
-          leading={embedded() && !mobile() ? props.embeddedBreadcrumb?.() : versionMenu()}
+          leading={(
+            <Show when={embedded() && !mobile()} fallback={versionMenu()}>
+              {props.embeddedBreadcrumb?.()}
+              <Show when={props.embeddedStepping}>
+                {stepping => <ArtifactSteppingControls stepping={stepping()} />}
+              </Show>
+            </Show>
+          )}
         >
           <Show when={embedded() && !mobile()}>
-            <Show when={props.embeddedStepping}>
-              {stepping => (
-                <>
-                  <ArtifactSteppingControls stepping={stepping()} />
-                  <span class={artifactHeaderDivider} aria-hidden="true" />
-                </>
-              )}
-            </Show>
             {versionMenu()}
           </Show>
           <Show when={hasViewToggle()}>

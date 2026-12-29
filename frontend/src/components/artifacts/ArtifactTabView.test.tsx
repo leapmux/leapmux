@@ -1134,6 +1134,33 @@ describe('ArtifactTabView', () => {
       expect(screen.queryByRole('button', { name: 'Save as Version…' })).not.toBeInTheDocument()
     })
 
+    it('compacts a group inside a desktop tile and keeps the layout while hidden', async () => {
+      const original = globalThis.ResizeObserver
+      installControllableResizeObserver()
+      try {
+        renderEmbedded(false)
+        const version = await screen.findByTestId('artifact-version-trigger')
+        const pane = version.closest('section')!
+        const preview = screen.getByRole('radio', { name: 'Preview' })
+        for (const width of [767, 0]) {
+          await stubElementBoxAndResize(pane, { width })
+          expect(version).toHaveTextContent('v2')
+          expect(preview).toHaveTextContent('')
+          expect(preview.querySelector('svg')).toBeInTheDocument()
+          expect(screen.getByRole('navigation', { name: 'Path' })).toBeInTheDocument()
+          expect(screen.getByRole('button', { name: 'Previous Item' })).toBeEnabled()
+          expect(screen.queryByRole('button', { name: 'Open in Tab' })).not.toBeInTheDocument()
+        }
+        await stubElementBoxAndResize(pane, { width: 768 })
+        expect(version).toHaveTextContent('Version 2')
+        expect(preview).toHaveTextContent('Preview')
+        expect(screen.getByRole('button', { name: 'Open in Tab' })).toBeEnabled()
+      }
+      finally {
+        globalThis.ResizeObserver = original
+      }
+    })
+
     it('leaves the path and the steps to the group on a narrow screen', async () => {
       renderEmbedded(true)
       expect(await screen.findByTestId('artifact-version-trigger')).toBeInTheDocument()

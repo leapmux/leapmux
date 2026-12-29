@@ -3,7 +3,7 @@ title: "Artefakt-Gruppen"
 description: "Bündeln Sie Screenshots, Berichte und Tabellen eines Agents in einer Gruppe: Galerie durchblättern, als ZIP-Datei herunterladen und Ordner veröffentlichen."
 type: docs
 weight: 11
-source_blob: 8db3b852525278d446add49fe9c43f6c8d9b5c74
+source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
 ---
 
 Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/docs/workspace/artifacts/), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Sie kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen.
@@ -22,12 +22,14 @@ Wenn der Agent eine Datei ändert und den Ordner erneut veröffentlicht, erhält
 
 ## Eine Gruppe durchsehen {#look-through-a-group}
 
-Der Tab einer Gruppe öffnet sich mit der Galerie. Eine Liste links zeigt die Untergruppen und Artefakte der Gruppe. Auf einem Smartphone ersetzt ein Menü oben die Liste.
+Der Tab einer Gruppe öffnet sich mit der Galerie. Eine Liste links zeigt die Untergruppen und Artefakte der Gruppe. In einer schmalen Kachel erscheint die Liste über der Galerie. Auf einem Smartphone ersetzt ein Menü oben die Liste.
 
 - **Auswählen, was Sie sehen:** **This Folder** zeigt die Untergruppen und Artefakte eines Ordners. **All Items** zeigt die Artefakte aller Untergruppen zusammen. Die Schaltflächen unter dem Titel zeigen nur eine Art, zum Beispiel die Bilder. **List** zeigt Zeilen statt Vorschaubildern.
 - **Ein Artefakt öffnen:** Klicken Sie auf seine Karte. Der Tab zeigt dann das Artefakt mit seinen Versionen, wie ein [eigener Tab](/docs/workspace/artifacts/#read-and-compare). **Open in Tab** öffnet einen solchen Tab.
 - **Zum nächsten Artefakt wechseln:** Klicken Sie auf **Previous Item** oder **Next Item**, oder drücken Sie `[` oder `]`. Sie blättern durch die Artefakte, die die Galerie angezeigt hat. Filtern Sie die Galerie also zuerst nach Bildern, um nur diese zu sehen. `Esc` führt zurück zur Galerie.
 - **Eine Untergruppe öffnen:** Klicken Sie in der Galerie oder in der Liste darauf. **Open Group in Tab** öffnet die Untergruppe in einem eigenen Tab.
+
+Der Pfad über einem Artefakt oder einer Untergruppe beginnt mit **Gallery**. Klicken Sie darauf, um zur obersten Ebene der Gruppe zurückzukehren. Wenn im Pfad nicht genug Platz für die Ordnernamen ist, öffnen Sie **Parent Folders** (⋯) und wählen Sie einen Ordner aus.
 
 ## Eine Gruppe aufbewahren, verlinken und ausblenden {#keep-link-and-hide-a-group}
 

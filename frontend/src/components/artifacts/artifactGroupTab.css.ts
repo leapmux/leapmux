@@ -21,6 +21,10 @@ export const groupSplit = style({
   minHeight: 0,
 })
 
+export const stacked = style({
+  flexDirection: 'column',
+})
+
 export const treePane = style({
   display: 'flex',
   flexDirection: 'column',
@@ -30,6 +34,13 @@ export const treePane = style({
   overflow: 'hidden',
   backgroundColor: 'var(--card)',
   borderRight: '1px solid var(--border)',
+  selectors: {
+    [`${stacked} > &`]: {
+      maxHeight: '35%',
+      borderRight: 'none',
+      borderBottom: '1px solid var(--border)',
+    },
+  },
 })
 
 export const treeResizer = style({
@@ -195,11 +206,13 @@ export const detailPane = style({
 
 export const breadcrumbNav = style({
   display: 'flex',
+  flex: '1 1 min(9rem, 100%)',
   minWidth: 0,
 })
 
 export const breadcrumb = style({
   display: 'flex',
+  flex: 1,
   alignItems: 'center',
   gap: '2px',
   minWidth: 0,
@@ -216,12 +229,18 @@ export const breadcrumbItem = style({
   minWidth: 0,
   margin: 0,
   color: 'var(--muted-foreground)',
-  selectors: {
-    '&:last-child': {
-      flexShrink: 1,
-    },
-  },
+  flexShrink: 0,
 })
+
+export const breadcrumbFolder = style([
+  breadcrumbItem,
+  { flex: '0 1 8rem', maxWidth: 'max-content' },
+])
+
+export const breadcrumbCurrentItem = style([
+  breadcrumbItem,
+  { flex: '1 1 6rem' },
+])
 
 export const breadcrumbLink = style([
   controlReset,
@@ -241,17 +260,6 @@ export const breadcrumbLink = style([
       outline: '2px solid var(--ring)',
       outlineOffset: '1px',
     },
-  },
-])
-
-/** The way back to the gallery stands out, because it is the most common way out of an artifact. */
-export const breadcrumbHome = style([
-  breadcrumbLink,
-  {
-    flexShrink: 0,
-    fontWeight: 500,
-    color: 'var(--primary)',
-    backgroundColor: 'var(--primary-subtle)',
   },
 ])
 

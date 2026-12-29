@@ -9,6 +9,7 @@ import { test as base } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
+import { settleFrames } from './helpers/frames'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { encodePng } from './helpers/png'
@@ -229,6 +230,84 @@ test('opens a group on its gallery, and steps through the filtered artifacts', a
   await expect(selectedTabRow(page, 'mobile')).toBeVisible()
   await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(tabsBefore + 1)
   await expect(leafCards(page)).toHaveCount(3)
+})
+
+test('keeps the group path and viewer actions separate as the pane narrows', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
+  void authenticatedWorkspace
+  await page.setViewportSize({ width: 1920, height: 900 })
+  const folder = join(agentWorkingDir, 'results', 'desktop', 'checkout')
+  const filename = '05-Preview-and-compare-the-completed-checkout.png'
+  await mkdir(folder)
+  await writeFile(join(folder, filename), solidPng(800, 600, [20, 120, 130]))
+  const { card } = await publishGroup(page, modelScript)
+  await card.getByRole('button', { name: 'Open in Tab', exact: true }).first().click()
+  const tab = groupTab(page)
+  await tab.getByRole('radio', { name: 'All Items' }).click()
+  await leafCards(page).filter({ hasText: filename }).click()
+  const header = tab.getByTestId('artifact-tab-header')
+  const path = tab.getByRole('navigation', { name: 'Path in the group' })
+  const gallery = path.getByRole('button', { name: 'Gallery' })
+  const version = header.getByTestId('artifact-version-trigger')
+  await expect(header.getByRole('button', { name: 'Copy Image' })).toBeVisible()
+  const resize = async (width: number) => {
+    await tab.evaluate((el, value) => {
+      el.style.maxWidth = `${value}px`
+    }, width)
+    await settleFrames(page)
+  }
+  const checkLayout = async () => {
+    // The header can fit while a button extends beyond its own list item.
+    expect(await header.evaluate((element) => {
+      const row = element.getBoundingClientRect()
+      const items = [...element.querySelectorAll('button, h2, li > span[aria-hidden]')]
+        .filter(item => !item.closest('[popover]'))
+        .map(item => ({ label: item.getAttribute('aria-label') ?? item.textContent, box: item.getBoundingClientRect() }))
+      return items.filter(({ box }, index) => box.left < row.left || box.right > row.right
+        || items.slice(index + 1).some(({ box: other }) => box.right > other.left && other.right > box.left
+          && box.bottom > other.top && other.bottom > box.top)).map(item => item.label)
+    })).toEqual([])
+    const title = path.getByRole('heading', { name: filename })
+    expect((await title.boundingBox())!.width).toBeGreaterThan(40)
+  }
+  await resize(950)
+  await checkLayout()
+  await expect(header).toHaveCSS('height', '40px')
+  await expect(version).toHaveText('v1')
+  await page.mouse.move(0, 0)
+  await expect(gallery).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  expect(await gallery.evaluate(el => getComputedStyle(el).color === getComputedStyle(el.parentElement!).color)).toBe(true)
+  await header.getByRole('button', { name: 'More Artifact Actions' }).click()
+  await expect(header.getByRole('menuitem', { name: 'Open in Tab' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  const divider = tab.getByRole('separator', { name: 'Width of the contents' })
+  await divider.press('End')
+  await resize(800)
+  await checkLayout()
+  const next = header.getByRole('button', { name: 'Next Item' })
+  expect((await version.boundingBox())!.y).toBeGreaterThan((await next.boundingBox())!.y + 20)
+  await resize(600)
+  await expect(divider).toHaveAttribute('aria-valuenow', '280')
+  await checkLayout()
+  await resize(390)
+  await expect(divider).toHaveCount(0)
+  await checkLayout()
+  const treeBottom = await tab.getByRole('tree').evaluate(el => el.parentElement!.getBoundingClientRect().bottom)
+  expect(treeBottom).toBeLessThanOrEqual((await header.boundingBox())!.y)
+  await resize(950)
+  await expect(divider).toHaveAttribute('aria-valuenow', '480')
+  await tab.getByRole('button', { name: 'Hide Contents' }).click()
+  await resize(320)
+  await checkLayout()
+  const ancestors = path.getByRole('button', { name: 'Parent Folders' })
+  await ancestors.press('Enter')
+  await expect(path.getByRole('menuitem', { name: 'desktop', exact: true })).toBeVisible()
+  await path.getByRole('menuitem', { name: 'checkout', exact: true }).click()
+  await expect(path.getByRole('heading')).toHaveText('checkout')
+  await resize(1200)
+  await expect(path.getByRole('button', { name: 'desktop' })).toBeVisible()
+  await gallery.click()
+  await expect(path).toHaveCount(0)
 })
 
 test('downloads a group as a ZIP file with its folders', async ({ page, authenticatedWorkspace, agentWorkingDir, leapmuxServer, modelScript }) => {
