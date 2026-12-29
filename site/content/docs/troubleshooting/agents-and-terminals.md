@@ -49,7 +49,9 @@ If the Worker reports that the selected Git worktree changed, preserve your file
 
 If a scratch folder disappears from the list, keep the old folder. A missing or changed marker prevents the Worker from verifying it. Create a [new scratch folder](/docs/agents/start-an-agent/#work-without-a-project). Copy your files, including any plans and uploads you need, without replacing the new folder's `.leapmux/scratch-token`. Clearing only `.leapmux/tmp` leaves the token intact.
 
-If the first allocation stopped before the Worker wrote [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker), check for registered scratch folders first. Only if there are none, stop the Worker and move the entire `scratch` directory aside. Keep its contents. Start the Worker and create a scratch folder again.
+A missing [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker) can hide registered scratch folders from the list. An empty list alone cannot tell you whether folders were registered.
+
+Only move the base aside if you know the Worker stopped before writing the marker on its first scratch allocation and no later allocation succeeded. Stop the Worker. Move the entire `scratch` directory aside and preserve its contents. Start the Worker and create a scratch folder again.
 
 ### The start takes longer than five minutes
 

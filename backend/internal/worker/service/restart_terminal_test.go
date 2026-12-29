@@ -643,7 +643,7 @@ func TestRestartTerminal_PreservesTitle(t *testing.T) {
 	defer release()
 	svc.Queries = db.New(&terminalStartupTitleRead{DBTX: svc.DB, spawned: spawned, selected: titleSelected})
 	svc.startTerminalFn = func(ctx context.Context, opts terminal.Options, out terminal.OutputHandler, exit terminal.ExitHandler) error {
-		if err := svc.startTerminalProcess(ctx, opts, out, exit); err != nil {
+		if err := svc.Terminals.StartTerminal(ctx, opts, out, exit); err != nil {
 			return err
 		}
 		close(spawned)

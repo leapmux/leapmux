@@ -3466,22 +3466,26 @@ func TestListGitWorktrees_ReportsLockState(t *testing.T) {
 	entries, err := listGitWorktrees(context.Background(), repoDir)
 	require.NoError(t, err)
 
-	bareEntry := worktreeEntryFor(entries, bare)
+	bareEntry, err := worktreeEntryFor(entries, bare)
+	require.NoError(t, err)
 	require.NotNil(t, bareEntry, "the locked worktree must still be listed")
 	assert.True(t, bareEntry.GetLocked())
 	assert.Empty(t, bareEntry.GetLockReason(), "a lock with no --reason carries no reason text")
 
-	reasonedEntry := worktreeEntryFor(entries, reasoned)
+	reasonedEntry, err := worktreeEntryFor(entries, reasoned)
+	require.NoError(t, err)
 	require.NotNil(t, reasonedEntry)
 	assert.True(t, reasonedEntry.GetLocked())
 	assert.Equal(t, "held for review", reasonedEntry.GetLockReason())
 
-	unlockedEntry := worktreeEntryFor(entries, unlocked)
+	unlockedEntry, err := worktreeEntryFor(entries, unlocked)
+	require.NoError(t, err)
 	require.NotNil(t, unlockedEntry)
 	assert.False(t, unlockedEntry.GetLocked())
 	assert.Empty(t, unlockedEntry.GetLockReason())
 
-	mainEntry := worktreeEntryFor(entries, repoDir)
+	mainEntry, err := worktreeEntryFor(entries, repoDir)
+	require.NoError(t, err)
 	require.NotNil(t, mainEntry, "worktreeEntryFor must match across the /var -> /private/var symlink")
 	assert.True(t, mainEntry.GetIsMain())
 	assert.False(t, mainEntry.GetLocked())
@@ -3512,11 +3516,13 @@ func TestListGitWorktrees_DecodesAQuotedLockReason(t *testing.T) {
 	entries, err := listGitWorktrees(context.Background(), repoDir)
 	require.NoError(t, err)
 
-	accentedEntry := worktreeEntryFor(entries, accented)
+	accentedEntry, err := worktreeEntryFor(entries, accented)
+	require.NoError(t, err)
 	require.NotNil(t, accentedEntry)
 	assert.Equal(t, "réservé pour la revue", accentedEntry.GetLockReason())
 
-	backslashEntry := worktreeEntryFor(entries, backslash)
+	backslashEntry, err := worktreeEntryFor(entries, backslash)
+	require.NoError(t, err)
 	require.NotNil(t, backslashEntry)
 	assert.Equal(t, `held by C:\build\agent`, backslashEntry.GetLockReason())
 }
@@ -3543,7 +3549,8 @@ func TestListGitWorktrees_KeepsATrailingSpaceInAPath(t *testing.T) {
 	entries, err := listGitWorktrees(context.Background(), repoDir)
 	require.NoError(t, err)
 
-	entry := worktreeEntryFor(entries, wtDir)
+	entry, err := worktreeEntryFor(entries, wtDir)
+	require.NoError(t, err)
 	require.NotNil(t, entry, "the entry must match the path git was given, space and all")
 	assert.True(t, strings.HasSuffix(entry.GetPath(), " "), "the trailing space belongs to the path")
 	assert.True(t, entry.GetLocked())

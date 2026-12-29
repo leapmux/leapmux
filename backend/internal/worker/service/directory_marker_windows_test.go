@@ -1,45 +1,33 @@
 package service
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/stretchr/testify/require"
 )
 
 func TestScratchWindowsPublication(t *testing.T) {
 	t.Parallel()
-	for _, level := range []string{"scratch", "folder", ".leapmux"} {
-		t.Run(level, func(t *testing.T) {
-			t.Parallel()
-			svc, _, _ := setupTestService(t)
-			var moved string
-			hooks := &markerHooks{Move: func(from, to string) error {
-				if err := atomicfile.RenameNoReplace(from, to); err != nil {
-					return err
-				}
-				leaf := filepath.Base(to)
-				if level == leaf || level == "folder" && id.IsGenerated(leaf) {
-					moved = to
-					if err := os.Rename(to, to+"-old"); err != nil {
-						return err
-					}
-					return os.Mkdir(to, 0700)
-				}
-				return nil
-			}}
-			_, err := svc.createScratchWithHooks(t.Context(), svc.RegisteredBy(), hooks)
-			require.Error(t, err)
-			require.NotEmpty(t, moved)
-			require.DirExists(t, moved+"-old")
-			entries, err := os.ReadDir(moved)
-			require.NoError(t, err)
-			require.Empty(t, entries)
-		})
+	for _, level := range []string{"scratch", "folder", scratchMetadataDir} {
+		for _, failure := range []string{"swap", "collision"} {
+			t.Run(level+"/"+failure, func(t *testing.T) {
+				t.Parallel()
+				testScratchWindowsHandoffFailure(t, level, failure)
+			})
+		}
 	}
 	svc, _, _ := setupTestService(t)
 	hooks := &markerHooks{before: func(op, path string) error {
@@ -60,6 +48,93 @@ func TestScratchWindowsPublication(t *testing.T) {
 	a.finish(&creationOperation{})
 	require.NoDirExists(t, a.path)
 	require.NoError(t, os.Rename(filepath.Dir(a.path), filepath.Dir(a.path)+"-moved"))
+}
+
+func testScratchWindowsHandoffFailure(t *testing.T, level, failure string) {
+	t.Helper()
+	svc, dispatcher, writer := setupTestService(t)
+	svc.PublishTab = func(context.Context, *pb.TabPublication) (*pb.PublishTabResponse, error) {
+		panic("a failed Scratch handoff must not publish")
+	}
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		panic("a failed Scratch handoff must not launch")
+	}
+
+	var staging, destination string
+	var expected []string
+	var collision error
+	svc.scratchMarkerHooks = &markerHooks{Move: func(from, to string) error {
+		leaf := filepath.Base(to)
+		if level != leaf && (level != "folder" || !id.IsGenerated(leaf)) {
+			return atomicfile.RenameNoReplace(from, to)
+		}
+		staging, destination = from, to
+		names, err := readWindowsTestEntries(filepath.Dir(staging))
+		if err != nil {
+			return err
+		}
+		expected = slices.DeleteFunc(names, func(name string) bool { return name == filepath.Base(staging) })
+		expected = append(expected, leaf)
+		if failure == "collision" {
+			if err := os.Mkdir(to, 0700); err != nil {
+				return err
+			}
+			collision = atomicfile.RenameNoReplace(from, to)
+			return collision
+		}
+		if err := atomicfile.RenameNoReplace(from, to); err != nil {
+			return err
+		}
+		if err := os.Rename(to, to+"-original"); err != nil {
+			return err
+		}
+		expected = append(expected, leaf+"-original")
+		return os.Mkdir(to, 0700)
+	}}
+
+	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Scratch: true, Creation: creationIntent("windows-scratch-failure")}, writer)
+	require.Len(t, writer.rejections(), 1)
+	require.Equal(t, pb.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, writer.rejections()[0].reason)
+	require.Zero(t, countAgentRows(t, svc))
+	rows, err := svc.Queries.ListScratchFolders(t.Context(), db.ListScratchFoldersParams{OwnerUserID: svc.RegisteredBy().String(), PageSize: 1})
+	require.NoError(t, err)
+	require.Empty(t, rows)
+
+	require.NotEmpty(t, destination)
+	if failure == "collision" {
+		require.ErrorIs(t, collision, os.ErrExist)
+	}
+	parent := filepath.Dir(destination)
+	entries, err := readWindowsTestEntries(parent)
+	require.NoError(t, err)
+	require.ElementsMatch(t, expected, entries)
+	require.NoDirExists(t, staging)
+	entries, err = readWindowsTestEntries(destination)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.NoError(t, os.Rename(destination, destination+"-released"))
+	if failure == "swap" {
+		require.NoError(t, os.Rename(destination+"-original", destination))
+	}
+	if level != "scratch" {
+		require.NoError(t, os.Rename(parent, parent+"-released"))
+	}
+	if level == scratchMetadataDir {
+		base := filepath.Dir(parent)
+		require.NoError(t, os.Rename(base, base+"-released"))
+	}
+}
+
+func readWindowsTestEntries(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names, nil
 }
 
 func TestWorktreeMarkerWindowsPublication(t *testing.T) {
@@ -136,4 +211,44 @@ func TestWorktreeMarkerWindowsJunction(t *testing.T) {
 	checkJunction(meta)
 	require.Error(t, svc.verifyScratchFolder(t.Context(), svc.RegisteredBy(), a.row.ScratchID, a.path))
 	require.FileExists(t, filepath.Join(meta+"-keep", "scratch-token"))
+}
+
+func TestWorktreeMarkerWindowsPointerPaths(t *testing.T) {
+	t.Parallel()
+	for _, long := range []bool{false, true} {
+		name := "extended"
+		if long {
+			name = "long"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := initRepo(t)
+			parent := t.TempDir()
+			if long {
+				parent = filepath.Join(parent, strings.Repeat("p", 140), strings.Repeat("q", 140))
+				require.NoError(t, os.MkdirAll(parent, 0700))
+			}
+			dir := filepath.Join(parent, "topic")
+			if long {
+				require.Greater(t, len(dir), 260)
+			}
+			run(t, repo, "git", "worktree", "add", "-b", "topic", dir)
+			info, err := queryGitPathInfo(t.Context(), dir)
+			require.NoError(t, err)
+			if !long {
+				writeWindowsWorktreePointers(t, info, gitutil.ExtendedDirectoryPath(info.GitDir), gitutil.ExtendedDirectoryPath(filepath.Join(info.TopLevel, ".git")))
+			}
+			sel, err := captureSelectedWorktree(info)
+			require.NoError(t, err)
+			require.NoError(t, sel.verify(info, false))
+			writeWindowsWorktreePointers(t, info, gitutil.ExtendedDirectoryPath(info.GitDir), gitutil.ExtendedDirectoryPath(filepath.Join(info.TopLevel, ".git")))
+			require.NoError(t, sel.verify(info, false))
+		})
+	}
+}
+
+func writeWindowsWorktreePointers(t *testing.T, info *gitPathInfo, forward, back string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(info.TopLevel, ".git"), []byte("gitdir: "+forward+"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(info.GitDir, "gitdir"), []byte(back+"\n"), 0600))
 }

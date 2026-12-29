@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -17,27 +18,21 @@ import (
 
 func TestWorktreeContainmentRejectsAnExternalBindMountAndMatchesItsOwnAliases(t *testing.T) {
 	t.Parallel()
+	if !inPrivateTestMountNamespace(t) {
+		return
+	}
 	top := t.TempDir()
 	alias := t.TempDir()
 	external := t.TempDir()
 	mountPoint := filepath.Join(top, "nested-mount")
 	require.NoError(t, os.Mkdir(mountPoint, 0o700))
-	mount := func(source, target string) {
-		t.Helper()
-		err := unix.Mount(source, target, "", unix.MS_BIND, "")
-		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-			t.Skip("the test process cannot create bind mounts")
-		}
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, unix.Unmount(target, unix.MNT_DETACH)) })
-	}
-	mount(top, alias)
+	bindTestDirectory(t, top, alias)
 	matched, err := observeWorktreeContainment(t.Context(), top, []string{alias}, nil)
 	require.NoError(t, err)
 	require.Error(t, matched.blocked)
 	require.True(t, matched.matched[alias])
 
-	mount(external, mountPoint)
+	bindTestDirectory(t, external, mountPoint)
 	observation, err := observeWorktreeContainment(t.Context(), top, nil, []string{})
 	require.NoError(t, err)
 	require.ErrorContains(t, observation.blocked, "filesystem boundary")
@@ -45,20 +40,9 @@ func TestWorktreeContainmentRejectsAnExternalBindMountAndMatchesItsOwnAliases(t 
 
 func TestContainmentExternalAliasUsers(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("LEAPMUX_TEST_MOUNT_CHILD") == "" {
-		exe, err := os.Executable()
-		require.NoError(t, err)
-		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestContainmentExternalAliasUsers$", "-test.v")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNS}
-		cmd.Env = append(os.Environ(), "LEAPMUX_TEST_MOUNT_CHILD=1")
-		out, err := cmd.CombinedOutput()
-		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-			t.Skip("cannot create a private mount namespace")
-		}
-		require.NoError(t, err, string(out))
+	if !inPrivateTestMountNamespace(t) {
 		return
 	}
-	require.NoError(t, unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""))
 	for _, route := range []string{"close", "cancel", "automatic", "direct", "reviewed"} {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
@@ -69,8 +53,7 @@ func TestContainmentExternalAliasUsers(t *testing.T) {
 			source := filepath.Join(dir, "sub")
 			require.NoError(t, os.Mkdir(source, 0700))
 			alias := t.TempDir()
-			require.NoError(t, unix.Mount(source, alias, "", unix.MS_BIND, ""))
-			t.Cleanup(func() { require.NoError(t, unix.Unmount(alias, unix.MNT_DETACH)) })
+			bindTestDirectory(t, source, alias)
 			createAgentForPath(t, svc, "observer", repo)
 			extra, err := json.Marshal([]string{alias})
 			require.NoError(t, err)
@@ -97,4 +80,43 @@ func TestContainmentExternalAliasUsers(t *testing.T) {
 			require.True(t, localBranchExists(t, repo, "topic"))
 		})
 	}
+}
+
+// Mount only inside the child after making its propagation private.
+func inPrivateTestMountNamespace(t *testing.T) bool {
+	t.Helper()
+	const childEnv = "LEAPMUX_TEST_MOUNT_CHILD"
+	if os.Getenv(childEnv) == t.Name() {
+		err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, "")
+		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+			t.Skip("cannot make mount propagation private")
+		}
+		require.NoError(t, err)
+		return true
+	}
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNS}
+	cmd.Env = append(os.Environ(), childEnv+"="+t.Name())
+	out, err := cmd.CombinedOutput()
+	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+		t.Skip("cannot create a private mount namespace")
+	}
+	require.NoError(t, err, string(out))
+	if strings.Contains(string(out), "--- SKIP: "+t.Name()+" ") {
+		t.Skip(string(out))
+	}
+	t.Log(string(out))
+	return false
+}
+
+func bindTestDirectory(t *testing.T, source, target string) {
+	t.Helper()
+	err := unix.Mount(source, target, "", unix.MS_BIND, "")
+	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+		t.Skip("the test process cannot create bind mounts")
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, unix.Unmount(target, unix.MNT_DETACH)) })
 }

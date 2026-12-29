@@ -47,10 +47,12 @@ func TestMountPaths(t *testing.T) {
 		_, err := parseMountPaths(invalid)
 		require.Error(t, err)
 	}
-	stacked, err := parseMountPaths(data + "1 2 3 / /other rw - fs b rw")
+	stacked, err := parseMountPaths(data + "6 2 7:9 /covered /other/child rw - fs f rw\n7 1 2:4 /visible /other rw - fs g rw\n")
 	require.NoError(t, err)
-	_, _, err = stacked.mountRelativePath("/other/dir")
-	require.Error(t, err)
+	for _, route := range []string{"/other/dir", "/other/child", "/other/child/leaf"} {
+		_, _, err = stacked.mountRelativePath(route)
+		require.ErrorIs(t, err, errCheckoutBoundary, "%s", route)
+	}
 	top, alias := t.TempDir(), t.TempDir()
 	file := filepath.Join(top, "file")
 	require.NoError(t, os.WriteFile(file, nil, 0600))

@@ -1,6 +1,7 @@
 package gitutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,7 @@ import (
 )
 
 func openDirectoryFile(dir string) (*os.File, error) {
-	resolved, err := filepath.EvalSymlinks(dir)
+	resolved, err := filepath.EvalSymlinks(extendedWindowsPath(filepath.FromSlash(dir)))
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +36,10 @@ func openDirectoryFile(dir string) (*os.File, error) {
 
 // ExtendedDirectoryPath lets native calls open absolute paths longer than MAX_PATH.
 func ExtendedDirectoryPath(path string) string {
-	path = filepath.Clean(path)
+	return extendedWindowsPath(filepath.Clean(path))
+}
+
+func extendedWindowsPath(path string) string {
 	if strings.HasPrefix(path, "\\\\?\\") {
 		return path
 	}
@@ -50,6 +54,10 @@ func directoryFilePath(fd uintptr) (string, error) {
 	for {
 		n, err := windows.GetFinalPathNameByHandle(windows.Handle(fd), &buf[0], uint32(len(buf)), 0)
 		if err != nil {
+			if errors.Is(err, windows.ERROR_INVALID_FUNCTION) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) ||
+				errors.Is(err, windows.ERROR_CALL_NOT_IMPLEMENTED) {
+				return "", errors.Join(errNativePathUnavailable, err)
+			}
 			return "", err
 		}
 		if int(n) >= len(buf) {

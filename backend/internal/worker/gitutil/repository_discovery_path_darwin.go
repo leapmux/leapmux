@@ -1,6 +1,7 @@
 package gitutil
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"unsafe"
@@ -26,6 +27,9 @@ func directoryFilePath(fd uintptr) (string, error) {
 	pin.Pin(&path[0])
 	defer pin.Unpin()
 	if _, err := unix.FcntlInt(fd, unix.F_GETPATH, int(uintptr(unsafe.Pointer(&path[0])))); err != nil {
+		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENOSYS) {
+			return "", errors.Join(errNativePathUnavailable, err)
+		}
 		return "", err
 	}
 	return unix.ByteSliceToString(path[:]), nil

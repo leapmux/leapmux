@@ -855,3 +855,54 @@ func TestWorktreeBacklinkRecords(t *testing.T) {
 	}
 	require.Error(t, selection.verify(info, false))
 }
+
+func TestWorktreeCommonDirectoryPointer(t *testing.T) {
+	t.Parallel()
+	_, _, info, _ := nativeRemovalFixture(t)
+	selection, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	pointer := filepath.Join(info.GitDir, "commondir")
+	original := pointer + "-original"
+	require.NoError(t, os.Rename(pointer, original))
+	require.ErrorIs(t, selection.verify(info, false), errSelectedWorktreeChanged)
+	require.NoFileExists(t, pointer)
+	for _, invalid := range []string{"", "\n", info.CommonDir + "\x00", info.CommonDir + "\nother\n"} {
+		require.NoError(t, os.WriteFile(pointer, []byte(invalid), 0600))
+		require.ErrorIs(t, selection.verify(info, true), errSelectedWorktreeChanged)
+	}
+	require.NoError(t, os.WriteFile(pointer, []byte(filepath.ToSlash(info.CommonDir)+"\r\n"), 0600))
+	require.NoError(t, selection.verify(info, false))
+	require.NoError(t, os.Remove(pointer))
+	t.Run("linked common directory file", func(t *testing.T) {
+		if err := os.Symlink(original, pointer); err != nil {
+			t.Skip(err)
+		}
+		require.ErrorIs(t, selection.verify(info, false), errSelectedWorktreeChanged)
+	})
+}
+
+func TestWorktreeBacklinkAlternateSpelling(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows extended paths have a separate fixture")
+	}
+	_, _, info, _ := nativeRemovalFixture(t)
+	alternate := filepath.Join(filepath.Dir(info.TopLevel), strings.ToUpper(filepath.Base(info.TopLevel)))
+	if _, err := os.Stat(alternate); err != nil {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		t.Skip("the test volume requires exact case")
+	}
+	require.NotEqual(t, info.TopLevel, alternate)
+	native, err := nativeDirectory(alternate)
+	require.NoError(t, err)
+	require.Equal(t, info.TopLevel, native)
+	pointer := filepath.Join(info.TopLevel, ".git")
+	backlink := filepath.Join(info.GitDir, "gitdir")
+	adminAlias := filepath.Join(filepath.Dir(info.GitDir), strings.ToUpper(filepath.Base(info.GitDir)))
+	require.NoError(t, os.WriteFile(pointer, []byte("gitdir: "+adminAlias+"\n"), 0600))
+	require.NoError(t, os.WriteFile(backlink, []byte(filepath.Join(alternate, ".git")+"\n"), 0600))
+	sel, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	require.NoError(t, sel.verify(info, false))
+	require.FileExists(t, pointer)
+}

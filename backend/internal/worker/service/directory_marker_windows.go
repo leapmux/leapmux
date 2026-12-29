@@ -134,6 +134,8 @@ func readDirectoryNames(file *os.File) ([]string, error) {
 // The write-through move publishes both the file and its directory entry.
 func syncMarkerDirectory(*os.File) error { return nil }
 
+func (*markerDirectory) syncMarkerFile(*os.File, string) error { return nil }
+
 func (d *markerDirectory) deleteEntry(name string, directory bool, token string, stage *os.File) (err error) {
 	file, err := d.relativeEntry(name, directory, windows.DELETE, markerSharing, windows.FILE_OPEN)
 	if err != nil {

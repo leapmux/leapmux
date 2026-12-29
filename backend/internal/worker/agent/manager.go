@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/repopaths"
 )
@@ -415,6 +417,42 @@ func (m *Manager) Registry() *Registry {
 	return m.registry
 }
 
+// Exclusion errors are best effort. A failed check of the launch evidence
+// refuses startup, even if the directory returns before the provider call.
+func ensureAgentGitExcluded(workingDir string, verification *LaunchVerification) (excludeErr, verifyErr error) {
+	if verification == nil {
+		return repopaths.EnsureExcluded(workingDir), nil
+	}
+	if err := verification.VerifyDirectories(); err != nil {
+		return nil, err
+	}
+	var commonGuard *gitutil.DirectoryGuard
+	common := verification.GitCommonDir
+	if common == "" {
+		excludePath, ok := repopaths.GitInfoExcludePath(workingDir)
+		if !ok {
+			return nil, nil
+		}
+		var err error
+		commonGuard, err = gitutil.OpenDirectoryGuard(filepath.Dir(filepath.Dir(excludePath)))
+		if err != nil {
+			return err, nil
+		}
+		defer func() { _ = commonGuard.Close() }()
+		common = commonGuard.Path()
+	}
+	excludeErr = repopaths.EnsureExcludedInCommonDir(common, func() error {
+		if verifyErr = verification.VerifyDirectories(); verifyErr != nil {
+			return verifyErr
+		}
+		if commonGuard != nil {
+			return commonGuard.Verify()
+		}
+		return nil
+	})
+	return excludeErr, verifyErr
+}
+
 func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink ProviderServices, start StartFunc, background bool) (map[string]string, error) {
 	decision := opts.ResumeOutput
 	registered := false
@@ -427,6 +465,8 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	}
 	commitPendingPreset := opts.CommitPendingPermissionPreset
 	opts.CommitPendingPermissionPreset = nil
+	verification := opts.LaunchVerification
+	opts.LaunchVerification = nil
 	if err := opts.CheckRequiredPermissionPreset(opts.Get); err != nil {
 		return nil, err
 	}
@@ -455,9 +495,13 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// If Git cannot write the exclude file, it can still show the directory.
 	// The agent can run either way. The file I/O stays outside m.mu.
 	if !opts.SkipGitExclude {
-		if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+		excludeErr, verifyErr := ensureAgentGitExcluded(opts.WorkingDir, verification)
+		if verifyErr != nil {
+			return nil, verifyErr
+		}
+		if excludeErr != nil {
 			slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
-				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", excludeErr)
 		}
 	}
 
@@ -480,6 +524,19 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	invokeStart := func() (Agent, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if verification != nil {
+			if verification.VerifyWorktree != nil {
+				if err := verification.VerifyWorktree(ctx); err != nil {
+					return nil, err
+				}
+			}
+			if err := verification.VerifyDirectories(); err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 		startInvoked = true
 		return start(ctx, opts, servicesForResume(decision, sink))

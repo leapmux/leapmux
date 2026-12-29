@@ -72,15 +72,22 @@ func (selection selectedWorktreeIdentity) read(ctx context.Context) (*gitPathInf
 }
 
 func (svc *Service) verifyTabWorktreeForLaunch(ctx context.Context, tabType leapmuxv1.TabType, tabID, workingDir string) error {
+	_, err := svc.tabWorktreeForLaunch(ctx, tabType, tabID, workingDir)
+	return err
+}
+
+func (svc *Service) tabWorktreeForLaunch(ctx context.Context, tabType leapmuxv1.TabType, tabID, workingDir string) (*selectedWorktreeIdentity, error) {
 	selection, err := svc.readTabWorktreeSelection(ctx, tabType, tabID, svc.RegisteredBy())
 	if err != nil || selection == nil {
-		return err
+		return nil, err
 	}
 	if workingDir != selection.Path {
-		return errSelectedWorktreeChanged
+		return nil, errSelectedWorktreeChanged
 	}
-	_, err = selection.read(ctx)
-	return err
+	if _, err := selection.read(ctx); err != nil {
+		return nil, err
+	}
+	return selection, nil
 }
 
 func (svc *Service) readTabWorktreeSelection(ctx context.Context, tabType leapmuxv1.TabType, tabID string, userID userid.UserID) (*selectedWorktreeIdentity, error) {

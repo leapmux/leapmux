@@ -847,42 +847,73 @@ func ensureWorktreeExcluded(path, common string, verify func() error) error {
 
 func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
 	var result gitModeResult
-	var inserted *db.Worktree
 	err := svc.withGitIndexLock(plan.RepoGitDir, func() error {
 		if err := plan.PinnedSource.verify(ctx); err != nil {
 			return err
 		}
-		if err := plan.destinationGuards.verify(); err != nil {
+		selection := plan.SelectedWorktree
+		if selection == nil || selection.Path != plan.WorktreePath || selection.CommonDir != plan.RepoGitDir {
+			return errSelectedWorktreeChanged
+		}
+		destination := plan.destinationGuards
+		if destination == nil {
+			var err error
+			destination, err = guardDirectories(selection.Path, selection.CommonDir, selection.GitDir)
+			if err != nil {
+				return errors.Join(errSelectedWorktreeChanged, err)
+			}
+			defer destination.close()
+		}
+		verifyDirectories := func() error {
+			if err := destination.verify(); err != nil {
+				return errors.Join(errSelectedWorktreeChanged, err)
+			}
+			return nil
+		}
+		verify := func() error {
+			if err := verifyDirectories(); err != nil {
+				return err
+			}
+			return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+		}
+		if err := verifyDirectories(); err != nil {
+			return err
+		}
+		tracked, err := svc.Queries.GetWorktreeByPath(ctx, selection.Path)
+		found := err == nil
+		if !found && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := verifyDirectories(); err != nil {
 			return err
 		}
 		info, err := plan.readSelectedWorktree(ctx)
 		if err != nil {
 			return err
 		}
-		tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
-		if errors.Is(err, sql.ErrNoRows) {
-			tracked, err = storeTrackedWorktree(ctx, svc.Queries, db.CreateWorktreeParams{WorktreePath: info.TopLevel, RepoRoot: info.RepoRoot, RepoGitDir: info.CommonDir, BranchName: info.BranchName}, info)
-			if err == nil {
-				err = ensureWorktreeExcluded(info.TopLevel, info.CommonDir, nil)
-			}
-			inserted = &tracked
-		}
-		if err != nil {
+		if err := verifyDirectories(); err != nil {
 			return err
 		}
-		if tracked.DeletedAt.Valid || !pathutil.SamePath(tracked.WorktreePath, plan.WorktreePath) || !pathutil.SamePath(tracked.RepoGitDir, plan.RepoGitDir) {
+		switch {
+		case !found:
+			if err := ensureWorktreeExcluded(info.TopLevel, info.CommonDir, verify); err != nil {
+				return err
+			}
+			params := db.CreateWorktreeParams{WorktreePath: info.TopLevel, RepoRoot: info.RepoRoot, RepoGitDir: info.CommonDir, BranchName: info.BranchName}
+			tracked, err = svc.storeGuardedWorktree(ctx, params, info, verify, nil)
+		case tracked.DeletedAt.Valid || tracked.WorktreePath != plan.WorktreePath || tracked.RepoGitDir != plan.RepoGitDir:
 			return errSelectedWorktreeChanged
+		case info.BranchName != "" && tracked.BranchName != info.BranchName:
+			tracked, err = svc.commitGuardedWorktreeTracking(ctx, verify, func(q *db.Queries) (db.Worktree, error) {
+				return verifyTrackedWorktreeWithInfo(ctx, q, tracked, info.TopLevel, info.CommonDir, info.BranchName, info)
+			})
 		}
-		tracked, err = verifyTrackedWorktreeWithInfo(ctx, svc.Queries, tracked, info.TopLevel, info.CommonDir, info.BranchName, info)
 		if err != nil {
 			return err
 		}
 		result = gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: tracked.ID, RepoRoot: tracked.RepoRoot, RepoGitDir: tracked.RepoGitDir}
 		return nil
 	})
-	if err == nil && inserted != nil {
-		svc.backfillWorktreeLinks(ctx, *inserted)
-	}
 	return result, err
 }
 
@@ -1191,7 +1222,37 @@ func (svc *Service) trackWorktree(ctx context.Context, params db.CreateWorktreeP
 	if err := ensureWorktreeExcluded(path, common, verify); err != nil {
 		return db.Worktree{}, err
 	}
+	return svc.storeGuardedWorktree(ctx, params, info, verify, afterUpsert)
+}
+
+func (svc *Service) storeGuardedWorktree(ctx context.Context, params db.CreateWorktreeParams, info *gitPathInfo, verify func() error, afterUpsert func()) (db.Worktree, error) {
+	path, common := params.WorktreePath, params.RepoGitDir
 	candidates := svc.worktreeLinkCandidates(ctx, db.Worktree{WorktreePath: path, RepoGitDir: common})
+	return svc.commitGuardedWorktreeTracking(ctx, verify, func(q *db.Queries) (db.Worktree, error) {
+		params.ID = id.Generate()
+		winner, err := q.CreateWorktree(ctx, params)
+		if err != nil {
+			return db.Worktree{}, err
+		}
+		if afterUpsert != nil {
+			afterUpsert()
+		}
+		if err := verify(); err != nil {
+			return db.Worktree{}, err
+		}
+		if winner.WorktreePath != path || winner.RepoGitDir != common {
+			return db.Worktree{}, errTrackedWorktreeRepository
+		}
+		winner, err = verifyTrackedWorktreeWithInfo(ctx, q, winner, path, common, params.BranchName, info)
+		if err != nil {
+			return db.Worktree{}, err
+		}
+		addWorktreeLinks(ctx, q, winner.ID, candidates)
+		return winner, nil
+	})
+}
+
+func (svc *Service) commitGuardedWorktreeTracking(ctx context.Context, verify func() error, write func(*db.Queries) (db.Worktree, error)) (db.Worktree, error) {
 	if err := verify(); err != nil {
 		return db.Worktree{}, err
 	}
@@ -1203,26 +1264,10 @@ func (svc *Service) trackWorktree(ctx context.Context, params db.CreateWorktreeP
 	if err := verify(); err != nil {
 		return db.Worktree{}, err
 	}
-	q := svc.Queries.WithTx(tx)
-	params.ID = id.Generate()
-	winner, err := q.CreateWorktree(ctx, params)
+	winner, err := write(svc.Queries.WithTx(tx))
 	if err != nil {
 		return db.Worktree{}, err
 	}
-	if afterUpsert != nil {
-		afterUpsert()
-	}
-	if err := verify(); err != nil {
-		return db.Worktree{}, err
-	}
-	if winner.WorktreePath != path || winner.RepoGitDir != common {
-		return db.Worktree{}, errTrackedWorktreeRepository
-	}
-	winner, err = verifyTrackedWorktreeWithInfo(ctx, q, winner, path, common, params.BranchName, info)
-	if err != nil {
-		return db.Worktree{}, err
-	}
-	addWorktreeLinks(ctx, q, winner.ID, candidates)
 	if err := verify(); err != nil {
 		return db.Worktree{}, err
 	}
@@ -1242,7 +1287,7 @@ func verifyTrackedWorktree(ctx context.Context, q *db.Queries, row db.Worktree, 
 }
 
 func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Worktree, checkout, commonDir, branch string, info *gitPathInfo) (db.Worktree, error) {
-	if !pathutil.SamePath(row.RepoGitDir, commonDir) || !pathutil.SamePath(row.WorktreePath, checkout) {
+	if row.RepoGitDir != commonDir || row.WorktreePath != checkout {
 		return db.Worktree{}, errTrackedWorktreeRepository
 	}
 	if branch == "" || row.BranchName == branch {
@@ -1255,7 +1300,7 @@ func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Wo
 			return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 		}
 	}
-	if !pathutil.SamePath(info.CommonDir, commonDir) || info.BranchName != branch {
+	if info.CommonDir != commonDir || info.BranchName != branch {
 		return db.Worktree{}, errors.New("the checkout changed before the Worker could verify its branch")
 	}
 	if err := q.UpdateWorktreeBranchName(ctx, db.UpdateWorktreeBranchNameParams{ID: row.ID, BranchName: branch}); err != nil {
@@ -1289,19 +1334,23 @@ func worktreeRemoveArgs(worktreePath string, force bool) []string {
 // failure report, and a failure the worker cannot disprove must reach the user.
 func (svc *Service) gitStillListsWorktree(ctx context.Context, wt db.Worktree) bool {
 	entries, err := listRepositoryWorktrees(ctx, gitutil.Repository{GitDir: wt.RepoGitDir})
+	var entry *leapmuxv1.GitWorktreeEntry
+	if err == nil {
+		entry, err = worktreeEntryFor(entries, wt.WorktreePath)
+	}
 	if err != nil {
-		slog.Warn("could not list worktrees to confirm a failed removal; reporting the failure",
+		slog.Warn("could not verify the worktree list after a failed removal",
 			"worktree_id", wt.ID, "repo_root", wt.RepoRoot, "error", err)
 		return true
 	}
-	return worktreeEntryFor(entries, wt.WorktreePath) != nil
+	return entry != nil
 }
 
 // removeWorktreeFromDiskRecorded keeps one destructive implementation for all
 // closes. It reports what the removal did with the worktree's branch.
 func (svc *Service) removeWorktreeFromDiskRecorded(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, excluded ownedTabKey) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	defer svc.lockGitIndex(wt.RepoGitDir)()
-	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, journal.ForceRemoval()), excluded, excluded.tabID != "")
+	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, journal.ForceRemoval()), excluded, excluded.tabID != "", nil)
 }
 
 // checkoutChange is how a pinned checkout differs from the commit that the
@@ -1365,7 +1414,8 @@ func reviewedHeadChange(expected string, info *gitPathInfo) error {
 // lifecycle locks before entering this function. It reports what the removal
 // did with the worktree's branch: nil before the branch step runs, or when the
 // removal knew no branch.
-func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string, excluded ownedTabKey, reviewed bool) (*leapmuxv1.WorktreeBranchCleanup, error) {
+// The rollback caller owns the original destination guards through cleanup.
+func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string, excluded ownedTabKey, reviewed bool, originalDestination *directoryGuards) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	checkpoint := journal.Checkpoint()
 	if checkpoint != nil && !checkpoint.matches(wt) {
 		return nil, errors.New("the saved removal identifies a different worktree")
@@ -1426,15 +1476,6 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 				return nil, err
 			}
 			defer held.close()
-			// This count is final: the index lock excludes every other deletion of
-			// LeapMux until the branch is gone.
-			loss, err := readCommitLoss(ctx, repository, checkpoint.Branch, checkpoint.Commit)
-			if err != nil {
-				return nil, err
-			}
-			if loss != nil && !journal.AcceptsCommitLoss(*loss) {
-				return nil, &commitLossError{*loss}
-			}
 			observation, err := svc.verifyFinalWorktreeContainment(ctx, wt.WorktreePath, excluded)
 			if err != nil {
 				return nil, err
@@ -1455,8 +1496,15 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 					return nil, &lateRemovalRefusal{message: message, detail: strings.Join(formatWorktreeForceReasons(policy.forceReasons), "; ")}
 				}
 			}
-			// The inventory and status checks can wait on external processes.
-			// Confirm the operation marker and attachment after those waits.
+			// Other refs can disappear while inventory and status run.
+			loss, err := readCommitLoss(ctx, repository, checkpoint.Branch, checkpoint.Commit)
+			if err != nil {
+				return nil, err
+			}
+			if loss != nil && !journal.AcceptsCommitLoss(*loss) {
+				return nil, &commitLossError{*loss}
+			}
+			// Recheck the operation marker and attachment before invoking Git.
 			final, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
 			if err != nil {
 				return nil, err
@@ -1464,7 +1512,7 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 			if final.BranchName != checkpoint.Branch || final.HeadSHA != checkpoint.Commit {
 				return nil, errSelectedWorktreeChanged
 			}
-			if err := errors.Join(held.verify(), common.Verify()); err != nil {
+			if err := errors.Join(held.verify(), common.Verify(), originalDestination.verify()); err != nil {
 				return nil, err
 			}
 			removeErr = repository.Run(ctx, removeArgs...)
@@ -1629,7 +1677,7 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		}
 		defer releaseRemovalIdentityBestEffort(identity)
 		journal := &memoryWorktreeRemovalJournal{identity: identity, forceRemoval: force, acceptsAnyCommitLoss: force}
-		if _, err := svc.removeWorktreeFromDiskRecordedLocked(bgCtx(), wt, journal, worktreeRemoveArgs(wt.WorktreePath, force), created.startup.key, false); err != nil {
+		if _, err := svc.removeWorktreeFromDiskRecordedLocked(bgCtx(), wt, journal, worktreeRemoveArgs(wt.WorktreePath, force), created.startup.key, false, created.destinationGuards); err != nil {
 			slog.Warn("confirmed created-worktree removal failed", "worktree_path", created.WorktreePath, "error", err)
 		}
 	case keepWorktreeOnClose:
@@ -1693,7 +1741,7 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		return
 	}
 	info := verdict.info
-	if !pathutil.SamePath(info.CommonDir, r.RepoGitDir) || info.BranchName != r.BranchName || info.HeadSHA != r.initialBranchCommit {
+	if info.CommonDir != r.RepoGitDir || info.BranchName != r.BranchName || info.HeadSHA != r.initialBranchCommit {
 		preserve("repository, branch or commit changed after creation", nil)
 		return
 	}
@@ -1746,7 +1794,7 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("a lifecycle interruption owns the decision", nil)
 		return
 	}
-	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, false), r.startup.key, false); err != nil {
+	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, false), r.startup.key, false, r.destinationGuards); err != nil {
 		preserve("native removal did not complete", err)
 	}
 }
@@ -1759,7 +1807,7 @@ func (svc *Service) createdWorktreeRecord(ctx context.Context, r rollbackWorktre
 	if err != nil {
 		return db.Worktree{}, err
 	}
-	if stored.DeletedAt.Valid || !pathutil.SamePath(stored.WorktreePath, r.WorktreePath) || !pathutil.SamePath(stored.RepoGitDir, r.RepoGitDir) {
+	if stored.DeletedAt.Valid || stored.WorktreePath != r.WorktreePath || stored.RepoGitDir != r.RepoGitDir {
 		return db.Worktree{}, errors.New("the created worktree tracking identity changed")
 	}
 	return stored, nil
@@ -1773,7 +1821,7 @@ func (svc *Service) rollbackCreatedBranch(r rollbackBranch) {
 		return
 	}
 	current, err := queryGitPathInfo(ctx, r.WorkingDir)
-	if err != nil || !pathutil.SamePath(current.CommonDir, r.RepoGitDir) {
+	if err != nil || current.CommonDir != r.RepoGitDir {
 		slog.Warn("branch rollback refused a changed or unreadable repository", "working_dir", r.WorkingDir, "error", err)
 		return
 	}

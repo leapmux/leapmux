@@ -227,3 +227,72 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 		})
 	}
 }
+
+func TestCreationCheckpointLaunchesFromFullWorktreeCopyAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx := creationOutcomeContext(t)
+	hub := newRecoveryPublicationHub(t)
+	directory, repository := t.TempDir(), canonicalRepoDir(t)
+	databasePath := filepath.Join(directory, "worker.db")
+	oldDatabase := openRecoveryDatabase(t, databasePath)
+	old, _ := newRecoveryService(t, hub.config(oldDatabase, directory))
+	setup := createWorktreeSetup("restored-checkpoint", "")
+	plan, err := old.validateGitMode(ctx, repository, setup)
+	require.NoError(t, err)
+	startup, err := old.prepareCreationStartup(ctx, plan)
+	require.NoError(t, err)
+	intent := hub.intent("restored-checkpoint")
+	request := &leapmuxv1.OpenAgentRequest{Creation: intent, WorkingDir: repository, GitSetup: setup}
+	op := seedRecoveryCreation(t, old, recoveryCreationSeed{
+		request: request, publication: &leapmuxv1.TabPublication{Creation: intent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		runtime: &agentCreationRuntime{Startup: startup}, state: creationPublished,
+		write: func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+			return q.CreateAgent(ctx, db.CreateAgentParams{
+				ID: intent.TabId, WorkingDir: plan.PlannedWorkingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+				Title: "Saved checkout", Options: "{}",
+			})
+		},
+	})
+	result, err := op.runCreationPhase0(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.WorktreeID)
+	require.NotNil(t, result.Rollback.CreatedWorktree)
+	result.Rollback.CreatedWorktree.destinationGuards.close()
+	saved, err := old.Queries.GetTabCreation(ctx, op.dbKey())
+	require.NoError(t, err)
+	inputs, err := decodeCreationRecoveryInputs(saved.RuntimePayload)
+	require.NoError(t, err)
+	var runtime agentCreationRuntime
+	require.NoError(t, json.Unmarshal(inputs.Runtime, &runtime))
+	checkpoint := runtime.Startup.Result
+	require.NotNil(t, checkpoint)
+	require.Equal(t, result.WorktreeID, checkpoint.WorktreeID)
+	require.NotNil(t, checkpoint.CreatedGitIdentity)
+	old.Shutdown()
+	require.NoError(t, oldDatabase.Close())
+
+	replaceGitDirectory(t, checkpoint.WorkingDir)
+	// Copy the repository's complete administrative directory, including the
+	// linked checkout's registration and its backlink to the original path.
+	replaceGitDirectory(t, checkpoint.CreatedGitIdentity.CommonDir)
+	fresh, _ := newRecoveryService(t, hub.config(openRecoveryDatabase(t, databasePath), directory))
+	started := make(chan string, 1)
+	fresh.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		started <- opts.WorkingDir
+		return nil, errors.New("test failure after restoring startup")
+	}
+	require.Empty(t, run(t, checkpoint.WorkingDir, "git", "status", "--porcelain"))
+	require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+	fresh.AgentStartup.WaitForInFlight()
+	require.Len(t, started, 1)
+	require.Equal(t, checkpoint.WorkingDir, <-started)
+	resource, err := fresh.Queries.GetAgentByID(ctx, intent.TabId)
+	require.NoError(t, err)
+	require.Contains(t, resource.StartupError, "test failure after restoring startup")
+	// A failed launch of the clean restored checkout acquired no rollback rights.
+	tracked, err := fresh.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: intent.TabId})
+	require.NoError(t, err)
+	require.Equal(t, checkpoint.WorktreeID, tracked.ID)
+	require.FileExists(t, filepath.Join(checkpoint.WorkingDir, ".git"))
+	require.True(t, localBranchExists(t, repository, plan.BranchName))
+}

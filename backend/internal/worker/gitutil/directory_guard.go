@@ -33,7 +33,7 @@ func OpenDirectoryGuard(path string) (*DirectoryGuard, error) {
 	return &DirectoryGuard{file: f, inputPath: path, path: native}, nil
 }
 
-// DirectoryFilePath reads the current native path of an open directory.
+// DirectoryFilePath reads the current native path of an open file or directory.
 // Control keeps a concurrent close from recycling the descriptor during lookup.
 func DirectoryFilePath(file *os.File) (string, error) {
 	conn, err := file.SyscallConn()
@@ -45,11 +45,15 @@ func DirectoryFilePath(file *os.File) (string, error) {
 	if err := conn.Control(func(fd uintptr) { path, lookupErr = directoryFilePath(fd) }); err != nil {
 		return "", err
 	}
+	return checkedDirectoryFilePath(path, lookupErr)
+}
+
+func checkedDirectoryFilePath(path string, lookupErr error) (string, error) {
 	if lookupErr != nil {
-		return "", fmt.Errorf("%w: %w", errNativePathUnavailable, lookupErr)
+		return "", lookupErr
 	}
 	if !filepath.IsAbs(path) {
-		return "", errNativePathUnavailable
+		return "", fmt.Errorf("native path is not absolute: %q", path)
 	}
 	return path, nil
 }

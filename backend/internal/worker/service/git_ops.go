@@ -512,9 +512,8 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		forceReasons    []worktreeForceReason
 		response        leapmuxv1.RemoveGitWorktreeResponse
 	)
-	// The live identity/lock re-check, the count of lost commits, the removal,
-	// and the branch deletion run under one index lock, so the state verified
-	// here is the state removed.
+	// Hold the index lock from the live check through branch cleanup to
+	// serialize these steps with other LeapMux Git mutations.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
 		wt := db.Worktree{WorktreePath: paths.Path, RepoRoot: info.RepoRoot, RepoGitDir: paths.CommonDir}
 		if svc.confirmWorktreeAbsent(ctx, wt, common) {
@@ -541,9 +540,25 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			preconditionErr = errors.New(lockReason)
 			return nil
 		}
-		repository := gitutil.Repository{GitDir: liveInfo.CommonDir}
-		if !r.GetForce() && !keepsCommits(liveInfo) {
-			loss, lossErr := readCommitLoss(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
+		if _, err := svc.verifyFinalWorktreeContainment(ctx, paths.Path, ownedTabKey{}); err != nil {
+			preconditionErr = err
+			return nil
+		}
+		// The inventory can wait on external processes. Recheck the attachment
+		// and tip before deciding which commits this operation could remove.
+		finalInfo, probeErr := queryGitPathInfo(ctx, paths.Path)
+		if probeErr != nil {
+			internalErr = probeErr
+			return nil
+		}
+		finalPaths, err := verifiedWorktreePaths(finalInfo)
+		if err != nil || finalPaths != paths || finalInfo.BranchName != liveInfo.BranchName || finalInfo.HeadSHA != liveInfo.HeadSHA {
+			preconditionErr = errSelectedWorktreeChanged
+			return nil
+		}
+		repository := gitutil.Repository{GitDir: finalInfo.CommonDir}
+		if !r.GetForce() && !keepsCommits(finalInfo) {
+			loss, lossErr := readCommitLoss(ctx, repository, finalInfo.BranchName, finalInfo.HeadSHA)
 			if lossErr != nil {
 				internalErr = lossErr
 				return nil
@@ -554,15 +569,11 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			}
 		}
 
-		if _, err := svc.verifyFinalWorktreeContainment(ctx, paths.Path, ownedTabKey{}); err != nil {
-			preconditionErr = err
-			return nil
-		}
 		if err := errors.Join(common.Verify(), guards.verify()); err != nil {
 			preconditionErr = err
 			return nil
 		}
-		if removeErr := repository.Run(ctx, worktreeRemoveArgs(liveInfo.TopLevel, r.GetForce())...); removeErr != nil {
+		if removeErr := repository.Run(ctx, worktreeRemoveArgs(finalInfo.TopLevel, r.GetForce())...); removeErr != nil {
 
 			if !svc.confirmWorktreeAbsent(ctx, wt, common) {
 				msg := removeErr.Error()
@@ -577,10 +588,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 				internalErr = errors.New(msg)
 				return nil
 			}
-			if liveInfo.BranchName == "" {
-				response.DetachedHeadCommit = liveInfo.HeadSHA
+			if finalInfo.BranchName == "" {
+				response.DetachedHeadCommit = finalInfo.HeadSHA
 			} else if !r.GetKeepBranch() {
-				response.BranchCleanup = observeRemovedWorktreeBranch(ctx, common, worktreeRemovalCheckpoint{Branch: liveInfo.BranchName, Commit: liveInfo.HeadSHA}, branchKeptUnconfirmed)
+				response.BranchCleanup = observeRemovedWorktreeBranch(ctx, common, worktreeRemovalCheckpoint{Branch: finalInfo.BranchName, Commit: finalInfo.HeadSHA}, branchKeptUnconfirmed)
 			}
 			return nil
 		}
@@ -598,10 +609,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 
 		// The deletion uses the commit that the removal read, so a branch that
 		// moved stays. A kept branch is reported, not a failed RPC.
-		if liveInfo.BranchName == "" {
-			response.DetachedHeadCommit = liveInfo.HeadSHA
+		if finalInfo.BranchName == "" {
+			response.DetachedHeadCommit = finalInfo.HeadSHA
 		} else if !r.GetKeepBranch() {
-			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, liveInfo.BranchName, liveInfo.HeadSHA)
+			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, common, finalInfo.BranchName, finalInfo.HeadSHA)
 		}
 		return nil
 	})

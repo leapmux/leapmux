@@ -347,6 +347,7 @@ func TestScratchRestartAndWorkspaceRetention(t *testing.T) {
 	require.NoError(t, old.verifyScratchFolder(ctx, hub.owner, before.ScratchID, before.WorkingDir))
 	old.Shutdown()
 	require.NoError(t, oldDatabase.Close())
+	replaceGitDirectory(t, before.WorkingDir)
 
 	database := openRecoveryDatabase(t, databasePath)
 	var raw []byte

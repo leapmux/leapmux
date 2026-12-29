@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -130,23 +129,20 @@ func TestContainmentProtectsExternalRegistration(t *testing.T) {
 
 func TestWorktreeDirectoryMatchesCaseSibling(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows case-sensitive directories only")
-	}
+	repo, first, second := windowsCaseSiblingWorktrees(t)
 	svc, _, _ := setupTestService(t)
-	repo := initRepo(t)
-	parent := t.TempDir()
-	first, second := filepath.Join(parent, "Upper"), filepath.Join(parent, "upper")
-	run(t, repo, "git", "worktree", "add", "-b", "one", first)
-	if _, err := os.Stat(second); err == nil {
-		t.Skip("case-insensitive filesystem")
-	}
-	run(t, repo, "git", "worktree", "add", "-b", "two", second)
 	createAgentForPath(t, svc, "other", second)
 	wt, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{ID: "first", WorktreePath: first, RepoRoot: repo, RepoGitDir: filepath.Join(repo, ".git"), BranchName: "one"})
 	require.NoError(t, err)
 	svc.backfillWorktreeLinks(t.Context(), wt)
-	registerQuakeShell(t, svc, "other-shell", second)
+	shellDir := filepath.Join(second, "shell")
+	require.NoError(t, os.Mkdir(shellDir, 0700))
+	registerQuakeShell(t, svc, "other-shell", shellDir)
+	unused, byDir, err := unusedQuakeTerminals(t.Context(), svc.Queries, svc.QuakeTerminals.ListOpen)
+	require.NoError(t, err)
+	require.Len(t, unused, 1)
+	require.Equal(t, "other-shell", unused[0].ID)
+	require.Empty(t, byDir[shellDir])
 	listed, err := svc.inspectWorktreeLiveTabs(t.Context(), svc.RegisteredBy(), first)
 	require.NoError(t, err)
 	require.Empty(t, listed.LiveTabs)

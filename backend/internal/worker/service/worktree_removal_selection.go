@@ -21,7 +21,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -509,9 +508,9 @@ func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
 	}
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		p := entry.GetPath()
-		if !validAbsolutePath(p) {
-			return nil, errors.New("the worktree path from Git is invalid")
+		p, err := gitWorktreeInventoryPath(entry)
+		if err != nil {
+			return nil, err
 		}
 		paths = append(paths, p)
 	}
@@ -887,7 +886,7 @@ func (svc *Service) retireRemovedCheckoutTracking(ctx context.Context, info *git
 	if _, err := os.Lstat(info.TopLevel); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("the worktree path changed before tracking cleanup")
 	}
-	if tracked.BranchName != info.BranchName || !pathutil.SamePath(tracked.RepoGitDir, info.CommonDir) {
+	if tracked.BranchName != info.BranchName || tracked.RepoGitDir != info.CommonDir {
 		return errors.New("the tracking row refers to a different worktree")
 	}
 	if svc.beforeReviewedTrackingRetirementFn != nil {
@@ -929,9 +928,9 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	response := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: true, WorktreePath: info.TopLevel, BranchName: branchOrShortSHA(info),
 	}
-	tracked, err := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(info.TopLevel))
+	tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
 	if err == nil {
-		if pathutil.SamePath(tracked.RepoGitDir, info.CommonDir) && tracked.BranchName == info.BranchName {
+		if tracked.RepoGitDir == info.CommonDir && tracked.BranchName == info.BranchName {
 			response.WorktreeId = tracked.ID
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {

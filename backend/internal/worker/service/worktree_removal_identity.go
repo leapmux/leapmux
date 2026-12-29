@@ -27,18 +27,20 @@ type worktreeRemovalIdentity struct {
 	Selection *selectedWorktreeIdentity `json:",omitempty"`
 }
 
-func readRemovalWorktree(ctx context.Context, wt db.Worktree) (*gitPathInfo, error) {
+func openRemovalWorktree(ctx context.Context, wt db.Worktree) (*gitPathInfo, *markerDirectory, error) {
 	info, err := queryGitPathInfo(ctx, wt.WorktreePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.IsWorktree || wt.WorktreePath != info.TopLevel || wt.RepoGitDir != info.CommonDir {
-		return nil, errors.New("the removal target is no longer the tracked linked worktree")
+		return nil, nil, errors.New("the removal target is no longer the tracked linked worktree")
 	}
-	if _, err := verifiedWorktreePaths(info); err != nil {
-		return nil, err
+	paths := checkoutPaths{Path: info.TopLevel, CommonDir: info.CommonDir, GitDir: info.GitDir}
+	admin, err := paths.openAdmin()
+	if err != nil {
+		return nil, nil, errors.Join(errSelectedWorktreeChanged, err)
 	}
-	return info, nil
+	return info, admin, nil
 }
 
 const removalMarkerPrefix = "removal-"
@@ -71,20 +73,16 @@ func (svc *Service) captureWorktreeRemovalIdentityLocked(ctx context.Context, wt
 	if selection != nil && (selection.Path != wt.WorktreePath || selection.CommonDir != wt.RepoGitDir) {
 		return nil, errSelectedWorktreeChanged
 	}
-	info, err := readRemovalWorktree(ctx, wt)
+	info, admin, err := openRemovalWorktree(ctx, wt)
 	if err != nil {
 		return nil, err
 	}
+	defer admin.close()
 	if selection != nil {
 		if err := selection.verify(info, true); err != nil {
 			return nil, err
 		}
 	}
-	admin, err := openWorktreeAdmin(info.CommonDir, info.GitDir)
-	if err != nil {
-		return nil, err
-	}
-	defer admin.close()
 	identity := &worktreeRemovalIdentity{GitDir: info.GitDir, MarkerName: newRemovalMarkerName(wt, key), Token: id.Generate(), Selection: selection}
 	if _, err := publishWorktreeMarker(admin, identity.MarkerName, identity.Token, false); err != nil {
 		return nil, err
@@ -142,37 +140,44 @@ func releaseRemovalIdentityBestEffort(identity *worktreeRemovalIdentity) {
 }
 
 func readVerifiedRemovalWorktree(ctx context.Context, wt db.Worktree, identity *worktreeRemovalIdentity) (*gitPathInfo, error) {
+	return readVerifiedRemovalWorktreeWithMarkers(ctx, wt, identity, openWorktreeMarkers)
+}
+
+func readVerifiedRemovalWorktreeWithMarkers(ctx context.Context, wt db.Worktree, identity *worktreeRemovalIdentity, openMarkers func(*markerDirectory) (*markerDirectory, error)) (*gitPathInfo, error) {
 	if err := validateRemovalIdentity(identity); err != nil {
 		return nil, err
 	}
-	info, err := readRemovalWorktree(ctx, wt)
-	if err != nil {
-		return nil, err
-	}
-	if identity.Selection != nil {
-		if err := identity.Selection.verify(info, true); err != nil {
-			return nil, err
-		}
-	}
-	if info.GitDir != identity.GitDir {
-		return nil, errors.New("the worktree administrative directory changed before removal")
-	}
-	admin, err := openWorktreeAdmin(info.CommonDir, identity.GitDir)
+	info, admin, err := openRemovalWorktree(ctx, wt)
 	if err != nil {
 		return nil, err
 	}
 	defer admin.close()
-	markers, err := openWorktreeMarkers(admin)
+	paths := checkoutPaths{Path: info.TopLevel, CommonDir: info.CommonDir, GitDir: info.GitDir}
+	if identity.Selection != nil && identity.Selection.paths() != paths {
+		return nil, errSelectedWorktreeChanged
+	}
+	if info.GitDir != identity.GitDir {
+		return nil, errors.New("the worktree administrative directory changed before removal")
+	}
+	markers, err := openMarkers(admin)
 	if err != nil {
 		return nil, err
 	}
 	defer markers.close()
+	if selection := identity.Selection; selection != nil {
+		if err := verifyWorktreeRegistrationMarker(markers, selection.RegistrationToken); err != nil {
+			return nil, err
+		}
+	}
 	token, err := readDirectoryMarker(markers, identity.MarkerName)
 	if err != nil {
 		return nil, fmt.Errorf("validate the original worktree removal marker: %w", err)
 	}
 	if token != identity.Token {
 		return nil, errors.New("the worktree removal marker changed")
+	}
+	if err := markers.verify(); err != nil {
+		return nil, errors.Join(errSelectedWorktreeChanged, err)
 	}
 	return info, nil
 }

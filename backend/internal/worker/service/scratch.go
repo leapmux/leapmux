@@ -149,7 +149,7 @@ func openScratchBase(base, expected string) (*markerDirectory, error) {
 }
 
 func (svc *Service) createScratchFolder(ctx context.Context, owner userid.UserID) (*scratchAllocation, error) {
-	return svc.createScratchWithHooks(ctx, owner, nil)
+	return svc.createScratchWithHooks(ctx, owner, svc.scratchMarkerHooks)
 }
 
 func (svc *Service) createScratchWithHooks(ctx context.Context, owner userid.UserID, hooks *markerHooks) (*scratchAllocation, error) {
@@ -229,10 +229,11 @@ func (svc *Service) prepareScratchBase(ctx context.Context, owner *workerOwner, 
 			return nil, "", err
 		}
 	}
-	token, err := readDirectoryMarker(root, scratchBaseMarker)
+	// No saved or cached proof confirms an existing base's file barrier.
+	token, err := readScratchBaseMarker(root, expected == "")
 	if err != nil || expected != "" && token != expected {
 		root.close()
-		return nil, "", errScratchBaseChanged
+		return nil, "", errors.Join(errScratchBaseChanged, err)
 	}
 	if svc.scratchBaseToken == "" {
 		// Reconfirm an interrupted first publication before using its evidence.
@@ -249,6 +250,28 @@ func (svc *Service) prepareScratchBase(ctx context.Context, owner *workerOwner, 
 	}
 	svc.scratchBaseToken = token
 	return root, token, nil
+}
+
+func readScratchBaseMarker(root *markerDirectory, ensureDurable bool) (string, error) {
+	if !ensureDurable {
+		return readDirectoryMarker(root, scratchBaseMarker)
+	}
+	marker, err := root.openMarker(scratchBaseMarker)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = marker.Close() }()
+	token, err := readMarkerToken(marker)
+	if err != nil {
+		return "", err
+	}
+	if err := root.syncMarkerFile(marker, scratchBaseMarker); err != nil {
+		return "", err
+	}
+	if err := root.verify(); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func allocateScratch(root *markerDirectory, baseToken, user string) (*scratchAllocation, error) {
@@ -309,7 +332,7 @@ func guardScratchDirectory(d *markerDirectory) (*gitutil.DirectoryGuard, error) 
 	}
 	if err = d.verify(); err != nil || guard.Path() != d.path {
 		_ = guard.Close()
-		return nil, errors.New("the new Scratch directory moved")
+		return nil, errors.New("the Scratch directory moved")
 	}
 	return guard, nil
 }
@@ -442,6 +465,75 @@ func (a *scratchAllocation) removeScratchToken(meta *markerDirectory) error {
 		return err
 	}
 	return meta.sync()
+}
+
+// takeLaunchGuards transfers the original allocation handles after its row
+// commits and the allocation can no longer roll back.
+func (a *scratchAllocation) takeLaunchGuards() *directoryGuards {
+	guards := scratchLaunchGuards(a.childGuard, a.metadataGuard)
+	a.childGuard, a.metadataGuard = nil, nil
+	return guards
+}
+
+func scratchLaunchGuards(child, metadata *gitutil.DirectoryGuard) *directoryGuards {
+	return &directoryGuards{handles: map[string]*gitutil.DirectoryGuard{
+		child.Path():    child,
+		metadata.Path(): metadata,
+	}}
+}
+
+// A retained folder can be restored before admission. Keep handles to both
+// directories across the saved token check and up to process dispatch.
+func (svc *Service) guardScratchFolder(ctx context.Context, owner userid.UserID, scratchID, path string) (*directoryGuards, error) {
+	if !id.IsGenerated(scratchID) {
+		return nil, errors.New("invalid Scratch folder ID")
+	}
+	base, err := svc.scratchBase()
+	if err != nil {
+		return nil, err
+	}
+	if path != filepath.Join(base, scratchID) {
+		return nil, errors.New("the Scratch folder moved or was replaced")
+	}
+	guards, err := openScratchLaunchGuards(base, scratchID)
+	if err != nil {
+		return nil, fmt.Errorf("the Scratch folder moved or was replaced: %w", err)
+	}
+	if err := errors.Join(svc.verifyScratchFolder(ctx, owner, scratchID, path), guards.verify()); err != nil {
+		guards.close()
+		return nil, err
+	}
+	return guards, nil
+}
+
+func openScratchLaunchGuards(base, scratchID string) (*directoryGuards, error) {
+	root, err := openMarkerDirectory(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.close()
+	child, err := root.openChild(scratchID)
+	if err != nil {
+		return nil, err
+	}
+	defer child.close()
+	childGuard, err := guardScratchDirectory(child)
+	if err != nil {
+		return nil, err
+	}
+
+	metadata, err := child.openChild(scratchMetadataDir)
+	if err != nil {
+		_ = childGuard.Close()
+		return nil, err
+	}
+	defer metadata.close()
+	metadataGuard, err := guardScratchDirectory(metadata)
+	if err != nil {
+		_ = childGuard.Close()
+		return nil, err
+	}
+	return scratchLaunchGuards(childGuard, metadataGuard), nil
 }
 
 func (svc *Service) verifyScratchFolder(ctx context.Context, owner userid.UserID, scratchID, path string) error {

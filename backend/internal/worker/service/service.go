@@ -134,10 +134,12 @@ type Service struct {
 	// on. The two are separate seams because they reach different manager entry
 	// points, and only the background one takes a startup permit.
 	startBackgroundAgentFn func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error)
-	startTerminalFn        func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error
+	startTerminalFn        terminalLauncher
 	scanTerminalProcesses  func(context.Context, []string) ([]terminal.TerminalProcesses, error)
 	// commitCreationFn lets tests lose the response after SQLite commits.
 	commitCreationFn func(*sql.Tx) error
+	// scratchMarkerHooks injects failures while an OpenAgent request allocates Scratch.
+	scratchMarkerHooks *markerHooks
 	// beforeAgentCloseTeardownFn holds a close after admission closes in tests.
 	beforeAgentCloseTeardownFn func(string)
 	// beforeAgentRetirementFn holds a close before the subtree transaction in tests.
@@ -1085,10 +1087,6 @@ func New(cfg Config) *Service {
 	})
 	svc.startAgentFn = svc.initialAgentLauncher()
 	svc.startBackgroundAgentFn = svc.Agents.StartBackgroundAgent
-	// startTerminalProcess, not Terminals.StartTerminal: a creation that
-	// resumes a terminal whose stopped shell the manager still holds must
-	// restart it, and StartTerminal refuses an id that the manager holds.
-	svc.startTerminalFn = svc.startTerminalProcess
 	svc.createAgentRecordFn = func(ctx context.Context, q *db.Queries, p db.CreateAgentParams) error { return q.CreateAgent(ctx, p) }
 	svc.getAgentByIDFn = svc.Queries.GetAgentByID
 	svc.sendControlResponseFn = func(agentID string, answer agent.RawInput) error {
@@ -1170,8 +1168,21 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	if err := svc.verifyAgentDirectories(ctx, agentDirectories{WorkingDir: opts.WorkingDir, AdditionalDirs: opts.AdditionalDirs, ScratchID: opts.ScratchID}); err != nil {
 		return nil, err
 	}
-	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, opts.AgentID, opts.WorkingDir); err != nil {
+	selection, err := svc.tabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, opts.AgentID, opts.WorkingDir)
+	if err != nil {
 		return nil, err
+	}
+	if selection != nil {
+		opts.LaunchVerification = &agent.LaunchVerification{
+			GitCommonDir: selection.CommonDir,
+			VerifyDirectories: func() error {
+				return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+			},
+			VerifyWorktree: func(ctx context.Context) error {
+				_, err := selection.read(ctx)
+				return err
+			},
+		}
 	}
 	if err := svc.retireStoppedProcessControls(opts.AgentID); err != nil {
 		return nil, fmt.Errorf("%w: %w", errAgentProcessStartBlocked, notReadyStoreFault(err))
@@ -1209,20 +1220,51 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	return settings, err
 }
 
-// startBackgroundAgent is startAgent for a spawn nobody is waiting on. It is the
-// only path that draws on the manager's startup permit pool, so the boot-time
-// resume sweep cannot start every restorable tab at once while a tab the user
-// opens by hand waits behind it.
-//
-// It has its own test seam. Sharing startAgentFn would let a resume test stub
-// the interactive entry point and then quietly exercise the wrong one, which is
-// exactly the distinction this pair exists to make.
-func (svc *Service) startBackgroundAgent(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-	start := svc.startBackgroundAgentFn
-	if start == nil {
-		start = svc.Agents.StartBackgroundAgent
+// backgroundAgentLauncher starts a process nobody is waiting on. The manager
+// uses its startup permit pool to limit concurrent boot-time resumes.
+func (svc *Service) backgroundAgentLauncher() agentLauncher {
+	if svc.startBackgroundAgentFn != nil {
+		return svc.startBackgroundAgentFn
 	}
-	return svc.startAgentWithTurnReset(ctx, opts, sink, start)
+	return svc.Agents.StartBackgroundAgent
+}
+
+func (svc *Service) guardedAgentLauncher(destination *directoryGuards, start agentLauncher) agentLauncher {
+	return func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		return svc.startAgentWithTurnReset(ctx, opts, sink, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+			if destination != nil {
+				isScratch := opts.ScratchID != ""
+				if err := guardAgentLaunch(&opts, func() error {
+					err := destination.verify()
+					if err != nil && !isScratch {
+						return errors.Join(errSelectedWorktreeChanged, err)
+					}
+					return err
+				}); err != nil {
+					return nil, err
+				}
+			}
+			return start(ctx, opts, sink)
+		})
+	}
+}
+
+// Check before the service launcher seam and carry the same check through
+// the Manager's waits. A launcher that uses the seam may dispatch directly.
+func guardAgentLaunch(opts *agent.Options, verify func() error) error {
+	verification := agent.LaunchVerification{VerifyDirectories: verify}
+	if opts.LaunchVerification != nil {
+		verification = *opts.LaunchVerification
+		verifyRegistration := verification.VerifyDirectories
+		verification.VerifyDirectories = func() error {
+			if err := verify(); err != nil {
+				return err
+			}
+			return verifyRegistration()
+		}
+	}
+	opts.LaunchVerification = &verification
+	return verification.VerifyDirectories()
 }
 
 // restartAgentLocked preserves Manager.RestartAgent's stop-before-start ordering
@@ -1240,33 +1282,45 @@ func (svc *Service) restartAgentLocked(ctx context.Context, opts agent.Options, 
 	return svc.startAgent(ctx, opts, sink)
 }
 
-func (svc *Service) startTerminal(ctx context.Context, opts terminal.Options, outputFn terminal.OutputHandler, exitFn terminal.ExitHandler) error {
-	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir); err != nil {
-		return err
-	}
-	if svc.startTerminalFn != nil {
-		return svc.startTerminalFn(ctx, opts, outputFn, exitFn)
-	}
-	return svc.startTerminalProcess(ctx, opts, outputFn, exitFn)
-}
+type terminalLauncher func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error
 
-// startTerminalProcess restores a stopped incarnation without losing its screen
-// or metadata. Startup admission serializes this with archive and explicit restart.
-func (svc *Service) startTerminalProcess(ctx context.Context, opts terminal.Options, outputFn terminal.OutputHandler, exitFn terminal.ExitHandler) error {
-	if svc.Terminals.HasTerminal(opts.ID) {
-		if svc.Terminals.IsRunning(opts.ID) {
-			return fmt.Errorf("%w: %s", terminal.ErrTerminalStillRunning, opts.ID)
-		}
-		if err := svc.Terminals.WaitForExitContext(ctx, opts.ID); err != nil {
-			return err
-		}
-		row, err := svc.Queries.GetTerminalForRestart(ctx, opts.ID)
+func (svc *Service) startTerminal(ctx context.Context, opts terminal.Options, outputFn terminal.OutputHandler, exitFn terminal.ExitHandler, beforeLaunch func() error) error {
+	start := svc.startTerminalFn
+	if start == nil {
+		var err error
+		start, err = svc.terminalProcessLauncher(ctx, opts.ID)
 		if err != nil {
 			return err
 		}
-		return svc.Terminals.RestartTerminal(ctx, opts, row.ScreenLength.Int64, outputFn, exitFn)
 	}
-	return svc.Terminals.StartTerminal(ctx, opts, outputFn, exitFn)
+	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir); err != nil {
+		return err
+	}
+	if err := beforeLaunch(); err != nil {
+		return err
+	}
+	return start(ctx, opts, outputFn, exitFn)
+}
+
+// Restore a stopped shell without losing its screen or metadata. Startup
+// admission serializes this preparation with archive and explicit restart.
+func (svc *Service) terminalProcessLauncher(ctx context.Context, terminalID string) (terminalLauncher, error) {
+	if !svc.Terminals.HasTerminal(terminalID) {
+		return svc.Terminals.StartTerminal, nil
+	}
+	if svc.Terminals.IsRunning(terminalID) {
+		return nil, fmt.Errorf("%w: %s", terminal.ErrTerminalStillRunning, terminalID)
+	}
+	if err := svc.Terminals.WaitForExitContext(ctx, terminalID); err != nil {
+		return nil, err
+	}
+	row, err := svc.Queries.GetTerminalForRestart(ctx, terminalID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, opts terminal.Options, outputFn terminal.OutputHandler, exitFn terminal.ExitHandler) error {
+		return svc.Terminals.RestartTerminal(ctx, opts, row.ScreenLength.Int64, outputFn, exitFn)
+	}, nil
 }
 
 func (svc *Service) createAgentRecord(ctx context.Context, params db.CreateAgentParams) error {

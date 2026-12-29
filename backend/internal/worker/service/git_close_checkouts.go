@@ -11,7 +11,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -381,10 +380,10 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			row.Disposition = checkoutInUse
 			return
 		}
-		tracked, err := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(info.TopLevel))
+		tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
 		switch {
 		case err == nil:
-			if pathutil.SamePath(tracked.RepoGitDir, info.CommonDir) && tracked.BranchName == info.BranchName {
+			if tracked.RepoGitDir == info.CommonDir && tracked.BranchName == info.BranchName {
 				row.WorktreeId = tracked.ID
 			}
 		case !errors.Is(err, sql.ErrNoRows):

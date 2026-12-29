@@ -40,7 +40,7 @@ func ProbeRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 		return unresolved, nil
 	}
 	probe, err := inspectRepositoryFilesystem(ctx, func(scanCtx context.Context) (RepositoryProbe, error) {
-		return scanRepository(scanCtx, dir)
+		return scanRepository(scanCtx, dir, repositoryMarkerPresent)
 	})
 	if errors.Is(err, errRepositoryScanBusy) {
 		return unresolved, nil
@@ -51,8 +51,12 @@ func ProbeRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 // SameRepositoryDirectory checks directory identity for alternate spellings
 // on a case-insensitive filesystem.
 func SameRepositoryDirectory(ctx context.Context, first, second string) (bool, error) {
+	return sameRepositoryDirectory(ctx, first, second, OpenDirectoryGuard)
+}
+
+func sameRepositoryDirectory(ctx context.Context, first, second string, open func(string) (*DirectoryGuard, error)) (bool, error) {
 	return inspectRepositoryFilesystem(ctx, func(ctx context.Context) (bool, error) {
-		a, err := OpenDirectoryGuard(first)
+		a, err := open(first)
 		if err != nil {
 			return false, err
 		}
@@ -60,7 +64,7 @@ func SameRepositoryDirectory(ctx context.Context, first, second string) (bool, e
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		b, err := OpenDirectoryGuard(second)
+		b, err := open(second)
 		if err != nil {
 			return false, err
 		}
@@ -69,6 +73,9 @@ func SameRepositoryDirectory(ctx context.Context, first, second string) (bool, e
 			return false, nil
 		}
 		if err := a.Verify(); err != nil {
+			return false, err
+		}
+		if err := b.Verify(); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -116,7 +123,7 @@ func repositoryScanError(ctx context.Context) error {
 	return errRepositoryScanTimedOut
 }
 
-func scanRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
+func scanRepository(ctx context.Context, dir string, markerPresent func(string) (bool, error)) (RepositoryProbe, error) {
 	if err := ctx.Err(); err != nil {
 		return RepositoryProbe{}, err
 	}
@@ -146,7 +153,7 @@ func scanRepository(ctx context.Context, dir string) (RepositoryProbe, error) {
 		if err := ctx.Err(); err != nil {
 			return RepositoryProbe{}, err
 		}
-		present, err := repositoryMarkerPresent(ancestor)
+		present, err := markerPresent(ancestor)
 		if err != nil || present {
 			return probe, err
 		}

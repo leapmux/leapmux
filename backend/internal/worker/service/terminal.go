@@ -1064,28 +1064,28 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		opts.Rows = rows
 	}
 
-	startErr := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx)
-	if startErr == nil {
-		startErr = h.launchDirectories.verify()
-	}
-	if startErr == nil && gm.CreatedDirectory != nil {
-		startErr = gm.CreatedDirectory.verify(opts.WorkingDir)
-	}
-	if startErr == nil {
-		startErr = svc.verifyCreatedGitBeforeLaunch(ctx, gm)
-		if startErr != nil {
-			gm.Rollback.CreatedWorktree = nil
+	startErr := svc.startTerminal(ctx, opts, outputFn, exitFn, func() error {
+		if err := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx); err != nil {
+			return err
 		}
-	}
-	if startErr == nil {
+		if gm.CreatedDirectory != nil {
+			if err := gm.CreatedDirectory.verify(opts.WorkingDir); err != nil {
+				return err
+			}
+		}
+		if err := svc.verifyCreatedGitBeforeLaunch(ctx, gm); err != nil {
+			gm.Rollback.CreatedWorktree = nil
+			return err
+		}
+		if err := h.launchDirectories.verify(); err != nil {
+			return err
+		}
 		if err := h.destinationGuards.verify(); err != nil {
 			gm.Rollback.CreatedWorktree = nil
-			startErr = errors.Join(errSelectedWorktreeChanged, err)
+			return errors.Join(errSelectedWorktreeChanged, err)
 		}
-	}
-	if startErr == nil {
-		startErr = svc.startTerminal(ctx, opts, outputFn, exitFn)
-	}
+		return nil
+	})
 
 	closedDuringSpawn, archivedDuringSpawn := svc.readInitialTerminalMetadata(terminalID, spawnInfo.IsQuake, startErr == nil)
 	switch svc.TerminalStartup.interruptionOf(h, closedDuringSpawn, archivedDuringSpawn) {

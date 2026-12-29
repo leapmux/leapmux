@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,14 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testGitSelection is the smallest payload the store accepts: an owner and a path.
+// testGitSelection supplies the owner and path and can track review release.
 type testGitSelection struct {
 	owner    userid.UserID
 	path     string
 	releases *atomic.Int32
+	guards   *directoryGuards
 }
 
 func (s testGitSelection) releaseReview() {
+	s.guards.close()
 	if s.releases != nil {
 		s.releases.Add(1)
 	}
@@ -213,16 +216,34 @@ func TestReviewGuardRelease(t *testing.T) {
 			store := reviewedGitSelections[testGitSelection]{clock: clock}
 			var releases atomic.Int32
 			owner := userid.MustNew("owner")
-			sel := testGitSelection{owner: owner, path: "/checkout", releases: &releases}
+			path, err := nativeDirectory(t.TempDir())
+			require.NoError(t, err)
+			guards, err := guardDirectories(path)
+			require.NoError(t, err)
+			t.Cleanup(guards.close)
+			sel := testGitSelection{owner: owner, path: path, releases: &releases, guards: guards}
 			now := clock.Now()
 			token := store.put(sel, now)
 			require.NotEmpty(t, token)
 			_, ok := store.read(token, owner, "/other", now, true)
 			require.False(t, ok)
-			var readers sync.WaitGroup
-			for range 8 {
-				readers.Go(func() { store.read(token, owner, sel.path, now, false) })
-			}
+
+			borrowed := make(chan error, 1)
+			released := make(chan struct{})
+			resume := sync.OnceFunc(func() { close(released) })
+			defer resume()
+			verified := make(chan error, 1)
+			go func() {
+				selection, ok := store.read(token, owner, sel.path, now, false)
+				if !ok {
+					borrowed <- errors.New("the review is unavailable before release")
+					return
+				}
+				borrowed <- selection.guards.verify()
+				<-released
+				verified <- selection.guards.verify()
+			}()
+			require.NoError(t, testutil.Receive(t, borrowed, "borrowed live review"))
 			switch when {
 			case "consumed":
 				_, ok = store.read(token, owner, sel.path, now, true)
@@ -255,7 +276,8 @@ func TestReviewGuardRelease(t *testing.T) {
 			case "shutdown":
 				store.shutdown()
 			}
-			readers.Wait()
+			resume()
+			require.ErrorIs(t, testutil.Receive(t, verified, "guard verification after release"), errSelectedWorktreeChanged)
 			require.EqualValues(t, 1, releases.Load())
 			store.shutdown()
 			require.EqualValues(t, 1, releases.Load())

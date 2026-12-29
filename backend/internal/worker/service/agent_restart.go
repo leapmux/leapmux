@@ -682,13 +682,13 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 		return reply, err
 	}
 	roots, err := storedAgentDirectories(row)
-	if err == nil {
+	if err == nil && roots.ScratchID == "" {
 		err = svc.verifyAgentDirectories(ctx, roots)
 	}
 	var guards *directoryGuards
 	defer func() { guards.close() }()
 	if err == nil {
-		guards, err = svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, id, roots.WorkingDir)
+		guards, err = svc.guardSavedAgentDestination(ctx, registration.owner, row)
 	}
 	if err == nil {
 		err = svc.checkRestartFile(row, cmp.Or(storedResumeHandle(row), row.FailedResumeHandle))
@@ -816,14 +816,7 @@ func (op *manualRestart) launch() (db.Agent, error) {
 	if opts.Session.IsResume() {
 		opts.ResumeOutput = svc.resumeDecision(op.ctx, op.cancel, op.sink, row)
 	}
-	launch := func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-		return svc.startAgentWithTurnReset(ctx, options, sink, func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-			if err := op.claim.destinationGuards.verify(); err != nil {
-				return nil, errors.Join(errSelectedWorktreeChanged, err)
-			}
-			return svc.agentLauncher()(ctx, options, sink)
-		})
-	}
+	launch := svc.guardedAgentLauncher(op.claim.destinationGuards, svc.agentLauncher())
 	confirmed, _, err := svc.mintAndLaunchReportingStep(op.ctx, "restart", opts, agent.NewProviderServices(op.sink), launch, &op.registration)
 	if err != nil {
 		return row, err

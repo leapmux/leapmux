@@ -163,7 +163,14 @@ func readDirectoryMarker(d *markerDirectory, name string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	return readMarkerToken(file)
+	token, err := readMarkerToken(file)
+	if err != nil {
+		return "", err
+	}
+	if err := d.verify(); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func readMarkerToken(file *os.File) (string, error) {

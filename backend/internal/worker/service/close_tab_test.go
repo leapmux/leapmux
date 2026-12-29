@@ -1193,7 +1193,9 @@ func TestRemoveWorktreeFromDisk_PathMissingButStillListed_ReturnsError(t *testin
 	// The refusal is git's: the worktree and its branch both survive.
 	entries, listErr := listGitWorktrees(context.Background(), repoDir)
 	require.NoError(t, listErr)
-	assert.NotNil(t, worktreeEntryFor(entries, wt.WorktreePath),
+	entry, err := worktreeEntryFor(entries, wt.WorktreePath)
+	require.NoError(t, err)
+	assert.NotNil(t, entry,
 		"git still holds the worktree, which is exactly why the failure must be reported")
 	assert.True(t, localBranchExists(t, repoDir, "rwtfd-missing-locked"))
 
@@ -1849,7 +1851,8 @@ func (checkout checkoutSafetyFixture) assertPreserved(t *testing.T) {
 	entries, err := listGitWorktrees(context.Background(), checkout.repo)
 	require.NoError(t, err)
 	// Git prints forward slashes on Windows. Compare parsed paths through the shared path helper.
-	entry := worktreeEntryFor(entries, checkout.worktree)
+	entry, err := worktreeEntryFor(entries, checkout.worktree)
+	require.NoError(t, err)
 	require.NotNil(t, entry, "Git must retain the worktree registration")
 	assert.False(t, entry.GetLocked(), "preservation must not depend on a Git worktree lock")
 	assert.Equal(t, "safety-branch", entry.GetBranch())

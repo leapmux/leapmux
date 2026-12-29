@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -91,7 +92,78 @@ func TestSameRepositoryDirectoryPaths(t *testing.T) {
 	require.NoError(t, os.Symlink(second, alias))
 	require.NoError(t, os.Mkdir(filepath.Join(second, ".git"), 0700))
 	require.Error(t, guard.Verify())
-	probe, err := ProbeRepository(ctx, alias)
-	require.NoError(t, err)
+}
+
+func TestProbeRepositoryRejectsRetargetingDuringNegativeScan(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(second, ".git"), 0700))
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skip(err)
+	}
+	retargeted := false
+	probe, err := scanRepository(t.Context(), alias, func(dir string) (bool, error) {
+		present, err := repositoryMarkerPresent(dir)
+		if !retargeted {
+			require.NoError(t, err)
+			require.False(t, present)
+			require.NoError(t, os.Remove(alias))
+			require.NoError(t, os.Symlink(second, alias))
+			retargeted = true
+		}
+		return present, err
+	})
+	require.True(t, retargeted)
+	require.ErrorContains(t, err, "recheck Git working directory")
 	require.False(t, probe.Absent)
+	require.DirExists(t, first)
+	fresh, err := ProbeRepository(t.Context(), alias)
+	require.NoError(t, err)
+	require.False(t, fresh.Absent)
+}
+
+func TestDirectoryFilePathLookupErrors(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{os.ErrPermission, os.ErrNotExist, syscall.EIO} {
+		t.Run(err.Error(), func(t *testing.T) {
+			_, got := checkedDirectoryFilePath("", err)
+			require.ErrorIs(t, got, err)
+			require.NotErrorIs(t, got, errNativePathUnavailable)
+		})
+	}
+	_, err := checkedDirectoryFilePath("", errNativePathUnavailable)
+	require.ErrorIs(t, err, errNativePathUnavailable)
+	_, err = checkedDirectoryFilePath("relative", nil)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errNativePathUnavailable)
+}
+
+func TestSameRepositoryDirectoryPathsRejectsRetargetedSecondInput(t *testing.T) {
+	t.Parallel()
+	first, other := t.TempDir(), t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skip(err)
+	}
+	same, err := sameRepositoryDirectory(t.Context(), first, alias, func(path string) (*DirectoryGuard, error) {
+		guard, err := OpenDirectoryGuard(path)
+		if err != nil || path != alias {
+			return guard, err
+		}
+		if err = os.Remove(alias); err == nil {
+			err = os.Symlink(other, alias)
+		}
+		if err != nil {
+			_ = guard.Close()
+			return nil, err
+		}
+		return guard, nil
+	})
+	require.ErrorContains(t, err, "directory changed")
+	require.False(t, same)
+	require.DirExists(t, first)
+	require.DirExists(t, other)
+	same, err = SameRepositoryDirectory(t.Context(), other, alias)
+	require.NoError(t, err)
+	require.True(t, same)
 }

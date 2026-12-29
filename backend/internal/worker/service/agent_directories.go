@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -219,11 +220,9 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			if req.GitSetup != nil || len(req.AdditionalDirs) > 0 {
 				return roots, errors.New("a retained Scratch folder cannot use Git setup or additional directories")
 			}
-			err = svc.verifyScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+			roots.guards, err = svc.guardScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+			return roots, err
 		}
-	}
-	if err != nil {
-		return roots, err
 	}
 	roots.guards = &directoryGuards{}
 	if roots.Selection.Primary != nil {
@@ -236,6 +235,13 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 		roots.guards.close()
 	}
 	return roots, err
+}
+
+func (svc *Service) guardSavedAgentDestination(ctx context.Context, owner userid.UserID, row db.Agent) (*directoryGuards, error) {
+	if row.ScratchID != "" {
+		return svc.guardScratchFolder(ctx, owner, row.ScratchID, row.WorkingDir)
+	}
+	return svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, row.ID, row.WorkingDir)
 }
 
 func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirectories) error {

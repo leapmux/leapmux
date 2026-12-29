@@ -378,3 +378,35 @@ func TestCreatedWorktreeRollbackKeepsReplacement(t *testing.T) {
 	assert.DirExists(t, dir)
 	assert.True(t, localBranchExists(t, repo, "topic"))
 }
+
+func TestConfirmedWorktreeRollbackKeepsCopyMadeDuringRemoval(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	source, destination := &directoryGuards{}, &directoryGuards{}
+	defer source.close()
+	defer destination.close()
+	plan, err := svc.validateLaunchGitMode(t.Context(), repo, createWorktreeSetup("topic", ""), source, destination)
+	require.NoError(t, err)
+	plan.destinationGuards = destination
+	created, err := svc.executeGitMode(t.Context(), plan)
+	require.NoError(t, err)
+	require.NotNil(t, created.Rollback.CreatedWorktree)
+	require.Same(t, destination, created.Rollback.CreatedWorktree.destinationGuards)
+	svc.GitRepos.Stop()
+	original := filepath.Join(t.TempDir(), "original")
+	var replaced bool
+	var copyErr error
+	svc.afterWorktreeBranchProbeFn = func() {
+		replaced = true
+		copyErr = replaceLaunchDirectory(created.WorkingDir, original)
+	}
+
+	svc.rollbackGitModeAfterClose(created, forceRemoveWorktreeOnClose)
+
+	require.True(t, replaced, "the rollback must reach the native removal checks")
+	require.NoError(t, copyErr)
+	require.FileExists(t, filepath.Join(created.WorkingDir, ".git"))
+	require.FileExists(t, filepath.Join(original, ".git"))
+	require.True(t, localBranchExists(t, repo, "topic"))
+}

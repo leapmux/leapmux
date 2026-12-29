@@ -8,7 +8,8 @@ import (
 )
 
 func checkReparseDirectory(attrs uint32, tag uint32) error {
-	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag != windows.IO_REPARSE_TAG_SYMLINK {
+	const reparseDirectory = windows.FILE_ATTRIBUTE_REPARSE_POINT | windows.FILE_ATTRIBUTE_DIRECTORY
+	if attrs&reparseDirectory == reparseDirectory && tag != windows.IO_REPARSE_TAG_SYMLINK {
 		return errCheckoutBoundary
 	}
 	return nil

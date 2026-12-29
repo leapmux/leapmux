@@ -276,9 +276,7 @@ func TestCreationCancellation_ReleasesMarkerAfterRefusedRemoval(t *testing.T) {
 			svc, _, _ := setupTestService(t)
 			repo := initRepo(t)
 			worktree := createWorktreeForTest(t, svc, repo, "kept-marker")
-			tracked, err := svc.Queries.GetWorktreeByID(t.Context(), worktree.WorktreeID)
-			require.NoError(t, err)
-			info, err := readRemovalWorktree(t.Context(), tracked)
+			info, err := queryGitPathInfo(t.Context(), worktree.WorkingDir)
 			require.NoError(t, err)
 			run(t, repo, "git", "worktree", "lock", worktree.WorkingDir)
 			row := savedPayloadCancellation(t, svc, worktree.WorkingDir)
@@ -381,9 +379,7 @@ func TestCreationCancellation_ReleasesUnpublishedMarkerAfterPrepareWriteFailure(
 	repo := initRepo(t)
 	worktree := createWorktreeForTest(t, svc, repo, "prepare-write-failure")
 	row := savedPayloadCancellation(t, svc, worktree.WorkingDir)
-	tracked, err := svc.Queries.GetWorktreeByID(t.Context(), worktree.WorktreeID)
-	require.NoError(t, err)
-	info, err := readRemovalWorktree(t.Context(), tracked)
+	info, err := queryGitPathInfo(t.Context(), worktree.WorkingDir)
 	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_prepared BEFORE UPDATE OF cancel_progress_payload ON tab_creations BEGIN SELECT RAISE(ABORT, 'save prepared failed'); END`)
 	require.NoError(t, err)
@@ -805,12 +801,37 @@ func nativeRemovalFixture(t *testing.T) (*Service, db.Worktree, *gitPathInfo, ow
 	return svc, wt, info, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "native", "user-1")
 }
 
+func TestWorktreeRemovalRequiresBothMarkersInOneDirectory(t *testing.T) {
+	t.Parallel()
+	svc, wt, info, key := nativeRemovalFixture(t)
+	selection, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	identity, err := svc.captureWorktreeRemovalIdentity(t.Context(), wt, key)
+	require.NoError(t, err)
+	identity.Selection = &selection
+
+	marker := removalMarkerPathForTest(t, identity)
+	markerDir := filepath.Dir(marker)
+	replacement := markerDir + "-replacement"
+	require.NoError(t, os.Mkdir(replacement, 0700))
+	require.NoError(t, os.Rename(marker, filepath.Join(replacement, identity.MarkerName)))
+	_, err = readVerifiedRemovalWorktreeWithMarkers(t.Context(), wt, identity, func(admin *markerDirectory) (*markerDirectory, error) {
+		require.NoError(t, os.Rename(markerDir, markerDir+"-original"))
+		require.NoError(t, os.Rename(replacement, markerDir))
+		return openWorktreeMarkers(admin)
+	})
+	require.ErrorIs(t, err, errSelectedWorktreeChanged)
+	require.DirExists(t, wt.WorktreePath)
+	require.FileExists(t, marker)
+	require.FileExists(t, filepath.Join(markerDir+"-original", worktreeRegistrationMarker))
+}
+
 func TestWorktreeMarkerLayout(t *testing.T) {
 	t.Parallel()
 	svc, wt, info, key := nativeRemovalFixture(t)
 	identity, err := svc.captureWorktreeRemovalIdentity(t.Context(), wt, key)
 	require.NoError(t, err)
-	defer releaseRemovalIdentityBestEffort(identity)
+	require.Nil(t, identity.Selection)
 	require.Equal(t, info.GitDir, identity.GitDir)
 	marker := removalMarkerPathForTest(t, identity)
 	data, err := os.ReadFile(marker)
@@ -827,8 +848,42 @@ func TestWorktreeMarkerLayout(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Dir(marker))
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+	require.Equal(t, identity.MarkerName, entries[0].Name())
 	require.NoDirExists(t, filepath.Join(wt.WorktreePath, "leapmux"))
 	require.NoFileExists(t, filepath.Join(info.GitDir, "leapmux", "worktree-id"))
+	require.NoError(t, releaseWorktreeRemovalIdentity(&decoded))
+	entries, err = os.ReadDir(filepath.Dir(marker))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestWorktreeMarkerRemovalWithoutRegistration(t *testing.T) {
+	t.Parallel()
+	svc, wt, info, _ := nativeRemovalFixture(t)
+	ctx := t.Context()
+	_, err := svc.ensureTrackedWorktree(ctx, wt.WorktreePath)
+	require.NoError(t, err)
+	registration := filepath.Join(info.GitDir, worktreeMarkerDirName, worktreeRegistrationMarker)
+	require.NoFileExists(t, registration)
+	row := savedPayloadCancellation(t, svc, wt.WorktreePath)
+	journal, err := loadCreationCancelJournal(svc, row)
+	require.NoError(t, err)
+	require.NoError(t, journal.prepare(ctx, row))
+	identity := journal.TargetIdentity()
+	require.NotNil(t, identity)
+	require.Nil(t, identity.Selection)
+	marker := removalMarkerPathForTest(t, identity)
+	entries, err := os.ReadDir(filepath.Dir(marker))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, identity.MarkerName, entries[0].Name())
+
+	result, err := svc.runCreationCancellation(ctx, row)
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval(), result)
+	require.NoDirExists(t, wt.WorktreePath)
+	require.NoDirExists(t, identity.GitDir)
+	require.False(t, localBranchExists(t, wt.RepoRoot, wt.BranchName))
 }
 
 func TestWorktreeMarkerDirectorySafety(t *testing.T) {

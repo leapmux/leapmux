@@ -2184,9 +2184,6 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 		}
 		start := launch
 		launch = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-			if err := h.launchDirectories.verify(); err != nil {
-				return nil, err
-			}
 			if err := selection.verify(opts.WorkingDir, opts.AdditionalDirs); err != nil {
 				return nil, err
 			}
@@ -2206,9 +2203,39 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 					return nil, errors.New("the source conversation changed before the native fork. Create a new fork")
 				}
 			}
-			if err := h.destinationGuards.verify(); err != nil {
-				gm.Rollback.CreatedWorktree = nil
-				return nil, errors.Join(errSelectedWorktreeChanged, err)
+			if created := gm.CreatedGitIdentity; created != nil {
+				selection := selectedWorktreeIdentity{
+					Path: gm.WorkingDir, GitDir: created.GitDir, CommonDir: created.CommonDir, RegistrationToken: created.RegistrationToken,
+				}
+				opts.LaunchVerification = &agent.LaunchVerification{
+					GitCommonDir: created.CommonDir,
+					VerifyDirectories: func() error {
+						err := verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+						if err != nil {
+							gm.Rollback.CreatedWorktree = nil
+						}
+						return err
+					},
+					VerifyWorktree: func(ctx context.Context) error {
+						_, err := selection.read(ctx)
+						if err != nil {
+							gm.Rollback.CreatedWorktree = nil
+						}
+						return err
+					},
+				}
+			}
+			if err := guardAgentLaunch(&opts, func() error {
+				if err := h.launchDirectories.verify(); err != nil {
+					return err
+				}
+				if err := h.destinationGuards.verify(); err != nil {
+					gm.Rollback.CreatedWorktree = nil
+					return errors.Join(errSelectedWorktreeChanged, err)
+				}
+				return nil
+			}); err != nil {
+				return nil, err
 			}
 			return start(ctx, opts, sink)
 		}
@@ -4553,28 +4580,28 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// delivery failure on the input.
 	defer svc.AgentStartup.succeed(agentID, handle)
 
-	// Broadcast STARTING so the chat startup banner appears beneath any
-	// just-typed messages while the cold subprocess spins up. Symmetric
-	// with prepareClearContext and runAgentStartup; without this, the
-	// auto-start path (cold subprocess after worker/desktop restart) is
-	// silent — the bubble pulses but no progress affordance is shown.
-	startingMsg := agentStartupLabel("Starting", dbAgent.AgentProvider)
-	svc.AgentStartup.setMessage(agentID, startingMsg)
-	svc.broadcastAgentStarting(&dbAgent, startingMsg, nil, nil)
-
-	// A cold start is a fresh process, so it needs its own control socket: the
-	// open path's env vars belonged to a process that is gone (or to a previous
-	// worker process, after a restart). Without this the auto-started agent
-	// comes up with no `leapmux control` at all.
-	if priority != backgroundStart {
-		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
-	}
 	confirmedSettings, err := func() (map[string]string, error) {
-		sink, sourceErr := svc.Output.NewRootSink(agentID, dbAgent.AgentProvider)
-		if sourceErr != nil {
-			return nil, sourceErr
+		guards, err := svc.guardSavedAgentDestination(startupCtx, svc.RegisteredBy(), dbAgent)
+		if err != nil {
+			return nil, err
 		}
-		return svc.mintAndLaunch(startupCtx, "resume", launchOptions, sink, priority.launcher(svc))
+		handle.destinationGuards = guards
+
+		// Show STARTING while the cold subprocess spins up after a Worker restart.
+		startingMsg := agentStartupLabel("Starting", dbAgent.AgentProvider)
+		svc.AgentStartup.setMessage(agentID, startingMsg)
+		svc.broadcastAgentStarting(&dbAgent, startingMsg, nil, nil)
+
+		if priority != backgroundStart {
+			launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
+		}
+		sink, err := svc.Output.NewRootSink(agentID, dbAgent.AgentProvider)
+		if err != nil {
+			return nil, err
+		}
+		// A cold process needs its own control socket after the old one exits.
+		launch := priority.launcher(svc, guards)
+		return svc.mintAndLaunch(startupCtx, "resume", launchOptions, sink, launch)
 	}()
 	if err != nil {
 		// No process to keep alive, so release the startup context here rather

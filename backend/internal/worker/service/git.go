@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/text/unicode/norm"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
@@ -1510,7 +1511,10 @@ func (svc *Service) worktreeRemovalBlockedReason(ctx context.Context, dirPath st
 	if err != nil {
 		return "", err
 	}
-	entry := worktreeEntryFor(entries, target)
+	entry, err := worktreeEntryFor(entries, target)
+	if err != nil {
+		return "", err
+	}
 	switch {
 	case entry == nil:
 		// git matches a removal argument against the paths it recorded, so a
@@ -1548,25 +1552,51 @@ func (svc *Service) worktreeListingFor(ctx context.Context, dirPath string, info
 	return gitutil.Repository{GitDir: info.CommonDir}, info.TopLevel, nil
 }
 
-// worktreeEntryFor finds the `git worktree list` entry for one working-tree
-// path, or nil when git does not list it.
-//
-// Both sides are canonicalized because they come from different sources: git
-// prints the path it recorded at `worktree add` time, while the caller carries
-// a rev-parse result. On macOS those two spellings differ by the /var ->
-// /private/var symlink alone, and a raw string compare then matches nothing --
-// which would silently turn every lock check into "not listed". The compare
-// itself is pathutil.SamePath, not ==, because Canonicalize falls back to
-// filepath.Clean when it cannot resolve a path, and a cleaned Windows path
-// still differs from its match by letter case alone.
-func worktreeEntryFor(entries []*leapmuxv1.GitWorktreeEntry, path string) *leapmuxv1.GitWorktreeEntry {
-	target := pathutil.Canonicalize(path)
+// worktreeEntryFor finds a registration by exact native path. A listing
+// can contain missing directories, including the target during removal replay.
+func worktreeEntryFor(entries []*leapmuxv1.GitWorktreeEntry, path string) (*leapmuxv1.GitWorktreeEntry, error) {
+	target, targetAncestor, err := projectDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	var match *leapmuxv1.GitWorktreeEntry
+	var unresolved error
 	for _, entry := range entries {
-		if pathutil.SamePath(pathutil.Canonicalize(entry.GetPath()), target) {
-			return entry
+		listed, err := gitWorktreeInventoryPath(entry)
+		if err != nil {
+			return nil, err
+		}
+		projected, ancestor, err := projectDirectory(listed)
+		if err != nil {
+			unresolved = fmt.Errorf("cannot resolve the worktree path from Git: %w", err)
+			continue
+		}
+		if projected == target {
+			if match != nil {
+				return nil, errors.New("multiple worktree registrations share the same native path")
+			}
+			match = entry
+			continue
+		}
+		// Missing paths under the same native ancestor can differ in case
+		// or Unicode normalization and still denote the same directory.
+		if unresolved == nil && target != targetAncestor && projected != ancestor && ancestor == targetAncestor &&
+			strings.EqualFold(norm.NFC.String(projected), norm.NFC.String(target)) {
+			unresolved = errors.New("cannot confirm the registration of the missing worktree")
 		}
 	}
-	return nil
+	if match != nil {
+		return match, nil
+	}
+	return nil, unresolved
+}
+
+func gitWorktreeInventoryPath(entry *leapmuxv1.GitWorktreeEntry) (string, error) {
+	path := filepath.FromSlash(entry.GetPath())
+	if !validAbsolutePath(path) {
+		return "", errors.New("the worktree path from Git is invalid")
+	}
+	return path, nil
 }
 
 // inspectBranchChange reads path info and branches in one errgroup.
@@ -2293,11 +2323,11 @@ func closeCheckoutAncestors(ctx context.Context, directory, topLevel string) ([]
 }
 
 func sameDiscoveryDirectory(ctx context.Context, first, second string) (bool, error) {
-	if pathutil.SamePath(first, second) {
-		return true, nil
-	}
-	if !strings.EqualFold(first, second) {
+	if !filepath.IsAbs(first) || !filepath.IsAbs(second) {
 		return false, nil
+	}
+	if first == second {
+		return true, nil
 	}
 	same, err := gitutil.SameRepositoryDirectory(ctx, first, second)
 	if errors.Is(err, os.ErrNotExist) {

@@ -13,7 +13,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // creationRuntime is the closed set of resource-specific recovery inputs.
@@ -200,21 +199,15 @@ func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingD
 }
 
 func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*createdWorktreeGitIdentity, error) {
+	return captureCreatedWorktreeGitIdentityWithMarkers(workingDir, info, openWorktreeMarkers)
+}
+
+func captureCreatedWorktreeGitIdentityWithMarkers(workingDir string, info *gitPathInfo, openMarkers func(*markerDirectory) (*markerDirectory, error)) (*createdWorktreeGitIdentity, error) {
 	if !info.IsWorktree || workingDir != info.TopLevel {
 		return nil, errSelectedWorktreeChanged
 	}
 	paths := checkoutPaths{Path: workingDir, CommonDir: info.CommonDir, GitDir: info.GitDir}
-	admin, err := paths.openAdmin()
-	if err != nil {
-		return nil, errors.Join(errSelectedWorktreeChanged, err)
-	}
-	defer admin.close()
-	markers, err := openWorktreeMarkers(admin)
-	if err != nil {
-		return nil, errors.Join(errSelectedWorktreeChanged, err)
-	}
-	defer markers.close()
-	token, err := readDirectoryMarker(markers, worktreeRegistrationMarker)
+	token, err := readWorktreeRegistration(paths, openMarkers)
 	if err != nil {
 		return nil, errors.Join(errSelectedWorktreeChanged, err)
 	}
@@ -307,7 +300,7 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 		}
 		info, probeErr := queryGitPathInfo(ctx, plan.WorktreePath)
 		if probeErr == nil {
-			if !info.IsWorktree || pathutil.Canonicalize(info.TopLevel) != pathutil.Canonicalize(plan.WorktreePath) || !pathutil.SamePath(info.CommonDir, plan.RepoGitDir) || info.BranchName != plan.BranchName || !matchesBase(plan.WorktreePath, info.HeadSHA) {
+			if !info.IsWorktree || info.TopLevel != plan.WorktreePath || info.CommonDir != plan.RepoGitDir || info.BranchName != plan.BranchName || !matchesBase(plan.WorktreePath, info.HeadSHA) {
 				return gitModeResult{}, false, errors.New("the interrupted creation's worktree conflicts with current Git state; existing files were kept")
 			}
 			result, err := svc.recordCreatedWorktree(ctx, plan, info, false, false)
@@ -339,7 +332,7 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 		if err != nil {
 			return gitModeResult{}, false, err
 		}
-		if !pathutil.SamePath(info.CommonDir, plan.RepoGitDir) {
+		if info.CommonDir != plan.RepoGitDir {
 			return gitModeResult{}, false, errors.New("the interrupted checkout belongs to a different git repository")
 		}
 		target := plan.BranchName
@@ -766,7 +759,7 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	expectedGitDir := intent.Plan.RepoGitDir
 	if expectedGitDir == "" {
 		expectedGitDir = result.RepoGitDir
-	} else if result.RepoGitDir != "" && !pathutil.SamePath(expectedGitDir, result.RepoGitDir) {
+	} else if result.RepoGitDir != "" && expectedGitDir != result.RepoGitDir {
 		return errors.New("the saved result changed its planned repository identity")
 	}
 	if expectedGitDir == "" {
@@ -779,7 +772,7 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	if err != nil {
 		return fmt.Errorf("read the saved startup repository: %w", err)
 	}
-	if expectedGitDir == "" || !pathutil.SamePath(info.CommonDir, expectedGitDir) {
+	if info.CommonDir != expectedGitDir {
 		return errors.New("the saved startup directory belongs to a different repository; existing files were kept")
 	}
 	if result.CreatedGitIdentity != nil {

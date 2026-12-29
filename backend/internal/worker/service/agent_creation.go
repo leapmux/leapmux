@@ -464,12 +464,6 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		// The destination has its own identity, established by Git selection or creation.
 		roots.Selection.Primary = nil
 	}
-	if scratch != nil {
-		if err := scratch.verify(); err != nil {
-			sendCreationRefused(sender, err.Error())
-			return
-		}
-	}
 
 	// Persist the agent row and any prior Worker transcript under a fresh
 	// background context: the DB write must survive a mid-RPC disconnect so a
@@ -550,6 +544,12 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendCreationRefused(sender, err.Error())
 		return
 	}
+	if scratch != nil {
+		if err := scratch.verify(); err != nil {
+			sendCreationRefused(sender, err.Error())
+			return
+		}
+	}
 	if err := op.persist(runtime, func(ctx context.Context, q *db.Queries, tx *sql.Tx) error {
 		params := db.CreateAgentParams{
 			ID:                    agentID,
@@ -604,6 +604,11 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		slog.Error("failed to create agent", "error", err)
 		sendInternalError(sender, "failed to create agent")
 		return
+	}
+	if scratch != nil {
+		startupHandle.launchDirectories.close()
+		startupHandle.launchDirectories = scratch.takeLaunchGuards()
+		runtime.Startup.Plan.sourceGuards = startupHandle.launchDirectories
 	}
 	if forkPrep != nil {
 		forkPrep.unlock()
@@ -695,7 +700,12 @@ func (svc *Service) restoreAgentCreation(op *creationOperation, sender channel.R
 		return
 	}
 
-	runtime.Startup.guardErr = handle.restoreDirectories(ctx, &runtime.Startup, runtime.Directories)
+	if row.ScratchID != "" && handle.launchDirectories == nil {
+		handle.launchDirectories, runtime.Startup.guardErr = svc.guardScratchFolder(ctx, op.caller.UserID, row.ScratchID, row.WorkingDir)
+	}
+	if runtime.Startup.guardErr == nil {
+		runtime.Startup.guardErr = handle.restoreDirectories(ctx, &runtime.Startup, runtime.Directories)
+	}
 	svc.agentCleanups.claim(row.ID)
 	svc.finishAgentCreation(op, sender, row, &runtime, ctx, handle)
 }

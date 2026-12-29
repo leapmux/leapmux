@@ -72,21 +72,29 @@ func parseMountPaths(data string) (mountPaths, error) {
 }
 
 func (paths mountPaths) mountRelativePath(path string) (string, string, error) {
+	var deepest mountPath
 	for parent := path; ; parent = filepath.Dir(parent) {
 		if mount, ok := paths[parent]; ok {
+			// A stacked ancestor can hide even a deeper entry.
 			if mount.root == "" {
 				return "", "", errCheckoutBoundary
 			}
-			suffix, err := filepath.Rel(mount.point, path)
-			if err != nil {
-				return "", "", err
+			if deepest.root == "" {
+				deepest = mount
 			}
-			return mount.point, filepath.Join(mount.root, suffix), nil
 		}
 		if filepath.Dir(parent) == parent {
-			return "", "", errCheckoutBoundary
+			break
 		}
 	}
+	if deepest.root == "" {
+		return "", "", errCheckoutBoundary
+	}
+	suffix, err := filepath.Rel(deepest.point, path)
+	if err != nil {
+		return "", "", err
+	}
+	return deepest.point, filepath.Join(deepest.root, suffix), nil
 }
 
 func (paths mountPaths) observation(top string) (checkoutMounts, error) {

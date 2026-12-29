@@ -184,7 +184,7 @@ func TestSuccessfulStartAbandonsATurnReportedDuringHandshake(t *testing.T) {
 				opts := agent.Options{AgentID: agentID, WorkingDir: row.WorkingDir}
 				if background {
 					svc.startBackgroundAgentFn, svc.startAgentFn = start, wrongStart
-					_, err = svc.startBackgroundAgent(ctx, opts, sink)
+					_, err = backgroundStart.launcher(svc, nil)(ctx, opts, sink)
 				} else {
 					svc.startAgentFn, svc.startBackgroundAgentFn = start, wrongStart
 					_, err = svc.startAgent(ctx, opts, sink)

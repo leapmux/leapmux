@@ -1254,8 +1254,45 @@ func TestManagerOwnedStartFailureRetainsOnlyItsOutput(t *testing.T) {
 	assert.False(t, manager.HasAgent("owned-start-failure"))
 }
 
+func TestManagerVerifiesDirectoriesAfterWaitingForStartupSlot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		manager := agent.NewManager(testRegistry, nil)
+		manager.SetStartupConcurrency(1)
+		holder := newBlockingStart(1)
+		wait := spawn(t, manager, holder.fn, 1, "holder")
+		holder.waitForEntries(t, 1)
+
+		var changed atomic.Bool
+		moved := errors.New("the launch directory moved")
+		opts := agent.Options{
+			AgentID: "queued", WorkingDir: t.TempDir(), SkipGitExclude: true,
+			LaunchVerification: &agent.LaunchVerification{VerifyDirectories: func() error {
+				if changed.Load() {
+					return moved
+				}
+				return nil
+			}},
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := manager.StartBackgroundAgentWithForTest(t.Context(), opts, agenttest.Nop(),
+				func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+					return nil, errors.New("provider started in a replacement directory")
+				})
+			done <- err
+		}()
+		synctest.Wait()
+		changed.Store(true)
+		close(holder.release)
+		require.NoError(t, wait()[0])
+		require.ErrorIs(t, <-done, moved)
+		require.False(t, manager.HasAgent(opts.AgentID))
+	})
+}
+
 func TestManagerOwnedStartFailureSkipsUninvokedStarts(t *testing.T) {
-	for _, scenario := range []string{"duplicate", "canceled foreground", "canceled startup slot"} {
+	for _, scenario := range []string{"duplicate", "canceled foreground", "canceled startup slot", "canceled during directory verification"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			manager := agent.NewManager(testRegistry, nil)
@@ -1305,11 +1342,18 @@ func TestManagerOwnedStartFailureSkipsUninvokedStarts(t *testing.T) {
 				_, err := manager.StartBackgroundAgentWithForTest(ctx, opts, output, start)
 				require.ErrorIs(t, err, context.Canceled)
 			} else {
-				if scenario == "canceled foreground" {
+				switch scenario {
+				case "canceled foreground":
 					cancel()
+				case "canceled during directory verification":
+					opts.SkipGitExclude = true
+					opts.LaunchVerification = &agent.LaunchVerification{VerifyDirectories: func() error {
+						cancel()
+						return nil
+					}}
 				}
 				_, err := manager.StartAgentWith(ctx, opts, output, start)
-				if scenario == "canceled foreground" {
+				if scenario != "duplicate" {
 					require.ErrorIs(t, err, context.Canceled)
 				} else {
 					require.ErrorContains(t, err, "agent already running for agent rejected-start")

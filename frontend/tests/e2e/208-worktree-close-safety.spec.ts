@@ -142,6 +142,7 @@ test.describe('worktree close safety', () => {
 
   test('requires a confirmed root choice to delete an existing linked worktree', async ({ page, leapmuxServer }) => {
     const paths = checkout(leapmuxServer.dataDir, 'safety-confirm')
+    const tip = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: paths.worktree, encoding: 'utf8' }).trim()
     const { workspaceId, agentIds } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Root confirmation', { workingDir: paths.worktree })
     await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
     await loginViaToken(page, leapmuxServer.adminToken)
@@ -164,6 +165,10 @@ test.describe('worktree close safety', () => {
     await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
     await waitForPathDeleted(paths.worktree)
     await expect.poll(() => branchExists(paths.repo, paths.branch)).toBe(false)
+    await expect.poll(() => getRecordedToasts(page)).toContainEqual(expect.objectContaining({
+      message: `Worktree and branch ${paths.branch} removed. The branch pointed at commit ${tip}.`,
+      actionLabels: ['Copy Commit ID'],
+    }))
   })
 
   test('reports a kept branch without a restore action', async ({ page, leapmuxServer }) => {
@@ -182,11 +187,13 @@ test.describe('worktree close safety', () => {
     await confirm.click()
     await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
     await waitForPathDeleted(paths.worktree)
-    await expect.poll(async () => (await getRecordedToasts(page)).map(toast => toast.message)).toEqual(expect.arrayContaining([
-      'Worktree removed',
-      `Kept branch ${paths.branch}. Another worktree has this branch checked out.`,
-    ]))
-    await expect(page.getByRole('button', { name: 'Copy Commit ID' })).toHaveCount(0)
+    const kept = `Kept branch ${paths.branch}. Another worktree has this branch checked out.`
+    await expect.poll(async () => (await getRecordedToasts(page))
+      .filter(({ message }) => message === 'Worktree removed' || message.startsWith('Worktree removed.') || message === kept)
+      .map(({ message, actionLabels }) => ({ message, actionLabels }))).toEqual([
+      { message: 'Worktree removed', actionLabels: [] },
+      { message: kept, actionLabels: [] },
+    ])
     expect(branchExists(paths.repo, paths.branch)).toBe(true)
     expect(readFileSync(join(sibling, 'frontend', 'src', 'committed.txt'), 'utf8')).toBe('preserve me\n')
   })

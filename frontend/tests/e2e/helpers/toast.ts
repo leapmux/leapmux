@@ -9,6 +9,7 @@ export interface RecordedToast {
   message: string
   variant: string
   timestamp: number
+  actionLabels: string[]
 }
 
 /**
@@ -62,6 +63,8 @@ export async function installToastRecorder(page: Page) {
         message: el.querySelector('.toast-message')?.textContent ?? el.textContent ?? '',
         variant: el.getAttribute('data-variant') ?? '',
         timestamp: Date.now(),
+        // The app mounts the action before the observer delivers the insertion.
+        actionLabels: Array.from(el.querySelectorAll('[data-toast-action] .toast-action-label'), label => label.textContent ?? ''),
       })
     }
 

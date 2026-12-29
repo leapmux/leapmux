@@ -30,12 +30,18 @@ func simulateRemount(t *testing.T, data []byte, change string, fields ...string)
 	var record map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(data, &record))
 	require.NotNil(t, record)
-	for _, key := range fields {
-		var nums struct {
-			Volume, FileIndex  uint64
-			CreatedAtUnixNanos int64
-		}
+	type legacyDirectoryNumbers struct {
+		Volume, FileIndex  uint64
+		CreatedAtUnixNanos int64
+	}
+	expected := make(map[string]legacyDirectoryNumbers, len(fields))
+	for i, key := range fields {
 		require.NotContains(t, record, key)
+		nums := legacyDirectoryNumbers{
+			Volume:             123 + uint64(i),
+			FileIndex:          (1 << 53) + 5 + uint64(i),
+			CreatedAtUnixNanos: 1700000000000000000 + int64(i),
+		}
 		switch change {
 		case "volume":
 			nums.Volume += 17
@@ -54,9 +60,17 @@ func simulateRemount(t *testing.T, data []byte, change string, fields ...string)
 		raw, err := json.Marshal(nums)
 		require.NoError(t, err)
 		record[key] = raw
+		expected[key] = nums
 	}
 	raw, err := json.Marshal(record)
 	require.NoError(t, err)
+	var serialized map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &serialized))
+	for key, want := range expected {
+		var got legacyDirectoryNumbers
+		require.NoError(t, json.Unmarshal(serialized[key], &got))
+		require.Equal(t, want, got, key)
+	}
 	return raw
 }
 

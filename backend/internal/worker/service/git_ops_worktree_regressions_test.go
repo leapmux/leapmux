@@ -843,7 +843,7 @@ func TestGuardedWorktreeTracking(t *testing.T) {
 
 func TestRemoveGitWorktreeRejectsReplacement(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []string{"admission", "index", "removed", "listed", "unchanged"} {
+	for _, phase := range []string{"admission", "index", "removed", "listed", "changed common directory", "unchanged"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
 			svc, d, _ := setupTestService(t)
@@ -852,13 +852,29 @@ func TestRemoveGitWorktreeRejectsReplacement(t *testing.T) {
 			svc.GitRepos.Stop()
 			dir := wt.WorkingDir
 			sentinel := filepath.Join(dir, "keep")
+			originalRepo := repo
+			var moved, replacement, topicTip string
+			const description = "original checkout configuration"
+			if phase == "changed common directory" {
+				moved = filepath.Join(t.TempDir(), "original")
+				replacement = filepath.Join(t.TempDir(), "replacement")
+				run(t, repo, "git", "clone", "--no-hardlinks", repo, replacement)
+				run(t, repo, "git", "config", "branch.topic.description", description)
+				topicTip = headCommitOf(t, dir)
+			}
 			swap := func() {
 				if phase == "listed" {
 					require.NoError(t, os.Rename(dir, filepath.Join(t.TempDir(), "moved")))
 					return
 				}
 				run(t, repo, "git", "worktree", "remove", dir)
-				if phase == "removed" {
+				switch phase {
+				case "removed":
+					return
+				case "changed common directory":
+					require.NoError(t, os.Rename(repo, moved))
+					require.NoError(t, os.Rename(replacement, repo))
+					originalRepo = moved
 					return
 				}
 				run(t, repo, "git", "worktree", "add", dir, "topic")
@@ -883,10 +899,63 @@ func TestRemoveGitWorktreeRejectsReplacement(t *testing.T) {
 			if phase == "index" || phase == "admission" {
 				assert.FileExists(t, sentinel)
 			}
-			assert.True(t, localBranchExists(t, repo, "topic"))
+			assert.True(t, localBranchExists(t, originalRepo, "topic"))
 			row, err := svc.Queries.GetWorktreeByPath(t.Context(), dir)
 			require.NoError(t, err)
 			require.Equal(t, wt.WorktreeID, row.ID)
+			require.False(t, row.DeletedAt.Valid)
+			if phase == "changed common directory" {
+				require.Len(t, w.errors, 1)
+				assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+				assert.Equal(t, errSelectedWorktreeChanged.Error(), w.errors[0].message)
+				assert.Empty(t, w.responses)
+				assert.NoDirExists(t, dir)
+				assert.Equal(t, topicTip, strings.TrimSpace(run(t, originalRepo, "git", "rev-parse", "refs/heads/topic")))
+				assert.Equal(t, description, strings.TrimSpace(run(t, originalRepo, "git", "config", "branch.topic.description")))
+			}
 		})
 	}
+}
+
+func TestSelectedWorktreeRejectsCaseSiblingTrackingRepository(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("requires a case-sensitive Windows directory")
+	}
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	dir := addLinkedWorktree(t, repo, "topic")
+	info, err := queryGitPathInfo(t.Context(), dir)
+	require.NoError(t, err)
+	otherCommon := filepath.Join(filepath.Dir(info.CommonDir), ".GIT")
+	if _, err := os.Stat(otherCommon); err == nil {
+		t.Skip("the test directory is case-insensitive")
+	} else {
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	require.NoError(t, os.Mkdir(otherCommon, 0700))
+	row, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{
+		ID: "case-sibling", WorktreePath: info.TopLevel, RepoRoot: repo, RepoGitDir: otherCommon, BranchName: info.BranchName,
+	})
+	require.NoError(t, err)
+	_, err = verifyTrackedWorktreeWithInfo(t.Context(), svc.Queries, row, info.TopLevel, info.CommonDir, info.BranchName, info)
+	require.ErrorIs(t, err, errTrackedWorktreeRepository)
+	selected, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	result, err := svc.executeUseWorktree(t.Context(), gitModePlan{
+		Mode: gitModeUseWorktree, WorktreePath: info.TopLevel, RepoGitDir: info.CommonDir, SelectedWorktree: &selected,
+	})
+	require.Error(t, err)
+	require.Empty(t, result.WorktreeID)
+
+	createAgentForPath(t, svc, "selected", info.TopLevel)
+	review, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("selected")}, svc.RegisteredBy(), false)
+	require.NoError(t, err)
+	require.Len(t, review.GetCheckouts(), 1)
+	require.Empty(t, review.GetCheckouts()[0].GetWorktreeId())
+	run(t, repo, "git", "worktree", "remove", info.TopLevel)
+	require.ErrorContains(t, svc.retireRemovedCheckoutTracking(t.Context(), info), "different worktree")
+	tracked, err := svc.Queries.GetWorktreeByID(t.Context(), row.ID)
+	require.NoError(t, err)
+	require.False(t, tracked.DeletedAt.Valid)
 }

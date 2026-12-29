@@ -6,7 +6,7 @@ import { attachToastLog, dangerToasts, expectToastRecorded, formatToastLog } fro
 const STARTED = Date.UTC(2026, 9, 6, 12, 0, 0)
 
 function toast(message: string, variant: string, offsetMs = 0): RecordedToast {
-  return { message, variant, timestamp: STARTED + offsetMs }
+  return { message, variant, timestamp: STARTED + offsetMs, actionLabels: [] }
 }
 
 /** A page whose recorded toast list is `toasts`, or whose read fails with `toasts` when it is an error. */

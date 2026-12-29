@@ -38,10 +38,37 @@ func (d *markerDirectory) openEntry(name string, directory bool) (*os.File, erro
 }
 
 func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
-	if err := unix.Mkdirat(int(d.file.Fd()), name, 0700); err != nil {
+	// Keep the private directory open across publication so a later
+	// replacement of the destination cannot become the directory we created.
+	stage := ".pending-" + id.Generate()
+	parent := int(d.file.Fd())
+	if err := unix.Mkdirat(parent, stage, 0700); err != nil {
 		return nil, err
 	}
-	return d.openChild(name)
+	child, err := d.openChild(stage)
+	if err != nil {
+		return nil, err
+	}
+	if err := moveMarkerDirectoryNoReplace(parent, stage, name); err != nil {
+		defer child.close()
+		if verifyErr := child.verify(); verifyErr != nil {
+			return nil, fmt.Errorf("cannot verify the private marker directory after a failed move (%v): %w", err, verifyErr)
+		}
+		if cleanupErr := d.unlinkDirectory(stage); cleanupErr != nil {
+			return nil, fmt.Errorf("cannot remove the private marker directory after a failed move (%v): %w", err, cleanupErr)
+		}
+		return nil, err
+	}
+	child.path = filepath.Join(d.path, name)
+	if err := d.before("handoff child", name); err != nil {
+		child.close()
+		return nil, err
+	}
+	if err := child.verify(); err != nil {
+		child.close()
+		return nil, err
+	}
+	return child, nil
 }
 
 func readDirectoryNames(file *os.File) ([]string, error) {
@@ -56,6 +83,13 @@ func readDirectoryNames(file *os.File) ([]string, error) {
 
 func syncMarkerDirectory(file *os.File) error { return file.Sync() }
 
+func (d *markerDirectory) syncMarkerFile(file *os.File, name string) error {
+	if err := d.before("sync file", name); err != nil {
+		return err
+	}
+	return file.Sync()
+}
+
 func (d *markerDirectory) publish(name, token string) (result error) {
 	// Scratch has one writer and never adopts an existing folder marker.
 	// Git registrations can race, so expose only a completely synced file.
@@ -69,27 +103,32 @@ func (d *markerDirectory) publish(name, token string) (result error) {
 	if err != nil {
 		return err
 	}
+	f := os.NewFile(uintptr(fd), filepath.Join(d.path, entry))
+	defer func() { result = errors.Join(result, f.Close()) }()
 	if private {
-		// A pathname can be reused even while the original file is open.
+		// Check the staging entry against the original open file before
+		// removing it. A substitute can contain the same token.
 		defer func() {
-			if cleanup := d.unlinkMarker(entry, token); cleanup != nil {
-				result = fmt.Errorf("clean up the private marker after publication (%v): %w", result, cleanup)
+			cleanup := d.before("remove marker", entry)
+			if cleanup == nil {
+				cleanup = d.verifyPrivateMarkerEntry(f, entry)
+			}
+			if cleanup == nil {
+				cleanup = unix.Unlinkat(parent, entry, 0)
+			}
+			if cleanup != nil {
+				result = errors.Join(result, fmt.Errorf("clean up the private marker: %w", cleanup))
 			}
 		}()
 	}
-	f := os.NewFile(uintptr(fd), entry)
-	_, err = f.WriteString(token)
-	if err == nil {
-		err = d.before("sync file", name)
+	if err = d.before("write marker", entry); err == nil {
+		_, err = f.WriteString(token)
 	}
 	if err == nil {
-		err = f.Sync()
+		err = d.syncMarkerFile(f, name)
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err != nil || !private {
 		return err
-	}
-	if !private {
-		return nil
 	}
 	if err := d.before("publish", name); err != nil {
 		return err
@@ -101,7 +140,32 @@ func (d *markerDirectory) publish(name, token string) (result error) {
 	if err != nil || actual != token {
 		return errors.Join(errInvalidMarker, err)
 	}
+	if err := d.verifyPrivateMarkerEntry(f, entry); err != nil {
+		return err
+	}
 	return unix.Linkat(parent, entry, parent, name, 0)
+}
+
+func (d *markerDirectory) verifyPrivateMarkerEntry(file *os.File, name string) error {
+	entry, err := d.openEntry(name, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = entry.Close() }()
+	original, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := entry.Stat()
+	if err != nil {
+		return err
+	}
+	// A native file path can report another hard link after publication.
+	// Compare the held regular file with the exact staging entry instead.
+	if !os.SameFile(original, current) {
+		return errInvalidMarker
+	}
+	return d.verify()
 }
 
 func (d *markerDirectory) unlinkMarker(name, token string) error {
