@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes y terminales"
 description: "Soluciones para un agente que falta, no se inicia o no responde, una terminal que finalizó, un shell que falta y el error “no Hub selected” en una pestaña."
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 Esta página le ayuda cuando un agente o una terminal no se inicia, no responde o se comporta de forma distinta a como lo hace en su propio shell. Haga cada comprobación en la máquina que ejecuta el agente. La forma más rápida es usar una pestaña de terminal de LeapMux en esa máquina, salvo cuando un paso le pida que use su propia terminal.
@@ -41,6 +41,14 @@ La pestaña muestra un mensaje como **Claude Code failed to start**, con un erro
 5. Vuelva a la pestaña del agente y seleccione **Restart Agent…** debajo del error.
 
 La pestaña conserva su chat y sus ajustes. La página [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/) explica qué hacer cuando el agente no puede continuar la conversación.
+
+Si el Worker indica que el worktree de Git seleccionado ha cambiado, conserve sus archivos. Compruebe la ruta del checkout y la rama que seleccionó. El Worker comprueba el archivo `leapmux/worktree-id` en el directorio de administración de Git del worktree. Si falta el archivo o ha cambiado su contenido, el Worker se niega a reiniciar la pestaña. Una vez verificado el checkout, ábralo en una pestaña nueva.
+
+Si una carpeta Scratch desaparece de la lista, conserve la carpeta anterior. Si falta un marcador o ha cambiado, el Worker no puede verificar la carpeta. Cree una [carpeta Scratch nueva](/docs/agents/start-an-agent/#work-without-a-project). Copie sus archivos, incluidos los planes y los archivos subidos que necesite, sin reemplazar el archivo `.leapmux/scratch-token` de la carpeta nueva. Si borra solo `.leapmux/tmp`, el token queda intacto.
+
+Si falta [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker), es posible que las carpetas Scratch registradas no aparezcan en la lista. Una lista vacía por sí sola no permite saber si se registraron carpetas.
+
+Mueva el directorio base a otra ubicación solo si sabe que el Worker se detuvo antes de escribir el marcador al intentar crear la primera carpeta Scratch y que ningún intento posterior tuvo éxito. Detenga el Worker. Mueva todo el directorio `scratch` a otra ubicación y conserve su contenido. Inicie el Worker y vuelva a crear una carpeta Scratch.
 
 ### El inicio tarda más de cinco minutos {#the-start-takes-longer-than-five-minutes}
 

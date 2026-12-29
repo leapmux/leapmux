@@ -1,9 +1,10 @@
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { AgentProvider, AgentStatus, WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
+import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { getTestChannel, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { currentNativeAgent, nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
@@ -28,16 +29,43 @@ test('keeps Scratch folders across process restart and reopens the exact saved d
   }
   const first = await openScratch()
   expect(first.scratchId).toMatch(/^[a-z0-9]{48}$/i)
+  const metadata = join(first.workingDir, '.leapmux')
+  const readTokens = () => [
+    readFileSync(join(metadata, 'scratch-token'), 'utf8'),
+    readFileSync(join(dirname(first.workingDir), 'scratch-base-id'), 'utf8'),
+  ]
+  const tokens = readTokens()
+  for (const token of tokens)
+    expect(token).toMatch(/^[a-z0-9]{48}$/i)
+  expect(new Set([...tokens, first.scratchId]).size).toBe(3)
+  const temporary = join(metadata, 'tmp')
+  mkdirSync(temporary, { recursive: true })
+  writeFileSync(join(temporary, 'brief.md'), 'temporary')
+  rmSync(temporary, { recursive: true })
+  expect(readTokens()).toEqual(tokens)
   const marker = join(first.workingDir, 'saved.txt')
   writeFileSync(marker, 'retained')
   const second = await openScratch()
   expect(second.scratchId).not.toBe('')
   expect(second.workingDir).not.toBe(first.workingDir)
+  const inventory = async () => {
+    const channel = await getTestChannel(server.hubUrl, server.adminToken)
+    const result = await channel.callWorker(server.workerId, WorkerPrivateService.method.listScratchFolders, {})
+    return result.folders.map(folder => folder.scratchId)
+  }
+  await retryUntilPass(async () => expect(await inventory()).toEqual(expect.arrayContaining([first.scratchId, second.scratchId])))
+  const otherFile = join(second.workingDir, 'saved.txt')
+  writeFileSync(otherFile, 'second')
+  unlinkSync(join(second.workingDir, '.leapmux', 'scratch-token'))
+  await retryUntilPass(async () => expect(await inventory()).toEqual([first.scratchId]))
+  expect(readFileSync(otherFile, 'utf8')).toBe('second')
   await restartWorker(server)
   expect((await listWorkspacesViaAPI(server.hubUrl, server.adminToken)).map(w => w.id)).toContain(authenticatedWorkspace.workspaceId)
   await page.reload()
   await waitForWorkspaceReady(page)
   await retryUntilPass(async () => expect((await nativeAgentById(context, first.id))?.scratchId).toBe(first.scratchId))
+  expect(readTokens()).toEqual(tokens)
+  await retryUntilPass(async () => expect(await inventory()).toEqual([first.scratchId]))
   await tabById(page, first.id).getByTestId('tab-close').click()
   await waitForWorkerAgentsClosed(context, [first.id])
   expect(readFileSync(marker, 'utf8')).toBe('retained')
@@ -72,6 +100,8 @@ test('keeps Scratch folders across process restart and reopens the exact saved d
   const reopened = await currentNativeAgent(context)
   expect(reopened.scratchId).toBe(first.scratchId)
   expect(reopened.workingDir).toBe(first.workingDir)
+  expect(readTokens()).toEqual(tokens)
+  expect(readFileSync(otherFile, 'utf8')).toBe('second')
   expect(reopened.id).not.toBe(first.id)
   expect(readFileSync(marker, 'utf8')).toBe('retained')
 })

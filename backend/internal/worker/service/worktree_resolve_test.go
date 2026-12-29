@@ -134,7 +134,8 @@ func TestWorktreeBranchSetupPreservesTheCheckoutAndItsAttachedRef(t *testing.T) 
 	byPath, err := svc.validateGitMode(t.Context(), repo, useWorktreePathSetup(path))
 	require.NoError(t, err)
 	assert.Empty(t, byPath.SelectedWorktree.RequiredBranch)
-	assert.Equal(t, plan.SelectedWorktree.CheckoutID, byPath.SelectedWorktree.CheckoutID)
+	require.Equal(t, plan.SelectedWorktree.paths(), byPath.SelectedWorktree.paths())
+	require.Equal(t, plan.SelectedWorktree.RegistrationToken, byPath.SelectedWorktree.RegistrationToken)
 }
 
 func TestGetGitWorktreeSelfUsesTheAuthenticatedTabDirectory(t *testing.T) {
@@ -262,11 +263,15 @@ func TestTerminalLaunchRechecksTheSelectedWorktreeBranch(t *testing.T) {
 			if !beforeFirstLaunch {
 				require.Len(t, spawned, 1)
 				assert.Equal(t, pathutil.Canonicalize(path), <-spawned)
+				remountTab(t, svc.DB, id, "volume")
 				restarted := newTestWriter()
 				dispatchRestart(dispatcher, id, restarted)
 				requireOK(t, restarted)
 				svc.TerminalStartup.WaitForInFlight()
-				require.True(t, svc.Terminals.IsRunning(id))
+				row, err := svc.Queries.GetTerminal(ctx, id)
+				require.NoError(t, err)
+				require.True(t, svc.Terminals.IsRunning(id), row.StartupError)
+				require.Equal(t, pathutil.Canonicalize(path), row.WorkingDir)
 				svc.Terminals.StopTerminal(id)
 				require.NoError(t, svc.Terminals.WaitForExitContext(ctx, id))
 				run(t, path, "git", "switch", "-c", "replacement")
@@ -446,4 +451,19 @@ func TestTabCreationRefusesChangedWorktreeSelection(t *testing.T) {
 	}
 	require.Zero(t, countAgentRows(t, svc))
 	require.Zero(t, countTerminalRows(t, svc))
+}
+
+func TestResolveGitWorktreeCase(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	parent := t.TempDir()
+	path, other := filepath.Join(parent, "topic"), filepath.Join(parent, "Topic")
+	run(t, repo, "git", "worktree", "add", "-b", "topic", path)
+	if _, err := os.Stat(other); err == nil {
+		t.Skip("the volume folds case")
+	}
+	run(t, repo, "git", "worktree", "add", "--force", other, "topic")
+	_, _, err := svc.resolveGitWorktree(t.Context(), repo, branchWorktreeSelector("topic"))
+	require.ErrorIs(t, err, errGitWorktreeAmbiguous)
 }

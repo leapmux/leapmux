@@ -3,7 +3,7 @@ title: "Iniciar um agente"
 description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 ---
 
 Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
@@ -76,9 +76,13 @@ O Hermes, o Pi e o Grok Build trabalham com apenas uma pasta. Se você seleciona
 
 ## Trabalhar sem um projeto {#work-without-a-project}
 
-Uma pasta Scratch é uma pasta nova e vazia que o LeapMux cria para um único agente. Abra a lista de pastas do launcher e escolha **Use Scratch Folder**. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**.
+Para testar algo sem um projeto, abra a lista de pastas do launcher e escolha **Use Scratch Folder**. O LeapMux cria uma nova pasta Scratch para o agente e desfaz a seleção anterior de pastas.
 
 Os arquivos permanecem nessa máquina depois que você fecha o agente e também depois que você exclui o workspace dele. Para encontrá-los novamente, clique em **View Folders** na mensagem que aparece quando você fecha o agente ou escolha **Previous Scratch Folders** na lista de pastas. O LeapMux nunca exclui esses arquivos. Exclua a pasta você mesmo quando não precisar mais dela.
+
+A nova pasta contém uma subpasta chamada `.leapmux`. O LeapMux usa essa subpasta para reconhecer a pasta Scratch quando você a reabre. Se uma ferramenta precisar de uma pasta vazia, crie uma subpasta para essa ferramenta.
+
+**Mantenha `.leapmux` se quiser reabrir a pasta Scratch.** Ao excluir essa subpasta, você também remove os planos e os arquivos enviados que estiverem armazenados nela. Para limpar os arquivos temporários, exclua apenas `.leapmux/tmp`.
 
 Uma pasta Scratch não tem modo do Git, e não é possível retomar nem bifurcar uma conversa nela.
 

@@ -211,7 +211,7 @@ A key that allows one machine to join a Hub without an approval in the browser. 
 
 ### Scratch folder
 
-A new, empty folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, and LeapMux never deletes them. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
+A new folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, and LeapMux never deletes them. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail
 

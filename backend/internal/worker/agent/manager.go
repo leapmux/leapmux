@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/util/drain"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // ErrAgentNotFound is returned when an agent process does not exist.
@@ -427,6 +426,8 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	}
 	commitPendingPreset := opts.CommitPendingPermissionPreset
 	opts.CommitPendingPermissionPreset = nil
+	verification := opts.LaunchVerification
+	opts.LaunchVerification = nil
 	if err := opts.CheckRequiredPermissionPreset(opts.Get); err != nil {
 		return nil, err
 	}
@@ -455,9 +456,13 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// If Git cannot write the exclude file, it can still show the directory.
 	// The agent can run either way. The file I/O stays outside m.mu.
 	if !opts.SkipGitExclude {
-		if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+		excludeErr, verifyErr := verification.EnsureExcluded(opts.WorkingDir)
+		if verifyErr != nil {
+			return nil, verifyErr
+		}
+		if excludeErr != nil {
 			slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
-				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", excludeErr)
 		}
 	}
 
@@ -478,7 +483,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// acquireStartupSlot with nothing logged.
 	startInvoked := false
 	invokeStart := func() (Agent, error) {
-		if err := ctx.Err(); err != nil {
+		if err := verification.Verify(ctx); err != nil {
 			return nil, err
 		}
 		startInvoked = true

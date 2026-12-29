@@ -164,8 +164,8 @@ func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, r
 }
 
 // agentLauncher is the shape of the ways a relaunch reaches a process:
-// startAgent for a tab with no live process, restartAgentLocked for one that
-// must be stopped first, and startBackgroundAgent for a start nobody waits on.
+// The service can wrap a manager launcher to verify a saved destination or stop
+// a previous process before dispatch.
 type agentLauncher func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error)
 
 // startPriority states who owns a cold start. It decides whether the spawn uses
@@ -189,12 +189,13 @@ const (
 	backgroundStart
 )
 
-// launcher answers which of the service's two starters this priority uses.
-func (p startPriority) launcher(svc *Service) agentLauncher {
+// launcher selects whether the cold start uses the manager's permit pool.
+func (p startPriority) launcher(svc *Service, destination *directoryGuards) agentLauncher {
+	start := svc.agentLauncher()
 	if p == backgroundStart {
-		return svc.startBackgroundAgent
+		start = svc.backgroundAgentLauncher()
 	}
-	return svc.startAgent
+	return svc.guardedAgentLauncher(destination, start)
 }
 
 // joinsInFlightStartup answers whether this priority WAITS for a startup that

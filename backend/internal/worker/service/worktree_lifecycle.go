@@ -23,6 +23,7 @@ type worktreeDirLock struct {
 // its final reference check, Git removal, and tracking retirement.
 // The zero value is ready for use. A Service and its payload store must share one instance.
 type WorktreeLifecycle struct {
+	mounts  func(string) (checkoutMounts, error)
 	locksMu sync.Mutex
 	locks   map[string]*worktreeDirLock
 	// beforeAdmissionFn controls the point before lock acquisition in tests.
@@ -41,16 +42,56 @@ func normalizeLifecycleKey(dir string) string {
 	return key
 }
 
-func collectAncestorKeys(keys map[string]struct{}, canonical string) {
-	if canonical == "" {
-		return
+func (l *WorktreeLifecycle) readMounts(top string) (checkoutMounts, error) {
+	if l.mounts != nil {
+		return l.mounts(top)
 	}
-	for ancestor := filepath.Clean(canonical); ; ancestor = filepath.Dir(ancestor) {
-		keys[normalizeLifecycleKey(ancestor)] = struct{}{}
-		if filepath.Dir(ancestor) == ancestor {
-			break
+	return readCheckoutMounts(top)
+}
+
+func (l *WorktreeLifecycle) lifecycleDirectoryKeys(dirs []string, write bool) []string {
+	keys := map[string]struct{}{}
+	add := func(prefix, path string) {
+		for {
+			keys[prefix+normalizeLifecycleKey(path)] = struct{}{}
+			if write || filepath.Dir(path) == path {
+				return
+			}
+			path = filepath.Dir(path)
 		}
 	}
+	var mounts checkoutMounts
+	loaded := false
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		path, _, err := projectDirectory(dir)
+		if err != nil {
+			path = pathutil.CanonicalizeAbsent(dir)
+		}
+		add("", path)
+		if runtime.GOOS != "linux" && l.mounts == nil {
+			continue
+		}
+		if !loaded {
+			// A missing mount snapshot cannot prohibit a launch. Destructive
+			// checks obtain a fresh snapshot and refuse if that read fails.
+			mounts, _ = l.readMounts(path)
+			loaded = true
+		}
+		if mounts.coordinate != nil {
+			if _, coordinate, err := mounts.coordinate(path); err == nil {
+				add("mount:", coordinate)
+			}
+		}
+	}
+	ordered := make([]string, 0, len(keys))
+	for key := range keys {
+		ordered = append(ordered, key)
+	}
+	slices.Sort(ordered)
+	return ordered
 }
 
 func (l *WorktreeLifecycle) retainDirectoryLock(dir string) (string, *worktreeDirLock) {
@@ -78,7 +119,7 @@ func (l *WorktreeLifecycle) releaseDirectoryLock(key string, entry *worktreeDirL
 	}
 }
 
-func (l *WorktreeLifecycle) rlockOrdered(ordered []string) func() {
+func (l *WorktreeLifecycle) lockOrdered(ordered []string, write bool) func() {
 	type heldLock struct {
 		key   string
 		entry *worktreeDirLock
@@ -86,12 +127,20 @@ func (l *WorktreeLifecycle) rlockOrdered(ordered []string) func() {
 	locks := make([]heldLock, 0, len(ordered))
 	for _, key := range ordered {
 		k, entry := l.retainDirectoryLock(key)
-		entry.mu.RLock()
+		if write {
+			entry.mu.Lock()
+		} else {
+			entry.mu.RLock()
+		}
 		locks = append(locks, heldLock{key: k, entry: entry})
 	}
 	return func() {
 		for _, lock := range slices.Backward(locks) {
-			lock.entry.mu.RUnlock()
+			if write {
+				lock.entry.mu.Unlock()
+			} else {
+				lock.entry.mu.RUnlock()
+			}
 			l.releaseDirectoryLock(lock.key, lock.entry)
 		}
 	}
@@ -102,30 +151,26 @@ func (l *WorktreeLifecycle) rlockOrdered(ordered []string) func() {
 func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 	type directory struct{ original, canonical string }
 	var existing []directory
-	keys := make(map[string]struct{})
 	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
-		canonical, err := canonicalGitDirectory(dir)
-		if err != nil {
-			continue
+		if canonical, err := nativeDirectory(dir); err == nil {
+			existing = append(existing, directory{dir, canonical})
 		}
-		existing = append(existing, directory{dir, canonical})
-		collectAncestorKeys(keys, canonical)
 	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	slices.Sort(ordered)
+	ordered := l.lifecycleDirectoryKeys(dirs, false)
 	if l.beforeAdmissionFn != nil {
 		l.beforeAdmissionFn()
 	}
-	release := l.rlockOrdered(ordered)
+	release := l.lockOrdered(ordered, false)
+	if !slices.Equal(ordered, l.lifecycleDirectoryKeys(dirs, false)) {
+		release()
+		return nil, fmt.Errorf("tab directory changed during admission")
+	}
 	for _, dir := range existing {
-		canonical, err := canonicalGitDirectory(dir.original)
-		if err != nil || !pathutil.SamePath(canonical, dir.canonical) {
+		canonical, err := nativeDirectory(dir.original)
+		if err != nil || canonical != dir.canonical {
 			release()
 			return nil, fmt.Errorf("tab directory changed during admission: %s", dir.original)
 		}
@@ -137,22 +182,10 @@ func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 // ancestors so removal of an overlapping worktree serializes with creation while
 // unrelated workspaces and repositories proceed without contention.
 func (l *WorktreeLifecycle) beginCreation(dirs ...string) func() {
-	keys := make(map[string]struct{})
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		collectAncestorKeys(keys, pathutil.CanonicalizeAbsent(dir))
-	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	slices.Sort(ordered)
 	if l.beforeCreationAdmissionFn != nil {
 		l.beforeCreationAdmissionFn()
 	}
-	release := l.rlockOrdered(ordered)
+	release := l.lockCurrentRoutes(dirs, false)
 	if l.afterCreationAdmissionFn != nil {
 		l.afterCreationAdmissionFn()
 	}
@@ -163,11 +196,21 @@ func (l *WorktreeLifecycle) remove(dir string) func() {
 	if l.beforeRemovalAdmissionFn != nil {
 		l.beforeRemovalAdmissionFn()
 	}
-	key, entry := l.retainDirectoryLock(pathutil.CanonicalizeAbsent(dir))
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		l.releaseDirectoryLock(key, entry)
+	return l.lockCurrentRoutes([]string{dir}, true)
+}
+
+// A mount or directory can change during a lock wait. Never hold the old
+// routes while acquiring the new ones, since their sort order can differ.
+func (l *WorktreeLifecycle) lockCurrentRoutes(dirs []string, write bool) func() {
+	keys := l.lifecycleDirectoryKeys(dirs, write)
+	for {
+		release := l.lockOrdered(keys, write)
+		current := l.lifecycleDirectoryKeys(dirs, write)
+		if slices.Equal(keys, current) {
+			return release
+		}
+		release()
+		keys = current
 	}
 }
 

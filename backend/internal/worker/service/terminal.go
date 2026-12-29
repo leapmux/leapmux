@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -402,6 +403,13 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			if replaceShellID != "" {
+				guards, guardErr := svc.guardTabWorktreeForRestart(startupCtx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, live.WorkingDir)
+				if guardErr != nil {
+					svc.TerminalStartup.abandon(startupHandle)
+					sendFailedPrecondition(sender, guardErr.Error())
+					return
+				}
+				startupHandle.destinationGuards = guards
 				// The old exit is visible before the response. A wait that follows
 				// the response can observe startup without ending on that exit.
 				stopCtx, cancelStop := context.WithTimeout(startupCtx, svc.creationAttemptTimeout())
@@ -1057,19 +1065,29 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		opts.Rows = rows
 	}
 
-	startErr := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx)
-	if startErr == nil && gm.CreatedDirectory != nil {
-		startErr = gm.CreatedDirectory.verify(opts.WorkingDir)
-	}
-	if startErr == nil {
-		startErr = svc.verifyCreatedGitBeforeLaunch(ctx, gm)
-		if startErr != nil {
-			gm.Rollback.CreatedWorktree = nil
+	startErr := func() error {
+		start := svc.startTerminalFn
+		if start == nil {
+			var err error
+			start, err = svc.terminalProcessLauncher(ctx, terminalID)
+			if err != nil {
+				return err
+			}
 		}
-	}
-	if startErr == nil {
-		startErr = svc.startTerminal(ctx, opts, outputFn, exitFn)
-	}
+		if err := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx); err != nil {
+			return err
+		}
+		if gm.CreatedDirectory != nil {
+			if err := gm.CreatedDirectory.verify(opts.WorkingDir); err != nil {
+				return err
+			}
+		}
+		if err := svc.prepareTerminalLaunch(ctx, &opts, h); err != nil {
+			gm.Rollback.CreatedWorktree = nil
+			return err
+		}
+		return start(ctx, opts, outputFn, exitFn)
+	}()
 
 	closedDuringSpawn, archivedDuringSpawn := svc.readInitialTerminalMetadata(terminalID, spawnInfo.IsQuake, startErr == nil)
 	switch svc.TerminalStartup.interruptionOf(h, closedDuringSpawn, archivedDuringSpawn) {
@@ -1151,6 +1169,15 @@ func (svc *Service) runTerminalRestart(
 	terminalID := opts.ID
 	defer svc.TerminalStartup.finishEntry(h)
 
+	if h.destinationGuards == nil {
+		guards, err := svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, opts.WorkingDir)
+		if err != nil {
+			svc.terminalCleanups.retire(terminalID)
+			svc.failTerminalStartup(terminalID, gitModeResult{}, err, h)
+			return
+		}
+		h.destinationGuards = guards
+	}
 	// Swap the previous spawn's LEAPMUX_CONTROL_* token for a fresh one.
 	// remintControlIPC owns the ORDER -- retire, then mint -- because both
 	// tokens are keyed by terminalID and both listen on the same per-tab socket
@@ -1190,7 +1217,7 @@ func (svc *Service) runTerminalRestart(
 	svc.TerminalStartup.setMessage(terminalID, shellMsg)
 	svc.broadcastTerminalStarting(terminalID, shellMsg, gs)
 
-	startErr := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, opts.WorkingDir)
+	startErr := svc.prepareTerminalLaunch(ctx, &opts, h)
 	if startErr == nil {
 		startErr = svc.Terminals.RestartTerminal(ctx, opts, fallbackOffset, outputFn, exitFn)
 	}
@@ -1830,4 +1857,31 @@ func (svc *Service) clearTerminalBellCoalesce(terminalID string) {
 	svc.terminalBellMu.Lock()
 	delete(svc.lastBellAt, terminalID)
 	svc.terminalBellMu.Unlock()
+}
+
+// Keep the same proof across exclusion, shell setup and PTY dispatch.
+func (svc *Service) prepareTerminalLaunch(ctx context.Context, opts *terminal.Options, h *startupEntry) error {
+	selection, err := svc.tabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir)
+	if err != nil {
+		return err
+	}
+	v := &launch.Verification{}
+	if selection != nil {
+		v = selection.launchVerification()
+	}
+	registration := v.VerifyDirectories
+	v.VerifyDirectories = func() error {
+		if err := h.launchDirectories.verify(); err != nil {
+			return err
+		}
+		if err := h.destinationGuards.verify(); err != nil {
+			return errors.Join(errSelectedWorktreeChanged, err)
+		}
+		if registration != nil {
+			return registration()
+		}
+		return nil
+	}
+	opts.LaunchVerification = v
+	return v.VerifyDirectories()
 }

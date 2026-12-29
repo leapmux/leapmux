@@ -3,7 +3,7 @@ title: "Cerrar y eliminar worktrees"
 description: "Decida qué ocurre con el trabajo al cerrar la última pestaña de un worktree de Git, elimine un worktree sin perder commits y limpie los worktrees antiguos."
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 Esta página muestra qué puede perder al cerrar o eliminar un [worktree](/docs/workspace/worktrees-and-branches/), y cómo encontrar y eliminar los que ya no necesita.
@@ -126,6 +126,12 @@ El cuadro de diálogo muestra el motivo. Una eliminación forzada no resuelve es
 ### El worktree sigue ahí después de la eliminación {#the-worktree-is-still-there-after-the-deletion}
 
 LeapMux vuelve a comprobar el worktree después de que se cierran las pestañas. Si, entretanto, un agente creó un commit o modificó un archivo, LeapMux conserva el worktree y muestra el motivo. Siga los pasos de [Limpiar los worktrees antiguos](#clean-up-old-worktrees).
+
+Si hay demasiadas aprobaciones pendientes, el Worker puede rechazar una nueva solicitud de revisión. Termine una revisión en curso o deje que caduque. A continuación, solicite una nueva revisión.
+
+Deje intactos los archivos del directorio de administración de Git del worktree vinculado. El Worker usa `leapmux/worktree-id` para reconocer el worktree que seleccionó. Cada archivo `leapmux/removal-<digest>-<suffix>` identifica una eliminación. El Worker puede preparar una eliminación sin registrar el worktree para una pestaña.
+
+Si el Worker reanuda una cancelación interrumpida cuando el worktree ya no existe, conserva cualquier rama que quede. Revise la rama antes de decidir si la elimina.
 
 ### La conexión falló durante un envío al repositorio remoto o una eliminación {#the-connection-failed-during-a-push-or-a-deletion}
 

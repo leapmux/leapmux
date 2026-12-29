@@ -3,7 +3,7 @@ title: "解決代理程式與終端機問題"
 description: "解決代理程式未列出、無法啟動或沒有回應，終端機已結束，缺少 shell，以及分頁中出現「no Hub selected」錯誤等問題。"
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 如果代理程式或終端機無法啟動、沒有回應，或行為與在您自己的 shell 中不同，請參閱本頁。請在執行該代理程式的機器上進行所有檢查。最快的方式是使用該機器上的 LeapMux 終端機分頁，但步驟要求使用您自己的終端機時除外。
@@ -41,6 +41,14 @@ source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
 5. 返回代理程式的分頁，然後選擇錯誤下方的 **Restart Agent…**。
 
 分頁會保留聊天內容與設定。如需代理程式無法繼續對話時的處理方式，請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
+
+如果 Worker 回報所選的 Git worktree 已變更，請保留您的檔案。檢查 checkout 的路徑與您選取的分支。Worker 會檢查該 worktree 的 Git 管理目錄中的 `leapmux/worktree-id`。如果檔案遺失或內容已變更，Worker 會拒絕重新啟動分頁。確認 checkout 無誤後，在新分頁中開啟該 checkout。
+
+如果 Scratch 資料夾從清單中消失，請保留原本的資料夾。標記檔遺失或變更時，Worker 就無法驗證該資料夾。建立[新的 Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。複製您的檔案，包括需要的計畫與上傳的檔案，但請勿覆寫新資料夾中的 `.leapmux/scratch-token`。只清除 `.leapmux/tmp` 就能保留權杖（token）。
+
+如果缺少 [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker)，已註冊的 Scratch 資料夾可能不會出現在清單中。光憑清單是空的，無法判斷是否曾註冊過資料夾。
+
+只有在確定 Worker 初次建立 Scratch 資料夾時尚未寫入標記檔就已停止，且後續也從未成功建立 Scratch 資料夾時，才可以將基底目錄移到別處。停止 Worker。將整個 `scratch` 目錄移到別處，並保留其中的所有內容。啟動 Worker，然後再次建立 Scratch 資料夾。
 
 ### 啟動時間超過 5 分鐘 {#the-start-takes-longer-than-five-minutes}
 

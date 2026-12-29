@@ -3,7 +3,7 @@ title: "Gérer les Workers"
 description: "Enregistrez un Worker par script, protégez ses fichiers, déplacez-le ou supprimez-le, contrôlez ses connexions SSH et listez tous les Workers (administrateur)."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Cette page s’adresse à la personne qui gère un Hub, ou qui prépare des machines à l’aide d’un script. Elle explique comment enregistrer une machine depuis un script, quels fichiers un Worker conserve, comment déplacer ou supprimer un Worker, et ce qu’un administrateur peut voir.
@@ -54,7 +54,20 @@ Le Worker conserve ces fichiers dans son répertoire de données, `~/.local/shar
 | --- | --- | --- | --- |
 | `credentials.json` | L’adresse du Hub, le jeton du Worker et ses clés privées | Oui. Une copie permet de se faire passer pour ce Worker. | Oui |
 | `worker.db` | Les conversations et la sortie des terminaux, sans chiffrement | Oui. Elles peuvent contenir du code source et des mots de passe. | Pour conserver l’historique |
+| `scratch/` | Les dossiers Scratch conservés et leurs marqueurs | Oui. Les dossiers peuvent contenir des fichiers personnels. | Avec `worker.db` et les deux marqueurs |
 | `lifecycle/` | Des verrous | Ne modifiez pas ce répertoire | Non |
+
+Sauvegardez et restaurez l’intégralité du répertoire `scratch/` en même temps que `worker.db`. Conservez le nom que le Worker génère pour chaque dossier Scratch. Le Worker utilise ce nom pour retrouver le dossier dans la base de données. Il vérifie le fichier commun `scratch-base-id` et un jeton propre à chaque dossier, stocké dans le fichier `.leapmux/scratch-token` de ce dossier.
+
+Par exemple, un Worker autonome lancé avec `--data-dir /srv/leapmux/worker` conserve les fichiers suivants pour un dossier Scratch. Dans le dernier chemin, le nom de dossier généré par le Worker commence par `Ab12`.
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+Si vous initialisez un dépôt Git par la suite, le jeton reste dans le dossier Scratch. Git peut afficher `.leapmux/scratch-token` comme fichier non suivi. Vérifiez les fichiers indexés avant de valider vos modifications.
 
 Le répertoire d’état, `~/.local/state/leapmux/worker` par défaut, contient les journaux, les options enregistrées du service et les clés des autres Workers auxquels ce Worker fait confiance. Tant qu’un enregistrement n’est pas terminé, il contient aussi `pending-registration.json`, qui comporte des clés privées.
 

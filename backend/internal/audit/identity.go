@@ -33,6 +33,8 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.(*WorkspaceService).replayCreation":  "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/worker/service.(*Service).prepareCheckoutPin":    "TestPrivateLocationRefusesZeroOwner",
 	"internal/worker/service.(*Service).ReconcileCheckoutPins": "TestPrivateLocationRefusesZeroOwner",
+	// Scratch creation checks the registered owner before creating any files.
+	"internal/worker/service.(*Service).createScratchWithHooks": "TestScratchCreationRefusesZeroAndForeignOwners",
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
 	// Browser call cancellation requires a matching, nonzero owner.

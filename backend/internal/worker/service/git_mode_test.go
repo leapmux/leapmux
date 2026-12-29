@@ -337,9 +337,6 @@ func TestSavedWorktreeRejectsARecreatedCheckout(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	plan, err := svc.validateGitMode(t.Context(), repoDir, useWorktreePathSetup(worktreeDir))
 	require.NoError(t, err)
-	if !plan.SelectedWorktree.CheckoutID.known() || !plan.SelectedWorktree.GitDirID.known() {
-		t.Skip("the filesystem reports no creation identity for the test directories")
-	}
 	_, err = plan.readSelectedWorktree(t.Context())
 	require.NoError(t, err)
 	result, err := svc.executeGitMode(t.Context(), plan)
@@ -363,7 +360,8 @@ func TestSavedWorktreeRejectsARecreatedCheckout(t *testing.T) {
 	_, err = plan.readSelectedWorktree(t.Context())
 	require.ErrorIs(t, err, errSelectedWorktreeChanged)
 	// Model a replacement arriving before the marker write reaches Git's directory.
-	require.NoError(t, os.WriteFile(filepath.Join(info.GitDir, identity.MarkerName), []byte(identity.Token), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(info.GitDir, "leapmux"), 0700))
+	require.NoError(t, os.WriteFile(removalMarkerPathForTest(t, identity), []byte(identity.Token), 0o600))
 	_, err = readVerifiedRemovalWorktree(t.Context(), tracked, identity)
 	require.ErrorIs(t, err, errSelectedWorktreeChanged)
 	assert.DirExists(t, worktreeDir)
@@ -782,4 +780,129 @@ func TestOpenAgentRefusesAGitSetupWithNoMode(t *testing.T) {
 
 	requireInvalidArgument(t, w)
 	assert.Zero(t, countAgentRows(t, svc), "no DB row for a refused request")
+}
+
+func TestSavedWorktreeRestoredAtSamePath(t *testing.T) {
+	t.Parallel()
+	for _, full := range []bool{false, true} {
+		name := "pointer"
+		if full {
+			name = "full"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			key, _, selection := selectedCancellation(t, svc)
+			replaceGitDirectory(t, selection.Path)
+			if full {
+				replaceGitDirectory(t, selection.GitDir)
+			}
+			const kind = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+			require.NoError(t, svc.verifyTabWorktreeForLaunch(t.Context(), kind, key.TabID, selection.Path))
+			snapshot := svc.prepareTabClose(t.Context(), kind, key.TabID, key.UserID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, func() {})
+			require.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, snapshot.Action)
+			require.NotNil(t, snapshot.RemovalIdentity)
+			require.Equal(t, selection, snapshot.RemovalIdentity.Selection)
+			require.NoError(t, releaseWorktreeRemovalIdentity(snapshot.RemovalIdentity))
+			marker := filepath.Join(selection.GitDir, "leapmux", "worktree-id")
+			raw, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, selection.RegistrationToken, string(raw))
+			require.NoError(t, os.Remove(marker))
+			require.ErrorIs(t, svc.verifyTabWorktreeForLaunch(t.Context(), kind, key.TabID, selection.Path), errSelectedWorktreeChanged)
+			rejected := svc.prepareTabClose(t.Context(), kind, key.TabID, key.UserID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, func() {})
+			require.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, rejected.Action)
+			require.NoFileExists(t, marker)
+		})
+	}
+}
+
+func TestWorktreeBacklink(t *testing.T) {
+	t.Parallel()
+	_, _, info, _ := nativeRemovalFixture(t)
+	backlink := filepath.Join(info.GitDir, "gitdir")
+	other := filepath.Join(t.TempDir(), ".git")
+	require.NoError(t, os.WriteFile(other, nil, 0600))
+	require.NoError(t, os.WriteFile(backlink, []byte(other+"\n"), 0600))
+	_, err := captureSelectedWorktree(info)
+	require.Error(t, err)
+	require.NoDirExists(t, filepath.Join(info.GitDir, "leapmux"))
+}
+
+func TestWorktreeBacklinkRecords(t *testing.T) {
+	t.Parallel()
+	_, _, info, _ := nativeRemovalFixture(t)
+	selection, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	backlink := filepath.Join(info.GitDir, "gitdir")
+	pointer := filepath.Join(info.TopLevel, ".git")
+	rel, err := filepath.Rel(info.GitDir, pointer)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(backlink, []byte(filepath.ToSlash(rel)+"\n"), 0600))
+	require.NoError(t, selection.verify(info, false))
+	for _, bad := range []string{pointer + " ", strings.Repeat("x", (4<<20)+1)} {
+		require.NoError(t, os.WriteFile(backlink, []byte(bad), 0600))
+		require.Error(t, selection.verify(info, true))
+	}
+	require.NoError(t, os.Remove(backlink))
+	require.NoError(t, os.Mkdir(backlink, 0700))
+	require.Error(t, selection.verify(info, false))
+	require.NoError(t, os.Remove(backlink))
+	other := filepath.Join(t.TempDir(), "other")
+	require.NoError(t, os.WriteFile(other, []byte(pointer), 0600))
+	if err := os.Symlink(other, backlink); err != nil {
+		t.Skip(err)
+	}
+	require.Error(t, selection.verify(info, false))
+}
+
+func TestWorktreeCommonDirectoryPointer(t *testing.T) {
+	t.Parallel()
+	_, _, info, _ := nativeRemovalFixture(t)
+	selection, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	pointer := filepath.Join(info.GitDir, "commondir")
+	original := pointer + "-original"
+	require.NoError(t, os.Rename(pointer, original))
+	require.ErrorIs(t, selection.verify(info, false), errSelectedWorktreeChanged)
+	require.NoFileExists(t, pointer)
+	for _, invalid := range []string{"", "\n", info.CommonDir + "\x00", info.CommonDir + "\nother\n"} {
+		require.NoError(t, os.WriteFile(pointer, []byte(invalid), 0600))
+		require.ErrorIs(t, selection.verify(info, true), errSelectedWorktreeChanged)
+	}
+	require.NoError(t, os.WriteFile(pointer, []byte(filepath.ToSlash(info.CommonDir)+"\r\n"), 0600))
+	require.NoError(t, selection.verify(info, false))
+	require.NoError(t, os.Remove(pointer))
+	t.Run("linked common directory file", func(t *testing.T) {
+		if err := os.Symlink(original, pointer); err != nil {
+			t.Skip(err)
+		}
+		require.ErrorIs(t, selection.verify(info, false), errSelectedWorktreeChanged)
+	})
+}
+
+func TestWorktreeBacklinkAlternateSpelling(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows extended paths have a separate fixture")
+	}
+	_, _, info, _ := nativeRemovalFixture(t)
+	alternate := filepath.Join(filepath.Dir(info.TopLevel), strings.ToUpper(filepath.Base(info.TopLevel)))
+	if _, err := os.Stat(alternate); err != nil {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		t.Skip("the test volume requires exact case")
+	}
+	require.NotEqual(t, info.TopLevel, alternate)
+	native, err := nativeDirectory(alternate)
+	require.NoError(t, err)
+	require.Equal(t, info.TopLevel, native)
+	pointer := filepath.Join(info.TopLevel, ".git")
+	backlink := filepath.Join(info.GitDir, "gitdir")
+	adminAlias := filepath.Join(filepath.Dir(info.GitDir), strings.ToUpper(filepath.Base(info.GitDir)))
+	require.NoError(t, os.WriteFile(pointer, []byte("gitdir: "+adminAlias+"\n"), 0600))
+	require.NoError(t, os.WriteFile(backlink, []byte(filepath.Join(alternate, ".git")+"\n"), 0600))
+	sel, err := captureSelectedWorktree(info)
+	require.NoError(t, err)
+	require.NoError(t, sel.verify(info, false))
+	require.FileExists(t, pointer)
 }

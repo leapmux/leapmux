@@ -81,7 +81,7 @@ function reassignTabWorker(harness: ReturnType<typeof installTestLayoutBridge>, 
 function setup(
   pendingAxes: () => ReadonlySet<string> = () => new Set(),
   interactionRevision?: () => number,
-  onTabActivated?: (tab: import('~/stores/tab.types').Tab) => void,
+  onTabActivated?: (tab: import('~/stores/tab.types').Tab, expectedWorktreeBranch: string | undefined) => void,
 ) {
   return createRoot((dispose) => {
     disposers.push(dispose)
@@ -2014,6 +2014,27 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(sentAgent().title).toBe('second-attempt')
   })
 
+  it('requests a checkout reveal for a newly created worktree', async () => {
+    const onTabActivated = vi.fn()
+    const s = setup(undefined, undefined, onTabActivated)
+    const gitSetup = create(GitSetupSchema, {
+      mode: { case: 'createWorktree', value: { branch: 'feat' } },
+    })
+    mockOpenTerminal.mockImplementationOnce(() => {
+      s.publisher.publish(TabType.TERMINAL, sentCreation('terminal').tabId, { workerId: 'worker' })
+      return replyFor(s, 'terminal')
+    })
+    expect(await s.coordinator.openTerminal({
+      ...s.origin,
+      request: { workingDir: '/repo', cols: 80, rows: 24, gitSetup },
+    })).toBe(true)
+    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.TERMINAL }), 'feat')
+
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, gitSetup } })).toBe(true)
+    expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.AGENT }), 'feat')
+  })
+
   it('notifies onTabActivated only when a newly created tab activates', async () => {
     const onTabActivated = vi.fn()
     const s = setup(undefined, undefined, onTabActivated)
@@ -2022,6 +2043,8 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, title: 'active-tab' } })).toBe(true)
     expect(onTabActivated).toHaveBeenCalledTimes(1)
     expect(onTabActivated.mock.calls[0]![0]).toMatchObject({ workspaceId: 'ws', title: 'active-tab' })
+
+    expect(onTabActivated.mock.calls[0]![1]).toBeUndefined()
 
     // Background opens (select: false) do not activate or request a reveal.
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))

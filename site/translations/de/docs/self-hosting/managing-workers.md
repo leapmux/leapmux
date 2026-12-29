@@ -3,7 +3,7 @@ title: "Worker verwalten"
 description: "Verwalten Sie LeapMux-Worker: per Skript registrieren, Dateien schützen, Hub wechseln, entfernen, SSH steuern und als Administrator alle Worker auflisten."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Diese Seite richtet sich an Personen, die einen Hub betreiben oder Rechner mit einem Skript vorbereiten. Sie erklärt, wie Sie einen Rechner per Skript registrieren, welche Dateien ein Worker aufbewahrt, wie Sie einen Worker mit einem anderen Hub verbinden oder ihn entfernen und was ein Administrator sehen kann.
@@ -54,7 +54,20 @@ Der Worker bewahrt diese Dateien in seinem Datenverzeichnis auf, standardmäßig
 | --- | --- | --- | --- |
 | `credentials.json` | Die Adresse des Hubs, das Token des Workers und seine privaten Schlüssel | Ja. Wer eine Kopie hat, kann als dieser Worker auftreten. | Ja |
 | `worker.db` | Die Unterhaltungen und die Terminalausgabe, unverschlüsselt | Ja. Die Datei kann Quellcode und Passwörter enthalten. | Um den Verlauf zu behalten |
+| `scratch/` | Aufbewahrte Scratch-Ordner und ihre Markierungsdateien | Ja. Die Ordner können persönliche Dateien enthalten. | Zusammen mit `worker.db` und beiden Markierungsdateien |
 | `lifecycle/` | Sperrdateien | Nicht ändern | Nein |
+
+Sichern Sie das gesamte Verzeichnis `scratch/` zusammen mit `worker.db` und stellen Sie beides zusammen wieder her. Behalten Sie den Namen bei, den der Worker für jeden Scratch-Ordner erzeugt. Anhand dieses Namens findet der Worker den Ordner in der Datenbank. Er prüft die gemeinsame Datei `scratch-base-id` und das Token, das für jeden Ordner separat in der Datei `.leapmux/scratch-token` gespeichert ist.
+
+Ein eigenständiger Worker mit `--data-dir /srv/leapmux/worker` speichert zum Beispiel für einen Scratch-Ordner diese Dateien. Im letzten Pfad beginnt der automatisch erzeugte Ordnername mit `Ab12`.
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+Wenn Sie Git später initialisieren, bleibt das Token im Scratch-Ordner. Git kann `.leapmux/scratch-token` als nicht verfolgte Datei anzeigen. Prüfen Sie vor dem Commit, welche Dateien gestaged sind.
 
 Das Statusverzeichnis, standardmäßig `~/.local/state/leapmux/worker`, enthält die Logs, die gespeicherten Optionen des Dienstes und die Schlüssel anderer Worker, denen dieser Worker vertraut. Während einer nicht abgeschlossenen Registrierung enthält es außerdem `pending-registration.json` mit privaten Schlüsseln.
 

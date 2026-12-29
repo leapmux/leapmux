@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -21,20 +22,24 @@ import (
 const maxAdditionalDirs = 32
 
 type agentDirectories struct {
+	guards         *directoryGuards
 	WorkingDir     string
 	AdditionalDirs []string
 	ScratchID      string
 	Selection      agentDirectorySelection
 }
 
-// launchDirectorySelection binds a launch path to its physical directory until startup completes.
+// A saved launch selection records the resolved path. Startup holds live guards separately.
 type launchDirectorySelection struct {
 	Path string
-	ID   worktreeDirectoryID
 }
 
 func captureLaunchDirectory(path string) (launchDirectorySelection, error) {
-	canonical, err := filepath.EvalSymlinks(path)
+	return (*directoryGuards)(nil).captureLaunchDirectory(path)
+}
+
+func (g *directoryGuards) captureLaunchDirectory(path string) (launchDirectorySelection, error) {
+	canonical, err := g.hold(path)
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
@@ -42,11 +47,11 @@ func captureLaunchDirectory(path string) (launchDirectorySelection, error) {
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
-	identity, err := knownDirectory(canonical)
+	_, err = verifyWorktreeDirectory(canonical)
 	if err != nil {
 		return launchDirectorySelection{}, err
 	}
-	return launchDirectorySelection{Path: canonical, ID: identity}, nil
+	return launchDirectorySelection{Path: canonical}, nil
 }
 
 func (selected launchDirectorySelection) verify(path string) error {
@@ -54,7 +59,7 @@ func (selected launchDirectorySelection) verify(path string) error {
 	if err != nil {
 		return fmt.Errorf("the selected launch directory changed: %w", err)
 	}
-	if !pathutil.SamePath(selected.Path, current.Path) || !selected.ID.matches(current.ID) {
+	if selected.Path != current.Path {
 		return fmt.Errorf("the selected launch directory changed: %s", path)
 	}
 	return nil
@@ -70,9 +75,6 @@ func (selection agentDirectorySelection) verify(primary string, additional []str
 		if err := selection.Primary.verify(primary); err != nil {
 			return err
 		}
-	}
-	if len(selection.Additional) == 0 {
-		return nil
 	}
 	if len(selection.Additional) != len(additional) {
 		return errors.New("the selected additional agent directories changed")
@@ -107,6 +109,10 @@ func storedAgentDirectories(row db.Agent) (agentDirectories, error) {
 }
 
 func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]launchDirectorySelection, error) {
+	return (*directoryGuards)(nil).validateAdditionalDirs(primary, dirs)
+}
+
+func (g *directoryGuards) validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]launchDirectorySelection, error) {
 	if len(dirs) > maxAdditionalDirs {
 		return nil, fmt.Errorf("choose at most %d additional directories", maxAdditionalDirs)
 	}
@@ -119,7 +125,7 @@ func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]
 		if err != nil {
 			return nil, err
 		}
-		root, err := captureLaunchDirectory(literal)
+		root, err := g.captureLaunchDirectory(literal)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +135,7 @@ func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]
 		}
 		_ = f.Close()
 		matches := func(prior launchDirectorySelection) bool {
-			return pathutil.SamePath(root.Path, prior.Path) || root.ID.matches(prior.ID)
+			return root.Path == prior.Path
 		}
 		if matches(primary) || slices.ContainsFunc(selected, matches) {
 			return nil, fmt.Errorf("directory selected more than once: %s", dir)
@@ -143,10 +149,18 @@ func (dirs agentDirectories) checkPlannedPrimary(plannedDir string) error {
 	if err := dirs.Selection.verify(dirs.WorkingDir, dirs.AdditionalDirs); err != nil {
 		return err
 	}
-	for _, path := range dirs.AdditionalDirs {
-		if pathutil.SamePath(path, plannedDir) {
-			return errors.New("an additional agent directory overlaps the planned working directory")
-		}
+	if len(dirs.AdditionalDirs) == 0 {
+		return nil
+	}
+	planned, err := nativeDirectory(plannedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if slices.Contains(dirs.AdditionalDirs, planned) {
+		return errors.New("an additional agent directory overlaps the planned working directory")
 	}
 	return nil
 }
@@ -181,17 +195,19 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			return roots, err
 		}
 	}
+	guards := &directoryGuards{}
+	defer func() { guards.close() }()
 	explicitPrimary := req.GetGitSetup().GetUseWorktree() == nil && pin == nil && req.WorkingDir != ""
 	roots.AdditionalDirs = []string{}
 	if explicitPrimary || len(req.AdditionalDirs) > 0 {
-		primary, err := captureLaunchDirectory(roots.WorkingDir)
+		primary, err := guards.captureLaunchDirectory(roots.WorkingDir)
 		if err != nil {
 			return roots, err
 		}
 		roots.Selection.Primary = &primary
 		if len(req.AdditionalDirs) > 0 {
 			roots.WorkingDir = primary.Path
-			roots.Selection.Additional, err = validateAdditionalDirs(primary, req.AdditionalDirs)
+			roots.Selection.Additional, err = guards.validateAdditionalDirs(primary, req.AdditionalDirs)
 			if err != nil {
 				return roots, err
 			}
@@ -204,7 +220,9 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 		base := filepath.Join(pathutil.Canonicalize(svc.DataDir), "scratch")
 		selected := pathutil.Canonicalize(roots.WorkingDir)
 		if pathutil.SamePath(filepath.Dir(selected), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), filepath.Join(svc.DataDir, "scratch")) {
-			if !pathutil.SamePath(filepath.Dir(selected), base) {
+			// A generated child ID selects its own database row. Never let a
+			// link inside the base choose the identity of a different child.
+			if filepath.Dir(selected) != base || filepath.Base(roots.WorkingDir) != filepath.Base(selected) {
 				return roots, errors.New("the selected Scratch folder was replaced")
 			}
 			roots.WorkingDir = selected
@@ -212,10 +230,32 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			if req.GitSetup != nil || len(req.AdditionalDirs) > 0 {
 				return roots, errors.New("a retained Scratch folder cannot use Git setup or additional directories")
 			}
-			err = svc.verifyScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+			roots.guards, err = svc.guardScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+			return roots, err
 		}
 	}
-	return roots, err
+	roots.guards = guards
+	guards = nil
+	return roots, nil
+}
+
+func (svc *Service) guardSavedAgentDestination(ctx context.Context, owner userid.UserID, row db.Agent) (*directoryGuards, error) {
+	if row.ScratchID != "" {
+		return svc.guardScratchFolder(ctx, owner, row.ScratchID, row.WorkingDir)
+	}
+	extras, err := decodeAdditionalDirs(row.AdditionalDirs)
+	if err != nil {
+		return nil, err
+	}
+	guards, err := svc.guardTabWorktreeForRestart(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, row.ID, row.WorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := guards.add(extras...); err != nil {
+		guards.close()
+		return nil, err
+	}
+	return guards, nil
 }
 
 func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirectories) error {
@@ -235,7 +275,7 @@ func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirec
 		return err
 	}
 	for i, dir := range selected {
-		if !pathutil.SamePath(dir.Path, roots.AdditionalDirs[i]) {
+		if dir.Path != roots.AdditionalDirs[i] {
 			return errors.New("an additional agent directory changed")
 		}
 	}

@@ -305,3 +305,159 @@ func TestOpenAgentScratchEnforcesMaxMessageSize(t *testing.T) {
 	requireRejection(t, writer, codes.InvalidArgument)
 	require.Zero(t, countAgentRows(t, svc))
 }
+
+func TestLaunchDirectoryRecoveryPaths(t *testing.T) {
+	t.Parallel()
+	first, second, third := t.TempDir(), t.TempDir(), t.TempDir()
+	primary, err := captureLaunchDirectory(first)
+	require.NoError(t, err)
+	extras := []string{second, third}
+	selected, err := validateAdditionalDirs(primary, extras)
+	require.NoError(t, err)
+	raw, err := json.Marshal(agentDirectorySelection{Primary: &primary, Additional: selected})
+	require.NoError(t, err)
+	var saved agentDirectorySelection
+	require.NoError(t, json.Unmarshal(raw, &saved))
+	require.Error(t, saved.verify(first, []string{third, second}))
+	require.Error(t, saved.verify(first, extras[:1]))
+	t.Run("missing list", func(t *testing.T) { require.Error(t, (agentDirectorySelection{}).verify(first, extras[:1])) })
+	replaceGitDirectory(t, second)
+	require.NoError(t, saved.verify(first, extras))
+	require.NoError(t, os.Remove(second))
+	require.Error(t, saved.verify(first, extras))
+	require.NoError(t, os.WriteFile(second, nil, 0600))
+	require.Error(t, saved.verify(first, extras))
+	require.NoError(t, os.Remove(second))
+	if err := os.Symlink(third, second); err != nil {
+		t.Skip(err)
+	}
+	require.Error(t, saved.verify(first, extras))
+}
+
+func TestSourceGuardBeforeGitMutation(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"checkout", "create", "worktree", "rollback"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			svc.GitRepos.Stop()
+			repo := canonicalRepoDir(t)
+			// Observe the mutation checkpoint before automatic rollback can hide a branch creation.
+			_, err := svc.DB.ExecContext(t.Context(), `CREATE TABLE mutations (tab TEXT);
+ CREATE TRIGGER observe_mutation AFTER UPDATE OF runtime_payload ON tab_creations
+ WHEN length(NEW.runtime_payload)>0 AND json_type(CAST(NEW.runtime_payload AS TEXT),'$.Runtime.Startup.Result')='object'
+ BEGIN INSERT INTO mutations VALUES(NEW.tab_id); END`)
+			require.NoError(t, err)
+			original := filepath.Join(t.TempDir(), "original")
+			swap := func() {
+				// Returning a fixture error from PublishTab would make the
+				// creation coordinator retry publication indefinitely.
+				if err := replaceLaunchDirectory(repo, original, ".git"); err != nil {
+					t.Errorf("replace the guarded repository: %v", err)
+				}
+			}
+			setup := createBranchSetup("topic", "")
+			if mode == "checkout" {
+				run(t, repo, "git", "branch", "topic")
+				setup = checkoutBranchSetup("topic")
+			}
+			if mode == "worktree" {
+				setup = createWorktreeSetup("topic", "")
+			}
+			var starts atomic.Int32
+			svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+				starts.Add(1)
+				if mode == "rollback" {
+					swap()
+				}
+				return nil, errors.New("controlled failure")
+			}
+			svc.PublishTab = func(ctx context.Context, req *pb.TabPublication) (*pb.PublishTabResponse, error) {
+				if mode != "rollback" {
+					swap()
+				}
+				return fixturePublishTab(ctx, req)
+			}
+			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("guard"), WorkingDir: repo, GitSetup: setup}, w)
+			requireNoRejection(t, w)
+			svc.AgentStartup.WaitForInFlight()
+			require.DirExists(t, original)
+			var checkpoints int
+			require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM mutations WHERE tab=?", "guard").Scan(&checkpoints))
+			if mode == "rollback" {
+				require.Positive(t, checkpoints)
+				require.EqualValues(t, 1, starts.Load())
+				require.True(t, localBranchExists(t, repo, "topic"))
+				return
+			}
+			require.Zero(t, checkpoints)
+			require.Zero(t, starts.Load())
+			require.Equal(t, "main", currentBranchName(t, repo))
+			require.Equal(t, mode == "checkout", localBranchExists(t, repo, "topic"))
+			require.NoDirExists(t, expectedWorktreePath(t, repo, "topic"))
+		})
+	}
+}
+
+func TestSourceGuardRejectsRetargetedWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	svc.GitRepos.Stop()
+	repo := initRepo(t)
+	sibling := addLinkedWorktree(t, repo, "sibling")
+	run(t, repo, "git", "branch", "target")
+	alias := filepath.Join(t.TempDir(), "source")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Skip(err)
+	}
+	svc.PublishTab = func(ctx context.Context, req *pb.TabPublication) (*pb.PublishTabResponse, error) {
+		if err := os.Remove(alias); err != nil {
+			return nil, err
+		}
+		if err := os.Symlink(sibling, alias); err != nil {
+			return nil, err
+		}
+		return fixturePublishTab(ctx, req)
+	}
+	var starts atomic.Int32
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		starts.Add(1)
+		return nil, errors.New("unexpected dispatch")
+	}
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("redirect"), WorkingDir: alias, GitSetup: checkoutBranchSetup("target")}, w)
+	requireNoRejection(t, w)
+	svc.AgentStartup.WaitForInFlight()
+	require.Zero(t, starts.Load())
+	require.Equal(t, "sibling", currentBranchName(t, sibling))
+	require.Equal(t, "main", currentBranchName(t, repo))
+}
+
+func TestBranchMutationRejectsSibling(t *testing.T) {
+	t.Parallel()
+	for _, create := range []bool{true, false} {
+		t.Run(fmt.Sprint(create), func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			repo := canonicalRepoDir(t)
+			first := addLinkedWorktree(t, repo, "first")
+			other := addLinkedWorktree(t, repo, "other")
+			setup := createBranchSetup("new-topic", "")
+			if !create {
+				run(t, repo, "git", "branch", "new-topic")
+				setup = checkoutBranchSetup("new-topic")
+			}
+			guards := &directoryGuards{}
+			defer guards.close()
+			plan, err := svc.validateLaunchGitMode(t.Context(), first, setup, guards, nil)
+			require.NoError(t, err)
+			plan.sourceGuards = guards
+			require.NoError(t, guards.guardSource(t.Context(), plan))
+			pointer, err := os.ReadFile(filepath.Join(other, ".git"))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(first, ".git"), pointer, 0600))
+			_, err = svc.executeGitMode(t.Context(), plan)
+			require.Error(t, err)
+			require.Equal(t, "other", currentBranchName(t, other))
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -121,12 +122,18 @@ func TestGitReposSupportLongWorktreeMarkerPaths(t *testing.T) {
 				git(t, dir, "config", "user.email", "test@test.com")
 				git(t, dir, "commit", "--allow-empty", "-m", "init")
 			}
-			wt := filepath.Join(t.TempDir(), "worktree")
+			// Git for Windows limits GIT_DIR even with core.longpaths.
+			// Make the removal marker cross MAX_PATH inside a shorter Git directory.
+			parent := filepath.Join(dir, ".git", "worktrees")
+			wt := filepath.Join(t.TempDir(), strings.Repeat("w", max(1, 150-len(parent))))
 			git(t, dir, "worktree", "add", "-b", "long-marker", wt)
 			gitDir := git(t, wt, "rev-parse", "--path-format=absolute", "--git-dir")
-			marker := filepath.Join(gitDir, strings.Repeat("m", 200))
+			metadata := filepath.Join(gitDir, "leapmux")
+			require.NoError(t, os.Mkdir(metadata, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(metadata, "worktree-id"), []byte(id.Generate()), 0600))
+			marker := filepath.Join(metadata, "removal-"+strings.Repeat("a", 64)+"-"+id.Generate())
 			require.Greater(t, len(marker), 260)
-			require.NoError(t, os.WriteFile(marker, []byte("identity"), 0o600))
+			require.NoError(t, os.WriteFile(marker, []byte(id.Generate()), 0o600))
 			git(t, dir, "worktree", "remove", "--force", wt)
 			assert.NoDirExists(t, wt)
 			assert.NoDirExists(t, gitDir)

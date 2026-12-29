@@ -643,7 +643,7 @@ func TestRestartTerminal_PreservesTitle(t *testing.T) {
 	defer release()
 	svc.Queries = db.New(&terminalStartupTitleRead{DBTX: svc.DB, spawned: spawned, selected: titleSelected})
 	svc.startTerminalFn = func(ctx context.Context, opts terminal.Options, out terminal.OutputHandler, exit terminal.ExitHandler) error {
-		if err := svc.startTerminalProcess(ctx, opts, out, exit); err != nil {
+		if err := svc.Terminals.StartTerminal(ctx, opts, out, exit); err != nil {
 			return err
 		}
 		close(spawned)
@@ -839,3 +839,90 @@ func TestRestartTerminal_RejectsAClosedRowBeforeTheShellStarts(t *testing.T) {
 }
 
 func (f *fakeRemoteIPC) HoldDelegation(userid.UserID) func() { return func() {} }
+
+func TestRestartTerminalGuardsSelectedWorktree(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"running", "exit", "checkout before", "admin before", "checkout during", "admin during"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			ipc := &fakeRemoteIPC{}
+			svc, d, w := setupTestService(t, withRemoteIPC(ipc))
+			svc.GitRepos.Stop()
+			ctx := testutil.WallClockContext(t)
+			dir := addLinkedWorktree(t, initRepo(t), "topic")
+			info, err := queryGitPathInfo(ctx, dir)
+			require.NoError(t, err)
+			exiting, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer drainAllInFlight(svc)
+			defer release()
+			if phase == "exit" {
+				svc.startTerminalFn = func(ctx context.Context, opts terminal.Options, output terminal.OutputHandler, exit terminal.ExitHandler) error {
+					return svc.Terminals.StartTerminal(context.WithoutCancel(ctx), opts, output, func(id string, code int) { close(exiting); <-resume; exit(id, code) })
+				}
+			}
+			tab := openTerminalViaRPC(t, svc, d, w, info.TopLevel)
+			svc.TerminalStartup.WaitForInFlight()
+			saveSelectedTab(t, svc, tab, info)
+			result := newTestWriter()
+			if phase == "running" || phase == "exit" {
+				before := listOneTerminal(t, d, tab).GetShellInstanceId()
+				require.NotEmpty(t, before)
+				if phase == "running" {
+					run(t, dir, "git", "switch", "-c", "different")
+				}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					dispatch(d, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, &leapmuxv1.RestartTerminalRequest{TerminalId: tab, ReplaceShellInstanceId: before}, result)
+				}()
+				if phase == "exit" {
+					testutil.Receive(t, exiting, "shell exit")
+					replaceGitDirectory(t, dir)
+					release()
+				}
+				testutil.Receive(t, done, "restart dispatch")
+				svc.TerminalStartup.WaitForInFlight()
+				_, pending, _ := ipc.snapshot()
+				if phase == "running" {
+					assert.True(t, svc.Terminals.IsRunning(tab))
+					assert.Equal(t, before, listOneTerminal(t, d, tab).GetShellInstanceId())
+					assert.Equal(t, 1, pending)
+					require.Len(t, result.errors, 1)
+					require.Equal(t, codeFailedPrecondition, result.errors[0].code)
+				} else {
+					requireNoRejection(t, result)
+					require.False(t, svc.Terminals.IsRunning(tab))
+					require.Zero(t, pending)
+				}
+				return
+			}
+			svc.Terminals.StopTerminal(tab)
+			require.NoError(t, svc.Terminals.WaitForExitContext(ctx, tab))
+			target := dir
+			if strings.HasPrefix(phase, "admin") {
+				target = info.GitDir
+			}
+			if strings.HasSuffix(phase, "before") {
+				replaceGitDirectory(t, target)
+				dispatchRestart(d, tab, result)
+				requireNoRejection(t, result)
+				svc.TerminalStartup.WaitForInFlight()
+				require.True(t, svc.Terminals.IsRunning(tab))
+				return
+			}
+			mint := &blockingTerminalRestartIPC{entered: make(chan struct{}), release: resume}
+			svc.ControlIPC = mint
+			dispatchRestart(d, tab, result)
+			requireNoRejection(t, result)
+			testutil.Receive(t, mint.entered, "mint")
+			replaceGitDirectory(t, target)
+			release()
+			svc.TerminalStartup.WaitForInFlight()
+			require.False(t, svc.Terminals.IsRunning(tab))
+			_, pending, executed := mint.snapshot()
+			require.Zero(t, pending)
+			require.Equal(t, 1, executed)
+		})
+	}
+}

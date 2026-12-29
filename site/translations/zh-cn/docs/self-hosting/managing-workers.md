@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "通过脚本注册 LeapMux Worker，保护其文件，迁移或移除 Worker，控制其 SSH 连接，并以管理员身份列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 本页面向负责运行 Hub 或通过脚本准备机器的人员。本页说明如何通过脚本注册机器、Worker 保存哪些文件、如何迁移或移除 Worker，以及管理员能够看到哪些内容。
@@ -54,7 +54,20 @@ Worker 将以下文件保存在其数据目录中，默认为 `~/.local/share/le
 | --- | --- | --- | --- |
 | `credentials.json` | Hub 的地址、Worker 的令牌及其私钥 | 是。持有其副本即可冒充此 Worker。 | 是 |
 | `worker.db` | 对话和终端输出，未加密 | 是。其中可能包含源代码和密码。 | 如需保留历史记录 |
+| `scratch/` | 保留下来的 Scratch 文件夹及其标记文件 | 是。文件夹中可能包含个人文件。 | 与 `worker.db` 和两个标记文件一起备份 |
 | `lifecycle/` | 锁 | 请勿更改 | 否 |
+
+将整个 `scratch/` 目录与 `worker.db` 一起备份和还原。保留 Worker 为每个 Scratch 文件夹生成的名称。Worker 根据这个名称在数据库中查找对应的文件夹。它会检查共享文件 `scratch-base-id` 和每个文件夹各自的令牌。令牌保存在对应文件夹的 `.leapmux/scratch-token` 文件中。
+
+例如，使用 `--data-dir /srv/leapmux/worker` 的独立 Worker 会为一个 Scratch 文件夹存储以下文件。在最后一条路径中，Worker 生成的文件夹名称以 `Ab12` 开头。
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+如果之后初始化 Git，令牌仍会保留在 Scratch 文件夹中。Git 可能会将 `.leapmux/scratch-token` 显示为未跟踪的文件。提交前，先检查已暂存的文件。
 
 状态目录默认为 `~/.local/state/leapmux/worker`，用于存放日志、已保存的服务标志，以及此 Worker 信任的其他 Worker 的密钥。在注册未完成期间，该目录还包含 `pending-registration.json`，其中含有私钥。
 

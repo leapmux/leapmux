@@ -53,7 +53,20 @@ The Worker keeps these files in its data directory, `~/.local/share/leapmux/work
 | --- | --- | --- | --- |
 | `credentials.json` | The address of the Hub, the token of the Worker, and its private keys | Yes. A copy can act as this Worker. | Yes |
 | `worker.db` | The conversations and the terminal output, without encryption | Yes. They can contain source code and passwords. | To keep the history |
+| `scratch/` | Retained scratch folders and their markers | Yes. The folders can contain personal files. | With `worker.db` and both markers |
 | `lifecycle/` | Locks | Do not change it | No |
+
+Back up and restore the entire `scratch/` directory together with `worker.db`. Keep the name the Worker generates for each scratch folder. The Worker uses that name to find the folder in the database. It checks the shared file `scratch-base-id` and a separate token stored in each folder's `.leapmux/scratch-token` file.
+
+For example, a standalone Worker with `--data-dir /srv/leapmux/worker` stores these files for one scratch folder. In the last path, the generated folder name starts with `Ab12`.
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+If you initialize Git later, the token stays in the scratch folder. Git can show `.leapmux/scratch-token` as an untracked file. Check your staged files before you commit.
 
 The state directory, `~/.local/state/leapmux/worker` by default, holds the logs, the saved flags of the service, and the keys of other Workers that this Worker trusts. During an unfinished registration, it also holds `pending-registration.json`, which contains private keys.
 

@@ -286,6 +286,9 @@ func TestRemoveWorktreeFromDiskSerializesBranchSelection(t *testing.T) {
 	ctx := context.Background()
 	wt, err := fx.svc.Queries.GetWorktreeByID(ctx, fx.wtID)
 	require.NoError(t, err)
+	// The disk helper receives no closing key. Retire the fixture agent
+	// before exercising branch selection under the index lock.
+	require.NoError(t, closeErr(fx.svc.Queries.CloseAgent(ctx, fx.tabID)))
 	require.NoError(t, gitutil.Run(ctx, wt.RepoRoot, "branch", "alternate"))
 	checkoutEntered := false
 	fx.svc.afterWorktreeBranchProbeFn = func() {
@@ -1190,7 +1193,9 @@ func TestRemoveWorktreeFromDisk_PathMissingButStillListed_ReturnsError(t *testin
 	// The refusal is git's: the worktree and its branch both survive.
 	entries, listErr := listGitWorktrees(context.Background(), repoDir)
 	require.NoError(t, listErr)
-	assert.NotNil(t, worktreeEntryFor(entries, wt.WorktreePath),
+	entry, err := worktreeEntryFor(entries, wt.WorktreePath)
+	require.NoError(t, err)
+	assert.NotNil(t, entry,
 		"git still holds the worktree, which is exactly why the failure must be reported")
 	assert.True(t, localBranchExists(t, repoDir, "rwtfd-missing-locked"))
 
@@ -1846,7 +1851,8 @@ func (checkout checkoutSafetyFixture) assertPreserved(t *testing.T) {
 	entries, err := listGitWorktrees(context.Background(), checkout.repo)
 	require.NoError(t, err)
 	// Git prints forward slashes on Windows. Compare parsed paths through the shared path helper.
-	entry := worktreeEntryFor(entries, checkout.worktree)
+	entry, err := worktreeEntryFor(entries, checkout.worktree)
+	require.NoError(t, err)
 	require.NotNil(t, entry, "Git must retain the worktree registration")
 	assert.False(t, entry.GetLocked(), "preservation must not depend on a Git worktree lock")
 	assert.Equal(t, "safety-branch", entry.GetBranch())
@@ -2203,4 +2209,30 @@ func TestCleanupWorkspaceReportsPendingUntilRetirementProof(t *testing.T) {
 	row, err = svc.Queries.GetAgentByID(ctx, tab.GetTabId())
 	require.NoError(t, err)
 	assert.True(t, row.ClosedAt.Valid)
+}
+
+// captureWorktreeRemovalIdentity runs before resource retirement. Recovery with
+// a saved snapshot only validates this identity and never creates a new marker.
+func (svc *Service) captureWorktreeRemovalIdentity(ctx context.Context, wt db.Worktree, key ownedTabKey) (*worktreeRemovalIdentity, error) {
+	defer svc.lockGitIndex(wt.RepoGitDir)()
+	return svc.captureWorktreeRemovalIdentityLocked(ctx, wt, key, nil)
+}
+
+// removeWorktreeFromDisk removes a worktree after its caller authorizes removal.
+// It resolves the current branch because an external checkout can change the recorded branch.
+// The repository index lock protects removal and branch deletion as one operation.
+// Git locks still prevent removal. A failed removal keeps the tracking record.
+// A missing directory counts as removed only when Git no longer lists it.
+func (svc *Service) removeWorktreeFromDisk(wt db.Worktree, force bool) error {
+	identity, err := svc.captureWorktreeRemovalIdentity(bgCtx(), wt, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, wt.ID, ""))
+	if err != nil {
+		if _, statErr := os.Stat(wt.WorktreePath); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(bgCtx(), wt) {
+			return fmt.Errorf("prepare removal of worktree %q: %w", wt.WorktreePath, err)
+		}
+	}
+	defer releaseRemovalIdentityBestEffort(identity)
+	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{
+		identity: identity, forceRemoval: force, acceptsAnyCommitLoss: force,
+	}, ownedTabKey{})
+	return err
 }

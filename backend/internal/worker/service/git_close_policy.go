@@ -37,12 +37,12 @@ func isGitTopLevel(workingDir string, info *gitPathInfo) bool {
 	if info == nil {
 		return false
 	}
-	dir, err := canonicalGitDirectory(workingDir)
+	dir, err := nativeDirectory(workingDir)
 	if err != nil {
 		return false
 	}
-	top, err := canonicalGitDirectory(info.TopLevel)
-	return err == nil && pathutil.SamePath(dir, top)
+	top, err := nativeDirectory(info.TopLevel)
+	return err == nil && dir == top
 }
 
 // hasOtherLiveWorktreeTab includes tabs that opened before tracking began.
@@ -71,15 +71,13 @@ func (svc *Service) hasOtherLiveWorktreeTab(ctx context.Context, target string, 
 		}
 		dirs = append(dirs, tab.referenceDirs()...)
 	}
-	seen := make(map[string]struct{}, len(dirs))
+	observed, err := observeWorktreeContainment(ctx, top, dirs, nil)
+	if err = errors.Join(err, observed.blocked); err != nil {
+		return false, err
+	}
 	for _, dir := range dirs {
-		if _, duplicate := seen[dir]; duplicate {
-			continue
-		}
-		seen[dir] = struct{}{}
-		canonical, err := worktreeDirectoryCandidate(dir, top)
-		if err != nil || canonical != "" {
-			return canonical != "", err
+		if observed.matched[dir] {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -139,7 +137,7 @@ func (svc *Service) checkWorktreeRemovalEligibility(ctx context.Context, dir, ex
 	if err != nil || !isGitTopLevel(dir, info) || !info.IsWorktree {
 		return worktreeRemovalVerdict{refusal: "Only a tab at the linked worktree top level can authorize deletion"}
 	}
-	if expectedPath != "" && !pathutil.SamePath(info.TopLevel, pathutil.Canonicalize(expectedPath)) {
+	if expectedPath != "" && !sameCheckoutDirectory(info.TopLevel, expectedPath) {
 		return worktreeRemovalVerdict{refusal: "The tab directory no longer identifies this linked worktree"}
 	}
 	other, err := svc.hasOtherLiveWorktreeTab(ctx, info.TopLevel, closing)

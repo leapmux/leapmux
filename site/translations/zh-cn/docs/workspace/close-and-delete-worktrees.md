@@ -3,7 +3,7 @@ title: "关闭与删除 worktree"
 description: "决定在关闭 Git worktree 的最后一个标签页时如何处理其中的工作成果，删除 worktree 而不丢失提交，并清理旧的 worktree。"
 type: docs
 weight: 6
-source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
+source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
 ---
 
 本页说明关闭或删除 [worktree](/docs/workspace/worktrees-and-branches/) 时可能丢失的内容，以及如何查找并删除不再需要的 worktree。
@@ -126,6 +126,12 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 ### 删除后 worktree 仍然存在 {#the-worktree-is-still-there-after-the-deletion}
 
 标签页关闭后，LeapMux 会再次检查 worktree。如果智能体在此期间创建了提交或更改了文件，LeapMux 会保留该 worktree 并显示原因。请按照[清理旧的 worktree](#clean-up-old-worktrees) 中的步骤操作。
+
+如果待处理的审批请求过多，Worker 可能会拒绝新的审核请求。先完成一项正在进行的审核，或等它过期，然后再请求新的审核。
+
+不要改动关联 worktree 的 Git 管理目录中的文件。Worker 通过 `leapmux/worktree-id` 识别所选的 worktree。每个 `leapmux/removal-<digest>-<suffix>` 文件标识一次删除操作。即使未为标签页注册该 worktree，Worker 也可以为删除操作做准备。
+
+如果 Worker 恢复之前中断的取消操作时，worktree 已不存在，Worker 会保留仍然存在的分支。先检查分支，再决定是否删除。
 
 ### 推送或删除期间连接中断 {#the-connection-failed-during-a-push-or-a-deletion}
 

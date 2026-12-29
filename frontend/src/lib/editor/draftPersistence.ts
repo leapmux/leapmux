@@ -59,6 +59,7 @@ function subscribeAccountLifecycle(): void {
   // `onStorageAccountChange` also delivers `'deleted'` events; registering
   // `onAccountDataDeleted` alongside it would run teardown twice.
   onStorageAccountChange(clearAllCachedDrafts)
+  onStorageChanged(onPeerStorageChanged)
 }
 
 subscribeAccountLifecycle()
@@ -67,10 +68,10 @@ onAsyncKeyInvalidated(PREFIX_EDITOR_DRAFT, (logicalKey) => {
   invalidateDraftCache(logicalKey.slice(PREFIX_EDITOR_DRAFT.length))
 })
 
-onStorageChanged((storedKeys) => {
+function onPeerStorageChanged(storedKeys: ReadonlySet<string> | null): void {
   if (storedKeys === null)
     clearAllCachedDrafts()
-})
+}
 
 registerTestResetHook(() => {
   clearAllCachedDrafts()

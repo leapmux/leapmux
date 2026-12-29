@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -57,11 +58,12 @@ func TestCreationCheckpoint_ValidatesSavedGitIdentityWithoutMutation(t *testing.
 			require.NoError(t, err)
 			intent, err := svc.prepareCreationStartup(t.Context(), plan)
 			require.NoError(t, err)
-			result, err := svc.executeGitMode(t.Context(), intent.Plan)
-			require.NoError(t, err)
-			intent.Started = true
-			intent.Result = &result
 			op := savedAgentCreation(t, svc, intent)
+			result, err := op.runCreationPhase0(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, result.CreatedGitIdentity)
+			require.Equal(t, plan.PlannedRegistrationToken, result.CreatedGitIdentity.RegistrationToken)
+			svc.GitRepos.Stop()
 			switch scenario {
 			case "unchanged":
 			case "advanced branch":
@@ -258,7 +260,20 @@ func TestCreationRecoveryChecksPinPathsAndCreatedWorktree(t *testing.T) {
 		require.NoError(t, json.Unmarshal(inputs.Runtime, &runtime))
 		require.Equal(t, result.CreatedDirectory, runtime.Startup.Result.CreatedDirectory)
 		require.Equal(t, result.CreatedGitIdentity, runtime.Startup.Result.CreatedGitIdentity)
+		var checkpoint map[string]json.RawMessage
+		raw, err := json.Marshal(runtime.Startup.Result)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &checkpoint))
+		checkpoint["CreatedDirectory"] = simulateRemount(t, checkpoint["CreatedDirectory"], "volume", "ID")
+		checkpoint["CreatedGitIdentity"] = simulateRemount(t, checkpoint["CreatedGitIdentity"], "index", "gitDirID", "commonDirID")
+		raw, err = json.Marshal(checkpoint)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &runtime.Startup.Result))
 		op.runtime = &runtime
+		restored, err := op.runCreationPhase0(ctx)
+		require.NoError(t, err)
+		require.Equal(t, result.WorktreeID, restored.WorktreeID)
+		require.Zero(t, restored.Rollback)
 		require.NoError(t, os.Rename(source, source+"-old"))
 		require.NoError(t, os.Mkdir(source, 0o700))
 		require.ErrorIs(t, pin.verify(ctx), errPinChanged)
@@ -267,15 +282,18 @@ func TestCreationRecoveryChecksPinPathsAndCreatedWorktree(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, result.WorkingDir, recovered.WorkingDir)
 		require.NoError(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered))
-		// A saved path is enough for the source pin. It cannot establish
-		// ownership of a destination whose checkpoint lost either ID.
-		for _, missing := range []string{"worktree", "shared"} {
+		for _, missing := range []string{"absent", "malformed", "mismatched", "path"} {
 			incomplete := recovered
 			git := *recovered.CreatedGitIdentity
-			if missing == "worktree" {
-				git.GitDirID = worktreeDirectoryID{}
-			} else {
-				git.CommonDirID = worktreeDirectoryID{}
+			switch missing {
+			case "absent":
+				git.RegistrationToken = ""
+			case "malformed":
+				git.RegistrationToken = "short"
+			case "mismatched":
+				git.RegistrationToken = id.Generate()
+			case "path":
+				git.GitDir = t.TempDir()
 			}
 			incomplete.CreatedGitIdentity = &git
 			require.ErrorIs(t, svc.verifyCreatedGitBeforeLaunch(ctx, incomplete), errSelectedWorktreeChanged, missing)
@@ -286,6 +304,10 @@ func TestCreationRecoveryChecksPinPathsAndCreatedWorktree(t *testing.T) {
 			require.NoError(t, os.CopyFS(gitDir, os.DirFS(originalGit)))
 			require.Equal(t, intent.ExpectedCommit, strings.TrimSpace(run(t, result.WorkingDir, "git", "rev-parse", "HEAD")))
 			_, err = op.runCreationPhase0(ctx)
+			require.NoError(t, err)
+			require.NoError(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered))
+			require.NoError(t, os.Remove(filepath.Join(result.CreatedGitIdentity.GitDir, "leapmux", "worktree-id")))
+			_, err = op.runCreationPhase0(ctx)
 			require.ErrorIs(t, err, errSelectedWorktreeChanged)
 			require.ErrorIs(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered), errSelectedWorktreeChanged)
 			require.NoError(t, os.Rename(gitDir, filepath.Join(t.TempDir(), "replacement-git")))
@@ -294,6 +316,62 @@ func TestCreationRecoveryChecksPinPathsAndCreatedWorktree(t *testing.T) {
 		require.NoError(t, os.Rename(result.WorkingDir, result.WorkingDir+"-old"))
 		require.NoError(t, os.Mkdir(result.WorkingDir, 0o700))
 		_, err = op.runCreationPhase0(ctx)
-		require.ErrorContains(t, err, "the selected launch directory changed")
+		require.Error(t, err)
+		require.ErrorIs(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered), errSelectedWorktreeChanged)
 	})
+}
+
+func TestCreationCheckpointRegistrationEvidence(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	ctx := t.Context()
+	plan, err := svc.validateGitMode(ctx, repo, createWorktreeSetup("registered", ""))
+	require.NoError(t, err)
+	intent, err := svc.prepareCreationStartup(ctx, plan)
+	require.NoError(t, err)
+	op := savedAgentCreation(t, svc, intent)
+	for _, token := range []string{"", "invalid"} {
+		invalid := intent
+		invalid.Plan.PlannedRegistrationToken = token
+		_, _, err := op.recoverCreationGit(ctx, &invalid)
+		require.Error(t, err)
+		_, err = svc.executeCreateWorktree(ctx, invalid.Plan)
+		require.Error(t, err)
+		require.NoDirExists(t, plan.WorktreePath)
+		require.False(t, localBranchExists(t, repo, "registered"))
+	}
+	result, err := op.runCreationPhase0(ctx)
+	require.NoError(t, err)
+	for _, change := range []func(*gitModeResult){
+		func(r *gitModeResult) { r.CreatedDirectory = nil },
+		func(r *gitModeResult) { r.CreatedGitIdentity = nil },
+		func(r *gitModeResult) { r.WorktreeID = "" },
+		func(r *gitModeResult) {
+			copy := *r.CreatedGitIdentity
+			copy.RegistrationToken = id.Generate()
+			r.CreatedGitIdentity = &copy
+		},
+	} {
+		bad := result
+		change(&bad)
+		require.Error(t, op.validateSavedCheckpoint(ctx, &intent, bad))
+	}
+}
+
+func TestCreationRecoveryBeforeFirstGitMutation(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	plan, err := svc.validateGitMode(t.Context(), repo, createWorktreeSetup("resumed", ""))
+	require.NoError(t, err)
+	intent, err := svc.prepareCreationStartup(t.Context(), plan)
+	require.NoError(t, err)
+	intent.Started = true
+	op := savedAgentCreation(t, svc, intent)
+	result, err := op.runCreationPhase0(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, plan.PlannedRegistrationToken, result.CreatedGitIdentity.RegistrationToken)
+	require.False(t, result.Rollback.HasPartialMutation(), "an interrupted intent never recovers rollback authority")
+	require.False(t, op.runtime.startupIntent().Result.Rollback.HasPartialMutation())
 }

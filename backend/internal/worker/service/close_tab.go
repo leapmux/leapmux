@@ -735,13 +735,15 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 	// the same path under a different id (and a different lock). Bailing on a
 	// gone row closes that window.
 	switch latest, err := svc.Queries.GetWorktreeByID(ctx, wt.ID); {
-	case errors.Is(err, sql.ErrNoRows):
-		// Hard-deleted (HardDeleteWorktreesBefore) after a prior soft-delete:
-		// already gone, same as the soft-deleted case below.
+	case errors.Is(err, sql.ErrNoRows) || err == nil && latest.DeletedAt.Valid:
 		if err := svc.unregisterTabContext(ctx, tabType, tabID, userID); err != nil {
 			return err
 		}
 		result.WorktreeRemoval = leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED
+		if checkpoint := journal.Checkpoint(); checkpoint != nil && checkpoint.DirectoryRemoved && checkpoint.matches(*wt) {
+			defer svc.lockGitIndex(wt.RepoGitDir)()
+			setWorktreeRemoved(result, observeRemovedWorktreeBranch(ctx, nil, *checkpoint, branchKeptResumed), checkpoint)
+		}
 		return nil
 	case err != nil:
 		// Can't confirm the row state, so we can't safely remove. Surface a
@@ -749,17 +751,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		slog.Warn("failed to re-read worktree under removal lock", "worktree_id", wt.ID, "error", err)
 		setWorktreeRemovalFailed(result, wt, err)
 		return err
-	case latest.DeletedAt.Valid:
-		// A concurrent close already removed this record. Drop our
-		// now-dead link so it isn't left as a strand, and report the final
-		// state -- the worktree the user asked to delete is gone.
-		if err := svc.unregisterTabContext(ctx, tabType, tabID, userID); err != nil {
-			return err
-		}
-		result.WorktreeRemoval = leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED
-		return nil
 	}
-
 	if err := svc.removeTabFromWorktreeContext(ctx, tabType, tabID, userID, wt.ID); err != nil {
 		// We couldn't drop THIS tab's link, so the count below would still
 		// see it and wrongly conclude the worktree is still referenced --
@@ -787,7 +779,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		}
 		if directoryRemoved {
 			// Physical removal is confirmed. Only nondestructive cleanup remains.
-			branchCleanup, err := svc.removeWorktreeFromDiskRecorded(ctx, *wt, journal)
+			branchCleanup, err := svc.removeWorktreeFromDiskRecorded(ctx, *wt, journal, newOwnedTabKey(tabType, tabID, userID))
 			if err != nil {
 				setWorktreeRemovalFailed(result, wt, err)
 				if _, ok := errors.AsType[*closeProgressWriteError](err); ok {
@@ -857,8 +849,12 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 	if svc.beforeWorktreeRemovalFn != nil {
 		svc.beforeWorktreeRemovalFn()
 	}
-	branchCleanup, err := svc.removeWorktreeFromDiskRecorded(ctx, *wt, journal)
+	branchCleanup, err := svc.removeWorktreeFromDiskRecorded(ctx, *wt, journal, newOwnedTabKey(tabType, tabID, userID))
 	if err != nil {
+		if late, ok := errors.AsType[*lateRemovalRefusal](err); ok {
+			setWorktreeRemovalRefused(result, wt, late.message, late.detail)
+			return nil
+		}
 		// HEAD moved after the user reviewed it. The refusal keeps the
 		// directory, the branch, and the tracking row, as a KEEP close does.
 		if _, ok := errors.AsType[*checkoutChangedAfterReviewError](err); ok {
@@ -1203,3 +1199,7 @@ func (svc *Service) startupCloseDisposition(choice worktreeCloseChoice, key owne
 	}
 	return removeWorktreeOnClose
 }
+
+type lateRemovalRefusal struct{ message, detail string }
+
+func (e *lateRemovalRefusal) Error() string { return e.message + ". " + e.detail }

@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 )
 
 // DefaultAPITimeout is the fallback timeout for JSON-RPC requests to the
@@ -156,6 +157,8 @@ type Options struct {
 	ScratchID      string
 	// SkipGitExclude preserves the Git exclude file during an explicit restart.
 	SkipGitExclude bool `json:"-"`
+	// LaunchVerification belongs to the startup caller. Providers never receive it.
+	LaunchVerification *launch.Verification `json:"-"`
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit

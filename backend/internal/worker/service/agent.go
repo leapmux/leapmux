@@ -35,6 +35,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	launchcheck "github.com/leapmux/leapmux/internal/worker/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 	"github.com/leapmux/leapmux/util/validate"
@@ -2203,6 +2204,38 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 					return nil, errors.New("the source conversation changed before the native fork. Create a new fork")
 				}
 			}
+			if created := gm.CreatedGitIdentity; created != nil {
+				selection := created.selection(gm.WorkingDir)
+				opts.LaunchVerification = &launchcheck.Verification{
+					GitCommonDir: created.CommonDir,
+					VerifyDirectories: func() error {
+						err := verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+						if err != nil {
+							gm.Rollback.CreatedWorktree = nil
+						}
+						return err
+					},
+					VerifyDestination: func(ctx context.Context) error {
+						_, err := selection.read(ctx)
+						if err != nil {
+							gm.Rollback.CreatedWorktree = nil
+						}
+						return err
+					},
+				}
+			}
+			if err := guardAgentLaunch(&opts, func() error {
+				if err := h.launchDirectories.verify(); err != nil {
+					return err
+				}
+				if err := h.destinationGuards.verify(); err != nil {
+					gm.Rollback.CreatedWorktree = nil
+					return errors.Join(errSelectedWorktreeChanged, err)
+				}
+				return nil
+			}); err != nil {
+				return nil, err
+			}
 			return start(ctx, opts, sink)
 		}
 	}
@@ -2427,7 +2460,7 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked, nil)
+		confirmed, launched, launchErr := svc.restartAgentLocked(hold.launchContext(), fallback, opts, sink)
 		if launchErr == nil {
 			hold.keepContext()
 		}
@@ -3497,7 +3530,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked, nil)
+		confirmed, launched, launchErr := svc.restartAgentLocked(hold.launchContext(), current, agentOpts, sink)
 		if launchErr != nil {
 			launchErr = svc.classifyHoldLaunchError(hold.handle, launchErr)
 			rowUnavailable = isLaunchRowUnavailableError(launchErr)
@@ -4076,6 +4109,12 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	guards, err := svc.guardSavedAgentDestination(bgCtx(), svc.RegisteredBy(), dbAgent)
+	if err != nil {
+		return nil, err
+	}
+	defer guards.close()
+
 	// Broadcast STARTING so frontends gate the thinking indicator and
 	// startup panel correctly while the process is bouncing. Without this,
 	// an agent whose status was non-ACTIVE before /clear (e.g. INACTIVE
@@ -4134,7 +4173,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 			return nil, sourceErr
 		}
 		sink.ClearGoal(false)
-		return svc.mintAndLaunch(launchCtx, "clear", launchOptions, sink, svc.startAgent)
+		return svc.mintAndLaunch(launchCtx, "clear", launchOptions, sink, svc.guardedAgentLauncher(guards, svc.agentLauncher()))
 	}()
 	if err != nil {
 		slog.Error("clear context: failed to restart agent", "agent_id", agentID, "error", err)
@@ -4546,28 +4585,28 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// delivery failure on the input.
 	defer svc.AgentStartup.succeed(agentID, handle)
 
-	// Broadcast STARTING so the chat startup banner appears beneath any
-	// just-typed messages while the cold subprocess spins up. Symmetric
-	// with prepareClearContext and runAgentStartup; without this, the
-	// auto-start path (cold subprocess after worker/desktop restart) is
-	// silent — the bubble pulses but no progress affordance is shown.
-	startingMsg := agentStartupLabel("Starting", dbAgent.AgentProvider)
-	svc.AgentStartup.setMessage(agentID, startingMsg)
-	svc.broadcastAgentStarting(&dbAgent, startingMsg, nil, nil)
-
-	// A cold start is a fresh process, so it needs its own control socket: the
-	// open path's env vars belonged to a process that is gone (or to a previous
-	// worker process, after a restart). Without this the auto-started agent
-	// comes up with no `leapmux control` at all.
-	if priority != backgroundStart {
-		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
-	}
 	confirmedSettings, err := func() (map[string]string, error) {
-		sink, sourceErr := svc.Output.NewRootSink(agentID, dbAgent.AgentProvider)
-		if sourceErr != nil {
-			return nil, sourceErr
+		guards, err := svc.guardSavedAgentDestination(startupCtx, svc.RegisteredBy(), dbAgent)
+		if err != nil {
+			return nil, err
 		}
-		return svc.mintAndLaunch(startupCtx, "resume", launchOptions, sink, priority.launcher(svc))
+		handle.destinationGuards = guards
+
+		// Show STARTING while the cold subprocess spins up after a Worker restart.
+		startingMsg := agentStartupLabel("Starting", dbAgent.AgentProvider)
+		svc.AgentStartup.setMessage(agentID, startingMsg)
+		svc.broadcastAgentStarting(&dbAgent, startingMsg, nil, nil)
+
+		if priority != backgroundStart {
+			launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
+		}
+		sink, err := svc.Output.NewRootSink(agentID, dbAgent.AgentProvider)
+		if err != nil {
+			return nil, err
+		}
+		// A cold process needs its own control socket after the old one exits.
+		launch := priority.launcher(svc, guards)
+		return svc.mintAndLaunch(startupCtx, "resume", launchOptions, sink, launch)
 	}()
 	if err != nil {
 		// No process to keep alive, so release the startup context here rather
@@ -4862,6 +4901,12 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 	if err != nil {
 		return "", err
 	}
+	guards, err := svc.guardSavedAgentDestination(bgCtx(), svc.RegisteredBy(), dbAgent)
+	if err != nil {
+		return "", err
+	}
+	defer guards.close()
+
 	// Hold the startup before the stop, and announce the outcome after the entry
 	// is back.
 	hold := svc.holdRelaunch(agentID, dbAgent.AgentProvider)
@@ -4884,9 +4929,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 		contracts.NotificationFieldPlanFilePath: dbAgent.PlanFilePath,
 	})
 
-	// Restart agent with plan content. Use svc.startAgent — the
-	// test-injectable wrapper that forwards to svc.Agents.StartAgent in
-	// production — so unit tests can stub the restart out.
+	// Restart the agent with the plan in a fresh session.
 	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	// Plan execution leaves plan mode, and takes the target permission mode when the
 	// approval states one (e.g. acceptEdits). applyDBSettingsToAgentOptions populated a
@@ -4902,7 +4945,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 			return nil, sourceErr
 		}
 		sink.ClearGoal(false)
-		return svc.mintAndLaunch(hold.launchContext(), "restart", launchOptions, sink, svc.startAgent)
+		return svc.mintAndLaunch(hold.launchContext(), "restart", launchOptions, sink, svc.guardedAgentLauncher(guards, svc.agentLauncher()))
 	}()
 	if err != nil {
 		err = svc.classifyHoldLaunchError(hold.handle, err)

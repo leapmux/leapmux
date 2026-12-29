@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 273e3f7c713db8f4509a632d6824ac0cb9f50e50
+source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -212,7 +212,7 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### Scratch folder（スクラッチフォルダー） {#scratch-folder}
 
-リポジトリの外で何かを試すときのためにLeapMuxが作成する、新しい空のフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
+リポジトリの外で何かを試すときに、LeapMuxが作成する新しいフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
 
 ### Scroll rail（スクロールレール） {#scroll-rail}
 

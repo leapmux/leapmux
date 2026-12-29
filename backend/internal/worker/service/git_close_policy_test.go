@@ -6,12 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -332,4 +334,165 @@ func TestWorktreeRemovalIgnoresArtifactsLibraryTab(t *testing.T) {
 	other, err := svc.hasOtherLiveWorktreeTab(ctx, wt, ownedTabKey{})
 	require.NoError(t, err)
 	assert.False(t, other, "TAB_TYPE_ARTIFACTS must not block worktree removal")
+}
+
+func TestCloseCheckoutCanonicalGroups(t *testing.T) {
+	t.Parallel()
+	t.Run("case-only Windows siblings", func(t *testing.T) {
+		_, first, second := windowsCaseSiblingWorktrees(t)
+		svc, _, _ := setupTestService(t)
+		tabs := []struct{ id, dir string }{{"first", first}, {"second", second}}
+		for _, tab := range tabs {
+			createAgentForPath(t, svc, tab.id, tab.dir)
+		}
+		response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("second")}, svc.RegisteredBy(), true)
+		require.NoError(t, err)
+		require.Len(t, response.Checkouts, 2)
+		paths := make(map[string]string)
+		for _, checkout := range response.Checkouts {
+			require.Len(t, checkout.GetTabs(), 1)
+			paths[checkout.GetTabs()[0].GetTabId()] = checkout.GetCheckoutPath()
+		}
+		for _, tab := range tabs {
+			path, err := nativeDirectory(tab.dir)
+			require.NoError(t, err)
+			require.Equal(t, path, paths[tab.id])
+		}
+	})
+	repo := initRepo(t)
+	first, second := addLinkedWorktree(t, repo, "one"), addLinkedWorktree(t, repo, "two")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skip(err)
+	}
+	svc, _, _ := setupTestService(t)
+	createAgentForPath(t, svc, "first", first)
+	createAgentForPath(t, svc, "alias", alias)
+	createAgentForPath(t, svc, "second", second)
+	response, err := svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("first"), agentTabIdent("alias"), agentTabIdent("second")}, svc.RegisteredBy(), true)
+	require.NoError(t, err)
+	require.Len(t, response.Checkouts, 2)
+	require.Len(t, response.Checkouts[0].Tabs, 2)
+	require.Len(t, response.Checkouts[1].Tabs, 1)
+	info, err := queryGitPathInfo(t.Context(), first)
+	require.NoError(t, err)
+	info.HeadSHA = "different"
+	_, err = registeredCheckoutPath(t.Context(), info)
+	require.Error(t, err)
+	copyDir := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, os.CopyFS(copyDir, os.DirFS(first)))
+	createAgentForPath(t, svc, "copy", copyDir)
+	response, err = svc.inspectCloseCheckouts(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent("copy")}, svc.RegisteredBy(), true)
+	require.NoError(t, err)
+	require.Len(t, response.Checkouts, 1)
+	require.Empty(t, response.Checkouts[0].RemovalSelectionId)
+	require.NotEmpty(t, response.Checkouts[0].ErrorHint)
+}
+
+func TestCloseDiscoveryResolvesAlternatePaths(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	alias := filepath.Join(root, "alias")
+	dir := filepath.Join(root, "checkout")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skip(err)
+	}
+	svc, _, _ := setupTestService(t)
+	top, err := svc.verifyGitCheckoutForClose(t.Context(), ownedTabKey{}, dir, &gitPathInfo{Directory: dir, TopLevel: alias}, nil)
+	require.NoError(t, err)
+	require.True(t, top)
+}
+
+func TestCloseDiscoveryDistinguishesCaseSiblings(t *testing.T) {
+	t.Parallel()
+	_, first, second := windowsCaseSiblingWorktrees(t)
+	svc, _, _ := setupTestService(t)
+	top, err := svc.verifyGitCheckoutForClose(t.Context(), ownedTabKey{}, second, &gitPathInfo{Directory: second, TopLevel: first}, nil)
+	require.NoError(t, err)
+	require.False(t, top)
+}
+
+func windowsCaseSiblingWorktrees(t *testing.T) (repo, first, second string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("requires a case-sensitive Windows directory")
+	}
+	repo = initRepo(t)
+	parent := t.TempDir()
+	first, second = filepath.Join(parent, "Upper"), filepath.Join(parent, "upper")
+	run(t, repo, "git", "worktree", "add", "-b", "one", first)
+	if _, err := os.Stat(second); err == nil {
+		t.Skip("the test directory is case-insensitive")
+	} else {
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	run(t, repo, "git", "worktree", "add", "-b", "two", second)
+	return repo, first, second
+}
+
+func TestWorktreeRemovalPolicyCaseSiblings(t *testing.T) {
+	t.Parallel()
+	repo, first, second := windowsCaseSiblingWorktrees(t)
+	run(t, repo, "git", "worktree", "lock", "--reason", "first checkout", first)
+	svc, _, _ := setupTestService(t)
+	blocked, err := svc.worktreeRemovalBlockedReason(t.Context(), first, nil)
+	require.NoError(t, err)
+	require.Contains(t, blocked, "first checkout")
+	blocked, err = svc.worktreeRemovalBlockedReason(t.Context(), second, nil)
+	require.NoError(t, err)
+	require.Empty(t, blocked)
+}
+
+func TestWorktreeRemovalPolicyNativeInventory(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	dir := addLinkedWorktree(t, repo, "topic")
+	info, err := queryGitPathInfo(t.Context(), dir)
+	require.NoError(t, err)
+	raw, err := listRepositoryWorktrees(t.Context(), gitutil.Repository{GitDir: info.CommonDir})
+	require.NoError(t, err)
+	require.Len(t, raw, 2)
+	paths, err := listGitWorktreePaths(t.Context(), dir)
+	require.NoError(t, err)
+	for _, entry := range raw {
+		if runtime.GOOS == "windows" {
+			require.Contains(t, entry.GetPath(), "/")
+		}
+		require.Contains(t, paths, filepath.FromSlash(entry.GetPath()))
+	}
+}
+
+func TestWorktreeEntryForRetainsUncertaintyForMissingRegistrations(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	missing := filepath.Join(root, "missing")
+	other := filepath.Join(root, "other")
+	entries := []*leapmuxv1.GitWorktreeEntry{{Path: other}}
+	entry, err := worktreeEntryFor(entries, missing)
+	require.NoError(t, err)
+	require.Nil(t, entry)
+	entry, err = worktreeEntryFor(entries, filepath.Join(root, "OTHER"))
+	require.Error(t, err)
+	require.Nil(t, entry)
+	_, err = worktreeEntryFor([]*leapmuxv1.GitWorktreeEntry{{Path: filepath.Join(root, "café")}}, filepath.Join(root, "cafe\u0301"))
+	require.Error(t, err)
+	entry, err = worktreeEntryFor(entries, other)
+	require.NoError(t, err)
+	require.Same(t, entries[0], entry)
+
+	require.NoError(t, os.Mkdir(other, 0700))
+	entry, err = worktreeEntryFor(entries, missing)
+	require.NoError(t, err)
+	require.Nil(t, entry)
+
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(other, alias); err == nil {
+		entries = append(entries, &leapmuxv1.GitWorktreeEntry{Path: alias, Locked: true})
+		_, err = worktreeEntryFor(entries, other)
+		require.ErrorContains(t, err, "multiple worktree registrations")
+	}
+	entries[0].Path = "relative"
+	_, err = worktreeEntryFor(entries, missing)
+	require.Error(t, err)
 }

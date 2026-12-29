@@ -43,7 +43,12 @@ function resetAccount() {
   })
 }
 
-onStorageAccountChange(resetAccount)
+function subscribeAccountLifecycle(): void {
+  onStorageAccountChange(resetAccount)
+  onStorageChanged(onPeerStorageChanged)
+}
+
+subscribeAccountLifecycle()
 
 onAsyncKeyInvalidated(PREFIX_COMPOSER_SCHEDULE_DRAFT, (logicalKey) => {
   const key = logicalKey.slice(PREFIX_COMPOSER_SCHEDULE_DRAFT.length)
@@ -53,14 +58,14 @@ onAsyncKeyInvalidated(PREFIX_COMPOSER_SCHEDULE_DRAFT, (logicalKey) => {
   setScheduleDrafts(key, undefined)
 })
 
-onStorageChanged((storedKeys) => {
+function onPeerStorageChanged(storedKeys: ReadonlySet<string> | null): void {
   if (storedKeys === null)
     resetAccount()
-})
+}
 
 registerTestResetHook(() => {
   resetAccount()
-  onStorageAccountChange(resetAccount)
+  subscribeAccountLifecycle()
 }, 'afterStorageAccount')
 
 /** The cache generation changes synchronously with its storage account. */

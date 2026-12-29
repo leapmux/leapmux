@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,27 +16,62 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 )
 
 const scratchPageSize = 50
 
-func closeScratchDirectory(dir io.Closer) {
-	if err := dir.Close(); err != nil {
-		slog.Warn("Cannot close the Scratch directory handle", "error", err)
+const (
+	scratchBaseMarker   = "scratch-base-id"
+	scratchMetadataDir  = ".leapmux"
+	scratchFolderMarker = "scratch-token"
+)
+
+var errScratchBaseChanged = errors.New("the Scratch directory changed")
+
+type scratchIdentity struct{ BaseToken, DirectoryToken string }
+
+type scratchAllocation struct {
+	base                      *markerDirectory
+	path                      string
+	identity                  scratchIdentity
+	childGuard, metadataGuard *gitutil.DirectoryGuard
+	row                       db.InsertScratchFolderParams
+}
+
+// A paged read can wait for a transaction. Do it without scratchMu and
+// check the owner object again before installing any result.
+func (svc *Service) loadScratchBaseToken(ctx context.Context, owner userid.UserID, registered map[string]bool) (string, error) {
+	user, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return "", errCreationOwnerMissing
+	}
+	var expected, after string
+	for {
+		rows, err := svc.Queries.ListScratchFolders(ctx, db.ListScratchFoldersParams{OwnerUserID: user, AfterID: after, PageSize: scratchPageSize})
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			var saved scratchIdentity
+			if json.Unmarshal([]byte(row.IdentityJson), &saved) != nil || !id.IsGenerated(saved.BaseToken) || expected != "" && expected != saved.BaseToken {
+				return "", errScratchBaseChanged
+			}
+			expected = saved.BaseToken
+			if registered != nil {
+				registered[row.ScratchID] = true
+			}
+			after = row.ScratchID
+		}
+		if len(rows) < scratchPageSize {
+			return expected, nil
+		}
 	}
 }
 
-type scratchIdentity struct {
-	Base      worktreeDirectoryID
-	Directory worktreeDirectoryID
-}
-
-// An unregistered child can belong to an interrupted allocation. Without
-// a committed identity even an empty child cannot be proved safe to remove.
 func (svc *Service) inspectScratchInventory(ctx context.Context) {
-	user, ok := userid.OwnerFilter(svc.RegisteredBy())
-	if !ok || svc.DataDir == "" || svc.Queries == nil {
+	owner := svc.owner.Load()
+	if owner == nil || svc.Queries == nil || svc.DataDir == "" {
 		return
 	}
 	base, err := svc.scratchBase()
@@ -45,69 +79,40 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 		return
 	}
 	registered := make(map[string]bool)
-	var loadedBaseID worktreeDirectoryID
-	var after string
-	for {
-		rows, err := svc.Queries.ListScratchFolders(ctx, db.ListScratchFoldersParams{OwnerUserID: user, AfterID: after, PageSize: scratchPageSize})
-		if err != nil {
-			slog.Warn("Cannot check the Scratch inventory", "error", err)
-			return
-		}
-		for _, row := range rows {
-			var loc scratchIdentity
-			if json.Unmarshal([]byte(row.IdentityJson), &loc) == nil && loc.Base.known() {
-				loadedBaseID = loc.Base
-			}
-			registered[row.ScratchID] = true
-			after = row.ScratchID
-		}
-		if len(rows) < scratchPageSize {
-			break
-		}
+	token, err := svc.loadScratchBaseToken(ctx, owner.id, registered)
+	if err != nil {
+		slog.Warn("Cannot check the Scratch inventory", "error", err)
+		return
 	}
 	svc.scratchMu.Lock()
-	if loadedBaseID.known() {
-		svc.scratchBaseID = loadedBaseID
+	if svc.owner.Load() != owner {
+		svc.scratchMu.Unlock()
+		return
 	}
-	recordedBaseID := svc.scratchBaseID
+	if svc.scratchBaseToken == "" {
+		svc.scratchBaseToken = token
+	}
+	expected := svc.scratchBaseToken
 	svc.scratchMu.Unlock()
-	expected, err := knownDirectory(base)
-	if errors.Is(err, os.ErrNotExist) {
+	root, err := openScratchBase(base, expected)
+	if errors.Is(err, os.ErrNotExist) && expected == "" {
 		return
 	}
-	if err != nil || !recordedBaseID.matches(expected) {
-		slog.Warn("Keeping an unverified Scratch directory", "path", base)
-		return
-	}
-	dir, err := os.Open(base) //nolint:forbidigo // A directory that LeapMux created.
 	if err != nil {
-		slog.Warn("Cannot check the Scratch directory", "path", base, "error", err)
+		slog.Warn("Keeping an unverified Scratch directory", "path", base, "error", err)
 		return
 	}
-	defer closeScratchDirectory(dir)
-	info, err := dir.Stat()
-	current, statErr := os.Lstat(base)
-	if err != nil || statErr != nil || !os.SameFile(current, info) {
-		slog.Warn("The Scratch directory moved", "path", base)
-		return
-	}
-	children, err := dir.ReadDir(-1)
+	defer root.close()
+	entries, err := root.readEntryNames()
 	if err != nil {
-		slog.Warn("Cannot list Scratch folders", "path", base, "error", err)
+		slog.Warn("Cannot list Scratch folders", "error", err)
 		return
 	}
-	for _, child := range children {
-		if !registered[child.Name()] {
-			slog.Warn("Keeping an unverified Scratch folder", "path", filepath.Join(base, child.Name()))
+	for _, name := range entries {
+		if name != scratchBaseMarker && !registered[name] {
+			slog.Warn("Keeping an unverified Scratch folder", "path", filepath.Join(base, name))
 		}
 	}
-}
-
-type scratchAllocation struct {
-	base     *os.Root
-	path     string
-	identity worktreeDirectoryID
-	row      db.InsertScratchFolderParams
 }
 
 func registerScratchHandlers(d ownerOnlyRegistrar, svc *Service) {
@@ -115,111 +120,262 @@ func registerScratchHandlers(d ownerOnlyRegistrar, svc *Service) {
 }
 
 func (svc *Service) scratchBase() (string, error) {
-	data, err := canonicalGitDirectory(svc.DataDir)
+	data, err := nativeDirectory(svc.DataDir)
 	if err != nil {
 		return "", fmt.Errorf("cannot find the Worker data directory: %w", err)
 	}
 	return filepath.Join(data, "scratch"), nil
 }
 
+func openScratchBase(base, expected string) (*markerDirectory, error) {
+	parent, err := openMarkerDirectory(filepath.Dir(base))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.close()
+	root, err := parent.openChild("scratch")
+	if err != nil {
+		if expected != "" {
+			return nil, errScratchBaseChanged
+		}
+		return nil, err
+	}
+	token, err := readDirectoryMarker(root, scratchBaseMarker)
+	if err != nil || expected != "" && token != expected {
+		root.close()
+		return nil, errScratchBaseChanged
+	}
+	return root, nil
+}
+
 func (svc *Service) createScratchFolder(ctx context.Context, owner userid.UserID) (*scratchAllocation, error) {
-	user, ok := userid.OwnerFilter(owner)
-	if !ok {
+	return svc.createScratchWithHooks(ctx, owner, svc.scratchMarkerHooks)
+}
+
+func (svc *Service) createScratchWithHooks(ctx context.Context, owner userid.UserID, hooks *markerHooks) (*scratchAllocation, error) {
+	registration := svc.owner.Load()
+	if registration == nil || !registration.id.MatchesUser(owner) {
 		return nil, errCreationOwnerMissing
 	}
 	base, err := svc.scratchBase()
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.OpenRoot(filepath.Dir(base))
-	if err != nil {
-		return nil, err
-	}
-	defer closeScratchDirectory(data)
 	if _, err := preflightGitRepository(ctx, filepath.Dir(base)); !errors.Is(err, errNotGitRepo) {
 		return nil, errors.New("the Worker data directory must be outside Git to use Scratch")
 	}
-	if err := data.Mkdir("scratch", 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	baseID, err := knownDirectory(base)
-	if err != nil {
-		return nil, err
-	}
 	svc.scratchMu.Lock()
-	if !svc.scratchBaseID.known() {
-		svc.scratchBaseID = baseID
-	}
-	unchanged := svc.scratchBaseID.matches(baseID)
+	expected := svc.scratchBaseToken
 	svc.scratchMu.Unlock()
-	if !unchanged {
-		return nil, errors.New("the Scratch directory changed")
+	if expected == "" {
+		expected, err = svc.loadScratchBaseToken(ctx, owner, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if _, err := preflightGitRepository(ctx, base); !errors.Is(err, errNotGitRepo) {
-		return nil, errors.New("the Scratch directory cannot be inside a Git repository")
-	}
-	root, err := data.OpenRoot("scratch")
+	data, err := openMarkerDirectory(filepath.Dir(base))
 	if err != nil {
 		return nil, err
 	}
-	result, err := allocateScratch(root, base, baseID, user)
-	if err != nil {
-		_ = root.Close()
-	}
-	return result, err
-}
-
-func allocateScratch(root *os.Root, base string, expected worktreeDirectoryID, user string) (*scratchAllocation, error) {
-	baseInfo, err := root.Stat(".")
+	defer data.close()
+	data.hooks = hooks
+	root, token, err := svc.prepareScratchBase(ctx, registration, data, expected)
 	if err != nil {
 		return nil, err
 	}
-	current, err := os.Lstat(base)
-	if err != nil || !os.SameFile(baseInfo, current) {
-		return nil, errors.New("the Scratch directory changed")
-	}
-	actual, err := knownDirectory(base)
-	if err != nil || !expected.matches(actual) {
-		return nil, errors.New("the Scratch directory changed")
-	}
-	scratchID := id.Generate()
-	if err := root.Mkdir(scratchID, 0700); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(base, scratchID)
-	dir, err := knownDirectory(path)
+	allocation, err := allocateScratch(root, token, owner.String())
 	if err != nil {
-		return nil, fmt.Errorf("cannot verify the new Scratch folder at %s: %w", path, err)
-	}
-	data, err := json.Marshal(scratchIdentity{Base: expected, Directory: dir})
-	if err != nil {
+		root.close()
 		return nil, err
 	}
-	allocation := &scratchAllocation{base: root, path: path, identity: dir, row: db.InsertScratchFolderParams{OwnerUserID: user, ScratchID: scratchID, IdentityJson: string(data)}}
-	if err := allocation.verify(); err != nil {
-		return nil, err
+	if registration != svc.owner.Load() {
+		allocation.close()
+		return nil, errCreationOwnerMissing
 	}
 	return allocation, nil
 }
 
-func (a *scratchAllocation) verify() error {
-	saved, err := a.base.Lstat(a.row.ScratchID)
+// Only the creator of a new base can initialize its marker. Never infer
+// ownership of an existing unmarked directory from a missing database row.
+func (svc *Service) prepareScratchBase(ctx context.Context, owner *workerOwner, data *markerDirectory, expected string) (*markerDirectory, string, error) {
+	svc.scratchMu.Lock()
+	defer svc.scratchMu.Unlock()
+	if owner != svc.owner.Load() {
+		return nil, "", errCreationOwnerMissing
+	}
+	if svc.scratchBaseToken != "" {
+		if expected != "" && expected != svc.scratchBaseToken {
+			return nil, "", errScratchBaseChanged
+		}
+		expected = svc.scratchBaseToken
+	}
+	root, err := data.openChild("scratch")
+	fresh := errors.Is(err, os.ErrNotExist) && expected == ""
+	if fresh {
+		root, err = data.mkdir("scratch")
+	}
 	if err != nil {
+		return nil, "", errors.Join(errScratchBaseChanged, err)
+	}
+	if _, err := preflightGitRepository(ctx, root.path); !errors.Is(err, errNotGitRepo) {
+		root.close()
+		return nil, "", errors.New("the Scratch directory cannot be inside a Git repository")
+	}
+	if fresh {
+		expected = id.Generate()
+		if err := root.createMarker(scratchBaseMarker, expected, singleWriterMarker); err != nil {
+			root.close()
+			return nil, "", err
+		}
+	}
+	// No saved or cached proof confirms an existing base's file barrier.
+	token, err := readScratchBaseMarker(root, expected == "")
+	if err != nil || expected != "" && token != expected {
+		root.close()
+		return nil, "", errors.Join(errScratchBaseChanged, err)
+	}
+	if svc.scratchBaseToken == "" {
+		// Reconfirm an interrupted first publication before using its evidence.
+		if !fresh {
+			err = root.sync()
+		}
+		if err == nil {
+			err = data.sync()
+		}
+		if err != nil {
+			root.close()
+			return nil, "", err
+		}
+	}
+	svc.scratchBaseToken = token
+	return root, token, nil
+}
+
+func readScratchBaseMarker(root *markerDirectory, ensureDurable bool) (string, error) {
+	if !ensureDurable {
+		return readDirectoryMarker(root, scratchBaseMarker)
+	}
+	marker, err := root.openMarker(scratchBaseMarker)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = marker.Close() }()
+	token, err := readMarkerToken(marker)
+	if err != nil {
+		return "", err
+	}
+	if err := root.syncMarkerFile(marker, scratchBaseMarker); err != nil {
+		return "", err
+	}
+	if err := root.verify(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func allocateScratch(root *markerDirectory, baseToken, user string) (*scratchAllocation, error) {
+	scratchID := id.Generate()
+	child, err := root.mkdir(scratchID)
+	if err != nil {
+		return nil, err
+	}
+	defer child.close()
+	a := &scratchAllocation{base: root, path: child.path, identity: scratchIdentity{BaseToken: baseToken, DirectoryToken: id.Generate()}, row: db.InsertScratchFolderParams{OwnerUserID: user, ScratchID: scratchID}}
+	saved, err := json.Marshal(a.identity)
+	if err != nil {
+		return nil, err
+	}
+	a.row.IdentityJson = string(saved)
+	a.childGuard, err = guardScratchDirectory(child)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			a.closeGuards()
+		}
+	}()
+	metadata, err := child.mkdir(scratchMetadataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer metadata.close()
+	a.metadataGuard, err = guardScratchDirectory(metadata)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.verifyGuards(); err != nil {
+		return nil, err
+	}
+	if err := metadata.createMarker(scratchFolderMarker, a.identity.DirectoryToken, singleWriterMarker); err != nil {
+		return nil, err
+	}
+	if err := child.sync(); err != nil {
+		return nil, err
+	}
+	if err := root.sync(); err != nil {
+		return nil, err
+	}
+	if err := a.verify(); err != nil {
+		return nil, err
+	}
+	success = true
+	return a, nil
+}
+
+func guardScratchDirectory(d *markerDirectory) (*gitutil.DirectoryGuard, error) {
+	guard, err := gitutil.OpenDirectoryGuard(d.path)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.verify(); err != nil || guard.Path() != d.path {
+		_ = guard.Close()
+		return nil, errors.New("the Scratch directory moved")
+	}
+	return guard, nil
+}
+
+func openScratchMetadata(base *markerDirectory, scratchID string) (*markerDirectory, error) {
+	if !id.IsGenerated(scratchID) {
+		return nil, errInvalidMarker
+	}
+	child, err := base.openChild(scratchID)
+	if err != nil {
+		return nil, err
+	}
+	defer child.close()
+	return child.openChild(scratchMetadataDir)
+}
+
+func (a *scratchAllocation) verifyGuards() error {
+	return errors.Join(a.base.verify(), a.childGuard.Verify(), a.metadataGuard.Verify())
+}
+
+func (a *scratchAllocation) verify() error {
+	if err := a.verifyGuards(); err != nil {
 		return err
 	}
-	current, err := os.Lstat(a.path)
-	if err != nil || !os.SameFile(saved, current) {
-		return errors.New("the new Scratch folder moved")
-	}
-	actual, err := knownDirectory(a.path)
-	if err != nil || !a.identity.matches(actual) {
+	if !scratchMatches(a.base.path, db.ScratchFolder{ScratchID: a.row.ScratchID, OwnerUserID: a.row.OwnerUserID, IdentityJson: a.row.IdentityJson}) {
 		return errors.New("the new Scratch folder changed")
 	}
 	return nil
 }
 
+func (a *scratchAllocation) closeGuards() {
+	if a.metadataGuard != nil {
+		_ = a.metadataGuard.Close()
+		a.metadataGuard = nil
+	}
+	if a.childGuard != nil {
+		_ = a.childGuard.Close()
+		a.childGuard = nil
+	}
+}
+func (a *scratchAllocation) close() { a.closeGuards(); a.base.close() }
+
 func (a *scratchAllocation) finish(op *creationOperation) {
-	defer closeScratchDirectory(a.base)
+	defer a.close()
 	if op.persisted {
 		return
 	}
@@ -227,15 +383,156 @@ func (a *scratchAllocation) finish(op *creationOperation) {
 		slog.Warn("The Scratch folder may have committed. Keeping it", "path", a.path)
 		return
 	}
-	// Remove never traverses a directory. A late file, including a hidden
-	// file, makes the removal fail and keeps the folder.
-	err := a.verify()
-	if err == nil {
-		err = a.base.Remove(a.row.ScratchID)
+	if err := a.rollback(); err != nil {
+		slog.Warn("Keeping the remaining Scratch files", "path", a.path, "error", err)
 	}
+}
+
+func onlyScratchEntry(d *markerDirectory, want string) error {
+	entries, err := d.readEntryNames()
 	if err != nil {
-		slog.Warn("Keeping an unverified or nonempty Scratch folder", "path", a.path, "error", err)
+		return err
 	}
+	if len(entries) != 1 || entries[0] != want {
+		return errors.New("the Scratch folder contains other files")
+	}
+	return nil
+}
+
+// A late writer can leave an unregistered directory. Only empty directories
+// may be removed after unlinking the token. Never remove a tree recursively.
+func (a *scratchAllocation) rollback() error {
+	if err := a.verify(); err != nil {
+		return err
+	}
+	child, err := a.base.openChild(a.row.ScratchID)
+	if err != nil {
+		return err
+	}
+	if err := a.removeScratchMetadata(child); err != nil {
+		child.close()
+		return err
+	}
+	child.close()
+	token, err := readDirectoryMarker(a.base, scratchBaseMarker)
+	if err != nil || token != a.identity.BaseToken {
+		return errScratchBaseChanged
+	}
+	if err := errors.Join(a.base.verify(), a.childGuard.Verify()); err != nil {
+		return err
+	}
+	if err := a.base.removeEmptyChild(a.row.ScratchID); err != nil {
+		return err
+	}
+	_ = a.childGuard.Close()
+	a.childGuard = nil
+	return a.base.sync()
+}
+
+func (a *scratchAllocation) removeScratchMetadata(child *markerDirectory) error {
+	if err := onlyScratchEntry(child, scratchMetadataDir); err != nil {
+		return err
+	}
+	meta, err := child.openChild(scratchMetadataDir)
+	if err != nil {
+		return err
+	}
+	if err = a.removeScratchToken(meta); err != nil {
+		meta.close()
+		return err
+	}
+	meta.close()
+	if err := a.verifyGuards(); err != nil {
+		return err
+	}
+	if err := child.removeEmptyChild(scratchMetadataDir); err != nil {
+		return err
+	}
+	_ = a.metadataGuard.Close()
+	a.metadataGuard = nil
+	return child.sync()
+}
+
+func (a *scratchAllocation) removeScratchToken(meta *markerDirectory) error {
+	if err := onlyScratchEntry(meta, scratchFolderMarker); err != nil {
+		return err
+	}
+	if err := a.verifyGuards(); err != nil {
+		return err
+	}
+	if err := meta.removeMarker(scratchFolderMarker, a.identity.DirectoryToken); err != nil {
+		return err
+	}
+	return meta.sync()
+}
+
+// takeLaunchGuards transfers the original allocation handles after its row
+// commits and the allocation can no longer roll back.
+func (a *scratchAllocation) takeLaunchGuards() *directoryGuards {
+	guards := scratchLaunchGuards(a.childGuard, a.metadataGuard)
+	a.childGuard, a.metadataGuard = nil, nil
+	return guards
+}
+
+func scratchLaunchGuards(child, metadata *gitutil.DirectoryGuard) *directoryGuards {
+	return &directoryGuards{handles: map[string]*gitutil.DirectoryGuard{
+		child.Path():    child,
+		metadata.Path(): metadata,
+	}}
+}
+
+// A retained folder can be restored before admission. Keep handles to both
+// directories across the saved token check and up to process dispatch.
+func (svc *Service) guardScratchFolder(ctx context.Context, owner userid.UserID, scratchID, path string) (*directoryGuards, error) {
+	if !id.IsGenerated(scratchID) {
+		return nil, errors.New("invalid Scratch folder ID")
+	}
+	base, err := svc.scratchBase()
+	if err != nil {
+		return nil, err
+	}
+	if path != filepath.Join(base, scratchID) {
+		return nil, errors.New("the Scratch folder moved or was replaced")
+	}
+	guards, err := openScratchLaunchGuards(base, scratchID)
+	if err != nil {
+		return nil, fmt.Errorf("the Scratch folder moved or was replaced: %w", err)
+	}
+	if err := errors.Join(svc.verifyScratchFolder(ctx, owner, scratchID, path), guards.verify()); err != nil {
+		guards.close()
+		return nil, err
+	}
+	return guards, nil
+}
+
+func openScratchLaunchGuards(base, scratchID string) (*directoryGuards, error) {
+	root, err := openMarkerDirectory(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.close()
+	child, err := root.openChild(scratchID)
+	if err != nil {
+		return nil, err
+	}
+	defer child.close()
+	childGuard, err := guardScratchDirectory(child)
+	if err != nil {
+		return nil, err
+	}
+
+	metadata, err := child.openChild(scratchMetadataDir)
+	if err != nil {
+		_ = childGuard.Close()
+		return nil, err
+	}
+	defer metadata.close()
+	metadataGuard, err := guardScratchDirectory(metadata)
+	if err != nil {
+		_ = childGuard.Close()
+		return nil, err
+	}
+	return scratchLaunchGuards(childGuard, metadataGuard), nil
 }
 
 func (svc *Service) verifyScratchFolder(ctx context.Context, owner userid.UserID, scratchID, path string) error {
@@ -254,7 +551,7 @@ func (svc *Service) verifyScratchFolder(ctx context.Context, owner userid.UserID
 	if err != nil {
 		return err
 	}
-	if !pathutil.SamePath(path, filepath.Join(base, scratchID)) || !scratchMatches(base, row) {
+	if path != filepath.Join(base, scratchID) || row.OwnerUserID != user || !scratchMatches(base, row) {
 		return errors.New("the Scratch folder moved or was replaced")
 	}
 	return nil
@@ -265,14 +562,21 @@ func scratchMatches(base string, row db.ScratchFolder) bool {
 		return false
 	}
 	var loc scratchIdentity
-	if json.Unmarshal([]byte(row.IdentityJson), &loc) != nil || !loc.Directory.known() || !loc.Base.known() {
+	if row.OwnerUserID == "" || json.Unmarshal([]byte(row.IdentityJson), &loc) != nil || !id.IsGenerated(loc.BaseToken) || !id.IsGenerated(loc.DirectoryToken) || loc.DirectoryToken == row.ScratchID || loc.BaseToken == loc.DirectoryToken {
 		return false
 	}
-	if current, err := knownDirectory(base); err != nil || !loc.Base.matches(current) {
+	root, err := openScratchBase(base, loc.BaseToken)
+	if err != nil {
 		return false
 	}
-	actual, err := knownDirectory(filepath.Join(base, row.ScratchID))
-	return err == nil && loc.Directory.matches(actual)
+	defer root.close()
+	metadata, err := openScratchMetadata(root, row.ScratchID)
+	if err != nil {
+		return false
+	}
+	defer metadata.close()
+	actual, err := readDirectoryMarker(metadata, scratchFolderMarker)
+	return err == nil && actual == loc.DirectoryToken
 }
 
 func (svc *Service) listScratchFolders(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListScratchFoldersRequest, sender channel.ResponseWriter) {

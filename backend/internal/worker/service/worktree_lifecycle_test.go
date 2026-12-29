@@ -99,3 +99,34 @@ func TestWorktreeLifecycleAllowsMissingMetadataPaths(t *testing.T) {
 	require.NotNil(t, release)
 	release()
 }
+
+func TestWorktreeLifecycleMountAliases(t *testing.T) {
+	t.Parallel()
+	first, second := pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())
+	coordinate := pathutil.Canonicalize(t.TempDir())
+	var lifecycle WorktreeLifecycle
+	lifecycle.mounts = func(string) (checkoutMounts, error) {
+		route := coordinate
+		return checkoutMounts{coordinate: func(path string) (string, string, error) {
+			return path, route, nil
+		}}, nil
+	}
+	release, err := lifecycle.admit(first)
+	require.NoError(t, err)
+	writeKeys := lifecycle.lifecycleDirectoryKeys([]string{second}, true)
+	require.Len(t, writeKeys, 2)
+	for _, key := range writeKeys {
+		if key == normalizeLifecycleKey(second) {
+			continue
+		}
+		k, entry := lifecycle.retainDirectoryLock(key)
+		require.False(t, entry.mu.TryLock())
+		lifecycle.releaseDirectoryLock(k, entry)
+	}
+	release()
+	require.Empty(t, lifecycle.locks)
+	lifecycle.beforeAdmissionFn = func() { coordinate = second }
+	_, err = lifecycle.admit(first)
+	require.Error(t, err)
+	require.Empty(t, lifecycle.locks)
+}

@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1441,19 +1441,17 @@ func TestExecuteCreateWorktree_FailureIsRecoverable(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
-	bogusRoot := t.TempDir() // not a git repo
-	plan := gitModePlan{
-		Mode:         gitModeCreateWorktree,
-		WorkingDir:   bogusRoot,
-		RepoRoot:     bogusRoot,
-		RepoGitDir:   regularRepositoryGitDirForTest(t, bogusRoot),
-		BranchName:   "feature/x",
-		StartPoint:   "HEAD",
-		WorktreePath: filepath.Join(bogusRoot, "wt"),
-	}
-
-	result, err := svc.executeCreateWorktree(context.Background(), plan)
-	require.Error(t, err)
+	repo := initRepo(t)
+	plan, err := svc.validateGitMode(t.Context(), repo, createWorktreeSetup("feature/x", ""))
+	require.NoError(t, err)
+	run(t, repo, "git", "branch", plan.BranchName)
+	result, err := svc.executeCreateWorktree(t.Context(), plan)
+	require.ErrorContains(t, err, "failed to create worktree")
+	require.ErrorContains(t, err, "already exists")
+	require.NoDirExists(t, plan.WorktreePath)
+	require.True(t, localBranchExists(t, repo, plan.BranchName))
+	_, err = svc.Queries.GetWorktreeByPath(t.Context(), plan.WorktreePath)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 	assert.False(t, result.Rollback.HasPartialMutation(),
 		"a worktree add that never created the dir should not signal partial mutation")
 }

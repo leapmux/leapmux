@@ -39,7 +39,7 @@ func interruptPhase0Checkpoint(t *testing.T, database *sql.DB) func() {
 
 func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"worktree before tracking", "worktree before checkpoint", "branch before checkpoint", "checkout before checkpoint", "remote checkout before checkpoint", "branch before directory", "conflicting path"} {
+	for _, scenario := range []string{"missing registration", "missing directory", "replacement", "worktree before tracking", "worktree before checkpoint", "branch before checkpoint", "checkout before checkpoint", "remote checkout before checkpoint", "branch before directory", "conflicting path"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			hub := newRecoveryPublicationHub(t)
@@ -106,6 +106,37 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 			require.NoError(t, json.Unmarshal(inputs.Runtime, &incomplete))
 			require.True(t, incomplete.Startup.Started)
 			require.Nil(t, incomplete.Startup.Result)
+			var registration string
+			if plan.Mode == gitModeCreateWorktree {
+				require.NotEmpty(t, incomplete.Startup.Plan.PlannedRegistrationToken)
+				require.Equal(t, plan.PlannedRegistrationToken, incomplete.Startup.Plan.PlannedRegistrationToken)
+				if scenario != "branch before directory" && scenario != "conflicting path" {
+					info, err := queryGitPathInfo(t.Context(), plan.WorktreePath)
+					require.NoError(t, err)
+					registration = filepath.Join(info.GitDir, "leapmux", "worktree-id")
+					value, err := os.ReadFile(registration)
+					require.NoError(t, err)
+					require.Equal(t, plan.PlannedRegistrationToken, string(value))
+				}
+			}
+			if scenario == "missing registration" {
+				require.NoError(t, os.Remove(registration))
+			}
+			if scenario == "missing directory" {
+				require.NoError(t, os.Rename(filepath.Dir(registration), filepath.Dir(registration)+"-old"))
+			}
+			var replacementToken string
+			if scenario == "replacement" {
+				oldService.GitRepos.Stop()
+				run(t, repository, "git", "worktree", "remove", plan.PlannedWorkingDir)
+				run(t, repository, "git", "worktree", "add", plan.PlannedWorkingDir, plan.BranchName)
+				next, err := oldService.validateGitMode(t.Context(), repository, useWorktreePathSetup(plan.PlannedWorkingDir))
+				require.NoError(t, err)
+				replacementToken = next.SelectedWorktree.RegistrationToken
+				require.NotEmpty(t, replacementToken)
+				require.NotEqual(t, plan.PlannedRegistrationToken, replacementToken)
+			}
+			prior, priorErr := oldService.Queries.GetWorktreeByPath(t.Context(), plan.PlannedWorkingDir)
 			marker := filepath.Join(plan.PlannedWorkingDir, "preserve.txt")
 			if scenario != "branch before directory" {
 				require.NoError(t, os.WriteFile(marker, []byte("preserve interrupted files\n"), 0o600))
@@ -145,8 +176,22 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 			ctx := creationOutcomeContext(t)
 			require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
 			fresh.AgentStartup.WaitForInFlight()
-			if scenario == "conflicting path" {
+			if scenario == "conflicting path" || scenario == "replacement" || strings.HasPrefix(scenario, "missing") {
+				if strings.HasPrefix(scenario, "missing") {
+					require.NoFileExists(t, registration)
+				}
+				if scenario == "missing directory" {
+					require.NoDirExists(t, filepath.Dir(registration))
+				}
 				assert.Zero(t, starts.Load())
+				if scenario == "replacement" {
+					token, err := os.ReadFile(registration)
+					require.NoError(t, err)
+					require.Equal(t, replacementToken, string(token))
+				}
+				after, afterErr := fresh.Queries.GetWorktreeByPath(ctx, plan.PlannedWorkingDir)
+				require.ErrorIs(t, afterErr, priorErr)
+				require.Equal(t, prior, after)
 				resource, err := fresh.Queries.GetAgentByID(ctx, intent.TabId)
 				require.NoError(t, err)
 				assert.Contains(t, resource.StartupError, "kept")
@@ -164,6 +209,7 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 				assert.Equal(t, int32(1), starts.Load())
 				assert.Equal(t, "recover-feature", currentBranchName(t, plan.PlannedWorkingDir))
 				if strings.HasPrefix(scenario, "worktree") || scenario == "branch before directory" {
+					require.Equal(t, plan.PlannedRegistrationToken, observation.runtime.Startup.Result.CreatedGitIdentity.RegistrationToken)
 					linked, err := fresh.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: intent.TabId})
 					require.NoError(t, err)
 					assert.Equal(t, observation.runtime.Startup.Result.WorktreeID, linked.ID)
@@ -180,4 +226,73 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 			assert.Equal(t, creationCommitted, completed.State)
 		})
 	}
+}
+
+func TestCreationCheckpointLaunchesFromFullWorktreeCopyAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx := creationOutcomeContext(t)
+	hub := newRecoveryPublicationHub(t)
+	directory, repository := t.TempDir(), canonicalRepoDir(t)
+	databasePath := filepath.Join(directory, "worker.db")
+	oldDatabase := openRecoveryDatabase(t, databasePath)
+	old, _ := newRecoveryService(t, hub.config(oldDatabase, directory))
+	setup := createWorktreeSetup("restored-checkpoint", "")
+	plan, err := old.validateGitMode(ctx, repository, setup)
+	require.NoError(t, err)
+	startup, err := old.prepareCreationStartup(ctx, plan)
+	require.NoError(t, err)
+	intent := hub.intent("restored-checkpoint")
+	request := &leapmuxv1.OpenAgentRequest{Creation: intent, WorkingDir: repository, GitSetup: setup}
+	op := seedRecoveryCreation(t, old, recoveryCreationSeed{
+		request: request, publication: &leapmuxv1.TabPublication{Creation: intent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		runtime: &agentCreationRuntime{Startup: startup}, state: creationPublished,
+		write: func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+			return q.CreateAgent(ctx, db.CreateAgentParams{
+				ID: intent.TabId, WorkingDir: plan.PlannedWorkingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+				Title: "Saved checkout", Options: "{}",
+			})
+		},
+	})
+	result, err := op.runCreationPhase0(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.WorktreeID)
+	require.NotNil(t, result.Rollback.CreatedWorktree)
+	result.Rollback.CreatedWorktree.destinationGuards.close()
+	saved, err := old.Queries.GetTabCreation(ctx, op.dbKey())
+	require.NoError(t, err)
+	inputs, err := decodeCreationRecoveryInputs(saved.RuntimePayload)
+	require.NoError(t, err)
+	var runtime agentCreationRuntime
+	require.NoError(t, json.Unmarshal(inputs.Runtime, &runtime))
+	checkpoint := runtime.Startup.Result
+	require.NotNil(t, checkpoint)
+	require.Equal(t, result.WorktreeID, checkpoint.WorktreeID)
+	require.NotNil(t, checkpoint.CreatedGitIdentity)
+	old.Shutdown()
+	require.NoError(t, oldDatabase.Close())
+
+	replaceGitDirectory(t, checkpoint.WorkingDir)
+	// Copy the repository's complete administrative directory, including the
+	// linked checkout's registration and its backlink to the original path.
+	replaceGitDirectory(t, checkpoint.CreatedGitIdentity.CommonDir)
+	fresh, _ := newRecoveryService(t, hub.config(openRecoveryDatabase(t, databasePath), directory))
+	started := make(chan string, 1)
+	fresh.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		started <- opts.WorkingDir
+		return nil, errors.New("test failure after restoring startup")
+	}
+	require.Empty(t, run(t, checkpoint.WorkingDir, "git", "status", "--porcelain"))
+	require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+	fresh.AgentStartup.WaitForInFlight()
+	require.Len(t, started, 1)
+	require.Equal(t, checkpoint.WorkingDir, <-started)
+	resource, err := fresh.Queries.GetAgentByID(ctx, intent.TabId)
+	require.NoError(t, err)
+	require.Contains(t, resource.StartupError, "test failure after restoring startup")
+	// A failed launch of the clean restored checkout acquired no rollback rights.
+	tracked, err := fresh.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: intent.TabId})
+	require.NoError(t, err)
+	require.Equal(t, checkpoint.WorktreeID, tracked.ID)
+	require.FileExists(t, filepath.Join(checkpoint.WorkingDir, ".git"))
+	require.True(t, localBranchExists(t, repository, plan.BranchName))
 }

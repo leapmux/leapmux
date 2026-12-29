@@ -134,6 +134,12 @@ The dialog shows the reason. A forced deletion does not help in these cases:
 
 LeapMux checks the worktree again after the tabs close. If an agent made a commit or changed a file in the meantime, LeapMux keeps the worktree and shows the reason. Follow [Clean up old worktrees](#clean-up-old-worktrees).
 
+If too many approvals are open, the Worker can refuse a new review. Finish an active review or let it expire. Then request a new review.
+
+Leave the files in the linked worktree's Git administrative directory intact. The Worker uses `leapmux/worktree-id` to recognize the worktree you selected. Each `leapmux/removal-<digest>-<suffix>` file identifies one removal. The Worker can prepare a removal without registering the worktree for a tab.
+
+If the Worker resumes an interrupted cancellation after the worktree is gone, it leaves any remaining branch in place. Inspect the branch before you decide whether to delete it.
+
 ### The connection failed during a push or a deletion
 
 LeapMux cannot know if Git completed the work. Look at the remote branch or at the folder before you try again.

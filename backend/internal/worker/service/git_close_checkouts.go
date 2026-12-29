@@ -11,7 +11,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -23,11 +22,12 @@ const (
 )
 
 type closeCheckoutGroup struct {
-	info     *gitPathInfo
-	row      *leapmuxv1.TabCloseCheckoutReview
-	dirs     []string
-	seenTabs map[tabTypeIDKey]struct{}
-	seenDirs map[string]struct{}
+	registrationErr error
+	info            *gitPathInfo
+	row             *leapmuxv1.TabCloseCheckoutReview
+	dirs            []string
+	seenTabs        map[tabTypeIDKey]struct{}
+	seenDirs        map[string]struct{}
 }
 
 type closeCheckoutInspection struct {
@@ -94,7 +94,7 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		}
 		_ = warmG.Wait()
 	}
-	groups := make(map[worktreeDirectoryID]*closeCheckoutGroup)
+	groups := make(map[string]*closeCheckoutGroup)
 	workingGroups := make(map[*leapmuxv1.TabCloseInspection]*closeCheckoutGroup, len(tabs))
 	unmatched := false
 	added := make(map[ownedTabKey]bool)
@@ -205,14 +205,23 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 	return response, nil
 }
 
-func addCloseCheckoutGroup(ctx context.Context, groups map[worktreeDirectoryID]*closeCheckoutGroup, info *gitPathInfo, location liveWorktreeTab, ident *leapmuxv1.TabIdent, dir string) (*closeCheckoutGroup, error) {
-	identity, err := worktreeDirectoryIdentity(info.TopLevel)
-	if err != nil || !identity.known() {
+func addCloseCheckoutGroup(ctx context.Context, groups map[string]*closeCheckoutGroup, info *gitPathInfo, location liveWorktreeTab, ident *leapmuxv1.TabIdent, dir string) (*closeCheckoutGroup, error) {
+	identity, err := nativeDirectory(info.TopLevel)
+	if err != nil {
 		return nil, errSelectedWorktreeUnproved
 	}
 	target := leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
 	if info.IsWorktree {
 		target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE
+	}
+	var registrationErr error
+	if info.IsWorktree {
+		registered, err := registeredCheckoutPath(ctx, info)
+		if err != nil {
+			registrationErr = err
+		} else {
+			info = registered
+		}
 	}
 	group := groups[identity]
 	if group != nil {
@@ -220,11 +229,6 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[worktreeDirectoryID]*
 		if previous.IsWorktree != info.IsWorktree || previous.BranchName != info.BranchName || previous.HeadSHA != info.HeadSHA ||
 			!sameCheckoutDirectory(previous.CommonDir, info.CommonDir) || !sameCheckoutDirectory(previous.GitDir, info.GitDir) {
 			return nil, errSelectedWorktreeChanged
-		}
-	} else if info.IsWorktree {
-		info, err = registeredCheckoutPath(ctx, info, identity)
-		if err != nil {
-			return nil, err
 		}
 	}
 	if group == nil {
@@ -236,6 +240,9 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[worktreeDirectoryID]*
 			},
 		}
 		groups[identity] = group
+	}
+	if registrationErr != nil {
+		group.registrationErr = registrationErr
 	}
 	group.addTab(ident)
 	if dir == location.workingDir {
@@ -249,41 +256,40 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[worktreeDirectoryID]*
 
 // Use the registered Git path for an alias of a linked checkout. Git accepts
 // its own registered path when removing a checkout.
-func registeredCheckoutPath(ctx context.Context, info *gitPathInfo, identity worktreeDirectoryID) (*gitPathInfo, error) {
+func registeredCheckoutPath(ctx context.Context, info *gitPathInfo) (*gitPathInfo, error) {
+	expected, err := verifiedWorktreePaths(info)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := listRepositoryWorktrees(ctx, gitutil.Repository{GitDir: info.CommonDir})
 	if err != nil {
 		return nil, err
 	}
-	if worktreeEntryFor(entries, info.TopLevel) != nil {
-		return info, nil
-	}
 	for _, entry := range entries {
-		path := pathutil.Canonicalize(entry.GetPath())
-		current, err := worktreeDirectoryIdentity(path)
-		if err != nil || !identity.matches(current) {
+		path, err := nativeDirectory(entry.GetPath())
+		if err != nil || path != expected.Path {
 			continue
 		}
 		registered, err := queryGitPathInfo(ctx, path)
-		if err != nil || registered.BranchName != info.BranchName || registered.HeadSHA != info.HeadSHA ||
-			!sameCheckoutDirectory(registered.CommonDir, info.CommonDir) || !sameCheckoutDirectory(registered.GitDir, info.GitDir) {
+		if err != nil {
+			return nil, err
+		}
+		actual, err := verifiedWorktreePaths(registered)
+		if err != nil || actual != expected || info.HeadSHA != registered.HeadSHA || info.BranchName != registered.BranchName {
 			return nil, errSelectedWorktreeChanged
 		}
 		return registered, nil
 	}
-	// Keep an unavailable checkout in the review so the user can choose Keep.
-	return info, nil
+	return nil, errSelectedWorktreeChanged
 }
 
 func sameCheckoutDirectory(a, b string) bool {
-	if pathutil.SamePath(a, b) {
-		return true
-	}
-	first, err := worktreeDirectoryIdentity(a)
-	if err != nil || !first.known() {
+	first, err := nativeDirectory(a)
+	if err != nil {
 		return false
 	}
-	second, err := worktreeDirectoryIdentity(b)
-	return err == nil && second.known() && first.matches(second)
+	second, err := nativeDirectory(b)
+	return err == nil && first == second
 }
 
 func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckoutGroup, inspection closeCheckoutInspection) {
@@ -295,7 +301,12 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			row.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(row.ErrorHint)
 		}
 	}
+	if group.registrationErr != nil {
+		block(group.registrationErr)
+		return
+	}
 	var selection worktreeRemovalSelection
+	defer func() { selection.releaseReview() }()
 	var selectionErr error
 	var containment worktreeContainment
 	if info.IsWorktree {
@@ -310,7 +321,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		}
 		row.Disposition = checkoutReview
 		var err error
-		containment, err = observeReviewedCheckoutWithTracked(ctx, info.TopLevel, inspection.referenceDirs, inspection.trackedPaths, inspection.reviewRoots)
+		containment, err = svc.observeReviewedCheckoutWithTracked(ctx, info.TopLevel, inspection.referenceDirs, inspection.trackedPaths, inspection.reviewRoots)
 		if err != nil {
 			block(err)
 			return
@@ -323,6 +334,10 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		row.Disposition = checkoutNoAction
 	}
 	if info.IsWorktree {
+		if containment.blocked != nil {
+			block(containment.blocked)
+			return
+		}
 		other, stopping := false, false
 		for i, entries := range [][]liveWorktreeTab{inspection.live, inspection.retiring} {
 			isLive := i == 0
@@ -331,7 +346,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 					block(errors.New(secondaryCheckoutBlock))
 					return
 				}
-				if !containment.matched[tab.workingDir] && !containment.matched[tab.linkDir] {
+				if !containment.confirms(tab.workingDir) && !containment.confirms(tab.linkDir) {
 					continue
 				}
 				if ident := inspection.closing[tab.key]; ident != nil {
@@ -365,10 +380,10 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			row.Disposition = checkoutInUse
 			return
 		}
-		tracked, err := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(info.TopLevel))
+		tracked, err := svc.Queries.GetWorktreeByPath(ctx, info.TopLevel)
 		switch {
 		case err == nil:
-			if pathutil.SamePath(tracked.RepoGitDir, info.CommonDir) && tracked.BranchName == info.BranchName {
+			if tracked.RepoGitDir == info.CommonDir && tracked.BranchName == info.BranchName {
 				row.WorktreeId = tracked.ID
 			}
 		case !errors.Is(err, sql.ErrNoRows):
@@ -427,6 +442,11 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	if info.IsWorktree && policy.hardBlock == "" {
 		selection.forceReasons = slices.Clone(policy.forceReasons)
 		row.RemovalSelectionId = svc.storeRemovalSelection(selection)
+		selection.guards = nil
+		if row.RemovalSelectionId == "" {
+			block(errors.New("review the worktree again before deleting it"))
+			return
+		}
 	}
 	if row.GitState.GetCanPush() && row.Disposition == checkoutReview {
 		svc.prepareCloseCheckoutPush(ctx, inspection.owner, group)

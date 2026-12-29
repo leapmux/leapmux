@@ -65,6 +65,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	svc, dispatcher, _ := setupTestService(t)
+	svc.GitRepos.Stop()
 	source := initRepo(t)
 	remoteRoot := t.TempDir()
 	gitPath, err := exec.LookPath("git")
@@ -167,6 +168,36 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		return &response
 	}
 
+	t.Run("refuses a copy at the reviewed path", func(t *testing.T) {
+		selection := prepare()
+		previous := requests.Load()
+		moved := filepath.Join(t.TempDir(), "original")
+		require.NoError(t, replaceLaunchDirectory(source, moved, ".git"))
+		t.Cleanup(func() {
+			require.NoError(t, os.Rename(source, filepath.Join(t.TempDir(), "copy")))
+			require.NoError(t, moveGuardedTestDirectory(moved, source, ".git"))
+		})
+		require.Equal(t, leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED, push(selection).GetReviewedOutcome())
+		require.Equal(t, previous, requests.Load())
+		require.Equal(t, baseline, refAt(selectedRepo))
+	})
+	t.Run("refuses a changed linked administrative directory", func(t *testing.T) {
+		linked := addLinkedWorktree(t, source, "linked-review")
+		run(t, linked, "git", "config", "push.default", "current")
+		t.Cleanup(func() { run(t, source, "git", "config", "--unset", "push.default") })
+		createAgentForPath(t, svc, "linked-agent", linked)
+		current, err := queryGitPathInfo(ctx, linked)
+		require.NoError(t, err)
+		selection, err := svc.prepareReviewedPush(ctx, svc.RegisteredBy(), linked, current)
+		require.NoError(t, err)
+		require.NoDirExists(t, filepath.Join(current.GitDir, "leapmux"))
+		previous := requests.Load()
+		replaceGitDirectory(t, current.GitDir)
+		result := svc.pushReviewedCommit(ctx, channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.PushBranchRequest{WorkingDir: linked, ReviewedPushSelectionId: new(selection.GetSelectionId())})
+		require.Equal(t, leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED, result.GetReviewedOutcome())
+		require.Equal(t, previous, requests.Load())
+		require.Equal(t, baseline, refAt(selectedRepo))
+	})
 	t.Run("rejects multiple mappings for the same source", func(t *testing.T) {
 		require.NoError(t, gitutil.Run(ctx, source, "config", "--add", "remote.origin.push", ref+":"+ref))
 		require.NoError(t, gitutil.Run(ctx, source, "config", "--add", "remote.origin.push", ref+":refs/heads/other"))

@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -76,9 +76,13 @@ Hermes、Pi 與 Grok Build 只能在一個資料夾中工作。如果您在新�
 
 ## 在沒有專案的情況下工作 {#work-without-a-project}
 
-Scratch 資料夾是 LeapMux 為單一代理程式建立的全新空白資料夾。開啟啟動器的資料夾清單，然後選取 **Use Scratch Folder**。這會清除您先前選取的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
+若要在沒有專案的情況下做實驗，請展開啟動器的資料夾清單，然後選取 **Use Scratch Folder**。LeapMux 會為代理程式建立新的 Scratch 資料夾，並取消先前的資料夾選取。
 
 關閉代理程式後，檔案仍會留在該機器上，即使刪除其工作空間也一樣。若要再次找到這些檔案，請在關閉代理程式時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。LeapMux 絕不會刪除這些檔案。當您不再需要該資料夾時，請自行刪除。
+
+新資料夾中有一個 `.leapmux` 子資料夾。當您重新開啟 Scratch 資料夾時，LeapMux 會透過這個子資料夾來識別 Scratch 資料夾。如果工具需要空白資料夾，請為該工具另建一個子資料夾。
+
+**若要重新開啟 Scratch 資料夾，請保留 `.leapmux`。** 刪除這個子資料夾也會一併刪除其中的計畫與上傳的檔案。若要清除暫存檔案，請只刪除 `.leapmux/tmp`。
 
 Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續對話，或將對話分叉到 Scratch 資料夾。
 

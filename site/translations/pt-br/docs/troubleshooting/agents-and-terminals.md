@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes e terminais"
 description: "Resolva problemas com um agente que não aparece, não inicia ou não responde, um terminal encerrado, um shell ausente e o erro “no Hub selected” em uma aba."
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 Esta página ajuda quando um agente ou um terminal não inicia, não responde ou não se comporta como no seu próprio shell. Faça cada verificação na máquina que roda o agente. A maneira mais rápida é usar uma aba de terminal do LeapMux nessa máquina, exceto quando uma etapa pedir o seu próprio terminal.
@@ -41,6 +41,14 @@ A aba mostra uma mensagem como **Claude Code failed to start**, com um erro abai
 5. Volte à aba do agente e escolha **Restart Agent…** abaixo do erro.
 
 A aba mantém o chat e as configurações. A página [Reiniciar, retomar e bifurcar](/docs/agents/restart-and-fork/) descreve o que fazer quando o agente não consegue continuar a conversa.
+
+Se o Worker informar que a worktree do Git selecionada mudou, preserve seus arquivos. Confira o caminho do checkout e o branch que você selecionou. O Worker verifica o arquivo `leapmux/worktree-id` no diretório administrativo do Git da worktree. Se o arquivo não existir ou o conteúdo dele tiver mudado, o Worker se recusa a reiniciar a aba. Depois de verificar o checkout, abra-o em uma nova aba.
+
+Se uma pasta Scratch desaparecer da lista, mantenha a pasta antiga. Se um marcador estiver ausente ou tiver mudado, o Worker não conseguirá verificar a pasta. Crie uma [nova pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). Copie seus arquivos, inclusive os planos e os arquivos enviados de que precisar, sem substituir o arquivo `.leapmux/scratch-token` da nova pasta. Se você limpar apenas `.leapmux/tmp`, o token ficará intacto.
+
+Se o arquivo [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker) estiver ausente, as pastas Scratch registradas podem não aparecer na lista. Uma lista vazia, por si só, não indica se houve registro de pastas.
+
+Mova o diretório base para outro local apenas se você souber que o Worker parou antes de gravar o marcador na primeira tentativa de criar uma pasta Scratch e que nenhuma tentativa posterior teve sucesso. Pare o Worker. Mova todo o diretório `scratch` para outro local e preserve o conteúdo dele. Inicie o Worker e volte a criar uma pasta Scratch.
 
 ### A inicialização demora mais de cinco minutos {#the-start-takes-longer-than-five-minutes}
 

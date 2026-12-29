@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: ecf0314227b9603fa61bbfc4908ba4c67b30bc7a
+source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -76,9 +76,13 @@ Hermes, Pi et Grok Build ne travaillent que dans un seul dossier. Lorsque vous s
 
 ## Travailler sans projet {#work-without-a-project}
 
-Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
+Pour faire un essai sans projet, ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. LeapMux crée un nouveau dossier Scratch pour l’agent et annule votre sélection précédente de dossiers.
 
 Les fichiers restent sur cette machine après la fermeture de l’agent, et même après la suppression de son espace de travail. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’agent, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. LeapMux ne supprime jamais ces fichiers. Supprimez vous-même le dossier lorsque vous n’en avez plus besoin.
+
+Le nouveau dossier contient un dossier `.leapmux`. LeapMux s’en sert pour reconnaître le dossier Scratch lorsque vous le rouvrez. Si un outil a besoin d’un dossier vide, créez un sous-dossier pour cet outil.
+
+**Conservez le sous-dossier `.leapmux` si vous souhaitez rouvrir le dossier Scratch.** Si vous supprimez ce sous-dossier, vous supprimez aussi les plans et les fichiers téléversés qui s’y trouvent. Pour effacer les fichiers temporaires, supprimez uniquement `.leapmux/tmp`.
 
 Un dossier Scratch n’a pas de mode Git, et vous ne pouvez pas y reprendre une conversation ni y créer un fork.
 

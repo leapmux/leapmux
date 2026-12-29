@@ -1074,7 +1074,6 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 	t.Run("invalid ProcessStarted variants rejected", func(t *testing.T) {
 		t.Parallel()
-		ctx := testutil.DeadlineContext(t)
 		badStarts := []struct {
 			name    string
 			stdin   bool
@@ -1091,6 +1090,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		for _, tc := range badStarts {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
+				ctx := testutil.DeadlineContext(t)
 				s := newExecProcessStream(tc.stdin, nil)
 				s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{
 					Event: &pb.ExecuteProcessEvent_Started{Started: tc.started},
@@ -1488,6 +1488,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
+				ctx := testutil.DeadlineContext(t)
 				startedReceived := make(chan struct{})
 				var closeConnections func()
 				ipcClient2, httpSrv2 := newScriptedControlIPCClient(t, &scriptedExecIPCHandler{

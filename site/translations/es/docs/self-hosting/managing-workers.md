@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -54,7 +54,20 @@ El Worker guarda estos archivos en su directorio de datos, que de forma predeter
 | --- | --- | --- | --- |
 | `credentials.json` | La dirección del Hub, el token del Worker y sus claves privadas | Sí. Una copia puede actuar como este Worker. | Sí |
 | `worker.db` | Las conversaciones y la salida de las terminales, sin cifrar | Sí. Pueden contener código fuente y contraseñas. | Para conservar el historial |
+| `scratch/` | Las carpetas Scratch que se conservan y sus marcadores | Sí. Las carpetas pueden contener archivos personales. | Junto con `worker.db` y ambos marcadores |
 | `lifecycle/` | Bloqueos | No lo modifique | No |
+
+Incluya todo el directorio `scratch/` junto con `worker.db` tanto en la copia de seguridad como en la restauración. Conserve el nombre que el Worker genera para cada carpeta Scratch. El Worker usa ese nombre para localizar la carpeta en la base de datos. Comprueba el archivo compartido `scratch-base-id` y un token distinto para cada carpeta, guardado en el archivo `.leapmux/scratch-token` de esa carpeta.
+
+Por ejemplo, un Worker independiente con `--data-dir /srv/leapmux/worker` guarda estos archivos para una carpeta Scratch. En la última ruta, el nombre que el Worker genera para la carpeta empieza por `Ab12`.
+
+```text
+/srv/leapmux/worker/worker.db
+/srv/leapmux/worker/scratch/scratch-base-id
+/srv/leapmux/worker/scratch/Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34/.leapmux/scratch-token
+```
+
+Si inicializa Git más adelante, el token permanece en la carpeta Scratch. Git puede mostrar `.leapmux/scratch-token` como un archivo sin seguimiento. Revise los archivos preparados (staged) antes de confirmar los cambios.
 
 El directorio de estado, que de forma predeterminada es `~/.local/state/leapmux/worker`, contiene los logs, las opciones guardadas del servicio y las claves de otros Workers en los que confía este Worker. Mientras un registro está sin terminar, contiene también `pending-registration.json`, que incluye claves privadas.
 

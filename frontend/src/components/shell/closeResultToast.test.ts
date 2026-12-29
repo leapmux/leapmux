@@ -99,6 +99,13 @@ describe('reportWorktreeRemoval', () => {
     vi.mocked(showWarnToast).mockClear()
   })
 
+  it('reports the branch kept during cancellation recovery without a restore action', () => {
+    const keptReason = 'The Worker resumed cleanup after the worktree was gone.'
+    reportWorktreeRemoval(removed({ branchName: 'topic', keptReason }), true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Worktree removed')
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith(`Kept branch topic. ${keptReason}`)
+  })
+
   it('shows the removal and warns about a kept branch', () => {
     reportWorktreeRemoval(removed({ branchName: 'feature/login', keptReason: KEPT_REASON }), true)
     expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Worktree removed')

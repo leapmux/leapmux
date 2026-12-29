@@ -1,6 +1,7 @@
 package repopaths
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -678,4 +679,53 @@ func TestGitInfoExcludePath_CommonDirEdgeCases(t *testing.T) {
 		assert.False(t, ok)
 		assert.Empty(t, excludePath)
 	})
+}
+
+func TestEnsureExcludedInCommonDir(t *testing.T) {
+	t.Parallel()
+	for _, swap := range []int{0, 1, 2, 3, 4} {
+		t.Run(fmt.Sprint(swap), func(t *testing.T) {
+			t.Parallel()
+			repo := testutil.NewGitRepo(t)
+			common := filepath.Join(repo, ".git")
+			held, err := gitutil.OpenDirectoryGuard(common)
+			require.NoError(t, err)
+			defer func() { _ = held.Close() }()
+			calls := 0
+			verify := func() error {
+				calls++
+				if calls == swap {
+					saved := t.TempDir()
+					// Windows cannot move the parent of an open file.
+					// The lock itself allows delete sharing, so move it
+					// first without releasing the lock.
+					if runtime.GOOS == "windows" && swap >= 3 {
+						require.NoError(t, os.Rename(filepath.Join(common, "info", "exclude.lock"), filepath.Join(saved, "exclude.lock")))
+					}
+					require.NoError(t, os.Rename(common, filepath.Join(saved, "old")))
+					require.NoError(t, os.Mkdir(common, 0700))
+				}
+				return held.Verify()
+			}
+			err = EnsureExcludedInCommonDir(common, verify)
+			if swap != 0 {
+				require.Error(t, err)
+				require.Equal(t, swap, calls)
+				entries, err := os.ReadDir(common)
+				require.NoError(t, err)
+				require.Empty(t, entries)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, EnsureExcludedInCommonDir(common, verify))
+			data, err := os.ReadFile(filepath.Join(common, "info", "exclude"))
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(data), allExcludeEntries))
+			for _, missing := range []string{"", "relative", filepath.Join(repo, "missing")} {
+				require.Error(t, EnsureExcludedInCommonDir(missing, verify))
+			}
+			require.NoDirExists(t, filepath.Join(repo, "missing"))
+			require.Error(t, EnsureExcludedInCommonDir(common, nil))
+		})
+	}
 }

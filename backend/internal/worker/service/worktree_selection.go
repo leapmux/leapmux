@@ -8,9 +8,10 @@ import (
 	"fmt"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/internal/worker/launch"
 )
 
 var (
@@ -19,75 +20,45 @@ var (
 	errSelectedWorktreeNotDirectory = errors.New("the selected Git path is no longer a directory")
 )
 
-// worktreeDirectoryID identifies a filesystem object for as long as it exists.
-// Creation time distinguishes file indexes reused on a filesystem; when a
-// filesystem or platform does not report creation time, (Volume, FileIndex)
-// still identifies the directory.
-type worktreeDirectoryID struct {
-	Volume             uint64
-	FileIndex          uint64
-	CreatedAtUnixNanos int64
-}
-
-func (id worktreeDirectoryID) hasBirthTime() bool { return id.CreatedAtUnixNanos != 0 }
-func (id worktreeDirectoryID) hasFileID() bool    { return id.Volume != 0 || id.FileIndex != 0 }
-func (id worktreeDirectoryID) known() bool        { return id.hasBirthTime() || id.hasFileID() }
-
-func (id worktreeDirectoryID) matches(current worktreeDirectoryID) bool {
-	if id.hasBirthTime() {
-		return id == current
-	}
-	if id.hasFileID() {
-		return current.hasFileID() && id.Volume == current.Volume && id.FileIndex == current.FileIndex
-	}
-	return true
-}
-
 // selectedWorktreeIdentity records the native checkout selected by an open.
 // CloseTab retains this proof after creation clears private runtime inputs.
 type selectedWorktreeIdentity struct {
-	Path           string
-	CommonDir      string
-	GitDir         string
-	CheckoutID     worktreeDirectoryID
-	GitDirID       worktreeDirectoryID
-	RequiredBranch string `json:",omitempty"`
+	Path, CommonDir, GitDir string
+	RegistrationToken       string
+	RequiredBranch          string `json:",omitempty"`
+}
+
+const worktreeRegistrationMarker = "worktree-id"
+
+func (s selectedWorktreeIdentity) paths() checkoutPaths {
+	return checkoutPaths{Path: s.Path, GitDir: s.GitDir, CommonDir: s.CommonDir}
 }
 
 func captureSelectedWorktree(info *gitPathInfo) (selectedWorktreeIdentity, error) {
-	checkoutID, err := worktreeDirectoryIdentity(info.TopLevel)
-	if err != nil {
-		return selectedWorktreeIdentity{}, fmt.Errorf("read the worktree directory identity: %w", err)
+	if info == nil || !info.IsWorktree {
+		return selectedWorktreeIdentity{}, errSelectedWorktreeChanged
 	}
-	gitDirID, err := worktreeDirectoryIdentity(info.GitDir)
+	selection := selectedWorktreeIdentity{Path: info.TopLevel, GitDir: info.GitDir, CommonDir: info.CommonDir}
+	admin, err := selection.paths().openAdmin()
 	if err != nil {
-		return selectedWorktreeIdentity{}, fmt.Errorf("read the worktree Git directory identity: %w", err)
+		return selectedWorktreeIdentity{}, errors.Join(errSelectedWorktreeChanged, err)
 	}
-	return selectedWorktreeIdentity{
-		Path: info.TopLevel, CommonDir: info.CommonDir, GitDir: info.GitDir,
-		CheckoutID: checkoutID, GitDirID: gitDirID,
-	}, nil
+	defer admin.close()
+	selection.RegistrationToken, err = publishWorktreeMarker(admin, worktreeRegistrationMarker, id.Generate(), true)
+	if err != nil {
+		return selectedWorktreeIdentity{}, err
+	}
+	return selection, nil
 }
 
 func (selection selectedWorktreeIdentity) verify(info *gitPathInfo, removing bool) error {
-	if !info.IsWorktree || !pathutil.SamePath(selection.Path, info.TopLevel) ||
-		!pathutil.SamePath(selection.CommonDir, info.CommonDir) || !pathutil.SamePath(selection.GitDir, info.GitDir) {
+	if info == nil || !info.IsWorktree || info.TopLevel != selection.Path || info.CommonDir != selection.CommonDir || info.GitDir != selection.GitDir {
 		return errSelectedWorktreeChanged
 	}
 	if !removing && selection.RequiredBranch != "" && info.BranchName != selection.RequiredBranch {
 		return fmt.Errorf("%w because branch %q is no longer checked out there", errSelectedWorktreeChanged, selection.RequiredBranch)
 	}
-	if removing && (!selection.CheckoutID.known() || !selection.GitDirID.known()) {
-		return errSelectedWorktreeUnproved
-	}
-	current, err := captureSelectedWorktree(info)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
-	}
-	if !selection.CheckoutID.matches(current.CheckoutID) || !selection.GitDirID.matches(current.GitDirID) {
-		return errSelectedWorktreeChanged
-	}
-	return nil
+	return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
 }
 
 func (selection selectedWorktreeIdentity) read(ctx context.Context) (*gitPathInfo, error) {
@@ -101,16 +72,36 @@ func (selection selectedWorktreeIdentity) read(ctx context.Context) (*gitPathInf
 	return info, nil
 }
 
+func (selection selectedWorktreeIdentity) launchVerification() *launch.Verification {
+	return &launch.Verification{
+		GitCommonDir: selection.CommonDir,
+		VerifyDirectories: func() error {
+			return verifyWorktreeRegistration(selection.paths(), selection.RegistrationToken)
+		},
+		VerifyDestination: func(ctx context.Context) error {
+			_, err := selection.read(ctx)
+			return err
+		},
+	}
+}
+
 func (svc *Service) verifyTabWorktreeForLaunch(ctx context.Context, tabType leapmuxv1.TabType, tabID, workingDir string) error {
+	_, err := svc.tabWorktreeForLaunch(ctx, tabType, tabID, workingDir)
+	return err
+}
+
+func (svc *Service) tabWorktreeForLaunch(ctx context.Context, tabType leapmuxv1.TabType, tabID, workingDir string) (*selectedWorktreeIdentity, error) {
 	selection, err := svc.readTabWorktreeSelection(ctx, tabType, tabID, svc.RegisteredBy())
 	if err != nil || selection == nil {
-		return err
+		return nil, err
 	}
-	if !pathutil.SamePath(workingDir, selection.Path) {
-		return errSelectedWorktreeChanged
+	if workingDir != selection.Path {
+		return nil, errSelectedWorktreeChanged
 	}
-	_, err = selection.read(ctx)
-	return err
+	if _, err := selection.read(ctx); err != nil {
+		return nil, err
+	}
+	return selection, nil
 }
 
 func (svc *Service) readTabWorktreeSelection(ctx context.Context, tabType leapmuxv1.TabType, tabID string, userID userid.UserID) (*selectedWorktreeIdentity, error) {
@@ -134,8 +125,38 @@ func (svc *Service) readTabWorktreeSelection(ctx context.Context, tabType leapmu
 	if err := json.Unmarshal(data, &selection); err != nil {
 		return nil, fmt.Errorf("decode the tab's selected worktree: %w", err)
 	}
-	if selection.Path == "" || selection.CommonDir == "" || selection.GitDir == "" {
+	if !selection.paths().valid() || !id.IsGenerated(selection.RegistrationToken) {
 		return nil, errors.New("the tab's selected worktree identity is incomplete")
 	}
 	return &selection, nil
+}
+
+func (svc *Service) guardTabWorktreeForRestart(ctx context.Context, kind leapmuxv1.TabType, tabID, workingDir string) (*directoryGuards, error) {
+	selection, err := svc.readTabWorktreeSelection(ctx, kind, tabID, svc.RegisteredBy())
+	if err != nil {
+		return nil, err
+	}
+	if selection == nil {
+		g := &directoryGuards{}
+		if _, err := g.hold(workingDir); err != nil {
+			return nil, err
+		}
+		return g, nil
+	}
+	if workingDir != selection.Path {
+		return nil, errSelectedWorktreeChanged
+	}
+	guards, err := guardDirectories(selection.Path, selection.GitDir, selection.CommonDir)
+	if err != nil {
+		return nil, errors.Join(errSelectedWorktreeChanged, err)
+	}
+	_, err = selection.read(ctx)
+	if err == nil {
+		err = guards.verify()
+	}
+	if err != nil {
+		guards.close()
+		return nil, err
+	}
+	return guards, nil
 }

@@ -517,7 +517,9 @@ func TestPinnedLinkedCheckoutFollowsPathsButRemovalRequiresFreshReview(t *testin
 				require.NoError(t, os.Rename(path, moved))
 				require.NoError(t, os.CopyFS(path, os.DirFS(moved)))
 			case "common Git directory":
-				replaceGitDirectory(t, info.CommonDir)
+				admin, err := filepath.Rel(info.CommonDir, info.GitDir)
+				require.NoError(t, err)
+				require.NoError(t, replaceLaunchDirectory(info.CommonDir, filepath.Join(t.TempDir(), "original-git"), admin))
 			case "worktree Git directory":
 				replaceGitDirectory(t, info.GitDir)
 			}
@@ -537,4 +539,10 @@ func TestPinnedLinkedCheckoutFollowsPathsButRemovalRequiresFreshReview(t *testin
 			require.Equal(t, "linked", currentBranchName(t, path))
 		})
 	}
+}
+
+func TestPinPathCase(t *testing.T) {
+	t.Parallel()
+	require.Error(t, comparePinPath("Folder", "Project", "project"))
+	require.False(t, (&pinGitPaths{CommonDir: "Project"}).sameRepository("project"))
 }

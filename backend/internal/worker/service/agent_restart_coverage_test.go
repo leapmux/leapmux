@@ -601,6 +601,7 @@ func TestRestartAgentScratchUsesAllocatedDirectory(t *testing.T) {
 	row := requireAgentRow(t, svc, id)
 	require.NotEmpty(t, row.ScratchID)
 	require.DirExists(t, row.WorkingDir)
+	token := clearScratchTmp(t, row.WorkingDir)
 	start := svc.startAgentFn
 	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		assert.Equal(t, row.ScratchID, opts.ScratchID)
@@ -613,6 +614,16 @@ func TestRestartAgentScratchUsesAllocatedDirectory(t *testing.T) {
 	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	assert.Equal(t, row.ScratchID, requireAgentRow(t, svc, id).ScratchID)
 	assert.Equal(t, []string{"", ""}, starts.launches())
+	metadata := filepath.Join(row.WorkingDir, ".leapmux")
+	require.NoError(t, os.Rename(metadata, metadata+"-moved"))
+	_, err := svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: id})
+	require.Error(t, err)
+	require.Equal(t, 2, starts.count())
+	require.Zero(t, starts.fake(1).stopCalls.Load())
+	require.NoDirExists(t, metadata)
+	data, err := os.ReadFile(filepath.Join(metadata+"-moved", "scratch-token"))
+	require.NoError(t, err)
+	require.Equal(t, token, string(data))
 }
 
 func TestRestartAgentRejectsChangedWorktreeBeforeStop(t *testing.T) {
@@ -637,7 +648,7 @@ func TestRestartAgentRejectsChangedWorktreeBeforeStop(t *testing.T) {
 		_, err := svc.DB.ExecContext(ctx, "UPDATE tab_creations SET selected_worktree_identity = ? WHERE tab_id = ?", value, id)
 		require.NoError(t, err)
 	}
-	writeIdentity(encoded)
+	writeIdentity(simulateRemount(t, encoded, "index", "CheckoutID", "GitDirID"))
 	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	refused := func() {
 		t.Helper()
@@ -651,7 +662,13 @@ func TestRestartAgentRejectsChangedWorktreeBeforeStop(t *testing.T) {
 	writeIdentity([]byte(`{"Path":"/missing-identities"}`))
 	refused()
 	writeIdentity(encoded)
-	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "move", directory, filepath.Join(t.TempDir(), "moved")))
+	// A Git probe scheduled by the successful restart can hold the
+	// worktree as its working directory and block the move on Windows.
+	svc.GitRepos.Stop()
+	moved := filepath.Join(t.TempDir(), "moved")
+	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "move", directory, moved))
+	require.NoDirExists(t, directory)
+	require.DirExists(t, moved)
 	refused()
 }
 

@@ -121,7 +121,7 @@ export interface UseTabCreationOptions {
   selectWorkspace: (id: string) => void
   focusEditor: (isCurrent?: () => boolean) => void
   /** Called after a newly created tab is observed and activated in the shell. */
-  onTabActivated?: (tab: Tab) => void
+  onTabActivated?: (tab: Tab, expectedWorktreeBranch: string | undefined) => void
 }
 
 interface AccountLifetime {
@@ -160,6 +160,11 @@ interface CreationObserver {
   resolve: (observed: boolean) => void
 }
 
+function newWorktreeBranch(request: Pick<OpenAgentRequest, 'gitSetup'>): string | undefined {
+  const mode = request.gitSetup?.mode
+  return mode?.case === 'createWorktree' ? mode.value.branch : undefined
+}
+
 interface PreparedTabCreation {
   draftOrigin: DraftOrigin | undefined
   completion?: Promise<boolean> | undefined
@@ -171,6 +176,7 @@ interface PreparedTabCreation {
   seenLive: boolean
   publication: PublishedTab | undefined
   primaryDirectory?: string
+  expectedWorktreeBranch: string | undefined
   send: () => Promise<PublishedTab>
   onCommitted: TabCreationOrigin['onCommitted']
   observers: Set<CreationObserver>
@@ -595,7 +601,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             options.selection.setActive(tab)
             if (tab.tileId)
               focusTile(options.layoutStore, options.floatingWindowStore, tab.tileId, tab.workspaceId)
-            runLocalCallback(() => options.onTabActivated?.(tab))
+            runLocalCallback(() => options.onTabActivated?.(tab, attempt.expectedWorktreeBranch))
           }
           runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)
@@ -814,6 +820,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         signal: operation.controller.signal,
         sending: false,
         seenLive: false,
+        expectedWorktreeBranch: undefined,
         publication: undefined,
         onCommitted: origin.onCommitted,
         observers: new Set(),
@@ -890,7 +897,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
   }
 
   function agentAttempt(input: AgentTabCreation, frame: CreationFrame, request: OpenAgentRequest, operation: CreationOperation): PreparedTabCreation {
-    const seedFromActive = input.seedGitFromActiveTab !== false
+    const expectedWorktreeBranch = newWorktreeBranch(request)
+    const seedFromActive = input.seedGitFromActiveTab !== false && !expectedWorktreeBranch
     return prepareAttempt({
       origin: input,
       frame,
@@ -899,6 +907,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
+        prepared.expectedWorktreeBranch = expectedWorktreeBranch
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
@@ -961,8 +970,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
       ? primeSoftKeyboardForFocusTransfer()
       : undefined
     try {
-      const seedFromActive = input.seedGitFromActiveTab !== false
       const request = clone(OpenTerminalRequestSchema, create(OpenTerminalRequestSchema, input.request))
+      const expectedWorktreeBranch = newWorktreeBranch(request)
+      const seedFromActive = input.seedGitFromActiveTab !== false && !expectedWorktreeBranch
       request.target = { case: undefined }
       const operation = getOperation({
         origin: input,
@@ -976,6 +986,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         frame,
         placement: () => capturePlacement(input),
         prepare: (prepared) => {
+          prepared.expectedWorktreeBranch = expectedWorktreeBranch
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
             ...(!request.gitSetup && request.workingDir

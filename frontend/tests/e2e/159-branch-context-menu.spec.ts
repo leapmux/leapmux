@@ -205,11 +205,8 @@ test.describe('Branch context menu', () => {
       await refresh.click()
       await expect(refresh).toBeEnabled()
       await expect(options).toHaveCount(refreshedCommands.length)
-      // One click also asks each agent for its models. Command Code reads them
-      // from its files, so its command does not start.
-      await expect.poll(startedCommands).toEqual(refreshedCommands
-        .filter(command => command !== PROVIDER_EXECUTABLES[AgentProvider.COMMAND_CODE][0])
-        .sort())
+      // Command Code checks its CLI version before reading its local models.
+      await expect.poll(startedCommands).toEqual(refreshedCommands.toSorted())
       // Each start scans the shell, so the scan counts below need all of them to end.
       await expect(page.locator('[data-testid^="launcher-provider-refresh-"]:visible')).toHaveCount(refreshedCommands.length)
       await expect(page.locator('[data-testid^="launcher-provider-refresh-"][data-refreshing="true"]')).toHaveCount(0)
@@ -1538,6 +1535,9 @@ test.describe('Branch context menu', () => {
   }) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'worktree-reveal-repo')
+    // A cached enclosing checkout must not settle the nested tab's placement.
+    const parent = createGitRepo(dataDir, 'worktree-reveal-repo-worktrees')
+    git(parent, ['branch', '-m', 'parent'])
     const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Worktree Reveal WS', { workingDir: repoDir })
     await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
 
@@ -1551,7 +1551,7 @@ test.describe('Branch context menu', () => {
         '--worker',
         workerId,
         '--dir',
-        repoDir,
+        i === 0 ? parent : repoDir,
         '--title',
         `Filler shell ${i}`,
       ])
@@ -1571,6 +1571,7 @@ test.describe('Branch context menu', () => {
       subtree.locator('[data-testid="tab-tree-branch-group"]:visible').filter({ hasText: branch })
 
     // 1. Create an agent worktree whose alphabetical branch sorts below the tall `main` group.
+    await expect(branchRow('parent')).toBeVisible()
     const mainRow = branchRow('main')
     await expect(mainRow).toBeInViewport({ ratio: 0.99 })
     await clickBranchMenuItem(page, mainRow, 'Create New Worktree…')

@@ -1,17 +1,8 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package gitutil
 
-import (
-	"path/filepath"
-	"runtime"
-)
+import "os"
 
-func nativeRepositoryDirectory(dir string) string {
-	if runtime.GOOS == "windows" {
-		// EvalSymlinks also normalizes path component spelling on Windows.
-		path, _ := filepath.EvalSymlinks(dir)
-		return path
-	}
-	return ""
-}
+func openDirectoryFile(string) (*os.File, error) { return nil, errNativePathUnavailable }
+func directoryFilePath(uintptr) (string, error)  { return "", errNativePathUnavailable }

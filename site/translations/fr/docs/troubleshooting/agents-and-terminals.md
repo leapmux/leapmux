@@ -3,7 +3,7 @@ title: "Résoudre les problèmes d’agents et de terminaux"
 description: "Agent absent, qui ne démarre pas ou ne répond pas, terminal arrêté, shell manquant ou erreur « no Hub selected » dans un onglet : trouvez la solution."
 type: docs
 weight: 2
-source_blob: c147149009dd99c33f4e1a31f70c2c4ee97feb05
+source_blob: d4a80b4954a4f33a01d6009e3dffa59fd8a6275d
 ---
 
 Cette page vous aide lorsqu’un agent ou un terminal ne démarre pas, ne répond pas ou se comporte autrement que dans votre propre shell. Effectuez chaque vérification sur la machine qui exécute l’agent. Le moyen le plus rapide est d’utiliser un onglet de terminal de LeapMux sur cette machine, sauf lorsqu’une étape vous demande d’utiliser votre propre terminal.
@@ -41,6 +41,14 @@ L’onglet affiche un message comme **Claude Code failed to start**, avec une er
 5. Revenez à l’onglet de l’agent et choisissez **Restart Agent…** sous l’erreur.
 
 L’onglet conserve sa discussion et ses paramètres. La page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/) indique ce qu’il faut faire lorsque l’agent ne peut pas poursuivre la conversation.
+
+Si le Worker signale que le worktree Git sélectionné a changé, conservez vos fichiers. Vérifiez le chemin du checkout et la branche que vous avez sélectionnée. Le Worker vérifie le fichier `leapmux/worktree-id` dans le répertoire d’administration Git du worktree. Si le fichier manque ou si son contenu a changé, le Worker refuse de redémarrer l’onglet. Après avoir vérifié le checkout, ouvrez-le dans un nouvel onglet.
+
+Si un dossier Scratch disparaît de la liste, conservez l’ancien dossier. Si un marqueur manque ou a changé, le Worker ne peut pas vérifier le dossier. Créez un [nouveau dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). Copiez vos fichiers, y compris les plans et les fichiers téléversés dont vous avez besoin, sans remplacer le fichier `.leapmux/scratch-token` du nouveau dossier. Si vous supprimez uniquement `.leapmux/tmp`, le jeton reste intact.
+
+Si le fichier [`scratch-base-id`](/docs/self-hosting/managing-workers/#files-of-a-worker) manque, les dossiers Scratch enregistrés peuvent disparaître de la liste. Une liste vide ne suffit pas à déterminer si des dossiers ont été enregistrés.
+
+Ne déplacez le répertoire de base que si vous savez que le Worker s’est arrêté avant d’écrire le marqueur lors de la première tentative de création d’un dossier Scratch et qu’aucune tentative ultérieure n’a abouti. Arrêtez le Worker. Déplacez le répertoire `scratch` en entier et conservez son contenu. Démarrez le Worker et réessayez de créer un dossier Scratch.
 
 ### Le démarrage dure plus de cinq minutes {#the-start-takes-longer-than-five-minutes}
 
