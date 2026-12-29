@@ -955,3 +955,118 @@ func TestStalledPublicationIsJoinedWhenItsSubtestEnds(t *testing.T) {
 	}
 	assert.Zero(t, terminalStatusQueues(svc), "the subtest must join its stalled drainer")
 }
+
+func TestTerminalReplayWaitsForOutput(t *testing.T) {
+	t.Parallel()
+	for _, holdReader := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reader=%t", holdReader), func(t *testing.T) {
+			t.Parallel()
+			const id = "draining"
+			svc, d, w := setupTestService(t)
+			ctx := testutil.WallClockContext(t)
+			seedTerminal(t, svc, id)
+			held, release := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			hold := sync.OnceFunc(func() { close(held); <-release })
+			output := svc.makeTerminalOutputFn(id)
+			exit := svc.makeTerminalExitFn()
+			require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{ID: id, Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Cols: 200, Rows: 24}, func(o terminal.Output) {
+				if holdReader && len(o.Data) > 0 {
+					hold()
+				}
+				output(o)
+			}, func(id string, code int) {
+				if !holdReader {
+					hold()
+				}
+				exit(id, code)
+			}))
+			testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
+			defer resume()
+			shell := svc.Terminals.ShellStatus(id)
+			sendShellLine(t, d, id, []byte("echo trailing"+testutil.TestShellEnter()+"exit"+testutil.TestShellEnter()))
+			select {
+			case <-held:
+			case <-ctx.Done():
+				t.Fatal("output never paused")
+			}
+			testutil.AssertEventually(t, func() bool { return svc.Terminals.IsExited(id) }, "shell must exit")
+			watchTerminal(svc, id, w)
+			row, err := svc.terminalCatalog().get(ctx, id)
+			require.NoError(t, err)
+			svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id, ScreenGeometry: holdReader}, row)
+			svc.broadcastTerminalStatusAfterStartup(id)
+			testutil.AssertEventually(t, func() bool { return terminalStatusQueues(svc) == 0 }, "drain derived status")
+			assert.Empty(t, wireTerminalStatuses(w))
+			assert.Zero(t, wireTerminalClosedEvents(t, w))
+			sibling := newTestWriter()
+			sibling.channelID = "other"
+			watchTerminal(svc, "other", sibling)
+			publishTerminalExited(svc, "other")
+			assert.Len(t, wireTerminalStatuses(sibling), 1)
+			resume()
+			svc.Terminals.WaitForExit(id)
+			var data []byte
+			found := false
+			for _, frame := range w.streamsSnapshot() {
+				var resp leapmuxv1.WatchEventsResponse
+				require.NoError(t, proto.Unmarshal(frame.Payload, &resp))
+				e := resp.GetTerminalEvent()
+				if e.GetClosed() != nil || e.GetStatusChange().GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
+					assert.Equal(t, shell.InstanceID, e.GetShellInstanceId())
+					found = true
+					break
+				}
+				if !e.GetData().GetReplayComplete() {
+					data = append(data, e.GetData().GetData()...)
+				}
+			}
+			assert.True(t, found)
+			if holdReader {
+				assert.Contains(t, string(data), "trailing")
+			}
+			assert.Contains(t, string(data), "Terminal process exited")
+			later := newTestWriter()
+			svc.replayTerminalCatchUp(newReplaySink(later, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
+			assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}, waitForWireTerminalStatuses(t, later, 1))
+		})
+	}
+}
+
+func TestTerminalReplayShellIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.WallClockContext(t)
+	svc, _, _ := setupTestService(t)
+	const id = "restart"
+	w := startWatchedShell(ctx, t, svc, id)
+	a := svc.Terminals.ShellStatus(id).InstanceID
+	svc.Terminals.StopTerminal(id)
+	svc.Terminals.WaitForExit(id)
+	row, err := svc.terminalCatalog().get(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, a, svc.terminalStateLevel(&row, 0).GetShellInstanceId())
+	stalled := newStallingWriter(t, svc, "stalled")
+	svc.replayTerminalCatchUp(newReplaySink(stalled, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
+	select {
+	case <-stalled.parked:
+	case <-ctx.Done():
+		t.Fatal("no replay")
+	}
+	require.NoError(t, svc.Terminals.RestartTerminal(ctx, terminal.Options{ID: id, Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Cols: 80, Rows: 24}, 0, svc.makeTerminalOutputFn(id), svc.makeTerminalExitFn()))
+	b := svc.terminalStateLevel(&row, 0)
+	require.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, b.Status)
+	require.NotEmpty(t, b.ShellInstanceId)
+	require.NotEqual(t, a, b.ShellInstanceId)
+	stalled.releaseSend()
+	waitForWireTerminalStatuses(t, stalled.testResponseWriter, 1)
+	last := func(w *testResponseWriter) *leapmuxv1.TerminalEvent {
+		frames := w.streamsSnapshot()
+		var resp leapmuxv1.WatchEventsResponse
+		require.NoError(t, proto.Unmarshal(frames[len(frames)-1].Payload, &resp))
+		return resp.GetTerminalEvent()
+	}
+	assert.Equal(t, a, last(stalled.testResponseWriter).GetShellInstanceId())
+	svc.stopArchivedTabs(archiveTabSet{terminals: []string{id}})
+	assert.Equal(t, b.ShellInstanceId, last(w).GetShellInstanceId())
+	assert.Empty(t, svc.derivedTerminalStatusEvent(&terminalRecord{ID: "absent"}, true).event.GetShellInstanceId())
+}

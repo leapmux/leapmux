@@ -1,13 +1,15 @@
 import type { RelayReceiver } from '~/api/platformBridge'
 import type { WatchUserEvent } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WS_PARAM_CLIENT_ID, WS_PARAM_WORKSPACE_IDS } from '~/generated/contracts/wire'
+import { WS_PARAM_CLIENT_ID, WS_PARAM_LAYOUT_SYNC, WS_PARAM_WORKSPACE_IDS } from '~/generated/contracts/wire'
 import { LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   AccountStateChangedSchema,
   AccountStateDomain,
+  LayoutRecordsSchema,
   PresenceUpdateSchema,
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
@@ -16,9 +18,10 @@ import {
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { flushStorageWrites, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import * as layoutCodec from '~/lib/layout/layoutSync'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { getTabInstanceId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT } from '~/test-support/testAccount'
 import { nextUserEventsRelayId, useUserEvents } from './useUserEvents'
@@ -143,6 +146,200 @@ async function flushEffects(): Promise<void> {
 }
 
 describe('useUserEvents (websocket dispatch)', () => {
+  it('resumes the accepted graph across manual and network reconnects until the scope changes', async () => {
+    let baseline: LayoutBaseline | undefined
+    const [filter, change] = createSignal(['a', 'b'])
+    const { hook, dispose } = createRoot(dispose => ({
+      dispose,
+      hook: useUserEvents({
+        userId: () => 'user',
+        allowedWorkspaceIds: filter,
+        activeClient: createActiveClientStore(),
+        layoutStream: {
+          current: () => baseline,
+          accept: (next) => { baseline = next },
+          discard: () => { baseline = undefined },
+        },
+      }),
+    }))
+    const latest = () => FakeSocket.instances.at(-1)!
+    const query = () => new URL(latest().url).searchParams.get(WS_PARAM_LAYOUT_SYNC)
+    const boot = (snapshotId: string, baseId = '') => latest().sendEvent(create(WatchUserEventSchema, {
+      event: { case: 'bootstrap', value: { userId: 'user', layoutSync: {
+        userId: 'user',
+        snapshotId,
+        baseId,
+        body: { case: 'records', value: {} },
+      } } },
+    }))
+    try {
+      const first = 'A'.repeat(48)
+      const second = 'B'.repeat(48)
+      boot(first)
+      await settle()
+      await hook.reconnect()
+      expect(query()).toBe(first)
+      boot(second, first)
+      await settle()
+      latest().emit('close', new CloseEvent('close', { code: 1006 }))
+      await vi.waitFor(() => expect(query()).toBe(second))
+      change(['b', 'a'])
+      expect(query()).toBe(second)
+      change(['a'])
+      expect(query()).toBe('full')
+      expect(baseline).toBeUndefined()
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('keeps presence, a patch and a fatal close behind a pending bootstrap decode', async () => {
+    const paused = deferred<void>()
+    const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords').mockImplementationOnce(async () => {
+      await paused.promise
+      return create(LayoutRecordsSchema)
+    })
+    const activeClient = createActiveClientStore()
+    const order: string[] = []
+    let baseline: LayoutBaseline | undefined
+    const { hook, dispose } = createRoot(dispose => ({
+      dispose,
+      hook: useUserEvents({
+        userId: () => 'user',
+        activeClient,
+        layoutStream: {
+          current: () => baseline,
+          accept: (next) => { baseline = next },
+          discard: () => { baseline = undefined },
+        },
+        onSyncBootstrap: () => order.push(activeClient.active()),
+        onSyncDelta: () => order.push(activeClient.active()),
+        onFatalClose: () => order.push('closed'),
+      }),
+    }))
+    try {
+      const socket = FakeSocket.instances[0]!
+      const first = 'A'.repeat(48)
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: 'user',
+        activeClientId: 'original',
+        layoutSync: { userId: 'user', snapshotId: first, body: { case: 'gzipRecords', value: new Uint8Array() } },
+      } } }))
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'presence', value: { activeClientId: 'successor' } } }))
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
+        layoutSync: { userId: 'user', baseId: first, snapshotId: 'B'.repeat(48), body: { case: 'records', value: {} } },
+      } } }))
+      socket.emit('close', new CloseEvent('close', { code: 1008 }))
+      await settle()
+      expect(order).toEqual([])
+      expect(activeClient.active()).toBe('')
+      expect(decode).toHaveBeenCalledOnce()
+      paused.resolve()
+      await settle()
+      expect(order).toEqual(['original', 'successor', 'closed'])
+      expect(baseline).toBeUndefined()
+      expect(hook.bootstrapped()).toBe(false)
+      expect(activeClient.active()).toBe('')
+    }
+    finally {
+      paused.resolve()
+      decode.mockRestore()
+      dispose()
+    }
+  })
+
+  it.each(['decode', 'callback'])('ignores a superseded bootstrap during %s', async (stage) => {
+    const pause = deferred<void>()
+    const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords')
+    const accept = vi.fn()
+    const applied = vi.fn()
+    const { hook, dispose } = createRoot((dispose) => {
+      const hook = useUserEvents({
+        userId: () => 'user',
+        activeClient: createActiveClientStore(),
+        layoutStream: { current: () => undefined, accept, discard: vi.fn() },
+        onSyncBootstrap: () => {
+          applied()
+          if (stage === 'callback')
+            void hook.reconnect()
+        },
+      })
+      return { hook, dispose }
+    })
+    try {
+      decode.mockImplementationOnce(async (sync) => {
+        await pause.promise
+        expect(sync.body.case).toBe('gzipRecords')
+        return create(LayoutRecordsSchema)
+      })
+      FakeSocket.instances[0]!.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: 'user',
+        layoutSync: { userId: 'user', snapshotId: 'A'.repeat(48), body: { case: 'gzipRecords', value: new Uint8Array() } },
+      } } }))
+      expect(decode).toHaveBeenCalled()
+      if (stage === 'decode')
+        await hook.reconnect()
+      pause.resolve()
+      await settle()
+      expect(applied).toHaveBeenCalledTimes(stage === 'callback' ? 1 : 0)
+      expect(accept).not.toHaveBeenCalled()
+      expect(hook.bootstrapped()).toBe(false)
+    }
+    finally {
+      decode.mockRestore()
+      dispose()
+    }
+  })
+
+  it.each(['unknown base', 'callback', 'tenant', 'repeated'] as const)('rejects a compact delta with %s failure before advancing', async (failure) => {
+    let baseline: LayoutBaseline | undefined
+    const mark = vi.fn()
+    const dispose = createRoot((dispose) => {
+      useUserEvents({
+        userId: () => 'user',
+        activeClient: createActiveClientStore(),
+        layoutStream: {
+          current: () => baseline,
+          accept: (value) => {
+            mark()
+            baseline = value
+          },
+          discard: () => { baseline = undefined },
+        },
+        onSyncDelta: () => {
+          if (failure === 'callback')
+            throw new Error('not applied')
+        },
+      })
+      return dispose
+    })
+    try {
+      const socket = FakeSocket.instances[0]!
+      const layout = {
+        userId: 'user',
+        snapshotId: 'A'.repeat(48),
+        body: { case: 'records' as const, value: {} },
+      }
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: { userId: 'user', layoutSync: layout } } }))
+      const delta = create(WatchUserEventSchema, { event: { case: 'delta', value: { layoutSync: {
+        ...layout,
+        userId: failure === 'tenant' ? 'other' : 'user',
+        baseId: failure === 'unknown base' ? 'Z'.repeat(48) : layout.snapshotId,
+        snapshotId: 'B'.repeat(48),
+      } } } })
+      socket.sendEvent(delta)
+      if (failure === 'repeated')
+        socket.sendEvent(delta)
+      await vi.waitFor(() => expect(socket.closed).toBe(true))
+      expect(mark).toHaveBeenCalledTimes(failure === 'repeated' ? 2 : 1)
+      expect(baseline).toBeUndefined()
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('opens a single socket when userId becomes non-empty', async () => {
     const tabId = resetTabInstanceIdForTest('tab-open-1')
     await createRoot(async (dispose) => {
@@ -786,6 +983,7 @@ describe('useUserEvents (websocket dispatch)', () => {
       await flushEffects()
       expect(FakeSocket.instances).toHaveLength(1)
       const parsed = new URL(FakeSocket.instances[0]!.url)
+      expect(parsed.searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe('full')
       expect(parsed.searchParams.get(WS_PARAM_CLIENT_ID)).toBe(tabId)
       expect(parsed.searchParams.get(WS_PARAM_WORKSPACE_IDS)).toBe('ws-a,ws-b')
       dispose()

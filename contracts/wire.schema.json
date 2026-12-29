@@ -13,6 +13,7 @@
     "innerEnvelopeHeadroomBytes",
     "maxConfigurableMessageSizeBytes",
     "maxIncompleteChunked",
+    "maxCheckoutRootPaths",
     "sessionKey",
     "closeReasons",
     "ws",
@@ -48,6 +49,10 @@
       "type": "integer",
       "minimum": 1,
       "description": "Largest max_message_size an operator may configure. Caps worst-case per-channel reassembly memory (maxIncompleteChunked * maxReassembledMessageSizeBytes)."
+    },
+    "maxCheckoutRootPaths": {
+      "type": "integer",
+      "minimum": 1
     },
     "maxIncompleteChunked": {
       "type": "integer",
@@ -151,10 +156,15 @@
           "additionalProperties": false,
           "required": [
             "workspaceIds",
-            "clientId"
+            "clientId",
+            "layoutSync"
           ],
           "properties": {
             "workspaceIds": {
+              "type": "string",
+              "pattern": "^[a-z_]+$"
+            },
+            "layoutSync": {
               "type": "string",
               "pattern": "^[a-z_]+$"
             },

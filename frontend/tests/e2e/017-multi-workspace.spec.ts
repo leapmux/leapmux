@@ -319,8 +319,11 @@ test.describe('Multi-Workspace', () => {
     await expandWorkspaceRow(page, ws2)
     await expect(sidebarLeaves(page, ws2)).toBeVisible()
 
-    // Collapse the group inside active ws1's tab tree.
-    const ws1GroupToggle = workspaceChildren(page, ws1).locator('button[aria-label="Toggle Group"]:visible').first()
+    // The temporary group before Worker hydration has a different storage key.
+    const groupToggle = (target: Page) => workspaceChildren(target, ws1)
+      .locator('[data-place]:not([data-place="pending"]) button[aria-label="Toggle Group"]:visible')
+      .first()
+    const ws1GroupToggle = groupToggle(page)
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'true')
     await ws1GroupToggle.click()
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'false')
@@ -375,7 +378,7 @@ test.describe('Multi-Workspace', () => {
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-active', 'false')
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-expanded', 'true')
       await expect(sidebarLeaves(target, ws2)).toBeVisible()
-      await expect(workspaceChildren(target, ws1).locator('button[aria-label="Toggle Group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+      await expect(groupToggle(target)).toHaveAttribute('aria-expanded', 'false')
       await expect(target.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
     }
 

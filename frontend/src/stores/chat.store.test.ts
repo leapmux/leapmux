@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClassifiedEntryCache } from '~/components/chat/chatEntryCache'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { LIVE_TAIL_MESSAGE_LIMIT, MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentChatMessageSchema, AgentProvider, ContentCompression, LandmarkKind, LandmarkSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, AgentProvider, ContentCompression, LandmarkKind, LandmarkSchema, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createChatStore } from '~/stores/chat.store'
 import { testMessageContext } from '~/test-support/messageContext'
@@ -898,6 +898,23 @@ describe('createChatStore', () => {
     mockListAgentMessages.mockReset()
     mockListLandmarks.mockReset()
     mockReconcileAgentMessages.mockReset()
+  })
+
+  it('merges a cold page with live arrivals, new supplements and retractions', async () => {
+    const store = createChatStore()
+    const { signal } = new AbortController()
+    const onRow = vi.fn()
+    const read = store.beginInitialReplay('worker', 'a', signal, { allowProjection: () => true, onRow })
+    store.addMessage('a', { ...makeMessage('two', 2n), supplementalRevision: 3n })
+    store.addMessage('a', makeMessage('three', 3n))
+    store.retractMessages('a', [1n])
+    const page = create(ListAgentMessagesResponseSchema, { messages: [makeMessage('one', 1n), makeMessage('two', 2n)] })
+    expect(store.acceptInitialPage('a', signal, page)).toBe(true)
+    expect(store.acceptInitialPage('a', signal, page)).toBe(false)
+    await read
+    expect(store.getMessages('a').map(m => [m.id, m.supplementalRevision])).toEqual([['two', 3n], ['three', 0n]])
+    expect(onRow).toHaveBeenCalledOnce()
+    expect(store.isInitialLoadComplete('a')).toBe(true)
   })
 
   it('should return empty array for unknown agent', () => {

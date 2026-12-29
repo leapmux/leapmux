@@ -203,6 +203,10 @@ message WatchWorkerPrivateEventsRequest {
   repeated WorkerStateDomain domains = 2;
   repeated string agent_ids = 3;
   repeated string terminal_ids = 4;
+  bool batch_snapshot = 5;
+  string priority_tab_id = 6;
+  string checkpoint_id = 7;
+  string worker_boot_id = 8;
 }
 
 message PrepareCheckoutPinRequest { string path = 1; }
@@ -242,7 +246,20 @@ message WorkerPrivateEvent {
   oneof payload {
     WorkerStateUpdate state_update = 10;
     WorkerLiveCommand command = 11;
+    WorkerStateBatch state_batch = 12;
   }
+}
+
+message WorkerStateBatch {
+  repeated WorkerStateUpdate updates = 1;
+  repeated ProviderPresets catalogs = 2;
+  // Present only in the first batch. Empty means a full snapshot.
+  optional string base_checkpoint_id = 3;
+}
+
+message ProviderPresets {
+  AgentProvider provider = 1;
+  repeated PermissionPreset presets = 2;
 }
 
 message WorkerStateUpdate {
@@ -285,6 +302,8 @@ message WorkerLiveCommand {
 // Enclosing WorkerPrivateEvent carries rev and acked_client_seq.
 message WorkerBootstrapComplete {
   string worker_boot_id = 1;
+  string checkpoint_id = 2;
+  bool payloads_incomplete = 3;
 }
 
 message WorkerIdentityState {

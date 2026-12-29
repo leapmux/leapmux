@@ -336,6 +336,25 @@ describe('deleteAccountData', () => {
       await expect(first.localStorageLoad(`${first.PREFIX_EDITOR_DRAFT}a1`)).resolves.toEqual({ content: 'new' })
     })
 
+    it('rejects a checkpoint deleted while its account is inactive even after an older hydration commits', async () => {
+      const first = await openTab()
+      await first.localStorageStore(first.KEY_LAYOUT_CHECKPOINT, new Uint8Array([1])).durable
+      const second = await openTab(OTHER_USER)
+      const incoming = await second.readPreparedLayoutCheckpoint(ACCOUNT)
+      const prepared = await second.prepareStorageAccount(ACCOUNT)
+      expect(second.storageAccountId()).toBe(OTHER_USER)
+      const channel = new BroadcastChannel('leapmux:browser-storage')
+      const heard = new Promise(resolve => channel.onmessage = resolve)
+      await first.deleteAccountData(ACCOUNT)
+      await heard
+      channel.close()
+      expect(prepared.commit()).toBe(true)
+      second.setStorageAccount(ACCOUNT)
+      expect(incoming?.generation).toBe(0)
+      expect(second.canAdoptLayoutCheckpoint(ACCOUNT, incoming!.generation, incoming!.expiresAt)).toBe(false)
+      expect(await second.readPreparedLayoutCheckpoint(ACCOUNT)).toBeUndefined()
+    })
+
     it('ignores the message about a generation that is older than its own', async () => {
       const second = await openTab()
       const ended = vi.fn()

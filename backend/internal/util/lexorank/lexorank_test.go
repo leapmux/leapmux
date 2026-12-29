@@ -79,19 +79,23 @@ func TestAfter(t *testing.T) {
 
 // A rank that grew with each append would make the layout snapshot of a tile
 // larger each time a tab opens last.
-func TestAfterAddsALetterOnlyWhenTheLastOneCannotAdvance(t *testing.T) {
+func TestAfterCarriesThroughTrailingZ(t *testing.T) {
 	t.Parallel()
 
-	for rank, want := range map[string]string{"": "n", "n": "o", "nn": "no", "y": "z", "z": "zn", "nz": "nzn"} {
+	for rank, want := range map[string]string{"": "n", "n": "o", "nn": "no", "y": "z", "z": "zaaab", "zz": "zzaaab", "nz": "ob", "naz": "nbb", "yzz": "zab", "zaazz": "zabab"} {
 		assert.Equal(t, want, After(rank), "%q", rank)
 	}
 	last := ""
-	for range 1000 {
+	for range 10000 {
 		next := After(last)
 		require.Greater(t, next, last)
+		require.True(t, Valid(next))
+		require.LessOrEqual(t, len(next), 5)
+		between := Mid(last, next)
+		require.True(t, Valid(between) && last < between && between < next)
 		last = next
 	}
-	assert.Len(t, last, 77)
+	assert.LessOrEqual(t, len(last), 5)
 }
 
 func TestInsertAt(t *testing.T) {

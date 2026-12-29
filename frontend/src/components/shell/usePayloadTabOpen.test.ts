@@ -2,6 +2,7 @@ import type { TabCreationCoordinator } from './useTabCreation'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { describe, expect, it, vi } from 'vitest'
+import { workerGit } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -399,5 +400,32 @@ describe('handleArtifactGroupOpen', () => {
     await expect(payload.handleArtifactGroupOpen(address, { ...at, workerId: '' })).resolves.toBe(false)
     await expect(payload.handleArtifactGroupOpen(address, { ...at, tileId: undefined })).resolves.toBe(false)
     expect(registerPayload).not.toHaveBeenCalled()
+  }))
+})
+
+describe('handleFileOpen', () => {
+  it('cancels a pending explicit lookup on account change', () => withTestLayoutBridge(async ({ workspaceId }) => {
+    const lookup = vi.spyOn(workerGit, 'getGitInfo').mockImplementation(async (_, __, opts) => new Promise((_, reject) => {
+      opts?.signal?.addEventListener('abort', () => reject(opts.signal?.reason))
+    }))
+    try {
+      const registerPayload = vi.fn()
+      const payload = usePayloadTabOpen({
+        ...createTestTabStores(workspaceId),
+        creation: { registerPayload } as unknown as TabCreationCoordinator,
+        getActiveWorkspaceId: () => workspaceId,
+        getCurrentTabContext: vi.fn(),
+        diffView: () => 'unified',
+      })
+      const result = payload.handleFileOpen('/repo/file', 'all', { workerId: 'w', workingDir: '/repo', parentTabId: 'parent' })
+      setStorageAccountForTests('another-account')
+      expect(lookup.mock.calls[0]?.[2]?.signal?.aborted).toBe(true)
+      await expect(result).resolves.toBe(false)
+      expect(registerPayload).not.toHaveBeenCalled()
+    }
+    finally {
+      setStorageAccountForTests('test-account-default')
+      lookup.mockRestore()
+    }
   }))
 })

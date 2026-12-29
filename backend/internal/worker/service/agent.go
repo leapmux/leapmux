@@ -376,8 +376,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// cancels the remaining page query instead of wasting DB load.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentID := r.GetAgentId()
-
 			// Return empty for closed agents.
 			if agentRow.ClosedAt.Valid {
 				sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{})
@@ -390,95 +388,21 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// plumbs the result.
 			plan := resolveMessagePage(r.GetAnchor(), r.GetCursorSeq(), int64(r.GetLimit()))
 
-			// Only ship the to-do list on the cold-start LATEST page — scroll
-			// pagination requests don't need to re-fetch it (the client
-			// already has the authoritative snapshot from cold start and
-			// receives live mutations via todos_changed broadcasts).
-			// Derived from the resolved plan, NOT from the raw anchor, so it stays in
-			// lockstep with the query: LATEST, UNSPECIFIED, AND any unknown anchor all
-			// resolve to messagePageLatest (the switch default), so any caller that
-			// gets the latest messages also gets the to-do snapshot -- never the
-			// latest page with an empty to-do list.
-			isLatestPage := plan.mode == messagePageLatest
-			var snap agentSnapshot
-			if isLatestPage {
-				snap = svc.loadAgentSnapshot(ctx, agentRow)
-			}
-
-			// Fetch one extra (plan.limit+1) so a full page reveals has_more below.
-			var dbMessages []db.Message
-			var nextReplyCursor int64
-			var replyCanonical bool
-			var queryErr error
-			if inputID := r.GetReplyInputId(); inputID != "" {
-				if r.GetAnchor() != leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_OLDEST ||
-					r.GetCursorSeq() != 0 || r.GetReplyCursor() < 0 {
+			if r.GetReplyInputId() != "" {
+				if r.GetAnchor() != leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_OLDEST || r.GetCursorSeq() != 0 || r.GetReplyCursor() < 0 {
 					sendInvalidArgument(sender, "select an oldest page and use only the reply cursor")
 					return
 				}
-				dbMessages, nextReplyCursor, replyCanonical, queryErr = svc.listExactInputReply(ctx, agentID, inputID, r.GetReplyCursor(), r.ReplyCursorCanonical, plan.limit)
-			} else {
-				if r.GetReplyCursor() != 0 || r.ReplyCursorCanonical != nil {
-					sendInvalidArgument(sender, "reply_cursor requires an input ID")
-					return
-				}
-				dbMessages, queryErr = svc.fetchMessagePageRows(ctx, agentID, plan.mode, plan.bound, plan.limit+1)
-			}
-			if queryErr != nil {
-				slog.Error("failed to list messages", "agent_id", agentID, "error", queryErr)
-				sendInternalError(sender, "failed to list messages")
+			} else if r.GetReplyCursor() != 0 || r.ReplyCursorCanonical != nil {
+				sendInvalidArgument(sender, "reply_cursor requires an input ID")
 				return
 			}
-
-			hasMore := int64(len(dbMessages)) > plan.limit
-			if hasMore {
-				dbMessages = dbMessages[:plan.limit]
+			page, err := svc.messagePage(ctx, r, agentRow, plan)
+			if err != nil {
+				sendInternalError(sender, err.Error())
+				return
 			}
-
-			// LATEST and BEFORE come back descending; flip to ascending so the
-			// response is always ordered oldest-to-newest by seq.
-			if plan.mode.descending() {
-				reverseMessages(dbMessages)
-			}
-
-			protoMessages := make([]*leapmuxv1.AgentChatMessage, 0, len(dbMessages))
-			for i := range dbMessages {
-				message, supplement, err := messageToProtoWithSupplement(&dbMessages[i], agentRow.AgentProvider)
-				if err != nil {
-					slog.Error("prepare the listed transcript message", "agent_id", agentID, "message_id", dbMessages[i].ID, "error", err)
-					sendInternalError(sender, "failed to prepare transcript message")
-					return
-				}
-				if r.GetIncludeReplyText() {
-					message.ReplyText = svc.replyTextOf(message, supplement)
-				}
-				protoMessages = append(protoMessages, message)
-			}
-
-			// The authoritative live-tail seq, so the --follow CLI can resolve a resume
-			// point even when this page is empty (never inferring a spurious seq 0 from an
-			// empty page on a populated agent). A query error leaves it UNSET (indeterminate),
-			// NOT present-0: a present 0 means "the agent genuinely has no messages" (resume
-			// fresh), so a spurious 0 from an error would wrongly tell the CLI to drain from
-			// the start. An unset field tells the consumer to fall back to its own loaded
-			// cursor instead. See ListAgentMessagesResponse.latest_seq.
-			var latestSeq *int64
-			if seq, maxErr := svc.Queries.GetMaxSeqByAgentID(ctx, agentID); maxErr != nil {
-				slog.Warn("failed to read max seq for list response", "agent_id", agentID, "error", maxErr)
-			} else {
-				latestSeq = &seq
-			}
-
-			sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{
-				Messages:        protoMessages,
-				HasMore:         hasMore,
-				Todos:           snap.todos,
-				LatestSeq:       latestSeq,
-				BackgroundTasks: snap.backgroundTasks,
-				Goal:            snap.goal,
-				NextReplyCursor: nextReplyCursor,
-				ReplyCanonical:  replyCanonical,
-			})
+			sendProtoResponse(sender, page)
 		})
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSnapshotProcedure,
@@ -1260,9 +1184,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// WatchWorkerPrivateEvents streams this worker's private events (every
 	// case of WorkerPrivateEvent) over the existing E2EE channel. The
-	// bootstrap-replay sends one TabPayloadRegistered per worker_tab_payloads
-	// row the caller owns, and one TabStatusChanged per tab whose status is
-	// set, before any live events (see privateEventsSnapshot).
+	// authorized snapshot or its changes precede all live events.
 	//
 	// SnapshotAndSubscribe drives the stream lifetime off a cancellable
 	// context bound to the stream's correlation id (via BindStream). An
@@ -1330,11 +1252,23 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			defer cancel()
 
 			opts := PrivateSubscribeOptions{
-				ClientID:    r.GetClientId(),
-				Domains:     domains,
-				AgentIDs:    agentIDs,
-				TerminalIDs: terminalIDs,
-				Visible:     func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+				caller:           caller,
+				BatchSnapshot:    r.GetBatchSnapshot(),
+				PriorityTabID:    r.GetPriorityTabId(),
+				CheckpointID:     r.GetCheckpointId(),
+				WorkerBootID:     r.GetWorkerBootId(),
+				MaxPayloadBudget: sender.MaxPayloadBudget(),
+				ClientID:         r.GetClientId(),
+				Domains:          domains,
+				AgentIDs:         agentIDs,
+				TerminalIDs:      terminalIDs,
+				Visible:          func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+			}
+			if opts.BatchSnapshot {
+				opts.presets = make(map[leapmuxv1.AgentProvider][]*leapmuxv1.PermissionPreset)
+				opts.ReadPriority = func(ctx context.Context) *leapmuxv1.WorkerStateUpdate {
+					return svc.readPrivatePriority(ctx, caller, opts)
+				}
 			}
 			err := svc.PrivateEvents.SnapshotAndSubscribe(
 				ctx,
@@ -1537,6 +1471,88 @@ func (svc *Service) resolveChildRegistryRow(agentID string, sender channel.Respo
 	return row, nil
 }
 
+func (svc *Service) messagePage(ctx context.Context, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, plan messagePagePlan) (*leapmuxv1.ListAgentMessagesResponse, error) {
+	agentID := r.GetAgentId()
+	// Only ship the to-do list on the cold-start LATEST page — scroll
+	// pagination requests don't need to re-fetch it (the client
+	// already has the authoritative snapshot from cold start and
+	// receives live mutations via todos_changed broadcasts).
+	// Derived from the resolved plan, NOT from the raw anchor, so it stays in
+	// lockstep with the query: LATEST, UNSPECIFIED, AND any unknown anchor all
+	// resolve to messagePageLatest (the switch default), so any caller that
+	// gets the latest messages also gets the to-do snapshot -- never the
+	// latest page with an empty to-do list.
+	isLatestPage := plan.mode == messagePageLatest
+	var snap agentSnapshot
+	if isLatestPage {
+		snap = svc.loadAgentSnapshot(ctx, agentRow)
+	}
+
+	// Fetch one extra (plan.limit+1) so a full page reveals has_more below.
+	var dbMessages []db.Message
+	var nextReplyCursor int64
+	var replyCanonical bool
+	var queryErr error
+	if inputID := r.GetReplyInputId(); inputID != "" {
+		dbMessages, nextReplyCursor, replyCanonical, queryErr = svc.listExactInputReply(ctx, agentID, inputID, r.GetReplyCursor(), r.ReplyCursorCanonical, plan.limit)
+	} else {
+		dbMessages, queryErr = svc.fetchMessagePageRows(ctx, agentID, plan.mode, plan.bound, plan.limit+1)
+	}
+	if queryErr != nil {
+		slog.Error("failed to list messages", "agent_id", agentID, "error", queryErr)
+		return nil, errors.New("failed to list messages")
+	}
+
+	hasMore := int64(len(dbMessages)) > plan.limit
+	if hasMore {
+		dbMessages = dbMessages[:plan.limit]
+	}
+
+	// LATEST and BEFORE come back descending; flip to ascending so the
+	// response is always ordered oldest-to-newest by seq.
+	if plan.mode.descending() {
+		reverseMessages(dbMessages)
+	}
+
+	protoMessages := make([]*leapmuxv1.AgentChatMessage, 0, len(dbMessages))
+	for i := range dbMessages {
+		message, supplement, err := messageToProtoWithSupplement(&dbMessages[i], agentRow.AgentProvider)
+		if err != nil {
+			slog.Error("prepare the listed transcript message", "agent_id", agentID, "message_id", dbMessages[i].ID, "error", err)
+			return nil, errors.New("failed to prepare transcript message")
+		}
+		if r.GetIncludeReplyText() {
+			message.ReplyText = svc.replyTextOf(message, supplement)
+		}
+		protoMessages = append(protoMessages, message)
+	}
+
+	// The authoritative live-tail seq, so the --follow CLI can resolve a resume
+	// point even when this page is empty (never inferring a spurious seq 0 from an
+	// empty page on a populated agent). A query error leaves it UNSET (indeterminate),
+	// NOT present-0: a present 0 means "the agent genuinely has no messages" (resume
+	// fresh), so a spurious 0 from an error would wrongly tell the CLI to drain from
+	// the start. An unset field tells the consumer to fall back to its own loaded
+	// cursor instead. See ListAgentMessagesResponse.latest_seq.
+	var latestSeq *int64
+	if seq, maxErr := svc.Queries.GetMaxSeqByAgentID(ctx, agentID); maxErr != nil {
+		slog.Warn("failed to read max seq for list response", "agent_id", agentID, "error", maxErr)
+	} else {
+		latestSeq = &seq
+	}
+
+	return &leapmuxv1.ListAgentMessagesResponse{
+		Messages:        protoMessages,
+		HasMore:         hasMore,
+		Todos:           snap.todos,
+		LatestSeq:       latestSeq,
+		BackgroundTasks: snap.backgroundTasks,
+		Goal:            snap.goal,
+		NextReplyCursor: nextReplyCursor,
+		ReplyCanonical:  replyCanonical,
+	}, nil
+}
+
 // replayCurrent sends a snapshot of state that live events also replace whole, and sends it again
 // while the state differs from what it sent last.
 //
@@ -1544,13 +1560,26 @@ func (svc *Service) resolveChildRegistryRow(agentID string, sender channel.Respo
 // overtake a snapshot between its read and its send, and the older snapshot would then stay on the
 // client. The last read follows the last send, so the subscriber always ends with the current state.
 func replayCurrent[T proto.Message](sink *replaySink, load func() (T, error), send func(T)) error {
+	var empty T
+	return replayCurrentAfter(sink, empty, load, send)
+}
+
+func replayCurrentAfter[T proto.Message](sink *replaySink, sent T, load func() (T, error), send func(T)) error {
+	if !sink.alive() {
+		return nil
+	}
 	snapshot, err := load()
 	for err == nil && sink.alive() {
-		send(snapshot)
-		sent := snapshot
-		if snapshot, err = load(); err == nil && proto.Equal(sent, snapshot) {
+		if proto.Equal(sent, snapshot) {
 			return nil
 		}
+		failures := sink.failures
+		send(snapshot)
+		if sink.failures != failures || !sink.alive() {
+			return nil
+		}
+		sent = snapshot
+		snapshot, err = load()
 	}
 	return err
 }
@@ -1600,7 +1629,20 @@ func (svc *Service) replayAgentCatchUp(
 		return
 	}
 
-	if !skipMessages {
+	var landed *leapmuxv1.ListAgentMessagesResponse
+	if sink.initial {
+		request := &leapmuxv1.ListAgentMessagesRequest{AgentId: agentID, Anchor: leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_LATEST, IncludeReplyText: agentEntry.GetIncludeReplyText()}
+		page, err := svc.messagePage(bgCtx(), request, dbAgent, resolveMessagePage(request.Anchor, 0, pageLimit))
+		if err != nil {
+			sink.fail(err)
+		} else {
+			failures := sink.failures
+			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{AgentId: agentID, Event: &leapmuxv1.AgentEvent_InitialPage{InitialPage: page}})
+			if sink.failures == failures {
+				landed = page
+			}
+		}
+	} else if !skipMessages {
 		replayAnchor := replayPageAnchor(agentEntry.GetReplay(), agentEntry.GetCursorSeq())
 		replayPlan := resolveMessagePage(replayAnchor, agentEntry.GetCursorSeq(), pageLimit)
 		replayMessages, replayErr := svc.fetchMessagePageRows(bgCtx(), agentID, replayPlan.mode, replayPlan.bound, replayPlan.limit)
@@ -1641,7 +1683,11 @@ func (svc *Service) replayAgentCatchUp(
 		todoOwners = append(todoOwners, rootID)
 	}
 	for _, ownerID := range todoOwners {
-		if err := replayCurrent(sink, func() (*leapmuxv1.AgentTodoSnapshot, error) {
+		var prior *leapmuxv1.AgentTodoSnapshot
+		if ownerID == agentID {
+			prior = landed.GetTodos()
+		}
+		if err := replayCurrentAfter(sink, prior, func() (*leapmuxv1.AgentTodoSnapshot, error) {
 			items, err := svc.Output.LoadTodos(bgCtx(), ownerID)
 			return todoevents.SnapshotToProto(items), err
 		}, func(snapshot *leapmuxv1.AgentTodoSnapshot) {
@@ -1649,10 +1695,17 @@ func (svc *Service) replayAgentCatchUp(
 				AgentId: ownerID, Event: &leapmuxv1.AgentEvent_TodosChanged{TodosChanged: snapshot},
 			})
 		}); err != nil {
+			if sink.initial {
+				sink.fail(err)
+			}
 			slog.Warn("failed to load agent_todos for replay", "agent_id", agentID, "owner_agent_id", ownerID, "error", err)
 		}
 	}
-	if err := replayCurrent(sink, func() (*leapmuxv1.AgentBackgroundTaskSnapshot, error) {
+	var prior *leapmuxv1.AgentBackgroundTaskSnapshot
+	if rootID == agentID {
+		prior = landed.GetBackgroundTasks()
+	}
+	if err := replayCurrentAfter(sink, prior, func() (*leapmuxv1.AgentBackgroundTaskSnapshot, error) {
 		items, err := svc.Output.LoadBackgroundTasks(bgCtx(), rootID)
 		return bgtask.SnapshotToProto(items), err
 	}, func(snapshot *leapmuxv1.AgentBackgroundTaskSnapshot) {
@@ -1660,6 +1713,9 @@ func (svc *Service) replayAgentCatchUp(
 			AgentId: rootID, Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: snapshot},
 		})
 	}); err != nil {
+		if sink.initial {
+			sink.fail(err)
+		}
 		slog.Warn("failed to load agent_background_tasks for replay", "agent_id", agentID, "error", err)
 	}
 
@@ -1685,6 +1741,9 @@ func (svc *Service) replayAgentCatchUp(
 	broadcastReplayAgentEvent(sink, agentID, svc.agentOptionGroupsEvent(&dbAgent, svc.optionGroupsForAgent(&dbAgent)))
 
 	if queueSnapshot, queueErr := svc.InputQueue.Snapshot(bgCtx(), agentID); queueErr != nil {
+		if sink.initial {
+			sink.fail(queueErr)
+		}
 		slog.Warn("failed to load agent input queue for replay", "agent_id", agentID, "error", queueErr)
 	} else {
 		broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
@@ -1699,8 +1758,8 @@ func (svc *Service) replayAgentCatchUp(
 		return
 	}
 
-	// Send catch-up complete sentinel so the client knows replay for this
-	// agent is done and can transition to live phase. Carry the authoritative
+	// The sink reports completion or an initial replay failure with the
+	// same two tails. Preserve arrivals above the start tail. Send the authoritative
 	// live-tail seq (highest existing message seq) so a client that missed
 	// deletions while disconnected can drop phantom rows beyond it and clamp
 	// its recorded live-tail (see CatchUpComplete.latest_seq). On a query error
@@ -1709,27 +1768,11 @@ func (svc *Service) replayAgentCatchUp(
 	// spurious 0 would wrongly wipe a populated one -- an unset field tells the
 	// client "couldn't determine, skip reconciliation".
 	catchUpLatestSeq := svc.maxSeqOrNil(agentID, "failed to read max seq for catch-up complete")
-	broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event: &leapmuxv1.AgentEvent_CatchUpComplete{
-			// start_tail_seq = the tail when replay began (CatchUpStart's value),
-			// so the client reaps only the (latest_seq, start_tail_seq] phantom band
-			// and exempts live arrivals that raced in during catch-up (seq above it).
-			// No replay_has_more: a limited replay's gap is closed by the client's
-			// CONTINUOUS tail-reconcile (the loaded window lagging the recorded live
-			// tail), not a per-frame flag.
-			CatchUpComplete: &leapmuxv1.CatchUpComplete{
-				LatestSeq:    catchUpLatestSeq,
-				StartTailSeq: replayStartTail,
-			},
-		},
-	})
+	tail := &leapmuxv1.CatchUpComplete{LatestSeq: catchUpLatestSeq, StartTailSeq: replayStartTail}
+	event := &leapmuxv1.AgentEvent{AgentId: agentID, Event: &leapmuxv1.AgentEvent_CatchUpComplete{CatchUpComplete: tail}}
+	broadcastReplayAgentEvent(sink, agentID, event)
 }
 
-// replayGoalSnapshot returns the goal that a replay of agentID carries, which
-// is the goal of its root rootID. ok is false when the goal could not be read;
-// the caller then skips the goal event.
-//
 // agentLiveness is what the Worker's runtime says about one agent: a snapshot of
 // its startup registry entry, if the registry holds one, and whether its process
 // runs. It is the whole runtime input of deriveAgentStatus.
@@ -5104,7 +5147,7 @@ func resolveMessagePage(anchor leapmuxv1.MessagePageAnchor, cursorSeq, limit int
 // Shared by the paginated ListAgentMessages handler and the WatchEvents replay so
 // the mode->query decision lives in one place rather than being hand-rolled twice.
 // `limit` is the row cap (the handler passes plan.limit+1 to detect has_more; the
-// replay passes the bare cap, having no has_more to report).
+// row-by-row replay passes the bare limit).
 func (svc *Service) fetchMessagePageRows(ctx context.Context, agentID string, mode messagePageMode, bound, limit int64) ([]db.Message, error) {
 	switch mode {
 	case messagePageAscending:

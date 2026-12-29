@@ -28,6 +28,18 @@ vi.mock('~/api/workerRpc', () => ({
 
 const { openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
 
+function firstBatch(agentId?: string, baseCheckpointId = ''): Uint8Array {
+  return toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
+    rev: 1n,
+    ackedClientSeq: 2n,
+    payload: { case: 'stateBatch', value: {
+      baseCheckpointId,
+      catalogs: agentId ? [{ provider: 1 }] : [],
+      updates: agentId ? [{ update: { case: 'agentState', value: { agentId, provider: 1, title: 'Renamed' } } }] : [],
+    } },
+  }))
+}
+
 function agentStateFrame(agentId: string): Uint8Array {
   return toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
     rev: 1n,
@@ -78,6 +90,15 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     ]
   }
 
+  async function completeBootstrap(streamId: number, checkpointId = '') {
+    const barrier = create(WorkerPrivateEventSchema, {
+      rev: 1n,
+      ackedClientSeq: 2n,
+      payload: { case: 'stateUpdate', value: { update: { case: 'bootstrapComplete', value: { workerBootId: 'boot', checkpointId } } } },
+    })
+    await h.sendStreamMessageFromWorker(channelId, streamId, toBinary(WorkerPrivateEventSchema, barrier))
+  }
+
   /**
    * Run the fake clock forward by `ms`, then let the channel sessions take every
    * message. A reconnect that the clock starts asks the session worker whether
@@ -88,6 +109,27 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await vi.advanceTimersByTimeAsync(ms)
     await h.settle()
   }
+
+  it('accepts the matching resume marker once and discards a partial resume', async () => {
+    const onSnapshotStart = vi.fn()
+    const subscription = openWorkerPrivateEventStream({ workerId: 'w1', onSnapshotStart })
+    await advance(0)
+    const first = liveStreamIds()[0]!
+    const token = 'T'.repeat(48)
+    await h.sendStreamMessageFromWorker(channelId, first, firstBatch('agent'))
+    await completeBootstrap(first, token)
+    await h.sendStreamEndFromWorker(channelId, first)
+    await advance(250)
+    const second = liveStreamIds()[0]!
+    await h.sendStreamMessageFromWorker(channelId, second, firstBatch(undefined, token))
+    await h.sendStreamEndFromWorker(channelId, second)
+    await advance(500)
+    await h.sendStreamMessageFromWorker(channelId, liveStreamIds()[0]!, firstBatch(undefined, token))
+    await advance(0)
+    expect(liveStreamIds()).toEqual([])
+    expect(onSnapshotStart.mock.calls).toEqual([[false], [true]])
+    subscription.close()
+  })
 
   it.each([true, false])('reconnects after a frame that does not decode and delivers events with manual wake %s', async (manual) => {
     const onAgentState = vi.fn()
@@ -107,7 +149,8 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     expect(second).toBeDefined()
     expect(second).not.toBe(first)
 
-    await h.sendStreamMessageFromWorker(channelId, second!, agentStateFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, second!, firstBatch('tab-1'))
+    await completeBootstrap(second!)
     expect(onAgentState).toHaveBeenCalledOnce()
     expect(onAgentState.mock.calls[0]![0]).toMatchObject({ agentId: 'tab-1', title: 'Renamed' })
     expect(onAgentState.mock.calls[0]![1]).toEqual({ rev: 1n, ackedClientSeq: 2n })
@@ -139,7 +182,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     const [stream] = liveStreamIds()
     if (stream === undefined)
       throw new Error('The subscriber must hold a stream.')
-    await h.sendStreamMessageFromWorker(channelId, stream, agentStateFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, stream, firstBatch('tab-1'))
     await h.sendStreamMessageFromWorker(channelId, stream, Uint8Array.of(0xFF))
     expect(liveStreamIds(), 'the bad frame ends the stream').toEqual([])
   }
@@ -222,6 +265,8 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await advance(0)
     const [only] = liveStreamIds()
 
+    await h.sendStreamMessageFromWorker(channelId, only!, firstBatch())
+    await completeBootstrap(only!)
     await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-1'))
     await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-2'))
 

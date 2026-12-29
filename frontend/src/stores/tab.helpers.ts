@@ -1059,6 +1059,7 @@ export function withoutClientHeldTerminalFields(
  * it back.
  */
 export const TERMINAL_LIVE_STATUS_FIELDS = [
+  'shellInstanceId',
   'terminalStatus',
   'startupError',
   'startupMessage',

@@ -172,7 +172,7 @@ async function mount() {
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,
       metadata: stores.metadata,
-      selection: stores.selection,
+      visibleKeyForTile: (tileId: string) => stores.selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore: createAgentActivityStore(),
@@ -268,6 +268,17 @@ describe('useWorkspaceConnection shell exit', () => {
       mountInstance(QUAKE_TERMINAL)
 
       expect(written, 'the store released the instance, so nothing may read the frames').toEqual([])
+      s.dispose()
+    })
+
+    it(`ignores ${shape} for a previous shell`, async () => {
+      const s = await mount()
+      s.metadata.patch(TERMINAL_TAB, { shellInstanceId: 'current' })
+      const response = terminalEvent(TERMINAL_TAB, event)
+      if (response.event.case === 'terminalEvent')
+        response.event.value.shellInstanceId = 'previous'
+      deliverWatchEvent(response)
+      expect(s.view.getTerminalTab(TERMINAL_TAB)?.status).toBe(TerminalStatus.READY)
       s.dispose()
     })
 

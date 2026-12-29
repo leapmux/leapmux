@@ -5,6 +5,7 @@ import type { WorkerKeyBundle } from './workerKeyBundle'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { deferred, settle } from '~/test-support/async'
 import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { storageAccountId } from './browserStorage'
@@ -78,6 +79,8 @@ function openHarness(overrides?: {
     }),
   }
   const relay = {
+    generation: 1,
+    isOpen: () => true,
     ensureWebSocket: vi.fn(async () => {
       steps.push('ensureWebSocket')
       await overrides?.ensureWebSocket?.()
@@ -192,6 +195,47 @@ describe('channelOpen', () => {
 })
 
 describe('ChannelOpen openUncached', () => {
+  it.each(['dial', 'open', 'early failure', 'late failure', 'superseded'])('overlaps registration with the relay dial when %s settles first', async (order) => {
+    const rpc = deferred<OpenResult>()
+    const socket = deferred<void>()
+    const called = deferred<void>()
+    const h = openHarness({
+      openChannel: () => {
+        called.resolve()
+        return rpc.promise
+      },
+      ensureWebSocket: () => socket.promise,
+    })
+    const outcome = h.open.openUncached('w1', h.scope, 'ordinary').catch((error: unknown) => error)
+    await called.promise
+    const overlapped = h.relay.ensureWebSocket.mock.calls.length
+    if (order === 'early failure')
+      socket.reject(new Error('dial failed'))
+    if (order === 'dial' || order === 'superseded')
+      socket.resolve()
+    await settle()
+    expect(h.steps).not.toContain('verifySession')
+    if (order === 'superseded')
+      h.relay.generation++
+    rpc.resolve({ channelId: 'ch-1', handshakePayload: new Uint8Array([2]), userId: 'user-1', maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE })
+    await settle()
+    if (order === 'late failure')
+      socket.reject(new Error('dial failed'))
+    if (order === 'open')
+      socket.resolve()
+    const result = await outcome
+    expect(overlapped).toBe(1)
+    if (order === 'dial' || order === 'open') {
+      expect(result).toBe('ch-1')
+      expect(h.steps.at(-1)).toBe('verifySession')
+    }
+    else {
+      expect(result).toBeInstanceOf(Error)
+      expect(h.transport.closeChannel).toHaveBeenCalledExactlyOnceWith('ch-1')
+      expect(h.steps).not.toContain('verifySession')
+    }
+  })
+
   it('prepares the session worker before the first Hub request', async () => {
     const h = openHarness()
 
@@ -217,8 +261,7 @@ describe('ChannelOpen openUncached', () => {
     expect(h.session.close).not.toHaveBeenCalled()
     expect(h.transport.closeChannel).not.toHaveBeenCalled()
     expect(h.pool.get('ch-1')).toMatchObject({ state: 'verified', userId: 'user-1', maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE })
-    // The handshake finishes before the socket, and the session is proven last.
-    expect(h.steps.slice(h.steps.indexOf('finishHandshake'))).toEqual(['finishHandshake', 'ensureWebSocket', 'verifySession'])
+    expect(h.steps.slice(h.steps.indexOf('ensureWebSocket'))).toEqual(['ensureWebSocket', 'openChannel', 'finishHandshake', 'verifySession'])
   })
 
   it('opens nothing at the Hub, and abandons nothing, when the session worker cannot begin the handshake', async () => {

@@ -94,6 +94,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { resolveDisplayedTileItem } from '~/hooks/watchPlan'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
@@ -434,13 +435,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
   const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
-  const displayedItemForTile = (tileId: string) => {
-    const active = selection.activeTabForTile(tileId)
-    return drafts?.displayedItem(tileId, active, view.forTile(tileId))
-      ?? (active
-        ? { kind: 'crdt' as const, tab: active }
-        : undefined)
-  }
+  const displayedItemForTile = (tileId: string) => resolveDisplayedTileItem(tileId, { selection, drafts, view })
   const getActiveTabForTile = (tileId: string): Tab | null => {
     const item = displayedItemForTile(tileId)
     return item?.kind === 'crdt'

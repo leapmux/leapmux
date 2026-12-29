@@ -78,6 +78,7 @@ function makeReviewedCheckout(tabId: string) {
 }
 
 const mockGetGitInfo = vi.fn()
+const mockResolveCheckoutRoots = vi.fn()
 const mockListAgents = vi.fn()
 const mockInspectTabsClose = vi.fn()
 const mockInspectWorktreeRemoval = vi.fn()
@@ -136,6 +137,7 @@ vi.mock('~/api/workerRpc', () => ({
     updateArtifactTabRevision: (...args: unknown[]) => mockUpdateArtifactTabRevision(...args as [string, { tabId: string, address?: ArtifactAddress }]),
   },
   workerGit: {
+    resolveCheckoutRoots: (...args: unknown[]) => mockResolveCheckoutRoots(...args),
     getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
     inspectTabsClose: (...args: unknown[]) => mockInspectTabsClose(...args),
     inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
@@ -250,6 +252,7 @@ function setup(
   // default) means nothing is running, which is the normal case.
   opts: {
     unbootstrapped?: boolean
+    covered?: () => boolean
     onCheckoutRemoved?: Parameters<typeof useTabOperations>[0]['onCheckoutRemoved']
     onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
     onTabsClosed?: Parameters<typeof useTabOperations>[0]['onTabsClosed']
@@ -308,6 +311,7 @@ function setup(
     view,
     metadata,
     selection,
+    visibleKeyForTile: tileId => opts.covered?.() ? null : selection.activeKeyForTile(tileId),
     chatStore,
     layoutStore,
     agentOps: {
@@ -377,6 +381,12 @@ describe('useTabOperations', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockPushBranch.mockReset()
+    mockResolveCheckoutRoots.mockReset().mockImplementation(async (worker, { workingDirs }: { workingDirs: string[] }) => ({
+      results: await Promise.all(workingDirs.map(async (workingDir) => {
+        const info = await mockGetGitInfo(worker, { path: workingDir })
+        return { workingDir, discovery: info.checkoutDiscovery, checkoutRoot: info.checkoutRoot ?? '' }
+      })),
+    }))
     mockGetGitInfo.mockReset()
     mockGetGitInfo.mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE })
     mockRegisterTabPayload.mockReset()
@@ -1331,6 +1341,35 @@ describe('useTabOperations', () => {
         expect(mockRegisterTabPayload).toHaveBeenCalledTimes(4)
         expect(view.forWorkspace('ws-test').filter(tab => tab.type === TabType.FILE)).toHaveLength(4)
         dispose()
+      })
+    })
+
+    it.each([false, true])('reuses a matching sibling beyond a failed chunk with concurrent publication %s', async (late) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, metadata } = setup()
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          const place = (i: number) => {
+            const id = `file-${i}`
+            publisher.publish(TabType.FILE, id, { workerId: 'w-1', parentTabId: 'agent-a' })
+            metadata.patch(id, { filePath: '/same', workingDir: `/dir-${i}` })
+          }
+          for (let i = 0; i < (late ? 64 : 65); i++)
+            place(i)
+          mockGetGitInfo.mockResolvedValue({ checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND, checkoutRoot: '/repo' })
+          mockResolveCheckoutRoots.mockImplementationOnce(async () => {
+            if (late)
+              place(64)
+            throw new Error('unavailable')
+          })
+          const ok = await ops.handleFileOpen('/same', 'all', { workerId: 'w-1', workingDir: '/repo', parentTabId: 'agent-a' })
+          expect(ok).toBe(true)
+          expect(mockResolveCheckoutRoots.mock.calls.map(([, req]) => req.workingDirs.length)).toEqual([64, 1])
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
       })
     })
 
@@ -2711,6 +2750,24 @@ describe('useTabOperations', () => {
     })
   })
 
+  it('trims a selected agent after a draft covers its tile', () => {
+    vi.useFakeTimers()
+    try {
+      createRoot((dispose) => {
+        const [covered, cover] = createSignal(false)
+        const { chatStore } = setup(undefined, undefined, { covered })
+        chatStore.setMessages('agent-a', Array.from({ length: 120 }, (_, i) => makeUserMessage(String(i), BigInt(i + 1))))
+        cover(true)
+        vi.advanceTimersByTime(BACKGROUND_CHAT_TRIM_GRACE_MS + 100)
+        expect(chatStore.getMessages('agent-a')).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not trim when switching focus to a tab in a different tile', () => {
     vi.useFakeTimers()
     try {
@@ -3336,6 +3393,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
+      visibleKeyForTile: tileId => stores.selection.activeKeyForTile(tileId),
       chatStore,
       layoutStore: stores.layoutStore,
       agentOps: { handleAgentClose } as never,
@@ -3486,6 +3544,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         view,
         metadata,
         selection,
+        visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
         chatStore,
         layoutStore,
         agentOps: {
@@ -3553,6 +3612,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
         view,
         metadata,
         selection,
+        visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
         chatStore,
         layoutStore,
         agentOps: {
@@ -3614,6 +3674,7 @@ function setupWithFloatingWindow(existingHarness?: TestLayoutBridgeHandle) {
     view,
     metadata,
     selection,
+    visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
     chatStore,
     layoutStore,
     floatingWindowStore,
@@ -5377,6 +5438,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
+      visibleKeyForTile: tileId => stores.selection.activeKeyForTile(tileId),
       chatStore,
       layoutStore: stores.layoutStore,
       agentOps: { handleAgentClose } as never,
@@ -5486,6 +5548,7 @@ function setupForFocusMigration() {
     view,
     metadata,
     selection,
+    visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
     chatStore,
     layoutStore,
     agentOps: { handleAgentClose } as never,
@@ -6838,6 +6901,7 @@ describe('useTabOperations artifacts library tab', () => {
             view: stores2.view,
             metadata: stores2.metadata,
             selection: stores2.selection,
+            visibleKeyForTile: tileId => stores2.selection.activeKeyForTile(tileId),
             chatStore: createChatStore(),
             layoutStore: stores2.layoutStore,
             agentOps: {

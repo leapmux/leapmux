@@ -1,0 +1,235 @@
+package service
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+)
+
+func sampleLayout(n int) *leapmuxv1.LayoutStateSnapshot {
+	s := &leapmuxv1.LayoutStateSnapshot{UserId: "u", Rev: 1, Workspaces: []*leapmuxv1.WorkspaceLayoutSummary{{WorkspaceId: "ws", RootNodeId: "leaf"}}, Nodes: []*leapmuxv1.LayoutNodeRecord{{NodeId: "leaf", WorkspaceId: "ws", Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}}}
+	pos := ""
+	for range n {
+		pos = lexorank.After(pos)
+		s.Tabs = append(s.Tabs, &leapmuxv1.LayoutTabRecord{Tab: &leapmuxv1.TabIdent{TabId: id.Generate(), TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorkspaceId: "ws", TileId: "leaf", WorkerId: "worker", Position: pos})
+	}
+	return s
+}
+
+func unpackLayout(t *testing.T, event *leapmuxv1.LayoutSync) *leapmuxv1.LayoutRecords {
+	t.Helper()
+	if records := event.GetRecords(); records != nil {
+		return records
+	}
+	r, err := gzip.NewReader(bytes.NewReader(event.GetGzipRecords()))
+	require.NoError(t, err)
+	b, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	var records leapmuxv1.LayoutRecords
+	require.NoError(t, proto.Unmarshal(b, &records))
+	return &records
+}
+
+func TestLayoutSyncRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 1, 2000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			s := sampleLayout(n)
+			if n == 0 {
+				s.Nodes = nil
+				s.Workspaces = nil
+			}
+			original := proto.CloneOf(s)
+			encoded, base, err := encodeLayoutSync(nil, s)
+			require.NoError(t, err)
+			if n == 2000 {
+				assert.NotEmpty(t, encoded.GetGzipRecords())
+				assert.Less(t, proto.Size(encoded), 180000)
+			} else {
+				assert.NotNil(t, encoded.GetRecords())
+			}
+			assert.True(t, proto.Equal(s, original))
+			tabs := map[string]*leapmuxv1.LayoutTabRecord{}
+			apply := func(sync *leapmuxv1.LayoutSync) {
+				if sync.BaseId == "" {
+					clear(tabs)
+				}
+				records := unpackLayout(t, sync)
+				for _, id := range records.RemovedTabIds {
+					delete(tabs, id)
+				}
+				for _, g := range records.Groups {
+					prev := ""
+					require.Len(t, g.SharedPrefixLengths, len(g.Tabs))
+					for i, tab := range g.Tabs {
+						assert.Empty(t, tab.TileId)
+						assert.Empty(t, tab.WorkerId)
+						assert.Empty(t, tab.WorkspaceId)
+						row := proto.CloneOf(tab)
+						row.TileId, row.WorkspaceId, row.WorkerId = g.TileId, g.WorkspaceId, g.WorkerId
+						row.Position = prev[:g.SharedPrefixLengths[i]] + tab.Position
+						prev = row.Position
+						tabs[row.Tab.TabId] = row
+					}
+				}
+			}
+			apply(encoded)
+			random := rand.New(rand.NewPCG(42, 3))
+			for turn := range 10 {
+				next := proto.CloneOf(base.snapshot)
+				next.Rev++
+				if len(next.Tabs) > 0 {
+					tab := next.Tabs[random.IntN(len(next.Tabs))]
+					tab.Pinned = !tab.Pinned
+					tab.DisplayMode = new(leapmuxv1.TabDisplayMode(0))
+					tab.ParentRev = next.Rev
+					if turn == 2 {
+						next.Tabs = next.Tabs[1:]
+					}
+					if turn == 3 {
+						tab.TileId = "moved"
+						tab.WorkerId = "other"
+						tab.NativeRootAgentId = "parent"
+					}
+				}
+				sync, updated, err := encodeLayoutSync(base, next)
+				require.NoError(t, err)
+				if n == 2000 {
+					assert.Equal(t, base.id, sync.BaseId)
+					assert.Less(t, proto.Size(sync), 2048)
+				}
+				apply(sync)
+				require.Len(t, tabs, len(next.Tabs))
+				for _, tab := range next.Tabs {
+					require.True(t, proto.Equal(tab, tabs[tab.Tab.TabId]))
+				}
+				base = updated
+			}
+		})
+	}
+}
+
+func TestLayoutSyncLimitsAndRemovals(t *testing.T) {
+	t.Parallel()
+	before := sampleLayout(1)
+	before.FloatingWindows = []*leapmuxv1.LayoutFloatingWindowRecord{{WindowId: "window"}}
+	removed := diffLayout(before, &leapmuxv1.LayoutStateSnapshot{})
+	assert.Equal(t, []string{"ws"}, removed.RemovedWorkspaceIds)
+	assert.Equal(t, []string{"window"}, removed.RemovedWindowIds)
+	assert.Equal(t, []string{"leaf"}, removed.RemovedNodeIds)
+	assert.Equal(t, []string{before.Tabs[0].Tab.TabId}, removed.RemovedTabIds)
+	next := proto.CloneOf(before)
+	next.FloatingWindows[0].X = 1.5
+	next.Workspaces[0].Pins = []*leapmuxv1.CheckoutPinRecord{{PinId: "pin", WorkerId: "worker"}}
+	next.Nodes[0].GridRows = 2
+	diff := diffLayout(before, next)
+	assert.Len(t, diff.Workspaces, 1)
+	assert.Len(t, diff.FloatingWindows, 1)
+	assert.Len(t, diff.Nodes, 1)
+	assert.Empty(t, diff.Groups)
+	before.Tabs[0].Position = strings.Repeat("z", contracts.MaxMessageSize+1)
+	_, _, err := encodeLayoutSync(nil, before)
+	require.Error(t, err)
+}
+
+func BenchmarkLayoutSync(b *testing.B) {
+	for _, n := range []int{0, 1, 2000, 10000} {
+		for _, shape := range []string{"random", "repeated", "long"} {
+			snapshot := sampleLayout(n)
+			for i, row := range snapshot.Tabs {
+				if shape == "repeated" {
+					row.Tab.TabId = fmt.Sprintf("%048d", i)
+				}
+				if shape == "long" {
+					row.Position = strings.Repeat("z", 128) + row.Position
+				}
+			}
+			prev := &layoutBaseline{id: id.Generate(), snapshot: proto.CloneOf(snapshot)}
+			snapshot.Rev++
+			if n > 0 {
+				snapshot.Tabs[0].Pinned = true
+			}
+			for _, patch := range []bool{false, true} {
+				b.Run(fmt.Sprintf("%d/%s/patch=%t", n, shape, patch), func(b *testing.B) {
+					var baseline *layoutBaseline
+					if patch {
+						baseline = prev
+					}
+					var size int
+					for b.Loop() {
+						event, _, err := encodeLayoutSync(baseline, snapshot)
+						if err != nil {
+							b.Fatal(err)
+						}
+						size = proto.Size(event)
+					}
+					b.ReportMetric(float64(size), "wire-B")
+					b.ReportMetric(float64(proto.Size(diffLayout(nil, snapshot))), "full-raw-B")
+				})
+			}
+		}
+	}
+}
+
+func TestLayoutSyncCompressionThreshold(t *testing.T) {
+	t.Parallel()
+	next := &layoutBaseline{id: id.Generate(), snapshot: sampleLayout(0)}
+	records := &leapmuxv1.LayoutRecords{}
+	// Each 62-byte ID adds one tag and one length byte to the body.
+	for i := range 256 {
+		records.RemovedTabIds = append(records.RemovedTabIds, fmt.Sprintf("%062d", i))
+	}
+	base := id.Generate()
+	require.Equal(t, 16<<10, proto.Size(records))
+	compressed, err := encodeLayoutRecords(next, base, records)
+	require.NoError(t, err)
+	require.NotEmpty(t, compressed.GetGzipRecords())
+	require.True(t, proto.Equal(records, unpackLayout(t, compressed)))
+
+	records.RemovedTabIds[0] = records.RemovedTabIds[0][1:]
+	require.Equal(t, (16<<10)-1, proto.Size(records))
+	plain, err := encodeLayoutRecords(next, base, records)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(records, plain.GetRecords()))
+	require.Less(t, proto.Size(compressed), proto.Size(plain))
+}
+
+func TestLayoutSyncReplacesAnExpensiveRemovalPatch(t *testing.T) {
+	t.Parallel()
+	before := sampleLayout(64)
+	_, base, err := encodeLayoutSync(nil, before)
+	require.NoError(t, err)
+	after := proto.CloneOf(before)
+	after.Rev++
+	after.Tabs = after.Tabs[:1]
+
+	replacement, next, err := encodeLayoutSync(base, after)
+	require.NoError(t, err)
+	require.Empty(t, replacement.BaseId)
+	require.NotEqual(t, base.id, replacement.SnapshotId)
+	require.True(t, proto.Equal(diffLayout(nil, after), unpackLayout(t, replacement)))
+
+	// The next patch must start at the replacement, never the discarded graph.
+	unchanged := proto.CloneOf(after)
+	unchanged.Rev++
+	patch, _, err := encodeLayoutSync(next, unchanged)
+	require.NoError(t, err)
+	require.Equal(t, replacement.SnapshotId, patch.BaseId)
+	require.Equal(t, unchanged.Rev, patch.Rev)
+	require.NotNil(t, patch.GetRecords())
+	require.Zero(t, proto.Size(patch.GetRecords()))
+}

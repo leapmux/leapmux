@@ -64,7 +64,7 @@ test.describe('Cross-workspace projection isolation', () => {
       // Split in W1 — W2's view must remain a single tile. The hub commits
       // the split before the layout-saved event of the client that sent it.
       const saved = waitForLayoutSave(pageA)
-      await pageA.locator('[data-testid="split-horizontal"]').first().click()
+      await tiles(pageA).getByTestId('split-horizontal').click()
       await expect(tiles(pageA)).toHaveCount(2)
       await saved
       await expect(tiles(pageA).first().getByTestId('tab')).toHaveAttribute('data-tab-id', source.id)

@@ -15,6 +15,7 @@ import { EVENTS_REJECTION_RETRY } from '~/generated/contracts/retry'
 import {
   WatchAgentEntrySchema,
   WatchRejectionReason,
+  WatchReplayMode,
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import { ChannelError } from '~/lib/channel'
 import { emitDevEvent } from '~/lib/devInstrument'
@@ -67,6 +68,9 @@ interface WorkerStream {
   closed: boolean
   drainScheduled: boolean
   opening: boolean
+  openingTerminals: ReadonlySet<string>
+  // Accepted IDs and all additions sent since the last matching acknowledgment.
+  terminalIds: ReadonlySet<string>
   abort: AbortController
 }
 
@@ -74,13 +78,15 @@ export interface UseWatchEventsStreamsOpts {
   view: TabView
   plans: () => Map<string, WatchPlan>
   onEvent: (workerId: string, resp: WatchEventsResponse, handle: WatchEventsHandle) => void
+  onTerminalInterestChanged?: (workerId: string, ids: ReadonlySet<string>) => void
   onHandleRetired?: (handle: WatchEventsHandle) => void
-  onAgentInterestApplied?: (handle: WatchEventsHandle, fullAgentIds: ReadonlyMap<string, bigint>) => void
+  onAgentInterestApplied?: (handle: WatchEventsHandle, fullAgentIds: ReadonlyMap<string, bigint>, workerId: string) => void
   /** Report accepted FULL promotions to the caller that loads or refreshes messages. */
   onPromoted: (workerId: string, agentIds: string[]) => void
   /** Read the transcript cursors and pane size for a new FULL receipt. */
   readAgentReplay?: (agentId: string) => WatchAgentEntry
-  onReplayRequested?: (workerId: string, replayId: bigint, entries: readonly WatchAgentEntry[], identities: ReadonlyMap<string, string>) => void
+  onReplayRequested?: (workerId: string, replayId: bigint, entries: readonly WatchAgentEntry[], identities: ReadonlyMap<string, string>, signals: ReadonlyMap<string, AbortSignal>) => void
+  onAgentReplayRejected?: (workerId: string, agentId: string, replayId: bigint, reason: WatchRejectionReason) => void
   onReplayRetired?: (workerId: string, replayId: bigint, agentIds: readonly string[], reason: 'removed' | 'rejected' | 'closed' | 'replaced') => void
 }
 
@@ -132,6 +138,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
         closed: false,
         drainScheduled: false,
         opening: false,
+        openingTerminals: new Set(),
+        terminalIds: new Set(),
         abort: new AbortController(),
       }
       streams.set(workerId, s)
@@ -185,6 +193,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     ].filter(agentId => !requestedIds.has(agentId)), 'removed')
     const previousFull = new Set(s.transmittedPlan?.agents.map(entry => entry.agentId))
     const requested: WatchAgentEntry[] = []
+    const signals = new Map<string, AbortSignal>()
     const identities = new Map<string, string>()
     s.inflightReplays = new Map()
     const agents = plan.agents.map((entry) => {
@@ -202,11 +211,13 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
         ...(opts.readAgentReplay?.(entry.agentId) ?? entry),
         replayId: requestId,
       }))
+      const abort = new AbortController()
+      signals.set(entry.agentId, abort.signal)
       s.replayRequests.set(entry.agentId, {
         entry: fixed,
         completed: false,
         identity,
-        abort: new AbortController(),
+        abort,
       })
       s.inflightReplays.set(entry.agentId, fixed.replayId)
       requested.push({ ...fixed })
@@ -220,16 +231,24 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     }
     s.transmittedPlan = transmitted
     if (requested.length > 0)
-      opts.onReplayRequested?.(workerId, requestId, requested.map(entry => ({ ...entry })), new Map(identities))
+      opts.onReplayRequested?.(workerId, requestId, requested.map(entry => ({ ...entry })), new Map(identities), signals)
     return transmitted
   }
 
-  function retireHandle(s: WorkerStream): WatchEventsHandle | null {
+  function reportTerminals(workerId: string, s: WorkerStream) {
+    opts.onTerminalInterestChanged?.(workerId, s.openingTerminals.size
+      ? new Set([...s.terminalIds, ...s.openingTerminals])
+      : s.terminalIds)
+  }
+
+  function retireHandle(workerId: string, s: WorkerStream): WatchEventsHandle | null {
     const handle = s.handle
     if (handle) {
       s.handle = null
+      s.terminalIds = new Set()
       opts.onHandleRetired?.(handle)
     }
+    reportTerminals(workerId, s)
     return handle
   }
 
@@ -248,7 +267,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     if (streamProvedHealthy(s.openedAt))
       reconnectBackoff.reset(workerId)
     s.openedAt = undefined
-    retireHandle(s)
+    s.openingTerminals = new Set()
+    retireHandle(workerId, s)
     clearInflightUpdate(s)
     s.transmittedPlan = null
     s.fullReplays.clear()
@@ -328,11 +348,19 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     if (!s.inflightPlan || ack.updateId !== s.inflightUpdateId)
       return null
 
+    s.terminalIds = new Set(ack.terminalIds)
+    reportTerminals(workerId, s)
     const inflight = s.inflightPlan
     const acceptedFull = new Map(ack.agentStates.map(entry => [entry.agentId, entry.replayId]))
     // AgentStates lists the registrations that the Worker holds, including registrations kept after a refused lookup.
-    opts.onAgentInterestApplied?.(handle, acceptedFull)
+    opts.onAgentInterestApplied?.(handle, acceptedFull, workerId)
     const unaccepted = [...s.replayRequests].filter(([agentId, receipt]) => acceptedFull.get(agentId) !== receipt.entry.replayId)
+    const rejections = new Map(ack.rejectedAgents.map(entry => [entry.entityId, entry.reason]))
+    const lookupFailed = ack.rejectedAgents.some(entry => entry.reason === WatchRejectionReason.LOOKUP_FAILED)
+    for (const [agentId, receipt] of unaccepted) {
+      const reason = rejections.get(agentId) ?? (lookupFailed ? WatchRejectionReason.LOOKUP_FAILED : WatchRejectionReason.UNSPECIFIED)
+      opts.onAgentReplayRejected?.(workerId, agentId, receipt.entry.replayId, reason)
+    }
     retireReplays(workerId, s, unaccepted.filter(([, receipt]) => !receipt.completed).map(([agentId]) => agentId), 'rejected')
     // LOOKUP_FAILED preserves prior worker registrations. Durable refusals remove the refused entries.
     const durable = new Set(ack.rejectedAgents.filter(entry => entry.reason !== WatchRejectionReason.LOOKUP_FAILED).map(entry => entry.entityId))
@@ -390,6 +418,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       s.inflightKey = watchPlanKey(plan)
       const transmitted = batch(() => requestReplays(workerId, s, plan, nextId))
       s.inflightPlan = transmitted
+      s.openingTerminals = new Set(transmitted.terminals.map(entry => entry.terminalId))
+      reportTerminals(workerId, s)
       const handle = await watchEventsViaChannel(workerId, {
         agents: transmitted.agents,
         terminals: transmitted.terminals,
@@ -399,8 +429,10 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
         handle.close()
         return
       }
-      retireHandle(s)?.close()
+      retireHandle(workerId, s)?.close()
       s.handle = handle
+      s.terminalIds = s.openingTerminals
+      s.openingTerminals = new Set()
       s.openedAt = Date.now()
       // 161-watch-stream-continuity.spec.ts counts successful stream opens.
       // An interest update must not emit this event.
@@ -421,11 +453,14 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
           if (resp.event.case === 'agentEvent') {
             const event = resp.event.value
             const receipt = s.replayRequests.get(event.agentId)
-            if (event.replay && event.event.case === 'catchUpComplete'
-              && event.replay.agentId === event.agentId
-              && receipt?.entry.replayId === event.replay.replayId) {
+            const { replay } = event
+            const ended = replay && (event.event.case === 'catchUpComplete'
+              || (event.event.case === 'initialReplayFailed' && receipt?.entry.replay === WatchReplayMode.INITIAL_PAGE))
+            if (ended && replay.agentId === event.agentId
+              && receipt?.entry.replayId === replay.replayId) {
               receipt.completed = true
-              emitDevEvent('leapmux:watch-events-catch-up-complete', () => ({ agentId: event.agentId }))
+              if (event.event.case === 'catchUpComplete')
+                emitDevEvent('leapmux:watch-events-catch-up-complete', () => ({ agentId: event.agentId }))
             }
           }
           // Unrelated traffic must preserve the LOOKUP_FAILED retry cap.
@@ -480,6 +515,9 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     s.inflightKey = watchPlanKey(plan)
     const transmitted = batch(() => requestReplays(workerId, s, plan, nextId))
     s.inflightPlan = transmitted
+    const previous = s.terminalIds
+    s.terminalIds = new Set([...previous, ...transmitted.terminals.map(entry => entry.terminalId)])
+    reportTerminals(workerId, s)
     try {
       s.handle!.update({
         agents: transmitted.agents,
@@ -488,6 +526,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       })
     }
     catch (err) {
+      s.terminalIds = previous
+      reportTerminals(workerId, s)
       log.warn('The watch update failed. Send the latest plan again.', { workerId, err })
       for (const [agentId, replayId] of s.inflightReplays)
         retireReplays(workerId, s, [agentId], 'rejected', replayId)
@@ -602,7 +642,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     // Reset this worker only. A sibling worker must retain its reconnect timer.
     reconnectBackoff.reset(workerId)
     rejectionBackoff.reset(workerId)
-    retireHandle(s)?.close()
+    s.openingTerminals = new Set()
+    retireHandle(workerId, s)?.close()
     s.abort.abort()
     streams.delete(workerId)
   }

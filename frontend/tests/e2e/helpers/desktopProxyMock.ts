@@ -252,8 +252,12 @@ export async function installDesktopBridgeMock(
         case 'open_userevents_relay': {
           closeRelay(userEventsRelay)
           const params = new URLSearchParams()
-          for (const workspaceId of args.workspaceIds ?? [])
-            params.append('workspace_ids', workspaceId)
+          if (args.workspaceIds?.length)
+            params.set('workspace_ids', args.workspaceIds.join(','))
+          if (args.layoutSync)
+            params.set('layout_sync', args.layoutSync)
+          if (args.clientId)
+            params.set('client_id', args.clientId)
           const protocol = window.location.protocol === 'https:'
             ? 'wss:'
             : 'ws:'

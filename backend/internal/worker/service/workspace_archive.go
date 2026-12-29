@@ -442,22 +442,24 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 			}
 			continue
 		}
-		exitCode, hasExitCode := svc.Terminals.ExitCode(terminalID)
+		shell := svc.Terminals.ShellStatus(terminalID)
 		// Broadcast even though a PTY that was RUNNING already broadcast the
 		// same event from makeTerminalExitFn: a terminal that never spawned, or
 		// that exited before the archive, fires no exit handler, and the client
 		// has to learn that its shell is gone from something. WaitForExit above
-		// returns only after the exit handler finished, so ExitCode reads the
-		// final code for a PTY that ran in this process and reports false
-		// otherwise. A terminal with no recorded exit states no code rather
-		// than a 0 that no shell returned.
+		// returns only after the exit handler finished, so ShellStatus reads the
+		// final code and ID of a held shell together. Leave the code absent
+		// when the Worker has no exit record.
 		closed := &leapmuxv1.TerminalClosed{}
-		if hasExitCode {
-			closed.ExitCode = new(int32(exitCode))
+		var exitedShellID string
+		if shell.Held && !shell.Running {
+			exitedShellID = shell.InstanceID
+			closed.ExitCode = new(int32(shell.ExitCode))
 		}
 		svc.Watchers.PublishTerminalStatusSnapshot(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event:      &leapmuxv1.TerminalEvent_Closed{Closed: closed},
+			TerminalId:      terminalID,
+			ShellInstanceId: exitedShellID,
+			Event:           &leapmuxv1.TerminalEvent_Closed{Closed: closed},
 		})
 	}
 }

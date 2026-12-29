@@ -41,6 +41,7 @@ type SessionCall
     | { op: 'release', correlationId: number }
 
 function makeMux(opts?: {
+  timeoutMs?: number
   send?: (ch: RpcChannel, plaintext: Uint8Array, requestId: number, startsRequest: boolean) => void
   onSendFailure?: (ch: RpcChannel, err: unknown) => void
   notifyError?: (workerId: string, error: ChannelError) => void
@@ -59,7 +60,7 @@ function makeMux(opts?: {
       calls.push({ op: 'release', correlationId })
     },
     onSendFailure: opts?.onSendFailure ?? (() => {}),
-    rpcTimeoutFn: () => 50,
+    rpcTimeoutFn: () => opts?.timeoutMs ?? 50,
     notifyError: opts?.notifyError ?? (() => {}),
     safeCall: fn => safeCall(fn),
   })
@@ -145,6 +146,26 @@ describe('channelRpc', () => {
       },
     }))
     await expect(emptyPayload).resolves.toEqual(new Uint8Array())
+  })
+
+  it('keeps checkout discovery registered through the Worker deadline only with the longer wait', async () => {
+    vi.useFakeTimers()
+    const ch = makeChannel()
+    const { mux, released } = makeMux({ timeoutMs: 15_000 })
+    const method = 'ResolveCheckoutRoots'
+    const request = new Uint8Array([10, 1, 97, 10, 1, 98])
+    const timedOut = expect(mux.call(ch, method, request)).rejects.toThrow('did not answer')
+    const waiting = mux.call(ch, method, request, 45_000)
+    const abort = new AbortController()
+    const canceled = expect(mux.call(ch, method, request, 45_000, abort.signal)).rejects.toThrow('cancel')
+    abort.abort(new Error('cancel'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    await Promise.all([timedOut, canceled])
+    expect(released()).toEqual([3, 1])
+    expect([...ch.pendingRequests.keys()]).toEqual([2])
+    const reply = new Uint8Array([10, 5, 10, 1, 97, 16, 2, 10, 5, 10, 1, 98, 16, 3])
+    mux.deliverResponse(ch, 2, create(InnerRpcResponseSchema, { result: { case: 'payload', value: reply } }))
+    await expect(waiting).resolves.toEqual(reply)
   })
 
   it('rejects on timeout and unregisters in call', async () => {

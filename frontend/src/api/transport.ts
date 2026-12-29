@@ -288,17 +288,23 @@ function getTransportFetch(): typeof globalThis.fetch {
   return desktopFetch
 }
 
-export const transport = createConnectTransport({
-  baseUrl: window.location.origin,
-  // The elevation interceptor sits INSIDE the error interceptor, so a retry
-  // that itself fails still reaches the session-ended rule. Neither can fire
-  // for the other's case: an elevation refusal is FailedPrecondition and a
-  // dead session is Unauthenticated. The deadline interceptor sits inside
-  // BOTH, so the retry's own response is the one it reads -- see its comment.
-  interceptors: [sessionErrorInterceptor, elevationInterceptor, elevationDeadlineInterceptor],
-  fetch: getTransportFetch(),
-  defaultTimeoutMs: 30_000,
-})
+function createHubTransport(useBinaryFormat: boolean) {
+  return createConnectTransport({
+    useBinaryFormat,
+    baseUrl: window.location.origin,
+    // The elevation interceptor sits INSIDE the error interceptor, so a retry
+    // that itself fails still reaches the session-ended rule. Neither can fire
+    // for the other's case: an elevation refusal is FailedPrecondition and a
+    // dead session is Unauthenticated. The deadline interceptor sits inside
+    // BOTH, so the retry's own response is the one it reads -- see its comment.
+    interceptors: [sessionErrorInterceptor, elevationInterceptor, elevationDeadlineInterceptor],
+    fetch: getTransportFetch(),
+    defaultTimeoutMs: 30_000,
+  })
+}
+
+export const transport = createHubTransport(false)
+export const channelTransport = createHubTransport(true)
 
 /**
  * Largest body `unloadTransport` will attempt.

@@ -207,6 +207,7 @@ enum WatchReplayMode {
   // tail from CatchUpStart.latest_seq. The worker sends this field for every
   // replay mode.
   WATCH_REPLAY_MODE_AFTER_CURSOR_OR_NONE = 3;
+  WATCH_REPLAY_MODE_INITIAL_PAGE = 4;
 }
 
 // --- Event Streaming (per-agent / per-terminal, FULL content only) ---
@@ -333,6 +334,7 @@ message WatchUpdateAck {
   // Complete actual agent registration state for this channel.
   // LOOKUP_FAILED returns the prior state because it does not apply the agent kind.
   repeated WatchAgentState agent_states = 4;
+  repeated string terminal_ids = 5;
 }
 
 message AgentEvent {
@@ -351,6 +353,8 @@ message AgentEvent {
     AgentInputQueueChanged input_queue_changed = 15;
     AgentMessagesRetracted messages_retracted = 16;
     AgentOptionGroupsChanged option_groups_changed = 17;
+    ListAgentMessagesResponse initial_page = 18;
+    CatchUpComplete initial_replay_failed = 19;
   }
 }
 
@@ -431,4 +435,5 @@ message TerminalEvent {
     TerminalStatusChange status_change = 4;
     TerminalScreenGeometry screen_geometry = 5;
   }
+  string shell_instance_id = 6;
 }

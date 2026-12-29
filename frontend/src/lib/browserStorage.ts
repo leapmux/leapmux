@@ -147,6 +147,7 @@ export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
+export const KEY_LAYOUT_CHECKPOINT = 'layout-checkpoint'
 /** Queued checkout-pin commands awaiting Hub confirmation or retry (`PendingPinCommand[]`). See useLayoutRuntime. */
 export const KEY_PENDING_PIN_COMMANDS = 'pending-pin-commands'
 export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
@@ -475,6 +476,12 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 30 * DAY_MS,
     access: 'sync',
     survivesDataDeletion: true,
+  },
+  [KEY_LAYOUT_CHECKPOINT]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 10 * MINUTE_MS,
+    access: 'async',
   },
   [KEY_PREFERRED_EXTERNAL_APP]: {
     match: 'exact',
@@ -1597,6 +1604,27 @@ function readSyncRowsWithTimeout(account: StorageAccount, timeoutMs: number): Pr
       },
     )
   })
+}
+
+// This read races sign-in. It must neither change the outgoing namespace
+// nor extend the lifetime of a checkpoint that the Hub may have evicted.
+export async function readPreparedLayoutCheckpoint(account: StorageAccount): Promise<{ value: unknown, generation: number, expiresAt: number } | undefined> {
+  const key = accountStorageKey(account, KEY_LAYOUT_CHECKPOINT)
+  const generationKey = accountStorageKey(account, KEY_DATA_GENERATION)
+  const result = await readKvKeysAndPrefixes([key, generationKey], [])
+  const { rows, generation } = splitGeneration(account, result)
+  const row = rows.find(r => r.k === key)
+  const marker = result?.find(r => r.k === generationKey)
+  if (!row || !Number.isFinite(row.e) || row.e <= Date.now() || generation === null || (marker && marker.v !== generation))
+    return undefined
+  return { value: row.v, generation, expiresAt: row.e }
+}
+
+export function canAdoptLayoutCheckpoint(account: StorageAccount, generation: number, expiresAt: number): boolean {
+  return Number.isFinite(expiresAt) && expiresAt > Date.now()
+    && loadedGenerations.get(account) === generation
+    && !runningDeletions.has(account) && account !== deletedAccount
+    && (deletedGenerations.get(account) ?? -1) < generation
 }
 
 export async function prepareStorageAccount(account: StorageAccount): Promise<PreparedStorageAccount> {

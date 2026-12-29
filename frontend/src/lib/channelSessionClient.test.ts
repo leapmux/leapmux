@@ -2,7 +2,7 @@ import type { SessionWorkerHandlers, SessionWorkerPort } from './channelSessionC
 import type { SessionCommand, SessionEvent } from './channelSessionProtocol'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ChannelMessageFlags, ChannelMessageSchema, EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelMessageFlags, ChannelMessageSchema, EncryptionMode, InnerStreamMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
 import { frameBytes, unframeBytes } from './channelFraming'
 import { ChannelSessionClient, SESSION_REQUEST_BUDGET_MS, spawnChannelSessionWorker } from './channelSessionClient'
@@ -507,14 +507,14 @@ describe('ChannelSessionClient events', () => {
     h.client.prepare()
     const port = h.ports[0]!
     const frame = new Uint8Array([1])
-    const plaintext = new Uint8Array([2])
+    const delivery = { case: 'stream' as const, value: create(InnerStreamMessageSchema, { payload: new Uint8Array([2]) }) }
 
     port.emit({ type: 'wire', channelId: 'ch-1', frame })
     port.emit({
       type: 'deliver',
       channelId: 'ch-1',
       correlationId: 3,
-      plaintext,
+      delivery,
     })
     port.emit({
       type: 'reassemblyFailed',
@@ -535,7 +535,7 @@ describe('ChannelSessionClient events', () => {
     })
 
     expect(h.deps.onWire).toHaveBeenCalledWith('ch-1', frame)
-    expect(h.deps.onDeliver).toHaveBeenCalledWith('ch-1', 3, plaintext)
+    expect(h.deps.onDeliver).toHaveBeenCalledWith('ch-1', 3, delivery)
     expect(h.deps.onReassemblyFailed).toHaveBeenCalledWith('ch-1', 4, 'too many incomplete chunked messages')
     expect(h.deps.onSessionEnded).toHaveBeenCalledOnce()
     const [channelId, error] = h.deps.onSessionEnded.mock.calls[0]!

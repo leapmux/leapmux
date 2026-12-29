@@ -1,11 +1,11 @@
 import type {
   LayoutCommand,
   LayoutCommandCommitted,
-  LayoutStateSnapshot,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState, Projection } from '~/lib/layout'
+import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib/sync/syncEngine'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { batch, createComputed, createSignal, onCleanup, untrack } from 'solid-js'
@@ -42,6 +42,7 @@ import {
   layoutStateFromSnapshot,
   setLayoutBridge,
 } from '~/lib/layout'
+import { createLayoutCheckpointStream } from '~/lib/layout/layoutCheckpoint'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
 import { createLogger } from '~/lib/logger'
 import { getTabInstanceId } from '~/lib/sync/clientId'
@@ -85,8 +86,13 @@ export interface LayoutRuntime {
   layoutState: () => LayoutState | null
   confirmedLayoutState: () => LayoutState | null
   projection: () => Projection | null
-  applySyncBootstrap: (msg: UserSyncBootstrap) => void
-  applySyncDelta: (msg: UserSyncDelta) => void
+  layoutStream: {
+    current: () => LayoutBaseline | undefined
+    accept: (next: LayoutBaseline) => void
+    discard: (reason: 'scope' | 'invalid') => void
+  }
+  applySyncBootstrap: (msg: UserSyncBootstrap, next?: LayoutBaseline) => void
+  applySyncDelta: (msg: UserSyncDelta, next?: LayoutBaseline) => void
   setEffectiveClientId: (clientId: string) => void
   effectiveClientId: () => string
   ownClientId: () => string
@@ -246,6 +252,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   let disposed = false
   let reloadCommands = new Map<string, LayoutCommand>()
   let restored = false
+  const checkpoints = createLayoutCheckpointStream()
+  onCleanup(checkpoints.dispose)
+  let httpRevision = 0n
 
   function resetRecovery() {
     reloadCommands = new Map()
@@ -263,9 +272,14 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     // racing against the push stream.
     // A deduplicated receipt can predate the bootstrap. Applying it to a
     // newer snapshot would undo the edits that followed the original call.
-    applyCommittedValue: (prev, cmd, value) => prev && value.rev > 0n && value.rev <= prev.rev
-      ? prev
-      : applyLayoutCommand(prev, cmd),
+    applyCommittedValue: (prev, cmd, value) => {
+      if (prev && value.rev > 0n && value.rev <= prev.rev)
+        return prev
+      const next = applyLayoutCommand(prev, cmd)
+      if (next && value.rev > httpRevision)
+        httpRevision = value.rev
+      return next
+    },
     classifyError: classifySyncRpcError,
     enqueueUnknownRetries: 1,
     send: async (entries, sendOpts) => {
@@ -502,12 +516,16 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   }
 
   function applyLayoutSnapshot(
-    snapshot: LayoutStateSnapshot,
+    nextConfirmed: LayoutState,
     ackedClientSeqs: Readonly<Record<string, bigint>>,
     autoRetryPins: boolean,
   ): void {
     const ackedClientSeq = Number(ackedClientSeqs.layout ?? 0n)
-    const nextConfirmed = layoutStateFromSnapshot(snapshot)
+    // Keep decoding intermediate stream patches, but only let a graph
+    // that includes our HTTP receipts replace the displayed state.
+    if (nextConfirmed.rev < httpRevision)
+      return
+    httpRevision = 0n
     batch(() => {
       engine.applyAuthoritative(nextConfirmed, ackedClientSeq)
       pruneCreatedTiles(nextConfirmed, ackedClientSeq)
@@ -528,6 +546,8 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   }
 
   function resetAccountState(): void {
+    checkpoints.reset()
+    httpRevision = 0n
     resetRecovery()
     tileCreationSeqs.clear()
     inFlightPinRetries.clear()
@@ -593,21 +613,22 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       : ''
   }
 
-  const applySyncBootstrap = (msg: UserSyncBootstrap): void => {
-    if (!msg.layout)
+  const applySyncBootstrap = (msg: UserSyncBootstrap, next?: LayoutBaseline): void => {
+    const state = next?.state ?? (msg.layout && layoutStateFromSnapshot(msg.layout))
+    if (!state)
       return
     const expectedUid = hubUserId()
-    if (!expectedUid || (msg.userId && msg.userId !== expectedUid) || (msg.layout.userId && msg.layout.userId !== expectedUid)) {
-      log.warn('refusing layout bootstrap for another tenant', { expected: expectedUid, got: msg.layout.userId })
+    if (!expectedUid || (msg.userId && msg.userId !== expectedUid) || (state.userId && state.userId !== expectedUid)) {
+      log.warn('refusing layout bootstrap for another tenant')
       return
     }
-    applyLayoutSnapshot(msg.layout, msg.ackedClientSeqs, true)
+    applyLayoutSnapshot(state, msg.ackedClientSeqs, true)
   }
 
-  const applySyncDelta = (msg: UserSyncDelta): void => {
-    if (!msg.layout)
-      return
-    applyLayoutSnapshot(msg.layout, msg.ackedClientSeqs, false)
+  const applySyncDelta = (msg: UserSyncDelta, next?: LayoutBaseline): void => {
+    const state = next?.state ?? (msg.layout && layoutStateFromSnapshot(msg.layout))
+    if (state)
+      applyLayoutSnapshot(state, msg.ackedClientSeqs, false)
   }
 
   if (typeof window !== 'undefined') {
@@ -636,6 +657,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     recordUnknownPinCommand,
     layoutState: engine.speculative,
     confirmedLayoutState: engine.confirmed,
+    layoutStream: {
+      current: () => checkpoints.current(currentAccount),
+      accept: checkpoints.accept,
+      discard: checkpoints.discard,
+    },
     projection,
     applySyncBootstrap,
     applySyncDelta,

@@ -14,7 +14,7 @@ import (
 // App.startSolo and TunnelManager.openCh) so tests can hold a dial open and drive
 // the concurrent-open fence below deterministically, which is otherwise a race no
 // test could pin down.
-var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, clientID string) (*websocket.Conn, error) {
+var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, clientID, layoutSync string) (*websocket.Conn, error) {
 	// Fail closed on a missing WS client (see HubProxy.requireWSClient): a nil
 	// wsClient makes OpenUserEventsWS fall back to http.DefaultClient,
 	// which carries neither the cookie jar nor pinRedirectsToOrigin and would
@@ -29,7 +29,7 @@ var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []s
 	return channelwire.OpenUserEventsWS(
 		ctx, &client, proxy.baseURL, "", channelwire.UserEventsOptions{
 			WorkspaceIDs: workspaceIDs,
-			ClientID:     clientID,
+			ClientID:     clientID, LayoutSync: layoutSync,
 		},
 	)
 }
@@ -73,7 +73,7 @@ type UserEventsRelay struct {
 // teardown cancels the relay context before its read loop can emit
 // a user-events relay close. So a stale open abandons itself instead:
 // last open dispatched wins, whatever order the sidecar runs them in.
-func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, workspaceIDs []string, clientID string) error {
+func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, workspaceIDs []string, clientID, layoutSync string) error {
 	return a.openRelay(requestCtx, relayOpenSpec{
 		// Unlike the channel relay's adopt policy, a stale open here refuses
 		// itself outright -- before the dial (an open that ran entirely late
@@ -87,7 +87,7 @@ func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, wo
 		// lock) before we dial again.
 		closePrior: func() { _ = a.closeUserEventsRelay() },
 		dial: func(dialCtx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
-			ws, err := dialUserEvents(dialCtx, proxy, workspaceIDs, clientID)
+			ws, err := dialUserEvents(dialCtx, proxy, workspaceIDs, clientID, layoutSync)
 			if err != nil {
 				return nil, fmt.Errorf("connect to userevents relay: %w", err)
 			}

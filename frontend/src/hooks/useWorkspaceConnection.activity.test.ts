@@ -83,7 +83,7 @@ function mountConnection(initialStatus: AgentStatus = AgentStatus.ACTIVE) {
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       controlStore,
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore: activity,
@@ -103,7 +103,7 @@ function mountConnection(initialStatus: AgentStatus = AgentStatus.ACTIVE) {
     }),
   ], new Map([
     ['a1', 'a1'],
-  ]))
+  ]), new Map([['a1', new AbortController().signal]]))
   return {
     dispose,
     view,

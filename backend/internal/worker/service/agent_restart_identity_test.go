@@ -432,7 +432,7 @@ func TestRestartAgentDeferredSettingsSurfaces(t *testing.T) {
 				assert.Equal(t, model, optionids.CurrentValue(status.GetOptionGroups(), agent.OptionIDModel))
 				info := listAgentInfo(t, d, id)
 				assert.Equal(t, model, optionids.CurrentValue(info.GetOptionGroups(), agent.OptionIDModel))
-				private := svc.agentStateLevelWithTurns(t.Context(), &current, nil, nil, nil, nil)
+				private := svc.agentStateLevelWithTurns(t.Context(), &current, agentLevelInputs{}, nil)
 				assert.Equal(t, model, private.GetOptionValues()[agent.OptionIDModel])
 				w := newTestWriter()
 				svc.replayAgentCatchUp(newReplaySink(w, 1, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: id}, current)

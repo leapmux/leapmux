@@ -53,6 +53,7 @@ message UserSyncBootstrap {
   optional LayoutStateSnapshot layout = 8;
   optional UserSettingsDelta user_settings = 9;
   optional WorkersDelta workers = 10;
+  LayoutSync layout_sync = 11;
 }
 
 message UserSyncDelta {
@@ -64,6 +65,40 @@ message UserSyncDelta {
   optional LayoutStateSnapshot layout = 5;
   optional UserSettingsDelta user_settings = 6;
   optional WorkersDelta workers = 7;
+  LayoutSync layout_sync = 8;
+}
+
+message LayoutSync {
+  string user_id = 1;
+  uint64 rev = 2;
+  // Empty for a complete replacement.
+  string base_id = 3;
+  string snapshot_id = 4;
+  oneof body {
+    LayoutRecords records = 5;
+    bytes gzip_records = 6;
+  }
+}
+
+message LayoutRecords {
+  repeated WorkspaceLayoutSummary workspaces = 1;
+  repeated LayoutNodeRecord nodes = 2;
+  repeated LayoutFloatingWindowRecord floating_windows = 3;
+  repeated LayoutTabGroup groups = 4;
+  repeated string removed_workspace_ids = 5;
+  repeated string removed_node_ids = 6;
+  repeated string removed_window_ids = 7;
+  repeated string removed_tab_ids = 8;
+}
+
+message LayoutTabGroup {
+  string workspace_id = 1;
+  string tile_id = 2;
+  string worker_id = 3;
+  // Each tab omits these three IDs. A position is the suffix after
+  // the prefix shared with the previous position in the group.
+  repeated LayoutTabRecord tabs = 4;
+  repeated uint32 shared_prefix_lengths = 5;
 }
 
 message WorkspacesDelta {

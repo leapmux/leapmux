@@ -30,6 +30,7 @@ import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -80,7 +81,7 @@ import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
-import { isTabOnScreen } from '~/hooks/watchPlan'
+import { createVisibleTileSelection, isTabOnScreen, resolveDisplayedTileItem } from '~/hooks/watchPlan'
 import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import { assertNever } from '~/lib/assertNever'
 import { effectiveTabAttentionMode, isTabAttentionSuppressed } from '~/lib/attentionPolicy'
@@ -130,7 +131,7 @@ import { createControlStore } from '~/stores/control.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
-import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
+import { createLayoutStore, getAllTileIds, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
 import { focusedRepoKeyFromTab, gitStatusProbePath, repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -312,6 +313,7 @@ export const AppShell: Component = () => {
     projection,
     effectiveClientId,
     setEffectiveClientId,
+    layoutStream,
     applySyncBootstrap,
     applySyncDelta,
     retryablePinEdits,
@@ -355,16 +357,17 @@ export const AppShell: Component = () => {
     accountKey: auth.storageAccount,
     activeClient,
     onSubscriberClientId: setEffectiveClientId,
-    onSyncBootstrap: (msg) => {
+    layoutStream,
+    onSyncBootstrap: (msg, next) => {
       batch(() => {
-        applySyncBootstrap(msg)
         applyAccountSync(msg)
+        applySyncBootstrap(msg, next)
       })
     },
-    onSyncDelta: (msg) => {
+    onSyncDelta: (msg, next) => {
       batch(() => {
-        applySyncDelta(msg)
         applyAccountSync(msg)
+        applySyncDelta(msg, next)
       })
     },
     onAccountStateChanged: (changed) => {
@@ -630,6 +633,25 @@ export const AppShell: Component = () => {
   // overlay is up" (drawers, tab sheet); exclusion between them is structural
   // in createMobileOverlayState, not a close-the-other call at each toggle.
   const isMobileLayout = useIsMobileLayout()
+  const tileDisplay = { drafts, selection, view: tabView }
+  const visibleKeyForTile = createVisibleTileSelection({
+    ...tileDisplay,
+    layoutStore,
+    isMobileLayout,
+    floatingTileIds: () => floatingWindowStore.state.windows.flatMap(win => getAllTileIds(win.layoutRoot)),
+  })
+  const displayedItem = createMemo(() => {
+    const tileId = layoutStore.focusedTileId()
+    return tileId
+      ? resolveDisplayedTileItem(tileId, tileDisplay)
+      : undefined
+  })
+  const activeTab = createMemo(() => {
+    const item = displayedItem()
+    return item?.kind === 'crdt'
+      ? item.tab
+      : null
+  })
   const mobileOverlayState = createMobileOverlayState()
   const {
     overlay: mobileOverlay,
@@ -654,12 +676,16 @@ export const AppShell: Component = () => {
   // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and optionGroups on
   // visible agent composers; Option 1b WatchWorkerPrivateEvents owns all other
   // tab metadata.
+  const [missingCatalogs, setMissingCatalogs] = createStore<Record<string, string | undefined>>({})
+  onCleanup(onStorageAccountChange(() => setMissingCatalogs(reconcile({}))))
   useTabHydrators({
+    needsCatalog: (agentId, workerId) => missingCatalogs[agentId] === workerId,
+    activeTab,
     hubUserId,
     view: tabView,
     metadata: tabMetadata,
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
-    isAgentOnScreen: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId)),
+    isAgentOnScreen: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
@@ -787,10 +813,8 @@ export const AppShell: Component = () => {
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
   // agentActivityStore, controlStore, repoGitStore, tabStatuses, tabTunnels,
   // sshHosts, and cross-device notifications.
-  const isTileCoveredByDraft = (tileId: string) =>
-    drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
-
   const privateStreams = useWorkerPrivateStreams({
+    activeTab,
     workers: workerSection.workers,
     pins,
     state: layoutState,
@@ -809,15 +833,6 @@ export const AppShell: Component = () => {
     sshGatewayWorkerIds,
     sshHosts: sshHostsStore,
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
-    hasFullTerminalWatch: (terminalId) => {
-      const quakeEntry = quakeStore.entryForTerminal(terminalId)
-      if (quakeEntry)
-        return quakeEntry.open && activeQuakeKeyIdRef?.() === quakeEntry.keyId
-      const tab = tabView.getTerminalTab(terminalId)
-      if (!tab)
-        return false
-      return isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId))
-    },
     onAgentSettled: agentSettled.onAgentSettled,
     onAgentTurnEnd: (_workerId, agentId) => turnEndRefresh.notify(agentId),
     onTerminalSignal: (_workerId, evt) => {
@@ -825,7 +840,7 @@ export const AppShell: Component = () => {
         metadata: tabMetadata,
         selection,
         getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-        isTileCoveredByDraft,
+        visibleKeyForTile,
         view: tabView,
         isDetachedOnScreen: (terminalId: string) => {
           const entry = quakeStore.entryForTerminal(terminalId)
@@ -876,11 +891,12 @@ export const AppShell: Component = () => {
 
   // Streaming connection management (FULL content for visible tabs and active Quake panels)
   const workspaceConnection = useWorkspaceConnection({
+    setCatalogFallback: (agentId, workerId) => setMissingCatalogs(agentId, workerId),
     chatStore,
     agentInputQueueStore,
     view: tabView,
     metadata: tabMetadata,
-    selection,
+    terminalWatch: privateStreams.terminalWatch,
     controlStore,
     agentSessionStore,
     agentActivityStore,
@@ -890,7 +906,7 @@ export const AppShell: Component = () => {
     workerOnline,
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
-    isTileCoveredByDraft,
+    visibleKeyForTile,
   })
 
   function wakeWorkerStreams(workerId: string): void {
@@ -1120,18 +1136,6 @@ export const AppShell: Component = () => {
     !!activeWorkspace() && isWorkspaceMutatable(isActiveWorkspaceArchived()),
   )
 
-  const displayedItem = createMemo(() => {
-    const tileId = layoutStore.focusedTileId()
-    return tileId
-      ? drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))
-      : undefined
-  })
-  const activeTab = createMemo(() => {
-    const item = displayedItem()
-    return item?.kind === 'crdt'
-      ? item.tab
-      : null
-  })
   const activeTabType = createMemo(() => activeTab()?.type ?? null)
 
   // Dynamic page title: `[tab title] · [workspace name] – LeapMux [Web|Desktop]`.
@@ -1529,8 +1533,7 @@ export const AppShell: Component = () => {
     focusEditor,
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
-    isTileCoveredByDraft,
-    getMobileFocusedTileId: () => (isMobileLayout() ? layoutStore.focusedTileId() : null),
+    visibleKeyForTile,
     diffView: preferences.diffView,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
@@ -2301,13 +2304,8 @@ export const AppShell: Component = () => {
     const activeWsId = workspace.activeWorkspaceId()
     if (!activeWsId || tab.workspaceId !== activeWsId)
       return false
-    if (tab.tileId) {
-      return isTabOnScreen(tab, activeWsId, tileId => (
-        isTileCoveredByDraft(tileId)
-          ? null
-          : selection.activeKeyForTile(tileId)
-      ))
-    }
+    if (tab.tileId)
+      return isTabOnScreen(tab, activeWsId, visibleKeyForTile)
     return selection.activeKeyForWorkspace(activeWsId) === tabKey(tab)
   }
 

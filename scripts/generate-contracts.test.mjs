@@ -220,6 +220,12 @@ describe('checkWire', () => {
     expect(() => checkWire(WIRE)).not.toThrow()
   })
 
+  it('rejects zero checkout capacity and invalid layout query keys', () => {
+    expectContractError(() => checkWire({ ...WIRE, maxCheckoutRootPaths: 0 }), 'maxCheckoutRootPaths')
+    const queryParams = { ...WIRE.ws.queryParams, layoutSync: 'invalid-key' }
+    expectContractError(() => checkWire({ ...WIRE, ws: { ...WIRE.ws, queryParams } }), 'layoutSync')
+  })
+
   it('rejects a tag size that consumes the whole ciphertext', () => {
     expectContractError(
       () => checkWire({ ...WIRE, noiseAeadTagSizeBytes: WIRE.maxCiphertextForChunkBytes }),
@@ -757,6 +763,15 @@ describe('emitters', () => {
     // makes `gofmt -l` report the generated file after each publication.
     expect(go).toContain('NoiseAEADAuthTagSize             = 16')
     expect(go).toContain('DefaultMaxReassembledMessageSize = 16842752')
+  })
+
+  it('emits the checkout limit and layout query key in both languages', () => {
+    const go = emitGoWire(WIRE, deriveWire(WIRE))
+    const ts = emitTsWire(WIRE, deriveWire(WIRE))
+    expect(go).toMatch(/MaxCheckoutRootPaths += 64/u)
+    expect(go).toMatch(/WSParamLayoutSync += "layout_sync"/u)
+    expect(ts).toContain('export const MAX_CHECKOUT_ROOT_PATHS = 64 as const')
+    expect(ts).toContain('export const WS_PARAM_LAYOUT_SYNC = "layout_sync" as const')
   })
 
   it('emits the ws vocabulary and the noise/framing constants', () => {

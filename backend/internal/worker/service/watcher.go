@@ -13,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/util/drain"
 )
 
 // registration is one channel's live FULL subscription to one entity.
@@ -30,6 +31,8 @@ type registration struct {
 	// broadcast copies the sender and generation before it sends outside the lock.
 	// A failed send retires only that generation, so it cannot remove a newer registration.
 	gen uint64
+	// Unlike gen, this counter survives updates that retain the terminal.
+	delivery *drain.Counter
 }
 
 // agentReplayTuple fixes the replay request for one registered FULL lifetime.
@@ -70,13 +73,14 @@ func newWatcherRegistry() *watcherRegistry {
 // Each listed entity receives the sender and a new generation. Omitted entities lose their subscriptions.
 // Replacement removes subscriptions for closed tabs because each request supplies the complete current interest.
 // Empty entries clear the subscriptions but leave the stream open. Cancellation or channel closure ends the stream.
-func (r *watcherRegistry) setWatches(channelID string, entries []watchEntry, sender channel.ResponseWriter) {
+func (r *watcherRegistry) setWatches(channelID string, entries []watchEntry, sender channel.ResponseWriter) []<-chan struct{} {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.replaceWatchesLocked(channelID, entries, sender)
+	return r.replaceWatchesLocked(channelID, entries, sender)
 }
 
-func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watchEntry, sender channel.ResponseWriter) {
+func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watchEntry, sender channel.ResponseWriter) []<-chan struct{} {
+	var detached []<-chan struct{}
 	keep := make(map[string]watchEntry, len(entries))
 	for _, e := range entries {
 		keep[e.id] = e
@@ -85,6 +89,10 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 	for entityID, byChannel := range r.byEntity {
 		if _, wanted := keep[entityID]; wanted {
 			continue
+		}
+		// The write lock excludes new admissions until the counter is unreachable.
+		if delivery := byChannel[channelID].delivery; delivery != nil {
+			detached = append(detached, delivery.DoneChan())
 		}
 		delete(byChannel, channelID)
 		if len(byChannel) == 0 {
@@ -97,6 +105,10 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 			byChannel = make(map[string]registration, 1)
 			r.byEntity[entityID] = byChannel
 		}
+		delivery := byChannel[channelID].delivery
+		if delivery == nil {
+			delivery = new(drain.Counter)
+		}
 		r.nextGen++
 		byChannel[channelID] = registration{
 			entityID:         entityID,
@@ -107,8 +119,10 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 			rootID:           entry.rootID,
 			replay:           entry.replay,
 			gen:              r.nextGen,
+			delivery:         delivery,
 		}
 	}
+	return detached
 }
 
 func (r *watcherRegistry) entriesForChannelLocked(channelID string) map[string]watchEntry {
@@ -334,6 +348,22 @@ func agentFactFromContentEvent(event *leapmuxv1.AgentEvent) (semanticevents.Agen
 	}
 }
 
+// Reserve only the next send. A slow recipient must never delay removal of another one.
+func (r *watcherRegistry) send(w registration, wire []byte, screen bool) error {
+	if screen {
+		r.mu.RLock()
+		current := r.byEntity[w.entityID][w.channelID]
+		if current.delivery != w.delivery {
+			r.mu.RUnlock()
+			return nil
+		}
+		w.delivery.Add()
+		r.mu.RUnlock()
+		defer w.delivery.Done()
+	}
+	return w.sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: wire})
+}
+
 // broadcast sends resp to each FULL subscription whose options permit this event class.
 // Content events skip the snapshot and serialization when no FULL subscription exists.
 // Serialization runs lazily at most once per variant (without reply_text and, when
@@ -386,9 +416,8 @@ func (r *watcherRegistry) broadcast(
 			}
 			wire = payload
 		}
-		sendErr := w.sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{
-			Payload: wire,
-		})
+		term := resp.GetTerminalEvent()
+		sendErr := r.send(w, wire, term.GetData() != nil || term.GetScreenGeometry() != nil)
 		if sendErr == nil {
 			continue
 		}
@@ -432,8 +461,9 @@ type WatcherManager struct {
 // no sink and reaches every FULL watcher when EXITED/STARTUP_FAILED/Closed.
 // A replayed status reaches only its sink.
 type terminalStatusItem struct {
-	event *leapmuxv1.TerminalEvent
-	sink  *replaySink
+	event        *leapmuxv1.TerminalEvent
+	sink         *replaySink
+	suppressFull bool
 }
 
 // NewWatcherManager creates a new WatcherManager.
@@ -487,13 +517,13 @@ func (m *WatcherManager) ApplyAgentWatchesForSession(channelID string, sessionID
 }
 
 // SetTerminalWatchesForSession replaces terminal subscriptions only while this session owns the channel.
-func (m *WatcherManager) SetTerminalWatchesForSession(channelID string, sessionID uint64, entries []watchEntry, sender channel.ResponseWriter) {
+func (m *WatcherManager) SetTerminalWatchesForSession(channelID string, sessionID uint64, entries []watchEntry, sender channel.ResponseWriter) []<-chan struct{} {
 	m.ownerMu.Lock()
 	defer m.ownerMu.Unlock()
 	if !m.ownsSessionLocked(channelID, sessionID) {
-		return
+		return nil
 	}
-	m.terminals.setWatches(channelID, entries, sender)
+	return m.terminals.setWatches(channelID, entries, sender)
 }
 
 // AgentWatchesForChannel returns the current FULL agent interests for channelID.
@@ -621,14 +651,19 @@ func (m *WatcherManager) PublishTerminalStatus(terminalID string, event *leapmux
 // records its semantic fact unconditionally, and delivers EXITED / STARTUP_FAILED /
 // Closed events in-band on FULL WatchEvents streams.
 func (m *WatcherManager) PublishDerivedTerminalStatus(terminalID string, derive func() *leapmuxv1.TerminalEvent) {
+	m.publishTerminalStatus(terminalID, func() terminalStatusItem { return terminalStatusItem{event: derive()} })
+}
+
+func (m *WatcherManager) publishTerminalStatus(terminalID string, derive func() terminalStatusItem) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
-		event := derive()
+		item := derive()
+		event := item.event
 		if m.recordTerminalFact != nil {
 			if fact, ok := terminalFactFromEvent(event); ok {
 				m.recordTerminalFact(terminalID, fact)
 			}
 		}
-		return terminalStatusItem{event: event}
+		return item
 	})
 	m.drainTerminalStatuses(terminalID)
 }
@@ -645,15 +680,21 @@ func (m *WatcherManager) PublishTerminalStatusSnapshot(terminalID string, event 
 // ReplayTerminalStatus queues the status that derive states for one subscriber,
 // and returns before the send.
 func (m *WatcherManager) ReplayTerminalStatus(terminalID string, sink *replaySink, derive func() *leapmuxv1.TerminalEvent) {
+	m.replayTerminalStatus(terminalID, sink, func() terminalStatusItem { return terminalStatusItem{event: derive()} })
+}
+
+func (m *WatcherManager) replayTerminalStatus(terminalID string, sink *replaySink, derive func() terminalStatusItem) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
-		return terminalStatusItem{event: derive(), sink: sink}
+		item := derive()
+		item.sink = sink
+		return item
 	})
 	go m.drainTerminalStatuses(terminalID)
 }
 
 func (m *WatcherManager) drainTerminalStatuses(terminalID string) {
 	m.terminalStatuses.drain(terminalID, func(item terminalStatusItem) {
-		if !shouldBroadcastTerminalStatusOnFull(item.event) {
+		if item.suppressFull || !shouldBroadcastTerminalStatusOnFull(item.event) {
 			return
 		}
 		resp := &leapmuxv1.WatchEventsResponse{

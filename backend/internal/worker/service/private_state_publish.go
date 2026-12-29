@@ -372,9 +372,23 @@ func (svc *Service) agentStateLevel(
 	rootIDCache map[string]string,
 	todoCounts map[string]todoCountSummary,
 ) *leapmuxv1.AgentStateLevel {
-	return svc.agentStateLevelWithTurns(ctx, a, rootCache, rootIDCache, todoCounts, svc.sessionTurnEnds(ctx, []db.Agent{*a}))
+	return svc.agentStateLevelWithTurns(ctx, a, agentLevelInputs{
+		rootCache: rootCache, rootIDCache: rootIDCache, todoCounts: todoCounts,
+		ended: svc.sessionTurnEnds(ctx, []db.Agent{*a}),
+	}, nil)
 }
-func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, rootCache map[string]*db.Agent, rootIDCache map[string]string, todoCounts map[string]todoCountSummary, ended map[string]bool) *leapmuxv1.AgentStateLevel {
+
+// The bulk read shares these results across agents. Live publication can
+// supply just the values it has already read.
+type agentLevelInputs struct {
+	rootCache   map[string]*db.Agent
+	rootIDCache map[string]string
+	todoCounts  map[string]todoCountSummary
+	ended       map[string]bool
+	presets     map[leapmuxv1.AgentProvider][]*leapmuxv1.PermissionPreset
+}
+
+func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, inputs agentLevelInputs, projection *privateActivityProjection) *leapmuxv1.AgentStateLevel {
 	var rootAgentID string
 	var acceptsMessages, acceptsInterrupt bool
 	if a.ParentAgentID.Valid {
@@ -382,12 +396,12 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		capabilities := plugin.ChildCapabilities(parseOptions(a.Options))
 		acceptsMessages = capabilities.AcceptsMessages
 		acceptsInterrupt = capabilities.AcceptsInterrupt
-		if cached, ok := rootIDCache[a.ID]; ok && cached != "" {
+		if cached, ok := inputs.rootIDCache[a.ID]; ok && cached != "" {
 			rootAgentID = cached
 		} else {
 			rootAgentID = svc.rootAgentIDFor(ctx, a.ID)
-			if rootIDCache != nil {
-				rootIDCache[a.ID] = rootAgentID
+			if inputs.rootIDCache != nil {
+				inputs.rootIDCache[a.ID] = rootAgentID
 			}
 		}
 	} else {
@@ -406,13 +420,13 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 
 	root := a
 	if a.ParentAgentID.Valid && rootAgentID != "" && rootAgentID != a.ID {
-		if cached, ok := rootCache[rootAgentID]; ok && cached != nil {
+		if cached, ok := inputs.rootCache[rootAgentID]; ok && cached != nil {
 			root = cached
 		} else if row, err := svc.Queries.GetAgentByID(ctx, rootAgentID); err == nil {
 			rootCopy := row
 			root = &rootCopy
-			if rootCache != nil {
-				rootCache[rootAgentID] = root
+			if inputs.rootCache != nil {
+				inputs.rootCache[rootAgentID] = root
 			}
 		}
 	}
@@ -428,21 +442,30 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		additionalDirs = roots.AdditionalDirs
 	}
 
-	activity, bgRows := svc.Output.agentActivityWithRowsCtx(ctx, a.ID, rootAgentID)
-	publishedState, settleSeq, lastSettleCause, lastSettleToolUses := svc.Output.AgentPublishedActivityMeta(a.ID, rootAgentID)
+	var activity AgentActivity
+	var bgTaskTotal int32
+	if projection == nil {
+		exact, rows := svc.Output.agentActivityWithRowsCtx(ctx, a.ID, rootAgentID)
+		activity = exact
+		if !a.ParentAgentID.Valid {
+			bgTaskTotal = int32(len(rows))
+		}
+	} else {
+		in := svc.Output.taskActivityInputs(a.ID, rootAgentID, projection.activity[a.ID])
+		activity = svc.Output.activityFromInputs(a.ID, rootAgentID, in)
+		if !a.ParentAgentID.Valid {
+			bgTaskTotal = projection.totals[a.ID]
+		}
+	}
+	publishedState, settleSeq, lastSettleCause, lastSettleToolUses := svc.Output.AgentPublishedActivityMeta(a.ID, activity)
 
 	var todoSummary todoCountSummary
 	if cached, ok := svc.Output.CachedTodoCounts(a.ID); ok {
 		todoSummary = cached
-	} else if todoCounts != nil {
-		todoSummary = todoCounts[a.ID]
+	} else if inputs.todoCounts != nil {
+		todoSummary = inputs.todoCounts[a.ID]
 	} else if todos, todoErr := svc.Output.LoadTodos(ctx, a.ID); todoErr == nil {
 		todoSummary = summarizeTodoItems(todos)
-	}
-
-	var bgTaskTotal int32
-	if !a.ParentAgentID.Valid {
-		bgTaskTotal = int32(len(bgRows))
 	}
 
 	var gitToplevel string
@@ -450,6 +473,13 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		gitToplevel = svc.GitRepos.ToplevelForDir(a.WorkingDir)
 	}
 
+	catalog, ok := inputs.presets[a.AgentProvider]
+	if !ok {
+		catalog = svc.Agents.Registry().PermissionPresets(a.AgentProvider)
+		if inputs.presets != nil {
+			inputs.presets[a.AgentProvider] = catalog
+		}
+	}
 	level := &leapmuxv1.AgentStateLevel{
 		AgentId:                a.ID,
 		Provider:               a.AgentProvider,
@@ -472,10 +502,10 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		RootAgentId:            rootAgentID,
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
-		SupportsFork:           svc.forkCapabilities(a, ended).UnavailableReason == "",
+		SupportsFork:           svc.forkCapabilities(a, inputs.ended).UnavailableReason == "",
 		SupportsAgentRestart:   svc.supportsAgentRestart(a),
 		ResumeHandle:           a.ResumeHandle,
-		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),
+		PermissionPresets:      catalog,
 		ScratchId:              scratchID,
 		AdditionalDirs:         additionalDirs,
 		CreatedAt:              timefmt.Format(a.CreatedAt.Time),
@@ -579,6 +609,10 @@ func (svc *Service) terminalStateLevel(rec *terminalRecord, generation uint64) *
 		}
 	}
 	state := svc.deriveTerminalStatus(rec)
+	shellID := state.shellInstanceID
+	if state.status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
+		shellID = state.exitedShellID
+	}
 	liveSig := svc.terminalLiveSignalOf(rec.ID)
 	var gitToplevel string
 	if svc.GitRepos != nil {
@@ -597,7 +631,7 @@ func (svc *Service) terminalStateLevel(rec *terminalRecord, generation uint64) *
 		Shell:             rec.Shell,
 		StartupError:      state.startupError,
 		StartupMessage:    state.startupMessage,
-		ShellInstanceId:   state.shellInstanceID,
+		ShellInstanceId:   shellID,
 		Progress:          liveSig.progress,
 		Generation:        generation,
 		WorkspaceArchived: rec.WorkspaceArchived,
@@ -891,11 +925,6 @@ func liveCommandVisible(caller channel.Caller, c *leapmuxv1.WorkerLiveCommand) b
 	}
 }
 
-// buildPrivateEventsSnapshot assembles the initial Option 1b bootstrap snapshot
-// for WatchWorkerPrivateEvents. Immediately before reading each domain's store,
-// it snapshots PrivateEvents.SnapshotDomainVersions(domain) so SnapshotAndSubscribe
-// can replay only mutations committed after that domain's read. It performs
-// batched SQLite reads (never N+1) and runs zero git subprocesses.
 func filterIDsByAllowlist(ids []string, allow map[string]bool) []string {
 	if len(allow) == 0 {
 		return ids
@@ -911,7 +940,9 @@ func filterIDsByAllowlist(ids []string, allow map[string]bool) []string {
 
 // buildPrivateEventsSnapshot collects the initial state levels for a
 // WatchWorkerPrivateEvents subscription without spawning any git subprocesses.
-// Visibility filtering (opts.Visible) is enforced once by SnapshotAndSubscribe.
+// Capture domain versions before each read so the subscriber can distinguish
+// redundant updates from newer publications. SnapshotAndSubscribe checks
+// the caller's visibility for every level before delivery.
 func (svc *Service) buildPrivateEventsSnapshot(
 	ctx context.Context,
 	caller channel.Caller,
@@ -927,7 +958,11 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		return privateDomainAllowed(caller, d)
 	}
 	captureVersions := func(d leapmuxv1.WorkerStateDomain) {
-		maps.Copy(res.Versions, svc.PrivateEvents.SnapshotDomainVersions(d))
+		versions, rev := svc.PrivateEvents.captureDomainVersions(d)
+		maps.Copy(res.Versions, versions)
+		if d == leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS {
+			res.payloadCaptureRev = rev
+		}
 	}
 	appendUpdate := func(u *leapmuxv1.WorkerStateUpdate) {
 		if u == nil {
@@ -983,35 +1018,10 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	}
 
 	if needAgents && len(openAgents) > 0 {
-		rootCache := make(map[string]*db.Agent, len(openAgents))
-		parentByID := make(map[string]string, len(openAgents))
-		for i := range openAgents {
-			if !openAgents[i].ParentAgentID.Valid {
-				rootCache[openAgents[i].ID] = &openAgents[i]
-			} else {
-				parentByID[openAgents[i].ID] = openAgents[i].ParentAgentID.String
-			}
-		}
-		// Resolve root IDs in memory for children whose ancestor chain is open,
-		// falling back to SQLite only when an ancestor is closed or filtered out.
-		rootIDCache := make(map[string]string, len(openAgents))
-		for i := range openAgents {
-			if !openAgents[i].ParentAgentID.Valid {
-				rootIDCache[openAgents[i].ID] = openAgents[i].ID
-				continue
-			}
-			cur := openAgents[i].ID
-			for steps := 0; steps < len(openAgents); steps++ {
-				if _, isRoot := rootCache[cur]; isRoot {
-					rootIDCache[openAgents[i].ID] = cur
-					break
-				}
-				next, ok := parentByID[cur]
-				if !ok || next == "" || next == cur {
-					break
-				}
-				cur = next
-			}
+		rootCache, rootIDCache := svc.privateAgentRoots(ctx, openAgents)
+		projection, err := svc.loadPrivateActivity(ctx, openAgents, rootIDCache)
+		if err != nil {
+			return failSnapshot("read agent activity", err)
 		}
 		// Batch-read todo counts for cold agents not yet cached in RAM.
 		var coldTodoIDs []string
@@ -1046,10 +1056,16 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		}
 
-		ended := svc.sessionTurnEnds(ctx, openAgents)
+		inputs := agentLevelInputs{
+			rootCache: rootCache, rootIDCache: rootIDCache, todoCounts: todoCounts,
+			ended: svc.sessionTurnEnds(ctx, openAgents), presets: opts.presets,
+		}
 		var coldGitDirs []string
 		for i := range openAgents {
-			level := svc.agentStateLevelWithTurns(ctx, &openAgents[i], rootCache, rootIDCache, todoCounts, ended)
+			if err := ctx.Err(); err != nil {
+				return failSnapshot("build agent levels", err)
+			}
+			level := svc.agentStateLevelWithTurns(ctx, &openAgents[i], inputs, projection)
 			appendUpdate(&leapmuxv1.WorkerStateUpdate{
 				Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
 			})
@@ -1220,11 +1236,15 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	// Tab payloads.
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS) && svc.TabPayloads != nil {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
-		payloads, err := svc.TabPayloads.SnapshotForOwner(ctx, caller.UserID)
+		payloads, err := svc.TabPayloads.readPayloadSnapshot(ctx, caller.UserID, opts.PriorityTabID, func(kind leapmuxv1.TabType) bool {
+			return callerReadsTabType(caller, kind)
+		})
 		if err != nil {
 			return failSnapshot("snapshot tab payloads", err)
 		}
-		for _, u := range payloads {
+		res.payloadsIncomplete = payloads.incomplete
+		res.priorityPayloadPresent = payloads.priorityPresent
+		for _, u := range payloads.updates {
 			appendUpdate(u)
 		}
 	}
@@ -1296,4 +1316,59 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	}
 
 	return res, nil
+}
+
+// A missed priority read costs only early display. The complete pass follows it.
+func (svc *Service) readPrivatePriority(ctx context.Context, caller channel.Caller, opts PrivateSubscribeOptions) *leapmuxv1.WorkerStateUpdate {
+	id := opts.PriorityTabID
+	allowed := func(domain leapmuxv1.WorkerStateDomain, ids map[string]bool) bool {
+		return id != "" && ctx.Err() == nil && (len(opts.Domains) == 0 || opts.Domains[domain]) && (len(ids) == 0 || ids[id]) && privateDomainAllowed(caller, domain)
+	}
+	if allowed(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, opts.AgentIDs) {
+		rows, err := svc.Queries.ListAgentsByIDs(ctx, []string{id})
+		if err == nil && len(rows) == 1 {
+			cache, roots := svc.privateAgentRoots(ctx, rows)
+			projection, err := svc.loadPrivateActivity(ctx, rows, roots)
+			if err != nil {
+				return nil
+			}
+			level := svc.agentStateLevelWithTurns(ctx, &rows[0], agentLevelInputs{
+				rootCache: cache, rootIDCache: roots, ended: svc.sessionTurnEnds(ctx, rows), presets: opts.presets,
+			}, projection)
+			return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level}}
+		}
+	}
+	if allowed(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, opts.TerminalIDs) {
+		rows, err := svc.terminalCatalog().listByIDs(ctx, []string{id})
+		if err == nil && len(rows) == 1 {
+			var generation uint64
+			if rows[0].IsQuake {
+				if !caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) {
+					return nil
+				}
+				q, ok := svc.QuakeTerminals.Get(id)
+				if !ok {
+					return nil
+				}
+				rows[0] = terminalRecordFromQuake(q)
+				generation = q.generation
+			}
+			return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: svc.terminalStateLevel(&rows[0], generation)}}
+		}
+	}
+	if svc.TabPayloads != nil && allowed(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, nil) {
+		payload, err := svc.TabPayloads.Get(ctx, caller.UserID.String(), id)
+		if err != nil {
+			return nil
+		}
+		kind, err := tabPayloadType(payload)
+		if err != nil || !callerReadsTabType(caller, kind) {
+			return nil
+		}
+		details, err := svc.TabPayloads.viewerDetails(ctx, caller.UserID, payload)
+		if err == nil {
+			return tabPayloadRegisteredUpdate(id, payload, details.artifact(payload), details.group(payload))
+		}
+	}
+	return nil
 }

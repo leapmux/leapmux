@@ -641,7 +641,7 @@ describe('createChannelSessionEndpoint send', () => {
 })
 
 describe('createChannelSessionEndpoint inbound', () => {
-  it('delivers a reply for a live id, with the plaintext buffer in the transfer list', async () => {
+  it('delivers a parsed reply for a live id with one transferable payload buffer', async () => {
     const h = endpointHarness()
     await openSession(h)
     h.endpoint.handleCommand({
@@ -658,12 +658,48 @@ describe('createChannelSessionEndpoint inbound', () => {
     expect(delivers).toHaveLength(1)
     const event = delivers[0]!.event as Extract<SessionEvent, { type: 'deliver' }>
     expect(event.correlationId).toBe(2)
-    expect(fromBinary(InnerMessageSchema, event.plaintext).kind.case).toBe('response')
-    expect(delivers[0]!.transfer).toEqual([event.plaintext.buffer])
-    // The buffer of the decrypt result moves without a copy, so it still holds
-    // the correlation id before the message.
-    expect(event.plaintext.byteOffset).toBe(CORRELATION_ID_BYTES)
-    expect(event.plaintext.buffer.byteLength).toBe(CORRELATION_ID_BYTES + event.plaintext.byteLength)
+    expect(event).not.toHaveProperty('plaintext')
+    expect(event.delivery.case).toBe('response')
+    if (event.delivery.case !== 'response' || event.delivery.value.result.case !== 'payload')
+      throw new Error('Expected a response payload')
+    const payload = event.delivery.value.result.value
+    expect([...payload]).toEqual([7])
+    expect(delivers[0]!.transfer).toEqual([payload.buffer])
+    expect(payload.byteOffset).toBeGreaterThan(CORRELATION_ID_BYTES)
+    expect(payload.buffer.byteLength).toBe(CORRELATION_ID_BYTES + toBinary(InnerMessageSchema, create(InnerMessageSchema, response)).length)
+  })
+
+  it('transfers a stream view once and preserves end markers, empty responses and typed failures', async () => {
+    const h = endpointHarness()
+    await openSession(h)
+    const error = { code: 7, message: 'denied', domain: 1, reason: 1 }
+    const messages: MessageInitShape<typeof InnerMessageSchema>[] = [
+      { kind: { case: 'stream', value: { payload: Uint8Array.of(0, 128, 255) } } },
+      { kind: { case: 'stream', value: { end: true } } },
+      { kind: { case: 'stream', value: { error } } },
+      { kind: { case: 'response', value: { result: { case: 'error', value: error } } } },
+      { kind: { case: 'response', value: { result: { case: 'payload', value: new Uint8Array(0) } } } },
+      { kind: { case: 'response', value: {} } },
+    ]
+    for (const [index, message] of messages.entries()) {
+      const correlationId = index + 2
+      h.endpoint.handleCommand({
+        type: 'send',
+        channelId: 'ch-1',
+        correlationId,
+        startsRequest: true,
+        plaintext: Uint8Array.of(1),
+      })
+      workerSends(h, correlationId, message)
+      const { event, transfer } = h.posted.at(-1)!
+      if (event.type !== 'deliver')
+        throw new Error('Expected one delivery')
+      expect(transfer).toHaveLength(index ? 0 : 1)
+      const copy = structuredClone(event.delivery, { transfer })
+      expect(copy).toEqual(create(InnerMessageSchema, message).kind)
+      if (index === 0 && event.delivery.case === 'stream')
+        expect(event.delivery.value.payload.buffer.byteLength).toBe(0)
+    }
   })
 
   it('keeps a tombstone after a release of a poisoned id', async () => {

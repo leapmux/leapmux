@@ -516,3 +516,32 @@ func TestWatchReplayIdentityRequiresPositiveFullAndSupportsLargestValue(t *testi
 		})
 	}
 }
+
+func TestWatchReplayIdentityInitialChild(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	_, children := createReplayOriginTree(t, svc, "root", "child")
+	session := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), w)
+	defer session.OnCancel()
+	entry := replayOriginEntry(children[0], 23)
+	entry.Replay = leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE
+	session.apply(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{entry}})
+	var pages, rootTodos, rootTasks int
+	for _, evt := range decodeAgentEvents(w) {
+		assert.Equal(t, children[0], evt.GetReplay().GetAgentId())
+		assert.Equal(t, uint64(23), evt.GetReplay().GetReplayId())
+		if evt.GetInitialPage() != nil {
+			pages++
+			assert.Equal(t, children[0], evt.AgentId)
+		}
+		if evt.AgentId == "root" && evt.GetTodosChanged() != nil {
+			rootTodos++
+		}
+		if evt.AgentId == "root" && evt.GetBackgroundTasksChanged() != nil {
+			rootTasks++
+		}
+	}
+	assert.Equal(t, 1, pages)
+	assert.Equal(t, 1, rootTodos)
+	assert.Equal(t, 1, rootTasks)
+}

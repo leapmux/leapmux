@@ -5,7 +5,9 @@ import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux
 import {
   agentWatchEntry,
   buildWatchPlans,
+  createVisibleTileSelection,
   isTabOnScreen,
+  resolveDisplayedTileItem,
   shouldRetryRejection,
   watchPlanKey,
 } from './watchPlan'
@@ -441,5 +443,28 @@ describe('shouldRetryRejection', () => {
     expect(shouldRetryRejection({ entityId: 'a1', reason: WatchRejectionReason.NOT_FOUND } as never, true)).toBe(false)
     expect(shouldRetryRejection({ entityId: 'a1', reason: WatchRejectionReason.UNSPECIFIED } as never, true)).toBe(false)
     expect(shouldRetryRejection({ entityId: 'a1', reason: 999 as WatchRejectionReason } as never, true)).toBe(false)
+  })
+})
+
+describe('createVisibleTileSelection', () => {
+  it('resolves the focused tile once and excludes covered, hidden and empty tiles', () => {
+    const active = agent()
+    const selected = vi.fn((tileId: string) => tileId === 'empty' ? undefined : active)
+    const display = {
+      selection: { activeTabForTile: selected },
+      view: { forTile: () => [active] },
+      isMobileLayout: () => true,
+      layoutStore: { focusedTileId: () => 'tile-1', getAllTileIds: () => ['tile-1', 'empty'] },
+      floatingTileIds: () => ['floating'],
+    }
+    const visible = createVisibleTileSelection(display)
+    expect(visible('tile-1')).toBe('1:a1')
+    expect(visible('floating')).toBeNull()
+    expect(visible('tile-1')).toBe('1:a1')
+    expect(selected).toHaveBeenCalledTimes(1)
+    expect(resolveDisplayedTileItem('empty', display)).toBeUndefined()
+    const published = agent({ id: 'published' })
+    const drafts = { displayedItem: () => ({ kind: 'crdt' as const, tab: published }) }
+    expect(createVisibleTileSelection({ ...display, drafts })('tile-1')).toBe('1:published')
   })
 })

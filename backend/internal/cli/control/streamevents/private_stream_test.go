@@ -91,6 +91,8 @@ func TestWorkerPrivateStream_ChannelTransport(t *testing.T) {
 	assert.Equal(t, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, ch.method)
 	var wireReq leapmuxv1.WatchWorkerPrivateEventsRequest
 	require.NoError(t, proto.Unmarshal(ch.payload, &wireReq))
+	assert.False(t, wireReq.BatchSnapshot)
+	assert.Empty(t, wireReq.CheckpointId)
 	assert.Equal(t, "cli-1", wireReq.GetClientId())
 	assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS}, wireReq.GetDomains())
 	assert.Equal(t, []string{"agent-1"}, wireReq.GetAgentIds())

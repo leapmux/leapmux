@@ -355,6 +355,7 @@ const (
 
 // UserEventsOptions configures a /ws/userevents WebSocket subscription.
 type UserEventsOptions struct {
+	LayoutSync        string
 	WorkspaceIDs      []string
 	Topics            []leapmuxv1.UserEventTopic
 	LayoutWorkspaceID string
@@ -428,6 +429,9 @@ func UserEventsURL(baseURL string, opts UserEventsOptions) (string, error) {
 	}
 	if len(opts.LayoutAfterCursor) > 0 {
 		q.Set(wsParamLayoutAfterCursor, base64.RawURLEncoding.EncodeToString(opts.LayoutAfterCursor))
+	}
+	if opts.LayoutSync != "" {
+		q.Set(contracts.WSParamLayoutSync, opts.LayoutSync)
 	}
 	if opts.ClientID != "" {
 		q.Set(contracts.WSParamClientID, opts.ClientID)

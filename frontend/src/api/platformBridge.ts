@@ -2315,11 +2315,12 @@ export const platformBridge = {
     relayId: number,
     receiver: RelayReceiver,
     workspaceIds: string[] = [],
-    opts?: { clientId?: string | null } | null,
+    opts?: { clientId?: string | null, layoutSync?: string } | null,
   ): Promise<boolean> {
     return openRelay({ kind: 'userEvents', receiver }, relayId, {
       workspaceIds,
       clientId: opts?.clientId || null,
+      layoutSync: opts?.layoutSync ?? null,
     })
   },
   async closeUserEventsRelay(relayId: number): Promise<void> {

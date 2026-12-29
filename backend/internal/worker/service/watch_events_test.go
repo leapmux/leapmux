@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -1955,4 +1956,204 @@ func TestSessionInfoReplayEventsIncludesRunningToolTailsAndOpenPermissionChecks(
 			assert.False(t, hasCheck, "ResetSpans must clear cached permission checks")
 		}
 	}
+}
+
+type initialPageWriter struct {
+	*testResponseWriter
+	budget int
+	reject func(*leapmuxv1.AgentEvent) bool
+}
+
+func (w *initialPageWriter) MaxPayloadBudget() int { return w.budget }
+func (w *initialPageWriter) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
+	var response leapmuxv1.WatchEventsResponse
+	if err := proto.Unmarshal(m.Payload, &response); err != nil {
+		return err
+	}
+	if w.reject != nil && w.reject(response.GetAgentEvent()) {
+		return channel.ErrMessageRejected
+	}
+	return w.testResponseWriter.SendStream(ctx, m)
+}
+
+func TestWatchEventsInitialPage(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"page", "empty", "options", "oversize", "unknown tail"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			const id = "agent"
+			var unknown atomic.Bool
+			svc, _, w := setupTestService(t, withQueryRewrite(func(query string) string {
+				if unknown.Load() && strings.Contains(query, "GetMaxSeqByAgentID") {
+					return "SELECT broken_tail"
+				}
+				return query
+			}))
+			if mode == "empty" {
+				seedAgent(t, svc, id)
+			} else {
+				createReplayIdentityRows(t, svc, id)
+			}
+			seedAgent(t, svc, "peer")
+			seedTerminal(t, svc, "terminal")
+			_, err := svc.InputQueue.SetPaused(t.Context(), id, true)
+			require.NoError(t, err)
+			_, err = svc.InputQueue.Enqueue(t.Context(), inputqueue.NewItem{ID: "queued", AgentID: id, Text: "pending", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+			require.NoError(t, err)
+			writer := &initialPageWriter{testResponseWriter: w}
+			failed := mode == "options" || mode == "unknown tail"
+			if failed {
+				writer.reject = func(event *leapmuxv1.AgentEvent) bool {
+					if event.GetAgentId() != id || event.GetOptionGroupsChanged() == nil {
+						return false
+					}
+					_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE agent_id=?", id)
+					require.NoError(t, err)
+					unknown.Store(mode == "unknown tail")
+					return true
+				}
+			}
+			if mode == "oversize" {
+				writer.budget = 95
+			}
+			session := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), writer)
+			defer session.OnCancel()
+			session.apply(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{
+				{AgentId: id, ReplayId: 9, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE, ReplayPageLimit: new(uint32(2))},
+				{AgentId: "peer", ReplayId: 10},
+			}, Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "terminal"}}})
+			var page *leapmuxv1.ListAgentMessagesResponse
+			var refusal *leapmuxv1.CatchUpComplete
+			var completed, other, queue, refusals int
+			for _, event := range decodeAgentEvents(w) {
+				if event.GetAgentId() == "peer" {
+					if event.GetCatchUpComplete() != nil {
+						other++
+					}
+					continue
+				}
+				assert.Equal(t, uint64(9), event.GetReplay().GetReplayId())
+				assert.Equal(t, id, event.GetReplay().GetAgentId())
+				assert.Nil(t, event.GetAgentMessage())
+				if event.GetInitialPage() != nil {
+					assert.Nil(t, page)
+					page = event.GetInitialPage()
+				}
+				if event.GetCatchUpComplete() != nil {
+					completed++
+				}
+				if event.GetInitialReplayFailed() != nil {
+					refusals++
+					refusal = event.GetInitialReplayFailed()
+				}
+				if event.GetInputQueueChanged() != nil {
+					queue++
+					assert.Len(t, event.GetInputQueueChanged().GetSnapshot().GetItems(), 1)
+				}
+			}
+			assert.Equal(t, 1, other)
+			require.True(t, session.current())
+			require.Len(t, svc.Watchers.AgentWatchesForChannel(w.ChannelID()), 2)
+			require.Len(t, svc.Watchers.TerminalWatchesForChannel(w.ChannelID()), 1)
+			if failed || mode == "oversize" {
+				require.Equal(t, 1, refusals)
+				assert.Zero(t, completed)
+				assert.Equal(t, new(int64(3)), refusal.StartTailSeq)
+				if mode == "unknown tail" {
+					assert.Nil(t, refusal.LatestSeq)
+				} else if failed {
+					assert.Equal(t, new(int64(0)), refusal.LatestSeq)
+				}
+			} else {
+				assert.Equal(t, 1, completed)
+				assert.Zero(t, refusals)
+			}
+			// A refusal ends just this replay. Test actual deliveries, including
+			// the other two registrations that share this transport.
+			for _, agentID := range []string{id, "peer"} {
+				svc.Watchers.BroadcastAgentEvent(agentID, &leapmuxv1.AgentEvent{
+					AgentId: agentID,
+					Event: &leapmuxv1.AgentEvent_AgentMessage{
+						AgentMessage: &leapmuxv1.AgentChatMessage{Id: "live", Seq: 4},
+					},
+				})
+			}
+			svc.Watchers.BroadcastTerminalEvent("terminal", &leapmuxv1.TerminalEvent{
+				TerminalId: "terminal",
+				Event: &leapmuxv1.TerminalEvent_Data{
+					Data: &leapmuxv1.TerminalData{Data: []byte("live")},
+				},
+			})
+			var live []string
+			for _, frame := range w.streamsSnapshot() {
+				var response leapmuxv1.WatchEventsResponse
+				require.NoError(t, proto.Unmarshal(frame.Payload, &response))
+				if a := response.GetAgentEvent(); a.GetAgentMessage().GetId() == "live" {
+					require.Nil(t, a.Replay)
+					live = append(live, a.AgentId)
+				}
+				if term := response.GetTerminalEvent(); string(term.GetData().GetData()) == "live" {
+					live = append(live, term.TerminalId)
+				}
+			}
+			require.ElementsMatch(t, []string{id, "peer", "terminal"}, live)
+			if mode == "oversize" {
+				assert.Nil(t, page)
+				return
+			}
+			require.NotNil(t, page)
+			assert.Equal(t, 1, queue)
+			require.NotNil(t, page.Todos)
+			require.NotNil(t, page.BackgroundTasks)
+			require.NotNil(t, page.Goal)
+			if mode == "empty" {
+				assert.Empty(t, page.Messages)
+				assert.False(t, page.HasMore)
+				assert.Equal(t, new(int64(0)), page.LatestSeq)
+			} else {
+				require.Len(t, page.Messages, 2)
+				assert.True(t, page.HasMore)
+				assert.Equal(t, int64(2), page.Messages[0].Seq)
+				assert.Equal(t, int64(3), page.Messages[1].Seq)
+			}
+		})
+	}
+}
+
+func TestWatchEventsInitialPageBudget(t *testing.T) {
+	t.Parallel()
+	latest := &leapmuxv1.AgentChatMessage{Id: "latest", Seq: 3, Content: make([]byte, 130)}
+	page := &leapmuxv1.ListAgentMessagesResponse{Messages: []*leapmuxv1.AgentChatMessage{latest}, HasMore: true}
+	frame := &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: &leapmuxv1.AgentEvent{
+		AgentId: "agent", Replay: &leapmuxv1.ReplayOrigin{AgentId: "agent", ReplayId: 12345}, Event: &leapmuxv1.AgentEvent_InitialPage{InitialPage: page},
+	}}}
+	budget := proto.Size(frame)
+	page.HasMore = false
+	page.Messages = []*leapmuxv1.AgentChatMessage{{Id: "first", Seq: 1}, {Id: "second", Seq: 2}, latest}
+	require.True(t, fitInitialPage(frame, budget))
+	require.Len(t, page.Messages, 1)
+	assert.Same(t, latest, page.Messages[0])
+	assert.True(t, page.HasMore)
+	assert.Equal(t, budget, proto.Size(frame))
+	assert.False(t, fitInitialPage(frame, budget-1))
+}
+
+func TestWatchEventsInitialPageRefusalFailureRetiresStream(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	seedAgent(t, svc, "agent")
+	var refused int
+	writer := &initialPageWriter{testResponseWriter: w, reject: func(a *leapmuxv1.AgentEvent) bool {
+		if a.GetInitialReplayFailed() != nil {
+			refused++
+			return true
+		}
+		return a.GetInitialPage() != nil
+	}}
+	s := newWatchSession(t.Context(), svc, channel.LocalAgentCaller(userid.MustNew("user-1")), writer)
+	defer s.OnCancel()
+	s.apply(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent", ReplayId: 1, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE}}})
+	assert.Equal(t, 1, refused)
+	assert.False(t, s.current())
+	assert.Zero(t, countCatchUpCompletes(w))
 }

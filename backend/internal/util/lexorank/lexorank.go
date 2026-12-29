@@ -42,12 +42,21 @@ func After(s string) string {
 	if s == "" {
 		return First()
 	}
-	// Advance the last letter while it can advance, so that a long run of appends
-	// adds one letter for each 12 ranks and not one for each rank.
-	if last := s[len(s)-1]; last >= minChar && last < maxChar {
-		return s[:len(s)-1] + string(rune(last+1))
+	// Carry through z and keep the suffix width. The smallest valid
+	// nonempty suffix ends in b so another rank can still precede it.
+	prefix := strings.TrimRight(s, "z")
+	if prefix == "" {
+		return s + "aaab"
 	}
-	return s + string(midChar)
+	i := len(prefix) - 1
+	if prefix[i] < minChar || prefix[i] >= maxChar {
+		return s + string(midChar)
+	}
+	next := prefix[:i] + string(rune(prefix[i]+1))
+	if len(prefix) == len(s) {
+		return next
+	}
+	return next + strings.Repeat("a", len(s)-len(prefix)-1) + "b"
 }
 
 // Mid returns a rank between a and b. If a is empty, it returns a rank

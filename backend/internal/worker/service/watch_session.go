@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -172,8 +174,16 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		return
 	}
 	if termResult.applied {
-		s.svc.Watchers.SetTerminalWatchesForSession(s.channelID, s.sessionID, termResult.entries, s.sender)
+		detached := s.svc.Watchers.SetTerminalWatchesForSession(s.channelID, s.sessionID, termResult.entries, s.sender)
+		for _, done := range detached {
+			select {
+			case <-done:
+			case <-s.ctx.Done():
+				return
+			}
+		}
 	}
+	terminalIDs := slices.Sorted(maps.Keys(s.svc.Watchers.TerminalWatchesForChannel(s.channelID)))
 
 	// Re-check ownership before the ack: SetAgentWatchesForSession /
 	// SetTerminalWatchesForSession silently no-op when a successor has claimed
@@ -189,6 +199,7 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		UpdateId:          r.GetUpdateId(),
 		RejectedAgents:    agentResult.rejections,
 		RejectedTerminals: termResult.rejections,
+		TerminalIds:       terminalIDs,
 	}
 	agentIDs := make([]string, 0, len(currentAgents))
 	for id := range currentAgents {
@@ -252,6 +263,12 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 	for i, agentEntry := range promotedAgents {
 		if !sink.alive() {
 			break
+		}
+		if agentEntry.GetReplay() == leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_INITIAL_PAGE {
+			initial := newReplaySink(s.sender, agentEntry.GetReplayId(), s.OnCancel, s.current)
+			initial.initial = true
+			s.svc.replayAgentCatchUp(initial, agentEntry, promotedAgentRows[i])
+			continue
 		}
 		sink.replayID = agentEntry.GetReplayId()
 		s.svc.replayAgentCatchUp(sink, agentEntry, promotedAgentRows[i])

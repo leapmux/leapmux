@@ -120,7 +120,7 @@ function mountConnection() {
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       quakeStore: createTestQuakeStore(),
       getActiveQuakeKeyId: () => null,

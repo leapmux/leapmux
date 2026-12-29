@@ -561,24 +561,47 @@ func (s *TabPayloadStore) publishRevoked(userID, tabID string, kind leapmuxv1.Ta
 // OrphanReconciler.reconcileTabPayloads) binds it, because the
 // (user_id, tab_id) key makes a payload tab ID unique within one user.
 func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.WorkerStateUpdate, error) {
+	result, err := s.readPayloadSnapshot(ctx, owner, "", nil)
+	return result.updates, err
+}
+
+type payloadSnapshot struct {
+	updates         []*leapmuxv1.WorkerStateUpdate
+	incomplete      bool
+	priorityPresent bool
+}
+
+// Raw membership distinguishes an unreadable priority row from a removed one.
+func (s *TabPayloadStore) readPayloadSnapshot(ctx context.Context, owner userid.UserID, priorityID string, allowed func(leapmuxv1.TabType) bool) (payloadSnapshot, error) {
+	var result payloadSnapshot
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
 		// An unminted owner reaches no row. Answer an empty snapshot rather
 		// than a whole-table read the caller would then have to filter.
-		return nil, nil
+		return result, nil
 	}
 	rows, err := s.q.ListWorkerTabPayloadsByUser(ctx, ownerID)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	tabIDs := make([]string, 0, len(rows))
 	payloads := make([]*leapmuxv1.TabPayload, 0, len(rows))
 	for _, r := range rows {
+		if r.TabID == priorityID {
+			result.priorityPresent = true
+		}
 		payload, err := decodeTabPayload(r.Payload)
-		if err != nil {
-			// One unreadable row must not cost the client every other tab's
-			// payload, so it is skipped and the rest replay.
-			slog.Warn("tab payload snapshot: decode failed", "tab_id", r.TabID, "error", err)
+		var kind leapmuxv1.TabType
+		if err == nil {
+			kind, err = tabPayloadType(payload)
+		}
+		if err != nil || int64(kind) != r.TabType {
+			if allowed == nil || allowed(leapmuxv1.TabType(r.TabType)) {
+				result.incomplete = true
+			}
+			continue
+		}
+		if allowed != nil && !allowed(kind) {
 			continue
 		}
 		tabIDs = append(tabIDs, r.TabID)
@@ -586,13 +609,14 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 	}
 	details, err := s.viewerDetails(ctx, owner, payloads...)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	out := make([]*leapmuxv1.WorkerStateUpdate, len(payloads))
 	for i, payload := range payloads {
 		out[i] = tabPayloadRegisteredUpdate(tabIDs[i], payload, details.artifact(payload), details.group(payload))
 	}
-	return out, nil
+	result.updates = out
+	return result, nil
 }
 
 // RegisterTabPayloadParams is the input shape for Register. Payload.WorkingDir

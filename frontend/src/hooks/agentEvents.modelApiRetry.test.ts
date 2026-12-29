@@ -49,6 +49,7 @@ function retryStores() {
   installTestLayoutBridge({ workspaceId: WORKSPACE_ID })
   const stores = {
     ...createTestTabStores(WORKSPACE_ID),
+    visibleKeyForTile: () => null,
     agentSessionStore: createAgentSessionStore(),
     chatStore: createChatStore(),
     controlStore: createControlStore(),

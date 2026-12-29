@@ -33,6 +33,7 @@ function deps(over: {
   return {
     metadata,
     selection,
+    visibleKeyForTile: () => null,
     getActiveWorkspaceId: () => 'ws-1',
     view: {
       getTerminalTab: () => undefined,
@@ -53,6 +54,18 @@ const NOTIFICATION = { title: 'build', body: 'done' } as TerminalNotification
 
 beforeEach(() => {
   notifyOs.mockReset()
+})
+
+describe('handleTerminalNotification', () => {
+  it('notifies for a selected terminal in a hidden tile', () => {
+    const d = deps()
+    d.selection.activeKeyForTile = () => '2:t'
+    handleTerminalNotification('t', NOTIFICATION, {
+      ...d,
+      view: { getTerminalTab: () => ({ tileId: 'hidden', workspaceId: 'ws-1' }) },
+    })
+    expect(notifyOs).toHaveBeenCalledOnce()
+  })
 })
 
 describe('handleTerminalNotification for a quake terminal', () => {

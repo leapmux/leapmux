@@ -1987,6 +1987,20 @@ async fn close_channel_relay(
     Ok(())
 }
 
+fn user_events_relay_request(
+    relay_id: u64,
+    workspace_ids: Vec<String>,
+    client_id: Option<String>,
+    layout_sync: Option<String>,
+) -> proto::OpenUserEventsRelayRequest {
+    proto::OpenUserEventsRelayRequest {
+        relay_id,
+        workspace_ids,
+        client_id,
+        layout_sync,
+    }
+}
+
 #[tauri::command]
 async fn open_userevents_relay(
     shell: State<'_, Arc<DesktopShell>>,
@@ -1994,6 +2008,7 @@ async fn open_userevents_relay(
     relay_id: u64,
     workspace_ids: Vec<String>,
     client_id: Option<String>,
+    layout_sync: Option<String>,
 ) -> Result<(), String> {
     if slots.user_events.is_accepted(relay_id) {
         return Ok(());
@@ -2003,11 +2018,7 @@ async fn open_userevents_relay(
         .open(
             relay_id,
             shell.send_request_async(proto::request::Method::OpenUserEventsRelay(
-                proto::OpenUserEventsRelayRequest {
-                    relay_id,
-                    workspace_ids,
-                    client_id,
-                },
+                user_events_relay_request(relay_id, workspace_ids, client_id, layout_sync),
             )),
             shell.send_request_async(proto::request::Method::CloseUserEventsRelay(
                 proto::CloseUserEventsRelayRequest { relay_id },
@@ -3720,6 +3731,15 @@ mod tests {
     // moved to windows_impl, so this import is unix-only now.
     #[cfg(unix)]
     use std::time::SystemTime;
+
+    #[test]
+    fn relay_carries_the_layout_sync_request() {
+        for value in ["full".to_owned(), "T".repeat(48)] {
+            let request = user_events_relay_request(7, vec![], None, Some(value.clone()));
+            assert_eq!(request.layout_sync.as_deref(), Some(value.as_str()));
+            assert_eq!(request.relay_id, 7);
+        }
+    }
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 

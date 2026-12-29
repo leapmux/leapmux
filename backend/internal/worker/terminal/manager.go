@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/quartz"
@@ -161,11 +162,12 @@ const defaultReadDrainGrace = 2 * time.Second
 // terminalRegistration owns one physical incarnation and its metadata. It stays
 // in draining until its reader and exit handler return, even after removal or replacement.
 type terminalRegistration struct {
-	id       string
-	shellID  string
-	terminal *Terminal
-	meta     TerminalMeta
-	done     chan struct{}
+	id            string
+	shellID       string
+	outputSettled atomic.Bool
+	terminal      *Terminal
+	meta          TerminalMeta
+	done          chan struct{}
 }
 
 func (r *terminalRegistration) waitForPublishers(canceled <-chan struct{}) bool {
@@ -391,6 +393,8 @@ func (m *Manager) watchTerminalExit(registration *terminalRegistration, exitFn E
 		}
 		if exitFn != nil {
 			exitFn(id, exitCode)
+		} else {
+			registration.outputSettled.Store(true)
 		}
 		close(registration.done)
 		if !readDrained {
@@ -641,8 +645,10 @@ type ShellStatus struct {
 	Held bool
 	// Running reports whether the shell runs.
 	Running bool
-	// InstanceID identifies the shell while it runs.
+	// InstanceID identifies the held shell, including after exit.
 	InstanceID string
+	// OutputSettled permits FULL exit delivery after the final output and notice.
+	OutputSettled bool
 	// ExitCode is the exit code of a shell that ended: -1 for a shell that a
 	// signal ended. It is zero while the shell runs.
 	ExitCode int
@@ -664,9 +670,18 @@ func (m *Manager) ShellStatus(terminalID string) ShellStatus {
 	}
 	code, exited := registration.terminal.ExitCode()
 	if exited {
-		return ShellStatus{Held: true, ExitCode: code}
+		return ShellStatus{Held: true, InstanceID: registration.shellID, ExitCode: code, OutputSettled: registration.outputSettled.Load()}
 	}
 	return ShellStatus{Held: true, Running: true, InstanceID: registration.shellID}
+}
+
+// MarkExitOutputSettled releases replayed exits only for the shell whose notice was sent.
+func (m *Manager) MarkExitOutputSettled(terminalID, shellID string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if r := m.current[terminalID]; r != nil && r.shellID == shellID && r.terminal.IsExited() {
+		r.outputSettled.Store(true)
+	}
 }
 
 // WaitForExit blocks until the terminal's exit-handler goroutine has

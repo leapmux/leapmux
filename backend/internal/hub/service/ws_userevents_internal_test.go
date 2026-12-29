@@ -87,6 +87,13 @@ func TestParseUserEventsRequest(t *testing.T) {
 		assert.Equal(t, map[string]bool{"ws1": true, "ws2": true, "ws3": true}, req.requested)
 	})
 
+	t.Run("layout sync requires one valid value and state", func(t *testing.T) {
+		t.Parallel()
+		for _, q := range []string{"layout_sync=", "layout_sync=bad", "layout_sync=full&layout_sync=full", "topics=workers&layout_sync=full"} {
+			_, err := parse(t, q)
+			assert.Error(t, err, q)
+		}
+	})
 	t.Run("valid client_id is parsed", func(t *testing.T) {
 		t.Parallel()
 		req, err := parse(t, "client_id=tab-instance-42")

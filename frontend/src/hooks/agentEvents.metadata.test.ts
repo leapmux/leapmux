@@ -17,6 +17,7 @@ describe('stored supplemental usage', () => {
       const tabs = createTestTabStores('supplemental-usage')
       const stores = {
         ...tabs,
+        visibleKeyForTile: () => null,
         agentSessionStore: createAgentSessionStore(),
         chatStore: createChatStore(),
         getActiveWorkspaceId: () => 'supplemental-usage',
@@ -77,6 +78,7 @@ describe('the cost of a result', () => {
       installTestLayoutBridge({ workspaceId: 'result-cost' })
       const stores = {
         ...createTestTabStores('result-cost'),
+        visibleKeyForTile: () => null,
         agentSessionStore: createAgentSessionStore(),
         chatStore: createChatStore(),
         getActiveWorkspaceId: () => 'result-cost',

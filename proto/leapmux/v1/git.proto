@@ -11,6 +11,9 @@ service WorkerGitService {
   rpc GetGitInfo(GetGitInfoRequest) returns (GetGitInfoResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
+  rpc ResolveCheckoutRoots(ResolveCheckoutRootsRequest) returns (ResolveCheckoutRootsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
   rpc GetGitWorkingTreeState(GetGitWorkingTreeStateRequest) returns (GetGitWorkingTreeStateResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
@@ -113,6 +116,21 @@ message GitCreateWorktree {
 message GitCreateBranch {
   string name = 1;        // Branch name to create (required)
   string base_branch = 2; // Branch to start from; empty = the current branch
+}
+
+message ResolveCheckoutRootsRequest {
+  repeated string working_dirs = 1;
+}
+
+message CheckoutRootResult {
+  string working_dir = 1;
+  GitCheckoutDiscovery discovery = 2;
+  string checkout_root = 3;
+  string error_hint = 4;
+}
+
+message ResolveCheckoutRootsResponse {
+  repeated CheckoutRootResult results = 1;
 }
 
 message GetGitInfoRequest {

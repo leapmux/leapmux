@@ -77,7 +77,7 @@ function mountConnection(initial: AgentStatus) {
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore: createAgentActivityStore(),
@@ -97,7 +97,7 @@ function mountConnection(initial: AgentStatus) {
     }),
   ], new Map([
     ['a1', 'a1'],
-  ]))
+  ]), new Map([['a1', new AbortController().signal]]))
   return {
     dispose,
     status: () => view.getAgentTab('a1')?.agentStatus,
@@ -205,7 +205,7 @@ function mountTerminalConnection(initial: TerminalStatus | undefined) {
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
       metadata,
-      selection,
+      visibleKeyForTile: (tileId: string) => selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore: createAgentActivityStore(),

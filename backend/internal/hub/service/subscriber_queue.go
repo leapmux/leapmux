@@ -38,7 +38,8 @@ type marshaledUserEvent struct {
 
 func deltaDomainsOf(evt *leapmuxv1.WatchUserEvent) syncbus.DomainMask {
 	d := evt.GetDelta()
-	if d == nil {
+	// Every compact frame establishes the base of a later patch, even in a mixed delta.
+	if d == nil || d.LayoutSync != nil {
 		return 0
 	}
 	var mask syncbus.DomainMask

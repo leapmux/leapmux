@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { LayoutCommand, LayoutCommandEnvelope } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LayoutBridge } from '~/lib/layout'
+import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import { create, fromJson, toJson } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
@@ -16,6 +16,7 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { layoutStateFromSnapshot } from '~/lib/layout'
+import { applyLayoutRecords, decodeLayoutRecords } from '~/lib/layout/layoutSync'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { generateId } from '~/lib/sync/id'
 import { emitRemoveFloatingWindow } from '~/stores/floatingWindowOps'
@@ -350,8 +351,34 @@ async function submitWindowCloseFromStore(page: Page, workspaceId: string, worke
   }
 }
 
+// Start before login so a reload can resume from any graph that this page saved.
+const closeTest = test.extend<{ layoutHistory: { layouts: LayoutBaseline[], decoded: () => Promise<void> } }>({
+  layoutHistory: async ({ page }, use) => {
+    const layouts: LayoutBaseline[] = []
+    let decoding = Promise.resolve()
+    page.on('websocket', (socket) => {
+      if (new URL(socket.url()).pathname !== WS_USER_EVENTS_ROUTE)
+        return
+      socket.on('framereceived', ({ payload }) => {
+        const event = decodeUserEventsFrame(payload)?.event
+        if (event?.case !== 'bootstrap' && event?.case !== 'delta')
+          return
+        const sync = event.value.layoutSync
+        if (!sync)
+          return
+        decoding = decoding.then(async () => {
+          const previous = layouts.findLast(layout => layout.id === sync.baseId)
+          layouts.push(applyLayoutRecords(sync, await decodeLayoutRecords(sync), sync.userId, previous))
+        })
+      })
+    })
+    await use({ layouts, decoded: () => decoding })
+    await decoding
+  },
+})
+
 for (const source of ['CLI', 'browser store'] as const) {
-  test(`commits an offline mixed window close from the ${source} in one batch and applies the viewer proof on reconnect`, async ({ page, authenticatedWorkspace, separateHubWorker, modelScript }) => {
+  closeTest(`commits an offline mixed window close from the ${source} in one batch and applies the viewer proof on reconnect`, async ({ page, layoutHistory, authenticatedWorkspace, separateHubWorker, modelScript }) => {
     const { workspaceId } = authenticatedWorkspace
     const { hubUrl, adminToken, workerId } = separateHubWorker
     const { agentId, viewerTabId, revisionId } = await openSample(page, modelScript)
@@ -386,21 +413,10 @@ for (const source of ['CLI', 'browser store'] as const) {
     }
     expect(new TextDecoder().decode((await readExactSource()).chunk)).toBe(SOURCE)
 
-    const layoutDeltas: UserSyncDelta[] = []
-    let hasInitialLayout = false
-    page.on('websocket', (socket) => {
-      if (new URL(socket.url()).pathname !== WS_USER_EVENTS_ROUTE)
-        return
-      socket.on('framereceived', ({ payload }) => {
-        const event = decodeUserEventsFrame(payload)?.event
-        if (event?.case === 'bootstrap')
-          hasInitialLayout = true
-        else if (event?.case === 'delta' && event.value.layout)
-          layoutDeltas.push(event.value)
-      })
-    })
+    const { layouts, decoded } = layoutHistory
+    const initial = layouts.length
     await page.reload()
-    await expect.poll(() => hasInitialLayout).toBe(true)
+    await expect.poll(() => layouts.length).toBeGreaterThan(initial)
     await expect(frame).toBeVisible()
     await withCleanup(async () => {
       await stopWorker(separateHubWorker)
@@ -417,9 +433,9 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(frame).toBeVisible()
       await expect(tabById(page, agentId)).toBeVisible()
       await expect(tabById(page, viewerTabId)).toBeVisible()
-      const deltaClosesViewer = (d: UserSyncDelta) =>
-        d.layout !== undefined && !d.layout.tabs.some(t => t.tab?.tabId === viewerTabId)
-      expect(layoutDeltas.filter(deltaClosesViewer)).toHaveLength(0)
+      await decoded()
+      const deltaClosesViewer = (d: LayoutBaseline, index: number) => index >= initial && !!layouts[index - 1]?.state.tabs[viewerTabId] && !d.state.tabs[viewerTabId]
+      expect(layouts.filter(deltaClosesViewer)).toHaveLength(0)
 
       if (source === 'CLI')
         await runCLI(cli, argv)
@@ -428,10 +444,11 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(frame).toHaveCount(0)
       await expect(tabById(page, agentId)).toHaveCount(0)
       await expect(tabById(page, viewerTabId)).toHaveCount(0)
-      const commits = layoutDeltas.filter(deltaClosesViewer)
+      await decoded()
+      const commits = layouts.filter(deltaClosesViewer)
       expect(commits).toHaveLength(1)
-      expect(commits[0]?.layout?.tabs.some(t => t.tab?.tabId === agentId)).toBe(false)
-      expect(commits[0]?.layout?.floatingWindows.some(fw => fw.windowId === window.id)).toBe(false)
+      expect(commits[0]?.state.tabs[agentId]).toBeUndefined()
+      expect(commits[0]?.state.floatingWindows[window.id]).toBeUndefined()
       await restartWorker(separateHubWorker)
       await retryUntilPass(async () => {
         const session = await getTestChannel(hubUrl, adminToken)

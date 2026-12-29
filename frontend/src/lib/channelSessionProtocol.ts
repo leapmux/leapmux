@@ -1,6 +1,6 @@
 import type { ChannelErrorSource } from './channelError'
 import type { WorkerKeyBundle } from './workerKeyBundle'
-import type { ChannelMessageFlags, EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import type { ChannelMessageFlags, EncryptionMode, InnerRpcResponse, InnerStreamMessage } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
 import { formatErrorMessage } from './errors'
 
@@ -120,8 +120,10 @@ export interface RequestFailedEvent { type: 'requestFailed', requestId: number, 
 /** One framed ChannelMessage to put on the WebSocket, in the order of the events. */
 export interface WireEvent { type: 'wire', channelId: string, frame: Uint8Array }
 
-/** A complete, decrypted InnerMessage envelope of a response or a stream message. */
-export interface DeliverEvent { type: 'deliver', channelId: string, correlationId: number, plaintext: Uint8Array }
+export type ChannelDelivery = { case: 'response', value: InnerRpcResponse } | { case: 'stream', value: InnerStreamMessage }
+
+/** The session worker validates and decodes the envelope before delivery. */
+export interface DeliverEvent { type: 'deliver', channelId: string, correlationId: number, delivery: ChannelDelivery }
 
 /** An inbound chunked message of `correlationId` broke a reassembly limit. */
 export interface ReassemblyFailedEvent { type: 'reassemblyFailed', channelId: string, correlationId: number, message: string }

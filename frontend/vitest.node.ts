@@ -357,6 +357,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/keyedSeq.test.ts',
   'src/lib/languageMap.test.ts',
   'src/lib/languages.test.ts',
+  'src/lib/layout/layoutSync.test.ts',
   'src/lib/layout/reducer.test.ts',
   'src/lib/layout/renderTree.test.ts',
   'src/lib/lexorank.test.ts',
@@ -608,6 +609,7 @@ export const NODE_SHARED_TEST_FILES = [
   'tests/e2e/helpers/process.test.ts',
   'tests/e2e/helpers/processExecutable.test.ts',
   'tests/e2e/helpers/processOutputLines.test.ts',
+  'tests/e2e/helpers/protocolMetrics.test.ts',
   'tests/e2e/helpers/providerToolCalls.test.ts',
   'tests/e2e/helpers/qoderEnvironment.test.ts',
   'tests/e2e/helpers/qoderSurface.test.ts',
@@ -672,6 +674,7 @@ export const NODE_SHARED_TEST_FILES = [
 // Node tests that mutate module mocks, environment variables, process state,
 // or global registries and therefore keep per-file isolation.
 export const NODE_ISOLATED_TEST_FILES = [
+  'src/components/shell/fileTabCheckout.test.ts',
   'playwright.config.test.ts',
   'scripts/e2eCommand.test.ts',
   'scripts/e2eCommandProcess.test.ts',

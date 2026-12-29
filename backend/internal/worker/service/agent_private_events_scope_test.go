@@ -607,3 +607,110 @@ func TestArtifactPrivateStreamSendsReadyAfterRegistrationAndRetriesOverflow(t *t
 	}
 	require.Equal(t, []string{"stream-viewer"}, bootstrapped)
 }
+
+func TestPrivateBatchScope(t *testing.T) {
+	t.Parallel()
+	for _, filtered := range []bool{false, true} {
+		t.Run(map[bool]string{true: "filter", false: "scope"}[filtered], func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher, _ := setupTestService(t)
+			seedAgent(t, svc, "excluded")
+			seedTerminal(t, svc, "eligible")
+			caller := channel.Caller{UserID: userid.MustNew("user-1"), Scopes: mustScopes("worker:read terminal:read")}
+			if filtered {
+				caller.Scopes = mustScopes("worker:read terminal:read agent:read")
+			}
+			req := &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true, PriorityTabId: "excluded"}
+			if filtered {
+				req.AgentIds = []string{"different"}
+			}
+			events := privateBootstrapFrames(t, dispatcher, caller, req)
+			found := false
+			for _, evt := range events[:len(events)-1] {
+				batch := evt.GetStateBatch()
+				require.NotNil(t, batch)
+				assert.Empty(t, batch.Catalogs)
+				for _, u := range batch.Updates {
+					assert.Nil(t, u.GetAgentState())
+					assert.Nil(t, u.GetAgentControls())
+					if u.GetTerminalState().GetTerminalId() == "eligible" {
+						found = true
+					}
+				}
+			}
+			assert.True(t, found)
+		})
+	}
+}
+
+type privateBootstrapWriter struct {
+	*testResponseWriter
+	cancel context.CancelFunc
+	events []*leapmuxv1.WorkerPrivateEvent
+}
+
+func (w *privateBootstrapWriter) SendStream(ctx context.Context, frame *leapmuxv1.InnerStreamMessage) error {
+	if err := w.testResponseWriter.SendStream(ctx, frame); err != nil {
+		return err
+	}
+	if frame.GetEnd() {
+		return nil
+	}
+	var event leapmuxv1.WorkerPrivateEvent
+	if err := proto.Unmarshal(frame.GetPayload(), &event); err != nil {
+		return err
+	}
+	w.events = append(w.events, &event)
+	// Cancellation before SendStream accepts the barrier invalidates its checkpoint.
+	if event.GetStateUpdate().GetBootstrapComplete() != nil {
+		w.cancel()
+	}
+	return nil
+}
+
+func privateBootstrapFrames(t *testing.T, dispatcher testRPCDispatcher, caller channel.Caller, req *leapmuxv1.WatchWorkerPrivateEventsRequest) []*leapmuxv1.WorkerPrivateEvent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	defer cancel()
+	payload, err := proto.Marshal(req)
+	require.NoError(t, err)
+	writer := &privateBootstrapWriter{testResponseWriter: newTestWriter(), cancel: cancel}
+	dispatchTestRequest(dispatcher, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, Payload: payload}, writer)
+	events := writer.events
+	require.NotEmpty(t, events)
+	require.NotNil(t, events[len(events)-1].GetStateUpdate().GetBootstrapComplete())
+	return events
+}
+
+func TestPrivatePayloadPermissions(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	owner := userid.MustNew("user-1")
+	ctx := t.Context()
+	require.NoError(t, svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: owner.String(), TabID: "file", Payload: filePayloadFor("/repo/file")}))
+	read := func(grant string, wantIncomplete bool) {
+		t.Helper()
+		caller := channel.NewCaller(owner, mustScopes(grant))
+		caller.ChannelLifetime = channel.NewChannelLifetime(ctx)
+		events := privateBootstrapFrames(t, dispatcher, caller, &leapmuxv1.WatchWorkerPrivateEventsRequest{BatchSnapshot: true, ClientId: "reader"})
+		var ids []string
+		for _, e := range events {
+			for _, u := range e.GetStateBatch().GetUpdates() {
+				if r := u.GetTabPayloadRegistered(); r != nil {
+					ids = append(ids, r.TabId)
+				}
+			}
+		}
+		assert.Equal(t, []string{"file"}, ids)
+		barrier := events[len(events)-1].GetStateUpdate().GetBootstrapComplete()
+		assert.Equal(t, wantIncomplete, barrier.PayloadsIncomplete)
+		if wantIncomplete {
+			assert.Empty(t, barrier.CheckpointId)
+		}
+	}
+	const files = "worker:read file:read"
+	read(files, false)
+	putBrokenPayload(t, svc.Queries, "hidden", leapmuxv1.TabType_TAB_TYPE_BROWSER, []byte{0xff})
+	read(files, false)
+	read(files+" browser:read", true)
+}

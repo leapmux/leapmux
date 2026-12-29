@@ -3,7 +3,11 @@ import type {
   WatchRejection,
   WatchTerminalEntry,
 } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { Tab } from '~/stores/tab.types'
+import type { TabSelectionStore } from '~/stores/tabSelection.store'
+import type { TabView } from '~/stores/tabView'
+import { createMemo } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
@@ -26,6 +30,40 @@ export interface WatchPlan {
   agentReplayIdentities?: ReadonlyMap<string, string>
 }
 
+interface TileDisplay {
+  drafts?: Pick<DraftTabStore, 'displayedItem'> | undefined
+  selection: Pick<TabSelectionStore, 'activeTabForTile'>
+  view: Pick<TabView, 'forTile'>
+}
+
+export function resolveDisplayedTileItem(tileId: string, { selection, drafts, view }: TileDisplay) {
+  const active = selection.activeTabForTile(tileId)
+  return drafts?.displayedItem(tileId, active, view.forTile(tileId))
+    ?? (active ? { kind: 'crdt' as const, tab: active } : undefined)
+}
+
+export function createVisibleTileSelection(opts: TileDisplay & {
+  isMobileLayout: () => boolean
+  layoutStore: { focusedTileId: () => string, getAllTileIds: () => readonly string[] }
+  floatingTileIds: () => readonly string[]
+}) {
+  const keys = createMemo(() => {
+    const tiles = opts.isMobileLayout()
+      ? [opts.layoutStore.focusedTileId()]
+      : [...opts.layoutStore.getAllTileIds(), ...opts.floatingTileIds()]
+    const result = new Map<string, string>()
+    for (const tileId of tiles) {
+      const item = resolveDisplayedTileItem(tileId, opts)
+      if (item?.kind === 'crdt')
+        result.set(tileId, `${item.tab.type}:${item.tab.id}`)
+    }
+    return result
+  })
+  return function visibleKeyForTile(tileId: string): string | null {
+    return keys().get(tileId) ?? null
+  }
+}
+
 /**
  * Require the active workspace and the active tab in its placed tile.
  * Each visible tile receives FULL content in a split layout.
@@ -36,13 +74,13 @@ export interface WatchPlan {
 export function isTabOnScreen(
   tab: { tileId?: string | undefined, workspaceId?: string | undefined, type: TabType, id: string } | undefined,
   activeWorkspaceId: string | null,
-  activeKeyForTile: (tileId: string) => string | null,
+  visibleKeyForTile: (tileId: string) => string | null,
 ): boolean {
   if (!tab || !tab.tileId)
     return false
   if (!activeWorkspaceId || tab.workspaceId !== activeWorkspaceId)
     return false
-  return activeKeyForTile(tab.tileId) === `${tab.type}:${tab.id}`
+  return visibleKeyForTile(tab.tileId) === `${tab.type}:${tab.id}`
 }
 
 /**
@@ -104,7 +142,7 @@ export interface BuildWatchPlansOpts {
 export function buildWatchPlans(
   tabs: readonly Tab[],
   activeWorkspaceId: string | null,
-  activeKeyForTile: (tileId: string) => string | null,
+  visibleKeyForTile: (tileId: string) => string | null,
   opts: BuildWatchPlansOpts = {},
 ): Map<string, WatchPlan> {
   const {
@@ -123,7 +161,7 @@ export function buildWatchPlans(
       continue
     if (!tab.workerId || !tab.tileId)
       continue
-    if (!isTabOnScreen(tab, activeWorkspaceId, activeKeyForTile))
+    if (!isTabOnScreen(tab, activeWorkspaceId, visibleKeyForTile))
       continue
     const workerId = tab.workerId
     let plan = plans.get(workerId)

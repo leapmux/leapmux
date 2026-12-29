@@ -35,6 +35,7 @@ import {
   UserSyncDeltaSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import {
+  flushStorageWrites,
   KEY_LAYOUT_RELOAD,
   KEY_PENDING_PIN_COMMANDS,
   localStorageGet,
@@ -47,8 +48,10 @@ import {
   storageAccountFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
-import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
+import { getLayoutBridge, layoutStateFromSnapshot, setLayoutBridge } from '~/lib/layout'
+import { handOffLayoutCheckpoint, loadLayoutCheckpoint, saveLayoutCheckpoint } from '~/lib/layout/layoutCheckpoint'
 import { resetTabInstanceIdForTest } from '~/lib/sync/clientId'
+import { rehydrateTestStorageAccount, useTestStorage } from '~/test-support/persistentStorage'
 import { rejectionLabel, useLayoutRuntime } from './useLayoutRuntime'
 
 const warnToastSpy = vi.fn()
@@ -734,6 +737,24 @@ describe('useLayoutRuntime', () => {
       await commitP
       await barrierP
       expect(barrierResolved).toBe(true)
+      const committed = runtime.confirmedLayoutState()!
+      expect(committed.nodes['child-b']).toBeDefined()
+      const before = { id: 'A'.repeat(48), state: layoutStateFromSnapshot(makeSnapshot({ rev: 10n })) }
+      runtime.layoutStream.accept(before)
+      // A reconnect can confirm a base from before the HTTP receipt.
+      // The outer revision may already include unrelated account updates.
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, { rev: 99n, userId: USER_ID }), before)
+      expect(runtime.confirmedLayoutState()).toBe(committed)
+      const intermediate = { id: 'B'.repeat(48), state: before.state }
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, { rev: 99n }), intermediate)
+      runtime.layoutStream.accept(intermediate)
+      expect(runtime.layoutStream.current()).toBe(intermediate)
+      expect(runtime.confirmedLayoutState()).toBe(committed)
+      const caughtUp = { id: 'C'.repeat(48), state: { ...committed, rev: 11n } }
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, { rev: 99n, ackedClientSeqs: { layout: sentSeq } }), caughtUp)
+      runtime.layoutStream.accept(caughtUp)
+      expect(runtime.confirmedLayoutState()?.rev).toBe(11n)
+      expect(runtime.confirmedLayoutState()?.nodes['child-b']).toBeDefined()
 
       dispose()
     })
@@ -1119,6 +1140,32 @@ describe('useLayoutRuntime', () => {
       await flushMicrotasks()
       expect(warnToastSpy).toHaveBeenCalledWith('The layout change could not reach the Hub. Try again.')
 
+      dispose()
+    })
+  })
+})
+
+describe('layout checkpoint authorization', () => {
+  useTestStorage()
+
+  it('keeps an unconfirmed workspace invisible and replaces it after revocation', async () => {
+    await rehydrateTestStorageAccount(ACCOUNT)
+    const initial = { id: 'T'.repeat(48), state: layoutStateFromSnapshot(makeSnapshot()) }
+    saveLayoutCheckpoint(ACCOUNT, initial)
+    await flushStorageWrites()
+    handOffLayoutCheckpoint(await loadLayoutCheckpoint(ACCOUNT))
+    createRoot((dispose) => {
+      const runtime = useLayoutRuntime({ storageAccount: () => ACCOUNT, onAccountEnd: () => () => {}, getWorkspaceId: () => '' })
+      expect(runtime.layoutStream.current()).toEqual(initial)
+      expect(runtime.projection()).toBeNull()
+      const replacement = {
+        id: 'A'.repeat(48),
+        state: layoutStateFromSnapshot(create(LayoutStateSnapshotSchema, { userId: USER_ID, rev: 2n })),
+      }
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId: USER_ID }), replacement)
+      runtime.layoutStream.accept(replacement)
+      expect(runtime.layoutState()?.workspaces).toEqual({})
+      expect(runtime.layoutStream.current()).toBe(replacement)
       dispose()
     })
   })

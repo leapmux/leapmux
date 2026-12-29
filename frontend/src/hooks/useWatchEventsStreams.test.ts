@@ -65,6 +65,7 @@ function watchAgentState(entry: Pick<WatchAgentEntry, 'agentId' | 'replayId'>) {
 function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaChannel>[1]): FakeHandle {
   let requestId = initialId
   const requests = new Map<bigint, WatchEventsRequest>()
+  let terminalIds: string[] = []
   let registered = new Map<string, { agentId: string, replayId: bigint }>()
   if (opening)
     requests.set(initialId, create(WatchEventsRequestSchema, opening))
@@ -84,6 +85,10 @@ function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaCh
       if (resp.event.case === 'updateAck' && !Object.hasOwn(resp.event.value, 'agentStates')) {
         const ack = resp.event.value
         const applied = requests.get(ack.updateId)
+        if (applied && !ack.rejectedTerminals.some(entry => entry.reason === WatchRejectionReason.LOOKUP_FAILED)) {
+          const refused = new Set(ack.rejectedTerminals.map(entry => entry.entityId))
+          terminalIds = applied.terminals.map(entry => entry.terminalId).filter(id => !refused.has(id))
+        }
         // Model the Worker registry. A failed agent lookup keeps its prior state.
         if (applied && !ack.rejectedAgents.some(entry => entry.reason === WatchRejectionReason.LOOKUP_FAILED)) {
           const refused = new Set(ack.rejectedAgents.map(entry => entry.entityId))
@@ -100,6 +105,7 @@ function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaCh
             case: 'updateAck',
             value: {
               ...ack,
+              terminalIds,
               agentStates: [
                 ...registered.values(),
               ].map(watchAgentState),
@@ -153,30 +159,53 @@ describe('useWatchEventsStreams', () => {
     await Promise.resolve()
   }
 
-  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onHandleRetired' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
+  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onTerminalInterestChanged' | 'onHandleRetired' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
     return createRoot((dispose) => {
       disposeRoot = dispose
       const harness = installTestLayoutBridge({ workspaceId: WS })
       const stores = createTestTabStores(WS)
       const plans = createMemo(plansFn)
       const hook = useWatchEventsStreams({
+        ...opts,
         view: stores.view,
         plans,
         onEvent: opts.onEvent ?? (() => {}),
-        ...(opts.onHandleRetired
-          ? { onHandleRetired: opts.onHandleRetired }
-          : {}),
         onPromoted: opts.onPromoted ?? (() => {}),
-        ...(opts.onReplayRequested
-          ? { onReplayRequested: opts.onReplayRequested }
-          : {}),
-        ...(opts.onReplayRetired
-          ? { onReplayRetired: opts.onReplayRetired }
-          : {}),
       })
       return { harness, stores, dispose, hook }
     })
   }
+
+  it('retains possible terminals until the newest acknowledgment reports the actual set', async () => {
+    const [terminal, select] = createSignal('X')
+    let interest: string[] = []
+    mount(() => new Map([['w1', {
+      agents: [],
+      terminals: create(WatchEventsRequestSchema, { terminals: [{ terminalId: terminal() }] }).terminals,
+      terminalResync: new Set<string>(),
+    }]]), { onTerminalInterestChanged: (_, ids) => { interest = [...ids] } })
+    await flush()
+    const h = handles[0]!
+    const ack = (updateId: bigint, terminalIds: string[], failed = false) => h._emit(create(WatchEventsResponseSchema, {
+      event: { case: 'updateAck', value: {
+        updateId,
+        terminalIds,
+        rejectedTerminals: failed ? [{ entityId: 'Z', reason: WatchRejectionReason.LOOKUP_FAILED }] : [],
+      } },
+    }))
+    ack(h._requestId(), ['X'])
+    select('Y')
+    await flush()
+    const y = h._requestId()
+    select('Z')
+    await flush()
+    ack(y, ['Y'])
+    expect(interest).toEqual(['X', 'Y', 'Z'])
+    ack(h._requestId(), ['Y'], true)
+    expect(interest).toEqual(['Y'])
+    h._end()
+    expect(interest).toEqual([])
+  })
 
   function identityPlans(identity: string, cursorSeq = 7n): Map<string, WatchPlan> {
     return new Map([
@@ -575,7 +604,7 @@ describe('useWatchEventsStreams', () => {
     expect(entry.cursorSeq).toBe(17n)
     expect(requested).toHaveBeenCalledWith('w1', request.updateId, [
       expect.objectContaining({ agentId: 'a1', cursorSeq: entry.cursorSeq, replay: WatchReplayMode.AFTER_CURSOR_OR_NONE }),
-    ], new Map())
+    ], new Map(), new Map([['a1', expect.any(AbortSignal)]]))
   })
 
   it('requests promotion replay before the update reaches the transport', async () => {
@@ -1063,7 +1092,7 @@ describe('useWatchEventsStreams', () => {
     expect(requested).toHaveBeenCalledTimes(2)
     expect(requested).toHaveBeenLastCalledWith('w1', handles[0]!._requestId(), [
       expect.objectContaining({ agentId: 'a1' }),
-    ], new Map())
+    ], new Map(), new Map([['a1', expect.any(AbortSignal)]]))
   })
 
   it.each([

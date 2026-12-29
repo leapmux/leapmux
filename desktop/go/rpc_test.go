@@ -1823,7 +1823,7 @@ func TestRPCSession_OpenUserEventsRelay_ValidatesClientID(t *testing.T) {
 			OpenUserEventsRelay: &desktoppb.OpenUserEventsRelayRequest{
 				RelayId:      2,
 				WorkspaceIds: []string{"ws-1"},
-				ClientId:     new("tab-inst-2"),
+				ClientId:     new("tab-inst-2"), LayoutSync: new("full"),
 			},
 		},
 	}, nil)

@@ -103,7 +103,7 @@ export interface ChannelStream<I extends DescMessage, O extends DescMessage> {
    * does not decode never reaches this listener: it ends the stream through
    * `onError`, and the stream's owner reconnects.
    */
-  onMessage: (cb: (msg: MessageShape<O>) => void) => void
+  onMessage: (cb: (msg: MessageShape<O>, payloadBytes: number) => void) => void
   onEnd: (cb: () => void) => void
   onError: (cb: (err: Error) => void) => void
   /** Revise the open stream. Encodes `req` with the method's input schema. */
@@ -248,7 +248,7 @@ export class ChannelManager {
     this.sessionClient = new ChannelSessionClient({
       spawn: opts.spawnSessionWorker,
       onWire: (channelId, frame) => this.sendFrame(channelId, frame),
-      onDeliver: (channelId, correlationId, plaintext) => this.inbound.deliver(channelId, correlationId, plaintext),
+      onDeliver: (channelId, correlationId, delivery) => this.inbound.deliver(channelId, correlationId, delivery),
       onReassemblyFailed: (channelId, correlationId, message) => this.inbound.reassemblyFailed(channelId, correlationId, message),
       onSessionEnded: (channelId, reason) => {
         // The channel may be closed already: closeChannel then does nothing.
@@ -671,7 +671,7 @@ export class ChannelManager {
         throw err
     }
 
-    const deliverDecoded = (payload: Uint8Array, deliver: (msg: MessageShape<O>) => void): void => {
+    const deliverDecoded = (payload: Uint8Array, deliver: (msg: MessageShape<O>, payloadBytes: number) => void): void => {
       let msg: MessageShape<O>
       try {
         msg = fromBinary(method.output, payload)
@@ -693,7 +693,7 @@ export class ChannelManager {
           bytes: payload.byteLength,
         })
       }
-      deliver(msg)
+      deliver(msg, payload.byteLength)
     }
 
     return {

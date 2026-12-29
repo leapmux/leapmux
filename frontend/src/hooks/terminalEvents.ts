@@ -8,10 +8,13 @@
  * `TerminalSignalEvent`. Worker-authoritative `tab_attention` owns badges.
  */
 import type { TerminalNotification, TerminalStatusChange } from '~/generated/proto/leapmux/v1/terminal_pb'
+import type { TerminalStateLevel } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
+import type { TabView } from '~/stores/tabView'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { isTabOnScreen } from '~/hooks/watchPlan'
@@ -23,11 +26,9 @@ import { recordTabAttentionEvent } from '~/stores/tabMetadata.store'
 /**
  * The metadata half of a terminal TAB's exit, in one place.
  *
- * `applyShellExit` in `useWorkspaceConnection` is the one exit transition, and
- * it calls this for every terminal that is not a quake terminal. The three
- * fields are load-bearing together: `patch` skips undefined, so clearing
- * `startupMessage` explicitly prevents a terminal that died during startup from
- * keeping its phase label on restart.
+ * Both the ordered FULL exit and release of deferred interest use this
+ * transition for a workspace terminal. Clear the restart ID and startup
+ * message explicitly because the metadata store skips undefined fields.
  *
  * Attention badges come from Worker-authoritative `tab_attention` on Option 1b,
  * so this helper writes only the lifecycle status fields.
@@ -38,6 +39,7 @@ export function markTerminalExited(
 ): void {
   metadata.patchLiveStatus(terminalId, {
     terminalStatus: TerminalStatus.EXITED,
+    shellInstanceId: '',
     startupMessage: '',
     contentReady: true,
   })
@@ -116,16 +118,8 @@ export function applyTerminalStatusChange(
   }
 }
 
-function isWorkspaceActiveTerminal(
-  terminalId: string,
-  selection: TabSelectionStore,
-  getActiveWorkspaceId: () => string | null,
-  // `getTerminalTab` returns a TerminalTab whose optional fields may be
-  // explicitly undefined (the proto convention), so the view param admits it.
-  view?: { getTerminalTab: (id: string) => { tileId?: string | undefined, workspaceId?: string | undefined } | undefined },
-  isDetachedOnScreen?: (terminalId: string) => boolean,
-  isTileCoveredByDraft?: (tileId: string) => boolean,
-): boolean {
+function isWorkspaceActiveTerminal(terminalId: string, deps: TerminalBadgeDeps): boolean {
+  const { selection, getActiveWorkspaceId, view, isDetachedOnScreen, visibleKeyForTile } = deps
   // Asked FIRST, because a quake terminal has no tile and would otherwise
   // fall to the workspace-key branch below, which can never match an id that is
   // not a tab -- so an OPEN, focused quake panel would count as off-screen and
@@ -145,9 +139,7 @@ function isWorkspaceActiveTerminal(
         id: terminalId,
       },
       getActiveWorkspaceId(),
-      tileId => (isTileCoveredByDraft?.(tileId)
-        ? null
-        : selection.activeKeyForTile(tileId)),
+      visibleKeyForTile,
     )
   }
   // No tile placement yet — fall back to the workspace-active key.
@@ -159,7 +151,7 @@ export interface TerminalBadgeDeps {
   selection: TabSelectionStore
   getActiveWorkspaceId: () => string | null
   view?: { getTerminalTab: (id: string) => { tileId?: string | undefined, workspaceId?: string | undefined } | undefined }
-  isTileCoveredByDraft?: (tileId: string) => boolean
+  visibleKeyForTile: (tileId: string) => string | null
   /**
    * Whether a terminal with no tab is on screen: the quake shell behind an open
    * panel whose working directory the focused tab shares.
@@ -203,7 +195,7 @@ export function handleTerminalBell(terminalId: string, deps: TerminalBadgeDeps):
     return
   if (deps.allowOsNotification && !deps.allowOsNotification(ownerTabId))
     return
-  if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
+  if (isWorkspaceActiveTerminal(terminalId, deps))
     return
   recordTabAttentionEvent(deps.metadata, ownerTabId, {
     kind: 'activity',
@@ -225,7 +217,7 @@ export function handleTerminalNotification(
   deps: TerminalBadgeDeps,
 ): void {
   // Skip the desktop notification when the user is already looking at this tab.
-  if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
+  if (isWorkspaceActiveTerminal(terminalId, deps))
     return
   const badgeTabId = terminalBadgeTabId(terminalId, deps)
   if (deps.allowOsNotification && !deps.allowOsNotification(badgeTabId))
@@ -250,4 +242,99 @@ export function handleTerminalNotification(
         }
       : {}),
   })
+}
+
+// A FULL exit proves that this shell's last bytes reached the client. Private
+// levels identify the current shell, but can precede those bytes on the wire.
+interface TerminalDelivery {
+  deferred?: { shell: string, quake: boolean }
+  drained?: string
+}
+
+export function createTerminalWatchInterest({ metadata, view, quakeStore }: {
+  metadata: TabMetadataStore
+  view: TabView
+  quakeStore: QuakeTerminalStore
+}) {
+  const workers = new Map<string, Map<string, TerminalDelivery>>()
+
+  function applyShellExit(workerId: string, id: string, quake: boolean) {
+    if (quake) {
+      if (quakeStore.entryForTerminal(id)?.workerId === workerId)
+        quakeStore.handleShellExit(id)
+    }
+    else if (view.getTerminalTab(id)?.workerId === workerId && metadata.get(id)?.terminalStatus !== TerminalStatus.EXITED) {
+      markTerminalExited(metadata, id)
+    }
+  }
+
+  function onTerminalInterestChanged(workerId: string, ids: ReadonlySet<string>) {
+    const previous = workers.get(workerId)
+    const current = new Map<string, TerminalDelivery>()
+    for (const id of ids)
+      current.set(id, previous?.get(id) ?? {})
+    if (current.size)
+      workers.set(workerId, current)
+    else
+      workers.delete(workerId)
+    for (const [id, state] of previous ?? []) {
+      if (!ids.has(id) && state.deferred)
+        applyShellExit(workerId, id, state.deferred.quake)
+    }
+  }
+
+  function resetTerminal(workerId: string, id: string) {
+    const current = workers.get(workerId)
+    if (current?.has(id))
+      current.set(id, {})
+  }
+
+  function onFullExit(workerId: string, id: string, shell: string) {
+    const current = workers.get(workerId)?.get(id)
+    const known = metadata.get(id)?.shellInstanceId
+    if (current) {
+      if (current.deferred ? current.deferred.shell !== shell : known && known !== shell) {
+        current.drained = shell
+        return
+      }
+      resetTerminal(workerId, id)
+    }
+    else if (known && known !== shell) {
+      return
+    }
+    applyShellExit(workerId, id, quakeStore.isQuakeTerminal(id))
+  }
+
+  function deferPrivateExit(workerId: string, level: TerminalStateLevel) {
+    const { terminalId: id, shellInstanceId: shell, status } = level
+    const current = workers.get(workerId)?.get(id)
+    if (!current)
+      return false
+    delete current.deferred
+    if (status !== TerminalStatus.EXITED) {
+      if (status === TerminalStatus.STARTUP_FAILED || (shell && shell !== current.drained))
+        delete current.drained
+      return false
+    }
+    if (current.drained === shell) {
+      delete current.drained
+      applyShellExit(workerId, id, level.isQuake)
+    }
+    else if (metadata.get(id)?.terminalStatus !== TerminalStatus.EXITED) {
+      current.deferred = { shell, quake: level.isQuake }
+    }
+    return true
+  }
+
+  function resetPrivate(workerId: string) {
+    for (const state of workers.get(workerId)?.values() ?? [])
+      delete state.deferred
+  }
+
+  function resetBoot(workerId: string) {
+    for (const state of workers.get(workerId)?.values() ?? [])
+      delete state.drained
+  }
+
+  return { onTerminalInterestChanged, onFullExit, deferPrivateExit, resetTerminal, resetPrivate, resetBoot, clear: () => workers.clear() }
 }

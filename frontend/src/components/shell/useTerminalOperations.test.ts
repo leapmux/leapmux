@@ -1305,6 +1305,7 @@ describe('terminal bell via watch events', () => {
     add('term-2')
     selection.setActiveById(TabType.TERMINAL, 'term-2')
     handleTerminalBell('term-1', {
+      visibleKeyForTile: tileId => selection.activeKeyForTile(tileId),
       metadata,
       selection,
       getActiveWorkspaceId: () => 'ws-1',

@@ -7,6 +7,7 @@
  * See https://github.com/leapmux/leapmux/issues/292.
  */
 import type { ChannelSession, SessionChannel } from './channelSession'
+import type { ChannelDelivery } from './channelSessionProtocol'
 import { fromBinary } from '@bufbuild/protobuf'
 import { ChannelMessageFlags, InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
@@ -27,7 +28,7 @@ export const MAX_SAFE_CORRELATION_ID = BigInt(Number.MAX_SAFE_INTEGER)
 export interface ChannelSessionInboundDeps {
   session: ChannelSession
   /** Hand a complete response or stream message of `correlationId` to the main thread. */
-  postDeliver: (ch: SessionChannel, correlationId: number, plaintext: Uint8Array) => void
+  postDeliver: (ch: SessionChannel, correlationId: number, delivery: ChannelDelivery) => void
   /** Tell the main thread that the inbound message of `correlationId` broke a reassembly limit. */
   postReassemblyFailed: (ch: SessionChannel, correlationId: number, message: string) => void
   /** End the session (see ChannelSessionDeps.endSession). */
@@ -138,7 +139,7 @@ export class ChannelSessionInbound {
     switch (envelope.kind.case) {
       case 'response':
       case 'stream':
-        this.deps.postDeliver(ch, correlationId, plaintext)
+        this.deps.postDeliver(ch, correlationId, envelope.kind)
         break
       case 'rekeyAck':
         this.deps.session.handleRekeyOutcome(ch, true, 0, correlationId, envelope.kind.value)

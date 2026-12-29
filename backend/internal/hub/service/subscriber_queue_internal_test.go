@@ -234,3 +234,16 @@ func TestSubscriberQueue_RefusalStatesItsLimit(t *testing.T) {
 	assert.Equal(t, dropBoundCapacity, refusal.bound)
 	assert.ErrorContains(t, err, "limit=capacity")
 }
+
+func TestSubscriberQueueLayoutSync(t *testing.T) {
+	t.Parallel()
+	q := newTestQueue(t, roomyPool(t))
+	for _, v := range []struct{ id, base string }{{"A", ""}, {"B", "A"}, {"C", ""}} {
+		d := &leapmuxv1.UserSyncDelta{LayoutSync: &leapmuxv1.LayoutSync{SnapshotId: v.id, BaseId: v.base}, UserSettings: &leapmuxv1.UserSettingsDelta{}, AckedClientSeqs: map[string]uint64{v.id: 1}}
+		require.NoError(t, q.Send(t.Context(), newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{Delta: d}})))
+	}
+	require.Len(t, q.pending, 3)
+	for _, want := range []string{"A", "B", "C"} {
+		assert.Equal(t, want, originID(next(t, q)))
+	}
+}

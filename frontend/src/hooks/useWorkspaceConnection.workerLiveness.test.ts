@@ -100,7 +100,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,
       metadata: stores.metadata,
-      selection: stores.selection,
+      visibleKeyForTile: (tileId: string) => stores.selection.activeKeyForTile(tileId),
       controlStore: createControlStore(),
       agentSessionStore: createAgentSessionStore(),
       agentActivityStore,

@@ -2315,6 +2315,7 @@ describe('tabPayloadMetadata', () => {
       }), { skipStatus: true })
       expect(m.get('t-full')?.terminalStatus).toBe(TerminalStatus.READY)
       expect(m.get('t-full')?.title).toBe('Shell Updated')
+      expect(m.get('t-full')?.shellInstanceId).toBe('')
       expect(m.get('t-full')?.exitCode).toBe(137)
 
       // Applying EXITED for a background terminal sets EXITED and contentReady immediately.

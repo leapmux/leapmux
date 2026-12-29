@@ -316,6 +316,7 @@ describe('handleAgentSessionInfo running_tool', () => {
       const s = {
         ...stores(),
         ...createTestTabStores('tool-progress-messages'),
+        visibleKeyForTile: () => null,
         getActiveWorkspaceId: () => 'tool-progress-messages',
       }
       const msg = sessionInfoMessage({
@@ -589,7 +590,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       controlStore: createControlStore(),
       view: tabs.view,
       metadata: tabs.metadata,
-      selection: tabs.selection,
+      visibleKeyForTile: (tileId: string) => tabs.selection.activeKeyForTile(tileId),
       getActiveWorkspaceId: () => WS as string | null,
       tabs,
     }

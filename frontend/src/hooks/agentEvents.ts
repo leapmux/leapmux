@@ -11,7 +11,6 @@ import type { ToolProgressRetry, ToolProgressUpdate } from '~/stores/chatToolPro
 import type { createControlStore } from '~/stores/control.store'
 import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { classifyAgentMessage } from '~/components/chat/messageClassifier'
@@ -22,7 +21,6 @@ import { mergeStableOptionGroupRefs, OPTION_ID_MODEL, optionGroup } from '~/comp
 import { AUTO_COMPACT_FIELD, COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assignDefined, isObject, pickBoolean, pickCounter, pickNumber, pickString } from '~/lib/jsonPick'
 import { extractContextUsage, extractPlanFilePath, extractPlanUpdated, extractResultMetadata, extractSettingsChanges, getInnerMessage, normalizeContextUsage, parseMessageContent } from '~/lib/messageParser'
 import { messageSpanIdentity } from '~/lib/messageSpan'
@@ -31,7 +29,8 @@ import { emitSettingsChanged } from '~/lib/settingsChangedEvent'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { compactionContextUsage } from '~/stores/agentSession.store'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
-import { deriveOptionGroupTabFields, tabKey } from '~/stores/tab.helpers'
+import { deriveOptionGroupTabFields } from '~/stores/tab.helpers'
+import { isTabOnScreen } from './watchPlan'
 
 /**
  * Translate the neutral snake_case rate-limit payload into camelCase RateLimitInfo values.
@@ -262,9 +261,8 @@ export interface AgentMessageStores {
   chatStore: ReturnType<typeof createChatStore>
   view: TabView
   metadata: TabMetadataStore
-  selection: TabSelectionStore
+  visibleKeyForTile: (tileId: string) => string | null
   getActiveWorkspaceId: () => string | null
-  isTileCoveredByDraft?: (tileId: string) => boolean
 }
 
 function isSafeRetryInteger(value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number {
@@ -652,11 +650,11 @@ export function handleAgentMessage(
   stores: AgentMessageStores,
   catchUpPhase: CatchUpPhase,
   replayId = 0n,
-  effectMode: 'apply-current-state' | 'retain-transcript' = 'apply-current-state',
+  effectMode: 'apply-current-state' | 'retain-transcript' | 'landed-page' = 'apply-current-state',
   replayCoveredThrough?: bigint,
 ): void {
-  const { chatStore, view, selection } = stores
-  const applyCurrentState = effectMode === 'apply-current-state' && !msg.transcriptOnly
+  const { chatStore, view, visibleKeyForTile } = stores
+  const applyCurrentState = effectMode !== 'retain-transcript' && !msg.transcriptOnly
 
   // Parse the received bytes once and share the result across the message handlers.
   // A parse failure yields an empty parsed value, so handlers that require a JSON object do nothing.
@@ -671,7 +669,8 @@ export function handleAgentMessage(
   if (applyCurrentState)
     applyNotificationMetadata(agentId, msg, parsed, stores, catchUpPhase, replayId)
 
-  chatStore.addMessage(agentId, msg, replayCoveredThrough)
+  if (effectMode !== 'landed-page')
+    chatStore.addMessage(agentId, msg, replayCoveredThrough)
   const artifactTab = view.getAgentTab(agentId)
   if (artifactTab?.workerId && artifactTab.workspaceId && (msg.artifactDiscoveryFingerprint.length === 32 || msg.source === MessageSource.LEAPMUX)) {
     const prepared = prepareMessage(msg, { original: parsed })
@@ -696,12 +695,9 @@ export function handleAgentMessage(
   // A tool's result row means that the tool stopped. Clear its live progress and badge.
   if (applyCurrentState && catchUpPhase === 'live')
     dropFinishedToolProgress(agentId, msg, parsed, chatStore)
-  // Trim history only when this agent is not its tile's selected tab.
-  // Compare the selected key with this agent's exact key.
-  // A truthiness check would treat every tile with any selected tab as visible and disable the history limit.
+  // A selected pane can be hidden by a draft or the mobile layout.
   if (
-    selection.activeKeyForTile(view.getAgentTab(agentId)?.tileId ?? '')
-    !== tabKey({ type: TabType.AGENT, id: agentId })
+    !isTabOnScreen(artifactTab, stores.getActiveWorkspaceId(), visibleKeyForTile)
     && chatStore.getMessages(agentId).length > MAX_BACKGROUND_CHAT_MESSAGES
   ) {
     chatStore.trimOldestEnd(agentId, MAX_BACKGROUND_CHAT_MESSAGES)

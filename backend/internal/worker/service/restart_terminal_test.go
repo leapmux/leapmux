@@ -308,6 +308,9 @@ func TestRestartTerminal_ReplacesOnlyTheObservedRunningShell(t *testing.T) {
 	assert.Equal(t, codeFailedPrecondition, stale.errors[0].code)
 	assert.Contains(t, stale.errors[0].message, "observed running shell")
 	assert.Equal(t, after.GetShellInstanceId(), listOneTerminal(t, dispatcher, terminalID).GetShellInstanceId())
+	svc.Terminals.StopTerminal(terminalID)
+	svc.Terminals.WaitForExit(terminalID)
+	assert.Empty(t, listOneTerminal(t, dispatcher, terminalID).GetShellInstanceId())
 }
 
 func TestRestartTerminal_ReplacementLaunchFailureKeepsTheTab(t *testing.T) {
