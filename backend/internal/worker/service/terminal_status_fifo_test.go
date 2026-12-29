@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -987,6 +989,10 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 				}
 				output(o)
 			}, func(id string, code int) {
+				if runtime.GOOS != "windows" {
+					screen, _, _, _ := svc.Terminals.ScreenSnapshotSince(id, 0)
+					assert.True(t, strings.HasSuffix(string(screen), marker), "the marker must be the last PTY output, got %q", screen)
+				}
 				if !holdReader {
 					hold(nil)
 				}
@@ -995,9 +1001,16 @@ func TestTerminalReplayWaitsForOutput(t *testing.T) {
 			testutil.RegisterTerminalCleanup(t, svc.Terminals, id)
 			defer resume()
 			shell := svc.Terminals.ShellStatus(id)
-			require.Empty(t, runShellCommand(t, d, id, marker).errors)
-			testutil.RequireEventually(t, func() bool { return screenContains(t, svc, id, marker) }, "shell must execute the command")
-			sendShellLine(t, d, id, []byte("exit"+testutil.TestShellEnter()))
+			if runtime.GOOS == "windows" {
+				require.Empty(t, runShellCommand(t, d, id, marker).errors)
+				testutil.RequireEventually(t, func() bool { return screenContains(t, svc, id, marker) }, "shell must execute the command")
+				sendShellLine(t, d, id, []byte("exit"+testutil.TestShellEnter()))
+			} else {
+				// Darwin can wait for unread PTY bytes before reporting exit.
+				// Replace the shell so no prompt, newline or echoed exit command
+				// follows the marker while the reader is paused.
+				sendShellLine(t, d, id, []byte("exec printf '%s%s' trai ling"+testutil.TestShellEnter()))
+			}
 			select {
 			case <-held:
 			case <-ctx.Done():
