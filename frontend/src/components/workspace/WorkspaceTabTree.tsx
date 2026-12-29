@@ -540,7 +540,7 @@ const TabLeaf: Component<{
         ? css.nativeSubagentRow
         : ''}`}
       classList={{
-        [rowWithRestingAction]: hasNotificationDot() && !details().badge,
+        [rowWithRestingAction]: hasNotificationDot(),
       }}
       style={{
         'padding-left': `${4 + props.depth * 16}px`,
@@ -672,7 +672,7 @@ const TabLeaf: Component<{
       </Show>
       <TabStatusBadge details={details()} layout="sidebar" />
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
-      <div class={details().badge ? css.actionsBesideBadge : sidebarActions}>
+      <div class={sidebarActions}>
         <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}

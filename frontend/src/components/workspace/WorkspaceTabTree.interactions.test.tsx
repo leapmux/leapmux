@@ -2689,7 +2689,7 @@ describe('WorkspaceTabTree tab status', () => {
 
   // A status changes without changing the tree's structure, so the row must
   // follow it in place, the way it follows a title.
-  it('follows a status that is set and cleared on a live row', () => {
+  it('keeps space for the notification dot when a status appears and clears', () => {
     const [status, setStatus] = createSignal<Tab['tabStatus']>(undefined)
     // Rendered here rather than through renderTabs: solid/reactivity rejects an
     // accessor handed to a plain helper.
@@ -2699,6 +2699,7 @@ describe('WorkspaceTabTree tab status', () => {
         tabs={[
           {
             ...makeTab(TabType.AGENT, 'a1', 'Builder'),
+            hasNotification: true,
             tabStatus: status(),
           } as Tab,
         ]}
@@ -2711,12 +2712,15 @@ describe('WorkspaceTabTree tab status', () => {
     ))
     const leaf = () => screen.getByTestId('tab-tree-leaf')
     expect(within(leaf()).queryByTestId('tab-status')).toBeNull()
+    expect(leaf().className).toContain(rowWithRestingAction)
 
     setStatus({ text: 'Waiting for review', progressPercent: undefined, tone: 'warning' })
     expect(within(leaf()).getByTestId('tab-status-text')).toHaveTextContent('Waiting for review')
+    expect(leaf().className).toContain(rowWithRestingAction)
 
     setStatus(undefined)
     expect(within(leaf()).queryByTestId('tab-status')).toBeNull()
+    expect(leaf().className).toContain(rowWithRestingAction)
   })
 })
 

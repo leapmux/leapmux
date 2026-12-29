@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { closingTabSelectors, closingTabTransition } from '~/styles/tokens'
-import { primaryAction, sidebarActionsSlot } from '../tree/sidebarActions.css'
+import { primaryAction } from '../tree/sidebarActions.css'
 
 export const treeWrapper = style({
   paddingBottom: 'var(--space-2)',
@@ -18,10 +18,6 @@ export const leafNode = style({
     ...closingTabSelectors,
   },
 })
-
-// Keep the badge readable when hover reveals the close and menu buttons.
-// The badge already pushes the buttons to the end of the row.
-export const actionsBesideBadge = style([sidebarActionsSlot, { marginLeft: 0 }])
 
 export const checkoutLabel = style({
   display: 'flex',

@@ -92,7 +92,7 @@ test.describe('control CLI tab status', () => {
     await expect(leaf).toHaveAccessibleDescription('Pinned, Publishing (0%)')
   })
 
-  test('keeps progress inside the badge beside a long title and clear of the close button', async ({ page, leapmuxServer }) => {
+  test('keeps progress clear of the strip close button and floats sidebar actions over the row', async ({ page, leapmuxServer }) => {
     const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
       agentTitles: [
         '#783 feat(agent): Restore the workspace after a long interruption',
@@ -138,10 +138,19 @@ test.describe('control CLI tab status', () => {
     await expect(leaf).toHaveAttribute('data-active', 'false')
     await expectBadgeProgress(leaf, 60)
     await expect(leaf.getByTestId('tab-status-text')).toBeHidden()
+    const badge = leaf.getByTestId('tab-status')
+    const close = leaf.getByTestId('workspace-tab-close')
+    const menu = leaf.getByTestId('workspace-tab-menu-trigger')
+    await expect(close).toHaveCSS('opacity', '0')
+    await expect(menu).toHaveCSS('opacity', '0')
+    const restingBadge = await stableBox(badge)
+    await test.info().attach('resting-sidebar', { body: await leaf.screenshot(), contentType: 'image/png' })
     await leaf.hover()
-    const hoveredBadge = await stableBox(leaf.getByTestId('tab-status'))
-    const close = await stableBox(leaf.getByTestId('workspace-tab-close'))
-    expect(hoveredBadge.x + hoveredBadge.width).toBeLessThanOrEqual(close.x)
+    await expect(close).toHaveCSS('opacity', '1')
+    await expect(menu).toHaveCSS('opacity', '1')
+    const menuBox = await stableBox(menu)
+    expect(restingBadge.x + restingBadge.width).toBeCloseTo(menuBox.x + menuBox.width, 0)
+    expect(await stableBox(badge)).toEqual(restingBadge)
     await test.info().attach('inactive-sidebar', { body: await leaf.screenshot(), contentType: 'image/png' })
 
     const { root_node_id: rootId } = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
