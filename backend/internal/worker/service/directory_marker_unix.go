@@ -27,7 +27,7 @@ func (d *markerDirectory) openEntry(name string, directory bool) (*os.File, erro
 	if directory {
 		flags = markerDirectoryFlags
 	}
-	fd, err := unix.Openat(int(d.file.Fd()), name, flags, 0)
+	fd, err := unix.Openat(int(d.handle.File().Fd()), name, flags, 0)
 	if err != nil {
 		if !directory && (errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENXIO)) {
 			return nil, errInvalidMarker
@@ -41,7 +41,7 @@ func (d *markerDirectory) createChild(name string) (*markerDirectory, error) {
 	// Keep the private directory open across publication so a later
 	// replacement of the destination cannot become the directory we created.
 	stage := ".pending-" + id.Generate()
-	parent := int(d.file.Fd())
+	parent := int(d.handle.File().Fd())
 	if err := unix.Mkdirat(parent, stage, 0700); err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (d *markerDirectory) publish(name, token string, mode markerPublication) (r
 	if private {
 		entry = ".pending-" + id.Generate()
 	}
-	parent := int(d.file.Fd())
+	parent := int(d.handle.File().Fd())
 	fd, err := unix.Openat(parent, entry, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -181,9 +181,9 @@ func (d *markerDirectory) unlinkMarker(name, token string) error {
 	if actual != token {
 		return errInvalidMarker
 	}
-	return unix.Unlinkat(int(d.file.Fd()), name, 0)
+	return unix.Unlinkat(int(d.handle.File().Fd()), name, 0)
 }
 
 func (d *markerDirectory) unlinkDirectory(name string) error {
-	return unix.Unlinkat(int(d.file.Fd()), name, unix.AT_REMOVEDIR)
+	return unix.Unlinkat(int(d.handle.File().Fd()), name, unix.AT_REMOVEDIR)
 }

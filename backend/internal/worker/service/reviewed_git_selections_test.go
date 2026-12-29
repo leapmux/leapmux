@@ -214,6 +214,39 @@ func TestReviewedGitSelectionsRenew(t *testing.T) {
 	})
 }
 
+func TestReviewCapacityWithLiveDirectories(t *testing.T) {
+	// Exercise the peak descriptor count without other parallel fixtures.
+	clock := testutil.NewQuartzMock(t)
+	owner := userid.MustNew("owner")
+	var paths []string
+	for range 3 {
+		path, err := nativeDirectory(t.TempDir())
+		require.NoError(t, err)
+		paths = append(paths, path)
+	}
+	var reviews []*directoryGuards
+	for range 2 { // Push and removal have independent stores.
+		store := &reviewedGitSelections[testGitSelection]{clock: clock}
+		defer store.shutdown()
+		for i := range 33 {
+			guards, err := guardDirectories(paths...)
+			require.NoError(t, err)
+			require.Len(t, guards.handles, 3)
+			key := store.put(testGitSelection{owner: owner, path: paths[0], guards: guards}, clock.Now())
+			if i == 32 {
+				require.Empty(t, key)
+				require.Error(t, guards.verify())
+				continue
+			}
+			require.NotEmpty(t, key)
+			reviews = append(reviews, guards)
+		}
+	}
+	for _, review := range reviews {
+		require.NoError(t, review.verify())
+	}
+}
+
 func TestReviewGuardRelease(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"consumed", "expired", "renewed", "shutdown", "capacity"} {

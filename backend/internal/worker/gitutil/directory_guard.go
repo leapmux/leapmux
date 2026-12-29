@@ -10,7 +10,7 @@ import (
 // DirectoryGuard checks a directory during one operation. A fresh lookup
 // checks the input route, while the held file detects a rename and copy.
 type DirectoryGuard struct {
-	file      *os.File
+	handle    *DirectoryHandle
 	inputPath string
 	path      string
 }
@@ -25,12 +25,49 @@ func OpenDirectoryGuard(path string) (*DirectoryGuard, error) {
 	if err != nil {
 		return nil, err
 	}
-	native, err := DirectoryFilePath(f)
+	handle, err := TrackDirectory(f)
 	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
-	return &DirectoryGuard{file: f, inputPath: path, path: native}, nil
+	native, err := handle.CurrentPath()
+	if err != nil {
+		_ = handle.Close()
+		return nil, err
+	}
+	return &DirectoryGuard{handle: handle, inputPath: path, path: native}, nil
+}
+
+// DirectoryHandle follows an open directory across a planned rename.
+// A DirectoryGuard also requires its original path to stay unchanged.
+type DirectoryHandle struct {
+	file    *os.File
+	removal directoryRemovalWatch
+}
+
+// TrackDirectory takes ownership of an open directory, including on failure.
+func TrackDirectory(file *os.File) (*DirectoryHandle, error) {
+	h := &DirectoryHandle{file: file}
+	if err := h.removal.start(file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return h, nil
+}
+
+// File borrows the open directory for handle-relative operations.
+func (h *DirectoryHandle) File() *os.File { return h.file }
+
+func (h *DirectoryHandle) Close() error { return errors.Join(h.removal.close(), h.file.Close()) }
+
+// CurrentPath rejects a removed directory even if the OS still reports its old path.
+func (h *DirectoryHandle) CurrentPath() (string, error) {
+	path, err := DirectoryFilePath(h.file)
+	if err != nil {
+		return "", err
+	}
+	if err := h.removal.verify(); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // DirectoryFilePath reads the current native path of an open file or directory.
@@ -59,19 +96,23 @@ func checkedDirectoryFilePath(path string, lookupErr error) (string, error) {
 }
 
 func (g *DirectoryGuard) Path() string { return g.path }
-func (g *DirectoryGuard) Close() error { return g.file.Close() }
+func (g *DirectoryGuard) Close() error { return g.handle.Close() }
 
 func (g *DirectoryGuard) Verify() error {
-	fresh, err := OpenDirectoryGuard(g.inputPath)
+	fresh, err := openDirectoryFile(g.inputPath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = fresh.Close() }()
-	held, err := DirectoryFilePath(g.file)
+	current, err := DirectoryFilePath(fresh)
 	if err != nil {
 		return err
 	}
-	if held != g.path || fresh.path != g.path {
+	held, err := g.handle.CurrentPath()
+	if err != nil {
+		return err
+	}
+	if held != g.path || current != g.path {
 		return fmt.Errorf("directory changed: %s", g.inputPath)
 	}
 	return nil

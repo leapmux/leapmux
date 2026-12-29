@@ -18,7 +18,7 @@ var errInvalidMarker = errors.New("invalid directory marker")
 // Keep operations relative to the opened directory. Its path is the
 // expected location for verification, never a substitute for its handle.
 type markerDirectory struct {
-	file    *os.File
+	handle  *gitutil.DirectoryHandle
 	parents []*markerDirectory
 	path    string
 	hooks   *markerHooks
@@ -52,7 +52,11 @@ func openMarkerDirectory(path string) (*markerDirectory, error) {
 }
 
 func checkedMarkerDirectory(file *os.File, path string, hooks *markerHooks) (*markerDirectory, error) {
-	d := &markerDirectory{file: file, path: path, hooks: hooks}
+	handle, err := gitutil.TrackDirectory(file)
+	if err != nil {
+		return nil, err
+	}
+	d := &markerDirectory{handle: handle, path: path, hooks: hooks}
 	if err := d.verify(); err != nil {
 		d.close()
 		return nil, err
@@ -61,7 +65,7 @@ func checkedMarkerDirectory(file *os.File, path string, hooks *markerHooks) (*ma
 }
 
 func (d *markerDirectory) verify() error {
-	current, err := gitutil.DirectoryFilePath(d.file)
+	current, err := d.handle.CurrentPath()
 	if err != nil {
 		return err
 	}
@@ -72,7 +76,7 @@ func (d *markerDirectory) verify() error {
 }
 
 func (d *markerDirectory) close() {
-	_ = d.file.Close()
+	_ = d.handle.Close()
 	for _, parent := range d.parents {
 		parent.close()
 	}
@@ -128,14 +132,14 @@ func (d *markerDirectory) openMarker(name string) (*os.File, error) {
 }
 
 func (d *markerDirectory) readEntryNames() ([]string, error) {
-	return readDirectoryNames(d.file)
+	return readDirectoryNames(d.handle.File())
 }
 
 func (d *markerDirectory) sync() error {
 	if err := d.before("sync directory", ""); err != nil {
 		return err
 	}
-	return syncMarkerDirectory(d.file)
+	return syncMarkerDirectory(d.handle.File())
 }
 
 func (d *markerDirectory) removeEmptyChild(name string) error {

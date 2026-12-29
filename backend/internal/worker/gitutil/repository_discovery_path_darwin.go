@@ -32,14 +32,5 @@ func directoryFilePath(fd uintptr) (string, error) {
 		}
 		return "", err
 	}
-	// F_GETPATH can still return the old path after removal. A new
-	// directory there must not validate the unlinked descriptor.
-	var stat unix.Stat_t
-	if err := unix.Fstat(int(fd), &stat); err != nil {
-		return "", err
-	}
-	if stat.Nlink == 0 {
-		return "", errors.New("the open file was unlinked")
-	}
 	return unix.ByteSliceToString(path[:]), nil
 }

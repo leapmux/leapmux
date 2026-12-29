@@ -111,6 +111,30 @@ func TestScratchBasePublicationRetrySyncsMarker(t *testing.T) {
 	require.Equal(t, original, token)
 }
 
+func TestMarkerDirectoryRejectsRecreationAfterTokenOpen(t *testing.T) {
+	t.Parallel()
+	path := pathutil.Canonicalize(t.TempDir())
+	dir, err := openMarkerDirectory(path)
+	require.NoError(t, err)
+	defer dir.close()
+	token := id.Generate()
+	require.NoError(t, createDirectoryMarker(dir, worktreeRegistrationMarker, token))
+	file, err := dir.openMarker(worktreeRegistrationMarker)
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, os.Mkdir(path, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(path, worktreeRegistrationMarker), []byte(token), 0600))
+	got, err := readMarkerToken(file)
+	require.NoError(t, err)
+	require.Equal(t, token, got)
+	require.Error(t, dir.verify())
+	fresh, err := openMarkerDirectory(path)
+	require.NoError(t, err)
+	defer fresh.close()
+	require.NoError(t, fresh.verify())
+}
+
 func TestWorktreeRemovalRejectsMarkerDirectoryMovedDuringRead(t *testing.T) {
 	t.Parallel()
 	svc, wt, info, key := nativeRemovalFixture(t)

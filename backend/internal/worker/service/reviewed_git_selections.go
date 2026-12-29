@@ -10,6 +10,7 @@ import (
 )
 
 // Each action store holds at most three directory handles per review.
+// On macOS all handles share one additional kqueue descriptor.
 const maxGuardedReviews = 32
 
 // checkoutSelectionLifetime limits how long a reviewed selection grants its action.

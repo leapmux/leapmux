@@ -51,7 +51,7 @@ func (d *markerDirectory) relativeEntry(name string, directory bool, access, sha
 	if err != nil {
 		return nil, err
 	}
-	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(d.file.Fd()), ObjectName: component, Attributes: windows.OBJ_DONT_REPARSE}
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(d.handle.File().Fd()), ObjectName: component, Attributes: windows.OBJ_DONT_REPARSE}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT)
 	if directory {
@@ -63,7 +63,7 @@ func (d *markerDirectory) relativeEntry(name string, directory bool, access, sha
 	var h windows.Handle
 	var status windows.IO_STATUS_BLOCK
 	err = windows.NtCreateFile(&h, access, &attrs, &status, nil, 0, sharing, disposition, options, 0, 0)
-	runtime.KeepAlive(d.file)
+	runtime.KeepAlive(d.handle.File())
 	if err != nil {
 		if nt, ok := errors.AsType[windows.NTStatus](err); ok {
 			err = nt.Errno()

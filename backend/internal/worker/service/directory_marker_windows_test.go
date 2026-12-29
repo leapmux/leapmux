@@ -225,13 +225,13 @@ func TestWorktreeMarkerWindowsPointerPaths(t *testing.T) {
 			repo := initRepo(t)
 			parent := t.TempDir()
 			dir := filepath.Join(parent, "topic")
-			// Git for Windows passes the checkout's .git path as GIT_DIR
-			// during worktree add. Its length limit applies even with
-			// core.longpaths. Move the checkout and repair its backlink.
+			// Git for Windows limits GIT_DIR during worktree add and
+			// processes -C before reading core.longpaths. After moving
+			// the checkout, query Git through the common directory.
 			run(t, repo, "git", "worktree", "add", "-b", "topic", dir)
+			info, err := queryGitPathInfo(t.Context(), dir)
+			require.NoError(t, err)
 			if long {
-				initial, err := queryGitPathInfo(t.Context(), dir)
-				require.NoError(t, err)
 				parent = filepath.Join(parent, strings.Repeat("p", 140), strings.Repeat("q", 140))
 				require.NoError(t, os.MkdirAll(parent, 0700))
 				moved := filepath.Join(parent, "topic")
@@ -240,11 +240,15 @@ func TestWorktreeMarkerWindowsPointerPaths(t *testing.T) {
 				require.NoError(t, err)
 				require.Greater(t, len(dir), 260)
 				backlink := filepath.ToSlash(filepath.Join(dir, ".git")) + "\n"
-				require.NoError(t, os.WriteFile(filepath.Join(initial.GitDir, "gitdir"), []byte(backlink), 0600))
-			}
-			info, err := queryGitPathInfo(t.Context(), dir)
-			require.NoError(t, err)
-			if !long {
+				require.NoError(t, os.WriteFile(filepath.Join(info.GitDir, "gitdir"), []byte(backlink), 0600))
+				entries, err := (gitutil.Repository{GitDir: info.CommonDir}).Worktrees(t.Context())
+				require.NoError(t, err)
+				require.Len(t, entries, 2)
+				require.Equal(t, info.BranchName, entries[1].Branch)
+				info.TopLevel, err = nativeDirectory(filepath.FromSlash(entries[1].Path))
+				require.NoError(t, err)
+				require.Equal(t, dir, info.TopLevel)
+			} else {
 				writeWindowsWorktreePointers(t, info, gitutil.ExtendedDirectoryPath(info.GitDir), gitutil.ExtendedDirectoryPath(filepath.Join(info.TopLevel, ".git")))
 			}
 			sel, err := captureSelectedWorktree(info)

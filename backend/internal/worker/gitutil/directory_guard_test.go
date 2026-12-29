@@ -23,7 +23,7 @@ func TestDirectoryGuard(t *testing.T) {
 	native := g.Path()
 	moved := filepath.Join(root, "repo with spaces")
 	require.NoError(t, os.Rename(dir, moved))
-	after, err := DirectoryFilePath(g.file)
+	after, err := g.handle.CurrentPath()
 	require.NoError(t, err)
 	assert.NotEqual(t, native, after)
 	require.Error(t, g.Verify())
@@ -40,7 +40,7 @@ func TestDirectoryGuard(t *testing.T) {
 		t.Run("case-sensitive parent", func(t *testing.T) { t.Skip("directory ignores case") })
 	}
 	require.NoError(t, g.Close())
-	_, err = DirectoryFilePath(g.file)
+	_, err = g.handle.CurrentPath()
 	require.Error(t, err)
 	require.Error(t, g.Verify())
 	file := filepath.Join(root, "file")
@@ -84,6 +84,7 @@ func TestDirectoryGuardRejectsRecreatedDirectory(t *testing.T) {
 	defer func() { _ = fresh.Close() }()
 	require.Equal(t, guard.Path(), fresh.Path())
 	require.NoError(t, fresh.Verify())
+	require.Error(t, guard.Verify(), "a second verification must still reject the removed directory")
 }
 
 func TestSameRepositoryDirectoryPaths(t *testing.T) {

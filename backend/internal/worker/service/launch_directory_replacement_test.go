@@ -269,6 +269,9 @@ func TestEnqueueAgentInputRejectsDirectoryCopyDuringColdMint(t *testing.T) {
 			t.Parallel()
 			ipc := &guardedAgentMint{}
 			svc, d, starts := manualRestartFixture(t, withRemoteIPC(ipc))
+			// A background Git probe can hold the checkout as its working
+			// directory and prevent the test from moving it on Windows.
+			svc.GitRepos.Stop()
 			const tab = "cold-mint"
 			w := newTestWriter()
 			request := &pb.OpenAgentRequest{Creation: creationIntent(tab), AgentProvider: pb.AgentProvider_AGENT_PROVIDER_CODEX}

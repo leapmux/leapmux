@@ -139,7 +139,7 @@ func scanRepository(ctx context.Context, dir string, markerPresent func(string) 
 	}
 	defer func() { _ = guard.Close() }()
 	resolved := guard.Path()
-	info, err := guard.file.Stat()
+	info, err := guard.handle.File().Stat()
 	if err != nil {
 		return RepositoryProbe{}, fmt.Errorf("inspect Git working directory: %w", err)
 	}

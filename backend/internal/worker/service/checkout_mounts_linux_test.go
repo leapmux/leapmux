@@ -11,6 +11,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMountPathsKeepNamespaceMountsLocal(t *testing.T) {
+	t.Parallel()
+	const root = "1 2 3:4 / / rw - ext4 /dev/root rw\n"
+	const namespace = "2 1 0:4 net:[4026532599] /run/docker/netns/test rw shared:8 - nsfs nsfs rw\n"
+	paths, err := parseMountPaths(root + namespace)
+	require.NoError(t, err)
+	mounts, err := paths.observation("/checkout")
+	require.NoError(t, err)
+	require.NoError(t, mounts.checkTree("/checkout"))
+	require.ErrorIs(t, mounts.checkTree("/run/docker"), errCheckoutBoundary)
+	require.ErrorIs(t, mounts.checkDirectory("/run/docker/netns/test", nil), errCheckoutBoundary)
+	_, _, err = paths.mountRelativePath("/run/docker/netns/test")
+	require.ErrorIs(t, err, errCheckoutBoundary)
+	_, err = parseMountPaths(root + strings.Replace(namespace, "/run/docker", "relative", 1))
+	require.ErrorIs(t, err, errCheckoutBoundary)
+}
+
 func TestMountPaths(t *testing.T) {
 	t.Parallel()
 	const data = "1 2 3:4 / / rw - fs a rw\n2 1 1:1 /repo /other rw - fs b rw\n3 1 4:2 /repo/sub /nested rw - fs c rw\n4 1 8:7 /else /repo/mounted rw - fs d rw\n5 1 5:4 /with\\040spaces /back\\134slash rw - fs e rw\n"

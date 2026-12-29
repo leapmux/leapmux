@@ -65,6 +65,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	svc, dispatcher, _ := setupTestService(t)
+	svc.GitRepos.Stop()
 	source := initRepo(t)
 	remoteRoot := t.TempDir()
 	gitPath, err := exec.LookPath("git")
@@ -174,7 +175,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 		require.NoError(t, replaceLaunchDirectory(source, moved, ".git"))
 		t.Cleanup(func() {
 			require.NoError(t, os.Rename(source, filepath.Join(t.TempDir(), "copy")))
-			require.NoError(t, os.Rename(moved, source))
+			require.NoError(t, moveGuardedTestDirectory(moved, source, ".git"))
 		})
 		require.Equal(t, leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED, push(selection).GetReviewedOutcome())
 		require.Equal(t, previous, requests.Load())

@@ -51,17 +51,20 @@ func parseMountPaths(data string) (mountPaths, error) {
 		if !ok || len(fields) < 6 || len(strings.Split(post, " ")) < 3 {
 			return nil, errCheckoutBoundary
 		}
-		root, err := decodeMountPath(fields[3])
-		if err != nil {
-			return nil, err
-		}
 		point, err := decodeMountPath(fields[4])
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := paths[point]; exists {
+		// A namespace mount has an opaque root such as net:[4026532599].
+		// Keep its mount point as a boundary without treating the root
+		// as a path or blocking unrelated worktrees.
+		if _, exists := paths[point]; exists || strings.HasPrefix(post, "nsfs ") {
 			paths[point] = mountPath{}
 			continue
+		}
+		root, err := decodeMountPath(fields[3])
+		if err != nil {
+			return nil, err
 		}
 		paths[point] = mountPath{root: root, point: point}
 	}
@@ -75,7 +78,7 @@ func (paths mountPaths) mountRelativePath(path string) (string, string, error) {
 	var deepest mountPath
 	for parent := path; ; parent = filepath.Dir(parent) {
 		if mount, ok := paths[parent]; ok {
-			// A stacked ancestor can hide even a deeper entry.
+			// A stacked or opaque ancestor can hide even a deeper entry.
 			if mount.root == "" {
 				return "", "", errCheckoutBoundary
 			}
