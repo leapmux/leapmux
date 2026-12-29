@@ -57,7 +57,7 @@ async function openWorkerMenu(page: Page) {
   await expect(row).toBeVisible()
   // The row takes the pointer until the hover shows its menu button.
   await row.hover()
-  await row.getByRole('button').click()
+  await row.locator('[data-dropdown-trigger]').click()
   return workersSection
 }
 
