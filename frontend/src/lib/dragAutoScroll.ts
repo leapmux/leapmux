@@ -1,13 +1,9 @@
 /**
  * Edge auto-scroll for a drag inside a scrolling container.
  *
- * Every draggable surface in this app sits in one: the input queue caps at
- * `min(40vh, 20rem)` and holds up to 100 rows, the mobile tab sheet's list
- * scrolls, and the sidebar scrolls. A pointer drag moves the row with a CSS
- * transform inside that box, so without this the row is CLIPPED at the edge and
- * every slot past the fold is unreachable -- the drop lands on the last VISIBLE
- * row instead of the one the user aimed at. A native HTML5 drag got this from
- * the browser; a pointer drag has to do it.
+ * Scroll the list to reach drop targets beyond its visible rows. The drag
+ * sensor handles the difference between a fixed preview and a row that
+ * moves inside the list.
  *
  * The geometry is a pure function so a unit test can own it. `startEdgeScroll`
  * below is the loop around it.
@@ -70,10 +66,8 @@ export interface EdgeScroller {
 /**
  * Scroll `scroller` while the pointer rests near one of its edges.
  *
- * `onScrolled` runs after each step with the pixels actually applied, which is
- * how the caller keeps the drag consistent: solid-dnd caches every droppable's
- * rect at `dragStart` and never recomputes it mid-drag, so a scroll invalidates
- * all of them.
+ * `onScrolled` receives the actual scroll distance so the caller can update
+ * the drag position and refresh the cached drop targets.
  *
  * The loop only runs while a step is non-zero, so a pointer in the middle of the
  * box costs one comparison per move and no frames at all.

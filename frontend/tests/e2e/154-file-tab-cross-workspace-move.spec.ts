@@ -70,6 +70,7 @@ test.describe('file-tab E2EE worker round-trip', () => {
     await expect(local).toHaveCount(1)
     await openWorkspace(page, destination)
     await expect(file).toBeVisible()
+    await expect(page.locator('[data-workspace-active="true"]').locator(local)).toHaveCount(0)
     // The warm source workspace can keep the draft mounted off screen.
     await expect(local).toBeHidden()
     await openWorkspace(page, workspaceId)

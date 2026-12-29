@@ -1,5 +1,5 @@
 import { cleanup, render } from '@solidjs/testing-library'
-import { createDraggable, DragDropProvider } from '@thisbeyond/solid-dnd'
+import { closestCenter, createDraggable, createDroppable, DragDropProvider } from '@thisbeyond/solid-dnd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { motion } from '~/styles/tokens'
@@ -289,9 +289,8 @@ describe('guardedPointerSensor', () => {
    * The same provider, with the row inside a SCROLLING box whose content
    * overflows it.
    *
-   * jsdom lays nothing out, so every rect and every scroll metric is stubbed.
-   * That is enough for the wiring under test: which element the sensor picks as
-   * the scroller, and whether it drives it while the pointer sits at an edge.
+   * Model the row and the drop targets in the same scrolling container.
+   * The DOM test environment does not lay them out.
    * The arithmetic itself is covered in `~/lib/dragAutoScroll.test.ts`, and the
    * real geometry in the Playwright specs.
    */
@@ -299,6 +298,20 @@ describe('guardedPointerSensor', () => {
     let scroller!: HTMLDivElement
     let rowEl!: HTMLDivElement
     let scrollTop = 0
+    let target: string | null = null
+    let released: string | null = null
+
+    function slot(id: string, center: number) {
+      const drop = createDroppable(id)
+      return (
+        <div
+          ref={(el) => {
+            el.getBoundingClientRect = () => new DOMRect(0, center - 10 - scrollTop, 100, 20)
+            drop.ref(el)
+          }}
+        />
+      )
+    }
 
     function Row() {
       const draggable = createDraggable('row-1')
@@ -306,6 +319,7 @@ describe('guardedPointerSensor', () => {
         <div
           ref={(el) => {
             rowEl = el
+            el.getBoundingClientRect = () => new DOMRect(0, 190 - scrollTop, 100, 20)
             draggable(el)
           }}
         >
@@ -315,10 +329,16 @@ describe('guardedPointerSensor', () => {
     }
 
     render(() => (
-      <DragDropProvider>
+      <DragDropProvider
+        collisionDetector={closestCenter}
+        onDragOver={({ droppable }) => { target = droppable ? String(droppable.id) : null }}
+        onDragEnd={({ droppable }) => { released = droppable ? String(droppable.id) : null }}
+      >
         <GuardedPointerSensor />
         <div ref={(el: HTMLDivElement) => { scroller = el }} style={{ 'overflow-y': 'auto' }}>
           <Row />
+          {slot('first', 400)}
+          {slot('next', 424)}
         </div>
       </DragDropProvider>
     ))
@@ -351,28 +371,31 @@ describe('guardedPointerSensor', () => {
 
     return {
       rowEl,
-      scroller,
+      target: () => target,
+      released: () => released,
       scrollTopOf: () => scrollTop,
     }
   }
 
-  it('scrolls the row\'s own scroller while a drag rests at its edge', () => {
-    // solid-dnd moves the row with a transform INSIDE the scroller, so without
-    // this every slot past the fold is unreachable: the row is clipped at the
-    // edge and the drop lands on the last VISIBLE row. A native HTML5 drag got
-    // this from the browser for free.
+  it('keeps an in-place row under the pointer and drops it on the newly visible target', () => {
     const frames: Array<() => void> = []
     vi.stubGlobal('requestAnimationFrame', (cb: () => void) => frames.push(cb))
     vi.stubGlobal('cancelAnimationFrame', () => {})
     try {
-      const { rowEl, scrollTopOf } = renderScrollerProbe()
+      const { rowEl, scrollTopOf, target, released } = renderScrollerProbe()
 
       rowEl.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 200, pointerType: 'mouse' }))
       vi.advanceTimersByTime(ACTIVATION_DELAY_MS)
       document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 399, pointerType: 'mouse' }))
-      frames.splice(0, frames.length).forEach(frame => frame())
+      expect(target()).toBe('first')
+      for (let i = 0; i < 2; i++)
+        frames.splice(0, frames.length).forEach(frame => frame())
 
       expect(scrollTopOf()).toBeGreaterThan(0)
+      expect.soft(rowEl.style.transform).toBe(`translate3d(0px, ${199 + scrollTopOf()}px, 0)`)
+      expect.soft(target()).toBe('next')
+      document.dispatchEvent(pointerEvent('pointerup', { x: 50, y: 399 }))
+      expect(released()).toBe('next')
     }
     finally {
       vi.unstubAllGlobals()

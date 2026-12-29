@@ -115,7 +115,7 @@ test.describe('Offline close and cross-workspace move', () => {
           await workspaceRowTitle(page, wsB).click()
           await waitForWorkspaceReady(page)
           await expectAgentTabCount(page, 1)
-          await expect(local).toHaveCount(0)
+          await expect(page.locator('[data-workspace-active="true"]').locator(local)).toHaveCount(0)
 
           // ─── 3. Both edits are durable, not just optimistic UI ──────────────
           //

@@ -1,0 +1,64 @@
+diff --git a/dist/dev.js b/dist/dev.js
+--- a/dist/dev.js
++++ b/dist/dev.js
+@@ -553,7 +553,11 @@
+       }
+       if (overlay) {
+         const currentLayout = overlay.layout;
+-        const layout = elementLayout(overlay.node);
++        // The fixed overlay owns its position. Measuring it after a fractional
++        // translation rounds the origin down again on every layout refresh.
++        const layout = new Layout(overlay.node.getBoundingClientRect());
++        layout.x = currentLayout.x;
++        layout.y = currentLayout.y;
+         if (!layoutsAreEqual(currentLayout, layout)) {
+           setState("active", "overlay", "layout", layout);
+           anyLayoutChanged = true;
+diff --git a/dist/dev.jsx b/dist/dev.jsx
+--- a/dist/dev.jsx
++++ b/dist/dev.jsx
+@@ -570,7 +570,11 @@
+       }
+       if (overlay) {
+         const currentLayout = overlay.layout;
+-        const layout = elementLayout(overlay.node);
++        // The fixed overlay owns its position. Measuring it after a fractional
++        // translation rounds the origin down again on every layout refresh.
++        const layout = new Layout(overlay.node.getBoundingClientRect());
++        layout.x = currentLayout.x;
++        layout.y = currentLayout.y;
+         if (!layoutsAreEqual(currentLayout, layout)) {
+           setState("active", "overlay", "layout", layout);
+           anyLayoutChanged = true;
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -546,7 +546,11 @@
+       }
+       if (overlay) {
+         const currentLayout = overlay.layout;
+-        const layout = elementLayout(overlay.node);
++        // The fixed overlay owns its position. Measuring it after a fractional
++        // translation rounds the origin down again on every layout refresh.
++        const layout = new Layout(overlay.node.getBoundingClientRect());
++        layout.x = currentLayout.x;
++        layout.y = currentLayout.y;
+         if (!layoutsAreEqual(currentLayout, layout)) {
+           setState("active", "overlay", "layout", layout);
+           anyLayoutChanged = true;
+diff --git a/dist/index.jsx b/dist/index.jsx
+--- a/dist/index.jsx
++++ b/dist/index.jsx
+@@ -557,7 +557,11 @@
+       }
+       if (overlay) {
+         const currentLayout = overlay.layout;
+-        const layout = elementLayout(overlay.node);
++        // The fixed overlay owns its position. Measuring it after a fractional
++        // translation rounds the origin down again on every layout refresh.
++        const layout = new Layout(overlay.node.getBoundingClientRect());
++        layout.x = currentLayout.x;
++        layout.y = currentLayout.y;
+         if (!layoutsAreEqual(currentLayout, layout)) {
+           setState("active", "overlay", "layout", layout);
+           anyLayoutChanged = true;
