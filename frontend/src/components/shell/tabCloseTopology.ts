@@ -396,7 +396,7 @@ export async function commitTabTopology(
     ? captureRecordableClosedTabs(topology, tabs, worktreeOf, history?.excludeTabIds, deps.metadata)
     : undefined
   const moves = structure?.projectedPromotions
-  const projected = moves && deps.layoutStore.drafts?.bindPlacement(moves, (result, effects) => {
+  const projected = moves && deps.layoutStore.placement.bind(moves, (result, effects) => {
     if (result.kind === 'committed' && getLayoutBridge() === bridge && closeState()?.userId === topologyAccount)
       structure.onCommitted?.(new Map(effects?.promotions.map(p => [p.fromTileId, p.toTileId])))
   })

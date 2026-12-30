@@ -75,7 +75,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
     const before = harness.confirmedState
     useFloatingWindowOps(stores).handleDetachTab(stores.view.getAgentTab('a')!)
     expect(harness.submittedCommands).toHaveLength(1)
-    expect(harness.submittedCommands[0]?.kind).toMatchObject({ case: 'addFloatingWindow', value: { initialTab: { tabId: 'a' }, sourceTileId: 'main' } })
+    expect(harness.submittedCommands[0]?.kind).toMatchObject({ case: 'addFloatingWindow', value: { popOut: { initialTab: { tabId: 'a' }, sourceTileId: 'main' } } })
     const changed = applyLayoutCommand(before, create(LayoutCommandSchema, { kind: {
       case: 'splitTile',
       value: { tileId: 'main', direction: SplitDirection.HORIZONTAL, childAId: 'left', childBId: 'right', ratios: [0.5, 0.5] },
@@ -90,8 +90,8 @@ describe('useFloatingWindowOps with draft tabs', () => {
   it.each([true, false])('protects the promoted sibling draft during Pop Out (accepted %s)', accepted => createRoot(async (dispose) => {
     const harness = installTestLayoutBridge({ rootTileId: 'main' })
     const stores = createTestTabStores(harness.workspaceId)
-    const drafts = createDraftTabStore()
-    const floatingWindowStore = createFloatingWindowStore({ drafts, getWorkspaceId: () => harness.workspaceId, projection: stores.projection })
+    const drafts = createDraftTabStore({ placement: stores.layoutStore.placement })
+    const floatingWindowStore = createFloatingWindowStore({ placement: stores.layoutStore.placement, drafts, getWorkspaceId: () => harness.workspaceId, projection: stores.projection })
     const right = stores.layoutStore.splitTile('main', 'horizontal')!
     const left = stores.layoutStore.getAllTileIds().find(id => id !== right)!
     harness.ackPending()
@@ -121,8 +121,8 @@ describe('useFloatingWindowOps with draft tabs', () => {
   it('keeps a sibling draft on its leaf when a peer arrival cancels the predicted promotion', () => createRoot(async (dispose) => {
     const harness = installTestLayoutBridge({ rootTileId: 'main' })
     const stores = createTestTabStores(harness.workspaceId)
-    const drafts = createDraftTabStore()
-    const floatingWindowStore = createFloatingWindowStore({ drafts, getWorkspaceId: () => harness.workspaceId, projection: stores.projection })
+    const drafts = createDraftTabStore({ placement: stores.layoutStore.placement })
+    const floatingWindowStore = createFloatingWindowStore({ placement: stores.layoutStore.placement, drafts, getWorkspaceId: () => harness.workspaceId, projection: stores.projection })
     const right = stores.layoutStore.splitTile('main', 'horizontal')!
     const left = stores.layoutStore.getAllTileIds().find(id => id !== right)!
     harness.ackPending()

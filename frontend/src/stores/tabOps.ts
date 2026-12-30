@@ -2,7 +2,8 @@ import type { DraftTabStore } from './draftTabs.store'
 import type { ArtifactViewerTabType, ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
 import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
 import type { TabMetadataStore } from './tabMetadata.store'
-import type { ExpectedTabHierarchy, ExpectedTabParent, LayoutCommand, LayoutCommandCommitted, MoveLocationCommand, SourceCleanup } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { TilePlacement } from './tilePlacement'
+import type { ExpectedTabHierarchy, ExpectedTabParent, LayoutCommand, LayoutCommandCommitted, MoveLocationCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutCommandOutcome, LayoutState, LayoutTab } from '~/lib/layout'
 import type { LayoutCommitOptions } from '~/lib/layout/bridge'
 import { create } from '@bufbuild/protobuf'
@@ -41,7 +42,7 @@ export interface MoveOptions {
   sourceWorkspaceId?: string
   sourceTileId?: string
   targetWorkspaceId?: string
-  cleanup?: SourceCleanup | undefined
+  cleanupFloatingWindowId?: string | undefined
   expectedHierarchy?: ExpectedTabHierarchy | undefined
 }
 
@@ -64,7 +65,7 @@ function makeMoveTabCommand(state: LayoutState | null | undefined, tabType: TabT
         targetTileId,
         targetWorkspaceId: target.workspaceId,
         clearSeparatedParents: source.workspaceId !== target.workspaceId,
-        ...(opts.cleanup && { cleanup: opts.cleanup }),
+        ...(opts.cleanupFloatingWindowId && { cleanupFloatingWindowId: opts.cleanupFloatingWindowId }),
         ...(opts.expectedHierarchy && { expectedHierarchy: opts.expectedHierarchy }),
       }),
     },
@@ -284,6 +285,7 @@ export function emitSetTabPinned(type: TabType, id: string, pinned: boolean): nu
 
 export function submitMoveTabsAndClose(
   cmd: LayoutCommand,
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
   committed?: (destination: string, promotions: ReadonlyMap<string, string>) => void,
 ) {
@@ -299,16 +301,19 @@ export function submitMoveTabsAndClose(
   const moves = new Map(effects.promotions.map(p => [p.fromTileId, p.toTileId]))
   for (const { tileId } of kind.value.leaves)
     moves.set(tileId, destination)
-  submitLayout(bridge, cmd, drafts, moves, (outcome) => {
-    if (outcome.kind !== 'committed' || getLayoutBridge() !== bridge)
-      return
-    const actual = outcome.value.effects
-    if (!actual?.destinationTileId)
-      return
-    committed?.(
-      actual.destinationTileId,
-      new Map(actual.promotions.map(p => [p.fromTileId, p.toTileId])),
-    )
+  submitLayout(bridge, cmd, placement, moves, {
+    drafts,
+    onSettled: (outcome) => {
+      if (outcome.kind !== 'committed' || getLayoutBridge() !== bridge)
+        return
+      const actual = outcome.value.effects
+      if (!actual?.destinationTileId)
+        return
+      committed?.(
+        actual.destinationTileId,
+        new Map(actual.promotions.map(p => [p.fromTileId, p.toTileId])),
+      )
+    },
   })
   return destination
 }

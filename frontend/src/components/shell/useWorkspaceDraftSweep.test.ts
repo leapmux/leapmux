@@ -22,8 +22,8 @@ function setup() {
     const harness = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'tile-1' })
     seedWorkspace(harness, 'ws-2', 'tile-2')
     const stores = createTestTabStores('ws-1')
-    const drafts = createDraftTabStore()
-    const layout = createLayoutStore({ getWorkspaceId: () => 'ws-1', projection: stores.projection, drafts })
+    const drafts = createDraftTabStore({ placement: stores.layoutStore.placement })
+    const layout = createLayoutStore({ placement: stores.layoutStore.placement, getWorkspaceId: () => 'ws-1', projection: stores.projection, drafts })
     const closedTabs = createClosedTabStore()
     const sectionStore = createSectionStore()
     sectionStore.setSections([
@@ -100,7 +100,7 @@ describe('useWorkspaceDraftSweep', () => {
       const value = create(LayoutCommandCommittedSchema, { rev: 4n, effects })
       const reply = deferred<{ kind: 'committed', value: typeof value } | { kind: 'rejected', reason: Error }>()
       h.harness.onCommit = () => reply.promise
-      submitLayout(h.harness.bridge, command, h.drafts, promoted)
+      submitLayout(h.harness.bridge, command, h.layout.placement, promoted, { drafts: h.drafts })
       expect.soft(h.layout.focusedTileId()).toBe(parent)
       expect(h.layout.state.focusedTileId).toBe(surviving)
       h.harness.ackPending()
@@ -141,7 +141,7 @@ describe('useWorkspaceDraftSweep', () => {
         promoted,
         expectedWorkspaceId: 'ws-1',
         close: { enforceExpectedPhysicalTabs: true },
-      }), h.drafts, promoted)
+      }), h.layout.placement, promoted, { drafts: h.drafts })
       expect(h.drafts.selected(parent)?.id).toBe(draft.id)
       h.harness.applyRemoteCommand(create(LayoutCommandSchema, {
         kind: {

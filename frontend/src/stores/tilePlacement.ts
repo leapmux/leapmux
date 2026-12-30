@@ -4,28 +4,32 @@ import { createMemo, createSignal } from 'solid-js'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout/bridge'
 
-export interface DraftTransfer {
+export interface TileTransfer {
   key: string
   moves: ReadonlyMap<string, string>
 }
 
-interface PendingDraftTransfer extends DraftTransfer {
+interface PendingTileTransfer extends TileTransfer {
   destinationParents: ReadonlyMap<string, string>
 }
 
-interface ProjectedDraftTransfer extends PendingDraftTransfer {
+interface ProjectedTileTransfer extends PendingTileTransfer {
   confirmed?: LayoutState | null | undefined
   origins?: ReadonlyMap<string, string> | undefined
   unresolvedSources?: ReadonlySet<string> | undefined
 }
 
-interface DraftPlacementContext {
+export interface TilePlacementContext {
   workspaceId: string
   leftId?: string | undefined
   rightId?: string | undefined
 }
 
-export function projectDraftPlacement<T extends DraftTransfer>(confirmed: string, transfers: readonly T[], resolve = (_transfer: T, destination: string, _source: string): string | undefined => destination) {
+export function projectTilePlacement<T extends TileTransfer>(
+  confirmed: string,
+  transfers: readonly T[],
+  resolve = (_transfer: T, destination: string, _source: string): string | undefined => destination,
+) {
   let tileId = confirmed
   let producer: string | undefined
   for (const transfer of transfers) {
@@ -40,11 +44,11 @@ export function projectDraftPlacement<T extends DraftTransfer>(confirmed: string
   return { tileId, producer }
 }
 
-function survivingDestination(state: LayoutState, context: DraftPlacementContext, destination: string, previousParent?: string) {
+function survivingDestination(state: LayoutState, context: TilePlacementContext, destination: string, previousParent?: string) {
   const node = state.nodes[destination]
   if (node?.workspaceId === context.workspaceId && node.kind === NodeKind.LEAF)
     return destination
-  // If a later edit split or removed the destination, follow the draft's
+  // If a later edit split or removed the destination, follow the caller's
   // neighbors only when they still identify one leaf in that position.
   const candidate = node ? destination : previousParent
   if (!candidate || state.nodes[candidate]?.workspaceId !== context.workspaceId)
@@ -66,10 +70,10 @@ function survivingDestination(state: LayoutState, context: DraftPlacementContext
   return undefined
 }
 
-export function createDraftPlacement() {
-  const [pending, setPending] = createSignal<readonly PendingDraftTransfer[]>([])
+export function createTilePlacement() {
+  const [pending, setPending] = createSignal<readonly PendingTileTransfer[]>([])
 
-  const transfers = createMemo<readonly ProjectedDraftTransfer[]>(() => {
+  const transfers = createMemo<readonly ProjectedTileTransfer[]>(() => {
     const entries = pending()
     if (!entries.length)
       return entries
@@ -121,7 +125,7 @@ export function createDraftPlacement() {
     moves: ReadonlyMap<string, string>,
     settle: (result: LayoutCommandOutcome, effects: LayoutEffects | undefined) => void,
   ): LayoutCommitOptions {
-    let entry: PendingDraftTransfer | undefined
+    let entry: PendingTileTransfer | undefined
     return {
       reportRejection: true,
       requeueOnBootChange: false,
@@ -159,8 +163,8 @@ export function createDraftPlacement() {
     bind,
     origin,
     pending,
-    effective(tileId: string, context: DraftPlacementContext) {
-      return projectDraftPlacement(tileId, transfers(), (entry, destination, source) => {
+    effective(tileId: string, context: TilePlacementContext) {
+      return projectTilePlacement(tileId, transfers(), (entry, destination, source) => {
         if (!entry.confirmed || !entry.unresolvedSources?.has(source))
           return destination
         const original = entry.confirmed.nodes[source]
@@ -169,7 +173,7 @@ export function createDraftPlacement() {
         return survivingDestination(entry.confirmed, context, destination, entry.destinationParents.get(destination))
       })
     },
-    confirmedDestination(from: string, to: string, context: DraftPlacementContext) {
+    confirmedDestination(from: string, to: string, context: TilePlacementContext) {
       const state = getLayoutBridge()?.confirmedState()
       const entry = pending().find(entry => entry.moves.has(from))
       return state && survivingDestination(state, context, to, entry?.destinationParents.get(to))
@@ -177,3 +181,5 @@ export function createDraftPlacement() {
     clear: () => setPending([]),
   }
 }
+
+export type TilePlacement = ReturnType<typeof createTilePlacement>

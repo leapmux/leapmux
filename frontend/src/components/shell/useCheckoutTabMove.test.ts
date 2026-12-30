@@ -230,7 +230,7 @@ describe('useCheckoutTabMove', () => {
     expect(dest).toBeDefined()
     const moves = h.harness.submittedCommands.flatMap(cmd => cmd.kind.case === 'moveTab' && cmd.kind.value.tab?.tabId === 'floating' ? [cmd.kind.value] : [])
     expect(moves).toHaveLength(1)
-    expect(moves[0]!.cleanup?.source.value).toBe(scenario === 'draft' ? undefined : windowId)
+    expect(moves[0]!.cleanupFloatingWindowId).toBe(scenario === 'draft' ? '' : windowId)
     expect(h.harness.submittedCommands.some(cmd => cmd.kind.case === 'closeFloatingWindow')).toBe(false)
     const state = h.harness.confirmedState
     expect(state.tabs.floating?.workspaceId).toBe(dest)

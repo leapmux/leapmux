@@ -526,14 +526,14 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         const store = createTestFloatingWindowStore()
         const created = store.addWindow()!
         const { windowId, tileId: rootTile } = created
-        const before = harness.pendingCommands.length
+        const before = harness.submittedCommands.length
 
         const newChild = store.splitTile(windowId, rootTile, 'horizontal')
         expect(newChild).not.toBeNull()
         // splitTile emits one batch: T flips LEAF→SPLIT, two new
         // leaf children, three register writes per child = 9 ops.
         const lastCmd = harness.submittedCommands.at(-1)
-        expect(harness.pendingCommands.length - before).toBe(1)
+        expect(harness.submittedCommands.length - before).toBe(1)
         expect(lastCmd?.kind.case).toBe('splitTile')
         await new Promise<void>(queueMicrotask)
         // The window's inner tree now has two leaves; firstLeaf
@@ -549,7 +549,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         const store = createTestFloatingWindowStore()
         const created = store.addWindow()!
         const { windowId, tileId: rootTile } = created
-        const before = harness.pendingCommands.length
+        const before = harness.submittedCommands.length
 
         const result = store.makeGrid(windowId, rootTile, 2, 3)
         expect(result).not.toBeNull()
@@ -558,7 +558,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         // The grid batch: 5 grid registers on T + 3 register writes
         // per cell × 6 cells = 5 + 18 = 23 ops.
         const lastCmd = harness.submittedCommands.at(-1)
-        expect(harness.pendingCommands.length - before).toBe(1)
+        expect(harness.submittedCommands.length - before).toBe(1)
         expect(lastCmd?.kind.case).toBe('makeGrid')
         if (lastCmd?.kind.case === 'makeGrid')
           expect(lastCmd.kind.value.cells).toHaveLength(6)
@@ -1251,7 +1251,13 @@ describe('cross-workspace floating tile lookups', () => {
       void store.removeIfEmpty(win.windowId, harness.workspaceId, win.tileId, () => [])
       expect(harness.submittedCommands.at(-1)?.kind).toMatchObject({
         case: 'closeFloatingWindow',
-        value: { enforceExpectedPhysicalTabs: true, expectedPhysicalTabs: [] },
+        value: {
+          windowId: win.windowId,
+          mode: {
+            case: 'emptySweep',
+            value: { expectedWorkspaceId: harness.workspaceId, expectedRootTileId: win.tileId },
+          },
+        },
       })
     })
   })

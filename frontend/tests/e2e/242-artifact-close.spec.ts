@@ -42,9 +42,12 @@ function closesViewer(env: LayoutCommandEnvelope, tabId: string) {
       return kind.value.tabs.some(t => t.tabId === tabId)
     case 'closeTile':
     case 'replaceGridWithLeaf':
-    case 'closeFloatingWindow':
       return kind.value.expectedPhysicalTabs.some(t => t.tabId === tabId)
         || kind.value.additionalCloseTabs.some(t => t.tabId === tabId)
+    case 'closeFloatingWindow':
+      return kind.value.mode.case === 'closeTabs'
+        && (kind.value.mode.value.expectedPhysicalTabs.some(t => t.tabId === tabId)
+          || kind.value.mode.value.additionalCloseTabs.some(t => t.tabId === tabId))
     default:
       return false
   }

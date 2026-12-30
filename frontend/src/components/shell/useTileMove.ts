@@ -9,7 +9,7 @@ import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
 import { commitMoveTab } from '~/stores/tabOps'
-import { buildSourceCleanup } from '~/stores/tileOps'
+import { floatingWindowCleanupId } from '~/stores/tileOps'
 import { cleanupDisposedSourceWindow, focusTile } from './tileLifecycle'
 
 export interface UseTileMoveArgs {
@@ -49,7 +49,7 @@ export function useTileMove({ view, selection, layoutStore, floatingWindowStore,
       || state.nodes[destination]?.kind !== NodeKind.LEAF) {
       return
     }
-    const cleanup = buildSourceCleanup(state, source, 'window', !!(drafts ?? layoutStore.drafts)?.hasLiveDraftsOnTile(source))
+    const cleanupFloatingWindowId = floatingWindowCleanupId(state, source, !!(drafts ?? layoutStore.drafts)?.hasLiveDraftsOnTile(source))
     const follow = follows(tab)
     batch(() => {
       const previous = selection.state.activeByTile[destination] ?? null
@@ -57,12 +57,12 @@ export function useTileMove({ view, selection, layoutStore, floatingWindowStore,
         sourceWorkspaceId: tab.workspaceId,
         sourceTileId: source,
         targetWorkspaceId: tab.workspaceId,
-        cleanup,
+        cleanupFloatingWindowId,
       }).then((result) => {
         if (getLayoutBridge() !== bridge)
           return
         if (result.kind === 'committed') {
-          cleanupDisposedSourceWindow(layoutStore, cleanup, source, tab.workspaceId, result.value.effects, bridge.confirmedState())
+          cleanupDisposedSourceWindow(layoutStore, cleanupFloatingWindowId, source, tab.workspaceId, result.value.effects, bridge.confirmedState())
           return
         }
         if (view.get(tabKey(tab))?.tileId !== source)

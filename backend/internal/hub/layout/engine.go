@@ -580,6 +580,7 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 								MovedTabPosition:          outcome.movedTabPosition,
 								DetachedLinkCount:         outcome.detachedLinkCount,
 								ClosedArtifactPlacements:  outcome.closedArtifactPlacements,
+								Unchanged:                 outcome.unchanged,
 							},
 						},
 					}

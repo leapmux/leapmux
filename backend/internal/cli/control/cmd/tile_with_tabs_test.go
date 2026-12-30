@@ -643,7 +643,7 @@ func TestStructuralClose_ReviewsExternalChildAndPinsPhysicalMembership(t *testin
 				case cmd.GetReplaceGridWithLeaf() != nil:
 					physical = cmd.GetReplaceGridWithLeaf().GetExpectedPhysicalTabs()
 				case cmd.GetCloseFloatingWindow() != nil:
-					physical = cmd.GetCloseFloatingWindow().GetExpectedPhysicalTabs()
+					physical = cmd.GetCloseFloatingWindow().GetCloseTabs().GetExpectedPhysicalTabs()
 				}
 				require.Len(t, physical, 1)
 				assert.Equal(t, parent, physical[0].GetTabId())

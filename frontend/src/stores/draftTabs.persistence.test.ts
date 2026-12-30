@@ -20,6 +20,7 @@ import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPA
 import { emitSplitTile, submitLayout } from './layoutOps'
 import { newMemoryTask } from './memoryTask'
 import { buildCloseTileCommand } from './tileOps'
+import { createTilePlacement } from './tilePlacement'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -51,10 +52,11 @@ describe('draftTabs.persistence', () => {
     await createRoot(async (dispose) => {
       try {
         const h = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'root' })
-        const drafts = createDraftTabStore()
+        const placement = createTilePlacement()
+        const drafts = createDraftTabStore({ placement })
         createDraftTabsPersistence(drafts, { onAccountEnd: () => () => {} })
         await Promise.resolve()
-        const split = emitSplitTile(h.bridge, 'root', 'horizontal', drafts)!
+        const split = emitSplitTile(h.bridge, 'root', 'horizontal', placement, drafts)!
         const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: split.childB })
         drafts.edit(draft.id, { prompt: 'Saved on the confirmed tile' })
         const first = deferred<LayoutCommandOutcome>()
@@ -67,8 +69,8 @@ describe('draftTabs.persistence', () => {
           close: { enforceExpectedPhysicalTabs: true },
         })
         const transition = projectLayoutCommand(h.confirmedState, close)
-        submitLayout(h.bridge, close, drafts, promoted)
-        const predicted = emitSplitTile(h.bridge, 'root', 'vertical', drafts)!
+        submitLayout(h.bridge, close, placement, promoted, { drafts })
+        const predicted = emitSplitTile(h.bridge, 'root', 'vertical', placement, drafts)!
         expect(drafts.effectiveTileId(draft)).toBe(predicted.childA)
         const toClose = drafts.openDraft({ workspaceId: h.workspaceId, tileId: predicted.childB })
         drafts.edit(toClose.id, { prompt: 'Explicitly closed' })

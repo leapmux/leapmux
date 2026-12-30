@@ -443,6 +443,7 @@ type LayoutStore interface {
 	ListLocationRanksByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LocationRank, error)
 	DeleteLocationRanksByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 	InsertLocationRank(ctx context.Context, p LocationRank) error
+	InsertLocationRanks(ctx context.Context, rows []LocationRank) error
 	RepointTabsTile(ctx context.Context, p RepointTabTileParams) error
 	RepointTabsTileBulk(ctx context.Context, p RepointTabsTileBulkParams) error
 	UpdateTabParent(ctx context.Context, p UpdateTabParentParams) error

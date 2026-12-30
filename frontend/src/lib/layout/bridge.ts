@@ -106,7 +106,7 @@ export function placementInputs(cmd: LayoutCommand, state: LayoutState): string[
     case 'moveTab':
       return [kind.value.sourceTileId, kind.value.targetTileId]
     case 'addFloatingWindow':
-      return [kind.value.sourceTileId]
+      return kind.value.popOut?.sourceTileId ? [kind.value.popOut.sourceTileId] : []
     case 'moveTabsAndClose':
       return [...kind.value.leaves.map(l => l.tileId), kind.value.targetTileId]
     case 'closeTile': {

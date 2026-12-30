@@ -76,14 +76,16 @@ describe('test layout bridge', () => {
         width: 400,
         height: 300,
         opacity: 1,
-        initialTab: { tabId: 'popped', tabType: TabType.AGENT },
-        sourceTileId: 'left',
-        cleanup: { source: { case: 'mainParentSplitId', value: rootTileId } },
+        popOut: {
+          initialTab: { tabId: 'popped', tabType: TabType.AGENT },
+          sourceTileId: 'left',
+          cleanupMainParentSplitId: rootTileId,
+        },
       } } })
       const before = harness.confirmedState
       const withoutCleanup = clone(LayoutCommandSchema, cmd)
-      if (withoutCleanup.kind.case === 'addFloatingWindow')
-        withoutCleanup.kind.value.cleanup = undefined
+      if (withoutCleanup.kind.case === 'addFloatingWindow' && withoutCleanup.kind.value.popOut)
+        withoutCleanup.kind.value.popOut.cleanupMainParentSplitId = ''
       const authoritative = { ...applyLayoutCommand(before, withoutCleanup), rev: 8n }
       const effects = create(LayoutEffectsSchema, { destinationTileId: 'floating-root' })
       const early = mode === 'early acknowledgment' || mode === 'early confirmed acknowledgment'

@@ -347,6 +347,14 @@ DELETE FROM workspace_location_order WHERE user_id = sqlc.arg(user_id) AND works
 INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
 VALUES (sqlc.arg(user_id), sqlc.arg(workspace_id), sqlc.arg(worker_id), sqlc.arg(location_id), sqlc.arg(ordinal));
 
+-- name: BulkInsertLocationRanks :exec
+INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
+       unnest(sqlc.arg(workspace_ids)::TEXT[]),
+       unnest(sqlc.arg(worker_ids)::TEXT[]),
+       unnest(sqlc.arg(location_ids)::BYTEA[]),
+       unnest(sqlc.arg(ordinals)::INT[]);
+
 -- name: RepointLayoutTabTile :exec
 UPDATE layout_tabs
 SET workspace_id = sqlc.arg(workspace_id),

@@ -169,7 +169,7 @@ function safeOnReload(cmd: LayoutCommand): boolean {
     case undefined:
       return false
     case 'addFloatingWindow':
-      return !kind.value.initialTab && !kind.value.sourceTileId
+      return !kind.value.popOut
     case 'setTabPinned':
       return kind.value.expectedWorkspaceId === undefined
     case 'closeTile':
@@ -178,10 +178,16 @@ function safeOnReload(cmd: LayoutCommand): boolean {
         && !kind.value.enforceExpectedPhysicalTabs
         && kind.value.additionalCloseTabs.length === 0
     case 'closeFloatingWindow':
-      return kind.value.expectedWorkspaceId === undefined
-        && kind.value.tabGuards.length === 0
-        && !kind.value.enforceExpectedPhysicalTabs
-        && kind.value.additionalCloseTabs.length === 0
+      if (kind.value.mode.case === 'emptySweep')
+        return false
+      if (kind.value.mode.case === 'closeTabs') {
+        const ct = kind.value.mode.value
+        return ct.expectedWorkspaceId === undefined
+          && ct.tabGuards.length === 0
+          && !ct.enforceExpectedPhysicalTabs
+          && ct.additionalCloseTabs.length === 0
+      }
+      return true
     case 'replaceGridWithLeaf':
       return kind.value.tabGuards.length === 0
         && !kind.value.enforceExpectedPhysicalTabs
@@ -624,7 +630,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     for (const { entry, value } of changes) {
       if (!candidate)
         break
-      const kind = entry.cmd.kind.case
       if (!value.effects && (orderWorkspace(entry.cmd) || placementInputs(entry.cmd, candidate).length)) {
         candidate = undefined
         break
@@ -634,13 +639,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
         candidate = undefined
         break
       }
-      // A satisfied request returns the account head, which may include unrelated writes.
-      if (orderWorkspace(entry.cmd))
-        changed ||= !!value.effects?.locationOrder || !!value.effects?.rankChanges.length
-      else if (kind === 'setTabParent' || kind === 'setTabPinned')
-        changed ||= candidate.tabs !== applied.tabs
-      else
-        changed = true
+      // Hub reports whether the command mutated layout state; a satisfied no-op
+      // still returns the account head, which may include unrelated writes.
+      changed ||= !value.unchanged
       candidate = applied
     }
     if (!candidate) {

@@ -102,6 +102,16 @@ func (s faultLayout) InsertLocationRank(ctx context.Context, p store.LocationRan
 	}
 	return s.LayoutStore.InsertLocationRank(ctx, p)
 }
+func (s faultLayout) InsertLocationRanks(ctx context.Context, rows []store.LocationRank) error {
+	if s.failure == "insert" {
+		for _, p := range rows {
+			if p.Ordinal == 1 && (s.failureWorkspace == "" || p.WorkspaceID == s.failureWorkspace) {
+				return errLayoutWrite
+			}
+		}
+	}
+	return s.LayoutStore.InsertLocationRanks(ctx, rows)
+}
 func (s faultLayout) DeleteNodesByIDs(ctx context.Context, user userid.UserID, ids []string) error {
 	if s.failure == "delete" {
 		return errLayoutWrite
@@ -138,15 +148,17 @@ func TestMoveCleanupAtomic(t *testing.T) {
 			f.submit(t, splitLeaf(f.ws1Root, "left", "right"))
 			f.seedPinnedTab(t, f.ws1, "left", f.worker1, pb.TabType_TAB_TYPE_AGENT, "agent", "g", "")
 			f.seedTab(t, f.ws1, "right", f.worker1, pb.TabType_TAB_TYPE_AGENT, "sibling", "n", "")
-			pop := &pb.AddFloatingWindowCommand{WorkspaceId: f.ws1, WindowId: "window", RootNodeId: "floating", Width: 300, Height: 200, Opacity: 1,
-				InitialTab: agentID("agent"), SourceTileId: "left", Cleanup: &pb.SourceCleanup{Source: &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: f.ws1Root}}}
+			pop := &pb.AddFloatingWindowCommand{
+				WorkspaceId: f.ws1, WindowId: "window", RootNodeId: "floating", Width: 300, Height: 200, Opacity: 1,
+				PopOut: &pb.PopOutSource{InitialTab: agentID("agent"), SourceTileId: "left", CleanupMainParentSplitId: f.ws1Root},
+			}
 			command := &pb.LayoutCommand{Kind: &pb.LayoutCommand_AddFloatingWindow{AddFloatingWindow: pop}}
 			for _, change := range []func(*pb.AddFloatingWindowCommand){
 				func(c *pb.AddFloatingWindowCommand) { c.WindowId = "bad\x00id" },
-				func(c *pb.AddFloatingWindowCommand) { c.InitialTab = nil },
-				func(c *pb.AddFloatingWindowCommand) { c.SourceTileId = "" },
-				func(c *pb.AddFloatingWindowCommand) { c.SourceTileId = "right" },
-				func(c *pb.AddFloatingWindowCommand) { c.InitialTab.TabType = pb.TabType_TAB_TYPE_FILE },
+				func(c *pb.AddFloatingWindowCommand) { c.PopOut.InitialTab = nil },
+				func(c *pb.AddFloatingWindowCommand) { c.PopOut.SourceTileId = "" },
+				func(c *pb.AddFloatingWindowCommand) { c.PopOut.SourceTileId = "right" },
+				func(c *pb.AddFloatingWindowCommand) { c.PopOut.InitialTab.TabType = pb.TabType_TAB_TYPE_FILE },
 				func(c *pb.AddFloatingWindowCommand) { c.WorkspaceId = f.ws2 },
 			} {
 				invalid := proto.CloneOf(command)
@@ -159,7 +171,7 @@ func TestMoveCleanupAtomic(t *testing.T) {
 			case "arrival":
 				f.seedTab(t, f.ws1, "left", f.worker1, pb.TabType_TAB_TYPE_FILE, "arrival", "c", "")
 			case "different split":
-				pop.Cleanup.Source = &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: "changed\x00split"}
+				pop.PopOut.CleanupMainParentSplitId = "changed\x00split"
 			}
 			result := f.submit(t, command)
 			f.refuse(t, command)
@@ -179,8 +191,10 @@ func TestMoveCleanupAtomic(t *testing.T) {
 				target, ws = f.ws2Root, f.ws2
 				expectedRank = "n"
 			}
-			move := &pb.MoveTabCommand{Tab: pop.InitialTab, SourceWorkspaceId: f.ws1, SourceTileId: "floating", TargetWorkspaceId: ws, TargetTileId: target,
-				Cleanup: &pb.SourceCleanup{Source: &pb.SourceCleanup_FloatingWindowId{FloatingWindowId: "window"}}}
+			move := &pb.MoveTabCommand{
+				Tab: pop.PopOut.InitialTab, SourceWorkspaceId: f.ws1, SourceTileId: "floating", TargetWorkspaceId: ws, TargetTileId: target,
+				CleanupFloatingWindowId: "window",
+			}
 			dock := &pb.LayoutCommand{Kind: &pb.LayoutCommand_MoveTab{MoveTab: move}}
 			missing := proto.CloneOf(dock)
 			missing.GetMoveTab().TargetTileId = "gone"
@@ -294,18 +308,26 @@ func TestSidebarWindowAndEmbeddedParentGuards(t *testing.T) {
 	t.Parallel()
 	f := newLayoutFixture(t, nil)
 	f.submit(t, addTestWindow(f.ws1, "float", "float-root"))
-	for _, change := range []func(*pb.CloseFloatingWindowCommand){
-		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedRootTileId = new("wrong") },
-		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedRootTileId = new("") },
-		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedWorkspaceId = nil },
-		func(c *pb.CloseFloatingWindowCommand) { c.EnforceExpectedPhysicalTabs = false },
+	for _, change := range []func(*pb.EmptyFloatingWindowSweep){
+		func(s *pb.EmptyFloatingWindowSweep) { s.ExpectedRootTileId = "wrong" },
+		func(s *pb.EmptyFloatingWindowSweep) { s.ExpectedRootTileId = "" },
+		func(s *pb.EmptyFloatingWindowSweep) { s.ExpectedWorkspaceId = "" },
+		func(s *pb.EmptyFloatingWindowSweep) { s.ExpectedWorkspaceId = f.ws2 },
 	} {
-		guarded := &pb.CloseFloatingWindowCommand{WindowId: "float", ExpectedRootTileId: new("float-root"), ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true}
-		change(guarded)
+		sweepSpec := &pb.EmptyFloatingWindowSweep{ExpectedRootTileId: "float-root", ExpectedWorkspaceId: f.ws1}
+		change(sweepSpec)
+		guarded := &pb.CloseFloatingWindowCommand{
+			WindowId: "float",
+			Mode:     &pb.CloseFloatingWindowCommand_EmptySweep{EmptySweep: sweepSpec},
+		}
 		f.refuse(t, &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: guarded}})
 	}
 	sweep := &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &pb.CloseFloatingWindowCommand{
-		WindowId: "float", ExpectedRootTileId: new("float-root"), ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true,
+		WindowId: "float",
+		Mode: &pb.CloseFloatingWindowCommand_EmptySweep{EmptySweep: &pb.EmptyFloatingWindowSweep{
+			ExpectedRootTileId:  "float-root",
+			ExpectedWorkspaceId: f.ws1,
+		}},
 	}}}
 	assert.Equal(t, []string{"float"}, f.submit(t, sweep).Effects.RemovedWindowIds)
 
@@ -316,12 +338,16 @@ func TestSidebarWindowAndEmbeddedParentGuards(t *testing.T) {
 	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, pb.TabType_TAB_TYPE_AGENT, "child", "t", "root")
 	reparents := []*pb.SetTabParentCommand{{Tab: agentID("child"), ExpectedParent: &pb.ExpectedTabParent{WorkspaceId: f.ws1, ParentTabId: "root"}}}
 	closeWindow := &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &pb.CloseFloatingWindowCommand{
-		WindowId: "multi", EnforceExpectedPhysicalTabs: true, ExpectedPhysicalTabs: []*pb.TabIdent{agentID("root"), agentID("peer")},
-		TabGuards: []*pb.TabCloseGuard{
-			{Tab: agentID("root"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
-			{Tab: agentID("peer"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
-		},
-		Reparents: reparents,
+		WindowId: "multi",
+		Mode: &pb.CloseFloatingWindowCommand_CloseTabs{CloseTabs: &pb.CloseFloatingWindowTabs{
+			EnforceExpectedPhysicalTabs: true,
+			ExpectedPhysicalTabs:        []*pb.TabIdent{agentID("root"), agentID("peer")},
+			TabGuards: []*pb.TabCloseGuard{
+				{Tab: agentID("root"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
+				{Tab: agentID("peer"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
+			},
+			Reparents: reparents,
+		}},
 	}}}
 	f.refuse(t, closeWindow)
 	reparents[0].ExpectedParent = nil
@@ -364,8 +390,10 @@ func TestSidebarGuardedLeafProducers(t *testing.T) {
 				target = "float"
 				f.seedTab(t, f.ws1, f.ws1Root, f.worker1, pb.TabType_TAB_TYPE_AGENT, "launcher", "g", "")
 				producer = addTestWindow(f.ws1, "window", target)
-				producer.GetAddFloatingWindow().InitialTab = agentID("launcher")
-				producer.GetAddFloatingWindow().SourceTileId = f.ws1Root
+				producer.GetAddFloatingWindow().PopOut = &pb.PopOutSource{
+					InitialTab:   agentID("launcher"),
+					SourceTileId: f.ws1Root,
+				}
 				f.rollback(t, "repoint", producer)
 				_, err := f.st.Layout().GetNode(t.Context(), f.owner, target)
 				require.ErrorIs(t, err, store.ErrNotFound)
@@ -490,9 +518,9 @@ func TestMoveCleanupSourceShapes(t *testing.T) {
 				}
 				f.seedTab(t, f.ws1, "survivor", f.worker1, pb.TabType_TAB_TYPE_AGENT, "peer", "n", "")
 				source = "source"
-				pop.GetAddFloatingWindow().Cleanup = &pb.SourceCleanup{Source: &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: "bottom"}}
+				pop.GetAddFloatingWindow().PopOut = &pb.PopOutSource{CleanupMainParentSplitId: "bottom"}
 			case "last main leaf":
-				pop.GetAddFloatingWindow().Cleanup = &pb.SourceCleanup{Source: &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: f.ws1Root}}
+				pop.GetAddFloatingWindow().PopOut = &pb.PopOutSource{CleanupMainParentSplitId: f.ws1Root}
 			case "multi-leaf window":
 				f.submit(t, addTestWindow(f.ws1, "existing-window", "float-root"))
 				f.submit(t, splitLeaf("float-root", "floating-left", "floating-right"))
@@ -500,15 +528,18 @@ func TestMoveCleanupSourceShapes(t *testing.T) {
 				move = &pb.LayoutCommand{Kind: &pb.LayoutCommand_MoveTab{MoveTab: &pb.MoveTabCommand{
 					Tab: agentID("mover"), SourceWorkspaceId: f.ws1, SourceTileId: source,
 					TargetWorkspaceId: f.ws1, TargetTileId: f.ws1Root,
-					Cleanup: &pb.SourceCleanup{Source: &pb.SourceCleanup_FloatingWindowId{FloatingWindowId: "existing-window"}},
+					CleanupFloatingWindowId: "existing-window",
 				}}}
 			}
 			f.seedTab(t, f.ws1, source, f.worker1, pb.TabType_TAB_TYPE_AGENT, "mover", "g", "")
 			target := f.ws1Root
 			if move == nil {
 				target = "new-float"
-				pop.GetAddFloatingWindow().InitialTab = agentID("mover")
-				pop.GetAddFloatingWindow().SourceTileId = source
+				if pop.GetAddFloatingWindow().PopOut == nil {
+					pop.GetAddFloatingWindow().PopOut = &pb.PopOutSource{}
+				}
+				pop.GetAddFloatingWindow().PopOut.InitialTab = agentID("mover")
+				pop.GetAddFloatingWindow().PopOut.SourceTileId = source
 				move = pop
 			}
 			moved := f.submit(t, move)

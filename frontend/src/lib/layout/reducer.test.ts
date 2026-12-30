@@ -113,7 +113,7 @@ describe('applyLayoutCommand', () => {
         case: 'addFloatingWindow',
         value: { windowId: 'window', workspaceId: 'ws-1', rootNodeId: tileId, width: 400, height: 300, opacity: 1 },
       } }))!
-      command = create(LayoutCommandSchema, { kind: { case: 'closeFloatingWindow', value: { windowId: 'window', expectedWorkspaceId: 'ws-1', expectedRootTileId: tileId, enforceExpectedPhysicalTabs: true } } })
+      command = create(LayoutCommandSchema, { kind: { case: 'closeFloatingWindow', value: { windowId: 'window', mode: { case: 'emptySweep', value: { expectedWorkspaceId: 'ws-1', expectedRootTileId: tileId } } } } })
     }
     expect(state.nodes[tileId]?.kind).toBe(NodeKind.LEAF)
     if (source === 'split window') {
@@ -192,22 +192,22 @@ describe('applyLayoutCommand', () => {
       case: 'addFloatingWindow',
       value: { workspaceId: 'ws-1', windowId: 'floating', rootNodeId: 'float-root', width: 300, height: 200, opacity: 1 },
     } }))!
-    const close = (expectedRootTileId?: string, expectedWorkspaceId?: string, enforceExpectedPhysicalTabs = true) =>
+    const sweep = (expectedRootTileId = '', expectedWorkspaceId = '') =>
       create(LayoutCommandSchema, { kind: {
         case: 'closeFloatingWindow',
-        value: { windowId: 'floating', expectedRootTileId, expectedWorkspaceId, enforceExpectedPhysicalTabs },
+        value: { windowId: 'floating', mode: { case: 'emptySweep', value: { expectedRootTileId, expectedWorkspaceId } } },
       } })
     for (const command of [
-      close('other', 'ws-1'),
-      close('', 'ws-1'),
-      close('float-root'),
-      close('float-root', 'ws-1', false),
+      sweep('other', 'ws-1'),
+      sweep('', 'ws-1'),
+      sweep('float-root', ''),
+      sweep('float-root', 'ws-other'),
     ]) {
       const rejected = projectLayoutCommand(added, command)
       expect(rejected.accepted).toBe(false)
       expect(rejected.state).toBe(added)
     }
-    const swept = projectLayoutCommand(added, close('float-root', 'ws-1'))
+    const swept = projectLayoutCommand(added, sweep('float-root', 'ws-1'))
     expect(swept.accepted).toBe(true)
     expect(swept.state.floatingWindows.floating).toBeUndefined()
     expect(swept.state.nodes['float-root']).toBeUndefined()
@@ -215,8 +215,11 @@ describe('applyLayoutCommand', () => {
       case: 'splitTile',
       value: { tileId: 'float-root', direction: SplitDirection.HORIZONTAL, childAId: 'left', childBId: 'right' },
     } }))!
-    expect(projectLayoutCommand(divided, close('float-root', 'ws-1')).state).toBe(divided)
-    const closed = projectLayoutCommand(divided, close(undefined))
+    expect(projectLayoutCommand(divided, sweep('float-root', 'ws-1')).state).toBe(divided)
+    const closed = projectLayoutCommand(divided, create(LayoutCommandSchema, { kind: {
+      case: 'closeFloatingWindow',
+      value: { windowId: 'floating', mode: { case: 'closeTabs', value: { enforceExpectedPhysicalTabs: true } } },
+    } }))
     expect(closed.accepted).toBe(true)
     expect(closed.state.floatingWindows.floating).toBeUndefined()
     expect(closed.state.nodes.left).toBeUndefined()

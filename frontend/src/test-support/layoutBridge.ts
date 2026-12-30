@@ -134,11 +134,18 @@ function collectClosedArtifactPlacements(
       break
     case 'closeTile':
     case 'replaceGridWithLeaf':
-    case 'closeFloatingWindow':
       for (const ident of cmd.kind.value.additionalCloseTabs)
         recordIfArtifact(ident.tabId)
       for (const ident of cmd.kind.value.expectedPhysicalTabs)
         recordIfArtifact(ident.tabId)
+      break
+    case 'closeFloatingWindow':
+      if (cmd.kind.value.mode.case === 'closeTabs') {
+        for (const ident of cmd.kind.value.mode.value.additionalCloseTabs)
+          recordIfArtifact(ident.tabId)
+        for (const ident of cmd.kind.value.mode.value.expectedPhysicalTabs)
+          recordIfArtifact(ident.tabId)
+      }
       break
     default:
       break

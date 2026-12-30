@@ -71,9 +71,9 @@ function setup(withLinks = false) {
   )
   push(initial)
   const bridge = getLayoutBridge()!
-  const drafts = createDraftTabStore()
   const stores = createTestTabStores(workspace)
-  const layoutStore = createLayoutStore({ drafts, getWorkspaceId: activeWorkspace, projection: stores.projection })
+  const drafts = createDraftTabStore({ placement: stores.layoutStore.placement })
+  const layoutStore = createLayoutStore({ placement: stores.layoutStore.placement, drafts, getWorkspaceId: activeWorkspace, projection: stores.projection })
   return { ...stores, layoutStore, drafts, bridge, initial, push, requests, setAccount, activeWorkspace, setActiveWorkspace }
 }
 
@@ -96,7 +96,7 @@ describe('layout gestures with the layout runtime', () => {
       const promotions = new Map<string, string>()
       const command = buildCloseTileCommand(h.initial, 'left', { promoted: promotions, expectedWorkspaceId: workspace, close: { enforceExpectedPhysicalTabs: true } })
       const projected = projectLayoutCommand(h.initial, command)
-      submitLayout(h.bridge, command, h.drafts, promotions)
+      submitLayout(h.bridge, command, h.layoutStore.placement, promotions, { drafts: h.drafts })
       expect(h.drafts.effectiveTileId(draft)).toBe('root')
       const { clientSeq, idempotencyKey } = h.requests[0]!.request.commands[0]!
       const rev = 29n

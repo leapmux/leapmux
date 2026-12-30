@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -828,6 +829,12 @@ func (s *layoutStore) InsertLocationRank(ctx context.Context, p store.LocationRa
 	return s.conn.queryError(s.conn.q.InsertLocationRank(ctx, gendb.InsertLocationRankParams{
 		UserID: owner, WorkspaceID: p.WorkspaceID, WorkerID: p.WorkerID, LocationID: p.LocationID, Ordinal: int64(p.Ordinal),
 	}))
+}
+
+func (s *layoutStore) InsertLocationRanks(ctx context.Context, rows []store.LocationRank) error {
+	// 5 placeholders/row -> 190 rows = 950 <= SQLite's 999 parameter limit.
+	const bulkLocationRankChunkRows = 190
+	return sqlutil.BulkInsertLocationRanks(ctx, s.conn.exec, rows, bulkLocationRankChunkRows, s.conn.queryError)
 }
 
 // --- Workspace checkout pins ---

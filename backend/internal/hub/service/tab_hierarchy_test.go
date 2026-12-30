@@ -424,8 +424,12 @@ func TestExecuteLayoutCommandsStructuralCloseRequiresExactNativeAndOrdinaryMembe
 			closeWindow := &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{
 					CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
-						WindowId:                    windowID,
-						EnforceExpectedPhysicalTabs: true,
+						WindowId: windowID,
+						Mode: &leapmuxv1.CloseFloatingWindowCommand_CloseTabs{
+							CloseTabs: &leapmuxv1.CloseFloatingWindowTabs{
+								EnforceExpectedPhysicalTabs: true,
+							},
+						},
 					},
 				},
 			}
@@ -462,13 +466,14 @@ func TestExecuteLayoutCommandsStructuralCloseRequiresExactNativeAndOrdinaryMembe
 			assert.Contains(t, snapTabs(f.snapshot(t)), native.GetTab().GetTabId())
 
 			_, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
-			closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs = append(closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs, native.GetTab())
+			closeTabs := closeWindow.GetCloseFloatingWindow().GetCloseTabs()
+			closeTabs.ExpectedPhysicalTabs = append(closeTabs.ExpectedPhysicalTabs, native.GetTab())
 			if mixed {
 				file := firstLeafPublication(ws, "ordinary-file")
 				file.Creation.Placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: tileID}
 				ordinary := publishFixtureTab(t, f, otherToken, file)
-				closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs = append(closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs, ordinary.GetTab())
-				closeWindow.GetCloseFloatingWindow().TabGuards = []*leapmuxv1.TabCloseGuard{
+				closeTabs.ExpectedPhysicalTabs = append(closeTabs.ExpectedPhysicalTabs, ordinary.GetTab())
+				closeTabs.TabGuards = []*leapmuxv1.TabCloseGuard{
 					publicationCloseGuard(ordinary, f.snapshot(t)),
 				}
 				for i, target := range []string{root.GetTileId(), tileID} {

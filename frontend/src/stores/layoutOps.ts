@@ -1,4 +1,5 @@
 import type { DraftTabStore } from './draftTabs.store'
+import type { TilePlacement } from './tilePlacement'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutBridge, LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
@@ -15,15 +16,22 @@ import {
 import { equalRatios, withLayoutBridgeAndState } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 
-/** Keep draft content on the original tile until the Hub confirms the structural change. */
+export interface SubmitLayoutOpts {
+  drafts?: DraftTabStore | undefined
+  onSettled?: ((outcome: LayoutCommandOutcome) => void) | undefined
+}
+
+/** Keep layout focus and draft content on the original tile until the Hub confirms the structural change. */
 export function submitLayout(
   bridge: LayoutBridge,
   cmd: LayoutCommand,
-  drafts: DraftTabStore | undefined,
+  placement: TilePlacement | undefined,
   moves: ReadonlyMap<string, string>,
-  onSettled?: (outcome: LayoutCommandOutcome) => void,
+  opts?: SubmitLayoutOpts,
 ): void {
-  if (!drafts || !moves.size) {
+  const drafts = opts?.drafts
+  const onSettled = opts?.onSettled
+  if (!placement || !moves.size) {
     if (onSettled || cmd.kind.case === 'addFloatingWindow') {
       void bridge.commit(cmd, {
         reportRejection: true,
@@ -37,9 +45,9 @@ export function submitLayout(
     }
     return
   }
-  const generation = drafts.generation()
-  const options = drafts.bindPlacement(moves, (outcome, effects) => {
-    if (drafts.generation() === generation && outcome.kind === 'committed') {
+  const generation = drafts?.generation()
+  const options = placement.bind(moves, (outcome, effects) => {
+    if (drafts && drafts.generation() === generation && outcome.kind === 'committed') {
       const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow' || cmd.kind.case === 'moveTabsAndClose') && effects
         ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
         : moves
@@ -55,6 +63,7 @@ export function emitSplitTile(
   bridge: LayoutBridge,
   parentTileId: string,
   direction: 'horizontal' | 'vertical',
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
 ): { childA: string, childB: string } | null {
   return withLayoutBridgeAndState(bridge, () => {
@@ -75,9 +84,9 @@ export function emitSplitTile(
         }),
       },
     })
-    submitLayout(bridge, cmd, drafts, new Map([
+    submitLayout(bridge, cmd, placement, new Map([
       [parentTileId, childA],
-    ]))
+    ]), { drafts })
     return { childA, childB }
   }, null)
 }
@@ -87,6 +96,7 @@ export function emitMakeGrid(
   parentTileId: string,
   rows: number,
   cols: number,
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
 ): { gridId: string, cellTileIds: string[] } | null {
   return withLayoutBridgeAndState(bridge, () => {
@@ -113,11 +123,11 @@ export function emitMakeGrid(
       },
     })
     const dest = cellIds[0]
-    submitLayout(bridge, cmd, drafts, dest
+    submitLayout(bridge, cmd, placement, dest
       ? new Map([
           [parentTileId, dest],
         ])
-      : new Map())
+      : new Map(), { drafts })
     return { gridId: parentTileId, cellTileIds: cellIds }
   }, null)
 }

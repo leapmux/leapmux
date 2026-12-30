@@ -256,7 +256,13 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			if scenario == "split before sweep" {
 				added := f.exec(t, "setup", env(1, "add", &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{WorkspaceId: f.ws1, WindowId: "float", RootNodeId: "window", Width: 400, Height: 300, Opacity: 1}}}))
 				require.NotNil(t, added.GetResults()[0].GetCommitted())
-				stale = &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{WindowId: "float", ExpectedWorkspaceId: &f.ws1, ExpectedRootTileId: new("window"), EnforceExpectedPhysicalTabs: true}}}
+				stale = &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
+					WindowId: "float",
+					Mode: &leapmuxv1.CloseFloatingWindowCommand_EmptySweep{EmptySweep: &leapmuxv1.EmptyFloatingWindowSweep{
+						ExpectedWorkspaceId: f.ws1,
+						ExpectedRootTileId:  "window",
+					}},
+				}}}
 				newer = append(newer, env(2, "split", &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SplitTile{SplitTile: &leapmuxv1.SplitTileCommand{TileId: "window", Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, ChildAId: "left", ChildBId: "right", Ratios: []float64{.5, .5}}}}))
 			} else {
 				if scenario == "stale detach" {
@@ -4265,7 +4271,7 @@ func TestPostgresLayoutBatchRefusesMalformedReferences(t *testing.T) {
 	// the independently valid move.
 	move := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
 		Tab: agentID("one"), SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: f.ws2, TargetTileId: f.ws2Root,
-		Cleanup: &leapmuxv1.SourceCleanup{Source: &leapmuxv1.SourceCleanup_FloatingWindowId{FloatingWindowId: invalid}},
+		CleanupFloatingWindowId: invalid,
 	}}}
 	result := f.submit(t, move)
 	require.Equal(t, f.ws2Root, result.Effects.DestinationTileId)
@@ -4360,9 +4366,12 @@ func TestConcurrentSidebarOrder(t *testing.T) {
 			require.NotNil(t, noop.Results[1].GetRejected())
 			assert.Equal(t, reversed.Rev, noop.Rev)
 			assert.Equal(t, reversed.Rev, noop.Results[0].GetCommitted().GetRev())
+			assert.True(t, noop.Results[0].GetCommitted().GetUnchanged())
 			assert.True(t, proto.Equal(&leapmuxv1.LayoutEffects{}, noop.Results[0].GetCommitted().GetEffects()))
 			batch := f.exec(t, "lane", env(6, "no-change", after), env(7, "change", before))
 			assert.Equal(t, reversed.Rev+1, batch.Rev)
+			assert.True(t, batch.Results[0].GetCommitted().GetUnchanged())
+			assert.False(t, batch.Results[1].GetCommitted().GetUnchanged())
 			for _, r := range batch.Results {
 				require.Equal(t, batch.Rev, r.GetCommitted().GetRev())
 				assert.Equal(t, reversed.Rev, r.GetCommitted().GetPreviousLayoutRev())
@@ -4568,6 +4577,7 @@ func TestSidebarHierarchyAndPlacement(t *testing.T) {
 	f.submit(t, parent(f.ws2, "root", "", 6))
 	f.refuse(t, parent(f.ws2, "", "root", 5))
 	noChange := f.submit(t, parent(f.ws2, "", "", 7))
+	assert.True(t, noChange.Unchanged)
 	assert.Empty(t, noChange.Effects.RankChanges)
 }
 

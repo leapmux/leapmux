@@ -4072,7 +4072,7 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
         expect(submit).toHaveBeenCalledTimes(2)
         expect(harness.submittedCommands.at(-1)?.kind).toMatchObject({
           case: 'closeFloatingWindow',
-          value: { windowId: moved.windowId, expectedRootTileId: moved.tileId, expectedWorkspaceId: viewer.workspaceId, enforceExpectedPhysicalTabs: true },
+          value: { windowId: moved.windowId, mode: { case: 'emptySweep', value: { expectedRootTileId: moved.tileId, expectedWorkspaceId: viewer.workspaceId } } },
         })
         expect(floatingWindowStore.getWindow(original.windowId)).toBeDefined()
         expect(floatingWindowStore.getWindow(moved.windowId)).toBeNull()

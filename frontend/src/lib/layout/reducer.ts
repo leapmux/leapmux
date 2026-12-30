@@ -602,7 +602,11 @@ function makeLeafNode(nodeId: string, workspaceId: string, parentId = '', positi
 function collectStructuralClosedIds(
   state: LayoutState,
   physicalTabs: LayoutTab[],
-  command: CloseTileCommand | CloseFloatingWindowCommand | ReplaceGridWithLeafCommand,
+  command: {
+    readonly additionalCloseTabs: readonly TabIdent[]
+    readonly expectedPhysicalTabs: readonly TabIdent[]
+    readonly enforceExpectedPhysicalTabs: boolean
+  },
 ): Set<string> | null {
   const { additionalCloseTabs, expectedPhysicalTabs } = command
   if (command.enforceExpectedPhysicalTabs) {
@@ -743,11 +747,10 @@ function reduceAddFloatingWindow(state: LayoutState, cmd: AddFloatingWindowComma
   if (!state.workspaces[workspaceId] || state.floatingWindows[windowId] || state.nodes[rootNodeId])
     return state
 
-  const tab = cmd.initialTab && resolveCommandTab(state, cmd.initialTab)
-  if (cmd.initialTab || cmd.sourceTileId || cmd.cleanup) {
-    if (!tab || !cmd.initialTab?.tabType || !cmd.sourceTileId || tab.tileId !== cmd.sourceTileId || tab.workspaceId !== workspaceId)
-      return state
-    if (cmd.cleanup && (cmd.cleanup.source.case !== 'mainParentSplitId' || !cmd.cleanup.source.value))
+  const popOut = cmd.popOut
+  const tab = popOut?.initialTab && resolveCommandTab(state, popOut.initialTab)
+  if (popOut) {
+    if (!tab || !popOut.initialTab?.tabType || !popOut.sourceTileId || tab.tileId !== popOut.sourceTileId || tab.workspaceId !== workspaceId)
       return state
   }
   const next: LayoutState = {
@@ -771,16 +774,16 @@ function reduceAddFloatingWindow(state: LayoutState, cmd: AddFloatingWindowComma
       },
     },
   }
-  if (cmd.cleanup?.source.case !== 'mainParentSplitId')
+  const parent = popOut?.cleanupMainParentSplitId
+  if (!popOut || !parent)
     return next
-  const parent = cmd.cleanup.source.value
-  if (state.nodes[cmd.sourceTileId]?.parentId !== parent || state.nodes[parent]?.kind !== NodeKind.SPLIT
-    || !isAncestor(state.nodes, state.workspaces[workspaceId]!.rootNodeId, cmd.sourceTileId)
+  if (state.nodes[popOut.sourceTileId]?.parentId !== parent || state.nodes[parent]?.kind !== NodeKind.SPLIT
+    || !isAncestor(state.nodes, state.workspaces[workspaceId]!.rootNodeId, popOut.sourceTileId)
     || (buildChildrenIndex(state.nodes).get(parent)?.length ?? 0) < 2) {
     return next
   }
   return reduceCloseTile(next, create(CloseTileCommandSchema, {
-    tileId: cmd.sourceTileId,
+    tileId: popOut.sourceTileId,
     expectedWorkspaceId: workspaceId,
     enforceExpectedPhysicalTabs: true,
   }))
@@ -846,12 +849,31 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
   if (!fw || !state.workspaces[fw.workspaceId])
     return state
 
-  if (cmd.expectedWorkspaceId !== undefined && cmd.expectedWorkspaceId !== fw.workspaceId)
-    return state
-  if (cmd.expectedRootTileId !== undefined && (!cmd.expectedWorkspaceId || cmd.expectedRootTileId !== fw.rootNodeId
-    || state.nodes[fw.rootNodeId]?.kind !== NodeKind.LEAF || !cmd.enforceExpectedPhysicalTabs
-    || cmd.expectedPhysicalTabs.length || cmd.additionalCloseTabs.length || cmd.tabGuards.length || cmd.reparents.length)) {
-    return state
+  let closePayload: {
+    readonly additionalCloseTabs: readonly TabIdent[]
+    readonly expectedPhysicalTabs: readonly TabIdent[]
+    readonly enforceExpectedPhysicalTabs: boolean
+  } = {
+    additionalCloseTabs: [],
+    expectedPhysicalTabs: [],
+    enforceExpectedPhysicalTabs: false,
+  }
+  let reparents: readonly SetTabParentCommand[] = []
+  if (cmd.mode.case === 'emptySweep') {
+    const sweep = cmd.mode.value
+    if (!sweep.expectedWorkspaceId || sweep.expectedWorkspaceId !== fw.workspaceId
+      || !sweep.expectedRootTileId || sweep.expectedRootTileId !== fw.rootNodeId
+      || state.nodes[fw.rootNodeId]?.kind !== NodeKind.LEAF) {
+      return state
+    }
+    closePayload = { additionalCloseTabs: [], expectedPhysicalTabs: [], enforceExpectedPhysicalTabs: true }
+  }
+  else if (cmd.mode.case === 'closeTabs') {
+    const ct = cmd.mode.value
+    if (ct.expectedWorkspaceId !== undefined && ct.expectedWorkspaceId !== fw.workspaceId)
+      return state
+    closePayload = ct
+    reparents = ct.reparents
   }
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, fw.rootNodeId)
@@ -861,12 +883,12 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
     if (subtree.has(t.tileId))
       physicalTabs.push(t)
   }
-  const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd)
+  const closedIds = collectStructuralClosedIds(state, physicalTabs, closePayload)
   if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0)
     return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
-  if (!applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+  if (!applyTabCloseMutations(tabs, closedIds, reparents))
     return state
 
   const floatingWindows: Record<string, LayoutFloatingWindow> = { ...state.floatingWindows }
@@ -1262,7 +1284,7 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
 
   if (!cmd.tab?.tabType || cmd.sourceTileId !== tab.tileId || cmd.sourceWorkspaceId !== tab.workspaceId || cmd.targetWorkspaceId !== targetNode.workspaceId)
     return state
-  if (cmd.cleanup && (cmd.cleanup.source.case !== 'floatingWindowId' || !cmd.cleanup.source.value || tab.tileId === targetTileId))
+  if (cmd.cleanupFloatingWindowId && tab.tileId === targetTileId)
     return state
   const crossWorkspace = tab.workspaceId !== targetNode.workspaceId
   let clearOwnParent = false
@@ -1314,13 +1336,17 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
     }
   }
   const next = { ...state, tabs }
-  if (cmd.cleanup?.source.case !== 'floatingWindowId')
+  if (!cmd.cleanupFloatingWindowId)
     return next
   return reduceCloseFloatingWindow(next, create(CloseFloatingWindowCommandSchema, {
-    windowId: cmd.cleanup.source.value,
-    expectedWorkspaceId: tab.workspaceId,
-    expectedRootTileId: tab.tileId,
-    enforceExpectedPhysicalTabs: true,
+    windowId: cmd.cleanupFloatingWindowId,
+    mode: {
+      case: 'emptySweep',
+      value: {
+        expectedWorkspaceId: tab.workspaceId,
+        expectedRootTileId: tab.tileId,
+      },
+    },
   }))
 }
 
@@ -1611,8 +1637,13 @@ function reduceMoveTabsAndClose(state: LayoutState, cmd: MoveTabsAndCloseCommand
   const placed = { ...state, tabs }
   const result = reduceCloseFloatingWindow(placed, create(CloseFloatingWindowCommandSchema, {
     windowId: window.windowId,
-    enforceExpectedPhysicalTabs: true,
-    expectedWorkspaceId: workspaceId,
+    mode: {
+      case: 'closeTabs',
+      value: {
+        enforceExpectedPhysicalTabs: true,
+        expectedWorkspaceId: workspaceId,
+      },
+    },
   }))
   return result === placed ? state : result
 }
@@ -1769,7 +1800,7 @@ export function projectLayoutCommand(state: LayoutState, cmd: LayoutCommand): La
       break
     case 'addFloatingWindow':
       effects.destinationTileId = kind.value.rootNodeId
-      closedTile = kind.value.sourceTileId
+      closedTile = kind.value.popOut?.sourceTileId
       break
     case 'moveTabsAndClose':
       effects.destinationTileId = kind.value.targetTileId
@@ -1829,10 +1860,10 @@ export function applyLayoutReceipt(state: LayoutState, command: LayoutCommand, e
   // A committed move alone does not prove the optional source removal.
   if (effects && !effects.removedNodeIds.length && !effects.removedWindowIds.length && !effects.promotions.length) {
     const { kind } = command
-    if (kind.case === 'moveTab' && kind.value.cleanup)
-      replay = { ...command, kind: { case: 'moveTab', value: { ...kind.value, cleanup: undefined } } }
-    else if (kind.case === 'addFloatingWindow' && kind.value.cleanup)
-      replay = { ...command, kind: { case: 'addFloatingWindow', value: { ...kind.value, cleanup: undefined } } }
+    if (kind.case === 'moveTab' && kind.value.cleanupFloatingWindowId)
+      replay = { ...command, kind: { case: 'moveTab', value: { ...kind.value, cleanupFloatingWindowId: '' } } }
+    else if (kind.case === 'addFloatingWindow' && kind.value.popOut?.cleanupMainParentSplitId)
+      replay = { ...command, kind: { case: 'addFloatingWindow', value: { ...kind.value, popOut: { ...kind.value.popOut, cleanupMainParentSplitId: '' } } } }
   }
   const transition = projectLayoutCommand(state, replay)
   if (!transition.accepted)

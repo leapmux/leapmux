@@ -5,7 +5,7 @@ import type { TabView } from '~/stores/tabView'
 import { batch } from 'solid-js'
 import { getLayoutBridge } from '~/lib/layout'
 import { commitMoveTab } from '~/stores/tabOps'
-import { buildSourceCleanup } from '~/stores/tileOps'
+import { floatingWindowCleanupId } from '~/stores/tileOps'
 import { cleanupDisposedSourceWindow } from './tileLifecycle'
 import { useTileMove } from './useTileMove'
 
@@ -68,7 +68,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     if (!target)
       return
     const { tab, sourceTileId, resolvedTargetTileId, state, bridge } = target
-    const cleanup = buildSourceCleanup(state, sourceTileId, 'window', !!layoutStore.drafts?.hasLiveDraftsOnTile(sourceTileId))
+    const cleanupFloatingWindowId = floatingWindowCleanupId(state, sourceTileId, !!layoutStore.drafts?.hasLiveDraftsOnTile(sourceTileId))
     const followFocus = follows(tab)
     const previousFocus = layoutStore.focusedTileIdFor(targetWorkspaceId)
     let settle: ReturnType<TabSelectionStore['projectActive']> | undefined
@@ -77,7 +77,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
         sourceWorkspaceId: tab.workspaceId,
         sourceTileId,
         targetWorkspaceId,
-        cleanup,
+        cleanupFloatingWindowId,
         reportRejection: true,
         onAllocated: () => {
           settle = selection.projectActive(tab, targetWorkspaceId, resolvedTargetTileId)
@@ -91,7 +91,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
           const row = confirmed.tabs[tab.id]
           const moved = row?.tabType === tab.type ? row : undefined
           settle?.(moved)
-          cleanupDisposedSourceWindow(layoutStore, cleanup, sourceTileId, tab.workspaceId, outcome.value.effects, confirmed)
+          cleanupDisposedSourceWindow(layoutStore, cleanupFloatingWindowId, sourceTileId, tab.workspaceId, outcome.value.effects, confirmed)
           if (followFocus && moved?.workspaceId === targetWorkspaceId && moved.tileId === resolvedTargetTileId
             && layoutStore.focusedTileIdFor(targetWorkspaceId) === previousFocus) {
             focusTile(resolvedTargetTileId, targetWorkspaceId)

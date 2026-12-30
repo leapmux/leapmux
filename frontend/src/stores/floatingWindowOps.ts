@@ -1,5 +1,6 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { Tab } from './tab.types'
+import type { TilePlacement } from './tilePlacement'
 import type { LayoutBridge, LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import {
@@ -10,12 +11,13 @@ import {
 import { projectLayoutCommand } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { submitLayout } from './layoutOps'
-import { buildSourceCleanup } from './tileOps'
+import { mainSplitCleanupId } from './tileOps'
 
 export function emitAddFloatingWindow(
   bridge: LayoutBridge,
   geometry: { x: number, y: number, width: number, height: number, opacity?: number },
   initialTab?: Tab,
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
   onSettled?: (outcome: LayoutCommandOutcome) => void,
 ): { windowId: string, rootTileId: string } | null {
@@ -29,7 +31,7 @@ export function emitAddFloatingWindow(
   if (!state || (initialTab && (!initialTab.tileId || initialTab.workspaceId !== wsId)))
     return null
   const source = initialTab?.tileId
-  const cleanup = source && buildSourceCleanup(state, source, 'main', !!drafts?.hasLiveDraftsOnTile(source))
+  const cleanupMainParentSplitId = source && mainSplitCleanupId(state, source, !!drafts?.hasLiveDraftsOnTile(source))
   const cmd = create(LayoutCommandSchema, {
     kind: {
       case: 'addFloatingWindow',
@@ -38,9 +40,11 @@ export function emitAddFloatingWindow(
         workspaceId: wsId,
         rootNodeId: rootTileId,
         ...(source && initialTab && {
-          sourceTileId: source,
-          initialTab: { tabId: initialTab.id, tabType: initialTab.type },
-          ...(cleanup && { cleanup }),
+          popOut: {
+            sourceTileId: source,
+            initialTab: { tabId: initialTab.id, tabType: initialTab.type },
+            ...(cleanupMainParentSplitId && { cleanupMainParentSplitId }),
+          },
         }),
         x: geometry.x,
         y: geometry.y,
@@ -54,7 +58,7 @@ export function emitAddFloatingWindow(
     const projected = projectLayoutCommand(state, cmd)
     if (!projected.accepted)
       return null
-    submitLayout(bridge, cmd, drafts, new Map(projected.effects?.promotions.map(p => [p.fromTileId, p.toTileId])), onSettled)
+    submitLayout(bridge, cmd, placement, new Map(projected.effects?.promotions.map(p => [p.fromTileId, p.toTileId])), { drafts, onSettled })
   }
   else {
     bridge.enqueue(cmd)

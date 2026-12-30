@@ -207,10 +207,12 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			addWS(k.RewriteWorkspaceLayout.GetWorkspaceId(), invalidID)
 		case *leapmuxv1.LayoutCommand_AddFloatingWindow:
 			addWS(k.AddFloatingWindow.GetWorkspaceId(), invalidID)
-			addTab(k.AddFloatingWindow.GetInitialTab(), invalidID)
-			addNode(k.AddFloatingWindow.GetSourceTileId(), invalidID)
-			if parent := k.AddFloatingWindow.GetCleanup().GetMainParentSplitId(); validLayoutID(parent) {
-				addNode(parent, invalidID)
+			if popOut := k.AddFloatingWindow.GetPopOut(); popOut != nil {
+				addTab(popOut.GetInitialTab(), invalidID)
+				addNode(popOut.GetSourceTileId(), invalidID)
+				if parent := popOut.GetCleanupMainParentSplitId(); validLayoutID(parent) {
+					addNode(parent, invalidID)
+				}
 			}
 		case *leapmuxv1.LayoutCommand_UpdateFloatingWindow:
 			addWindow(k.UpdateFloatingWindow.GetWindowId(), invalidID)
@@ -220,18 +222,20 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			if k.CloseFloatingWindow.GetWindowId() != "" {
 				structuralClose = true
 			}
-			for _, t := range k.CloseFloatingWindow.GetAdditionalCloseTabs() {
-				addTab(t, invalidID)
-			}
-			for _, r := range k.CloseFloatingWindow.GetReparents() {
-				addTab(r.GetTab(), invalidID)
-				addTabID(r.GetParentTabId(), invalidID)
+			if closeTabs := k.CloseFloatingWindow.GetCloseTabs(); closeTabs != nil {
+				for _, t := range closeTabs.GetAdditionalCloseTabs() {
+					addTab(t, invalidID)
+				}
+				for _, r := range closeTabs.GetReparents() {
+					addTab(r.GetTab(), invalidID)
+					addTabID(r.GetParentTabId(), invalidID)
+				}
 			}
 		case *leapmuxv1.LayoutCommand_MoveTab:
 			addTab(k.MoveTab.GetTab(), invalidID)
 			addNode(k.MoveTab.GetTargetTileId(), invalidID)
 			addNode(k.MoveTab.GetSourceTileId(), invalidID)
-			if window := k.MoveTab.GetCleanup().GetFloatingWindowId(); validLayoutID(window) {
+			if window := k.MoveTab.GetCleanupFloatingWindowId(); validLayoutID(window) {
 				addWindow(window, invalidID)
 			}
 			addWS(k.MoveTab.GetSourceWorkspaceId(), invalidID)
@@ -983,19 +987,19 @@ func (c *batchExecContext) execAddFloatingWindow(ctx context.Context, cmd *leapm
 
 	var initial *store.LayoutTab
 	var cleanup *structuralRemoval
-	if cmd.InitialTab != nil || cmd.SourceTileId != "" || cmd.Cleanup != nil {
-		if cmd.InitialTab.GetTabType() == 0 || cmd.SourceTileId == "" || (cmd.Cleanup != nil && cmd.Cleanup.GetMainParentSplitId() == "") {
+	if popOut := cmd.GetPopOut(); popOut != nil {
+		if popOut.GetInitialTab().GetTabType() == 0 || popOut.GetSourceTileId() == "" {
 			return orderChanged(), nil
 		}
-		row, reason, msg, err := c.resolveCommandTab(ctx, cmd.InitialTab)
+		row, reason, msg, err := c.resolveCommandTab(ctx, popOut.GetInitialTab())
 		if err != nil || reason != 0 {
 			return rejectOutcome(reason, msg), err
 		}
-		if row.WorkspaceID != wsID || row.TileID != cmd.SourceTileId {
+		if row.WorkspaceID != wsID || row.TileID != popOut.GetSourceTileId() {
 			return orderChanged(), nil
 		}
 		initial = row
-		cleanup, err = c.prepareSourceCleanup(ctx, *row, cmd.Cleanup)
+		cleanup, err = c.prepareMainSplitCleanup(ctx, *row, popOut.GetCleanupMainParentSplitId())
 		if err != nil {
 			return cmdOutcome{}, err
 		}
@@ -1201,10 +1205,10 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		}
 	}
 
-	if cmd.Cleanup != nil && (cmd.Cleanup.GetFloatingWindowId() == "" || targetTileID == tabRow.TileID) {
+	if cmd.CleanupFloatingWindowId != "" && targetTileID == tabRow.TileID {
 		return orderChanged(), nil
 	}
-	cleanup, err := c.prepareSourceCleanup(ctx, *tabRow, cmd.Cleanup)
+	cleanup, err := c.prepareFloatingWindowCleanup(ctx, *tabRow, cmd.CleanupFloatingWindowId)
 	if err != nil {
 		return cmdOutcome{}, err
 	}
@@ -2306,24 +2310,33 @@ func (c *batchExecContext) execCloseFloatingWindow(ctx context.Context, cmd *lea
 	if err != nil {
 		return cmdOutcome{}, err
 	}
-	if cmd.ExpectedWorkspaceId != nil && cmd.GetExpectedWorkspaceId() != fw.WorkspaceID {
-		return orderChanged(), nil
-	}
-	if cmd.ExpectedRootTileId != nil && (cmd.ExpectedWorkspaceId == nil || !cmd.EnforceExpectedPhysicalTabs || cmd.GetExpectedRootTileId() == "" || cmd.GetExpectedRootTileId() != fw.RootNodeID || sub.nodesByID[fw.RootNodeID].Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF || len(cmd.ExpectedPhysicalTabs)+len(cmd.AdditionalCloseTabs)+len(cmd.TabGuards)+len(cmd.Reparents) > 0) {
-		return orderChanged(), nil
-	}
-
 	postOrder, subtreeTabs := sub.postOrder, sub.subtreeTabs
+	closeSpec := tabCloseSpec{
+		isStructural: true,
+		physicalTabs: subtreeTabs,
+	}
+	switch mode := cmd.Mode.(type) {
+	case *leapmuxv1.CloseFloatingWindowCommand_EmptySweep:
+		sweep := mode.EmptySweep
+		if sweep == nil || sweep.ExpectedWorkspaceId == "" || sweep.ExpectedWorkspaceId != fw.WorkspaceID || sweep.ExpectedRootTileId == "" || sweep.ExpectedRootTileId != fw.RootNodeID || sub.nodesByID[fw.RootNodeID].Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
+			return orderChanged(), nil
+		}
+		closeSpec.enforceExpectedPhysical = true
+	case *leapmuxv1.CloseFloatingWindowCommand_CloseTabs:
+		ct := mode.CloseTabs
+		if ct != nil {
+			if ct.ExpectedWorkspaceId != nil && ct.GetExpectedWorkspaceId() != fw.WorkspaceID {
+				return orderChanged(), nil
+			}
+			closeSpec.expectedPhysical = ct.GetExpectedPhysicalTabs()
+			closeSpec.enforceExpectedPhysical = ct.GetEnforceExpectedPhysicalTabs()
+			closeSpec.requestedTabs = ct.GetAdditionalCloseTabs()
+			closeSpec.guards = ct.GetTabGuards()
+			closeSpec.reparents = ct.GetReparents()
+		}
+	}
 
-	validatedClose, reason, msg, err := c.validateTabClose(ctx, tabCloseSpec{
-		isStructural:            true,
-		physicalTabs:            subtreeTabs,
-		expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
-		enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
-		requestedTabs:           cmd.GetAdditionalCloseTabs(),
-		guards:                  cmd.GetTabGuards(),
-		reparents:               cmd.GetReparents(),
-	})
+	validatedClose, reason, msg, err := c.validateTabClose(ctx, closeSpec)
 	if err != nil || reason != 0 {
 		return rejectOutcome(reason, msg), err
 	}

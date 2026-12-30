@@ -2,6 +2,7 @@ import type { DraftTabStore } from './draftTabs.store'
 import type { GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
 import type { LayoutOwner } from './layoutOwner'
 import type { Tab } from './tab.types'
+import type { TilePlacement } from './tilePlacement'
 import type { LayoutCommandOutcome, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
 import { createComputed, createEffect, createMemo, createSignal, mapArray, on, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
@@ -27,7 +28,8 @@ import {
   emitUpdateGridRatios,
   emitUpdateRatios,
 } from './layoutOps'
-import { buildCloseFloatingWindowCommand } from './tileOps'
+import { buildEmptyFloatingWindowSweepCommand } from './tileOps'
+import { createTilePlacement } from './tilePlacement'
 
 export interface FloatingWindowState {
   id: string
@@ -209,6 +211,7 @@ export function createKeyedOverrides<T>(): KeyedOverrides<T> {
  * — it derives from the projection and overlays the local z-order.
  */
 export interface CreateFloatingWindowStoreOpts {
+  placement?: TilePlacement
   drafts?: DraftTabStore
   /** Which workspace is on screen; its windows are the ones RENDERED. */
   getWorkspaceId: () => string | null | undefined
@@ -226,6 +229,7 @@ export interface CreateFloatingWindowStoreOpts {
 }
 
 export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
+  const placement = opts.placement ?? createTilePlacement()
   // Z-order: the array of window ids in render order (last = topmost).
   // Local-only — z-order isn't a CRDT register.
   const [zOrder, setZOrder] = createSignal<string[]>([])
@@ -720,7 +724,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
-      const result = emitSplitTile(bridge, tileId, direction, opts.drafts)
+      const result = emitSplitTile(bridge, tileId, direction, placement, opts.drafts)
       return result?.childB ?? null
     }, null)
 
@@ -729,7 +733,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
-      return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts)
+      return emitMakeGrid(bridge, tileId, rows, cols, placement, opts.drafts)
     }, null)
 
   function buildOwner(windowId: string): LayoutOwner {
@@ -791,7 +795,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
         const y = windowOptions?.y ?? (DEFAULT_FW_GEOMETRY.y + slot * CASCADE_STEP)
         const width = windowOptions?.width ?? DEFAULT_FW_GEOMETRY.width
         const height = windowOptions?.height ?? DEFAULT_FW_GEOMETRY.height
-        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 }, windowOptions?.initialTab, opts.drafts, windowOptions?.onSettled)
+        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 }, windowOptions?.initialTab, placement, opts.drafts, windowOptions?.onSettled)
         if (!result)
           return null
         setZOrder((z) => {
@@ -1093,10 +1097,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
         || getTabsForTile(tileId).length || opts.drafts?.hasLiveDraftsOnTile(tileId)) {
         return false
       }
-      const cmd = buildCloseFloatingWindowCommand(windowId, { enforceExpectedPhysicalTabs: true }, {
-        expectedWorkspaceId: workspaceId,
-        expectedRootTileId: tileId,
-      })
+      const cmd = buildEmptyFloatingWindowSweepCommand(windowId, workspaceId, tileId)
       const result = await bridge.commit(cmd, { reportRejection: true, requeueOnBootChange: false })
       if (bridge !== getLayoutBridge() || result.kind !== 'committed' || !result.value.effects?.removedWindowIds.includes(windowId))
         return false

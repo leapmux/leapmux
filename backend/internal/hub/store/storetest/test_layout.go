@@ -93,6 +93,53 @@ func (s *Suite) testLayout(t *testing.T) {
 		none, err := ls.ListLocationRanksByWorkspaces(ctx, other, ids)
 		require.NoError(t, err)
 		require.Empty(t, none)
+		// Bulk InsertLocationRanks: empty slice no-op, invalid row rejected without partial writes,
+		// and multi-row replacement returns rows ordered by ordinal.
+		require.NoError(t, ls.InsertLocationRanks(ctx, nil))
+		invalidBulk := []store.LocationRank{rank(a, 5, 10), {UserID: owner, WorkspaceID: a, WorkerID: "", LocationID: make([]byte, 32), Ordinal: 6}}
+		require.ErrorIs(t, ls.InsertLocationRanks(ctx, invalidBulk), store.ErrInvalidArgument)
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		require.NoError(t, ls.InsertLocationRanks(ctx, []store.LocationRank{rank(a, 2, 13), rank(a, 0, 11), rank(a, 1, 12)}))
+		bulkGot, err := ls.ListLocationRanksByWorkspaces(ctx, owner, []string{a})
+		require.NoError(t, err)
+		require.Len(t, bulkGot, 3)
+		assert.Equal(t, []byte{11, 12, 13}, []byte{bulkGot[0].LocationID[0], bulkGot[1].LocationID[0], bulkGot[2].LocationID[0]})
+		assert.Equal(t, []int32{0, 1, 2}, []int32{bulkGot[0].Ordinal, bulkGot[1].Ordinal, bulkGot[2].Ordinal})
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		require.NoError(t, ls.InsertLocationRanks(ctx, []store.LocationRank{rank(a, 0, 1), rank(a, 1, 2)}))
+		// Cross-chunk rollback: exceed both the SQLite (190) and Postgres/MySQL (4096)
+		// chunk limits so a real UNIQUE(user_id, workspace_id, location_id) violation
+		// occurs in a later chunk inside the replacement transaction, and confirm
+		// rollback restores the prior saved order verbatim.
+		const crossChunkRows = 4097
+		failingBulk := make([]store.LocationRank, crossChunkRows)
+		for i := range failingBulk {
+			loc := make([]byte, 32)
+			loc[0] = byte(i >> 8)
+			loc[1] = byte(i)
+			loc[2] = 0x7f
+			failingBulk[i] = store.LocationRank{
+				UserID:      owner,
+				WorkspaceID: a,
+				WorkerID:    worker.ID,
+				LocationID:  loc,
+				Ordinal:     int32(i),
+			}
+		}
+		// Duplicate index 0's location_id in the second chunk (row 4096) to trigger a real DB constraint violation.
+		copy(failingBulk[crossChunkRows-1].LocationID, failingBulk[0].LocationID)
+		err = st.RunInTransaction(ctx, func(tx store.Store) error {
+			if err := tx.Layout().DeleteLocationRanksByWorkspace(ctx, owner, a); err != nil {
+				return err
+			}
+			return tx.Layout().InsertLocationRanks(ctx, failingBulk)
+		})
+		require.Error(t, err)
+		restored, err := ls.ListLocationRanksByWorkspaces(ctx, owner, []string{a})
+		require.NoError(t, err)
+		require.Len(t, restored, 2)
+		assert.Equal(t, []byte{1, 2}, []byte{restored[0].LocationID[0], restored[1].LocationID[0]})
+		assert.Equal(t, []int32{0, 1}, []int32{restored[0].Ordinal, restored[1].Ordinal})
 		none, err = ls.ListLocationRanksByWorkspaces(ctx, owner, nil)
 		require.NoError(t, err)
 		require.Empty(t, none)

@@ -443,11 +443,15 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 	cmd := &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{
 			CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
-				WindowId:                    fw.GetWindowId(),
-				TabGuards:                   topology.guards,
-				ExpectedPhysicalTabs:        tabIdentities(tabs),
-				EnforceExpectedPhysicalTabs: true,
-				AdditionalCloseTabs:         topology.additionalCloseIdents(tabs),
+				WindowId: fw.GetWindowId(),
+				Mode: &leapmuxv1.CloseFloatingWindowCommand_CloseTabs{
+					CloseTabs: &leapmuxv1.CloseFloatingWindowTabs{
+						TabGuards:                   topology.guards,
+						ExpectedPhysicalTabs:        tabIdentities(tabs),
+						EnforceExpectedPhysicalTabs: true,
+						AdditionalCloseTabs:         topology.additionalCloseIdents(tabs),
+					},
+				},
 			},
 		},
 	}

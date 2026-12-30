@@ -453,8 +453,18 @@ func (c *batchExecContext) writeLocations(ctx context.Context, wsID string, inv 
 	if err := ls.DeleteLocationRanksByWorkspace(ctx, owner, wsID); err != nil {
 		return cmdOutcome{}, err
 	}
-	for i, row := range rows {
-		if err := ls.InsertLocationRank(ctx, store.LocationRank{UserID: owner, WorkspaceID: wsID, WorkerID: row.WorkerId, LocationID: row.LocationId, Ordinal: int32(i)}); err != nil {
+	if len(rows) > 0 {
+		locationRows := make([]store.LocationRank, len(rows))
+		for i, row := range rows {
+			locationRows[i] = store.LocationRank{
+				UserID:      owner,
+				WorkspaceID: wsID,
+				WorkerID:    row.WorkerId,
+				LocationID:  row.LocationId,
+				Ordinal:     int32(i),
+			}
+		}
+		if err := ls.InsertLocationRanks(ctx, locationRows); err != nil {
 			return cmdOutcome{}, err
 		}
 	}

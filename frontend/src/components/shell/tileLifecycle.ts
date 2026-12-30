@@ -1,4 +1,4 @@
-import type { LayoutEffects, SourceCleanup } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutEffects } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutState } from '~/lib/layout'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -74,21 +74,20 @@ export function cleanupAfterWindowDisposal(
 }
 
 /**
- * Repair source-workspace focus after a committed move whose `SourceCleanup`
- * closed an empty floating window.
+ * Repair source-workspace focus after a committed move whose floating-window
+ * cleanup closed an empty floating window.
  */
 export function cleanupDisposedSourceWindow(
   layoutStore: LayoutStore,
-  cleanup: SourceCleanup | undefined,
+  cleanupFloatingWindowId: string | undefined,
   sourceTileId: string,
   sourceWorkspaceId: string,
   effects: LayoutEffects | undefined,
   confirmed: LayoutState | null | undefined,
 ): void {
-  if (cleanup?.source.case !== 'floatingWindowId')
+  if (!cleanupFloatingWindowId)
     return
-  const windowId = cleanup.source.value
-  if (effects?.removedWindowIds.includes(windowId) || !confirmed?.floatingWindows[windowId])
+  if (effects?.removedWindowIds.includes(cleanupFloatingWindowId) || !confirmed?.floatingWindows[cleanupFloatingWindowId])
     cleanupAfterWindowDisposal(layoutStore, [sourceTileId], sourceWorkspaceId)
 }
 

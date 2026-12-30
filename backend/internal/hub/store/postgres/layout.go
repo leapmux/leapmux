@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/sqltime/pgtime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -835,6 +836,43 @@ func (s *layoutStore) InsertLocationRank(ctx context.Context, p store.LocationRa
 	return mapErr(s.conn.q.InsertLocationRank(ctx, gendb.InsertLocationRankParams{
 		UserID: owner, WorkspaceID: p.WorkspaceID, WorkerID: p.WorkerID, LocationID: p.LocationID, Ordinal: p.Ordinal,
 	}))
+}
+
+func (s *layoutStore) InsertLocationRanks(ctx context.Context, rows []store.LocationRank) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	owners := make([]string, len(rows))
+	for i, r := range rows {
+		owner, ok := userid.OwnerFilter(r.UserID)
+		if !ok || r.WorkspaceID == "" || r.WorkerID == "" {
+			return store.ErrInvalidArgument
+		}
+		owners[i] = owner
+	}
+	const bulkLocationRankChunkRows = 4096
+	return sqlutil.ChunkRange(len(rows), bulkLocationRankChunkRows, func(start, end int) error {
+		chunk := rows[start:end]
+		userIDs := make([]string, len(chunk))
+		workspaceIDs := make([]string, len(chunk))
+		workerIDs := make([]string, len(chunk))
+		locationIDs := make([][]byte, len(chunk))
+		ordinals := make([]int32, len(chunk))
+		for i, r := range chunk {
+			userIDs[i] = owners[start+i]
+			workspaceIDs[i] = r.WorkspaceID
+			workerIDs[i] = r.WorkerID
+			locationIDs[i] = r.LocationID
+			ordinals[i] = r.Ordinal
+		}
+		return mapErr(s.conn.q.BulkInsertLocationRanks(ctx, gendb.BulkInsertLocationRanksParams{
+			UserIds:      userIDs,
+			WorkspaceIds: workspaceIDs,
+			WorkerIds:    workerIDs,
+			LocationIds:  locationIDs,
+			Ordinals:     ordinals,
+		}))
+	})
 }
 
 // --- Workspace checkout pins ---

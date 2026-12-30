@@ -4,6 +4,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createTilePlacement } from '~/stores/tilePlacement'
 import {
   agentWatchEntry,
   buildWatchPlans,
@@ -444,10 +445,11 @@ describe('shouldRetryRejection', () => {
 describe('createVisibleTileSelection', () => {
   it.each([TabType.AGENT, TabType.TERMINAL])('excludes the tab of type %i behind a promoted draft', (type) => {
     setLayoutBridge(null)
-    const drafts = createDraftTabStore()
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
     const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'right' })
     const active = type === TabType.AGENT ? agent({ tileId: 'root' }) : terminal({ tileId: 'root' })
-    const transfer = drafts.bindPlacement(new Map([['right', 'root']]), () => {})
+    const transfer = placement.bind(new Map([['right', 'root']]), () => {})
     transfer.onAllocated!(1, 'close-left')
     const display = {
       drafts,

@@ -178,10 +178,16 @@ describe('useLayoutRuntime', () => {
       const results = request.commands.map(({ command, clientSeq, idempotencyKey }, i) => {
         if (i === refused)
           return create(LayoutCommandResultSchema, { clientSeq, idempotencyKey, outcome: { case: 'rejected', value: { reason: LayoutCommandRejectionReason.NOT_FOUND } } })
+        const before = server
         const result = projectLayoutCommand(server, command!)
         expect(result.accepted).toBe(true)
         server = result.state
-        return create(LayoutCommandResultSchema, { clientSeq, idempotencyKey, outcome: { case: 'committed', value: { rev, previousLayoutRev, effects: result.effects! } } })
+        const unchanged = (command!.kind.case === 'reorderTabs' || command!.kind.case === 'moveLocation' || command!.kind.case === 'setLocationOrder')
+          ? !result.effects?.locationOrder && !result.effects?.rankChanges.length
+          : (command!.kind.case === 'setTabParent' || command!.kind.case === 'setTabPinned')
+              ? before.tabs === result.state.tabs
+              : false
+        return create(LayoutCommandResultSchema, { clientSeq, idempotencyKey, outcome: { case: 'committed', value: { rev, previousLayoutRev, effects: result.effects!, unchanged } } })
       })
       return create(ExecuteLayoutCommandsResponseSchema, { results, rev, ackedClientSeq: results.at(-1)!.clientSeq })
     }
@@ -769,7 +775,7 @@ describe('useLayoutRuntime', () => {
         sourceTileId: 'source',
         targetWorkspaceId: 'ws-1',
         targetTileId: 'root-1',
-        cleanup: { source: { case: 'floatingWindowId', value: 'window' } },
+        cleanupFloatingWindowId: 'window',
       } } }))
       expect(bridge.speculativeState()!.floatingWindows.window).toBeUndefined()
       requests[0]!.reply.resolve(committed(0, 11n, 10n, create(LayoutEffectsSchema, { destinationTileId: 'root-1' })))
@@ -804,9 +810,11 @@ describe('useLayoutRuntime', () => {
       width: 400,
       height: 300,
       opacity: 1,
-      initialTab: { tabId: 'a', tabType: TabType.AGENT },
-      sourceTileId: cleanup ? 'left' : 'root-1',
-      ...(cleanup ? { cleanup: { source: { case: 'mainParentSplitId' as const, value: 'root-1' } } } : {}),
+      popOut: {
+        initialTab: { tabId: 'a', tabType: TabType.AGENT },
+        sourceTileId: cleanup ? 'left' : 'root-1',
+        ...(cleanup ? { cleanupMainParentSplitId: 'root-1' } : {}),
+      },
     } } }))
   }
 
@@ -965,8 +973,13 @@ describe('useLayoutRuntime', () => {
       const popped = popTab(bridge)
       const closed = bridge.commit(create(LayoutCommandSchema, { kind: { case: 'closeFloatingWindow', value: {
         windowId: 'window',
-        enforceExpectedPhysicalTabs: true,
-        expectedPhysicalTabs: [{ tabId: 'a', tabType: TabType.AGENT }],
+        mode: {
+          case: 'closeTabs',
+          value: {
+            enforceExpectedPhysicalTabs: true,
+            expectedPhysicalTabs: [{ tabId: 'a', tabType: TabType.AGENT }],
+          },
+        },
       } } }))
       expect(bridge.speculativeState()!.floatingWindows.window).toBeUndefined()
       bridge.flushNow({ unload: true })
@@ -1451,9 +1464,13 @@ describe('useLayoutRuntime', () => {
       if (unsafe === 'guarded sweep') {
         void bridge.commit(create(LayoutCommandSchema, { kind: { case: 'closeFloatingWindow', value: {
           windowId: 'window',
-          expectedWorkspaceId: 'ws-1',
-          expectedRootTileId: 'source',
-          enforceExpectedPhysicalTabs: true,
+          mode: {
+            case: 'emptySweep',
+            value: {
+              expectedWorkspaceId: 'ws-1',
+              expectedRootTileId: 'source',
+            },
+          },
         } } }), { onSettled: completed })
       }
       else if (unsafe === 'promoted destination') {
@@ -2703,7 +2720,12 @@ describe('useLayoutRuntime bridge enqueue and reload safety', () => {
           case: 'closeFloatingWindow',
           value: create(CloseFloatingWindowCommandSchema, {
             windowId: 'fw-1',
-            tabGuards: [create(TabCloseGuardSchema, { tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }) })],
+            mode: {
+              case: 'closeTabs',
+              value: {
+                tabGuards: [create(TabCloseGuardSchema, { tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }) })],
+              },
+            },
           }),
         },
       }),

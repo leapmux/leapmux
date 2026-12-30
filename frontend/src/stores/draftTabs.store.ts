@@ -1,6 +1,7 @@
 import type { DraftPlacement, StripItem } from './draftStrip'
 import type { MemoryTask } from './memoryTask'
 import type { Tab } from './tab.types'
+import type { TilePlacement } from './tilePlacement'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
@@ -11,9 +12,9 @@ import { clearAttachments, clearAttachmentsWithPrefix, DRAFT_ATTACHMENT_KEY_PREF
 import { GitMode } from '~/hooks/useGitModeState'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { generateId } from '~/lib/sync/id'
-import { createDraftPlacement } from './draftPlacement'
 import { draftStrip, isDraftPublication } from './draftStrip'
 import { withoutTaskText } from './memoryTask'
+import { createTilePlacement } from './tilePlacement'
 
 export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
 export type FormLaunchMode = 'agent' | 'terminal' | 'browser'
@@ -490,14 +491,14 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
   }
 }
 
-export function createDraftTabStore() {
+export function createDraftTabStore(opts?: { placement?: TilePlacement }) {
   const [state, set] = createStore({
     generation: 0,
     items: [] as DraftTab[],
     selected: {} as Record<string, string | undefined>,
     recovered: [] as { id: string, text: string }[],
   })
-  const placement = createDraftPlacement()
+  const placement = opts?.placement ?? createTilePlacement()
   const effectiveTileId = (draft: DraftTab) => placement.effective(draft.tileId, draft).tileId
   const editVersions = new Map<string, number>()
   const editVersion = (id: string) => editVersions.get(id) ?? 0
@@ -1193,11 +1194,10 @@ export function createDraftTabStore() {
     editVersion,
     effectiveTileId,
     placementDependency: (d: DraftTab) => placement.effective(d.tileId, d).producer,
-    projectedPlacement(tileId: string, workspaceId: string) {
+    placementContext(tileId: string, workspaceId: string) {
       const draft = get(state.selected[tileId])
-      return placement.effective(tileId, draft?.workspaceId === workspaceId ? draft : { workspaceId })
+      return draft?.workspaceId === workspaceId ? draft : { workspaceId }
     },
-    bindPlacement: placement.bind,
     get,
     generation: () => state.generation,
     selectionRevision: () => selectionVersion,

@@ -2131,7 +2131,7 @@ describe('TileRenderer close-tile flow', () => {
     const right = s.layoutStore.splitTile(parent, 'horizontal')!
     const left = s.layoutStore.getAllTileIds().find(id => id !== right)!
     s.harness.ackPending()
-    const drafts = createDraftTabStore()
+    const drafts = createDraftTabStore({ placement: s.layoutStore.placement })
     s.layoutStore.drafts = drafts
     const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: right })
     drafts.edit(draft.id, { prompt: 'initial' })
@@ -2147,7 +2147,7 @@ describe('TileRenderer close-tile flow', () => {
       promoted,
       expectedWorkspaceId: s.harness.workspaceId,
       close: { enforceExpectedPhysicalTabs: true },
-    }), drafts, promoted)
+    }), s.layoutStore.placement, promoted, { drafts })
     expect(s.layoutStore.getAllTileIds()).toEqual([parent])
     expect.soft(editor.isConnected).toBe(true)
     expect.soft(document.activeElement === editor).toBe(true)
@@ -2176,9 +2176,9 @@ describe('TileRenderer close-tile flow', () => {
 
   it('keeps watch and attention on the visible item when a draft promotion is refused after a workspace switch', async () => {
     const s = createSetup()
-    const drafts = createDraftTabStore()
+    const drafts = createDraftTabStore({ placement: s.layoutStore.placement })
     const [workspace, setWorkspace] = createSignal(s.workspaceId)
-    s.layoutStore = createLayoutStore({ drafts, getWorkspaceId: workspace, projection: s.projection })
+    s.layoutStore = createLayoutStore({ placement: s.layoutStore.placement, drafts, getWorkspaceId: workspace, projection: s.projection })
     const root = s.layoutStore.placementTileId()
     const parent = s.layoutStore.splitTile(root, 'horizontal')!
     const right = s.layoutStore.splitTile(parent, 'horizontal')!
@@ -2225,7 +2225,7 @@ describe('TileRenderer close-tile flow', () => {
       promoted,
       expectedWorkspaceId: s.workspaceId,
       close: { enforceExpectedPhysicalTabs: true },
-    }), drafts, promoted)
+    }), s.layoutStore.placement, promoted, { drafts })
     expect(s.layoutStore.focusedTileId()).toBe(parent)
     expect(resolveDisplayedTileItem(parent, display)).toMatchObject({ kind: 'draft', draft: { id: draft.id } })
     s.metadata.patch('covered', { attentionSeq: 4n })
@@ -2404,7 +2404,7 @@ describe('TileRenderer close-tile flow', () => {
     const target = kind === 'window' ? first : parent
     s.harness.ackPending()
     const moving = s.addTerminal('moving', source)
-    const drafts = createDraftTabStore()
+    const drafts = createDraftTabStore({ placement: s.layoutStore.placement })
     s.layoutStore.drafts = drafts
     const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: source })
     drafts.edit(draft.id, { prompt: 'Original draft' })

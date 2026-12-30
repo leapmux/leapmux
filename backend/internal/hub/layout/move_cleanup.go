@@ -68,37 +68,50 @@ func removeTile(sub structuralSubtreeSnapshot, tile store.LayoutNode) *structura
 	return plan
 }
 
-func (c *batchExecContext) prepareSourceCleanup(ctx context.Context, row store.LayoutTab, cleanup *pb.SourceCleanup) (*structuralRemoval, error) {
-	if cleanup == nil {
-		return nil, nil
-	}
+func (c *batchExecContext) loadSingleTabCleanupLeaf(ctx context.Context, row store.LayoutTab) (structuralSubtreeSnapshot, store.LayoutNode, bool, error) {
 	sub, err := c.loadSubtreeForStructuralClose(ctx, row.WorkspaceID, row.TileID)
 	if err != nil {
-		return nil, err
+		return structuralSubtreeSnapshot{}, store.LayoutNode{}, false, err
 	}
 	tile := sub.nodesByID[row.TileID]
 	if tile.Kind != pb.NodeKind_NODE_KIND_LEAF || len(sub.subtreeTabs) != 1 || sub.subtreeTabs[0].TabID != row.TabID || sub.subtreeTabs[0].TabType != row.TabType {
+		return structuralSubtreeSnapshot{}, store.LayoutNode{}, false, nil
+	}
+	return sub, tile, true, nil
+}
+
+func (c *batchExecContext) prepareFloatingWindowCleanup(ctx context.Context, row store.LayoutTab, windowID string) (*structuralRemoval, error) {
+	if windowID == "" || !validLayoutID(windowID) {
 		return nil, nil
 	}
-	if windowID := cleanup.GetFloatingWindowId(); windowID != "" {
-		if !validLayoutID(windowID) {
-			return nil, nil
-		}
-		window, err := c.tx.Layout().GetFloatingWindow(ctx, c.input.Owner, windowID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if window.WorkspaceID != row.WorkspaceID || window.RootNodeID != row.TileID || tile.ParentID != "" {
-			return nil, nil
-		}
-		return &structuralRemoval{workspaceID: row.WorkspaceID, windowID: windowID, remove: sub.postOrder}, nil
+	sub, tile, ok, err := c.loadSingleTabCleanupLeaf(ctx, row)
+	if err != nil || !ok {
+		return nil, err
+	}
+	window, err := c.tx.Layout().GetFloatingWindow(ctx, c.input.Owner, windowID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if window.WorkspaceID != row.WorkspaceID || window.RootNodeID != row.TileID || tile.ParentID != "" {
+		return nil, nil
+	}
+	return &structuralRemoval{workspaceID: row.WorkspaceID, windowID: windowID, remove: sub.postOrder}, nil
+}
+
+func (c *batchExecContext) prepareMainSplitCleanup(ctx context.Context, row store.LayoutTab, parentSplitID string) (*structuralRemoval, error) {
+	if parentSplitID == "" {
+		return nil, nil
+	}
+	sub, tile, ok, err := c.loadSingleTabCleanupLeaf(ctx, row)
+	if err != nil || !ok {
+		return nil, err
 	}
 	parent := sub.nodesByID[tile.ParentID]
 	ws := c.lockedWorkspaces[row.WorkspaceID]
-	if parent.Kind != pb.NodeKind_NODE_KIND_SPLIT || parent.NodeID != cleanup.GetMainParentSplitId() || len(sub.children[parent.NodeID]) < 2 || !isAncestor(sub.nodesByID, ws.RootNodeID, row.TileID) {
+	if parent.Kind != pb.NodeKind_NODE_KIND_SPLIT || parent.NodeID != parentSplitID || len(sub.children[parent.NodeID]) < 2 || !isAncestor(sub.nodesByID, ws.RootNodeID, row.TileID) {
 		return nil, nil
 	}
 	return removeTile(sub, tile), nil

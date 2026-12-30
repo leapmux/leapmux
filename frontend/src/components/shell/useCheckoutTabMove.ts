@@ -17,7 +17,7 @@ import { generateId } from '~/lib/sync/id'
 import { titleFromCheckout } from '~/lib/workspaceTitle'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
 import { commitMoveTab, commitTabParent, sidebarTabRef } from '~/stores/tabOps'
-import { buildSourceCleanup } from '~/stores/tileOps'
+import { floatingWindowCleanupId } from '~/stores/tileOps'
 import { cleanupDisposedSourceWindow } from './tileLifecycle'
 import { isDefinitiveWorkspaceCreationError } from './useWorkspaceCreation'
 
@@ -137,13 +137,13 @@ export function useCheckoutTabMove(deps: CheckoutTabMoveDeps) {
           children: node.children.filter(child => !isSubagentTab(child.tab)).map(child => sidebarTabRef(captured.tabs[child.tab.id]!)),
         })
       : undefined
-    const cleanup = buildSourceCleanup(state, before.tileId, 'window', !!deps.layoutStore.drafts?.hasLiveDraftsOnTile(before.tileId))
+    const cleanupFloatingWindowId = floatingWindowCleanupId(state, before.tileId, !!deps.layoutStore.drafts?.hasLiveDraftsOnTile(before.tileId))
     const outcome = await commitMoveTab(tab, run.tileId, {
       sourceWorkspaceId: run.from,
       sourceTileId: before.tileId,
       targetWorkspaceId: run.to,
       expectedHierarchy,
-      cleanup,
+      cleanupFloatingWindowId,
     })
     if (!run.current())
       return
@@ -151,7 +151,7 @@ export function useCheckoutTabMove(deps: CheckoutTabMoveDeps) {
       stopBranch(node, run, outcome.kind === 'unknown')
       return
     }
-    cleanupDisposedSourceWindow(deps.layoutStore, cleanup, before.tileId, run.from, outcome.value.effects, getLayoutBridge()?.confirmedState())
+    cleanupDisposedSourceWindow(deps.layoutStore, cleanupFloatingWindowId, before.tileId, run.from, outcome.value.effects, getLayoutBridge()?.confirmedState())
     run.tried.add(tabKey(tab))
     run.moved++
     if (parent && ordinary) {

@@ -263,6 +263,14 @@ message TabPlacementTarget {
   string tile_id = 2;
 }
 
+// Pop-out source metadata for AddFloatingWindowCommand.
+// A changed source layout cancels only the optional main split cleanup.
+message PopOutSource {
+  TabIdent initial_tab = 1;
+  string source_tile_id = 2;
+  string cleanup_main_parent_split_id = 3;
+}
+
 message AddFloatingWindowCommand {
   string window_id = 1;
   string workspace_id = 2;
@@ -272,9 +280,7 @@ message AddFloatingWindowCommand {
   double width = 6;
   double height = 7;
   double opacity = 8;
-  TabIdent initial_tab = 9;
-  string source_tile_id = 10;
-  SourceCleanup cleanup = 11;
+  PopOutSource pop_out = 9;
 }
 
 message UpdateFloatingWindowCommand {
@@ -287,15 +293,26 @@ message UpdateFloatingWindowCommand {
   optional string workspace_id = 7;
 }
 
+message EmptyFloatingWindowSweep {
+  string expected_workspace_id = 1;
+  string expected_root_tile_id = 2;
+}
+
+message CloseFloatingWindowTabs {
+  repeated TabCloseGuard tab_guards = 1;
+  repeated TabIdent expected_physical_tabs = 2;
+  bool enforce_expected_physical_tabs = 3;
+  repeated TabIdent additional_close_tabs = 4;
+  repeated SetTabParentCommand reparents = 5;
+  optional string expected_workspace_id = 6;
+}
+
 message CloseFloatingWindowCommand {
   string window_id = 1;
-  repeated TabCloseGuard tab_guards = 2;
-  repeated TabIdent expected_physical_tabs = 3;
-  bool enforce_expected_physical_tabs = 4;
-  repeated TabIdent additional_close_tabs = 5;
-  repeated SetTabParentCommand reparents = 6;
-  optional string expected_workspace_id = 7;
-  optional string expected_root_tile_id = 8;
+  oneof mode {
+    CloseFloatingWindowTabs close_tabs = 2;
+    EmptyFloatingWindowSweep empty_sweep = 3;
+  }
 }
 
 message MoveTabCommand {
@@ -309,7 +326,7 @@ message MoveTabCommand {
   string source_workspace_id = 6;
   string source_tile_id = 7;
   string target_workspace_id = 8;
-  SourceCleanup cleanup = 9;
+  string cleanup_floating_window_id = 9;
   ExpectedTabHierarchy expected_hierarchy = 10;
 }
 
@@ -317,15 +334,6 @@ message ExpectedTabHierarchy {
   string parent_tab_id = 1;
   uint64 parent_rev = 2;
   repeated SidebarTabRef children = 3;
-}
-
-// The source tile and workspace come from the containing command.
-// A changed source layout cancels only the optional cleanup.
-message SourceCleanup {
-  oneof source {
-    string floating_window_id = 1;
-    string main_parent_split_id = 2;
-  }
 }
 
 // The exact leaf set includes empty leaves. The tab set of each leaf is exact.
@@ -463,6 +471,7 @@ message LayoutCommandCommitted {
   LayoutEffects effects = 5;
   uint64 previous_layout_rev = 6;
   optional uint64 previous_archived_layout_rev = 7;
+  bool unchanged = 8;
 }
 
 message TilePromotion {

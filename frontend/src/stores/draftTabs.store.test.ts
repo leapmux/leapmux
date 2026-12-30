@@ -12,11 +12,13 @@ import { testAttachment } from '~/test-support/attachments'
 import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 import { emitSplitTile, submitLayout } from './layoutOps'
+import { createTilePlacement } from './tilePlacement'
 
 describe('draftTabs', () => {
   it.each([false, true])('keeps a new draft on the confirmed destination of a reviewed move (accepted %s)', async (accepted) => {
     await withTestLayoutBridge(async (h) => {
-      const drafts = createDraftTabStore()
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
       const sourceTileId = 'floating'
       const windowId = 'window'
       h.applyRemoteCommand(create(LayoutCommandSchema, {
@@ -36,7 +38,7 @@ describe('draftTabs', () => {
             leaves: [{ tileId: sourceTileId, tabs: [{ tabId: 'moving', tabType: TabType.AGENT }] }],
           },
         },
-      }), drafts)).toBe(targetTileId)
+      }), placement, drafts)).toBe(targetTileId)
       const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: targetTileId })
       drafts.edit(draft.id, { prompt: 'New destination draft' })
       expect.soft(drafts.selected(targetTileId)).toBe(draft)
@@ -54,8 +56,9 @@ describe('draftTabs', () => {
 
   it.each([false, true])('binds a new draft on a predicted promotion to its confirmed origin (accepted %s)', async (accepted) => {
     await withTestLayoutBridge(async (h) => {
-      const drafts = createDraftTabStore()
-      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', drafts)!
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
       h.ackPending()
       const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
       h.onCommit = () => reply.promise
@@ -64,7 +67,7 @@ describe('draftTabs', () => {
         promoted,
         expectedWorkspaceId: h.workspaceId,
         close: { enforceExpectedPhysicalTabs: true },
-      }), drafts, promoted)
+      }), placement, promoted, { drafts })
       const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: h.rootTileId })
       drafts.edit(draft.id, { prompt: 'New draft on the predicted leaf' })
       expect(drafts.exportPersisted().selected).toEqual({ [childB]: draft.id })
@@ -83,8 +86,9 @@ describe('draftTabs', () => {
 
   it.each([false, true])('persists the confirmed tile and reveals a draft on the promoted leaf (accepted %s)', async (accepted) => {
     await withTestLayoutBridge(async (h) => {
-      const drafts = createDraftTabStore()
-      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', drafts)!
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
       h.ackPending()
       const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: childB })
       drafts.edit(draft.id, { prompt: 'first' })
@@ -95,7 +99,7 @@ describe('draftTabs', () => {
         promoted,
         expectedWorkspaceId: h.workspaceId,
         close: { enforceExpectedPhysicalTabs: true },
-      }), drafts, promoted)
+      }), placement, promoted, { drafts })
       expect(drafts.stripForTile(h.rootTileId, [])).toMatchObject([{ kind: 'draft', draft: { id: draft.id } }])
       expect.soft(drafts.exportPersisted().items[0]?.tileId).toBe(childB)
       drafts.selectDraft(draft.id)
@@ -126,9 +130,10 @@ describe('draftTabs', () => {
 
   it.each(['split', 'promoted', 'ambiguous'] as const)('reconciles a covering snapshot where the promoted leaf is %s before its receipt', async (scenario) => {
     await withTestLayoutBridge(async (h) => {
-      const drafts = createDraftTabStore()
-      const outer = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', drafts)!
-      const split = emitSplitTile(h.bridge, outer.childB, 'horizontal', drafts)!
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const outer = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
+      const split = emitSplitTile(h.bridge, outer.childB, 'horizontal', placement, drafts)!
       addTestTab({ id: 'survivor', type: TabType.AGENT, tileId: split.childB, workerId: 'worker' })
       const tab = { id: 'survivor', type: TabType.AGENT as const, workspaceId: h.workspaceId, workerId: 'worker' }
       const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: split.childB }, scenario === 'ambiguous' ? [] : [tab], 'survivor')
@@ -142,7 +147,7 @@ describe('draftTabs', () => {
       const value = create(LayoutCommandCommittedSchema, { rev: 4n, effects })
       const reply = deferred<{ kind: 'committed', value: typeof value }>()
       h.onCommit = () => reply.promise
-      submitLayout(h.bridge, close, drafts, promotions)
+      submitLayout(h.bridge, close, placement, promotions, { drafts })
       expect(drafts.selected(outer.childB)?.id).toBe(draft.id)
       h.ackPending()
       let destination = h.rootTileId
@@ -173,10 +178,11 @@ describe('draftTabs', () => {
 
   it.each(['source', 'destination', 'real'] as const)('keeps the most recent %s choice when a draft transfer commits', (latest) => {
     setLayoutBridge(null)
-    const drafts = createDraftTabStore()
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
     const destination = drafts.openDraft({ workspaceId: 'ws', tileId: 'destination' })
     const source = drafts.openDraft({ workspaceId: 'ws', tileId: 'source' })
-    const transfer = drafts.bindPlacement(new Map([['source', 'destination']]), () => drafts.remap('source', 'destination'))
+    const transfer = placement.bind(new Map([['source', 'destination']]), () => drafts.remap('source', 'destination'))
     transfer.onAllocated!(1, 'move')
     if (latest === 'destination')
       drafts.selectDraft(destination.id)

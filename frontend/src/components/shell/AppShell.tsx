@@ -183,6 +183,7 @@ import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelectio
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
+import { createTilePlacement } from '~/stores/tilePlacement'
 import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -605,7 +606,9 @@ export const AppShell: Component = () => {
   // Which tab is selected, per workspace and per tile. Client-local and
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
-  const drafts = createDraftTabStore()
+  const tilePlacement = createTilePlacement()
+  onCleanup(auth.onAccountEnd(tilePlacement.clear))
+  const drafts = createDraftTabStore({ placement: tilePlacement })
   const draftsLoaded = createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
   useDraftBeforeUnloadGuard(drafts)
   const closedTabs = createClosedTabStore()
@@ -617,11 +620,13 @@ export const AppShell: Component = () => {
   const agentInputQueueStore = createAgentInputQueueStore(agentId => tabView.getAgentTab(agentId) !== undefined)
   const agentSessionStore = createAgentSessionStore()
   const layoutStore = createLayoutStore({
+    placement: tilePlacement,
     drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,
   })
   const floatingWindowStore = createFloatingWindowStore({
+    placement: tilePlacement,
     drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,

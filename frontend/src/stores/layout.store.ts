@@ -1,5 +1,6 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { LayoutOwner } from './layoutOwner'
+import type { TilePlacement } from './tilePlacement'
 import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { makeIdGenerator } from '~/lib/idGenerator'
@@ -13,6 +14,7 @@ import {
   emitUpdateGridRatios,
   emitUpdateRatios,
 } from './layoutOps'
+import { createTilePlacement } from './tilePlacement'
 
 // --- Local types (the shape every renderer + tile predicate uses) ---
 //
@@ -394,6 +396,7 @@ function walkPredicates(
  * know which workspace a tile belongs to.
  */
 export interface CreateLayoutStoreOpts {
+  placement?: TilePlacement
   drafts?: DraftTabStore
   /** Which workspace `state.root` and `state.focusedTileId` answer for. */
   getWorkspaceId: () => string | null
@@ -535,12 +538,15 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // do not re-run when `setFocusedTile` confirms the leaf already returned by
   // the `firstLeafId(projectedRoot())` fallback, which otherwise remounts
   // `<TabBar>` and detaches an open menu popover mid-click.
-  const projectFocus = (tileId: string, workspaceId: string) => opts.drafts?.projectedPlacement(tileId, workspaceId)
+  const placement = opts.placement ?? createTilePlacement()
+  let drafts = opts.drafts
+  const projectFocus = (tileId: string, workspaceId: string) =>
+    placement.effective(tileId, drafts?.placementContext(tileId, workspaceId) ?? { workspaceId })
   const focusedTileIdMemo = createMemo(() => {
     const focused = focusedTileIdRaw()
     if (!focused)
       return firstLeafId(projectedRoot()) ?? ''
-    return projectFocus(focused, opts.getWorkspaceId() ?? '')?.tileId ?? focused
+    return projectFocus(focused, opts.getWorkspaceId() ?? '').tileId
   })
 
   // Focus invariant is NOT enforced here. `focusedTileId` may legally
@@ -553,7 +559,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return null
-      return emitSplitTile(bridge, tileId, direction, opts.drafts)?.childB ?? null
+      return emitSplitTile(bridge, tileId, direction, placement, drafts)?.childB ?? null
     }, null)
 
   const makeGrid = (tileId: string, rows: number, cols: number): { gridId: string, cellTileIds: string[] } => {
@@ -561,7 +567,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     return withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return empty
-      return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts) ?? empty
+      return emitMakeGrid(bridge, tileId, rows, cols, placement, drafts) ?? empty
     }, empty)
   }
 
@@ -579,7 +585,13 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   }
 
   return {
-    drafts: opts.drafts,
+    placement,
+    get drafts() {
+      return drafts
+    },
+    set drafts(value: DraftTabStore | undefined) {
+      drafts = value
+    },
     get state(): LayoutStoreState {
       return {
         get root() { return projectedRoot() },
@@ -616,7 +628,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
 
     hasPendingFocusPlacement(): boolean {
       const focused = focusedTileIdRaw()
-      return !!focused && !!projectFocus(focused, opts.getWorkspaceId() ?? '')?.producer
+      return !!focused && !!projectFocus(focused, opts.getWorkspaceId() ?? '').producer
     },
 
     /**
@@ -713,7 +725,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
       const stored = focusByWorkspace()[workspaceId] ?? null
       if (!stored)
         return null
-      const tileId = projectFocus(stored, workspaceId)?.tileId ?? stored
+      const tileId = projectFocus(stored, workspaceId).tileId
       const local = localTreeFor(workspaceId)
       // `containsTileId`, not `getAllTileIds(...).includes(...)`: it early-returns
       // on the first match instead of materialising every leaf id first. Both

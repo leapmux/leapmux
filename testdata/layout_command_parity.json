@@ -2084,11 +2084,11 @@
             "width": 400,
             "height": 300,
             "opacity": 1,
-            "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}
+            "popOut": {"initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}}
           }
         },
         {
-          "addFloatingWindow": {"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1, "sourceTileId": "tile-a"}
+          "addFloatingWindow": {"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1, "popOut": {"sourceTileId": "tile-a"}}
         },
         {
           "addFloatingWindow": {
@@ -2098,22 +2098,11 @@
             "width": 400,
             "height": 300,
             "opacity": 1,
-            "sourceTileId": "tile-b",
-            "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
-            "cleanup": {"mainParentSplitId": "root-1"}
-          }
-        },
-        {
-          "addFloatingWindow": {
-            "windowId": "floating",
-            "workspaceId": "ws-1",
-            "rootNodeId": "fw",
-            "width": 400,
-            "height": 300,
-            "opacity": 1,
-            "sourceTileId": "tile-a",
-            "initialTab": {"tabType": "TAB_TYPE_TERMINAL", "tabId": "tab-a"},
-            "cleanup": {"mainParentSplitId": "root-1"}
+            "popOut": {
+              "sourceTileId": "tile-b",
+              "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
           }
         },
         {
@@ -2124,9 +2113,26 @@
             "width": 400,
             "height": 300,
             "opacity": 1,
-            "sourceTileId": "tile-a",
-            "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
-            "cleanup": {"mainParentSplitId": "root-1"}
+            "popOut": {
+              "sourceTileId": "tile-a",
+              "initialTab": {"tabType": "TAB_TYPE_TERMINAL", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
+          }
+        },
+        {
+          "addFloatingWindow": {
+            "windowId": "floating",
+            "workspaceId": "ws-1",
+            "rootNodeId": "fw",
+            "width": 400,
+            "height": 300,
+            "opacity": 1,
+            "popOut": {
+              "sourceTileId": "tile-a",
+              "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
           }
         }
       ],
@@ -2167,7 +2173,7 @@
             "targetTileId": "root-1",
             "sourceWorkspaceId": "ws-1",
             "targetWorkspaceId": "ws-1",
-            "cleanup": {"floatingWindowId": "floating"}
+            "cleanupFloatingWindowId": "floating"
           }
         }
       ],
@@ -2201,7 +2207,7 @@
             "targetTileId": "root-1",
             "sourceWorkspaceId": "ws-1",
             "targetWorkspaceId": "ws-1",
-            "cleanup": {"floatingWindowId": "other"}
+            "cleanupFloatingWindowId": "other"
           }
         }
       ],
@@ -2627,12 +2633,12 @@
         ]
       },
       "commands": [
-        {"closeFloatingWindow": {"windowId": "empty", "expectedRootTileId": "missing", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-1"}},
-        {"closeFloatingWindow": {"windowId": "empty", "expectedRootTileId": "", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-1"}},
-        {"closeFloatingWindow": {"windowId": "empty", "expectedRootTileId": "floating", "enforceExpectedPhysicalTabs": true}},
-        {"closeFloatingWindow": {"windowId": "empty", "expectedRootTileId": "floating", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-1"}},
-        {"closeFloatingWindow": {"windowId": "split", "expectedRootTileId": "tall", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-1"}},
-        {"closeFloatingWindow": {"windowId": "split", "enforceExpectedPhysicalTabs": true, "expectedPhysicalTabs": [{"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}], "tabGuards": [{"tab": {"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}, {"tab": {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}]}}
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "missing", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "floating"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "floating", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "split", "emptySweep": {"expectedRootTileId": "tall", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "split", "closeTabs": {"enforceExpectedPhysicalTabs": true, "expectedPhysicalTabs": [{"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}], "tabGuards": [{"tab": {"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}, {"tab": {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}]}}}
       ],
       "expected": {
         "workspaces": [
