@@ -247,6 +247,7 @@ export const menuSubTriggerLabel = style([
     display: 'inline-flex',
     alignItems: 'center',
     gap: 'var(--space-2)',
+    flex: '1 1 auto',
   },
 ])
 
@@ -295,6 +296,7 @@ export const menuItemContent = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
+  flex: '1 1 auto',
   width: '100%',
   minWidth: 0,
 })

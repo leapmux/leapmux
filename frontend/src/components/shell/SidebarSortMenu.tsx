@@ -3,6 +3,7 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { For, Show } from 'solid-js'
 import { DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { SubMenu } from '~/components/common/SubMenu'
 import {
   groupsByRepository,
@@ -16,7 +17,7 @@ import {
 } from '~/components/workspace/workspaceListState'
 import { LOCATION_SORT_KEYS, sidebarDirectionLabel, sidebarSortLabel, TAB_SORT_KEYS } from '~/lib/sidebarSort'
 import { WORKSPACE_SORT_DIRECTIONS, WORKSPACE_SORT_KEYS } from '~/lib/workspaceSort'
-import { menuSectionHeader, menuSubTrigger } from '~/styles/shared.css'
+import { menuSectionHeader, menuSubTrigger, menuSubTriggerLabel } from '~/styles/shared.css'
 import * as styles from '../workspace/workspaceList.css'
 
 const levels = {
@@ -91,7 +92,7 @@ export function SidebarSortMenu(props: {
           }}
           ref={el => queueMicrotask(() => el.focus())}
         >
-          <ChevronLeft size={14} />
+          <Icon icon={ChevronLeft} size="xs" />
           {' '}
           Back
         </button>
@@ -145,8 +146,8 @@ export function SidebarSortMenu(props: {
             props.openPanel?.(props.level)
           }}
         >
-          {label()}
-          <ChevronRight size={14} />
+          <span class={menuSubTriggerLabel}>{label()}</span>
+          <Icon icon={ChevronRight} size="xs" />
         </button>
       </Show>
     </Show>

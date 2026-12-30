@@ -494,10 +494,19 @@ globalStyle(`${repositoryGroup}`, {
 })
 
 export const sortHint = style({
-  padding: 'var(--space-2)',
-  maxWidth: '30ch',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'normal',
+  'padding': 'var(--space-1) 9px var(--space-2)',
+  'maxWidth': '30ch',
+  'fontSize': 'var(--text-8)',
+  'lineHeight': 1.45,
+  'letterSpacing': 'var(--tracking-chrome)',
+  'color': 'var(--muted-foreground)',
+  'whiteSpace': 'normal',
+  '@media': {
+    '(pointer: coarse)': {
+      padding: 'var(--space-1) var(--space-3) var(--space-2)',
+      fontSize: 'var(--text-chrome)',
+    },
+  },
 })
 
 const withGrip = `:is(${workspaceItem}, ${placeRow}, ${leafNode}):has(> [data-drag-handle])`

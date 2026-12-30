@@ -21,7 +21,8 @@ import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { archiveWorkspaceViaUI, clickRowMenuItem, clickWorkspaceMenuItem, expandSidebarSection, expandWorkspaceRow, expectPlacePinned, gotoWorkspace, loginViaToken, openWorkspace, openWorkspaceRowMenu, selectWorkspace, setInitialBrowserPref, sidebarLeafIds, sidebarLeaves, sidebarSectionHeader, tabById, workspaceChildren, workspaceRow } from './helpers/ui'
+import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { archiveWorkspaceViaUI, clickRowMenuItem, clickWorkspaceMenuItem, expandSidebarSection, expandWorkspaceRow, expectPlacePinned, gotoWorkspace, loginViaToken, openRowMenu, openWorkspace, openWorkspaceRowMenu, selectWorkspace, setInitialBrowserPref, sidebarLeafIds, sidebarLeaves, sidebarSectionHeader, tabById, workspaceChildren, workspaceRow } from './helpers/ui'
 import { decodeUserEventsFrame } from './helpers/userEventsWatch'
 import { listTabsForWorkspace } from './helpers/workerTabs'
 import { createGitRepo, git } from './helpers/worktree'
@@ -561,4 +562,120 @@ test('cancels an insertion when a peer removes the anchor under a stationary poi
   await expect(page.getByRole('status').filter({ hasText: 'The row changed.' })).toBeVisible()
   expect(await sidebarLeafIds(page, workspaceId)).toEqual([ids[0], ids[2], ids[3]])
   expect(writes).toEqual([])
+})
+
+test('aligns sidebar sort trigger values before the chevron and keeps sort helper text smaller than choices', async ({ browser, page, emptyWorkspace, leapmuxServer }) => {
+  const { workspaceId } = emptyWorkspace
+  const { adminToken, hubUrl } = leapmuxServer
+  const measureSortTriggers = async (client: Page) => {
+    const levels = ['workspace', 'location', 'tab'] as const
+    const rows = []
+    for (const level of levels) {
+      const trigger = client.getByTestId(`sidebar-sort-${level}`).filter({ visible: true })
+      await expect(trigger).toBeVisible()
+      const geometry = await trigger.evaluate((button) => {
+        const buttonRect = button.getBoundingClientRect()
+        const chevron = button.querySelector('svg')
+        const chevronRect = chevron?.getBoundingClientRect()
+        const detail = [...button.querySelectorAll('span')].find(el => el.childElementCount === 0 && el.textContent?.trim() === 'Manual')
+        const detailRect = detail?.getBoundingClientRect()
+        const label = [...button.querySelectorAll('span')].find(el => el.childElementCount === 0 && el !== detail && (el.textContent?.trim().length ?? 0) > 0)
+        const labelRect = label?.getBoundingClientRect()
+        return {
+          buttonRight: buttonRect.right,
+          chevronLeft: chevronRect?.left ?? -1,
+          chevronRight: chevronRect?.right ?? -1,
+          detailRight: detailRect?.right ?? -1,
+          detailLeft: detailRect?.left ?? -1,
+          labelRight: labelRect?.right ?? -1,
+        }
+      })
+      rows.push({ level, ...geometry })
+    }
+    return rows
+  }
+
+  const measureHintAndChoiceFontSize = async (client: Page) => {
+    const choice = client.getByTestId('tab-sort-key-manual').filter({ visible: true })
+    const hint = client.getByTestId('sidebar-sort-tab-panel').filter({ visible: true }).getByText('Drag tab rows in the sidebar to set their order.')
+    await expect(choice).toBeVisible()
+    await expect(hint).toBeVisible()
+    const choiceSize = await choice.evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))
+    const hintSize = await hint.evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))
+    return { choiceSize, hintSize }
+  }
+
+  await gotoWorkspace(page, adminToken, workspaceId)
+  const menu = sidebarSectionHeader(page, 'workspaces_in_progress')
+  const triggerBtn = menu.getByTestId('sidebar-section-menu-workspaces_in_progress')
+  await openRowMenu(null, triggerBtn, page.getByTestId('sidebar-sort-tab').filter({ visible: true }))
+
+  const desktopRows = await measureSortTriggers(page)
+  const [wsRow, locRow, tabRow] = desktopRows
+  expect(wsRow!.detailRight).toBeGreaterThan(0)
+  expect(Math.abs(wsRow!.detailRight - locRow!.detailRight)).toBeLessThanOrEqual(1)
+  expect(Math.abs(tabRow!.detailRight - locRow!.detailRight)).toBeLessThanOrEqual(1)
+  for (const row of desktopRows) {
+    expect(row.chevronLeft - row.detailRight).toBeGreaterThanOrEqual(4)
+    expect(row.chevronLeft - row.detailRight).toBeLessThanOrEqual(16)
+    expect(row.chevronRight).toBeLessThanOrEqual(row.buttonRight)
+  }
+
+  await page.getByTestId('sidebar-sort-tab').filter({ visible: true }).click()
+  const desktopFonts = await measureHintAndChoiceFontSize(page)
+  expect(desktopFonts.hintSize).toBeLessThan(desktopFonts.choiceSize)
+  await page.keyboard.press('Escape')
+
+  // Narrow coarse-pointer phone viewport: right-aligned values before the chevron, clean truncation, smaller hint text.
+  const phoneCtx = await browser.newContext({
+    baseURL: hubUrl,
+    ...COARSE_POINTER_METRICS,
+    viewport: { width: 390, height: 844 },
+  })
+  try {
+    const phone = await phoneCtx.newPage()
+    await loginViaToken(phone, adminToken)
+    await openWorkspace(phone, workspaceId)
+    await phone.getByRole('button', { name: 'Toggle Workspaces' }).tap()
+    const phoneTrigger = sidebarSectionHeader(phone, 'workspaces_in_progress').getByTestId('sidebar-section-menu-workspaces_in_progress')
+    await openRowMenu(null, phoneTrigger, phone.getByTestId('sidebar-sort-tab').filter({ visible: true }))
+
+    const phoneRows = await measureSortTriggers(phone)
+    const [pWs, pLoc, pTab] = phoneRows
+    expect(Math.abs(pWs!.detailRight - pLoc!.detailRight)).toBeLessThanOrEqual(1)
+    expect(Math.abs(pTab!.detailRight - pLoc!.detailRight)).toBeLessThanOrEqual(1)
+    for (const row of phoneRows) {
+      expect(row.chevronLeft - row.detailRight).toBeGreaterThanOrEqual(4)
+      expect(row.chevronLeft - row.detailRight).toBeLessThanOrEqual(16)
+      expect(row.chevronRight).toBeLessThanOrEqual(row.buttonRight)
+      expect(row.labelRight).toBeLessThanOrEqual(row.detailLeft)
+    }
+
+    await phone.getByTestId('sidebar-sort-tab').filter({ visible: true }).tap()
+    const phoneFonts = await measureHintAndChoiceFontSize(phone)
+    expect(phoneFonts.hintSize).toBeLessThan(phoneFonts.choiceSize)
+    await phone.keyboard.press('Escape')
+
+    // At a very narrow viewport, the long label truncates while Manual and the chevron remain intact and aligned.
+    await phone.setViewportSize({ width: 240, height: 844 })
+    await openRowMenu(null, phoneTrigger, phone.getByTestId('sidebar-sort-location').filter({ visible: true }))
+    const narrowRows = await measureSortTriggers(phone)
+    const [nWs, nLoc, nTab] = narrowRows
+    expect(Math.abs(nWs!.detailRight - nLoc!.detailRight)).toBeLessThanOrEqual(1)
+    expect(Math.abs(nTab!.detailRight - nLoc!.detailRight)).toBeLessThanOrEqual(1)
+    for (const row of narrowRows) {
+      expect(row.chevronLeft - row.detailRight).toBeGreaterThanOrEqual(4)
+      expect(row.chevronLeft - row.detailRight).toBeLessThanOrEqual(16)
+      expect(row.chevronRight).toBeLessThanOrEqual(row.buttonRight)
+      expect(row.labelRight).toBeLessThanOrEqual(row.detailLeft)
+    }
+    const locTruncated = await phone.getByTestId('sidebar-sort-location').filter({ visible: true }).evaluate((button) => {
+      const label = [...button.querySelectorAll('span')].find(el => el.childElementCount === 0 && el.textContent?.trim() === 'Checkouts and Folders')
+      return label ? label.scrollWidth > label.clientWidth : false
+    })
+    expect(locTruncated).toBe(true)
+  }
+  finally {
+    await phoneCtx.close()
+  }
 })
