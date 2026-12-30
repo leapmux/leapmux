@@ -160,6 +160,71 @@ func TestRunsThatStartTogetherAllGetTheirTrust(t *testing.T) {
 	}
 }
 
+// Reads of the profile trust list must wait while a trust command updates
+// config.yaml so concurrent reads do not hit Windows file-replace sharing errors.
+func TestTrustReadsWaitForTrustWrite(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	folder, err := filepath.EvalSymlinks(testutil.NewGitRepo(t))
+	require.NoError(t, err)
+	agenttest.WriteFixtureFile(t, filepath.Join(folder, runTrustSkill), "---\nname: x\n---\n")
+	writeTrustedDirs(t, home, nil)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	writer := newAgent(agent.Options{AgentID: "agent-writer", WorkingDir: folder},
+		agent.NewProviderServices(&agenttest.ControlSink{}), hermesCLI{}, testutil.NewQuartzMock(t))
+	writer.gateway, writer.sessionID = &gatewayClient{profileID: home}, testSession
+	writer.cli.run = func(_ context.Context, run providerkit.CLIRun) ([]byte, error) {
+		close(entered)
+		<-release
+		writeTrustedDirs(t, home, []string{run.Args[2]})
+		return []byte("Trusted: " + run.Args[2]), nil
+	}
+
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- trustHost{writer}.TrustWorkspace() }()
+	<-entered
+
+	reader := newAgent(agent.Options{AgentID: "agent-reader", WorkingDir: folder},
+		agent.NewProviderServices(&agenttest.ControlSink{}), hermesCLI{}, testutil.NewQuartzMock(t))
+	reader.gateway, reader.sessionID = &gatewayClient{profileID: home}, testSession
+
+	readTrustedStarted := make(chan struct{})
+	readListedStarted := make(chan struct{})
+	readTrustedDone := make(chan bool, 1)
+	readListedDone := make(chan bool, 1)
+	go func() {
+		close(readTrustedStarted)
+		trusted, readErr := trustHost{reader}.WorkspaceTrusted()
+		assert.NoError(t, readErr)
+		readTrustedDone <- trusted
+	}()
+	go func() {
+		close(readListedStarted)
+		listed, readErr := trustHost{reader}.ListsWorkspace(folder)
+		assert.NoError(t, readErr)
+		readListedDone <- listed
+	}()
+	<-readTrustedStarted
+	<-readListedStarted
+	assert.False(t, trustCommandMu.TryRLock())
+
+	// Neither read may finish before the trust write releases the lock.
+	select {
+	case <-readTrustedDone:
+		t.Fatal("WorkspaceTrusted completed while TrustWorkspace held the write lock")
+	case <-readListedDone:
+		t.Fatal("ListsWorkspace completed while TrustWorkspace held the write lock")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-writeDone)
+	assert.True(t, <-readTrustedDone)
+	assert.True(t, <-readListedDone)
+}
+
 // The end of a worktree takes its folder out of the list, and nothing else.
 func TestUntrustFolder(t *testing.T) {
 	t.Parallel()

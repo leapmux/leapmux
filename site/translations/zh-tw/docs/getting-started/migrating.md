@@ -3,7 +3,7 @@ title: "從 tmux 或其他工具移轉"
 description: "以 6 個步驟將代理程式、shell 與指令碼從 tmux 移至 LeapMux，查詢日常 tmux 工作的對應做法，並沿用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 本頁協助您將 `tmux` 中的工作移至 LeapMux，每次移轉一個工作階段。移轉期間可以讓 `tmux` 保持開啟。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，請直接前往[從其他工具移轉](#move-from-another-tool)。
@@ -54,7 +54,7 @@ source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 
 ### 排列 tile {#arrange-the-tiles}
 
-按一下分頁列右側的 **Split Vertically**，可以將兩個 tile 左右並排；按一下 **Split Horizontally**，則可以上下排列。新的 tile 沒有內容。將分頁拖曳到新 tile 的分頁列，或按一下該 tile 並在其中開啟新分頁。
+按一下分頁列右側的 **Split Vertically**，可以將兩個 tile 左右並排；按一下 **Split Horizontally**，則可以上下排列。新的 tile 沒有內容。在分頁上按一下滑鼠右鍵，選擇 **Move to Tile**，然後選取空白的 tile。您也可以按一下該 tile，並在其中開啟新分頁。
 
 ### 關閉舊的工作階段 {#close-the-old-session}
 

@@ -3,7 +3,7 @@ title: "워크스페이스 관리하기"
 description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 워크스페이스를 저장소별로 묶고, 폴더를 고정하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 **워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 사이드바를 정돈하는 방법을 설명합니다.
@@ -34,7 +34,7 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 - **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **Workspaces** 옆에 있는 상자 아이콘 버튼은 **New Scratch Agent**와 같은 역할을 합니다. 사이드바가 넓으면 이 버튼에 **Scratch**가 표시됩니다.
 - **일정이나 검사에 따라:** 자체 워크스페이스를 가진 [자동화](/docs/automations/)를 만들려면 **New Automation…**\ 를 선택하세요.
 
-{{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, New Workspace In 아래의 저장소들, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, Memory…가 있습니다." caption="Workspaces 옆의 메뉴." >}}
+{{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, New Workspace In 아래의 저장소들, Filter Workspaces, Compact Indentation, 워크스페이스·체크아웃과 폴더·탭의 정렬 옵션, Collapse All, Expand All, Locate Active Tab, Memory…가 있습니다." caption="Workspaces 옆의 메뉴." >}}
 
 ## 사이드바에서 원하는 항목 찾기 {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 | 워크스페이스를 맨 위에 두기 | 워크스페이스의 메뉴에서 **Pin Workspace**를 선택하세요 |
 | 행의 메뉴 열기 | **`⋯`**\ 를 클릭하거나 행을 마우스 오른쪽 버튼으로 클릭하세요 |
 | 지금 필요 없는 워크스페이스 숨기기 | **Workspaces** 메뉴에서 **Filter Workspaces**를 선택하고 제목(**Group by Repository**가 켜져 있으면 저장소 이름)의 일부를 입력하세요 |
-| 순서 바꾸기 | **Workspaces** 메뉴에서 **Sort By**를 선택하세요 |
+| 순서 바꾸기 | **Workspaces** 옆의 메뉴를 열고 **Sort By** 아래에서 단계를 선택하세요 |
 | 제목이 표시되는 공간 넓히기 | **Workspaces** 메뉴에서 **Compact Indentation**을 선택하세요. 이 설정은 **Files**에도 적용됩니다. |
 | 작업이 끝난 워크스페이스 정리하기 | [보관하거나 삭제하세요](/docs/workspace/archive-and-delete/) |
 
 **Workspaces** 제목 아래의 목록에는 어느 워크스페이스에 있든 [확인이 필요한 탭](/docs/workspace/attention/)이 표시됩니다.
 
-워크스페이스를 원하는 순서로 놓으려면 **Sort By → Manual**을 유지하고 행을 드래그하세요. 필터나 다른 정렬 순서가 활성화된 동안에는 행을 다른 위치로 드래그할 수 없습니다. 고정된 워크스페이스는 다른 워크스페이스보다 위에 표시됩니다.
+### 행 순서 정하기 {#arrange-the-rows}
+
+**Workspaces**나 **Archived** 옆의 **`⋯`** 메뉴를 여세요. **Sort By** 아래에서 단계를 선택하세요. 각 단계는 처음에 **Manual**로 설정되어 있습니다.
+
+| 단계 | 순서를 정할 수 있는 항목 | 다른 선택지 |
+| --- | --- | --- |
+| **Workspaces** | 같은 섹션과 그룹에 있는 워크스페이스. 고정된 워크스페이스가 먼저 표시됩니다. | **Name**, **Recently active**, **Created** |
+| **Checkouts and Folders** | 같은 워크스페이스의 위치. 비어 있는 고정 위치도 포함됩니다. | **Checkouts first**, **Name**, **Worker** |
+| **Tabs** | 같은 위치나 같은 상위 탭 아래의 탭. 고정한 탭이 먼저 표시됩니다. | **Title**, **Type**, **Created** |
+
+예를 들어 **Tabs**에서는 **Title**을 선택하고 **Checkouts and Folders**는 **Manual**로 두세요. 그런 다음 폴더를 체크아웃 위로 드래그하세요. 그 폴더의 탭이 함께 옮겨지며 알파벳 순서가 유지됩니다. 탭이 놓인 타일과 폴더도 그대로 유지됩니다.
+
+터치스크린에서는 행 오른쪽의 이동 손잡이를 드래그하세요. 스크롤하려면 레이블을 미세요. 키보드에서는 행에 포커스를 두고 `⌥↑` 또는 `⌥↓` / `Alt+↑` 또는 `Alt+↓`를 누르세요. 워크스페이스를 옮기려면 먼저 필터를 지우세요. 필터가 켜져 있어도 표시된 워크스페이스 안에서는 [탭의 순서를 바꿀](/docs/workspace/tabs/#move-a-tab) 수 있습니다.
+
+위치의 순서를 직접 바꾸기 전까지는 LeapMux가 체크아웃을 폴더보다 먼저 표시합니다. 순서를 한 번 바꾼 뒤에는 새 위치가 맨 끝에 추가됩니다. 브랜치를 전환해도 체크아웃은 제자리에 남습니다. 고정하지 않은 위치는 그 안의 마지막 최상위 탭이 없어지면 사라집니다.
+
+보관된 워크스페이스를 열어 둔 상태에서도 위치와 탭의 순서는 바꿀 수 있습니다. 하지만 탭의 상위 탭, 고정 상태, 타일, 워크스페이스는 바꿀 수 없습니다. 행의 순서를 바꾸어도 에이전트, 터미널, 자동화는 중지된 상태로 남습니다.
 
 ## 워크스페이스를 저장소별로 묶기 {#group-the-workspaces-by-repository}
 
-같은 저장소의 워크스페이스를 모아서 보려면 **Workspaces** 옆의 **`⋯`** 메뉴를 열고 **Sort By → Group by Repository**를 선택하세요.
+같은 저장소의 워크스페이스를 모아서 보려면 **Workspaces** 옆의 **`⋯`** 메뉴를 열고, **Sort By** 아래에서 **Workspaces → Group by Repository**를 선택하세요.
 
 {{< screenshot src="workspaces-by-repository" alt="저장소마다 그룹이 하나씩 있는 사이드바. 그 아래에 Several repositories 그룹과 No repository 그룹이 있습니다." caption="각 워크스페이스는 해당하는 저장소의 그룹에 표시됩니다." >}}
 
@@ -103,14 +119,14 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 
 ## 여러 기기에서 워크스페이스 사용하기 {#use-a-workspace-on-several-devices}
 
-같은 계정으로 같은 Hub에 로그인한 모든 브라우저와 LeapMux Desktop에서 같은 워크스페이스가 표시됩니다. 한 기기에서 바꾼 내용은 다른 기기에 바로 나타납니다. 두 기기에서 같은 항목을 동시에 바꾸면 나중에 바꾼 내용이 남습니다.
+같은 계정으로 같은 Hub에 로그인한 모든 브라우저와 LeapMux Desktop에서 같은 워크스페이스가 표시됩니다. Hub는 수동 정렬 순서를 공유합니다. 각 기기에서는 그 기기의 세 가지 정렬 설정이 **Workspaces**와 **Archived**에 함께 적용됩니다. 다른 기기에서 바꾼 순서를 보려면 **Manual**을 다시 선택하세요.
 
 | 모든 기기에서 같은 항목 | 기기마다 다른 항목 |
 | --- | --- |
-| 워크스페이스와 그 제목, 순서, 고정 항목 | 지금 보고 있는 워크스페이스, 타일, 탭 |
-| 탭과 탭의 제목 | 입력했지만 보내지 않은 텍스트 |
+| 워크스페이스와 그 제목, 고정 항목 | 지금 보고 있는 워크스페이스, 타일, 탭 |
+| 탭과 탭의 제목, 세 단계 모두의 수동 정렬 순서 | 입력했지만 보내지 않은 텍스트 |
 | 타일과 그 크기, 플로팅 창 | [초안](/docs/workspace/open-a-tab/#drafts) |
-| 에이전트, 터미널, 그리고 그 출력 | 사이드바의 정렬 순서, 필터, 그룹 |
+| 에이전트, 터미널, 그리고 그 출력 | 사이드바의 세 가지 정렬 설정, 필터, 그룹 |
 | [공유 메모리](/docs/workspace/shared-memory/) | 닫은 탭의 목록 |
 
 사용자의 컴퓨터에 있는 워크스페이스를 휴대폰이나 다른 컴퓨터에서 열려면 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)를 참고하세요.
@@ -139,7 +155,7 @@ LeapMux가 워크스페이스를 만드는 동안 Hub와의 연결이 끊어질 
 | **Inaccessible** | LeapMux가 폴더를 읽을 수 없습니다. | 권한을 바로잡고 **Retry**를 선택하세요. |
 | **Replaced** | 경로에 다른 폴더나 저장소가 있습니다. | 그 경로에서 탭을 열고, 새 행을 고정한 다음, 이전 행의 고정을 해제하세요. |
 
-Worker가 오프라인이면 고정된 폴더나 체크아웃의 행 오른쪽에 **Offline**이 표시됩니다. 이때도 고정을 해제할 수 있습니다. Worker가 다시 연결되면 해당 위치에서 다시 탭을 열 수 있습니다.
+Worker가 오프라인이면 고정된 폴더나 체크아웃의 행 오른쪽에 **Offline**이 표시됩니다. 이때도 고정을 해제할 수 있습니다. 이 기기가 이미 그 위치를 식별한 상태라면, 알고 있는 다른 위치들 사이로 옮길 수 있습니다. **Pinned location**만 표시되는 고정 항목에는 이동 손잡이가 없습니다. 그 위치를 식별하거나 그곳에서 탭을 열려면 Worker를 시작하세요.
 
 워크스페이스에 **Retry Pin Change** 버튼이 표시되면, 마지막 고정 또는 고정 해제가 Hub에 반영되었는지 확인되지 않은 것입니다. 버튼을 클릭해 다시 보내세요.
 

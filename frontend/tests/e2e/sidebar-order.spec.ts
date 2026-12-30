@@ -19,6 +19,7 @@ import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
@@ -199,7 +200,9 @@ test('preserves pinned children, empty folders and colliding checkout positions 
     await gotoWorkspace(page, adminToken, workspaceId)
     await moveToTile(tabById(page, alpha), otherTile)
     await moveToTile(tabById(page, child), otherTile)
-    await expect.poll(async () => (await tabs()).filter(tab => tab.tileId === otherTile).map(tab => tab.tab?.tabId).sort()).toEqual([alpha, child].sort())
+    await retryUntilPass(async () => {
+      expect((await tabs()).filter(tab => tab.tileId === otherTile).map(tab => tab.tab?.tabId).sort()).toEqual([alpha, child].sort())
+    })
     const places = (client: Page) => workspaceChildren(client, workspaceId)
     const checkoutRows = (client: Page) => places(client).getByTestId('tab-tree-branch-group')
     const folder = places(page).getByTestId('tab-tree-directory-group')
@@ -250,7 +253,9 @@ test('preserves pinned children, empty folders and colliding checkout positions 
       const arrangedKeys = [emptyFolder, secondCheckout, firstCheckout]
       const arrangedLocations = [afterFolder[0], afterFolder[2], afterFolder[1]]
       await expect.poll(() => placeKeys(peer)).toEqual(arrangedKeys)
-      await expect.poll(locationRanks).toEqual(arrangedLocations)
+      await retryUntilPass(async () => {
+        expect(await locationRanks()).toEqual(arrangedLocations)
+      })
       expect(await tabRanks()).toEqual(initialTabRanks)
       await expect.poll(() => strip(page, initialTile)).toEqual(localRankFirst ? [remote, parent] : [parent, remote])
       await expect.poll(() => strip(page, otherTile)).toEqual([child, alpha])
@@ -507,8 +512,12 @@ test('reorders an archived Automation workspace while its run stays stopped', as
       status: row.status,
     }))
     const stopped = [{ id: run!.runId, status: AutomationRunStatus.STOPPED }]
-    await expect.poll(runStates).toEqual(stopped)
-    await expect.poll(async () => (await getAutomationViaAPI(leapmuxServer, automationId)).automation?.pauseReason).toBe(AutomationPauseReason.WORKSPACE_ARCHIVED)
+    await retryUntilPass(async () => {
+      expect(await runStates()).toEqual(stopped)
+    })
+    await retryUntilPass(async () => {
+      expect((await getAutomationViaAPI(leapmuxServer, automationId)).automation?.pauseReason).toBe(AutomationPauseReason.WORKSPACE_ARCHIVED)
+    })
     await openWorkspaceRowMenu(page, workspaceId, 'Unarchive')
     await expect(page.getByRole('menuitem', { name: 'Run Now', exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')

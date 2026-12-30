@@ -7,6 +7,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, freshAdminSessionViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { decodeConnectMessage } from './helpers/connectCodec'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -143,16 +144,17 @@ test('moves to another tile and pops out without waiting for the Hub', async ({ 
   await expect(tiles(page)).toHaveCount(2)
   const right = tiles(page).nth(1)
   const id = await right.getAttribute('data-tile-id')
+  expect(id).toBeTruthy()
   const before = await stored()
   expect(before.tileId).toBe(await tiles(page).first().getAttribute('data-tile-id'))
   expect(before.position).not.toBe('')
   const moved = await hold(page, 'moveTab')
   try {
     await clickContextMenuItem(tabById(page, agentId), page.getByTestId('tab-menu-move-to-tile').filter({ visible: true }))
-    const destination = page.locator(`[data-tile-destination="${id}"]:visible`)
+    const destination = page.locator(`[data-tile-destination="${cssAttributeValue(id!)}"]:visible`)
     await expect(destination).toContainText('Bottom tile')
     await test.info().attach('tile menu', { body: await page.screenshot(), contentType: 'image/png' })
-    await observeFrames(page, 'click', `[data-tile-id="${id}"] [data-testid="tab"]`)
+    await observeFrames(page, 'click', `[data-tile-id="${cssAttributeValue(id!)}"] [data-testid="tab"]`)
     await destination.click()
     await settleFrames(page)
     expect(await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames'))).toEqual([[agentId], [agentId]])
@@ -569,7 +571,7 @@ test.describe('projected order on a phone', () => {
 test('keeps the projected floating strip stable through a settings update and confirmation', async ({ page, emptyWorkspace, leapmuxServer }) => {
   const { workspaceId } = emptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
-  const win = await runCLI(cli, ['window', 'create', workspaceId, '--width', '640', '--height', '420']) as { root_node_id: string }
+  const win = await runCLI(cli, ['window', 'create', workspaceId, '--x', '0.1', '--y', '0.1', '--width', '0.5', '--height', '0.5']) as { root_node_id: string }
   const ids: string[] = []
   for (const title of ['Top', 'Bottom']) {
     const tab = await runCLI(cli, ['terminal', 'open', '--tile', win.root_node_id, '--worker', leapmuxServer.workerId, '--title', title]) as { id: string }

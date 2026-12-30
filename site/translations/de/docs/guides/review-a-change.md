@@ -3,7 +3,7 @@ title: "Eine Änderung prüfen und Kommentare senden"
 description: "Änderungen eines Agents auf einem Branch lesen, Zeilen kommentieren, alle Kommentare gesammelt senden, dann committen, pushen und einen Pull Request öffnen."
 type: docs
 weight: 2
-source_blob: 58ee48b97c1760c0676cbc6d7cc28d49961152bf
+source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
 ---
 
 Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen prüfen: Sie lesen den Diff, kommentieren Zeilen, prüfen die Korrektur und pushen das Ergebnis.
@@ -18,7 +18,7 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 
 1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⇧⌘]` / `Ctrl+Shift+]`.
 2. Wählen Sie **Branch** aus. Die Liste zeigt jede Datei, die vom Basis-Branch abweicht, zum Beispiel von `main`. Dazu zählen die Commits des Branches, die nicht committeten Änderungen und die neuen Dateien.
-3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically** und ziehen Sie den Tab der Datei auf die Tab-Leiste der neuen Kachel.
+3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically**. Klicken Sie mit der rechten Maustaste auf den Datei-Tab, wählen Sie **Move to Tile** und dann die leere Kachel aus.
 4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten, und klicken Sie in der kleinen Symbolleiste auf **Comment**. Schreiben Sie Ihren Kommentar in das Feld unter der Datei und klicken Sie auf **Add Comment**. Ein Beispiel:
 
    ```text

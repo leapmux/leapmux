@@ -3,7 +3,7 @@ title: "Démarrage rapide"
 description: "Installez LeapMux et exécutez deux agents côte à côte dans leurs worktrees Git en cinq minutes environ. Puis relisez une modification et terminez le travail."
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 En cinq minutes environ, vous installez LeapMux et exécutez deux agents de programmation côte à côte sur un même dépôt. Vous relisez ensuite une modification et terminez le travail. Chaque agent travaille dans son propre dossier et sur sa propre branche : aucun des deux agents n’écrase donc les fichiers de l’autre.
@@ -122,7 +122,7 @@ La barre d’onglets contient maintenant deux onglets. Les deux agents travaille
 ### Afficher les deux agents côte à côte {#show-both-agents-side-by-side}
 
 1. À l’extrémité droite de la barre d’onglets, cliquez sur **Split Vertically** (l’icône avec deux colonnes). Une nouvelle tuile vide s’ouvre à droite. Une tuile est une partie de la fenêtre avec sa propre barre d’onglets.
-2. Faites glisser l’onglet du deuxième agent sur la barre d’onglets de la nouvelle tuile.
+2. Faites un clic droit sur l’onglet du deuxième agent. Choisissez **Move to Tile**, puis sélectionnez la tuile vide à droite.
 
 {{< screenshot src="quick-start-split" alt="La fenêtre de LeapMux avec deux tuiles : à gauche, le premier agent décrit le dépôt, et à droite, le deuxième agent montre sa modification du fichier README" caption="Deux agents sur un même dépôt, chacun avec sa propre tuile, son propre dossier et sa propre branche." >}}
 

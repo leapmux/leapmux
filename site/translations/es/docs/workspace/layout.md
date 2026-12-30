@@ -3,7 +3,7 @@ title: "Tiles y ventanas flotantes"
 description: "Coloque un agente, su diff y una terminal uno junto a otro: divida un tile, cree una cuadrícula, use ventanas flotantes y oculte las barras laterales."
 type: docs
 weight: 5
-source_blob: 25fa0839f238131072900bc358aa393b33304398
+source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
 ---
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.
@@ -15,7 +15,7 @@ LeapMux conserva la disposición de cada espacio de trabajo. Muestra la misma di
 ## Colocar dos pestañas una junto a otra {#put-two-tabs-side-by-side}
 
 1. Haga clic en **Split Vertically**, en el extremo derecho de la barra de pestañas. A la derecha se abre un tile nuevo con el texto “No tabs in this tile.” (no hay pestañas en este tile).
-2. Arrastre una pestaña a la barra de pestañas del tile nuevo. Si prefiere abrir allí una pestaña nueva, haga clic en el tile. En él aparece el lanzador, que es el formulario para abrir una pestaña.
+2. Haga clic con el botón derecho en una pestaña y seleccione **Move to Tile**. Elija el tile vacío. Si prefiere abrir allí una pestaña nueva, haga clic en el tile. En él aparece el lanzador, que es el formulario para abrir una pestaña.
 
 El nombre de una división describe la línea divisoria:
 
@@ -26,7 +26,7 @@ El nombre de una división describe la línea divisoria:
 
 Las pestañas del tile original permanecen en el tile izquierdo o en el superior. Puede volver a dividir un tile, hasta un máximo de tres niveles. A partir de ahí, el tile ya no tiene botones de división. Una ventana flotante no tiene ese límite.
 
-{{< video-clip src="tiling-floating-layout" alt="Demostración animada: se divide un tile en dos, uno junto a otro y luego uno encima del otro, se arrastran pestañas de archivos a los tiles nuevos, se extrae la pestaña del agente a una ventana flotante, se mueve la ventana a la parte inferior derecha y se hace translúcida, se devuelve la pestaña arrastrándola y se ejecutan las pruebas en la terminal Quake" caption="Divida los tiles, mueva pestañas a los tiles nuevos y muestre el agente en una ventana flotante por encima." >}}
+{{< video-clip src="tiling-floating-layout" alt="Demostración animada: se divide un tile en dos, uno junto a otro y luego uno encima del otro, se selecciona Move to Tile para dos pestañas de archivo, se extrae la pestaña del agente a una ventana flotante, se mueve la ventana a la parte inferior derecha y se hace translúcida, se vuelve a acoplar la pestaña con Move to Tile y se ejecutan las pruebas en la terminal Quake" caption="Divida los tiles, mueva pestañas a los tiles nuevos y muestre el agente en una ventana flotante por encima." >}}
 
 Un tile de menos de 172 píxeles de ancho tiene un solo botón **`…`** en lugar de los demás. Su menú abre una pestaña nueva, divide o cierra el tile y contiene **Make a 2×2 Grid**. No tiene ningún comando para sacar una pestaña a una ventana flotante. Para ello, presione `⇧⌘O` / `Ctrl+Shift+O`.
 
@@ -70,10 +70,10 @@ Para devolver la pestaña a la ventana principal, haga clic en **Pop In to Main 
 | Mover la ventana | Arrastre su barra de título. Si la acerca a un borde, la ventana se adhiere a él. |
 | Cambiar su tamaño | Arrastre un borde o una esquina |
 | Hacerla transparente | Gire la rueda de desplazamiento sobre su barra de título, hasta un mínimo del 20 % de opacidad |
-| Mostrar varias pestañas en ella | Arrastre pestañas a su barra de pestañas o divídala |
+| Mostrar varias pestañas en ella | Seleccione **Move to Tile** en el menú de cada pestaña y elija la ventana, o divida la ventana |
 | Cerrarla | Haga clic en **×** en su barra de título. Si tiene pestañas, elija entre **Move Tabs** y **Close N Tabs**. |
 
-Cuando saca la última pestaña de una ventana flotante, la ventana se cierra.
+Cuando saca la última pestaña de una ventana flotante de un solo tile, LeapMux cierra la ventana si queda vacía y no tiene ningún borrador. Si llega otra pestaña durante el traslado, la ventana permanece abierta.
 
 ## Usar el lanzador en un tile pequeño {#use-the-launcher-in-a-small-tile}
 

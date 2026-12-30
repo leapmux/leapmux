@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
+source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -43,6 +43,7 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória R
 | Seu layout: o tipo, o lugar e o Worker de cada aba, e o tamanho dos tiles e das janelas | As páginas nas suas abas de navegador |
 | Qual visualização uma aba de arquivo ou de artefato mostra, como um diff | Seus artefatos e os títulos deles |
 | Seus Workers: ID, chaves públicas, endereço IP, estado online e horário da última conexão | O nome, o nome de host e o sistema operacional de um Worker |
+| A ordem dos locais, as alterações nessa ordem, além do Worker e do ID de cada local | O checkout ou a pasta correspondente ao ID. Para cada workspace, o Worker fornece ao aplicativo um ID de local separado pelo canal criptografado. |
 | Que um workspace tem uma pasta fixada e em qual Worker | O caminho dessa pasta |
 | As preferências da sua conta e qual dos seus clientes está ativo | Seu uso de tokens e seus custos |
 | Quando um cliente pede ao Hub que feche um lembrete de instalação nos seus outros dispositivos | Quais arquivos de um Worker precisam de reparo |

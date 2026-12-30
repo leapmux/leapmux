@@ -3,7 +3,7 @@ title: "Schnellstart"
 description: "Installieren Sie LeapMux, starten Sie in etwa fünf Minuten zwei Coding-Agents in eigenen Worktrees, prüfen Sie eine Änderung und schließen Sie die Arbeit ab."
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 In etwa fünf Minuten installieren Sie LeapMux und führen zwei Coding-Agents nebeneinander in einem Repository aus. Danach prüfen Sie eine Änderung und schließen die Arbeit ab. Jeder Agent arbeitet in einem eigenen Ordner und auf einem eigenen Branch, sodass die beiden Agents ihre Dateien nicht gegenseitig überschreiben.
@@ -122,7 +122,7 @@ Die Tab-Leiste enthält jetzt zwei Tabs. Beide Agents arbeiten gleichzeitig.
 ### Beide Agents nebeneinander anzeigen {#show-both-agents-side-by-side}
 
 1. Klicken Sie am rechten Ende der Tab-Leiste auf **Split Vertically** (das Symbol mit zwei Spalten). Rechts öffnet sich eine neue, leere Kachel. Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste.
-2. Ziehen Sie den Tab des zweiten Agents auf die Tab-Leiste der neuen Kachel.
+2. Klicken Sie mit der rechten Maustaste auf den Tab des zweiten Agents. Wählen Sie **Move to Tile** und dann die leere Kachel rechts aus.
 
 {{< screenshot src="quick-start-split" alt="Das LeapMux-Fenster mit zwei Kacheln: Links beschreibt der erste Agent das Repository, und rechts zeigt der zweite Agent seine Änderung an der README-Datei" caption="Zwei Agents in einem Repository, jeder mit eigener Kachel, eigenem Ordner und eigenem Branch." >}}
 

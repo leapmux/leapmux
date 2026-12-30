@@ -3,7 +3,7 @@ title: "Abrir uma aba"
 description: "Abra um agente, um terminal ou uma página da web em uma nova aba: use o launcher, escolha a pasta, coloque uma aba abaixo da aba pai e recupere um rascunho."
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 Um novo agente, um novo terminal ou uma nova página da web abre em uma aba própria. Esta página mostra como abrir uma aba, em qual pasta ela é iniciada e como manter uma aba auxiliar abaixo da aba pai.
@@ -15,6 +15,8 @@ Para fechar, reabrir ou mover uma aba aberta, consulte [Abas](/docs/workspace/ta
 1. Na barra de abas de um tile, clique em **New Agent**, **New Terminal** ou **New Browser**. O **launcher** é aberto no tile. O launcher é o formulário que inicia uma aba.
 2. Preencha o formulário.
 3. Clique no botão do formulário, por exemplo, **Open Terminal**. A nova aba substitui o formulário.
+
+Na ordem manual, uma nova aba fica logo depois da aba a partir da qual você a abriu quando as duas não estão fixadas e pertencem à mesma lista. Caso contrário, a nova aba vai para o final da lista dela. Uma [ordenação automática](/docs/workspace/workspaces/#arrange-the-rows) pode colocá-la em outro lugar.
 
 Em um tile estreito ou no celular, um único botão **+** substitui os três botões. Clique nele e escolha **Agent**, **Terminal** ou **Browser** no launcher.
 
@@ -59,7 +61,7 @@ Uma aba filha é uma aba que a barra lateral mostra abaixo da aba pai. Use-a com
 
 Para mudar o grupo de uma aba aberta, use o mesmo menu:
 
-- **Make Child Tab…** coloca a aba abaixo de uma aba pai. Na barra lateral, você também pode arrastar a aba sobre um agente ou um terminal.
+- **Make Child Tab…** coloca a aba abaixo de uma aba pai. Você também pode arrastar a linha da barra lateral sobre o meio de um agente ou de um terminal. Use as bordas para [mudar a ordem](/docs/workspace/tabs/#move-a-tab).
 - **Change Tab Parent…** seleciona outra aba pai.
 - **Move to Top Level** desvincula a aba da aba pai.
 
@@ -77,6 +79,10 @@ Um rascunho é uma aba que você ainda não iniciou. Quando você digita no laun
 - `Esc` fecha o rascunho. **Undo** e **Reopen Closed Tab** trazem de volta um rascunho com alterações.
 
 Se você fechar um tile com rascunhos que editou, o LeapMux pergunta o que fazer com eles. Para mantê-los, escolha **Move Drafts to Surviving Tile**.
+
+Você pode continuar digitando enquanto o Hub verifica uma alteração de layout. Somente uma inicialização que precisa do novo tile aguarda confirmação. Você pode abrir uma aba em outro tile que não foi alterado.
+
+Se o Hub recusar a alteração, o rascunho volta para o tile original com as suas edições. Se o LeapMux não conseguir confirmar onde abrir a aba, verifique o tile antes de clicar em **Use This Tile** e iniciar a aba.
 
 ## Se o LeapMux não confirmou a abertura de uma aba {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

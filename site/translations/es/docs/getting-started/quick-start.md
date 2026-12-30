@@ -3,7 +3,7 @@ title: "Inicio rápido"
 description: "Instale LeapMux y ejecute en unos cinco minutos dos agentes en paralelo, cada uno en su worktree de Git. Después, revise un cambio y termine el trabajo."
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 En unos cinco minutos, instalará LeapMux y ejecutará dos agentes de programación en paralelo en un mismo repositorio. Después, revisará un cambio y terminará el trabajo. Cada agente trabaja en su propia carpeta y en su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -122,7 +122,7 @@ La barra de pestañas contiene ahora dos pestañas. Ambos agentes trabajan al mi
 ### Mostrar ambos agentes uno junto al otro {#show-both-agents-side-by-side}
 
 1. En el extremo derecho de la barra de pestañas, haga clic en **Split Vertically** (el icono con dos columnas). A la derecha se abre un tile nuevo y vacío. Un tile es un área de la ventana con su propia barra de pestañas.
-2. Arrastre la pestaña del segundo agente a la barra de pestañas del tile nuevo.
+2. Haga clic con el botón derecho en la pestaña del segundo agente. Seleccione **Move to Tile** y elija el tile vacío de la derecha.
 
 {{< screenshot src="quick-start-split" alt="La ventana de LeapMux con dos tiles: el primer agente describe el repositorio a la izquierda, y el segundo agente muestra su cambio en el archivo README a la derecha" caption="Dos agentes en un mismo repositorio, cada uno con su propio tile, su carpeta y su rama." >}}
 

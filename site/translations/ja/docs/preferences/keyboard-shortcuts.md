@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -116,7 +116,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 新しいブラウザータブのフォームを開きます。 |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T`または`⇧⌘N` | `Ctrl+Shift+T`または`Ctrl+Shift+N` | |
-| Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | 番号は、フォーカスのあるタイルでのタブの順番です。テンキーの数字は、ここでは機能しません。 |
+| Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | フォーカスのあるタイルに表示されている順に、下書きも含めてタブを数えます。テンキーの数字は、ここでは機能しません。 |
 | Previous Tab | `⌘[`または`⌘PageUp` | `Ctrl+[`または`Ctrl+PageUp` | |
 | Next Tab | `⌘]`または`⌘PageDown` | `Ctrl+]`または`Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。 |
@@ -150,13 +150,14 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 
 ### タブバーとワークスペースの一覧 {#tab-bar-and-workspace-list}
 
-これらのキーは、タブバーのタブ、または左サイドバーのワークスペースにフォーカスがあるときに機能します。これらのキーは変更できません。
+これらのキーは、タブバー、または左サイドバーの行にフォーカスがあるときに機能します。これらのキーは変更できません。
 
 | フォーカスの位置 | キー | 機能 |
 | --- | --- | --- |
 | タブ | `←`、`→`、`Home`、`End` | フォーカスを別のタブに移動します。`Enter`を押すと、そのタブが開きます。 |
 | タブ | `Delete` | タブを閉じます。 |
 | ワークスペース | `Space`、`→`、`←` | タブの一覧を開閉します。 |
+| サイドバーのワークスペース、チェックアウト、フォルダー、またはタブ | `⌥↑` / `Alt+↑`、`⌥↓` / `Alt+↓` | [手動の並び順](/docs/workspace/workspaces/#arrange-the-rows)で、行を1つ上または下に移動します。 |
 | ワークスペース | `F2` | ワークスペースの名前を変更します。 |
 | ワークスペース | `Shift+F10` | ワークスペースのメニューを開きます。 |
 

@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -116,7 +116,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 새 브라우저 탭을 여는 양식을 엽니다. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` 또는 `⇧⌘N` | `Ctrl+Shift+T` 또는 `Ctrl+Shift+N` | |
-| Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일의 탭을 순서대로 셉니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
+| Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일에 표시된 순서대로 탭을 세며, 초안도 포함됩니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
 | Previous Tab | `⌘[` 또는 `⌘PageUp` | `Ctrl+[` 또는 `Ctrl+PageUp` | |
 | Next Tab | `⌘]` 또는 `⌘PageDown` | `Ctrl+]` 또는 `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
@@ -150,13 +150,14 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 
 ### 탭 표시줄과 워크스페이스 목록 {#tab-bar-and-workspace-list}
 
-다음 키는 탭 표시줄의 탭이나 왼쪽 사이드바의 워크스페이스에 포커스가 있을 때 작동합니다. 이 키는 바꿀 수 없습니다.
+다음 키는 탭 표시줄이나 왼쪽 사이드바의 행에 포커스가 있을 때 작동합니다. 이 키는 바꿀 수 없습니다.
 
 | 포커스 위치 | 키 | 하는 일 |
 | --- | --- | --- |
 | 탭 | `←`, `→`, `Home`, `End` | 포커스를 다른 탭으로 옮깁니다. `Enter`를 누르면 그 탭이 열립니다. |
 | 탭 | `Delete` | 탭을 닫습니다. |
 | 워크스페이스 | `Space`, `→`, `←` | 탭 목록을 펼치거나 접습니다. |
+| 사이드바의 워크스페이스, 체크아웃, 폴더 또는 탭 | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | [수동 정렬 순서](/docs/workspace/workspaces/#arrange-the-rows)에서 행을 한 칸 위나 아래로 옮깁니다. |
 | 워크스페이스 | `F2` | 워크스페이스의 이름을 바꿉니다. |
 | 워크스페이스 | `Shift+F10` | 워크스페이스의 메뉴를 엽니다. |
 

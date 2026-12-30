@@ -3,7 +3,7 @@ title: "快速入门"
 description: "大约 5 分钟即可安装好 LeapMux，并让两个编程智能体在各自的 git worktree 中并排运行。然后审查更改并完成工作。"
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 大约 5 分钟，您就可以安装好 LeapMux，并在同一个仓库中并排运行两个编程智能体。随后，您可以审查一项更改并完成工作。每个智能体都在自己的文件夹和分支中工作，因此两个智能体不会覆盖彼此的文件。
@@ -122,7 +122,7 @@ worktree 是同一仓库的另一个文件夹，使用自己的分支。LeapMux 
 ### 并排显示两个智能体 {#show-both-agents-side-by-side}
 
 1. 在标签栏的右端，点击 **Split Vertically**（带有两栏图案的图标）。右侧会打开一个新的空 tile。tile 是窗口中的一个区域，有自己的标签栏。
-2. 将第二个智能体的标签页拖到新 tile 的标签栏上。
+2. 右键点击第二个智能体的标签页。选择 **Move to Tile**，然后选择右侧的空 tile。
 
 {{< screenshot src="quick-start-split" alt="包含两个 tile 的 LeapMux 窗口：左侧是描述仓库的第一个智能体，右侧是显示其 README 文件更改的第二个智能体" caption="同一个仓库中的两个智能体，各自拥有单独的 tile、文件夹和分支" >}}
 

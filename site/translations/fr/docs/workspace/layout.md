@@ -3,7 +3,7 @@ title: "Tuiles et fenêtres flottantes"
 description: "Placez un agent, son diff et un terminal côte à côte : divisez une tuile, créez une grille, faites flotter un onglet et masquez les barres latérales."
 type: docs
 weight: 5
-source_blob: 25fa0839f238131072900bc358aa393b33304398
+source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
 ---
 
 Une tuile est une zone de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Cette page explique comment diviser la fenêtre en plusieurs tuiles et comment faire flotter un onglet au-dessus d’elles, afin de voir plusieurs onglets en même temps.
@@ -15,7 +15,7 @@ LeapMux conserve la disposition de chaque espace de travail. Il affiche la même
 ## Placer deux onglets côte à côte {#put-two-tabs-side-by-side}
 
 1. Cliquez sur **Split Vertically** à l’extrémité droite de la barre d’onglets. Une nouvelle tuile s’ouvre à droite, avec le texte « No tabs in this tile. » (aucun onglet dans cette tuile).
-2. Faites glisser un onglet sur la barre d’onglets de la nouvelle tuile. Pour y ouvrir plutôt un nouvel onglet, cliquez sur la tuile. Elle affiche alors le lanceur, le formulaire qui permet d’ouvrir un onglet.
+2. Faites un clic droit sur un onglet et choisissez **Move to Tile**. Sélectionnez la tuile vide. Pour y ouvrir plutôt un nouvel onglet, cliquez sur la tuile. Elle affiche alors le lanceur, le formulaire qui permet d’ouvrir un onglet.
 
 Le nom d’une division décrit la ligne de séparation :
 
@@ -26,7 +26,7 @@ Le nom d’une division décrit la ligne de séparation :
 
 Les onglets de l’ancienne tuile restent dans la tuile de gauche ou du haut. Vous pouvez diviser de nouveau une tuile, jusqu’à trois niveaux d’imbrication. Au-delà, la tuile n’a plus de boutons de division. Une fenêtre flottante n’a pas cette limite.
 
-{{< video-clip src="tiling-floating-layout" alt="Démonstration animée : une tuile est divisée en deux tuiles côte à côte, puis en deux tuiles l’une au-dessus de l’autre ; des onglets de fichier sont déplacés dans les nouvelles tuiles ; l’onglet de l’agent est détaché dans une fenêtre flottante, qui est déplacée en bas à droite et rendue translucide ; l’onglet est remis en place par glisser-déposer, et les tests sont exécutés dans le terminal Quake" caption="Divisez les tuiles, déplacez-y des onglets et faites flotter l’agent au-dessus." >}}
+{{< video-clip src="tiling-floating-layout" alt="Démonstration animée : une tuile est divisée en deux tuiles côte à côte, puis en deux tuiles l’une au-dessus de l’autre ; Move to Tile est choisi pour deux onglets de fichier ; l’onglet de l’agent est détaché dans une fenêtre flottante, qui est déplacée en bas à droite et rendue translucide ; l’onglet est remis en place avec Move to Tile, et les tests sont exécutés dans le terminal Quake" caption="Divisez les tuiles, déplacez-y des onglets et faites flotter l’agent au-dessus." >}}
 
 Une tuile de moins de 172 pixels de large n’a qu’un bouton **`…`** à la place des autres. Son menu permet d’ouvrir un nouvel onglet, de diviser ou de fermer la tuile, et contient **Make a 2×2 Grid**. Il ne propose aucune commande pour détacher un onglet. Pour cela, appuyez sur `⇧⌘O` / `Ctrl+Shift+O`.
 
@@ -70,10 +70,10 @@ Pour remettre l’onglet en place, cliquez sur **Pop In to Main Window**, ou app
 | Déplacer la fenêtre | Faites glisser sa barre de titre. La fenêtre s’aimante à un bord proche. |
 | Changer sa taille | Faites glisser un bord ou un angle |
 | La rendre transparente | Tournez la molette de la souris sur sa barre de titre, jusqu’à une opacité minimale de 20 % |
-| Y afficher plusieurs onglets | Faites glisser des onglets sur sa barre d’onglets, ou divisez la fenêtre |
+| Y afficher plusieurs onglets | Choisissez **Move to Tile** dans le menu de chaque onglet et sélectionnez la fenêtre, ou divisez la fenêtre |
 | La fermer | Cliquez sur **×** dans sa barre de titre. Si elle contient des onglets, vous choisissez entre **Move Tabs** et **Close N Tabs**. |
 
-Lorsque vous déplacez le dernier onglet hors d’une fenêtre flottante, la fenêtre se ferme.
+Lorsque vous déplacez le dernier onglet hors d’une fenêtre à une seule tuile, LeapMux ferme cette fenêtre si elle reste vide et ne contient aucun brouillon. Si un autre onglet y arrive pendant le déplacement, la fenêtre reste ouverte.
 
 ## Utiliser le lanceur dans une petite tuile {#use-the-launcher-in-a-small-tile}
 

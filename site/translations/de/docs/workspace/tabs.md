@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
+source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -64,12 +64,12 @@ Ein neuer Agent-Tab hat einen automatisch erzeugten Namen, zum Beispiel `Agent G
 
 Heften Sie einen Tab an, damit er am Anfang seiner Liste bleibt und vor dem Schließen geschützt ist. Klicken Sie mit der rechten Maustaste in der Tab-Leiste oder in der linken Seitenleiste auf den Tab und wählen Sie **Pin Tab** aus. Sie können **Toggle Pin Tab** auch unter **Preferences → Keyboard Shortcuts** ein Tastenkürzel zuweisen.
 
-- **Reihenfolge:** Angeheftete Tabs stehen am Anfang der Tab-Leiste, durch eine Trennlinie von nicht angehefteten Tabs getrennt. Auch in jeder Gruppe und jeder Liste untergeordneter Tabs in der linken Seitenleiste stehen sie zuerst. Wenn Sie einen Tab ziehen, ändern Sie die Reihenfolge nur innerhalb seiner eigenen angehefteten oder nicht angehefteten Gruppe.
+- **Reihenfolge:** Wenn Sie einen Tab anheften, steht er in der manuellen Reihenfolge am Ende der angehefteten Tabs derselben Ebene. Eine automatische Sortierung gilt weiterhin innerhalb der jeweiligen Gruppe von Tabs.
 - **Schmale Kacheln:** Normale Kacheln zeigen weiterhin den vollständigen Tab-Titel neben dem Stecknadel-Symbol an. Schmale Kacheln, die nur Symbole anzeigen, zeigen sowohl das Tab-Symbol als auch das Stecknadel-Symbol an.
 - **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist, und die automatische [Bereinigung von Automatisierungen](/docs/automations/runs/#cleanup-of-old-runs) behält eine Ausführung, deren Tab angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs. Wenn Sie einen Workspace löschen, werden auch seine angehefteten Tabs geschlossen.
-- **Tabs verschieben:** Ziehen Sie einen angehefteten Tab in eine andere Kachel oder einen anderen Workspace, oder wählen Sie **Move Tabs**, wenn Sie eine Kachel schließen. Der Tab bleibt in der neuen Kachel angeheftet.
+- **Tabs verschieben:** Verwenden Sie **Move to Tile**, ziehen Sie die Zeile in der Seitenleiste auf einen anderen Workspace oder wählen Sie **Move Tabs**, wenn Sie eine Kachel schließen. Der Tab bleibt in der neuen Kachel angeheftet.
 
-Um das Anheften eines Tabs aufzuheben, klicken Sie mit der rechten Maustaste darauf und wählen Sie **Unpin Tab** aus, oder drücken Sie Ihr Tastenkürzel für **Toggle Pin Tab**. Der Tab wandert an den Anfang der nicht angehefteten Tabs, und Sie können ihn wieder schließen.
+Um das Anheften eines Tabs aufzuheben, klicken Sie mit der rechten Maustaste darauf und wählen Sie **Unpin Tab** aus, oder drücken Sie Ihr Tastenkürzel für **Toggle Pin Tab**. Sie können den Tab dann wieder schließen. In der manuellen Reihenfolge wandert er an den Anfang der nicht angehefteten Tabs.
 
 Einen Tab eines archivierten Workspaces können Sie nicht anheften, und Sie können sein Anheften nicht aufheben. Heben Sie zuerst die Archivierung des Workspaces auf.
 
@@ -118,13 +118,19 @@ LeapMux kann einen Tab nicht wieder öffnen, solange sein Rechner offline ist. E
 
 ## Einen Tab verschieben {#move-a-tab}
 
-Ziehen Sie den Tab an eine dieser Stellen:
+Die Seitenleiste bestimmt die Reihenfolge. Lesen Sie die Liste von oben nach unten, einschließlich der untergeordneten Tabs zugeklappter Gruppen. Jede Kachel zeigt ihre eigenen Tabs in dieser Reihenfolge, mit allen ihren angehefteten Tabs zuerst. Ein angehefteter untergeordneter Tab kann daher in der Tab-Leiste vor seinem übergeordneten Tab erscheinen. Die Liste auf einem Smartphone verwendet dieselbe Reihenfolge.
 
-- **Auf einen anderen Tab derselben Kachel**, um die Reihenfolge zu ändern
-- **Auf die Tab-Leiste einer anderen Kachel**, um ihn in diese Kachel zu verschieben
-- **Auf einen Workspace in der linken Seitenleiste**, um ihn in diesen Workspace zu verschieben
+Ein Entwurf bleibt neben dem Tab, aus dem Sie ihn geöffnet haben. Entwürfe haben keine Zeile in der Seitenleiste. Wenn ein Entwurf einen Tab öffnet, erhält der neue Tab eine eigene Zeile in der Seitenleiste.
 
-In der Mitte und an den Rändern einer Kachel können Sie keinen Tab ablegen. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Kachel.
+| Ihr Ziel | Vorgehen |
+| --- | --- |
+| Die Reihenfolge ändern | [Wählen Sie für Tabs die Option Manual](/docs/workspace/workspaces/#arrange-the-rows). Ziehen Sie eine Zeile in der Seitenleiste an den oberen oder unteren Rand einer anderen Zeile unter demselben übergeordneten Tab oder am selben Ort. Angeheftete und nicht angeheftete Tabs bleiben getrennt. |
+| Einen übergeordneten Tab mit seinen untergeordneten Tabs in der Liste verschieben | Ziehen Sie den übergeordneten Tab. Die Einfügelinie nach einem anderen übergeordneten Tab erscheint unterhalb aller seiner untergeordneten Tabs. |
+| Einen Tab einem anderen unterordnen | Legen Sie den Tab auf der Mitte eines Agents oder Terminals ab, sobald **Make Child of** und der Titel erscheinen. |
+| In eine andere Kachel oder ein schwebendes Fenster verschieben | Klicken Sie mit der rechten Maustaste auf den Tab, wählen Sie **Move to Tile** und dann ein Ziel anhand seiner Position und seines aktuellen Tabs aus. Um ein Ziel hinzuzufügen, [teilen Sie zuerst eine Kachel](/docs/workspace/layout/). Die Reihenfolge in der Seitenleiste bleibt unverändert. |
+| In einen anderen Workspace verschieben | Ziehen Sie die Zeile in der Seitenleiste auf diesen Workspace. Prüfen Sie danach die Zuordnungen zu übergeordneten Tabs. |
+
+Tippen Sie auf einem Smartphone oben auf den aktuellen Tab und wählen Sie **Arrange in Sidebar**. Ziehen Sie am Ziehgriff rechts. Halten Sie einen Tab gedrückt, um sein Menü zu öffnen. Fokussieren Sie mit der Tastatur eine Zeile in der Seitenleiste und drücken Sie `⌥↑` oder `⌥↓` / `Alt+↑` oder `Alt+↓`. Drücken Sie `Esc`, um das Ziehen abzubrechen.
 
 ### Einen Checkout in einen eigenen Workspace verschieben {#move-a-checkout-to-its-own-workspace}
 
@@ -138,6 +144,18 @@ Das Menü enthält diese Befehle nur, wenn der Workspace auch Tabs an einem ande
 Auf der Befehlszeile verschiebt `leapmux workspace move-checkout <workspace> <path>` die Tabs eines Checkouts. Fügen Sie `--archive` hinzu, um den neuen Workspace zu archivieren.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
+
+### Die Reihenfolge hat sich geändert {#the-order-changed}
+
+LeapMux zeigt eine Verschiebung an, bevor der Hub sie bestätigt. Wenn der Hub eine Verschiebung ablehnt, stellt LeapMux die Reihenfolge wieder her und behält spätere Verschiebungen bei, die weiterhin gelten. Wenn Sie „The order changed“ (Die Reihenfolge hat sich geändert) sehen, prüfen Sie die Zeilen und verschieben Sie den Tab erneut.
+
+Wenn der Hub eine Verschiebung nicht bestätigt hat, prüfen Sie die aktuelle Reihenfolge, bevor Sie es noch einmal versuchen. Prüfen Sie beim Verschieben eines Checkouts beide Workspaces und die Zuordnungen zu übergeordneten Tabs. LeapMux lässt den neuen Workspace geöffnet, wenn es nicht jede Änderung bestätigen kann.
+
+Sie können einen Entwurf weiter bearbeiten, während LeapMux dessen Kachel prüft (siehe [Entwürfe](/docs/workspace/open-a-tab/#drafts)).
+
+### Ein Ort hat keinen Ziehgriff {#a-location-has-no-grip}
+
+Ihr Gerät fragt beim Worker über den verschlüsselten Kanal nach, um jeden Checkout oder Ordner zu identifizieren. Der Hub speichert die Reihenfolge anhand von IDs und benötigt die Pfade nicht. Wenn der Worker offline ist, können Sie nur Orte verschieben, die dieses Gerät bereits kennt. Starten Sie den Worker, um die übrigen zu identifizieren. Für einen angehefteten Ort, der weiterhin eine Warnung zeigt, siehe [Ein angehefteter Ort zeigt eine Warnung](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
 
 ### Ein Tab ist verschwunden {#a-tab-is-gone}
 

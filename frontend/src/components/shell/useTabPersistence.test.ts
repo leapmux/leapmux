@@ -1,4 +1,5 @@
 /// <reference types="vitest/globals" />
+import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -131,11 +132,15 @@ describe('useTabPersistence', () => {
   it('keeps confirmed focus and selection in storage while a split is pending', async () => {
     localStorageSet(focusedTileKey(WS), 'main-tile')
     localStorageSet(tileActiveTabsKey(WS), JSON.stringify({ 'main-tile': '1:a' }))
-    await withPersistence(({ selection, rootTileId, layoutStore }) => {
+    const pendingSplit = deferred<LayoutCommandOutcome>()
+    await withPersistence(({ selection, rootTileId, layoutStore, harness }) => {
       addTestTab({ type: TabType.AGENT, id: 'a', tileId: rootTileId })
       selection.setActiveById(TabType.AGENT, 'a')
+      harness.onCommit = () => pendingSplit.promise
       const other = layoutStore.splitTile(rootTileId, 'horizontal')!
+      expect(harness.pendingCommands).toHaveLength(1)
       layoutStore.setFocusedTile(other)
+      expect(layoutStore.focusedTileId()).toBe(other)
     })
     expect(localStorageGet(focusedTileKey(WS))).toBe('main-tile')
     expect(localStorageGet(tileActiveTabsKey(WS))).toBe(JSON.stringify({ 'main-tile': '1:a' }))

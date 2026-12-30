@@ -162,7 +162,7 @@ describe('useTileMove.moveTabToTile', () => {
       const destination = layoutStore.splitTile('root-leaf', 'horizontal')!
       const source = layoutStore.getAllTileIds().find(id => id !== destination)!
       const tab = place(view, 'covered', source, 'n')
-      layoutStore.drafts = createDraftTabStore()
+      layoutStore.drafts = createDraftTabStore({ placement: layoutStore.placement })
       selection.setActive(tab)
       layoutStore.setFocusedTile(source)
       const draft = layoutStore.drafts.openDraft({ workspaceId: 'ws-test', tileId: source }, view.forTile(source))

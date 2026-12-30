@@ -3,7 +3,7 @@ title: "管理工作空间"
 description: "创建工作空间，在侧边栏中查找标签页，按仓库对工作空间分组，固定文件夹，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何让侧边栏保持井然有序。
@@ -34,7 +34,7 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 - **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**Workspaces** 旁带有盒子图标的按钮与 **New Scratch Agent** 的作用相同。侧边栏较宽时，此按钮显示 **Scratch**。
 - **按计划或检查：**\ 选择 **New Automation…** 以创建一个带有独立工作空间的[自动化](/docs/automations/)。
 
-{{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的仓库、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab 和 Memory…" caption="Workspaces 旁的菜单。" >}}
+{{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的仓库、Filter Workspaces、Compact Indentation，工作空间、checkout 和文件夹以及标签页的排序选项，还有 Collapse All、Expand All、Locate Active Tab 和 Memory…" caption="Workspaces 旁的菜单。" >}}
 
 ## 在侧边栏中定位 {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 | 让工作空间始终显示在顶部 | 在其菜单中选择 **Pin Workspace** |
 | 打开某一行的菜单 | 点击 **`⋯`**，或右键点击该行 |
 | 隐藏暂时不需要的工作空间 | 在 **Workspaces** 的菜单中选择 **Filter Workspaces**，然后输入标题的一部分（开启 **Group by Repository** 时，也可输入仓库名称的一部分） |
-| 更改顺序 | 在 **Workspaces** 的菜单中选择 **Sort By** |
+| 更改顺序 | 打开 **Workspaces** 旁的菜单，然后在 **Sort By** 下选择一个层级 |
 | 为标题留出更多空间 | 在 **Workspaces** 的菜单中选择 **Compact Indentation**。此命令也会更改 **Files** 的缩进。 |
 | 清理已完成的工作空间 | [归档或删除工作空间](/docs/workspace/archive-and-delete/) |
 
 **Workspaces** 标题下方的列表汇集了所有工作空间中[需要您处理的标签页](/docs/workspace/attention/)。
 
-如需按自己的顺序排列工作空间，请保持 **Sort By → Manual** 并拖动行。启用筛选器或其他排序方式时，无法将行拖到其他位置。已固定的工作空间始终位于其他工作空间上方。
+### 排列行 {#arrange-the-rows}
+
+打开 **Workspaces** 或 **Archived** 旁的 **`⋯`** 菜单。在 **Sort By** 下选择一个层级。每个层级默认均采用 **Manual**。
+
+| 层级 | 可排列的内容 | 其他选项 |
+| --- | --- | --- |
+| **Workspaces** | 同一分区和同一分组中的工作空间，已固定的工作空间排在最前面 | **Name**、**Recently active**、**Created** |
+| **Checkouts and Folders** | 同一工作空间中的位置，包括已固定的空位置 | **Checkouts first**、**Name**、**Worker** |
+| **Tabs** | 同一位置或同一父标签页下的标签页，已固定的标签页排在最前面 | **Title**、**Type**、**Created** |
+
+例如，为 **Tabs** 选择 **Title**，并让 **Checkouts and Folders** 保持为 **Manual**。将一个文件夹拖到某个 checkout 上方。该文件夹中的标签页会随之一起移动，并继续按字母顺序排列。它们会保留各自的 tile 和文件夹。
+
+在触摸屏上，拖动行右侧的拖动手柄。滑动该行的文字即可滚动。使用键盘时，让某一行获得焦点，然后按 `⌥↑` 或 `⌥↓` / `Alt+↑` 或 `Alt+↓`。如需移动工作空间，请先清除筛选器。筛选器不会阻止您在可见的工作空间中[排列标签页](/docs/workspace/tabs/#move-a-tab)。
+
+在您排列位置之前，LeapMux 会将 checkout 列在文件夹之前。排列之后，新位置会排在最后。切换分支时，checkout 会保持在原位。未固定的位置在其最后一个顶层标签页移出或关闭时会消失。
+
+在打开的已归档工作空间中，可以更改位置和标签页的顺序。您无法更改标签页的父标签页、固定状态、tile 或工作空间。排列行时，智能体、终端和自动化仍保持停止状态。
 
 ## 按仓库对工作空间分组 {#group-the-workspaces-by-repository}
 
-如需将同一仓库的工作空间显示在一起，请打开 **Workspaces** 旁的 **`⋯`** 菜单，然后选择 **Sort By → Group by Repository**。
+如需将同一仓库的工作空间显示在一起，请打开 **Workspaces** 旁的 **`⋯`** 菜单，然后在 **Sort By** 下选择 **Workspaces → Group by Repository**。
 
 {{< screenshot src="workspaces-by-repository" alt="侧边栏，其中每个仓库有一个分组，下方是 Several repositories 和 No repository 两个分组" caption="每个工作空间都位于其仓库的分组中。" >}}
 
@@ -103,14 +119,14 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 
 ## 在多台设备上使用工作空间 {#use-a-workspace-on-several-devices}
 
-只要使用您的账户登录同一个 Hub，每个浏览器和每个 LeapMux Desktop 都会显示相同的工作空间。在一台设备上所做的更改会立即显示在其他设备上。如果两台设备同时更改同一内容，则保留较晚的更改。
+只要使用您的账户登录同一个 Hub，每个浏览器和每个 LeapMux Desktop 都会显示相同的工作空间。Hub 会共享手动顺序。在每台设备上，**Workspaces** 和 **Archived** 共用该设备的三项排序选项。重新选择 **Manual**，即可查看另一台设备对顺序所做的更改。
 
 | 所有设备上相同 | 每台设备各自独立 |
 | --- | --- |
-| 工作空间及其标题、顺序和固定状态 | 您正在查看的工作空间、tile 和标签页 |
-| 标签页及其标题 | 已输入但未发送的文本 |
+| 工作空间及其标题和固定状态 | 您正在查看的工作空间、tile 和标签页 |
+| 标签页、标签页标题，以及全部三个层级的手动顺序 | 已输入但未发送的文本 |
 | Tile 及其大小，以及浮动窗口 | [草稿](/docs/workspace/open-a-tab/#drafts) |
-| 智能体、终端及其输出 | 侧边栏的排序方式、筛选器和分组 |
+| 智能体、终端及其输出 | 侧边栏的三项排序选项、筛选器和分组 |
 | [共享记忆](/docs/workspace/shared-memory/) | 已关闭标签页的列表 |
 
 如需在手机或其他电脑上打开这台电脑的工作空间，请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
@@ -139,7 +155,7 @@ LeapMux 创建工作空间时，与 Hub 的连接可能会中断。此时，启�
 | **Inaccessible** | LeapMux 无法读取该文件夹。 | 修正权限，然后选择 **Retry**。 |
 | **Replaced** | 该路径中是另一个文件夹或仓库。 | 在那里打开标签页，固定新的行，并取消固定旧的行。 |
 
-Worker 离线时，已固定的文件夹或 checkout 所在行的右侧会显示 **Offline**。此时仍可取消固定。Worker 重新连接后，就可以再次在该位置打开标签页。
+Worker 离线时，已固定的文件夹或 checkout 所在行的右侧会显示 **Offline**。此时仍可取消固定。如果此设备已经识别出该位置，可以在其他已知位置之间移动它。仅显示 **Pinned location** 的固定项没有拖动手柄。启动该 Worker 即可识别该位置，或在那里打开标签页。
 
 如果工作空间显示 **Retry Pin Change** 按钮，则说明 Hub 未确认您上次的固定或取消固定操作。点击该按钮可以重新发送。
 

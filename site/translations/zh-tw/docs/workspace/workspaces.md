@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、依儲存庫將工作空間分組、釘選資料夾，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何讓側邊欄保持整齊。
@@ -34,7 +34,7 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 - **不使用專案：**\ 選擇 **New Scratch Agent** 或 **New Scratch Terminal**。啟動器隨即使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。**Workspaces** 旁的盒子圖示按鈕與 **New Scratch Agent** 的作用相同。側邊欄較寬時，此按鈕會顯示 **Scratch**。
 - **依排程或檢查執行：**\ 選擇 **New Automation…**\ 以建立擁有專屬工作空間的[自動化](/docs/automations/)。
 
-{{< screenshot src="workspace-section-menu" alt="Workspaces 區段的選單，包含 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的儲存庫、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab 與 Memory…" caption="Workspaces 旁的選單" >}}
+{{< screenshot src="workspace-section-menu" alt="Workspaces 區段的選單，包含 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的儲存庫、Filter Workspaces、Compact Indentation、排序選項（工作空間、checkout 與資料夾，以及分頁）、Collapse All、Expand All、Locate Active Tab 與 Memory…" caption="Workspaces 旁的選單" >}}
 
 ## 使用側邊欄尋找項目 {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 | 將工作空間保持在最上方 | 在其選單中選擇 **Pin Workspace** |
 | 開啟項目的選單 | 按一下 **`⋯`**，或在該項目上按一下滑鼠右鍵 |
 | 隱藏目前不需要的工作空間 | 在 **Workspaces** 的選單中選擇 **Filter Workspaces**，然後輸入標題的一部分（開啟 **Group by Repository** 時，也可輸入儲存庫名稱的一部分） |
-| 變更順序 | 在 **Workspaces** 的選單中選擇 **Sort By** |
+| 變更順序 | 開啟 **Workspaces** 旁的選單，然後在 **Sort By** 下選擇一個層級 |
 | 讓標題有更多顯示空間 | 在 **Workspaces** 的選單中選擇 **Compact Indentation**。此選項也會套用至 **Files**。 |
 | 整理已完成的工作空間 | [封存或刪除該工作空間](/docs/workspace/archive-and-delete/) |
 
 **Workspaces** 標題下方的清單會列出所有工作空間中[需要您處理的分頁](/docs/workspace/attention/)。
 
-若要依自己的順序排列工作空間，請保留 **Sort By → Manual**，然後拖曳項目。套用篩選條件或其他排序方式時，您無法將項目拖曳到其他位置。已釘選的工作空間會保持在其他工作空間的上方。
+### 排列各列 {#arrange-the-rows}
+
+開啟 **Workspaces** 或 **Archived** 旁的 **`⋯`** 選單。在 **Sort By** 下選擇一個層級。每個層級一開始都設為 **Manual**。
+
+| 層級 | 可排列的項目 | 其他選項 |
+| --- | --- | --- |
+| **Workspaces** | 同一區段與群組中的工作空間，已釘選的工作空間排在最前面 | **Name**、**Recently active**、**Created** |
+| **Checkouts and Folders** | 同一工作空間中的位置，包含空白的已釘選位置 | **Checkouts first**、**Name**、**Worker** |
+| **Tabs** | 同一位置或同一父分頁下的分頁，已釘選的分頁排在最前面 | **Title**、**Type**、**Created** |
+
+例如，為 **Tabs** 選擇 **Title**，並讓 **Checkouts and Folders** 保持為 **Manual**。將資料夾拖曳到 checkout 上方。該資料夾的分頁會跟著移動，並維持依字母順序排列。這些分頁仍保留原本的 tile 與資料夾。
+
+在觸控螢幕上，拖曳每列右側的拖曳控點。滑動列的標籤即可捲動。使用鍵盤時，將焦點移至一列，然後按 `⌥↑` 或 `⌥↓` / `Alt+↑` 或 `Alt+↓`。若要移動工作空間，請先清除篩選條件。篩選條件不會妨礙您在顯示的工作空間中[排列分頁](/docs/workspace/tabs/#move-a-tab)。
+
+在您排列位置之前，LeapMux 會將 checkout 列在資料夾之前。排列之後，新的位置會排在最後。切換分支時，checkout 會留在原位。當未釘選位置的最後一個最上層分頁離開時，該位置就會消失。
+
+在已開啟的封存工作空間中，您可以變更位置與分頁的順序，但無法變更分頁的父分頁、釘選狀態、tile 或所屬工作空間。排列各列時，代理程式、終端機與自動化會維持停止狀態。
 
 ## 依儲存庫將工作空間分組 {#group-the-workspaces-by-repository}
 
-若要將同一個儲存庫的工作空間顯示在一起，請開啟 **Workspaces** 旁的 **`⋯`** 選單，然後選擇 **Sort By → Group by Repository**。
+若要將同一個儲存庫的工作空間顯示在一起，請開啟 **Workspaces** 旁的 **`⋯`** 選單，然後在 **Sort By** 下選擇 **Workspaces → Group by Repository**。
 
 {{< screenshot src="workspaces-by-repository" alt="側邊欄，每個儲存庫各有一個群組，下方是 Several repositories 與 No repository 群組" caption="每個工作空間都位於其儲存庫的群組中。" >}}
 
@@ -103,14 +119,14 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 
 ## 在多部裝置上使用工作空間 {#use-a-workspace-on-several-devices}
 
-在使用您的帳號登入同一個 Hub 的每個瀏覽器與每個 LeapMux Desktop 中，您都會看到相同的工作空間。在一部裝置上進行的變更，會立即顯示在其他裝置上。如果兩部裝置同時變更同一個項目，則會保留較晚的變更。
+在使用您的帳號登入同一個 Hub 的每個瀏覽器與每個 LeapMux Desktop 中，您都會看到相同的工作空間。Hub 會在各裝置間共用手動順序。在每部裝置上，**Workspaces** 與 **Archived** 共用該裝置的 3 個排序選項。若要查看其他裝置對順序所做的變更，請再次選擇 **Manual**。
 
 | 在所有裝置上相同 | 在每部裝置上各自獨立 |
 | --- | --- |
-| 工作空間及其標題、順序與釘選 | 您正在查看的工作空間、tile 與分頁 |
-| 分頁及其標題 | 您已輸入但未傳送的文字 |
+| 工作空間及其標題與釘選 | 您正在查看的工作空間、tile 與分頁 |
+| 分頁、其標題，以及全部 3 個層級的手動順序 | 您已輸入但未傳送的文字 |
 | Tile 及其大小，以及浮動視窗 | [草稿](/docs/workspace/open-a-tab/#drafts) |
-| 代理程式、終端機及其輸出 | 側邊欄的排序方式、篩選條件與群組 |
+| 代理程式、終端機及其輸出 | 側邊欄的 3 個排序選項、篩選條件與群組 |
 | [共享記憶](/docs/workspace/shared-memory/) | 已關閉分頁的清單 |
 
 若要在手機或另一台電腦上開啟您電腦上的工作空間，請參閱[使用手機或其他電腦](/docs/machines/phone-and-other-devices/)。
@@ -139,7 +155,7 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 | **Inaccessible** | LeapMux 無法讀取該資料夾。 | 修正權限，然後選擇 **Retry**。 |
 | **Replaced** | 該路徑上是其他資料夾或儲存庫。 | 在該路徑開啟分頁，釘選新項目，然後取消釘選舊項目。 |
 
-Worker 離線時，已釘選的資料夾或 checkout 所在列的右側會顯示 **Offline**。此時仍可取消釘選。Worker 重新連線後，就可以再次在該位置開啟分頁。
+Worker 離線時，已釘選的資料夾或 checkout 所在列的右側會顯示 **Offline**。此時仍可取消釘選。如果這部裝置已經識別該位置，您可以將該位置移動到其他已知位置之間。只顯示 **Pinned location** 的釘選項目沒有拖曳控點。請啟動 Worker 以識別該位置，或在該位置開啟分頁。
 
 如果工作空間顯示 **Retry Pin Change** 按鈕，表示 Hub 未確認您上次的釘選或取消釘選操作。按一下該按鈕，即可再次傳送。
 

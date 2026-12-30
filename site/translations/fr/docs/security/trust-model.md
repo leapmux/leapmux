@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
+source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -43,6 +43,7 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tuiles et des fenêtres | Les pages de vos onglets de navigateur |
 | La vue qu’affiche un onglet de fichier ou d’artefact, par exemple un diff | Vos artefacts et leurs titres |
 | Vos Workers : ID, clés publiques, adresse IP, état de connexion et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
+| L’ordre des emplacements, les modifications de cet ordre, ainsi que le Worker et l’ID de chaque emplacement | Le checkout ou le dossier correspondant à l’ID. Pour chaque espace de travail, le Worker fournit à l’application un ID d’emplacement distinct par le canal chiffré. |
 | Le fait qu’un espace de travail possède un dossier épinglé, et sur quel Worker | Le chemin de ce dossier |
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | Le moment où un client demande au Hub de fermer un rappel d’installation sur vos autres appareils | Quels fichiers doivent être réparés sur un Worker |

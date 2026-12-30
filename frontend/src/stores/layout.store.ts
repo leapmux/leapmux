@@ -395,9 +395,7 @@ function walkPredicates(
  * unaffected: they address nodes by globally-unique CRDT id and never need to
  * know which workspace a tile belongs to.
  */
-export interface CreateLayoutStoreOpts {
-  placement?: TilePlacement
-  drafts?: DraftTabStore
+export type CreateLayoutStoreOpts = {
   /** Which workspace `state.root` and `state.focusedTileId` answer for. */
   getWorkspaceId: () => string | null
   /**
@@ -406,7 +404,10 @@ export interface CreateLayoutStoreOpts {
    * tick instead of one per workspace.
    */
   projection: () => Projection | null
-}
+} & (
+  | { drafts?: undefined, placement?: TilePlacement }
+  | { drafts: DraftTabStore, placement: TilePlacement }
+)
 
 export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // Per-store fallback generator for test harnesses where the

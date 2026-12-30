@@ -210,9 +210,7 @@ export function createKeyedOverrides<T>(): KeyedOverrides<T> {
  * The store doesn't hold a parallel imperative `windows: []` array
  * — it derives from the projection and overlays the local z-order.
  */
-export interface CreateFloatingWindowStoreOpts {
-  placement?: TilePlacement
-  drafts?: DraftTabStore
+export type CreateFloatingWindowStoreOpts = {
   /** Which workspace is on screen; its windows are the ones RENDERED. */
   getWorkspaceId: () => string | null | undefined
   /**
@@ -226,7 +224,10 @@ export interface CreateFloatingWindowStoreOpts {
    * whose workspace record is gone, and the local walk kept it.
    */
   projection: () => Projection | null
-}
+} & (
+  | { drafts?: undefined, placement?: TilePlacement }
+  | { drafts: DraftTabStore, placement: TilePlacement }
+)
 
 export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   const placement = opts.placement ?? createTilePlacement()

@@ -10,6 +10,7 @@ import { getTestChannel } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto, rowPoint } from './helpers/drag'
 import { settleFrames, settleTransitions } from './helpers/frames'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { boxOf, gotoWorkspace, sidebarLeafLabels, sidebarLeaves, sidebarSectionHeader, workspaceChildren } from './helpers/ui'
@@ -189,7 +190,9 @@ test('keeps a fractional insertion cue while a long sidebar replaces the origina
       expect(await readRanks()).toEqual(before)
     }
   }
-  await expect.poll(async () => (await readRanks()).map(tab => tab.id)).toEqual([...ids.slice(0, 2), ...ids.slice(3), ids[2]])
+  await retryUntilPass(async () => {
+    expect((await readRanks()).map(tab => tab.id)).toEqual([...ids.slice(0, 2), ...ids.slice(3), ids[2]])
+  })
   expect((await readRanks()).filter(tab => tab.id !== ids[2])).toEqual(before.filter(tab => tab.id !== ids[2]))
 })
 

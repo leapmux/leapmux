@@ -2,6 +2,7 @@ import type { TabCreationOrigin } from './useTabCreation'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabCreation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { OpenTerminalRequest } from '~/generated/proto/leapmux/v1/terminal_pb'
+import type { LayoutCommandOutcome } from '~/lib/layout'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
@@ -2008,7 +2009,10 @@ describe('draft creation', () => {
 describe('useTabCreation Worker Open* tile barrier', () => {
   it.each(['agent', 'terminal', 'file'] as const)('awaits bridge.awaitPlacement before dispatching %s RPC', async (kind) => {
     const s = setup()
+    const pendingSplit = deferred<LayoutCommandOutcome>()
+    s.harness.onCommit = () => pendingSplit.promise
     const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
+    expect(s.harness.pendingCommands).toHaveLength(1)
 
     const barrier = deferred<void>()
     const awaitedTiles: string[] = []
@@ -2064,7 +2068,10 @@ describe('useTabCreation Worker Open* tile barrier', () => {
 
   it('retires the attempt cleanly when awaitPlacement rejects', async () => {
     const s = setup()
+    const pendingSplit = deferred<LayoutCommandOutcome>()
+    s.harness.onCommit = () => pendingSplit.promise
     const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
+    expect(s.harness.pendingCommands).toHaveLength(1)
 
     const placementError = new Error('The destination tile changed. Review it before launching.')
     s.harness.onAwaitPlacement = async () => {

@@ -3,7 +3,7 @@ title: "Von tmux oder einem anderen Tool umsteigen"
 description: "Von tmux zu LeapMux in sechs Schritten: Agents, Shells und Skripte übertragen, tmux-Aufgaben nachschlagen und Worktrees aus Orca, Herdr oder Paseo mitnehmen."
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 Diese Seite zeigt, wie Sie Ihre Arbeit aus `tmux` in LeapMux übertragen, eine Sitzung nach der anderen. Sie können `tmux` dabei geöffnet lassen. Wenn Sie Orca, Herdr, cmux, T3 Code oder Paseo verwenden, gehen Sie zu [Von einem anderen Tool umsteigen](#move-from-another-tool).
@@ -54,7 +54,7 @@ Klicken Sie in der Tab-Leiste auf **New Terminal**, wählen Sie einen Ordner aus
 
 ### Die Kacheln anordnen {#arrange-the-tiles}
 
-Klicken Sie rechts in der Tab-Leiste auf **Split Vertically**, um zwei Kacheln nebeneinander zu erhalten, oder auf **Split Horizontally**, um sie übereinander anzuordnen. Die neue Kachel ist leer. Ziehen Sie einen Tab in ihre Tab-Leiste, oder klicken Sie auf die Kachel und öffnen Sie darin einen neuen Tab.
+Klicken Sie rechts in der Tab-Leiste auf **Split Vertically**, um zwei Kacheln nebeneinander zu erhalten, oder auf **Split Horizontally**, um sie übereinander anzuordnen. Die neue Kachel ist leer. Klicken Sie mit der rechten Maustaste auf einen Tab, wählen Sie **Move to Tile** und dann die leere Kachel aus. Sie können auch auf die Kachel klicken und darin einen neuen Tab öffnen.
 
 ### Die alte Sitzung schließen {#close-the-old-session}
 

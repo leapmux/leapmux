@@ -3,7 +3,7 @@ title: "Abrir una pestaña"
 description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el lanzador, elija la carpeta, agrupe pestañas y recupere un borrador."
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 Un agente, una terminal o una página web nuevos se inician en su propia pestaña. Esta página muestra cómo abrir una pestaña, en qué carpeta se inicia y cómo mantener una pestaña auxiliar debajo de su pestaña padre.
@@ -15,6 +15,8 @@ Para cerrar, volver a abrir o mover una pestaña abierta, consulte [Pestañas](/
 1. En la barra de pestañas de un tile, haga clic en **New Agent**, **New Terminal** o **New Browser**. El **lanzador** se abre en el tile. El lanzador es el formulario que inicia una pestaña.
 2. Rellene el formulario.
 3. Haga clic en el botón del formulario, por ejemplo, **Open Terminal**. La pestaña nueva reemplaza al formulario.
+
+En el orden manual, una pestaña nueva se coloca después de la pestaña desde la que usted la abrió cuando ninguna de las dos está anclada y ambas pertenecen a la misma lista. En caso contrario, pasa al final de su lista. Un [criterio de orden automático](/docs/workspace/workspaces/#arrange-the-rows) puede colocarla en otra posición.
 
 En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el lanzador.
 
@@ -59,7 +61,7 @@ Una pestaña hija es una pestaña que la barra lateral muestra debajo de su pest
 
 Para cambiar el grupo de una pestaña abierta, use el mismo menú:
 
-- **Make Child Tab…** coloca la pestaña debajo de una pestaña padre. También puede arrastrar la pestaña en la barra lateral hasta un agente o una terminal.
+- **Make Child Tab…** coloca la pestaña debajo de una pestaña padre. También puede arrastrar la fila de la pestaña en la barra lateral hasta el centro de un agente o de una terminal. Use los bordes para [cambiar el orden](/docs/workspace/tabs/#move-a-tab).
 - **Change Tab Parent…** selecciona otra pestaña padre.
 - **Move to Top Level** separa la pestaña de su pestaña padre.
 
@@ -77,6 +79,10 @@ Un borrador es una pestaña que usted todavía no ha iniciado. Cuando escribe en
 - `Esc` cierra el borrador. **Undo** y **Reopen Closed Tab** recuperan un borrador con cambios.
 
 Si cierra un tile con borradores que modificó, LeapMux le pregunta qué hacer con ellos. Seleccione **Move Drafts to Surviving Tile** para conservarlos.
+
+Puede seguir escribiendo mientras el Hub comprueba un cambio en la disposición. Solo el inicio de una pestaña que necesite el tile nuevo espera confirmación. Puede abrir una pestaña en otro tile que no haya cambiado.
+
+Si el Hub rechaza el cambio, el borrador vuelve a su tile original con las ediciones que usted hizo. Si LeapMux no puede confirmar dónde abrir la pestaña, compruebe el tile antes de hacer clic en **Use This Tile** e iniciar la pestaña.
 
 ## Si LeapMux no confirmó que se abrió una pestaña {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree espacios de trabajo, agrúpelos por repositorio, úselos en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo mantener ordenada la barra lateral.
@@ -34,7 +34,7 @@ El menú **`⋯`** situado junto a **Workspaces** ofrece más formas de empezar:
 - **Sin un proyecto:** Seleccione **New Scratch Agent** o **New Scratch Terminal**. En ese caso, el lanzador usa una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). El botón con el icono de una caja, junto a **Workspaces**, hace lo mismo que **New Scratch Agent**. Si la barra lateral es ancha, el botón muestra **Scratch**.
 - **Según un horario o una comprobación:** Seleccione **New Automation…** para crear una [automatización](/docs/automations/) con su propio espacio de trabajo.
 
-{{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositorios bajo New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab y Memory…" caption="El menú situado junto a Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositorios bajo New Workspace In, Filter Workspaces, Compact Indentation, opciones de orden para espacios de trabajo, checkouts y carpetas, y pestañas, Collapse All, Expand All, Locate Active Tab y Memory…" caption="El menú situado junto a Workspaces." >}}
 
 ## Orientarse en la barra lateral {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ Una marca de verificación indica la pestaña que está viendo. El distintivo a 
 | Mantener un espacio de trabajo en la parte superior | Seleccione **Pin Workspace** en su menú |
 | Abrir el menú de una fila | Haga clic en **`⋯`**, o haga clic con el botón derecho en la fila |
 | Ocultar los espacios de trabajo que no necesita ahora | Seleccione **Filter Workspaces** en el menú de **Workspaces** y escriba una parte del título (o del nombre del repositorio cuando **Group by Repository** está activado) |
-| Cambiar el orden | Seleccione **Sort By** en el menú de **Workspaces** |
+| Cambiar el orden | Abra el menú situado junto a **Workspaces** y seleccione un nivel bajo **Sort By** |
 | Dar más espacio a los títulos | Seleccione **Compact Indentation** en el menú de **Workspaces**. El cambio se aplica también a **Files**. |
 | Apartar un espacio de trabajo terminado | [Archívelo o elimínelo](/docs/workspace/archive-and-delete/) |
 
 La lista situada debajo del encabezado **Workspaces** contiene las [pestañas que requieren su atención](/docs/workspace/attention/) de todos los espacios de trabajo.
 
-Para ordenar los espacios de trabajo a su gusto, deje seleccionado **Sort By → Manual** y arrastre una fila. No puede arrastrar una fila a otra posición mientras hay un filtro u otro criterio de orden activo. Un espacio de trabajo anclado permanece por encima de los demás.
+### Organizar las filas {#arrange-the-rows}
+
+Abra el menú **`⋯`** situado junto a **Workspaces** o **Archived**. Bajo **Sort By**, seleccione un nivel. Cada nivel empieza en **Manual**.
+
+| Nivel | Qué puede organizar | Otras opciones |
+| --- | --- | --- |
+| **Workspaces** | Espacios de trabajo de la misma sección y del mismo grupo, con los espacios de trabajo anclados primero | **Name**, **Recently active**, **Created** |
+| **Checkouts and Folders** | Ubicaciones del mismo espacio de trabajo, incluidas las ubicaciones ancladas vacías | **Checkouts first**, **Name**, **Worker** |
+| **Tabs** | Pestañas de la misma ubicación o bajo la misma pestaña padre, con las pestañas ancladas primero | **Title**, **Type**, **Created** |
+
+Por ejemplo, seleccione **Title** para **Tabs** y deje **Checkouts and Folders** en **Manual**. Arrastre una carpeta por encima de un checkout. Las pestañas de la carpeta se mueven con ella y se mantienen en orden alfabético. Esas pestañas conservan sus tiles y sus carpetas.
+
+En una pantalla táctil, arrastre una fila desde su icono de arrastre, situado a la derecha. Deslice el dedo sobre la etiqueta para desplazarse. Con el teclado, coloque el foco en una fila y presione `⌥↑` o `⌥↓` / `Alt+↑` o `Alt+↓`. Para mover un espacio de trabajo, borre primero el filtro. Un filtro no le impide [organizar pestañas](/docs/workspace/tabs/#move-a-tab) en un espacio de trabajo visible.
+
+Hasta que usted organice las ubicaciones, LeapMux muestra los checkouts antes que las carpetas. Después de organizarlas, una ubicación nueva va al final. Un cambio de rama mantiene el checkout en su lugar. Una ubicación sin anclaje desaparece cuando sale de ella su última pestaña de nivel superior.
+
+En un espacio de trabajo archivado que esté abierto puede cambiar el orden de las ubicaciones y de las pestañas. No puede cambiar la pestaña padre, el anclaje, el tile ni el espacio de trabajo de una pestaña. Al organizar las filas, los agentes, las terminales y las automatizaciones siguen detenidos.
 
 ## Agrupar los espacios de trabajo por repositorio {#group-the-workspaces-by-repository}
 
-Para mostrar juntos los espacios de trabajo de cada repositorio, abra el menú **`⋯`** situado junto a **Workspaces** y seleccione **Sort By → Group by Repository**.
+Para mostrar juntos los espacios de trabajo de cada repositorio, abra el menú **`⋯`** situado junto a **Workspaces** y seleccione **Workspaces → Group by Repository** bajo **Sort By**.
 
 {{< screenshot src="workspaces-by-repository" alt="La barra lateral con un grupo por cada repositorio y, debajo, los grupos Several repositories y No repository" caption="Cada espacio de trabajo aparece en el grupo de su repositorio." >}}
 
@@ -103,14 +119,14 @@ Un checkout anclado permanece anclado cuando usted cambia de rama en él. Un anc
 
 ## Usar un espacio de trabajo en varios dispositivos {#use-a-workspace-on-several-devices}
 
-Verá los mismos espacios de trabajo en todos los navegadores y en todas las instancias de LeapMux Desktop que inician sesión en el mismo Hub con su cuenta. Un cambio en un dispositivo aparece de inmediato en los demás. Si dos dispositivos cambian lo mismo en el mismo momento, se conserva el cambio posterior.
+Verá los mismos espacios de trabajo en todos los navegadores y en todas las instancias de LeapMux Desktop que inician sesión en el mismo Hub con su cuenta. El Hub comparte el orden manual. En cada dispositivo, **Workspaces** y **Archived** comparten los tres criterios de orden de ese dispositivo. Vuelva a seleccionar **Manual** para ver los cambios que otro dispositivo hizo en el orden.
 
 | Igual en todos los dispositivos | Independiente en cada dispositivo |
 | --- | --- |
-| Los espacios de trabajo, sus títulos, su orden y sus anclajes | El espacio de trabajo, el tile y la pestaña que está viendo |
-| Las pestañas y sus títulos | El texto que escribió pero no envió |
+| Los espacios de trabajo, sus títulos y sus anclajes | El espacio de trabajo, el tile y la pestaña que está viendo |
+| Las pestañas, sus títulos y el orden manual en los tres niveles | El texto que escribió pero no envió |
 | Los tiles, sus tamaños y las ventanas flotantes | Los [borradores](/docs/workspace/open-a-tab/#drafts) |
-| Los agentes, las terminales y su salida | El criterio de orden, los filtros y los grupos de la barra lateral |
+| Los agentes, las terminales y su salida | Los tres criterios de orden, los filtros y los grupos de la barra lateral |
 | La [memoria compartida](/docs/workspace/shared-memory/) | La lista de pestañas cerradas |
 
 Para abrir los espacios de trabajo de su equipo en un teléfono o en otro equipo, consulte [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/).
@@ -139,7 +155,7 @@ Coloque el puntero sobre la fila para ver la ruta guardada y el motivo. Después
 | **Inaccessible** | LeapMux no puede leer la carpeta. | Corrija los permisos y seleccione **Retry**. |
 | **Replaced** | La ruta contiene otra carpeta u otro repositorio. | Abra allí una pestaña, ancle la fila nueva y desancle la fila anterior. |
 
-Cuando el Worker está sin conexión, aparece **Offline** a la derecha de la fila de cada carpeta o checkout anclado. Aunque el Worker esté sin conexión, puede desanclar la carpeta o el checkout. Cuando el Worker vuelva a conectarse, podrá volver a abrir una pestaña allí.
+Cuando el Worker está sin conexión, aparece **Offline** a la derecha de la fila de cada carpeta o checkout anclado. Aunque el Worker esté sin conexión, puede desanclar la carpeta o el checkout. Si este dispositivo ya identificó la ubicación, puede moverla entre otras ubicaciones conocidas. Un anclaje que muestra solo **Pinned location** no tiene icono de arrastre. Inicie el Worker para identificar esa ubicación o para abrir una pestaña allí.
 
 Si un espacio de trabajo muestra el botón **Retry Pin Change**, el Hub no confirmó la última acción de anclar o desanclar. Haga clic en el botón para enviarla de nuevo.
 

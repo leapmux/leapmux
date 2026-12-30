@@ -267,9 +267,9 @@ describe('insertAt', () => {
   })
 
   it('rejects counts and indices outside the valid range', () => {
-    expect(() => spaced(0)).toThrow()
-    expect(() => spaced(-1)).toThrow()
-    expect(() => insertAt([], 1)).toThrow()
-    expect(() => insertAt([], -1)).toThrow()
+    expect(() => spaced(0)).toThrow(new RangeError('A positive item count is required.'))
+    expect(() => spaced(-1)).toThrow(new RangeError('A positive item count is required.'))
+    expect(() => insertAt([], 1)).toThrow(new RangeError('The insertion index is outside the list.'))
+    expect(() => insertAt([], -1)).toThrow(new RangeError('The insertion index is outside the list.'))
   })
 })

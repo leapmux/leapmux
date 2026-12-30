@@ -269,7 +269,9 @@ test.describe('mobile tab sheet (phone)', () => {
       const section = sidebarSectionHeader(page, 'workspaces_in_progress')
       const list = section.getByTestId('sidebar-section-scroll')
       await stop()
-      await expect.poll(async () => (await listWorkersViaAPI(hubUrl, adminToken)).find(worker => worker.id === pinWorkerId)?.online).toBe(false)
+      await retryUntilPass(async () => {
+        expect((await listWorkersViaAPI(hubUrl, adminToken)).find(worker => worker.id === pinWorkerId)?.online).toBe(false)
+      })
       const offline = checkout.getByText('Offline', { exact: true })
       await expect(offline).toBeVisible()
       await expect(pin).toBeVisible()

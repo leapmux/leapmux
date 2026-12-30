@@ -150,8 +150,9 @@ describe('useFloatingWindowOps with draft tabs', () => {
     createRoot((dispose) => {
       installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
-      const drafts = createDraftTabStore()
+      const drafts = createDraftTabStore({ placement: layoutStore.placement })
       const floatingWindowStore = createFloatingWindowStore({
+        placement: layoutStore.placement,
         drafts,
         getWorkspaceId: () => 'ws-test',
         projection,
@@ -188,8 +189,9 @@ describe('useFloatingWindowOps with draft tabs', () => {
     createRoot((dispose) => {
       installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
-      const drafts = createDraftTabStore()
+      const drafts = createDraftTabStore({ placement: layoutStore.placement })
       const floatingWindowStore = createFloatingWindowStore({
+        placement: layoutStore.placement,
         drafts,
         getWorkspaceId: () => 'ws-test',
         projection,
@@ -225,8 +227,9 @@ describe('useFloatingWindowOps with draft tabs', () => {
     await createRoot(async (dispose) => {
       installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
-      const drafts = createDraftTabStore()
+      const drafts = createDraftTabStore({ placement: layoutStore.placement })
       const floatingWindowStore = createFloatingWindowStore({
+        placement: layoutStore.placement,
         drafts,
         getWorkspaceId: () => 'ws-test',
         projection,

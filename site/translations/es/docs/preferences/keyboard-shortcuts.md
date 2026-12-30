@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -116,7 +116,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Abre el formulario para una pestaña de navegador nueva. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` o `⇧⌘N` | `Ctrl+Shift+T` o `Ctrl+Shift+N` | |
-| Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9`, o de `Alt+1` a `Alt+9` | Cuenta las pestañas del tile que tiene el foco. Los dígitos del teclado numérico no funcionan aquí. |
+| Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9`, o de `Alt+1` a `Alt+9` | Cuenta las pestañas en el orden en que aparecen en el tile que tiene el foco, incluidos los borradores. Los dígitos del teclado numérico no funcionan aquí. |
 | Previous Tab | `⌘[` o `⌘PageUp` | `Ctrl+[` o `Ctrl+PageUp` | |
 | Next Tab | `⌘]` o `⌘PageDown` | `Ctrl+]` o `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Busca en todos los espacios de trabajo. Las preguntas y las solicitudes de aprobación tienen prioridad. |
@@ -150,13 +150,14 @@ Estas teclas funcionan en el lanzador, el formulario que abre un agente, una ter
 
 ### Barra de pestañas y lista de espacios de trabajo {#tab-bar-and-workspace-list}
 
-Estas teclas funcionan mientras tiene el foco una pestaña de la barra de pestañas o un espacio de trabajo de la barra lateral izquierda. No puede cambiarlas.
+Estas teclas funcionan mientras tiene el foco la barra de pestañas o una fila de la barra lateral izquierda. No puede cambiarlas.
 
 | Dónde está el foco | Tecla | Qué hace |
 | --- | --- | --- |
 | Una pestaña | `←`, `→`, `Home`, `End` | Mueve el foco a otra pestaña. `Enter` abre esa pestaña. |
 | Una pestaña | `Delete` | Cierra la pestaña. |
 | Un espacio de trabajo | `Space`, `→`, `←` | Despliega o contrae la lista de sus pestañas. |
+| Un espacio de trabajo, un checkout, una carpeta o una pestaña de la barra lateral | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | Mueve la fila una posición hacia arriba o hacia abajo en el [orden manual](/docs/workspace/workspaces/#arrange-the-rows). |
 | Un espacio de trabajo | `F2` | Cambia el nombre del espacio de trabajo. |
 | Un espacio de trabajo | `Shift+F10` | Abre el menú del espacio de trabajo. |
 

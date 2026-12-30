@@ -138,7 +138,7 @@ A pinned checkout stays pinned when you switch its branch. A pin does not give y
 Open the same workspace on a second device: the tabs and the layout follow you.
 {{< /tip-of-the-day >}}
 
-You see the same workspaces in every browser and every LeapMux Desktop that signs in to the same Hub with your account. The Hub shares the manual order. Each device uses the same three sort choices for **Workspaces** and **Archived**. Choose **Manual** again to see changes that another device made to the order.
+You see the same workspaces in every browser and every LeapMux Desktop that signs in to the same Hub with your account. The Hub shares the manual order. On each device, **Workspaces** and **Archived** share that device’s three sort choices. Choose **Manual** again to see changes that another device made to the order.
 
 | Same on all devices | Separate on each device |
 | --- | --- |

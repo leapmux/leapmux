@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
+source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -64,12 +64,12 @@ Un nouvel onglet d’agent a un nom généré, comme `Agent Gabe`. Lorsque l’a
 
 Épinglez un onglet pour le garder en tête de sa liste et le protéger contre la fermeture. Faites un clic droit sur l’onglet dans la barre d’onglets ou la barre latérale gauche, puis choisissez **Pin Tab**. Vous pouvez aussi attribuer un raccourci à **Toggle Pin Tab** dans **Preferences → Keyboard Shortcuts**.
 
-- **Ordre :** les onglets épinglés restent au début de la barre d’onglets, séparés des onglets non épinglés par une ligne. Ils apparaissent aussi en premier dans chaque groupe et chaque liste d’onglets enfants de la barre latérale gauche. Faire glisser un onglet ne modifie sa position qu’au sein de son groupe, épinglé ou non épinglé.
+- **Ordre :** dans l’ordre manuel, épingler un onglet le place en dernier parmi les onglets épinglés du même niveau. Un tri automatique continue de s’appliquer au sein de chaque ensemble d’onglets.
 - **Tuiles étroites :** les tuiles normales conservent le titre complet de l’onglet à côté de l’icône d’épingle. Les tuiles étroites n’affichant que des icônes montrent à la fois l’icône de l’onglet et l’icône d’épingle.
 - **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé, et le [nettoyage automatique des automatisations](/docs/automations/runs/#cleanup-of-old-runs) conserve une exécution dont un onglet est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés. Lorsque vous supprimez un espace de travail, ses onglets épinglés se ferment aussi.
-- **Déplacer des onglets :** faites glisser un onglet épinglé vers une autre tuile ou un autre espace de travail, ou choisissez **Move Tabs** lorsque vous fermez une tuile. L’onglet reste épinglé dans la nouvelle tuile.
+- **Déplacer des onglets :** utilisez **Move to Tile**, faites glisser la ligne de l’onglet dans la barre latérale vers un autre espace de travail, ou choisissez **Move Tabs** lorsque vous fermez une tuile. L’onglet reste épinglé dans la nouvelle tuile.
 
-Pour désépingler un onglet, faites un clic droit dessus et choisissez **Unpin Tab**, ou appuyez sur votre raccourci pour **Toggle Pin Tab**. L’onglet se place au début des onglets non épinglés et vous pouvez de nouveau le fermer.
+Pour désépingler un onglet, faites un clic droit dessus et choisissez **Unpin Tab**, ou appuyez sur votre raccourci pour **Toggle Pin Tab**. Vous pouvez de nouveau fermer l’onglet. Dans l’ordre manuel, il se place au début des onglets non épinglés.
 
 Vous ne pouvez ni épingler ni désépingler un onglet d’un espace de travail archivé. Désarchivez d’abord l’espace de travail.
 
@@ -118,13 +118,19 @@ LeapMux ne peut pas rouvrir un onglet lorsque sa machine est hors ligne. La list
 
 ## Déplacer un onglet {#move-a-tab}
 
-Faites glisser l’onglet vers l’un des emplacements suivants :
+La barre latérale définit l’ordre. Lisez-la de haut en bas, y compris les onglets enfants des groupes repliés. Chaque tuile affiche ses propres onglets dans cet ordre, avec tous ses onglets épinglés en premier. Un onglet enfant épinglé peut donc apparaître avant son parent dans la barre d’onglets. La liste sur un téléphone utilise le même ordre.
 
-- **Un autre onglet de la même tuile**, pour changer l’ordre
-- **La barre d’onglets d’une autre tuile**, pour le déplacer vers cette tuile
-- **Un espace de travail dans la barre latérale gauche**, pour le déplacer vers cet espace de travail
+Les brouillons restent à côté des onglets depuis lesquels vous les avez ouverts. Ils n’ont pas de ligne dans la barre latérale. Lorsqu’un brouillon ouvre un onglet, le nouvel onglet dispose de sa propre ligne dans la barre latérale.
 
-Le milieu et les bords d’une tuile n’acceptent aucun onglet. Pour placer un onglet à côté d’un autre, divisez d’abord la tuile.
+| Votre objectif | Procédure |
+| --- | --- |
+| Changer l’ordre | [Choisissez Manual pour Tabs](/docs/workspace/workspaces/#arrange-the-rows). Faites glisser une ligne de la barre latérale vers le bord supérieur ou inférieur d’une autre ligne sous le même parent ou dans le même emplacement. Gardez les onglets épinglés et non épinglés séparés. |
+| Déplacer un parent et ses onglets enfants dans la liste | Faites glisser le parent. Le trait d’insertion après un autre parent s’affiche sous tous les onglets enfants de ce parent. |
+| Faire d’un onglet un onglet enfant | Déposez-le au milieu de la ligne d’un agent ou d’un terminal lorsque **Make Child of** et le titre s’affichent. |
+| Déplacer vers une autre tuile ou une fenêtre flottante | Faites un clic droit sur l’onglet, choisissez **Move to Tile**, puis sélectionnez une destination d’après sa position et son onglet actuel. Pour ajouter une destination, [divisez d’abord une tuile](/docs/workspace/layout/). L’ordre dans la barre latérale ne change pas. |
+| Déplacer vers un autre espace de travail | Faites glisser la ligne de l’onglet dans la barre latérale sur cet espace de travail. Vérifiez ensuite les liens avec les onglets parents. |
+
+Sur un téléphone, appuyez sur l’onglet actuel en haut de l’écran et choisissez **Arrange in Sidebar**. Faites glisser la poignée à droite. Maintenez le doigt sur un onglet pour ouvrir son menu. Au clavier, placez le focus sur une ligne de la barre latérale et appuyez sur `⌥↑` ou `⌥↓` / `Alt+↑` ou `Alt+↓`. Appuyez sur `Esc` pour annuler un glisser-déposer.
 
 ### Déplacer un checkout dans son propre espace de travail {#move-a-checkout-to-its-own-workspace}
 
@@ -138,6 +144,18 @@ Le menu ne contient ces commandes que lorsque l’espace de travail a aussi des 
 En ligne de commande, `leapmux workspace move-checkout <workspace> <path>` déplace les onglets d’un checkout. Ajoutez `--archive` pour archiver le nouvel espace de travail.
 
 ## En cas de problème {#if-something-goes-wrong}
+
+### L’ordre a changé {#the-order-changed}
+
+LeapMux affiche un déplacement avant que le Hub ne le confirme. Si le Hub refuse un déplacement, LeapMux rétablit l’ordre et conserve les déplacements ultérieurs qui restent valables. Si « The order changed » (l’ordre a changé) s’affiche, vérifiez les lignes et déplacez de nouveau l’onglet.
+
+Si le Hub n’a pas confirmé un déplacement, vérifiez l’ordre actuel avant de réessayer. Pour le déplacement d’un checkout, vérifiez les deux espaces de travail et les liens avec les onglets parents. LeapMux laisse le nouvel espace de travail ouvert lorsqu’il ne peut pas confirmer chaque modification.
+
+Vous pouvez continuer à modifier un brouillon pendant que LeapMux vérifie sa tuile (consultez la section [Brouillons](/docs/workspace/open-a-tab/#drafts)).
+
+### Un emplacement n’a pas de poignée {#a-location-has-no-grip}
+
+Votre appareil demande au Worker, par le canal chiffré, d’identifier chaque checkout ou dossier. Le Hub stocke l’ordre par ID et n’a pas besoin des chemins. Si le Worker est hors ligne, vous ne pouvez déplacer que les emplacements que cet appareil connaît déjà. Démarrez le Worker pour identifier les autres. Pour une épingle qui affiche toujours un avertissement, consultez la section [Un emplacement épinglé affiche un avertissement](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
 
 ### Un onglet a disparu {#a-tab-is-gone}
 

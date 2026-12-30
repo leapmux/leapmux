@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -116,7 +116,7 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Abre o formulário de uma nova aba de navegador. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
-| Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9` ou de `Alt+1` a `Alt+9` | Conta as abas do tile em foco. Os dígitos do teclado numérico não funcionam aqui. |
+| Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9` ou de `Alt+1` a `Alt+9` | Conta as abas na ordem exibida no tile em foco, inclusive os rascunhos. Os dígitos do teclado numérico não funcionam aqui. |
 | Previous Tab | `⌘[` ou `⌘PageUp` | `Ctrl+[` ou `Ctrl+PageUp` | |
 | Next Tab | `⌘]` ou `⌘PageDown` | `Ctrl+]` ou `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Pesquisa em todos os workspaces. As perguntas e as solicitações de aprovação vêm primeiro. |
@@ -150,13 +150,14 @@ Estas teclas funcionam no launcher, o formulário que abre um agente, um termina
 
 ### Barra de abas e lista de workspaces {#tab-bar-and-workspace-list}
 
-Estas teclas funcionam enquanto uma aba da barra de abas, ou um workspace da barra lateral esquerda, está em foco. Você não pode mudá-las.
+Estas teclas funcionam enquanto a barra de abas ou uma linha da barra lateral esquerda está em foco. Você não pode mudá-las.
 
 | Onde está o foco | Tecla | O que faz |
 | --- | --- | --- |
 | Uma aba | `←`, `→`, `Home`, `End` | Move o foco para outra aba. `Enter` abre essa aba. |
 | Uma aba | `Delete` | Fecha a aba. |
 | Um workspace | `Space`, `→`, `←` | Abre ou fecha a lista de abas dele. |
+| Um workspace, um checkout, uma pasta ou uma aba na barra lateral | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | Move a linha uma posição para cima ou para baixo na [ordem manual](/docs/workspace/workspaces/#arrange-the-rows). |
 | Um workspace | `F2` | Renomeia o workspace. |
 | Um workspace | `Shift+F10` | Abre o menu do workspace. |
 

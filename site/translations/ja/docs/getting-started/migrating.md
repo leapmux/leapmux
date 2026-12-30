@@ -3,7 +3,7 @@ title: "tmuxなどのツールから移行する"
 description: "エージェント、シェル、スクリプトを、6つの手順でtmuxからLeapMuxに移行します。日常のtmux操作の対応表と、Orca、Herdr、Paseoのworktreeを引き継ぐ方法も掲載しています。"
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 このページでは、`tmux`で行っている作業を、1セッションずつLeapMuxに移行します。移行の間、`tmux`は開いたままでかまいません。Orca、Herdr、cmux、T3 Code、Paseoを使っている場合は、「[別のツールから移行する](#move-from-another-tool)」に進んでください。
@@ -54,7 +54,7 @@ source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 
 ### タイルを配置する {#arrange-the-tiles}
 
-2つのタイルを左右に並べるには、タブバーの右側にある**Split Vertically**をクリックします。上下に並べるには、**Split Horizontally**をクリックします。新しいタイルは空です。そのタイルのタブバーにタブをドラッグするか、タイルをクリックして新しいタブを開きます。
+2つのタイルを左右に並べるには、タブバーの右側にある**Split Vertically**をクリックします。上下に並べるには、**Split Horizontally**をクリックします。新しいタイルは空です。タブを右クリックして**Move to Tile**を選び、空のタイルを選択します。タイルをクリックして、そこに新しいタブを開くこともできます。
 
 ### 古いセッションを閉じる {#close-the-old-session}
 

@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
+source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -64,12 +64,12 @@ Uma nova aba de agente tem um nome gerado, como `Agent Gabe`. Quando o agente sa
 
 Fixe uma aba para mantê-la no início da lista e protegê-la contra fechamento. Clique com o botão direito na aba na barra de abas ou na barra lateral esquerda e escolha **Pin Tab**. Você também pode definir uma tecla para **Toggle Pin Tab** em **Preferences → Keyboard Shortcuts**.
 
-- **Ordem:** As abas fixadas ficam no início da barra de abas, separadas das abas não fixadas por um divisor. Elas também aparecem primeiro em cada grupo e em cada lista de abas filhas na barra lateral esquerda. Arrastar uma aba a reordena apenas dentro do próprio grupo, fixado ou não fixado.
+- **Ordem:** Na ordem manual, fixar uma aba a coloca por último entre as abas fixadas do mesmo nível. Uma ordenação automática continua valendo dentro de cada conjunto de abas.
 - **Tiles estreitos:** Os tiles normais mantêm o título completo da aba ao lado do ícone de alfinete. Os tiles estreitos que exibem apenas ícones mostram tanto o ícone da aba quanto o ícone de alfinete.
 - **Proteção contra fechamento:** As abas fixadas ocultam **×**, ignoram o clique do botão do meio e `Delete`, e desativam **Close** no menu da aba. O LeapMux também se recusa a fechar uma aba pai, um tile, uma janela flutuante ou uma worktree enquanto houver alguma aba fixada neles, e a [limpeza automática de automações](/docs/automations/runs/#cleanup-of-old-runs) mantém uma execução cuja aba esteja fixada. **Close All Viewers** pula abas de visualização fixadas. Quando você exclui um workspace, as abas fixadas dele também são fechadas.
-- **Mover abas:** Arraste uma aba fixada para outro tile ou workspace, ou escolha **Move Tabs** ao fechar um tile. A aba continua fixada no novo tile.
+- **Mover abas:** Use **Move to Tile**, arraste a linha da barra lateral para outro workspace ou escolha **Move Tabs** ao fechar um tile. A aba continua fixada no novo tile.
 
-Para desafixar uma aba, clique com o botão direito nela e escolha **Unpin Tab**, ou pressione sua tecla para **Toggle Pin Tab**. A aba vai para o início das abas não fixadas, e você pode fechá-la novamente.
+Para desafixar uma aba, clique com o botão direito nela e escolha **Unpin Tab**, ou pressione sua tecla para **Toggle Pin Tab**. Você pode fechar a aba novamente. Na ordem manual, ela vai para o início das abas não fixadas.
 
 Não é possível fixar nem desafixar uma aba de um workspace arquivado. Primeiro, desarquive o workspace.
 
@@ -118,13 +118,19 @@ O LeapMux não pode reabrir uma aba enquanto a máquina dela está offline. A li
 
 ## Mover uma aba {#move-a-tab}
 
-Arraste a aba para um destes lugares:
+A barra lateral define a ordem. Leia a lista de cima para baixo, inclusive as abas filhas de grupos recolhidos. Cada tile mostra as próprias abas nessa ordem, com todas as abas fixadas primeiro. Por isso, uma aba filha fixada pode aparecer antes da aba pai na barra de abas. A lista no celular usa a mesma ordem.
 
-- **Outra aba do mesmo tile**, para mudar a ordem
-- **A barra de abas de outro tile**, para movê-la para esse tile
-- **Um workspace na barra lateral esquerda**, para movê-la para esse workspace
+Os rascunhos permanecem ao lado das abas a partir das quais você os abriu. Eles não têm linha na barra lateral. Quando um rascunho abre uma aba, a nova aba ganha a própria linha na barra lateral.
 
-O meio e as bordas de um tile não aceitam abas. Para colocar uma aba ao lado de outra, divida o tile primeiro.
+| Para | Faça isto |
+| --- | --- |
+| Mudar a ordem | [Escolha Manual para Tabs](/docs/workspace/workspaces/#arrange-the-rows). Arraste uma linha da barra lateral até a borda superior ou inferior de outra linha abaixo da mesma aba pai ou no mesmo local. Mantenha as abas fixadas e as não fixadas separadas. |
+| Mover uma aba pai e as abas filhas dela na lista | Arraste a aba pai. A linha de inserção depois de outra aba pai aparece abaixo de todas as abas filhas dessa outra aba pai. |
+| Transformar uma aba em aba filha | Solte a aba sobre o meio de um agente ou de um terminal quando vir **Make Child of** seguido do título. |
+| Mover para outro tile ou outra janela flutuante | Clique com o botão direito na aba, escolha **Move to Tile** e selecione um destino pela posição e pela aba atual dele. Para adicionar um destino, [divida um tile](/docs/workspace/layout/) primeiro. A ordem na barra lateral continua a mesma. |
+| Mover para outro workspace | Arraste a linha da barra lateral sobre esse workspace. Depois, verifique os vínculos de aba pai. |
+
+No celular, toque na aba atual na parte superior e escolha **Arrange in Sidebar**. Arraste pela alça à direita. Mantenha uma aba pressionada para abrir o menu dela. No teclado, coloque o foco em uma linha da barra lateral e pressione `⌥↑` ou `⌥↓` / `Alt+↑` ou `Alt+↓`. Pressione `Esc` para cancelar o arraste.
 
 ### Mover um checkout para um workspace próprio {#move-a-checkout-to-its-own-workspace}
 
@@ -138,6 +144,18 @@ O menu tem esses comandos somente quando o workspace também tem abas em outro l
 Na linha de comando, `leapmux workspace move-checkout <workspace> <path>` move as abas de um checkout. Para arquivar o novo workspace, acrescente `--archive`.
 
 ## Se algo der errado {#if-something-goes-wrong}
+
+### A ordem mudou {#the-order-changed}
+
+O LeapMux mostra a movimentação antes que o Hub a confirme. Se o Hub recusar uma movimentação, o LeapMux restaura a ordem e mantém as movimentações posteriores que ainda se aplicam. Se você vir “The order changed” (a ordem mudou), verifique as linhas e mova a aba novamente.
+
+Se o Hub não confirmou uma movimentação, verifique a ordem atual antes de tentar novamente. Se a movimentação for de um checkout, verifique os dois workspaces e os vínculos de aba pai. O LeapMux deixa o novo workspace aberto quando não consegue confirmar todas as alterações.
+
+Você pode continuar editando um rascunho enquanto o LeapMux verifica o tile dele (consulte [Rascunhos](/docs/workspace/open-a-tab/#drafts)).
+
+### Um local não tem alça de arrastar {#a-location-has-no-grip}
+
+O seu dispositivo pede ao Worker, pelo canal criptografado, que identifique cada checkout ou pasta. O Hub armazena a ordem por ID e não precisa dos caminhos. Se o Worker estiver offline, você pode mover apenas os locais que este dispositivo já conhece. Inicie o Worker para identificar os outros. Para um item fixado que continua mostrando um aviso, consulte [Um local fixado mostra um aviso](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
 
 ### Uma aba desapareceu {#a-tab-is-gone}
 

@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre uma aba na barra lateral, agrupe os workspaces por repositório, fixe pastas e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como manter a barra lateral em ordem.
@@ -34,7 +34,7 @@ O menu **`⋯`** ao lado de **Workspaces** oferece outras formas de começar:
 - **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O botão com o ícone de caixa ao lado de **Workspaces** faz o mesmo que **New Scratch Agent**. Quando a barra lateral é larga, esse botão mostra **Scratch**.
 - **Em um horário programado ou por uma verificação:** Escolha **New Automation…** para criar uma [automação](/docs/automations/) com workspace próprio.
 
-{{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositórios em New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab e Memory…" caption="Este é o menu ao lado de Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositórios em New Workspace In, Filter Workspaces, Compact Indentation, opções de ordenação para workspaces, checkouts e pastas, e abas, Collapse All, Expand All, Locate Active Tab e Memory…" caption="Este é o menu ao lado de Workspaces." >}}
 
 ## Navegar na barra lateral {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ Uma marca de seleção indica a aba que você está vendo. O selo à direita de 
 | Manter um workspace no topo | Escolha **Pin Workspace** no menu dele |
 | Abrir o menu de uma linha | Clique em **`⋯`** ou clique com o botão direito na linha |
 | Ocultar os workspaces de que você não precisa agora | Escolha **Filter Workspaces** no menu de **Workspaces** e digite uma parte do título (ou do nome do repositório quando **Group by Repository** está ativado) |
-| Mudar a ordem | Escolha **Sort By** no menu de **Workspaces** |
+| Mudar a ordem | Abra o menu ao lado de **Workspaces** e escolha um nível em **Sort By** |
 | Dar mais espaço aos títulos | Escolha **Compact Indentation** no menu de **Workspaces**. Isso também muda a seção **Files**. |
 | Tirar da lista um workspace concluído | [Arquive-o ou exclua-o](/docs/workspace/archive-and-delete/) |
 
 A lista abaixo do título **Workspaces** reúne, de todos os workspaces, as [abas que precisam de você](/docs/workspace/attention/).
 
-Para colocar os workspaces na ordem que você quiser, mantenha **Sort By → Manual** e arraste uma linha. Não é possível arrastar uma linha para outra posição enquanto um filtro ou outra ordenação está ativa. Um workspace fixado permanece acima dos outros.
+### Organizar as linhas {#arrange-the-rows}
+
+Abra o menu **`⋯`** ao lado de **Workspaces** ou de **Archived**. Em **Sort By**, escolha um nível. Cada nível começa em **Manual**.
+
+| Nível | O que você pode organizar | Outras opções |
+| --- | --- | --- |
+| **Workspaces** | Workspaces na mesma seção e no mesmo grupo, com os workspaces fixados primeiro | **Name**, **Recently active**, **Created** |
+| **Checkouts and Folders** | Locais no mesmo workspace, inclusive locais fixados vazios | **Checkouts first**, **Name**, **Worker** |
+| **Tabs** | Abas no mesmo local ou abaixo da mesma aba pai, com as abas fixadas primeiro | **Title**, **Type**, **Created** |
+
+Por exemplo, escolha **Title** para **Tabs** e deixe **Checkouts and Folders** em **Manual**. Arraste uma pasta para acima de um checkout. As abas da pasta se movem com ela e permanecem em ordem alfabética. Elas mantêm os próprios tiles e pastas.
+
+Em uma tela sensível ao toque, arraste pela alça à direita de uma linha. Deslize sobre o rótulo para rolar. Com o teclado, coloque o foco em uma linha e pressione `⌥↑` ou `⌥↓` / `Alt+↑` ou `Alt+↓`. Para mover um workspace, limpe o filtro primeiro. Um filtro não impede que você [organize as abas](/docs/workspace/tabs/#move-a-tab) em um workspace visível.
+
+Enquanto você não organizar os locais, o LeapMux lista os checkouts antes das pastas. Depois que você os organiza, um novo local vai para o final. Trocar de branch mantém o checkout no mesmo lugar. Um local não fixado desaparece quando a última aba de nível superior dele deixa esse local.
+
+Em um workspace arquivado aberto, você pode mudar a ordem dos locais e das abas. Você não pode alterar a aba pai, a fixação, o tile nem o workspace de uma aba. Organizar as linhas mantém os agentes, os terminais e as automações parados.
 
 ## Agrupar os workspaces por repositório {#group-the-workspaces-by-repository}
 
-Para ver juntos os workspaces de cada repositório, abra o menu **`⋯`** ao lado de **Workspaces** e escolha **Sort By → Group by Repository**.
+Para ver juntos os workspaces de cada repositório, abra o menu **`⋯`** ao lado de **Workspaces** e, em **Sort By**, escolha **Workspaces → Group by Repository**.
 
 {{< screenshot src="workspaces-by-repository" alt="Barra lateral com um grupo para cada repositório e, abaixo deles, os grupos Several repositories e No repository" caption="Cada workspace aparece no grupo do repositório dele." >}}
 
@@ -103,14 +119,14 @@ Um checkout fixado permanece fixado quando você troca o branch dele. Fixar uma 
 
 ## Usar um workspace em vários dispositivos {#use-a-workspace-on-several-devices}
 
-Você vê os mesmos workspaces em todos os navegadores e em todas as instalações do LeapMux Desktop que fazem login no mesmo Hub com a sua conta. Uma alteração em um dispositivo aparece imediatamente nos outros. Se dois dispositivos alterarem a mesma coisa no mesmo momento, a alteração mais recente prevalece.
+Você vê os mesmos workspaces em todos os navegadores e em todas as instalações do LeapMux Desktop que fazem login no mesmo Hub com a sua conta. O Hub compartilha a ordem manual. Em cada dispositivo, **Workspaces** e **Archived** compartilham as três opções de ordenação desse dispositivo. Escolha **Manual** novamente para ver as alterações que outro dispositivo fez na ordem.
 
 | Igual em todos os dispositivos | Separado em cada dispositivo |
 | --- | --- |
-| Os workspaces, os títulos, a ordem e os itens fixados deles | O workspace, o tile e a aba que você está vendo |
-| As abas e os títulos delas | O texto que você digitou, mas não enviou |
+| Os workspaces, os títulos e os itens fixados deles | O workspace, o tile e a aba que você está vendo |
+| As abas, os títulos delas e a ordem manual nos três níveis | O texto que você digitou, mas não enviou |
 | Os tiles, os tamanhos deles e as janelas flutuantes | [Rascunhos](/docs/workspace/open-a-tab/#drafts) |
-| Os agentes, os terminais e a saída deles | A ordenação, os filtros e os grupos da barra lateral |
+| Os agentes, os terminais e a saída deles | As três opções de ordenação, os filtros e os grupos da barra lateral |
 | A [memória compartilhada](/docs/workspace/shared-memory/) | A lista de abas fechadas |
 
 Para abrir os workspaces do seu computador no celular ou em outro computador, consulte [Usar um celular ou outro computador](/docs/machines/phone-and-other-devices/).
@@ -139,7 +155,7 @@ Passe o ponteiro sobre a linha para ver o caminho salvo e o motivo. Depois, use 
 | **Inaccessible** | O LeapMux não consegue ler a pasta. | Corrija as permissões e escolha **Retry**. |
 | **Replaced** | O caminho contém outra pasta ou outro repositório. | Abra uma aba nele, fixe a nova linha e desafixe a linha antiga. |
 
-Quando o Worker está offline, **Offline** aparece à direita na linha da pasta ou do checkout que você fixou. Você ainda pode desafixar a pasta ou o checkout. Quando o Worker se reconectar, você poderá abrir uma aba nesse local novamente.
+Quando o Worker está offline, **Offline** aparece à direita na linha da pasta ou do checkout que você fixou. Você ainda pode desafixar a pasta ou o checkout. Se este dispositivo já identificou o local, você pode mover esse local entre outros locais conhecidos. Um item fixado que mostra apenas **Pinned location** não tem alça de arrastar. Inicie o Worker para identificar o local ou para abrir uma aba nele.
 
 Se um workspace mostrar o botão **Retry Pin Change**, o Hub não confirmou a sua última ação de fixar ou desafixar. Clique no botão para enviá-la novamente.
 

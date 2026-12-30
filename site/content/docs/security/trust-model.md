@@ -42,7 +42,7 @@ In this table, "the Hub" means everybody who can read its RAM, its logs, or its 
 | Your layout: the type, the place, and the Worker of each tab, and the size of tiles and windows | The pages in your browser tabs |
 | Which view a file tab or an artifact tab shows, such as a diff | Your artifacts and their titles |
 | Your Workers: ID, public keys, IP address, online state, and time of the last connection | The name, the host name, and the operating system of a Worker |
-| The order of locations, changes to that order, and the Worker and ID of each location | The checkout or folder behind the ID. The Worker gives the app a separate ID for each workspace over the encrypted channel. |
+| The order of locations, changes to that order, and the Worker and ID of each location | The checkout or folder behind the ID. For each workspace, the Worker gives the app a separate location ID over the encrypted channel. |
 | That a workspace has a pinned folder, and on which Worker | The path of that folder |
 | Your account preferences, and which of your clients is active | Your token usage and costs |
 | When a client asks the Hub to close a setup reminder on your other devices | Which files on a Worker need repair |
