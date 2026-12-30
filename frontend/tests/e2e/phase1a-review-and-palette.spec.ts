@@ -219,12 +219,20 @@ test('opens a tall diff at the top of the file, and in a short window at its fir
   const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
   const firstChange = viewer.locator('[data-line-type^="change-"]').first()
   const barHeight = async () => Math.round((await bar.boundingBox())!.height)
-  /** The viewer scrolled past the lines before the first change, and the bar covers no part of it. */
+  /** The viewer scrolled past the lines before the first change, and the header sits flush above it. */
   const expectFirstChangeBelowBar = async () => {
     await expect.poll(async () => {
-      const [above, line] = await Promise.all([bar.boundingBox(), firstChange.boundingBox()])
-      return Math.round(line!.y - above!.y - above!.height)
-    }, 'the gap below the bar').toBe(8)
+      const [above, content, line] = await Promise.all([bar.boundingBox(), viewer.boundingBox(), firstChange.boundingBox()])
+      return {
+        viewerBelowBar: Math.round(content!.y - above!.y - above!.height),
+        changeBelowViewer: Math.round(line!.y - content!.y),
+        changeBelowBar: Math.round(line!.y - above!.y - above!.height),
+      }
+    }, 'the first change sits flush below the viewer header').toEqual({
+      viewerBelowBar: 0,
+      changeBelowViewer: 0,
+      changeBelowBar: 0,
+    })
     expect(await viewer.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
   }
   // The diff folds the equal lines, so its first change stands in the upper half of the viewer.
@@ -625,13 +633,16 @@ test('shows the change of a file before its approval, on the desktop and on the 
     const review = entry.getByRole('button', { name: /^Review: / })
     await expect(review).toHaveAccessibleDescription('This changes files. Look at the change first.')
     expect((await runCLIText(cli, ['agent', 'requests', edit.agentId])).stdout).toContain(`changes:\n    edit ${path}\n      -port = 4327\n      +port = 4328\n`)
+    await expect(review).not.toHaveAttribute('aria-disabled', 'true')
     await review.click()
     const dialog = page.getByTestId('prompt-review')
     await expect(file(page), 'the dialog has the complete path').toContainText(path)
     await expect.poll(() => changedLines(page)).toEqual(['-port = 4327', '+port = 4328'])
     expect(readFileSync(path, 'utf8')).toContain('4327')
     await modelScript.queue({ text: 'Done.' })
-    await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
+    const allow = dialog.getByRole('button', { name: 'Allow', exact: true })
+    await expect(allow).not.toHaveAttribute('aria-disabled', 'true')
+    await allow.click()
     await expect(dialog).toBeHidden()
     await modelScript.waitForSteps()
     expect(readFileSync(path, 'utf8')).toBe('export const port = 4328\nexport const host = "localhost"\n')
@@ -645,7 +656,9 @@ test('shows the change of a file before its approval, on the desktop and on the 
       await phone.getByRole('button', { name: 'Toggle Workspaces' }).click()
       const small = attentionEntry(phone, write.agentId)
       await expect(small.getByTestId('needs-attention-subject')).toContainText('+150')
-      await small.getByRole('button', { name: /^Review: / }).click()
+      const smallReview = small.getByRole('button', { name: /^Review: / })
+      await expect(smallReview).not.toHaveAttribute('aria-disabled', 'true')
+      await smallReview.click()
       await expect.poll(async () => (await changedLines(phone)).length).toBe(150)
       await expect(file(phone)).toContainText('If the file exists, this text replaces all of its text.')
       for (const name of ['Allow', 'Deny'])
@@ -661,7 +674,9 @@ test('shows the change of a file before its approval, on the desktop and on the 
       writeFileSync(join(dir, '.mcp.json'), JSON.stringify(mcpServersConfig(writeMcpPermissionServer(dir))))
       return [{ id: 'unknown-tool', name: 'mcp__permission_probe__touch', arguments: { path: join(dir, 'config.json'), mode: 'compact' } }]
     })
-    await attentionEntry(page, unknown.agentId).getByRole('button', { name: /^Review: / }).click()
+    const unknownReview = attentionEntry(page, unknown.agentId).getByRole('button', { name: /^Review: / })
+    await expect(unknownReview).not.toHaveAttribute('aria-disabled', 'true')
+    await unknownReview.click()
     await expect(dialog.getByTestId('prompt-review-unknown')).toContainText('LeapMux does not know what this tool does with the file.')
     expect(JSON.parse((await dialog.getByRole('group', { name: 'Arguments' }).textContent())!)).toEqual({
       mode: 'compact',
