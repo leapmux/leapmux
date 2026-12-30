@@ -124,6 +124,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     committedIsCurrent?: (() => boolean) | undefined
     initialViewMode?: FileTab['fileViewMode'] | undefined
     switchToWorkingView?: boolean | undefined
+    forcedModes?: ReturnType<typeof initialFileModes> | undefined
   }
 
   interface QueuedRevisionSwitch {
@@ -228,7 +229,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     label: string
     metadataPatch?: Partial<TabMetadata> | undefined
     initialViewMode?: FileTab['fileViewMode'] | undefined
-    preserveForcedModes?: boolean | undefined
+    forceModes?: ReturnType<typeof initialFileModes> | undefined
     fileOpenSource?: FileOpenSource
     explicitFile?: PayloadTabCreation['explicitFile']
     observer?: PayloadOpenObserver | undefined
@@ -281,22 +282,44 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     if (pending) {
       if (open.observer)
         pending.observers.push(open.observer)
-      if (open.metadataPatch && Object.keys(open.metadataPatch).length > 0) {
+      const archived = Boolean(workspaceId && isWorkspaceArchived?.(workspaceId))
+      const hasMetadataPatch = Boolean(open.metadataPatch && Object.keys(open.metadataPatch).length > 0)
+      if (hasMetadataPatch || open.forceModes) {
         const merged: Partial<TabMetadata> = {
           ...payloadOpenPatches.get(key),
-          ...open.metadataPatch,
+          ...(hasMetadataPatch ? open.metadataPatch : {}),
         }
-        const archived = Boolean(workspaceId && isWorkspaceArchived?.(workspaceId))
-        if (!open.preserveForcedModes && open.metadataPatch.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working') {
-          if (archived)
-            merged.fileViewMode = 'working'
-          else
-            pending.attempt.switchToWorkingView = true
+        if (open.forceModes) {
+          pending.attempt.forcedModes = open.forceModes
+          pending.attempt.switchToWorkingView = false
+          if (archived) {
+            merged.fileViewMode = open.forceModes.fileViewMode
+            if (open.forceModes.fileDiffBase !== undefined)
+              merged.fileDiffBase = open.forceModes.fileDiffBase
+          }
         }
-        payloadOpenPatches.set(key, merged)
+        else if (open.metadataPatch?.fileTarget !== undefined) {
+          const currentMode = pending.attempt.forcedModes?.fileViewMode ?? pending.attempt.initialViewMode
+          if (currentMode && currentMode !== 'working') {
+            pending.attempt.forcedModes = undefined
+            if (archived)
+              merged.fileViewMode = 'working'
+            else
+              pending.attempt.switchToWorkingView = true
+          }
+        }
+        if (Object.keys(merged).length > 0)
+          payloadOpenPatches.set(key, merged)
         if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.()) {
-          if (pending.attempt.switchToWorkingView && !archived) {
+          if (pending.attempt.forcedModes && !archived) {
+            const forced = pending.attempt.forcedModes
+            pending.attempt.forcedModes = undefined
+            pending.attempt.initialViewMode = forced.fileViewMode
+            emitSetTabPresentation(TabType.FILE, pending.attempt.committedTabId, forced)
+          }
+          else if (pending.attempt.switchToWorkingView && !archived) {
             pending.attempt.switchToWorkingView = false
+            pending.attempt.initialViewMode = 'working'
             emitSetTabPresentation(TabType.FILE, pending.attempt.committedTabId, { fileViewMode: 'working' })
           }
           applyPayloadPatch(pending.attempt.committedTabId, merged)
@@ -360,8 +383,16 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           const live = pendingPayloadOpens.get(key)?.attempt ?? attempt
           live.committedTabId = publication.tab.tabId
           live.committedIsCurrent = isCurrent
-          if (live.switchToWorkingView && !(workspaceId && isWorkspaceArchived?.(workspaceId))) {
+          const archived = Boolean(workspaceId && isWorkspaceArchived?.(workspaceId))
+          if (live.forcedModes && !archived) {
+            const forced = live.forcedModes
+            live.forcedModes = undefined
+            live.initialViewMode = forced.fileViewMode
+            emitSetTabPresentation(TabType.FILE, publication.tab.tabId, forced)
+          }
+          else if (live.switchToWorkingView && !archived) {
             live.switchToWorkingView = false
+            live.initialViewMode = 'working'
             emitSetTabPresentation(TabType.FILE, publication.tab.tabId, { fileViewMode: 'working' })
           }
           const patch = payloadOpenPatches.get(key)
@@ -998,7 +1029,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             metadataPatch: fileTargetMetadataPatch(nextTarget, fileViewMode, archived, forceModes),
           }),
       initialViewMode: effectiveFileViewMode,
-      preserveForcedModes: Boolean(forceModes),
+      ...(forceModes === undefined
+        ? {}
+        : { forceModes }),
       ...(openSource === undefined
         ? {}
         : { fileOpenSource: openSource }),
@@ -1026,6 +1059,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         filePath: path,
         workingDir: ctx.workingDir,
         openSource,
+        ...(forceModes === undefined
+          ? {}
+          : { forceModes }),
         navigationTarget: nextTarget,
       }, observer)) {
         return Promise.resolve(true)

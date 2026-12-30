@@ -3,6 +3,7 @@ import type { SelectedLineExcerpt } from './SelectionQuotePopover'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred, flush } from '~/test-support/async'
 import { stubRect } from '~/test-support/clipStub'
@@ -10,6 +11,7 @@ import { pointerEvent } from '~/test-support/pointer'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import { SelectionCommentContext } from './selectionComment'
+import { selectElement } from './selectionIntent'
 import { SelectionQuotePopover } from './SelectionQuotePopover'
 import { PLATFORM_MENU_BAND_PX } from './selectionToolbarPlacement'
 
@@ -1607,6 +1609,7 @@ describe('selection quote popover', () => {
         return 1
       })
       vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
       Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
       try {
         const { container } = render(() => (
@@ -1659,7 +1662,10 @@ describe('selection quote popover', () => {
         })
       }
       finally {
-        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
       }
     })
 
@@ -1670,6 +1676,7 @@ describe('selection quote popover', () => {
         return 1
       })
       vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
       Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
       try {
         const resolveQuoteContext = (ranges: readonly Range[]) => {
@@ -1744,7 +1751,226 @@ describe('selection quote popover', () => {
         expect(start).not.toHaveBeenCalled()
       }
       finally {
-        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('extracts file_quote with prefix and suffix from an open ShadowRoot HTML preview', () => {
+      const start = vi.fn(() => true)
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      const removeAllRanges = vi.fn()
+      try {
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover sourceFilePath="preview.html">
+              <div data-testid="html-preview-host" />
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const host = container.querySelector('[data-testid="html-preview-host"]') as HTMLElement
+        const shadow = host.attachShadow({ mode: 'open' })
+        shadow.innerHTML = '<article><p>Leading context before target snippet and trailing context after.</p><span data-selection-skip="">Pin</span></article>'
+        const textNode = shadow.querySelector('p')!.firstChild as Text
+        const exact = 'target snippet'
+        const startOffset = textNode.data.indexOf(exact)
+        const endOffset = startOffset + exact.length
+
+        vi.spyOn(window, 'getSelection').mockReturnValue(createComposedSelectionStub([], {
+          anchorNode: host,
+          focusNode: host,
+          removeAllRanges,
+          getComposedRanges: (opts?: { shadowRoots?: ShadowRoot[] }) => {
+            expect(opts?.shadowRoots).toContain(shadow)
+            return [
+              {
+                startContainer: textNode,
+                startOffset,
+                endContainer: textNode,
+                endOffset,
+                collapsed: false,
+              } as StaticRange,
+            ]
+          },
+        }))
+
+        fireEvent.mouseUp(host)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenCalledExactlyOnceWith({
+          kind: 'file_quote',
+          quoteExact: 'target snippet',
+          quotePrefix: 'Leading context before ',
+          quoteSuffix: ' and trailing context after.',
+          lines: undefined,
+          quotedHunk: 'target snippet',
+        })
+        expect(removeAllRanges).toHaveBeenCalledOnce()
+      }
+      finally {
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('anchors a multi-message chat selection to the starting committed row without throwing', () => {
+      const start = vi.fn(() => true)
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover>
+              <div data-chat-row-id="row-1" data-seq="4" data-message-id="msg-4">
+                <p data-testid="chat-msg-1">First message prefix start text</p>
+              </div>
+              <div data-chat-row-id="row-2" data-seq="5" data-message-id="msg-5">
+                <p data-testid="chat-msg-2">second message end tail</p>
+              </div>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const firstText = container.querySelector('[data-testid="chat-msg-1"]')!.firstChild as Text
+        const secondText = container.querySelector('[data-testid="chat-msg-2"]')!.firstChild as Text
+        const range = document.createRange()
+        range.setStart(firstText, 'First message prefix '.length)
+        range.setEnd(secondText, 'second message end'.length)
+
+        mockSelection({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: firstText,
+          focusNode: secondText,
+          getRangeAt: () => range,
+          toString: () => range.toString(),
+          removeAllRanges: vi.fn(),
+        })
+
+        fireEvent.mouseUp(container.querySelector('[data-testid="chat-msg-2"]')!)
+        expect(() => fireEvent.click(screen.getByTestId('comment-selection-button'))).not.toThrow()
+        expect(start).toHaveBeenCalledExactlyOnceWith({
+          kind: 'chat_message',
+          messageSeq: 4,
+          messageId: 'msg-4',
+          quoteExact: range.toString().trim(),
+          quotePrefix: 'First message prefix ',
+          quoteSuffix: '',
+          quotedHunk: range.toString().trim(),
+        })
+      }
+      finally {
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('builds artifact comments with real resolveArtifactQuoteContext for both text and element selections', () => {
+      const start = vi.fn(() => true)
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover resolveQuoteContext={resolveArtifactQuoteContext}>
+              <section
+                data-artifact-id="art-42"
+                data-artifact-revision="rev-7"
+                data-artifact-title="Architecture Plan"
+                data-artifact-ordinal="3"
+              >
+                <div data-artifact-element="section 2" data-artifact-element-id="sec-2">
+                  <p data-testid="artifact-prose">Before selected claim after.</p>
+                </div>
+                <div
+                  data-testid="artifact-row"
+                  data-artifact-element="row 5"
+                  data-artifact-element-id="row-id-5"
+                  data-selection-skip=""
+                >
+                  <button type="button" data-testid="artifact-row-trigger">Row 5</button>
+                </div>
+              </section>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+
+        // 1. Text selection inside an artifact element with data-artifact-id and data-artifact-element-id.
+        const prose = container.querySelector('[data-testid="artifact-prose"]')!
+        const proseText = prose.firstChild as Text
+        const range = document.createRange()
+        range.setStart(proseText, 'Before '.length)
+        range.setEnd(proseText, 'Before selected claim'.length)
+        mockSelection({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: proseText,
+          focusNode: proseText,
+          getRangeAt: () => range,
+          toString: () => range.toString(),
+          removeAllRanges: vi.fn(),
+        })
+        fireEvent.mouseUp(prose)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith({
+          kind: 'artifact',
+          artifactId: 'art-42',
+          artifactRevisionId: 'rev-7',
+          artifactOrdinal: 3,
+          artifactTitle: 'Architecture Plan',
+          elementId: 'sec-2',
+          elementLabel: 'section 2',
+          quoteExact: 'selected claim',
+          quotePrefix: 'Before ',
+          quoteSuffix: ' after.',
+          quotedHunk: 'selected claim',
+        })
+
+        // 2. Element selection via onElementSelection / selectElement.
+        const rowSource = container.querySelector('[data-testid="artifact-row"]') as HTMLElement
+        const rowTrigger = container.querySelector('[data-testid="artifact-row-trigger"]') as HTMLElement
+        stubRect(rowSource, { left: 20, top: 80, width: 200, height: 30 })
+        selectElement(rowTrigger, rowSource, 'Row 5 summary')
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith({
+          kind: 'artifact',
+          artifactId: 'art-42',
+          artifactRevisionId: 'rev-7',
+          artifactOrdinal: 3,
+          artifactTitle: 'Architecture Plan',
+          elementId: 'row-id-5',
+          elementLabel: 'row 5',
+          quoteExact: 'Row 5 summary',
+          quotePrefix: '',
+          quoteSuffix: '',
+          quotedHunk: 'Row 5 summary',
+        })
+      }
+      finally {
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
       }
     })
 
@@ -1754,6 +1980,7 @@ describe('selection quote popover', () => {
         return 1
       })
       vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
       Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
       try {
         const { container } = render(() => (
@@ -1799,7 +2026,10 @@ describe('selection quote popover', () => {
         expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
       }
       finally {
-        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
       }
     })
 

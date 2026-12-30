@@ -267,10 +267,12 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
           data-testid="tab-sheet-overlay"
         />
 
-        <Show when={props.overlay === 'drafts' && props.draftsDrawerElement}>
-          <div ref={draftsDrawerEl} data-testid="mobile-drawer-drafts">
-            {props.draftsDrawerElement}
-          </div>
+        <Show when={props.overlay === 'drafts' ? props.draftsDrawerElement : undefined}>
+          {drawer => (
+            <div ref={draftsDrawerEl} data-testid="mobile-drawer-drafts">
+              {drawer()}
+            </div>
+          )}
         </Show>
       </div>
     </div>

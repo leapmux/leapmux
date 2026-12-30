@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -486,6 +487,7 @@ func TestReviewDraftComments_UniversalAnchorsAndAttachments(t *testing.T) {
 		"null filename":      {Filename: "a\x00.txt", MimeType: "text/plain", Data: []byte("x")},
 		"empty mime":         {Filename: "a.txt", MimeType: "", Data: []byte("x")},
 		"oversized mime":     {Filename: "a.txt", MimeType: strings.Repeat("m", inputqueue.MaxAttachmentMIMETypeBytes+1), Data: []byte("x")},
+		"null mime":          {Filename: "a.txt", MimeType: "text/\x00plain", Data: []byte("x")},
 		"missing data":       {Filename: "a.txt", MimeType: "text/plain", SizeBytes: 10},
 	}
 	for name, badAtt := range badAttCases {
@@ -499,6 +501,319 @@ func TestReviewDraftComments_UniversalAnchorsAndAttachments(t *testing.T) {
 		})
 		assert.Equal(t, codeInvalidArgument, f.refusal(resp).code, name)
 	}
+
+	// Null byte in quoted_hunk is rejected.
+	assert.Equal(t, codeInvalidArgument, f.refusal(saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1",
+			Anchor:      chatDraft.GetAnchor(),
+			QuotedHunk:  "bad\x00hunk",
+			Body:        "Check hunk.",
+		},
+	})).code)
+
+	// Invalid anchor field checks across FileLines, FileQuote, Artifact, and ChatMessage.
+	invalidAnchorCases := map[string]*leapmuxv1.ReviewCommentAnchor{
+		"file_lines empty path": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{WorkingDir: scratchDir, StartLine: 1, EndLine: 1},
+			},
+		},
+		"file_lines missing working_dir": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{FilePath: "notes.txt", StartLine: 1, EndLine: 1},
+			},
+		},
+		"file_lines start line 0": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{FilePath: "notes.txt", WorkingDir: scratchDir, StartLine: 0, EndLine: 2},
+			},
+		},
+		"file_lines reversed range": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{FilePath: "notes.txt", WorkingDir: scratchDir, StartLine: 5, EndLine: 2},
+			},
+		},
+		"file_lines null in file_path": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{FilePath: "no\x00tes.txt", WorkingDir: scratchDir, StartLine: 1, EndLine: 1},
+			},
+		},
+		"file_quote empty path": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{WorkingDir: scratchDir, QuoteExact: "hello"},
+			},
+		},
+		"file_quote missing working_dir": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", QuoteExact: "hello"},
+			},
+		},
+		"file_quote empty quote_exact": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", WorkingDir: scratchDir, StartLine: 1, EndLine: 1},
+			},
+		},
+		"file_quote unpaired start line": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", WorkingDir: scratchDir, QuoteExact: "hello", StartLine: 2, EndLine: 0},
+			},
+		},
+		"file_quote unpaired end line": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", WorkingDir: scratchDir, QuoteExact: "hello", StartLine: 0, EndLine: 2},
+			},
+		},
+		"file_quote reversed lines": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", WorkingDir: scratchDir, QuoteExact: "hello", StartLine: 4, EndLine: 2},
+			},
+		},
+		"file_quote null in quote_exact": {
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{FilePath: "guide.md", WorkingDir: scratchDir, QuoteExact: "he\x00llo"},
+			},
+		},
+		"artifact missing id": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactRevisionId: "rev-1", ArtifactOrdinal: 1, ArtifactTitle: "Spec"},
+			},
+		},
+		"artifact missing revision_id": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactId: "art-1", ArtifactOrdinal: 1, ArtifactTitle: "Spec"},
+			},
+		},
+		"artifact missing title": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactId: "art-1", ArtifactRevisionId: "rev-1", ArtifactOrdinal: 1},
+			},
+		},
+		"artifact ordinal 0": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactId: "art-1", ArtifactRevisionId: "rev-1", ArtifactOrdinal: 0, ArtifactTitle: "Spec"},
+			},
+		},
+		"artifact ordinal negative": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactId: "art-1", ArtifactRevisionId: "rev-1", ArtifactOrdinal: -1, ArtifactTitle: "Spec"},
+			},
+		},
+		"artifact null in title": {
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{ArtifactId: "art-1", ArtifactRevisionId: "rev-1", ArtifactOrdinal: 1, ArtifactTitle: "Sp\x00ec"},
+			},
+		},
+		"chat_message missing agent_id": {
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentTitle: "Claude", MessageSeq: 1},
+			},
+		},
+		"chat_message missing agent_title": {
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "a1", MessageSeq: 1},
+			},
+		},
+		"chat_message seq 0": {
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "a1", AgentTitle: "Claude", MessageSeq: 0},
+			},
+		},
+		"chat_message seq negative": {
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "a1", AgentTitle: "Claude", MessageSeq: -2},
+			},
+		},
+		"chat_message null in agent_title": {
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "a1", AgentTitle: "Cla\x00ude", MessageSeq: 1},
+			},
+		},
+	}
+	for name, anchor := range invalidAnchorCases {
+		resp := saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+			Comment: &leapmuxv1.ReviewDraftComment{
+				WorkspaceId: "ws-1",
+				Anchor:      anchor,
+				Body:        "Invalid anchor.",
+			},
+		})
+		assert.Equal(t, codeInvalidArgument, f.refusal(resp).code, name)
+	}
+
+	// Single-draft save byte-budget rejection: raw body + attachments fits 10 MiB,
+	// but compiled reviewMessage(..., WorstCasePart) + attachments exceeds 10 MiB.
+	edgeBody := "Check this."
+	edgeAttSize := contracts.MaxAgentInputItemBytes - len(edgeBody) - 10
+	edgeAttData := bytes.Repeat([]byte("z"), edgeAttSize)
+	edgeCandidate := &leapmuxv1.ReviewDraftComment{
+		Id:          "candidate",
+		WorkspaceId: "ws-budget",
+		Anchor:      chatDraft.GetAnchor(),
+		Body:        edgeBody,
+		Attachments: []*leapmuxv1.ReviewDraftAttachment{
+			{Filename: "near-limit.bin", MimeType: "application/octet-stream", SizeBytes: int64(edgeAttSize)},
+		},
+	}
+	require.LessOrEqual(t, len(edgeBody)+edgeAttSize, contracts.MaxAgentInputItemBytes)
+	require.Greater(t, len(reviewmessage.FormatMessage([]*leapmuxv1.ReviewDraftComment{edgeCandidate}, reviewmessage.WorstCasePart))+edgeAttSize, contracts.MaxAgentInputItemBytes)
+	assert.Equal(t, codeInvalidArgument, f.refusal(saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-budget",
+			Anchor:      chatDraft.GetAnchor(),
+			Body:        edgeBody,
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "near-limit.bin", MimeType: "application/octet-stream", Data: edgeAttData},
+			},
+		},
+	})).code)
+
+	// Single-draft save with > 100 attachments is rejected.
+	tooManyAtts := make([]*leapmuxv1.ReviewDraftAttachment, contracts.MaxAgentInputAttachmentsPerItem+1)
+	for i := range tooManyAtts {
+		tooManyAtts[i] = &leapmuxv1.ReviewDraftAttachment{
+			Filename: fmt.Sprintf("f-%d.txt", i),
+			MimeType: "text/plain",
+			Data:     []byte("x"),
+		}
+	}
+	assert.Equal(t, codeInvalidArgument, f.refusal(saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-budget",
+			Anchor:      chatDraft.GetAnchor(),
+			Body:        "Too many attachments.",
+			Attachments: tooManyAtts,
+		},
+	})).code)
+
+	// Edit budget rejection: keeping 8 MiB and adding 5 MiB (> 10 MiB) returns InvalidArgument
+	// and leaves the existing draft and its attachment completely unchanged.
+	eightMiB := bytes.Repeat([]byte("8"), 8*1024*1024)
+	fiveMiB := bytes.Repeat([]byte("5"), 5*1024*1024)
+	budgetDraft := decodeResponse(t, saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-budget",
+			Anchor:      chatDraft.GetAnchor(),
+			Body:        "Original 8 MiB draft.",
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "eight.bin", MimeType: "application/octet-stream", Data: eightMiB},
+			},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	require.Len(t, budgetDraft.GetAttachments(), 1)
+	keptAttID := budgetDraft.GetAttachments()[0].GetId()
+
+	assert.Equal(t, codeInvalidArgument, f.refusal(saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		KeepAttachmentIds: []string{keptAttID},
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          budgetDraft.GetId(),
+			WorkspaceId: "ws-budget",
+			Anchor:      chatDraft.GetAnchor(),
+			Body:        "Oversized edit.",
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "five.bin", MimeType: "application/octet-stream", Data: fiveMiB},
+			},
+		},
+	})).code)
+
+	// Edit keeping 1 attachment and adding 100 more (> 100) also fails without mutating the draft.
+	hundredAtts := make([]*leapmuxv1.ReviewDraftAttachment, contracts.MaxAgentInputAttachmentsPerItem)
+	for i := range hundredAtts {
+		hundredAtts[i] = &leapmuxv1.ReviewDraftAttachment{
+			Filename: fmt.Sprintf("extra-%d.txt", i),
+			MimeType: "text/plain",
+			Data:     []byte("y"),
+		}
+	}
+	assert.Equal(t, codeInvalidArgument, f.refusal(saveWS(&leapmuxv1.SaveReviewDraftCommentRequest{
+		KeepAttachmentIds: []string{keptAttID},
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          budgetDraft.GetId(),
+			WorkspaceId: "ws-budget",
+			Anchor:      chatDraft.GetAnchor(),
+			Body:        "Too many attachments on edit.",
+			Attachments: hundredAtts,
+		},
+	})).code)
+
+	afterRejectedEdits := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, &leapmuxv1.ListReviewDraftCommentsRequest{
+		WorkspaceId: "ws-budget",
+	}), &leapmuxv1.ListReviewDraftCommentsResponse{}).GetComments()
+	require.Len(t, afterRejectedEdits, 1)
+	assert.Equal(t, "Original 8 MiB draft.", afterRejectedEdits[0].GetBody())
+	assert.EqualValues(t, 1, afterRejectedEdits[0].GetRevision())
+	require.Len(t, afterRejectedEdits[0].GetAttachments(), 1)
+	assert.Equal(t, keptAttID, afterRejectedEdits[0].GetAttachments()[0].GetId())
+	assert.EqualValues(t, len(eightMiB), afterRejectedEdits[0].GetAttachments()[0].GetSizeBytes())
+	unchangedAtt := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    budgetDraft.GetId(),
+		AttachmentId: keptAttID,
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, eightMiB, unchangedAtt.GetData())
+}
+
+func TestReviewDraftComments_ZeroByteAttachmentRoundTrip(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+
+	anchor := &leapmuxv1.ReviewCommentAnchor{
+		Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+			ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "agent-1", AgentTitle: "Claude", MessageSeq: 1},
+		},
+	}
+
+	// Create with a 0-byte attachment (proto3 marshals empty bytes as nil on the wire).
+	created := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-empty-att",
+			Anchor:      anchor,
+			Body:        "Empty file attached on create.",
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "empty-create.txt", MimeType: "text/plain", Data: []byte{}, SizeBytes: 0},
+			},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	require.Len(t, created.GetAttachments(), 1)
+	assert.Equal(t, "empty-create.txt", created.GetAttachments()[0].GetFilename())
+	assert.EqualValues(t, 0, created.GetAttachments()[0].GetSizeBytes())
+
+	gotCreatedAtt := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    created.GetId(),
+		AttachmentId: created.GetAttachments()[0].GetId(),
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, "empty-create.txt", gotCreatedAtt.GetFilename())
+	assert.Empty(t, gotCreatedAtt.GetData())
+	assert.EqualValues(t, 0, gotCreatedAtt.GetSizeBytes())
+
+	// Edit to keep the first 0-byte attachment and add a second 0-byte attachment.
+	edited := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		KeepAttachmentIds: []string{created.GetAttachments()[0].GetId()},
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          created.GetId(),
+			WorkspaceId: "ws-empty-att",
+			Anchor:      anchor,
+			Body:        "Empty file attached on edit.",
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "empty-edit.txt", MimeType: "text/plain", Data: nil, SizeBytes: 0},
+			},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	require.Len(t, edited.GetAttachments(), 2)
+	assert.Equal(t, "empty-create.txt", edited.GetAttachments()[0].GetFilename())
+	assert.Equal(t, "empty-edit.txt", edited.GetAttachments()[1].GetFilename())
+	assert.EqualValues(t, 0, edited.GetAttachments()[1].GetSizeBytes())
+
+	// Claim returns both 0-byte attachments cleanly.
+	claimed := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId: "ws-empty-att",
+		AgentId:     "agent-1",
+		Ids:         []string{created.GetId()},
+	}), &leapmuxv1.ClaimReviewDraftCommentsResponse{})
+	require.Len(t, claimed.GetComments(), 1)
+	require.Len(t, claimed.GetComments()[0].GetAttachments(), 2)
+	assert.Empty(t, claimed.GetComments()[0].GetAttachments()[0].GetData())
+	assert.Empty(t, claimed.GetComments()[0].GetAttachments()[1].GetData())
+	f.release(claimed.GetClaimId())
 }
 
 func TestListReviewDraftComments_WorkspaceUnionAndSecurity(t *testing.T) {
@@ -574,6 +889,197 @@ func TestListReviewDraftComments_WorkspaceUnionAndSecurity(t *testing.T) {
 		dispatchWithCaller(f.d, agentTabCaller("agent-1"), leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, req, w)
 		assert.Equal(t, testError{code: codePermissionDenied, message: msgReviewWorkspaceByAgent}, f.refusal(w), name)
 	}
+}
+
+func TestReviewDraftComments_SecurityAndDestructiveGuards(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.svc.HomeDir = filepath.Dir(f.repo)
+
+	ws1Draft := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1",
+			Anchor:      newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 1, 1),
+			Body:        "Owner ws-1 draft.",
+			Attachments: []*leapmuxv1.ReviewDraftAttachment{
+				{Filename: "secret.txt", MimeType: "text/plain", Data: []byte("private-bytes")},
+			},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	require.Len(t, ws1Draft.GetAttachments(), 1)
+	ws1AttID := ws1Draft.GetAttachments()[0].GetId()
+
+	ws2BranchDraft := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-2",
+			Anchor:      newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 1, 1),
+			Body:        "Owner ws-2 branch draft.",
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+
+	ws2ChatDraft := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-2",
+			Anchor: &leapmuxv1.ReviewCommentAnchor{
+				Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+					ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "agent-2", AgentTitle: "Codex", MessageSeq: 2},
+				},
+			},
+			Body: "Owner ws-2 chat draft.",
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+
+	// Cross-user RPC boundary: a second user caller is rejected with PermissionDenied on every RPC.
+	otherUser := userid.MustNew("user-2")
+	for name, tc := range map[string]struct {
+		method string
+		req    proto.Message
+	}{
+		"list workspace": {
+			method: leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure,
+			req:    &leapmuxv1.ListReviewDraftCommentsRequest{WorkspaceId: "ws-1", CheckoutPaths: []string{f.repo}},
+		},
+		"save create": {
+			method: leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure,
+			req: &leapmuxv1.SaveReviewDraftCommentRequest{
+				Comment: &leapmuxv1.ReviewDraftComment{
+					WorkspaceId: "ws-1",
+					Anchor:      ws2ChatDraft.GetAnchor(),
+					Body:        "Other user create.",
+				},
+			},
+		},
+		"save edit": {
+			method: leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure,
+			req: &leapmuxv1.SaveReviewDraftCommentRequest{
+				Comment: &leapmuxv1.ReviewDraftComment{
+					Id:          ws1Draft.GetId(),
+					WorkspaceId: "ws-1",
+					Anchor:      ws1Draft.GetAnchor(),
+					Body:        "Other user overwrite.",
+				},
+			},
+		},
+		"get attachment": {
+			method: leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,
+			req:    &leapmuxv1.GetReviewDraftAttachmentRequest{CommentId: ws1Draft.GetId(), AttachmentId: ws1AttID},
+		},
+		"claim": {
+			method: leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure,
+			req:    &leapmuxv1.ClaimReviewDraftCommentsRequest{WorkspaceId: "ws-1", AgentId: "agent-1", Ids: []string{ws1Draft.GetId()}},
+		},
+		"delete": {
+			method: leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure,
+			req:    &leapmuxv1.DeleteReviewDraftCommentsRequest{Ids: []string{ws1Draft.GetId()}},
+		},
+	} {
+		w := newTestWriter()
+		dispatchAs(f.d, otherUser, tc.method, tc.req, w)
+		assert.Equal(t, codePermissionDenied, f.refusal(w).code, name)
+	}
+
+	// Cross-user DB isolation: handler queries filter strictly by caller user_id.
+	otherCaller := channel.LocalAgentCaller(otherUser)
+	listW := newTestWriter()
+	f.svc.handleListReviewDraftComments(t.Context(), otherCaller, &leapmuxv1.ListReviewDraftCommentsRequest{
+		WorkspaceId:   "ws-1",
+		CheckoutPaths: []string{f.repo},
+	}, listW)
+	assert.Empty(t, decodeResponse(t, listW, &leapmuxv1.ListReviewDraftCommentsResponse{}).GetComments())
+
+	editW := newTestWriter()
+	f.svc.handleSaveReviewDraftComment(t.Context(), otherCaller, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          ws1Draft.GetId(),
+			WorkspaceId: "ws-1",
+			Anchor:      ws1Draft.GetAnchor(),
+			Body:        "Direct handler overwrite.",
+		},
+	}, editW)
+	assert.Equal(t, codeNotFound, f.refusal(editW).code)
+
+	attW := newTestWriter()
+	f.svc.handleGetReviewDraftAttachment(t.Context(), otherCaller, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    ws1Draft.GetId(),
+		AttachmentId: ws1AttID,
+	}, attW)
+	assert.Equal(t, codeNotFound, f.refusal(attW).code)
+
+	claimW := newTestWriter()
+	f.svc.handleClaimReviewDraftComments(t.Context(), otherCaller, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId:   "ws-1",
+		CheckoutPaths: []string{f.repo},
+		AgentId:       "agent-1",
+		Ids:           []string{ws1Draft.GetId()},
+	}, claimW)
+	assert.Equal(t, reviewDraftsGone, f.refusal(claimW))
+
+	delW := newTestWriter()
+	f.svc.handleDeleteReviewDraftComments(t.Context(), otherCaller, &leapmuxv1.DeleteReviewDraftCommentsRequest{
+		Ids: []string{ws1Draft.GetId()},
+	}, delW)
+	assert.Empty(t, delW.rejections())
+
+	// Owner's draft and attachment remain completely intact after all cross-user attempts.
+	ownerList := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, &leapmuxv1.ListReviewDraftCommentsRequest{
+		WorkspaceId: "ws-1",
+	}), &leapmuxv1.ListReviewDraftCommentsResponse{}).GetComments()
+	require.Len(t, ownerList, 1)
+	assert.Equal(t, "Owner ws-1 draft.", ownerList[0].GetBody())
+	ownerAtt := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    ws1Draft.GetId(),
+		AttachmentId: ws1AttID,
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, []byte("private-bytes"), ownerAtt.GetData())
+
+	// Cross-workspace claim refusal: claiming ws-2 drafts with WorkspaceId "ws-1" fails with Aborted
+	// even when checkout_paths includes the shared repo, and acquires no claim lock.
+	for name, targetID := range map[string]string{
+		"ws-2 branch draft": ws2BranchDraft.GetId(),
+		"ws-2 chat draft":   ws2ChatDraft.GetId(),
+	} {
+		crossClaim := f.call(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+			WorkspaceId:   "ws-1",
+			CheckoutPaths: []string{f.repo},
+			AgentId:       "agent-1",
+			Ids:           []string{targetID},
+		})
+		assert.Equal(t, reviewDraftsGone, f.refusal(crossClaim), name)
+	}
+	ws2Claim := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId: "ws-2",
+		AgentId:     "agent-2",
+		Ids:         []string{ws2BranchDraft.GetId(), ws2ChatDraft.GetId()},
+	}), &leapmuxv1.ClaimReviewDraftCommentsResponse{})
+	require.Len(t, ws2Claim.GetComments(), 2)
+	f.release(ws2Claim.GetClaimId())
+
+	// Destructive guard: deleting a claimed draft without its claim_id is refused and preserves attachments;
+	// deleting with the active claim_id succeeds and cascade-deletes attachments.
+	ws1Claim := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId: "ws-1",
+		AgentId:     "agent-1",
+		Ids:         []string{ws1Draft.GetId()},
+	}), &leapmuxv1.ClaimReviewDraftCommentsResponse{})
+	assert.Equal(t, reviewClaimed, f.refusal(f.remove("", ws1Draft.GetId())))
+	assert.Equal(t, reviewClaimed, f.refusal(f.remove("wrong-claim", ws1Draft.GetId())))
+
+	stillThere := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    ws1Draft.GetId(),
+		AttachmentId: ws1AttID,
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, []byte("private-bytes"), stillThere.GetData())
+
+	require.Empty(t, f.remove(ws1Claim.GetClaimId(), ws1Draft.GetId()).rejections())
+	assert.Empty(t, decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, &leapmuxv1.ListReviewDraftCommentsRequest{
+		WorkspaceId: "ws-1",
+	}), &leapmuxv1.ListReviewDraftCommentsResponse{}).GetComments())
+	assert.Equal(t, codeNotFound, f.refusal(f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    ws1Draft.GetId(),
+		AttachmentId: ws1AttID,
+	})).code, "deleting a comment cascade-deletes its attachments")
 }
 
 type rejectingClaimWriter struct {
@@ -834,18 +1340,39 @@ func TestClaimReviewDraftComments_GivesTheSameMessageTheSameInputIDs(t *testing.
 	assert.NotEqual(t, first, again("agent-1", 1, 2, one.GetId(), two.GetId()), "chunk part coordinates alter input IDs")
 	two.Body = "two, please"
 	decodeResponse(t, f.save(two), &leapmuxv1.SaveReviewDraftCommentResponse{})
-	assert.NotEqual(t, first, again("agent-1", 0, 0, one.GetId(), two.GetId()), "another text is another message")
+	afterBody := again("agent-1", 0, 0, one.GetId(), two.GetId())
+	assert.NotEqual(t, first, afterBody, "another text is another message")
 
-	// Attachment byte changes alter input_ids.
-	twoWithAtt := proto.CloneOf(two)
+	// Quoted hunk changes alter input_ids.
+	twoWithHunk := proto.CloneOf(two)
+	twoWithHunk.QuotedHunk = "+added line"
+	savedWithHunk := decodeResponse(t, f.save(twoWithHunk), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	afterHunk := again("agent-1", 0, 0, one.GetId(), savedWithHunk.GetId())
+	assert.NotEqual(t, afterBody, afterHunk, "different quoted_hunk produces different input IDs")
+
+	// Attachment byte, filename, and mime_type changes each alter input_ids.
+	twoWithAtt := proto.CloneOf(savedWithHunk)
 	twoWithAtt.Attachments = []*leapmuxv1.ReviewDraftAttachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("v1")}}
 	savedWithAtt := decodeResponse(t, f.save(twoWithAtt), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
 	withV1 := again("agent-1", 0, 0, one.GetId(), savedWithAtt.GetId())
+
 	twoWithAtt2 := proto.CloneOf(savedWithAtt)
 	twoWithAtt2.Attachments = []*leapmuxv1.ReviewDraftAttachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("v2")}}
-	decodeResponse(t, f.save(twoWithAtt2), &leapmuxv1.SaveReviewDraftCommentResponse{})
-	withV2 := again("agent-1", 0, 0, one.GetId(), savedWithAtt.GetId())
+	savedWithAtt2 := decodeResponse(t, f.save(twoWithAtt2), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	withV2 := again("agent-1", 0, 0, one.GetId(), savedWithAtt2.GetId())
 	assert.NotEqual(t, withV1, withV2, "different attachment bytes produce different input IDs")
+
+	twoWithRenamedAtt := proto.CloneOf(savedWithAtt2)
+	twoWithRenamedAtt.Attachments = []*leapmuxv1.ReviewDraftAttachment{{Filename: "renamed.txt", MimeType: "text/plain", Data: []byte("v2")}}
+	savedWithRenamedAtt := decodeResponse(t, f.save(twoWithRenamedAtt), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	withRenamed := again("agent-1", 0, 0, one.GetId(), savedWithRenamedAtt.GetId())
+	assert.NotEqual(t, withV2, withRenamed, "different attachment filename produces different input IDs")
+
+	twoWithMimeAtt := proto.CloneOf(savedWithRenamedAtt)
+	twoWithMimeAtt.Attachments = []*leapmuxv1.ReviewDraftAttachment{{Filename: "renamed.txt", MimeType: "text/markdown", Data: []byte("v2")}}
+	decodeResponse(t, f.save(twoWithMimeAtt), &leapmuxv1.SaveReviewDraftCommentResponse{})
+	withNewMime := again("agent-1", 0, 0, one.GetId(), savedWithRenamedAtt.GetId())
+	assert.NotEqual(t, withRenamed, withNewMime, "different attachment mime_type produces different input IDs")
 }
 
 func TestClaimReviewDraftComments_EndsByItself(t *testing.T) {
@@ -885,21 +1412,48 @@ func TestClaimReviewDraftComments_AfterARestart(t *testing.T) {
 }
 
 // If a claim expires and another device edits the draft before the original sender deletes it,
-// expected_revisions prevents the delayed delete from wiping out the newer revision.
+// expected_revisions prevents the delayed delete from wiping out the newer revision and its attachments.
 func TestDeleteReviewDraftComments_PreservesEditedDraftAfterClaimExpiry(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t)
-	one, two := f.draft("one"), f.draft("two")
+	one := decodeResponse(t, f.save(&leapmuxv1.ReviewDraftComment{
+		Anchor: newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 1, 1),
+		Body:   "one",
+		Attachments: []*leapmuxv1.ReviewDraftAttachment{
+			{Filename: "one-v1.txt", MimeType: "text/plain", Data: []byte("one-v1")},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	two := decodeResponse(t, f.save(&leapmuxv1.ReviewDraftComment{
+		Anchor: newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 2, 2),
+		Body:   "two",
+		Attachments: []*leapmuxv1.ReviewDraftAttachment{
+			{Filename: "two-v1.txt", MimeType: "text/plain", Data: []byte("two-v1")},
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
 	assert.EqualValues(t, 1, one.GetRevision())
 	assert.EqualValues(t, 1, two.GetRevision())
+	require.Len(t, one.GetAttachments(), 1)
+	require.Len(t, two.GetAttachments(), 1)
+	oneAtt1ID := one.GetAttachments()[0].GetId()
+	twoAtt1ID := two.GetAttachments()[0].GetId()
 
 	claim := f.claimed("agent-1", one.GetId(), two.GetId())
-	// Let the claim expire, then edit `one` to revision 2 while leaving `two` at revision 1.
+	// Let the claim expire, then edit `one` to revision 2 (keeping its attachment and adding a second)
+	// while leaving `two` at revision 1.
 	f.clock.Set(f.now.Add(reviewClaimDuration)).MustWait(t.Context())
 	edited := proto.CloneOf(one)
 	edited.Body = "edited after claim expiry"
-	saved := decodeResponse(t, f.save(edited), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+	edited.Attachments = []*leapmuxv1.ReviewDraftAttachment{
+		{Filename: "one-v2.txt", MimeType: "text/plain", Data: []byte("one-v2")},
+	}
+	saved := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path:              f.repo,
+		KeepAttachmentIds: []string{oneAtt1ID},
+		Comment:           edited,
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
 	require.EqualValues(t, 2, saved.GetRevision())
+	require.Len(t, saved.GetAttachments(), 2)
+	oneAtt2ID := saved.GetAttachments()[1].GetId()
 
 	delResp := f.call(leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, &leapmuxv1.DeleteReviewDraftCommentsRequest{
 		Ids:               []string{one.GetId(), two.GetId()},
@@ -913,6 +1467,23 @@ func TestDeleteReviewDraftComments_PreservesEditedDraftAfterClaimExpiry(t *testi
 	assert.Equal(t, one.GetId(), remaining[0].GetId())
 	assert.Equal(t, "edited after claim expiry", remaining[0].GetBody())
 	assert.EqualValues(t, 2, remaining[0].GetRevision())
+	require.Len(t, remaining[0].GetAttachments(), 2)
+
+	// Both attachments of the preserved draft remain downloadable; the deleted draft's attachment is gone.
+	gotOneAtt1 := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    one.GetId(),
+		AttachmentId: oneAtt1ID,
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, []byte("one-v1"), gotOneAtt1.GetData())
+	gotOneAtt2 := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    one.GetId(),
+		AttachmentId: oneAtt2ID,
+	}), &leapmuxv1.GetReviewDraftAttachmentResponse{}).GetAttachment()
+	assert.Equal(t, []byte("one-v2"), gotOneAtt2.GetData())
+	assert.Equal(t, codeNotFound, f.refusal(f.call(leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, &leapmuxv1.GetReviewDraftAttachmentRequest{
+		CommentId:    two.GetId(),
+		AttachmentId: twoAtt1ID,
+	})).code)
 }
 
 func TestClaimReviewDraftComments_Refusals(t *testing.T) {

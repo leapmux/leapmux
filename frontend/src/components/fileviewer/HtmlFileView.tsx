@@ -148,6 +148,7 @@ export function HtmlFileView(props: {
     void props.bytes
     void previewActive()
     setAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+    setPreviewMountVersion(0)
   })
 
   // Preview-mode navigation: switch immediately on pure line targets, wait for handle
@@ -266,7 +267,7 @@ export function HtmlFileView(props: {
               bytes={props.bytes}
               filePreview={props.filePreview}
               onStaticMount={(region) => {
-                setPreviewMountVersion(v => v + 1)
+                setPreviewMountVersion(v => (region ? v + 1 : 0))
                 props.onStaticMount?.(region)
               }}
               onFragmentNavigation={props.position?.cancelRestore}
@@ -282,6 +283,7 @@ export function HtmlFileView(props: {
               workerId={() => props.workerId ?? ''}
               comments={quoteDrafts}
               contentVersion={previewMountVersion}
+              contentReady={() => previewMountVersion() > 0}
               pendingTarget={() => props.pendingQuoteTarget}
               onSavePending={props.onSaveQuoteComment}
               onCancelPending={props.onCancelQuoteComment}

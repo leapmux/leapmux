@@ -445,7 +445,10 @@ describe('handleFileOpen', () => {
       fileViewMode: 'working',
     })
 
-    const registerPayload = vi.fn(async () => true)
+    const registerPayload = vi.fn(async (registration: Parameters<TabCreationCoordinator['registerPayload']>[0]) => {
+      registration.onCommitted?.({ tab: { tabId: 'file-2' } } as never, () => true)
+      return true
+    })
     const payload = usePayloadTabOpen({
       ...stores,
       creation: { registerPayload } as unknown as TabCreationCoordinator,
@@ -464,7 +467,7 @@ describe('handleFileOpen', () => {
       workingDir: '/repo',
       workspaceId,
       forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-staged' },
-    })
+    }, { lineRange: { startLine: 4, endLine: 7 } })
     expect(existingOk).toBe(true)
     expect(harness.submittedCommands.at(-1)?.kind).toEqual({
       case: 'setTabPresentation',
@@ -473,19 +476,224 @@ describe('handleFileOpen', () => {
         fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
       }),
     })
+    expect(stores.metadata.get('file-1')?.fileTarget).toMatchObject({ lineRange: { startLine: 4, endLine: 7 } })
 
     const newOk = await payload.handleFileOpen('/repo/other.ts', undefined, {
       workerId: 'w-1',
       workingDir: '/repo',
       workspaceId,
       forceModes: { fileViewMode: 'split-diff', fileDiffBase: 'merge-base-vs-working' },
-    })
+    }, { lineRange: { startLine: 10, endLine: 14 } })
     expect(newOk).toBe(true)
     expect(registerPayload).toHaveBeenCalledWith(expect.objectContaining({
-      presentation: expect.objectContaining({
-        fileViewMode: expect.any(Number),
-        fileDiffBase: expect.any(Number),
-      }),
+      presentation: {
+        fileViewMode: TabFileViewMode.SPLIT_DIFF,
+        fileDiffBase: TabFileDiffBase.MERGE_BASE_VS_WORKING,
+      },
     }))
+    expect(stores.metadata.get('file-2')?.fileTarget).toMatchObject({ lineRange: { startLine: 10, endLine: 14 } })
+  }))
+
+  it('preserves forceModes with a line target when merging into an in-flight pending open, with or without a target', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
+    const stores = createTestTabStores(workspaceId)
+    const opens: Array<{ registration: Parameters<TabCreationCoordinator['registerPayload']>[0], result: ReturnType<typeof deferred<boolean>> }> = []
+    const registerPayload = vi.fn((registration: Parameters<TabCreationCoordinator['registerPayload']>[0]) => {
+      const result = deferred<boolean>()
+      opens.push({ registration, result })
+      return result.promise
+    })
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({
+        workerId: 'w-1',
+        workingDir: '/repo',
+        homeDir: '/home/test',
+        gitToplevel: '/repo',
+      }),
+      diffView: () => 'unified',
+    })
+
+    // Case 1: targetless forceModes merge into a pending Working open (pre-commit + post-commit/pre-completion).
+    const first = payload.handleFileOpen('/repo/targetless.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+    })
+    const second = payload.handleFileOpen('/repo/targetless.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' },
+    })
+    expect(second).toBe(first)
+    expect(registerPayload).toHaveBeenCalledTimes(1)
+
+    opens[0]!.registration.onCommitted?.({ tab: { tabId: 'pending-1' } } as never, () => true)
+    expect(harness.submittedCommands).toHaveLength(1)
+    expect(harness.submittedCommands[0]?.kind).toEqual({
+      case: 'setTabPresentation',
+      value: expect.objectContaining({
+        tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'pending-1' }),
+        fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+        fileDiffBase: TabFileDiffBase.MERGE_BASE_VS_WORKING,
+      }),
+    })
+
+    // Post-commit, pre-completion targetless forceModes merge emits immediately.
+    void payload.handleFileOpen('/repo/targetless.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'split-diff', fileDiffBase: 'head-vs-staged' },
+    })
+    expect(harness.submittedCommands).toHaveLength(2)
+    expect(harness.submittedCommands[1]?.kind).toEqual({
+      case: 'setTabPresentation',
+      value: expect.objectContaining({
+        tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'pending-1' }),
+        fileViewMode: TabFileViewMode.SPLIT_DIFF,
+        fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
+      }),
+    })
+    opens[0]!.result.resolve(true)
+    await expect(first).resolves.toBe(true)
+
+    // Case 2: forceModes + line target merge into a pending Working open (and overrides an earlier non-forced switchToWorkingView).
+    const third = payload.handleFileOpen('/repo/with-target.ts', 'branch', {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+    })
+    // A non-forced target jump schedules switchToWorkingView.
+    void payload.handleFileOpen('/repo/with-target.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+    }, { lineRange: { startLine: 2, endLine: 2 } })
+    // A subsequent forced diff jump with a line range clears switchToWorkingView and records forcedModes.
+    void payload.handleFileOpen('/repo/with-target.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-working' },
+    }, { lineRange: { startLine: 12, endLine: 18 } })
+    expect(registerPayload).toHaveBeenCalledTimes(2)
+
+    opens[1]!.registration.onCommitted?.({ tab: { tabId: 'pending-2' } } as never, () => true)
+    expect(harness.submittedCommands).toHaveLength(3)
+    expect(harness.submittedCommands[2]?.kind).toEqual({
+      case: 'setTabPresentation',
+      value: expect.objectContaining({
+        tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'pending-2' }),
+        fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+        fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
+      }),
+    })
+    expect(stores.metadata.get('pending-2')?.fileTarget).toMatchObject({ lineRange: { startLine: 12, endLine: 18 } })
+    opens[1]!.result.resolve(true)
+    await expect(third).resolves.toBe(true)
+  }))
+
+  it('forwards forceModes to archived file previews and preserves forceModes with line targets on existing archived tabs', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
+    const publisher = createCanonicalTabPublisher(harness)
+    const stores = createTestTabStores(workspaceId, undefined, () => false)
+    publisher.publish(TabType.FILE, 'arch-file-1', {
+      workspaceId,
+      tileId: rootTileId,
+      workerId: 'w-1',
+      presentation: create(TabPresentationSchema, { fileViewMode: TabFileViewMode.WORKING }),
+    })
+    stores.metadata.patch('arch-file-1', { filePath: '/repo/existing.ts', workingDir: '/repo' })
+
+    const onArchivedPreview = vi.fn()
+    const registerPayload = vi.fn()
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({
+        workerId: 'w-1',
+        workingDir: '/repo',
+        homeDir: '/home/test',
+        gitToplevel: '/repo',
+      }),
+      diffView: () => 'unified',
+      isWorkspaceArchived: () => true,
+      onArchivedPreview,
+    })
+
+    // Existing archived tab with forceModes + target updates local metadata without CRDT mutation.
+    const existingOk = await payload.handleFileOpen('/repo/existing.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' },
+    }, { lineRange: { startLine: 5, endLine: 9 } })
+    expect(existingOk).toBe(true)
+    expect(harness.submittedCommands).toHaveLength(0)
+    expect(stores.metadata.get('arch-file-1')?.fileViewMode).toBe('unified-diff')
+    expect(stores.metadata.get('arch-file-1')?.fileDiffBase).toBe('merge-base-vs-working')
+    expect(stores.metadata.get('arch-file-1')?.fileTarget).toMatchObject({ lineRange: { startLine: 5, endLine: 9 } })
+
+    // Unopened file in an archived workspace forwards forceModes + navigationTarget to onArchivedPreview.
+    const previewOk = await payload.handleFileOpen('/repo/unopened.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'split-diff', fileDiffBase: 'head-vs-staged' },
+    }, { lineRange: { startLine: 20, endLine: 24 } })
+    expect(previewOk).toBe(true)
+    expect(registerPayload).not.toHaveBeenCalled()
+    expect(onArchivedPreview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: 'file',
+      workerId: 'w-1',
+      workspaceId,
+      filePath: '/repo/unopened.ts',
+      workingDir: '/repo',
+      forceModes: { fileViewMode: 'split-diff', fileDiffBase: 'head-vs-staged' },
+      navigationTarget: expect.objectContaining({ lineRange: { startLine: 20, endLine: 24 } }),
+    }))
+
+    // Pending archived open without onArchivedPreview still merges forceModes into local metadata on commit.
+    const archivedOpens: Array<{ registration: Parameters<TabCreationCoordinator['registerPayload']>[0], result: ReturnType<typeof deferred<boolean>> }> = []
+    const registerArchivedPayload = vi.fn((registration: Parameters<TabCreationCoordinator['registerPayload']>[0]) => {
+      const result = deferred<boolean>()
+      archivedOpens.push({ registration, result })
+      return result.promise
+    })
+    const archivedWithoutPreview = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload: registerArchivedPayload } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({
+        workerId: 'w-1',
+        workingDir: '/repo',
+        homeDir: '/home/test',
+        gitToplevel: '/repo',
+      }),
+      diffView: () => 'unified',
+      isWorkspaceArchived: () => true,
+    })
+    const pendingArchived = archivedWithoutPreview.handleFileOpen('/repo/pending-arch.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+    })
+    void archivedWithoutPreview.handleFileOpen('/repo/pending-arch.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-working' },
+    })
+    archivedOpens[0]!.registration.onCommitted?.({ tab: { tabId: 'arch-pending-1' } } as never, () => true)
+    expect(harness.submittedCommands).toHaveLength(0)
+    expect(stores.metadata.get('arch-pending-1')?.fileViewMode).toBe('unified-diff')
+    expect(stores.metadata.get('arch-pending-1')?.fileDiffBase).toBe('head-vs-working')
+    archivedOpens[0]!.result.resolve(true)
+    await expect(pendingArchived).resolves.toBe(true)
   }))
 })

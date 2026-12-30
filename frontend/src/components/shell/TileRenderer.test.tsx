@@ -28,7 +28,7 @@ import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode, GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -492,6 +492,7 @@ interface RenderRendererOptions {
   openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
   onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
   storageAccount?: () => StorageAccount | null
+  draftCommentJump?: Parameters<typeof createTileRenderer>[0]['draftCommentJump']
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -646,6 +647,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         isMobileLayout: options.isMobileLayout ?? (() => false),
         mobileOverlay: options.mobileOverlay ?? createMobileOverlayState(),
       },
+      ...(options.draftCommentJump
+        ? { draftCommentJump: options.draftCommentJump }
+        : {}),
       refs: {
         focusEditorRef: createImperativeRef(),
         getScrollStateRef: options.getScrollStateRef ?? createImperativeRef(),
@@ -6509,5 +6513,217 @@ describe('TileRenderer warm workspace isolation', () => {
     s.metadata.remove('a1')
     await waitFor(() => expect(document.querySelector('[data-testid="agent-editor-panel"]')).toBeNull())
     setActiveWsId(s.workspaceId)
+  })
+})
+
+describe('TileRenderer draft comment jump routing', () => {
+  it('routes file, artifact, and chat draftCommentJump intents only to matching panes and consumes them', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addFile('file-a', tileId)
+    s.addAgent('agent-a', tileId)
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-tab-1',
+      tileId,
+      position: 'p99',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('art-tab-1', {
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-1', revisionId: 'rev-1' },
+        source: { reference: { case: 'tabId', value: 'art-tab-1' } },
+      }),
+      hydrated: true,
+    })
+
+    type ActiveJump = ReturnType<NonNullable<Parameters<typeof createTileRenderer>[0]['draftCommentJump']>['active']>
+    const [activeJump, setActiveJump] = createSignal<ActiveJump>(undefined)
+    const onConsumed = vi.fn((nonce: number) => {
+      setActiveJump(prev => (prev?.nonce === nonce ? undefined : prev))
+    })
+
+    const jumpToMessage = vi.fn().mockResolvedValue('found')
+    const scrollApiReady = deferred<void>()
+    chatViewState.onScrollApiReady = (api) => {
+      chatViewState.props?.onScrollApiReady?.({ ...api, jumpToMessage })
+      scrollApiReady.resolve()
+    }
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, tileId, {
+      draftCommentJump: { active: activeJump, onConsumed },
+      onRenderer: (r) => { renderer = r },
+    })
+
+    // 1. File anchors (fileDiff, fileLines, fileQuote) route only when workerId and resolvedFilePath match.
+    s.selection.setActiveById(TabType.FILE, 'file-a')
+    await screen.findByTestId('file-viewer')
+    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+
+    const fileDiffComment = create(ReviewDraftCommentSchema, {
+      id: 'c-file-diff',
+      workspaceId: s.workspaceId,
+      body: 'Inspect diff hunk',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'file-a.ts',
+            workingDir: '/repo',
+            diffBase: 'merge-base-vs-working',
+            side: ReviewCommentSide.BOTH,
+            oldStartLine: 2,
+            oldEndLine: 2,
+            newStartLine: 2,
+            newEndLine: 3,
+          },
+        },
+      },
+    })
+    // Mismatched workerId is ignored.
+    setActiveJump({ workerId: 'other-worker', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 1 })
+    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    // Mismatched file path is ignored.
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/other.ts', comment: fileDiffComment, nonce: 2 })
+    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+    // Matching fileDiff routes and consumes.
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileDiffComment, nonce: 3 })
+    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileDiffComment, nonce: 3 })
+    fileViewerState.props!.onDraftCommentJumpConsumed!(3)
+    expect(onConsumed).toHaveBeenCalledWith(3)
+    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+
+    // fileLines and fileQuote also route to FileViewer.
+    const fileLinesComment = create(ReviewDraftCommentSchema, {
+      id: 'c-file-lines',
+      workspaceId: s.workspaceId,
+      body: 'Line note',
+      anchor: {
+        target: {
+          case: 'fileLines',
+          value: { filePath: 'file-a.ts', workingDir: '/repo', startLine: 5, endLine: 6 },
+        },
+      },
+    })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileLinesComment, nonce: 4 })
+    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileLinesComment, nonce: 4 })
+
+    const fileQuoteComment = create(ReviewDraftCommentSchema, {
+      id: 'c-file-quote',
+      workspaceId: s.workspaceId,
+      body: 'Prose note',
+      anchor: {
+        target: {
+          case: 'fileQuote',
+          value: { filePath: 'file-a.ts', workingDir: '/repo', quoteExact: 'hello' },
+        },
+      },
+    })
+    setActiveJump({ workerId: 'worker-1', resolvedFilePath: '/repo/file-a.ts', comment: fileQuoteComment, nonce: 5 })
+    expect(fileViewerState.props?.draftCommentJump).toEqual({ comment: fileQuoteComment, nonce: 5 })
+
+    // 2. Artifact anchor routes only when workerId, artifactId, and revisionId match.
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-tab-1')
+    await screen.findByTestId('artifact-reader')
+    expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
+    // File anchor does not route into ArtifactTabView.
+    expect(fileViewerState.props?.draftCommentJump?.nonce).toBe(5)
+
+    const artifactComment = create(ReviewDraftCommentSchema, {
+      id: 'c-art',
+      workspaceId: s.workspaceId,
+      body: 'Check table row',
+      anchor: {
+        target: {
+          case: 'artifact',
+          value: {
+            artifactId: 'art-1',
+            artifactRevisionId: 'rev-1',
+            artifactOrdinal: 1n,
+            artifactTitle: 'CSV table',
+            quoteExact: 'RetryAttempt',
+          },
+        },
+      },
+    })
+    // Mismatched revision is ignored.
+    setActiveJump({
+      workerId: 'worker-1',
+      comment: create(ReviewDraftCommentSchema, {
+        id: 'c-art-rev2',
+        workspaceId: s.workspaceId,
+        body: 'Check table row',
+        anchor: {
+          target: {
+            case: 'artifact',
+            value: {
+              artifactId: 'art-1',
+              artifactRevisionId: 'rev-2',
+              artifactOrdinal: 2n,
+              artifactTitle: 'CSV table',
+              quoteExact: 'RetryAttempt',
+            },
+          },
+        },
+      }),
+      nonce: 6,
+    })
+    expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
+    expect(fileViewerState.props?.draftCommentJump).toBeUndefined()
+
+    // Mismatched worker is ignored.
+    setActiveJump({ workerId: 'other-worker', comment: artifactComment, nonce: 7 })
+    expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
+
+    // Matching artifact routes and consumes.
+    setActiveJump({ workerId: 'worker-1', comment: artifactComment, nonce: 8 })
+    expect(artifactViewState.props?.focusedDraftCommentId).toBe('c-art')
+    artifactViewState.props!.onFocusedDraftCommentHandled!()
+    expect(onConsumed).toHaveBeenCalledWith(8)
+    expect(artifactViewState.props?.focusedDraftCommentId).toBeUndefined()
+
+    // 3. Chat anchor routes only when agentId matches, and jumpToAgentMessage delegates to ChatScrollApi.
+    s.selection.setActiveById(TabType.AGENT, 'agent-a')
+    await scrollApiReady.promise
+    expect(chatViewState.props?.focusedDraftCommentId).toBeUndefined()
+
+    const otherChatComment = create(ReviewDraftCommentSchema, {
+      id: 'c-chat-other',
+      workspaceId: s.workspaceId,
+      body: 'Wrong agent',
+      anchor: {
+        target: {
+          case: 'chatMessage',
+          value: { agentId: 'agent-b', agentTitle: 'Other', messageSeq: 3n, messageId: 'm-3', quoteExact: 'foo' },
+        },
+      },
+    })
+    setActiveJump({ workerId: 'worker-1', comment: otherChatComment, nonce: 9 })
+    expect(chatViewState.props?.focusedDraftCommentId).toBeUndefined()
+
+    const chatComment = create(ReviewDraftCommentSchema, {
+      id: 'c-chat-a',
+      workspaceId: s.workspaceId,
+      body: 'Clarify backoff',
+      anchor: {
+        target: {
+          case: 'chatMessage',
+          value: { agentId: 'agent-a', agentTitle: 'Agent', messageSeq: 7n, messageId: 'm-7', quoteExact: 'backoff' },
+        },
+      },
+    })
+    setActiveJump({ workerId: 'worker-1', comment: chatComment, nonce: 10 })
+    expect(chatViewState.props?.focusedDraftCommentId).toBe('c-chat-a')
+    chatViewState.props!.onFocusedDraftCommentHandled!()
+    expect(onConsumed).toHaveBeenCalledWith(10)
+    expect(chatViewState.props?.focusedDraftCommentId).toBeUndefined()
+
+    await expect(renderer.jumpToAgentMessage('agent-a', 7n, 'm-7')).resolves.toBe('found')
+    expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(7n, 'm-7')
+    await expect(renderer.jumpToAgentMessage('missing-agent', 7n, 'm-7')).resolves.toBe('missing')
   })
 })

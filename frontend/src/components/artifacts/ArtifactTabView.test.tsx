@@ -1,4 +1,5 @@
 import type { ArtifactAddress, GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -10,6 +11,7 @@ import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import * as toast from '~/components/common/Toast'
+import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
@@ -20,6 +22,7 @@ import {
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import { parseArtifactHtml, toPreviewTreePayload } from '~/lib/artifactHtmlParser'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
@@ -29,6 +32,7 @@ import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import * as systemInfo from '~/lib/systemInfo'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { fakeArtifactGroupWorker } from '~/test-support/artifactGroupTree'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
@@ -3441,5 +3445,391 @@ describe('ArtifactTabView floating table of contents', () => {
     view.unmount()
 
     expect(artifactFamilyViewState('worker-unmount', 'unmount-capture').scroll.preview?.outer.top).toBe(310)
+  })
+
+  it('re-resolves FloatingCommentOverlay anchors after async Markdown render in ArtifactTabView without ResizeObserver firing', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    installControllableResizeObserver()
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      writable: true,
+      value: () => [new DOMRect(16, 32, 110, 18)],
+    })
+    const pending = deferred<GetArtifactResponse>()
+    vi.spyOn(workerArtifact, 'getArtifact').mockReturnValue(pending.promise)
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-tab-md', revisionId: 'rev-tab-md' },
+      source: { reference: { case: 'tabId', value: 'viewer-md-overlay' } },
+    })
+    const comment = create(ReviewDraftCommentSchema, {
+      id: 'c-tab-md',
+      workspaceId: 'workspace',
+      body: 'Tighten latency SLO.',
+      quotedHunk: 'latency budget target',
+      anchor: {
+        target: {
+          case: 'artifact',
+          value: {
+            artifactId: 'art-tab-md',
+            artifactRevisionId: 'rev-tab-md',
+            artifactOrdinal: 1n,
+            artifactTitle: 'SLO Spec',
+            quoteExact: 'latency budget target',
+            quotePrefix: 'Keep the ',
+            quoteSuffix: ' below 50ms.',
+          },
+        },
+      },
+    })
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const addComment = vi.fn().mockResolvedValue(comment)
+    const [focusedCommentId, setFocusedCommentId] = createSignal<string | undefined>('c-tab-md')
+    const onFocusedHandled = vi.fn(() => setFocusedCommentId(undefined))
+    const fakeStore = {
+      draftsForArtifact: (workerId: string, artifactId: string, revisionId?: string) => (
+        workerId === 'worker-md-overlay' && artifactId === 'art-tab-md' && revisionId === 'rev-tab-md'
+          ? [{ workerId, comment }]
+          : []
+      ),
+      addComment,
+      reportOverlayAnchors,
+      clearOverlayAnchors,
+    } as unknown as DraftCommentsStore
+
+    try {
+      const view = render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={fakeStore}>
+            <ArtifactTabView
+              workerId="worker-md-overlay"
+              workspaceId="workspace"
+              address={address}
+              visible
+              onRevision={vi.fn()}
+              focusedDraftCommentId={focusedCommentId()}
+              onFocusedDraftCommentHandled={onFocusedHandled}
+              selectionDestination={() => ({
+                title: 'Agent',
+                insert: () => true,
+                formatSourcePath: p => p,
+              })}
+            />
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+
+      // Before body loads, focus is deferred and unresolved anchor is not reported moved.
+      expect(view.getByTestId('floating-comment-pin')).toBeInTheDocument()
+      expect(view.queryByTestId('floating-comment-rect')).toBeNull()
+      expect(onFocusedHandled).not.toHaveBeenCalled()
+      expect(reportOverlayAnchors).not.toHaveBeenCalled()
+
+      const mdBytes = new TextEncoder().encode('# SLO Spec\n\nKeep the latency budget target below 50ms.\n')
+      pending.resolve(create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: address.ref,
+            title: 'SLO Spec',
+            kind: ArtifactKind.MARKDOWN,
+            mediaType: 'text/markdown',
+            ordinal: 1n,
+            sourceSize: BigInt(mdBytes.length),
+          },
+          source: address.source,
+        },
+        chunk: mdBytes,
+        totalSize: BigInt(mdBytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(view.getByTestId('floating-comment-rect')).toBeInTheDocument()
+        expect(onFocusedHandled).toHaveBeenCalledOnce()
+      })
+
+      // Emits data-artifact-id on the reader section and reports matched anchor.
+      const readerSection = view.getByRole('region', { name: 'SLO Spec' })
+      expect(readerSection).toHaveAttribute('data-artifact-id', 'art-tab-md')
+      expect(readerSection).toHaveAttribute('data-artifact-revision', 'rev-tab-md')
+      const lastStates = reportOverlayAnchors.mock.calls.at(-1)?.[1] as ReadonlyMap<string, boolean> | undefined
+      expect(lastStates?.get('c-tab-md')).toBe(false)
+
+      // Dismiss the focused popover, then select text to verify SelectionCommentContext opens a new artifact comment popover.
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByTestId('floating-comment-popover')).toBeNull()
+      const paragraph = view.getByText(/Keep the latency budget target below 50ms\./)
+      selectArtifactText(paragraph)
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+      expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
+      expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
+
+      // Closing composer and switching to Source view bumps contentVersion and keeps the quote resolved.
+      fireEvent.click(screen.getByTestId('floating-comment-close'))
+      fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+      await waitFor(() => {
+        expect(view.container.querySelector('pre')).not.toBeNull()
+        expect(view.getByTestId('floating-comment-rect')).toBeInTheDocument()
+      })
+      view.unmount()
+    }
+    finally {
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
+
+  it('keeps HTML artifact FloatingCommentOverlay not ready when tab becomes hidden so valid anchors are not reported moved', async () => {
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      writable: true,
+      value: () => [new DOMRect(16, 32, 110, 18)],
+    })
+    const htmlBytes = new TextEncoder().encode('<!doctype html><html><body><p>Important HTML target text.</p></body></html>')
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-tab-html', revisionId: 'rev-tab-html' },
+      source: { reference: { case: 'tabId', value: 'viewer-html-overlay' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'HTML Spec',
+          kind: ArtifactKind.HTML,
+          mediaType: 'text/html',
+          ordinal: 1n,
+          sourceSize: BigInt(htmlBytes.length),
+        },
+        source: address.source,
+      },
+      chunk: htmlBytes,
+      totalSize: BigInt(htmlBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+    vi.spyOn(artifactHtmlWorker, 'createArtifactHtmlWorkerClient').mockImplementation((_, _generation, markup, _reducedMotion, callbacks) => {
+      queueMicrotask(() => {
+        callbacks.onTree(toPreviewTreePayload(parseArtifactHtml(markup)))
+        callbacks.onReady()
+      })
+      return { start: vi.fn(), input: vi.fn(), motion: vi.fn(), dispose: vi.fn() }
+    })
+
+    const comment = create(ReviewDraftCommentSchema, {
+      id: 'c-tab-html',
+      workspaceId: 'workspace',
+      body: 'Check HTML quote.',
+      quotedHunk: 'HTML target text',
+      anchor: {
+        target: {
+          case: 'artifact',
+          value: {
+            artifactId: 'art-tab-html',
+            artifactRevisionId: 'rev-tab-html',
+            artifactOrdinal: 1n,
+            artifactTitle: 'HTML Spec',
+            quoteExact: 'HTML target text',
+            quotePrefix: 'Important ',
+            quoteSuffix: '.',
+          },
+        },
+      },
+    })
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const [visible, setVisible] = createSignal(true)
+    const fakeStore = {
+      draftsForArtifact: (workerId: string, artifactId: string, revisionId?: string) => (
+        workerId === 'worker-html-overlay' && artifactId === 'art-tab-html' && revisionId === 'rev-tab-html'
+          ? [{ workerId, comment }]
+          : []
+      ),
+      addComment: vi.fn(),
+      reportOverlayAnchors,
+      clearOverlayAnchors,
+    } as unknown as DraftCommentsStore
+
+    try {
+      const view = render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={fakeStore}>
+            <ArtifactTabView
+              workerId="worker-html-overlay"
+              workspaceId="workspace"
+              address={address}
+              visible={visible()}
+              onRevision={vi.fn()}
+            />
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+      await waitFor(() => {
+        const last = reportOverlayAnchors.mock.calls.at(-1)?.[1] as ReadonlyMap<string, boolean> | undefined
+        expect(last?.get('c-tab-html')).toBe(false)
+      })
+
+      reportOverlayAnchors.mockClear()
+      clearOverlayAnchors.mockClear()
+      setVisible(false)
+      await settleWorkerReplies()
+
+      // Hiding the HTML tab unmounts its ShadowRoot preview; it must clear anchor state rather than reporting moved=true.
+      for (const call of reportOverlayAnchors.mock.calls) {
+        const states = call[1] as ReadonlyMap<string, boolean>
+        expect(states.get('c-tab-html')).not.toBe(true)
+      }
+      expect(clearOverlayAnchors).toHaveBeenCalled()
+      view.unmount()
+    }
+    finally {
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    }
+  })
+
+  it('does not strand markdownApplied at false on identical-text reload or compact-breakpoint resize', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    installControllableResizeObserver()
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      writable: true,
+      value: () => [new DOMRect(16, 32, 110, 18)],
+    })
+    const mdBytes = new TextEncoder().encode('# Identical Spec\n\nStable body text.\n')
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-same-md', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'viewer-same-md' } },
+    })
+    const rev2 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-same-md', revisionId: 'rev-2' },
+      source: { reference: { case: 'tabId', value: 'viewer-same-md' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_w, req) => {
+      const ref = req.address?.ref ?? rev1.ref
+      const ordinal = ref?.revisionId === 'rev-2' ? 2n : 1n
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref,
+            title: 'Identical Spec',
+            kind: ArtifactKind.MARKDOWN,
+            mediaType: 'text/markdown',
+            ordinal,
+            sourceSize: BigInt(mdBytes.length),
+          },
+          source: req.address?.source ?? rev1.source,
+        },
+        chunk: mdBytes,
+        totalSize: BigInt(mdBytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    const commentRev1 = create(ReviewDraftCommentSchema, {
+      id: 'c-same-md-1',
+      workspaceId: 'workspace',
+      body: 'Missing quote on rev 1.',
+      quotedHunk: 'nonexistent phrase',
+      anchor: {
+        target: {
+          case: 'artifact',
+          value: {
+            artifactId: 'art-same-md',
+            artifactRevisionId: 'rev-1',
+            artifactOrdinal: 1n,
+            artifactTitle: 'Identical Spec',
+            quoteExact: 'nonexistent phrase',
+            quotePrefix: '',
+            quoteSuffix: '',
+          },
+        },
+      },
+    })
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const [address, setAddress] = createSignal(rev1)
+    const [comments, setComments] = createSignal<readonly { workerId: string, comment: typeof commentRev1 }[]>([])
+    const fakeStore = {
+      draftsForArtifact: (workerId: string, artifactId: string, revisionId?: string) => (
+        workerId === 'worker-same-md' && artifactId === 'art-same-md' && revisionId === 'rev-1'
+          ? comments()
+          : []
+      ),
+      addComment: vi.fn(),
+      reportOverlayAnchors,
+      clearOverlayAnchors,
+    } as unknown as DraftCommentsStore
+
+    try {
+      const view = render(() => (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={fakeStore}>
+            <ArtifactTabView
+              workerId="worker-same-md"
+              workspaceId="workspace"
+              address={address()}
+              visible
+              onRevision={vi.fn()}
+            />
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      ))
+      await screen.findByRole('heading', { name: 'Identical Spec' })
+      await settleWorkerReplies()
+
+      // Switch to rev-2 then reload rev-1 with identical Markdown text, and resize across the compact breakpoint (640px).
+      setAddress(rev2)
+      await settleWorkerReplies()
+      setAddress(create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-same-md', revisionId: 'rev-1' },
+        source: { reference: { case: 'tabId', value: 'viewer-same-md-reload' } },
+      }))
+      await settleWorkerReplies()
+
+      const pane = view.getByRole('region', { name: 'Identical Spec' })
+      await stubElementBoxAndResize(pane, { width: 800 })
+      setComments([{ workerId: 'worker-same-md', comment: commentRev1 }])
+      await waitFor(() => {
+        const last = reportOverlayAnchors.mock.calls.at(-1)?.[1] as ReadonlyMap<string, boolean> | undefined
+        expect(last?.get('c-same-md-1')).toBe(true)
+      })
+
+      // Crossing the compact breakpoint recomputes viewOptions() without changing the active view mode;
+      // markdownApplied must remain true so FloatingCommentOverlay does not clear anchor states.
+      clearOverlayAnchors.mockClear()
+      reportOverlayAnchors.mockClear()
+      await stubElementBoxAndResize(pane, { width: 500 })
+      await settleWorkerReplies()
+      expect(clearOverlayAnchors).not.toHaveBeenCalled()
+      await stubElementBoxAndResize(pane, { width: 800 })
+      await settleWorkerReplies()
+      expect(clearOverlayAnchors).not.toHaveBeenCalled()
+      view.unmount()
+    }
+    finally {
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      globalThis.ResizeObserver = originalObserver
+    }
   })
 })

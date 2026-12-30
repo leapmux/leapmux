@@ -466,8 +466,11 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     return paths.map((relPath) => {
       const fullPath = join([root, relPath], props.flavor)
       const existing = props.gitStatusStore.getFileStatus(fullPath)
-      if (existing)
-        return existing
+      if (existing) {
+        return existing.path === relPath
+          ? existing
+          : create(GitFileStatusEntrySchema, { ...existing, path: relPath })
+      }
       return create(GitFileStatusEntrySchema, {
         path: relPath,
         stagedStatus: GitFileStatusCode.UNSPECIFIED,

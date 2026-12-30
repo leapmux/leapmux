@@ -175,23 +175,23 @@ export function VersionDiffView(props: {
       comments={diffDraftsBySlot().map.get(slotName) ?? []}
       highlightedCommentId={props.highlightedCommentId}
       disabled={props.commentsDisabled}
-      composer={
-        props.activeComposer && diffDraftsBySlot().composerSlot === slotName
-          ? (
-              <InlineNewCommentCard
-                target={props.activeComposer.target}
-                value={props.activeComposer.value}
-                onChange={props.activeComposer.onChange}
-                attachments={props.activeComposer.attachments}
-                onAttachmentsChange={props.activeComposer.onAttachmentsChange}
-                submitting={props.activeComposer.submitting}
-                error={props.activeComposer.error}
-                onSubmit={props.activeComposer.onSubmit}
-                onCancel={props.activeComposer.onCancel}
-              />
-            )
-          : undefined
-      }
+      composer={(
+        <Show when={diffDraftsBySlot().composerSlot === slotName ? props.activeComposer : undefined}>
+          {active => (
+            <InlineNewCommentCard
+              target={active().target}
+              value={active().value}
+              onChange={active().onChange}
+              attachments={active().attachments}
+              onAttachmentsChange={active().onAttachmentsChange}
+              submitting={active().submitting}
+              error={active().error}
+              onSubmit={active().onSubmit}
+              onCancel={active().onCancel}
+            />
+          )}
+        </Show>
+      )}
     />
   )
 

@@ -897,7 +897,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const currentFileAnchorPaths = () => {
     const absPath = filePathValue()
-    const checkout = props.rootPath ?? props.selectionCheckout ?? ''
+    const checkout = props.selectionCheckout ?? props.rootPath ?? ''
     if (props.review && checkout) {
       const rel = relativeUnder(absPath, checkout, flavor())
       if (rel !== null) {
@@ -1083,6 +1083,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
+  let lastFallbackToastNonce: number | undefined
   const pendingDraftCommentJump = createMemo(() => {
     const jump = props.draftCommentJump
     return jump && jump.nonce > lastConsumedJumpNonce()
@@ -1115,11 +1116,19 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           }
         }
         else {
-          if (diffBase() !== 'merge-base-vs-working') {
-            props.onFileDiffBaseChange?.('merge-base-vs-working')
+          if (lastFallbackToastNonce !== jump.nonce) {
+            lastFallbackToastNonce = jump.nonce
+            showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
           }
-          showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
+          if (diffBase() !== 'merge-base-vs-working' && props.onFileDiffBaseChange) {
+            props.onFileDiffBaseChange('merge-base-vs-working')
+            return
+          }
         }
+      }
+      else if (sinceReviewChosen()) {
+        setSinceReviewChosen(false)
+        return
       }
       if (!shownDiff() || gitModePending())
         return
@@ -1131,6 +1140,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       return
     }
     if (target.case === 'fileLines' || target.case === 'fileQuote') {
+      if (sinceReviewChosen()) {
+        setSinceReviewChosen(false)
+        return
+      }
       if (loading() || !content())
         return
       setHighlightedCommentId(jump.comment.id)
@@ -1706,7 +1719,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         <ReviewCommentsBar
           review={props.review}
           workerId={workerIdValue()}
-          workingDir={props.rootPath ?? props.selectionCheckout}
+          workingDir={props.selectionCheckout ?? props.rootPath}
           workspaceArchived={props.workspaceArchived}
           sinceLastReview={sinceReview()}
           onSinceLastReviewChange={setSinceReviewChosen}

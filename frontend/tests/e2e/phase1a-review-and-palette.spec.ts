@@ -16,7 +16,7 @@ import { bashToolCall, editToolCall, readToolCall, writeToolCall } from './helpe
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
-import { chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
+import { assistantBubbles, chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openAppAs, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
@@ -1027,7 +1027,40 @@ test('draws the same border on each side of an alert, a toast, and the active ta
   expect(failure.color).not.toBe(information.color)
 })
 
-test('manages universal draft comments with attachments across diff and chat from the Review Drawer on desktop and mobile', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+/** Select `text` inside `container` and save a draft comment through the floating comment popover. */
+async function selectTextAndComment(page: Page, container: Locator, text: string, body: string): Promise<void> {
+  await expect(container).toBeVisible()
+  await container.evaluate((el, target) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    let node = walker.nextNode()
+    while (node) {
+      const idx = (node.textContent ?? '').indexOf(target)
+      if (idx >= 0) {
+        const range = document.createRange()
+        range.setStart(node, idx)
+        range.setEnd(node, idx + target.length)
+        const sel = window.getSelection()!
+        sel.removeAllRanges()
+        sel.addRange(range)
+        break
+      }
+      node = walker.nextNode()
+    }
+  }, text)
+  const box = (await container.boundingBox())!
+  await page.mouse.up()
+  await container.dispatchEvent('mouseup', { clientX: box.x + Math.min(20, box.width / 2), clientY: box.y + box.height / 2 })
+  await page.getByTestId('comment-selection-button').click()
+  const form = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
+  await expect(form).toBeVisible()
+  const editor = form.locator('[contenteditable="true"]')
+  await editor.locator(':scope > :first-child').click()
+  await editor.fill(body)
+  await form.getByTestId('draft-comment-submit').click()
+  await expect(page.locator('[data-testid="floating-comment-popover"]')).toHaveCount(0)
+}
+
+test('manages universal draft comments with attachments across diff, artifact, and chat from the Review Drawer on desktop and mobile', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -1041,11 +1074,11 @@ test('manages universal draft comments with attachments across diff and chat fro
   const terminalId = (await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', repo, '--title', 'Build Shell']) as { id: string }).id
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
 
-  // Produce a real chat turn so we can anchor a comment on the chat transcript.
+  // Produce a real chat turn with prose + a CSV table so we can anchor comments on both Chat and an Artifact tab.
   await tabById(page, primaryAgentId).click()
   await sendScriptedMarkdownTurn(page, modelScript, {
     prompt: 'Summarize the retry strategy.',
-    answer: 'The worker retries three times with exponential backoff.',
+    answer: 'The worker retries three times with exponential backoff.\n\n```csv\nStage,Delay\nRetryAttempt,3000ms\n```',
   })
 
   // 1. Open src/app.ts in Branch diff and select across deletion + addition (mixed BOTH hunk), attaching a PNG + PDF.
@@ -1090,77 +1123,128 @@ test('manages universal draft comments with attachments across diff and chat fro
   await diffForm.getByTestId('draft-comment-submit').click()
   await expect(page.locator('[data-testid="inline-comment-card"]:visible')).toHaveCount(1)
   await expect(page.locator('[data-testid="inline-comment-card"]:visible')).toContainText('evidence.png')
+  await expect(page.locator('[data-testid="inline-comment-card"]:visible')).toContainText('spec.pdf')
 
-  // 2. Add a comment on the Chat transcript in Primary Agent.
+  // 2. Turn the CSV table into an Artifact tab and add a floating comment on its table cell.
   await tabById(page, primaryAgentId).click()
-  const assistantBubble = messageBubbles(page).filter({ hasText: 'exponential backoff' }).first()
+  const assistantBubble = assistantBubbles(page).filter({ hasText: 'exponential backoff' }).first()
   await expect(assistantBubble).toBeVisible()
-  await assistantBubble.evaluate((el) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    let node = walker.nextNode()
-    while (node) {
-      const idx = (node.textContent ?? '').indexOf('exponential backoff')
-      if (idx >= 0) {
-        const range = document.createRange()
-        range.setStart(node, idx)
-        range.setEnd(node, idx + 'exponential backoff'.length)
-        const sel = window.getSelection()!
-        sel.removeAllRanges()
-        sel.addRange(range)
-        break
-      }
-      node = walker.nextNode()
-    }
-  })
-  const bubbleBox = (await assistantBubble.boundingBox())!
-  await page.mouse.up()
-  await assistantBubble.dispatchEvent('mouseup', { clientX: bubbleBox.x + 20, clientY: bubbleBox.y + 10 })
-  await page.getByTestId('comment-selection-button').click()
-  const chatForm = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
-  await expect(chatForm).toBeVisible()
-  const chatEditor = chatForm.locator('[contenteditable="true"]')
-  await chatEditor.locator(':scope > :first-child').click()
-  await chatEditor.fill('Document the backoff ceiling.')
-  await chatForm.getByTestId('draft-comment-submit').click()
-  await expect(page.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
+  await assistantBubble.getByRole('button', { name: 'Turn into Artifact' }).click()
+  const artifactRegion = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
+  await expect(artifactRegion).toBeVisible()
+  const artifactCell = artifactRegion.getByRole('cell', { name: 'RetryAttempt' })
+  await selectTextAndComment(page, artifactCell, 'RetryAttempt', 'Cap retry delay at 2000ms.')
+  await expect(artifactRegion.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
 
-  // 3. Switch to the Terminal tab — Drafts pill stays accessible and opens the Review Drawer.
+  // 3. Return to Primary Agent and add a comment on the Chat transcript.
+  // Both the inline ArtifactOccurrence CSV table and the Chat message row render visible pins.
+  await tabById(page, primaryAgentId).click()
+  await selectTextAndComment(page, assistantBubble, 'exponential backoff', 'Document the backoff ceiling.')
+  await expect(assistantBubble.locator('[data-artifact-id] [data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
+  const assistantRow = page.locator('[data-chat-row-id]:visible').filter({ hasText: 'exponential backoff' }).first()
+  await expect(assistantRow.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(2)
+
+  // 4. Switch to the Terminal tab — Drafts pill stays accessible and opens the Review Drawer with all 3 comments.
   await tabById(page, terminalId).click()
   const titlebarPill = page.getByTestId('titlebar-drafts-pill')
-  await expect(titlebarPill).toContainText('2')
+  await expect(titlebarPill).toContainText('3')
   await titlebarPill.click()
   const drawer = page.getByTestId('draft-comments-drawer')
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(2)
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(3)
 
-  // Filter to Chat only, then back to All.
+  // Filter across Files, Artifacts, Chat, and back to All.
+  await drawer.getByRole('radio', { name: 'Files (1)' }).click()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(1)
+  await drawer.getByRole('radio', { name: 'Artifacts (1)' }).click()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(1)
   await drawer.getByRole('radio', { name: 'Chat (1)' }).click()
   await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(1)
-  await drawer.getByRole('radio', { name: 'All (2)' }).click()
-  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(2)
+  await drawer.getByRole('radio', { name: 'All (3)' }).click()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(3)
 
-  // Pin drawer and Jump to the file diff comment -> keeps drawer open while opening src/app.ts.
+  // Edit the Chat comment inline inside the Review Drawer and verify the edited body persists.
+  const chatCard = drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling.' })
+  await chatCard.getByTestId('draft-drawer-edit').click()
+  const editForm = drawer.getByTestId('draft-comment-editor-form')
+  await expect(editForm).toBeVisible()
+  const editEditor = editForm.locator('[contenteditable="true"]')
+  await editEditor.locator(':scope > :first-child').click()
+  await editEditor.fill('Document the backoff ceiling and jitter.')
+  await editForm.getByTestId('draft-comment-submit').click()
+  await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling and jitter.' })).toHaveCount(1)
+  await expect(drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling.' })).toHaveCount(0)
+
+  // Pin drawer and Jump across File, Artifact, and Chat tabs while keeping the drawer open.
   await drawer.getByTestId('draft-drawer-pin').click()
-  await drawer.getByTestId('draft-drawer-jump').first().click()
+  const fileCard = drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Why change b from 2 to 20?' })
+  await fileCard.getByTestId('draft-drawer-jump').click()
   await expect(drawer).toBeVisible()
   await expect(page.locator('[data-testid="file-viewer-content"]:visible')).toBeVisible()
+
+  const artifactCard = drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Cap retry delay at 2000ms.' })
+  await artifactCard.getByTestId('draft-drawer-jump').click()
+  await expect(drawer).toBeVisible()
+  await expect(artifactRegion).toBeVisible()
+  const artifactPopover = page.locator('[data-testid="floating-comment-popover"]:visible')
+  await expect(artifactPopover).toContainText('Cap retry delay at 2000ms.')
+  await artifactPopover.getByTestId('floating-comment-close').click()
+
+  const editedChatCard = drawer.getByTestId('draft-drawer-card').filter({ hasText: 'Document the backoff ceiling and jitter.' })
+  await editedChatCard.getByTestId('draft-drawer-jump').click()
+  await expect(drawer).toBeVisible()
+  await expect(tabById(page, primaryAgentId)).toHaveAttribute('aria-selected', 'true')
+  const chatPopover = page.locator('[data-testid="floating-comment-popover"]:visible')
+  await expect(chatPopover).toContainText('Document the backoff ceiling and jitter.')
+  await chatPopover.getByTestId('floating-comment-close').click()
+
   await drawer.getByTestId('draft-drawer-close').click()
   await expect(drawer).toHaveCount(0)
 
-  // 4. Switch to mobile viewport (390x844), open full-height Review Drawer from TabBar, verify overlay exclusion, pick Target Reviewer, and send.
+  // 5. Switch to mobile viewport (390x844), verify full overlay exclusion, trigger a mobile Jump, pick Target Reviewer, and send.
   await page.setViewportSize({ width: 390, height: 844 })
   const mobilePill = page.getByTestId('mobile-drafts-trigger-pill')
   await expect(mobilePill).toBeVisible()
-  await expect(mobilePill).toContainText('2')
+  await expect(mobilePill).toContainText('3')
+
+  // Opening the left drawer first, then tapping Drafts closes the left drawer and excludes right drawer and tab sheet.
+  await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
+  await expect(page.getByTestId('mobile-drawer-left')).not.toHaveAttribute('inert')
   await mobilePill.click()
   await expect(page.getByTestId('draft-comments-drawer')).toBeVisible()
+  await expect(page.getByTestId('mobile-drawer-left')).toHaveAttribute('inert')
   await expect(page.getByTestId('mobile-drawer-right')).toHaveAttribute('inert')
+  await expect(page.getByTestId('tab-sheet')).toHaveAttribute('inert')
+  await expect(page.getByTestId('tab-sheet-overlay')).toHaveCSS('pointer-events', 'none')
+  await expect(page.getByTestId('tab-chip')).toHaveAttribute('aria-expanded', 'false')
 
-  // Select Target Reviewer in the drawer's TargetAgentPicker.
+  // Toggling the tab sheet closes the drafts drawer, and toggling the right drawer closes the tab sheet.
+  await page.getByTestId('tab-chip').click()
+  await expect(page.getByTestId('tab-sheet')).not.toHaveAttribute('inert')
+  await expect(page.getByTestId('draft-comments-drawer')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Toggle Files' }).click()
+  await expect(page.getByTestId('mobile-drawer-right')).not.toHaveAttribute('inert')
+  await expect(page.getByTestId('tab-sheet')).toHaveAttribute('inert')
+  await expect(page.getByTestId('draft-comments-drawer')).toHaveCount(0)
+
+  // Re-open Drafts from mobile TabBar (closes right drawer) and Jump to the File diff comment.
+  await mobilePill.click()
+  const mobileDrawer = page.getByTestId('draft-comments-drawer')
+  await expect(mobileDrawer).toBeVisible()
+  await expect(page.getByTestId('mobile-drawer-left')).toHaveAttribute('inert')
+  await expect(page.getByTestId('mobile-drawer-right')).toHaveAttribute('inert')
+  await expect(page.getByTestId('tab-sheet')).toHaveAttribute('inert')
+  await mobileDrawer.getByTestId('draft-drawer-card').filter({ hasText: 'Why change b from 2 to 20?' }).getByTestId('draft-drawer-jump').click()
+  await expect(mobileDrawer).toHaveCount(0)
+  await expect(page.locator('[data-testid="file-viewer-content"]:visible')).toBeVisible()
+
+  // Re-open Drafts, select Target Reviewer in the drawer's TargetAgentPicker, and send all 3 comments.
+  await mobilePill.click()
+  await expect(mobileDrawer).toBeVisible()
   await page.getByTestId('draft-drawer-target-agent-trigger').click()
   await page.getByTestId(`target-agent-option-${secondaryAgentId}`).click()
 
-  await modelScript.queue({ text: 'Reviewed both comments and attachments.' })
+  await modelScript.queue({ text: 'Reviewed all three comments and attachments.' })
   await page.getByTestId('draft-drawer-send').click()
   await modelScript.waitForSteps()
 
@@ -1170,5 +1254,7 @@ test('manages universal draft comments with attachments across diff and chat fro
   await waitForAgentIdle(page)
   const sentBubble = messageBubbles(page).filter({ hasText: 'Why change b from 2 to 20?' })
   await expect(sentBubble).toHaveCount(1)
-  await expect(sentBubble).toContainText('Document the backoff ceiling.')
+  await expect(sentBubble).toContainText('Attachments: evidence.png, spec.pdf')
+  await expect(sentBubble).toContainText('Cap retry delay at 2000ms.')
+  await expect(sentBubble).toContainText('Document the backoff ceiling and jitter.')
 })

@@ -95,6 +95,30 @@ describe('MobileLayout', () => {
     expect(findSidebarPanel('right').hasAttribute('inert')).toBe(right)
   })
 
+  it('instantiates draftsDrawerElement only once when overlay is drafts', () => {
+    let mounts = 0
+    const CountingDrawer = () => {
+      mounts += 1
+      return <div data-testid="counting-drafts-drawer">drawer</div>
+    }
+    render(() => (
+      <MobileLayout
+        overlay="drafts"
+        tabBarHidden={false}
+        onCloseSheet={() => {}}
+        onSwipe={() => {}}
+        leftSidebarElement={<div data-testid="sidebar-left">left</div>}
+        rightSidebarElement={<div data-testid="sidebar-right">right</div>}
+        draftsDrawerElement={<CountingDrawer />}
+        tabBarElement={<div data-testid="tab-bar">tab-bar</div>}
+        tileContent={<div data-testid="tile-content">tiles</div>}
+        editorPanel={<div data-testid="editor-panel">editor</div>}
+      />
+    ))
+    expect(screen.getByTestId('counting-drafts-drawer')).toBeInTheDocument()
+    expect(mounts).toBe(1)
+  })
+
   it('renders the sheet scrim inert while closed and active when the sheet is open', () => {
     const closed = renderMobile({})
     expect(screen.getByTestId('tab-sheet-overlay')).not.toHaveClass(styles.sheetOverlayOpen)

@@ -14,6 +14,7 @@ import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/prot
 import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { ChannelError } from '~/lib/channelError'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { deferred } from '~/test-support/async'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeFileReview, reviewDraft } from '~/test-support/fileReview'
@@ -131,6 +132,7 @@ function makeDraftCommentsStore(initial: WorkspaceDraftComment[] = []) {
     setDrafts(prev => [...prev, { workerId, comment: created }])
     return created
   })
+  const resolvedTargetAgent = vi.fn(() => undefined)
   const store = {
     allDrafts: drafts,
     draftCount: () => drafts().length,
@@ -146,14 +148,14 @@ function makeDraftCommentsStore(initial: WorkspaceDraftComment[] = []) {
     writableAgents: () => [],
     selectedTargetAgentId: () => undefined,
     setSelectedTargetAgentId: vi.fn(),
-    resolvedTargetAgent: () => undefined,
+    resolvedTargetAgent,
     unsupportedAttachmentsFor: () => [],
     sending: () => false,
     sendDrafts: vi.fn(),
     refresh: vi.fn(),
     clearAll: vi.fn(),
   } as unknown as DraftCommentsStore
-  return { store, drafts, setDrafts, addComment }
+  return { store, drafts, setDrafts, addComment, resolvedTargetAgent }
 }
 
 async function renderViewer(init: {
@@ -162,6 +164,7 @@ async function renderViewer(init: {
   baseRef?: string
   filePath?: string
   rootPath?: string
+  selectionCheckout?: string
   workspaceArchived?: boolean
   fake?: ReturnType<typeof fakeFileReview>
   draftsStore?: ReturnType<typeof makeDraftCommentsStore>
@@ -183,6 +186,7 @@ async function renderViewer(init: {
       workerId="one"
       filePath={init.filePath ?? '/repo/notes.txt'}
       rootPath={init.rootPath ?? '/repo'}
+      selectionCheckout={init.selectionCheckout}
       workspaceArchived={init.workspaceArchived}
       fileViewMode={mode()}
       {...(diffBase() === undefined
@@ -214,7 +218,7 @@ async function renderViewer(init: {
       : renderBody()
   ))
   await shown()
-  return { ...view, mode, diffBase, setBaseRef, gone, text: () => composedTextContent(view.container) }
+  return { ...view, mode, setMode, diffBase, setBaseRef, gone, text: () => composedTextContent(view.container) }
 }
 
 /** Wait for the reads, and then for the diff of their answers. */
@@ -559,6 +563,56 @@ describe('a comment on selected lines', () => {
     expect(lastDiffComposer).toMatchObject({ target: { kind: 'file_diff', side } })
   })
 
+  it.each([
+    ReviewCommentSide.OLD,
+    ReviewCommentSide.BOTH,
+  ] as const)('accepts reviewed-vs-working diff comments on side %s and saves diffBase reviewed-vs-working', async (side) => {
+    const draftsStore = makeDraftCommentsStore()
+    await renderViewer({
+      fake: fakeFileReview({ state: 'changed', viewedBlob: REVIEWED }),
+      draftsStore,
+    })
+    fireEvent.click(button('Since Last Review'))
+    await shown()
+
+    const accepted = selection()?.start({
+      kind: 'file_diff',
+      side,
+      oldLines: { startLine: 1, endLine: 2 },
+      newLines: side === ReviewCommentSide.OLD ? undefined : { startLine: 1, endLine: 2 },
+      quotedHunk: '-reviewed\n+two',
+    })
+    expect(accepted).toBe(true)
+    expect(lastDiffComposer).toMatchObject({ target: { kind: 'file_diff', side } })
+
+    const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
+    composer.onSubmit('Check since last review.', [])
+    await tick()
+
+    expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
+      path: '/repo',
+      comment: expect.objectContaining({
+        anchor: {
+          target: {
+            case: 'fileDiff',
+            value: expect.objectContaining({
+              filePath: 'notes.txt',
+              workingDir: '/repo',
+              diffBase: 'reviewed-vs-working',
+              side,
+              oldStartLine: 1,
+              oldEndLine: 2,
+              newStartLine: side === ReviewCommentSide.OLD ? 0 : 1,
+              newEndLine: side === ReviewCommentSide.OLD ? 0 : 2,
+            }),
+          },
+        },
+        quotedHunk: '-reviewed\n+two',
+        body: 'Check since last review.',
+      }),
+    }))
+  })
+
   it('rejects comments when the workspace is archived', async () => {
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ draftsStore, workspaceArchived: true })
@@ -601,14 +655,200 @@ describe('a comment on selected lines', () => {
     expect(consumed).not.toHaveBeenCalled()
     expect(viewer.diffBase()).toBe('head-vs-working')
 
-    // Once marks settle with state !== 'changed', falls back to merge-base-vs-working and informs the user.
+    // Once marks settle with state !== 'changed', falls back to merge-base-vs-working and informs the user once.
     fake.setMarksSettled(true)
     await shown()
     expect(viewer.diffBase()).toBe('merge-base-vs-working')
-    expect(toast.showInfoToast).toHaveBeenCalledWith(
+    expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith(
       'This file has not changed since you last marked it viewed; showing branch diff instead.',
     )
     expect(consumed).toHaveBeenCalledWith(1)
+  })
+
+  it('emits the reviewed-vs-working fallback toast at most once per jump nonce while the fallback diff is still loading', async () => {
+    const fake = fakeFileReview({ state: 'unviewed', marksSettled: true })
+    const consumed = vi.fn()
+    const mergeBaseReply = deferred<ReturnType<typeof create<typeof ReadGitFileResponseSchema>>>()
+    const defaultGit = git.getMockImplementation()!
+    git.mockImplementation((workerId, request, options) => {
+      if (request.ref === GitFileRef.MERGE_BASE)
+        return mergeBaseReply.promise
+      return defaultGit(workerId, request, options)
+    })
+    const jumpComment = reviewDraft({
+      id: 'jump-rev-slow',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'notes.txt',
+            diffBase: 'reviewed-vs-working',
+            side: ReviewCommentSide.NEW,
+            oldStartLine: 0,
+            oldEndLine: 0,
+            newStartLine: 1,
+            newEndLine: 1,
+          },
+        },
+      },
+    })
+    const [jump, setJump] = createSignal({ comment: jumpComment, nonce: 1 })
+    await renderViewer({
+      mode: 'unified-diff',
+      diffBase: 'merge-base-vs-working',
+      fake,
+      draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
+      draftCommentJump: jump,
+      onDraftCommentJumpConsumed: consumed,
+    })
+
+    // While MERGE_BASE is still in flight, the jump waits and emits the fallback toast once.
+    expect(consumed).not.toHaveBeenCalled()
+    expect(toast.showInfoToast).toHaveBeenCalledTimes(1)
+
+    // Resolving the fallback diff re-runs the jump effect and completes without a duplicate toast.
+    mergeBaseReply.resolve(create(ReadGitFileResponseSchema, {
+      exists: true,
+      blobOid: String(GitFileRef.MERGE_BASE).repeat(40),
+      totalSize: BigInt('one\nbase\nthree\n'.length),
+      content: encode('one\nbase\nthree\n'),
+    }))
+    await shown()
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith(
+      'This file has not changed since you last marked it viewed; showing branch diff instead.',
+    )
+
+    // A later jump with a new nonce still emits the fallback toast once.
+    setJump({ comment: jumpComment, nonce: 2 })
+    await shown()
+    expect(consumed).toHaveBeenCalledTimes(2)
+    expect(consumed).toHaveBeenLastCalledWith(2)
+    expect(toast.showInfoToast).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the fallback merge-base-vs-working diff before consuming a reviewed-vs-working jump from head-vs-working', async () => {
+    const fake = fakeFileReview({ state: 'unviewed', marksSettled: false })
+    const consumed = vi.fn()
+    const mergeBaseReply = deferred<ReturnType<typeof create<typeof ReadGitFileResponseSchema>>>()
+    const defaultGit = git.getMockImplementation()!
+    git.mockImplementation((workerId, request, options) => {
+      if (request.ref === GitFileRef.MERGE_BASE)
+        return mergeBaseReply.promise
+      return defaultGit(workerId, request, options)
+    })
+    const jumpComment = reviewDraft({
+      id: 'jump-rev-switch',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'notes.txt',
+            diffBase: 'reviewed-vs-working',
+            side: ReviewCommentSide.NEW,
+            oldStartLine: 0,
+            oldEndLine: 0,
+            newStartLine: 1,
+            newEndLine: 1,
+          },
+        },
+      },
+    })
+    const [jump] = createSignal({ comment: jumpComment, nonce: 1 })
+    const viewer = await renderViewer({
+      mode: 'unified-diff',
+      diffBase: 'head-vs-working',
+      fake,
+      draftsStore: makeDraftCommentsStore([{ workerId: 'one', comment: jumpComment }]),
+      draftCommentJump: jump,
+      onDraftCommentJumpConsumed: consumed,
+    })
+
+    fake.setMarksSettled(true)
+    await tick()
+    expect(viewer.diffBase()).toBe('merge-base-vs-working')
+    expect(consumed).not.toHaveBeenCalled()
+    expect(toast.showInfoToast).toHaveBeenCalledTimes(1)
+
+    mergeBaseReply.resolve(create(ReadGitFileResponseSchema, {
+      exists: true,
+      blobOid: String(GitFileRef.MERGE_BASE).repeat(40),
+      totalSize: BigInt('one\nbase\nthree\n'.length),
+      content: encode('one\nbase\nthree\n'),
+    }))
+    await shown()
+    expect(consumed).toHaveBeenCalledExactlyOnceWith(1)
+    expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith(
+      'This file has not changed since you last marked it viewed; showing branch diff instead.',
+    )
+  })
+
+  it.each([
+    {
+      label: 'parent workspace rootPath',
+      rootPath: '/workspace',
+      selectionCheckout: '/workspace/repo',
+      filePath: '/workspace/repo/src/notes.txt',
+      expectedRepoPath: '/workspace/repo',
+      expectedFilePath: 'src/notes.txt',
+    },
+    {
+      label: 'subdirectory rootPath',
+      rootPath: '/repo/sub',
+      selectionCheckout: '/repo',
+      filePath: '/repo/notes.txt',
+      expectedRepoPath: '/repo',
+      expectedFilePath: 'notes.txt',
+    },
+  ])('prefers selectionCheckout over $label for anchor paths and ReviewCommentsBar workingDir', async ({
+    rootPath,
+    selectionCheckout,
+    filePath,
+    expectedRepoPath,
+    expectedFilePath,
+  }) => {
+    const draftsStore = makeDraftCommentsStore()
+    await renderViewer({
+      mode: 'unified-diff',
+      diffBase: 'merge-base-vs-working',
+      rootPath,
+      selectionCheckout,
+      filePath,
+      fake: fakeFileReview(),
+      draftsStore,
+    })
+
+    expect(draftsStore.resolvedTargetAgent).toHaveBeenCalledWith({
+      workerId: 'one',
+      workingDir: expectedRepoPath,
+    })
+
+    const accepted = selection()?.start({
+      kind: 'file_diff',
+      side: ReviewCommentSide.NEW,
+      newLines: { startLine: 2, endLine: 2 },
+      quotedHunk: '+two',
+    })
+    expect(accepted).toBe(true)
+    const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
+    composer.onSubmit('Verify repo-root-relative path.', [])
+    await tick()
+
+    expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
+      path: expectedRepoPath,
+      comment: expect.objectContaining({
+        anchor: {
+          target: {
+            case: 'fileDiff',
+            value: expect.objectContaining({
+              filePath: expectedFilePath,
+              workingDir: expectedRepoPath,
+            }),
+          },
+        },
+        body: 'Verify repo-root-relative path.',
+      }),
+    }))
   })
 
   it('waits for marksSettled() and activates Since Last Review when file is changed', async () => {
@@ -649,6 +889,80 @@ describe('a comment on selected lines', () => {
     expect(refsRead()).toContain(GitFileRef.REVIEWED)
     expect(viewer.text()).toContain('reviewed')
     expect(consumed).toHaveBeenCalledWith(2)
+  })
+
+  it('clears Since Last Review when jumping to a merge-base-vs-working or fileLines comment on the same file', async () => {
+    const fake = fakeFileReview({ state: 'changed', marksSettled: true })
+    const consumed = vi.fn()
+    const mergeBaseComment = reviewDraft({
+      id: 'jump-merge-base',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'notes.txt',
+            diffBase: 'merge-base-vs-working',
+            side: ReviewCommentSide.NEW,
+            oldStartLine: 0,
+            oldEndLine: 0,
+            newStartLine: 1,
+            newEndLine: 1,
+          },
+        },
+      },
+    })
+    const fileLinesComment = reviewDraft({
+      id: 'jump-file-lines',
+      anchor: {
+        target: {
+          case: 'fileLines',
+          value: {
+            filePath: 'notes.txt',
+            diffBase: 'working',
+            startLine: 1,
+            endLine: 2,
+          },
+        },
+      },
+    })
+    const [jump, setJump] = createSignal<{ comment: typeof mergeBaseComment, nonce: number } | undefined>(undefined)
+    const viewer = await renderViewer({
+      mode: 'unified-diff',
+      diffBase: 'merge-base-vs-working',
+      fake,
+      draftsStore: makeDraftCommentsStore([
+        { workerId: 'one', comment: mergeBaseComment },
+        { workerId: 'one', comment: fileLinesComment },
+      ]),
+      draftCommentJump: jump,
+      onDraftCommentJumpConsumed: consumed,
+    })
+
+    // Enter Since Last Review mode first.
+    fireEvent.click(screen.getByTestId('review-since-last'))
+    await shown()
+    expect(viewer.text()).toContain('reviewed')
+
+    // Jump to a merge-base-vs-working comment on the same file -> must leave Since Last Review and show merge-base diff.
+    setJump({ comment: mergeBaseComment, nonce: 10 })
+    await shown()
+    expect(viewer.text()).toContain('base')
+    expect(viewer.text()).not.toMatch(/\breviewed\b/)
+    expect(consumed).toHaveBeenCalledWith(10)
+
+    // Re-enter Since Last Review, then jump to a fileLines comment -> must clear Since Last Review too.
+    fireEvent.click(screen.getByTestId('review-since-last'))
+    await shown()
+    expect(viewer.text()).toContain('reviewed')
+    setJump({ comment: fileLinesComment, nonce: 11 })
+    viewer.setMode('working')
+    await shown()
+    expect(consumed).toHaveBeenCalledWith(11)
+    // Switching back to diff mode confirms Since Last Review was cleared instead of staying active.
+    viewer.setMode('unified-diff')
+    await shown()
+    expect(viewer.text()).toContain('base')
+    expect(viewer.text()).not.toMatch(/\breviewed\b/)
   })
 
   it('is absent without a review or DraftCommentsContext', async () => {

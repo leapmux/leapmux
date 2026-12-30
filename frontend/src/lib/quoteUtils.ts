@@ -623,10 +623,108 @@ function isSkippedNode(node: Node): boolean {
   return Boolean(el?.closest(SKIPPED_SELECTION_SELECTOR))
 }
 
+function extractRangeText(range: Range): string {
+  if (range.collapsed || isSkippedNode(range.commonAncestorContainer))
+    return ''
+  if (typeof range.cloneContents !== 'function')
+    return range.toString()
+  const fragment = range.cloneContents()
+  const doc = range.startContainer.ownerDocument ?? document
+  const walker = doc.createTreeWalker(fragment, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT
+    },
+  })
+  let out = ''
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+    out += node.textContent ?? ''
+  return out
+}
+
+function walkRootForRange(boundaryNode: Node, fallbackContainer: Node): Node {
+  const root = boundaryNode.getRootNode()
+  if (isShadowRoot(root))
+    return root
+  return fallbackContainer.getRootNode() === root
+    ? fallbackContainer
+    : root
+}
+
+function extractPrefixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0)
+    return ''
+  const doc = walkRoot.ownerDocument ?? document
+  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT
+    },
+  })
+  let prefix = ''
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    if (!text)
+      continue
+    if (node === range.startContainer) {
+      prefix += text.slice(0, range.startOffset)
+      break
+    }
+    if (range.comparePoint(node, 0) < 0) {
+      prefix += text
+      if (prefix.length > maxContextChars * 2)
+        prefix = prefix.slice(-maxContextChars * 2)
+    }
+    else {
+      break
+    }
+  }
+  return prefix.slice(-maxContextChars)
+}
+
+function extractSuffixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0)
+    return ''
+  const doc = walkRoot.ownerDocument ?? document
+  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT
+    },
+  })
+  let suffix = ''
+  let afterEnd = false
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    if (!text)
+      continue
+    if (!afterEnd) {
+      if (node === range.endContainer) {
+        suffix += text.slice(range.endOffset)
+        afterEnd = true
+      }
+      else if (range.comparePoint(node, 0) > 0) {
+        suffix += text
+        afterEnd = true
+      }
+    }
+    else {
+      suffix += text
+    }
+    if (afterEnd && suffix.length >= maxContextChars)
+      break
+  }
+  return suffix.slice(0, maxContextChars)
+}
+
 /**
  * Extracts exact selected text plus up to `maxContextChars` (default 64) of surrounding prefix
- * and suffix text within the same DOM root (Light DOM or open ShadowRoot), skipping
- * `[data-selection-skip]` subtrees so floating comment pins never pollute quote anchors.
+ * and suffix text from each endpoint's DOM root (Light DOM or open ShadowRoot), skipping
+ * `SKIPPED_SELECTION_SELECTOR` subtrees so floating comment pins and diff chrome never pollute
+ * quote anchors.
  */
 export function extractQuoteContextFromRanges(
   ranges: readonly Range[],
@@ -638,66 +736,14 @@ export function extractQuoteContextFromRanges(
   if (!first || !last)
     return { exact: '', prefix: '', suffix: '' }
 
-  const exact = ranges.map(r => r.toString()).join('\n').trim()
-  const root = first.startContainer.getRootNode()
-  const walkRoot: Node = (isShadowRoot(root) ? root : fallbackContainer)
-
-  const doc = walkRoot.ownerDocument ?? document
-  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return isSkippedNode(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-    },
-  })
-
-  let prefix = ''
-  let suffix = ''
-  let beforeStart = true
-  let afterEnd = false
-
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const text = node.textContent ?? ''
-    if (!text)
-      continue
-
-    if (beforeStart) {
-      if (node === first.startContainer) {
-        prefix += text.slice(0, first.startOffset)
-        beforeStart = false
-      }
-      else {
-        const cmp = first.comparePoint(node, 0)
-        if (cmp < 0) {
-          prefix += text
-          if (prefix.length > maxContextChars * 2)
-            prefix = prefix.slice(-maxContextChars * 2)
-        }
-        else {
-          beforeStart = false
-        }
-      }
-    }
-
-    if (!afterEnd) {
-      if (node === last.endContainer) {
-        suffix += text.slice(last.endOffset)
-        afterEnd = true
-      }
-      else if (last.comparePoint(node, 0) > 0) {
-        suffix += text
-        afterEnd = true
-      }
-    }
-    else {
-      suffix += text
-      if (suffix.length >= maxContextChars)
-        break
-    }
-  }
+  const exact = ranges.map(extractRangeText).filter(Boolean).join('\n').trim()
+  const prefixWalkRoot = walkRootForRange(first.startContainer, fallbackContainer)
+  const suffixWalkRoot = walkRootForRange(last.endContainer, fallbackContainer)
 
   return {
     exact,
-    prefix: prefix.slice(-maxContextChars),
-    suffix: suffix.slice(0, maxContextChars),
+    prefix: extractPrefixForRange(first, prefixWalkRoot, maxContextChars),
+    suffix: extractSuffixForRange(last, suffixWalkRoot, maxContextChars),
   }
 }
 

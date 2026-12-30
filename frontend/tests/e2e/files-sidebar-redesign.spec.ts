@@ -83,7 +83,16 @@ test.describe('Files sidebar redesign', () => {
     await page.getByTestId('files-filter-branch').click()
     await searchInput.fill('branch-only')
     await expect(treeRow(page, 'branch-only.ts')).toBeVisible()
-    await searchInput.fill('')
+    await expect(treeRow(page, 'alpha-staged.ts')).toHaveCount(0)
+    await searchInput.press('Escape')
+    await expect(searchInput).toHaveValue('')
+
+    await page.getByTestId('files-filter-changes').click()
+    await searchInput.fill('beta-unstaged')
+    await expect(treeRow(page, 'beta-unstaged.ts')).toBeVisible()
+    await expect(treeRow(page, 'alpha-staged.ts')).toHaveCount(0)
+    await searchInput.press('Escape')
+    await expect(searchInput).toHaveValue('')
 
     // 5. Unstaging all files hides the conditional All / Staged / Unstaged sub-filter.
     git(repo, ['reset', 'HEAD', 'src/alpha-staged.ts'])

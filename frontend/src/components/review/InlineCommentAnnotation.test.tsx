@@ -2,17 +2,21 @@ import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
   ReviewCommentSide,
   ReviewDraftAttachmentSchema,
   ReviewDraftCommentSchema,
 } from '~/generated/proto/leapmux/v1/git_pb'
+import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
+import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import {
   formatCommentRangeLabel,
   InlineCommentCard,
+  InlineCommentSlotGroup,
   InlineNewCommentCard,
 } from './InlineCommentAnnotation'
 
@@ -194,5 +198,86 @@ describe('InlineCommentAnnotation', () => {
 
     expect(screen.getByTestId('inline-comment-composer-range')).toHaveTextContent('Lines 12–14')
     expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
+  })
+
+  it('instantiates props.composer only once inside InlineCommentSlotGroup', () => {
+    let instantiations = 0
+    function TrackedComposer() {
+      instantiations += 1
+      return <div data-testid="tracked-composer">Composer</div>
+    }
+
+    render(() => (
+      <InlineCommentSlotGroup
+        workerId="w-1"
+        comments={[]}
+        composer={<TrackedComposer />}
+      />
+    ))
+
+    expect(screen.getByTestId('tracked-composer')).toBeInTheDocument()
+    expect(instantiations).toBe(1)
+  })
+
+  it('skips inline comment card text and controls when dragging across PlainReadBody lines enclosing an annotation', async () => {
+    const comment = create(ReviewDraftCommentSchema, {
+      id: 'c-plain-read',
+      workspaceId: 'ws-1',
+      body: 'Do not copy this comment text.',
+      anchor: {
+        target: {
+          case: 'fileLines',
+          value: { filePath: 'sample.ts', workingDir: '/repo', diffBase: 'working', startLine: 11, endLine: 11 },
+        },
+      },
+    })
+    const store = makeFakeStore()
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <ReadResultView
+            lines={[
+              { num: 10, text: 'const first = 1' },
+              { num: 11, text: 'const middle = 2' },
+              { num: 12, text: 'const last = 3' },
+            ]}
+            filePath="sample.ts"
+            context={{ premeasureMode: true }}
+            lineAnnotations={[{ lineNumber: 11 }]}
+            renderAnnotationSlot={() => (
+              <InlineCommentSlotGroup workerId="w-1" comments={[comment]} />
+            )}
+          />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    await settleWorkerReplies()
+    const slotRow = container.querySelector<HTMLElement>('[data-annotation-slot]')
+    expect(slotRow).not.toBeNull()
+    expect(slotRow).toHaveAttribute('data-inline-comment-overlay', '')
+    expect(slotRow).toHaveAttribute('data-selection-skip', '')
+    expect(slotRow).toHaveAttribute('data-no-tap-select', '')
+    expect(slotRow!.textContent).toContain('Line 11')
+
+    const line10 = container.querySelector<HTMLElement>('[data-line-num="10"]')!
+    const line12 = container.querySelector<HTMLElement>('[data-line-num="12"]')!
+    const range = document.createRange()
+    range.setStart(line10.firstChild!, 0)
+    range.setEnd(line12.firstChild!, line12.firstChild!.textContent!.length)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    try {
+      const excerpt = extractSelectionExcerpt(sel, container)
+      const formatted = formatSelectionExcerpt(excerpt, false)
+      expect(formatted).toBe('From @sample.ts (Line 10-12):\n\n```\nconst first = 1\nconst middle = 2\nconst last = 3\n```')
+      expect(formatted).not.toContain('Line 11')
+      expect(formatted).not.toContain('Do not copy this comment text.')
+      expect(serializePierreNodeText(container)).toBe('const first = 1\nconst middle = 2\nconst last = 3')
+    }
+    finally {
+      sel.removeAllRanges()
+    }
   })
 })

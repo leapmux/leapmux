@@ -38,14 +38,13 @@ import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
-import { create } from '@bufbuild/protobuf'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
-import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
+import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuation, isArtifactGroupLink, isArtifactLinkHash, parseAnyArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { snoozeEntry } from '~/components/automation/automationActions'
@@ -103,7 +102,6 @@ import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -964,6 +962,7 @@ export const AppShell: Component = () => {
       return wsId ? isWorkspaceArchived(wsId) : false
     },
     tabs: () => tabView.all(),
+    mruTabs: () => tabView.mruOrder(workspace.activeWorkspaceId() ?? ''),
     activeTab,
     visibleAgentIds,
     onlineWorkerIds,
@@ -4300,12 +4299,7 @@ export const AppShell: Component = () => {
     if (target.case === 'artifact') {
       setActiveDraftCommentJump({ workerId, comment, nonce })
       const tileId = layoutStore.focusedTileId() ?? ''
-      const address = create(ArtifactAddressSchema, {
-        ref: {
-          artifactId: target.value.artifactId,
-          revisionId: target.value.artifactRevisionId,
-        },
-      })
+      const address = libraryArtifactAddress(target.value.artifactId, target.value.artifactRevisionId)
       void tabOps.handleArtifactOpen(address, {
         workerId,
         workspaceId,
@@ -4339,6 +4333,7 @@ export const AppShell: Component = () => {
           workspaceId={workspace.activeWorkspaceId() ?? ''}
           workspaceArchived={isActiveWorkspaceArchived()}
           mobile
+          isAnchorMoved={entry => draftComments.isAnchorMoved(entry.comment.id)}
           onClose={closeDraftsDrawer}
           onJump={jumpToDraftComment}
         />
@@ -4543,6 +4538,7 @@ export const AppShell: Component = () => {
                     open={desktopDraftsOpen()}
                     workspaceId={workspace.activeWorkspaceId() ?? ''}
                     workspaceArchived={isActiveWorkspaceArchived()}
+                    isAnchorMoved={entry => draftComments.isAnchorMoved(entry.comment.id)}
                     onClose={closeDraftsDrawer}
                     onJump={jumpToDraftComment}
                   />

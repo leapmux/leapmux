@@ -84,4 +84,56 @@ describe('resolveArtifactQuoteContext', () => {
     surface.dataset.artifactOriginUrl = 'https://other.example/path'
     expect(context?.isCurrent()).toBe(false)
   })
+
+  it('returns artifactId and elementId from data attributes and invalidates if elementId changes', () => {
+    const surface = addArtifact('rev-4')
+    surface.dataset.artifactId = 'art-99'
+    const shadow = surface.attachShadow({ mode: 'open' })
+    const text = addRow(shadow, 'section 3')
+    const rowEl = text.parentElement!
+    rowEl.dataset.artifactElementId = 'el-3'
+
+    const context = resolveArtifactQuoteContext([range(text, text)])
+    expect(context).toMatchObject({
+      title: 'CI queue',
+      revision: '2',
+      artifactId: 'art-99',
+      revisionId: 'rev-4',
+      element: 'section 3',
+      elementId: 'el-3',
+    })
+    expect(context?.isCurrent()).toBe(true)
+
+    rowEl.dataset.artifactElementId = 'el-4'
+    expect(context?.isCurrent()).toBe(false)
+  })
+
+  it('keeps artifactId and omits elementId when a selection spans multiple elements', () => {
+    const surface = addArtifact('rev-5')
+    surface.dataset.artifactId = 'art-100'
+    const first = addRow(surface, 'row 1')
+    first.parentElement!.dataset.artifactElementId = 'el-1'
+    const second = addRow(surface, 'row 2')
+    second.parentElement!.dataset.artifactElementId = 'el-2'
+
+    const context = resolveArtifactQuoteContext([range(first, second)])
+    expect(context).toMatchObject({
+      artifactId: 'art-100',
+      revisionId: 'rev-5',
+      element: undefined,
+    })
+    expect(context?.elementId).toBeUndefined()
+  })
+
+  it('omits artifactId and elementId when their data attributes are absent', () => {
+    const surface = addArtifact('rev-6')
+    const text = addRow(surface, 'row 1')
+    const context = resolveArtifactQuoteContext([range(text, text)])
+    expect(context).toMatchObject({
+      revisionId: 'rev-6',
+      element: 'row 1',
+    })
+    expect(context?.artifactId).toBeUndefined()
+    expect(context?.elementId).toBeUndefined()
+  })
 })

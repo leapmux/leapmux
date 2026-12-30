@@ -557,6 +557,7 @@ export function MarkdownFileView(props: {
               workerId={() => props.workerId ?? ''}
               comments={quoteDrafts}
               contentVersion={renderedRevision}
+              contentReady={() => renderedRevision() > 0}
               pendingTarget={() => props.pendingQuoteTarget}
               onSavePending={props.onSaveQuoteComment}
               onCancelPending={props.onCancelQuoteComment}

@@ -32,7 +32,7 @@ import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
-import { cleanPath, detectFlavor, join, pathEq, relativeUnder, toPosixSeparators } from '~/lib/paths'
+import { cleanPath, detectFlavor, isAbsolute, join, pathEq, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import {
   compareReviewComments,
   partitionReviewCommentChunks,
@@ -166,19 +166,74 @@ function commentFileAnchor(comment: ReviewDraftComment): { filePath: string, wor
   }
 }
 
-function matchesFilePath(comment: ReviewDraftComment, absoluteFilePath: string, checkoutRoot?: string): boolean {
+interface MatchFilePathContext {
+  checkoutRoot?: string | undefined
+  checkoutRepoRoot?: string | undefined
+  checkoutBranch?: string | undefined
+}
+
+function matchesFilePath(
+  comment: ReviewDraftComment,
+  absoluteFilePath: string,
+  ctx: MatchFilePathContext = {},
+): boolean {
   const fileAnchor = commentFileAnchor(comment)
   if (!fileAnchor)
     return false
   const flavor = detectFlavor(absoluteFilePath)
   const cleanTarget = cleanPath(absoluteFilePath, flavor)
 
+  const { checkoutRoot, checkoutRepoRoot, checkoutBranch } = ctx
+  if (checkoutBranch && comment.branchName && checkoutBranch !== comment.branchName)
+    return false
+
   // Direct match when filePath is already absolute or matches verbatim.
   if (pathEq(cleanPath(fileAnchor.filePath, flavor), cleanTarget, flavor))
     return true
+  if (isAbsolute(fileAnchor.filePath, flavor))
+    return false
 
-  // Match against explicit checkoutRoot (worktree toplevel) or stored workingDir or repoRoot.
-  const bases = [checkoutRoot, fileAnchor.workingDir, comment.repoRoot].filter((b): b is string => Boolean(b))
+  const bases: string[] = []
+  const addBase = (candidate: string | undefined) => {
+    if (candidate && !bases.some(existing => pathEq(cleanPath(existing, flavor), cleanPath(candidate, flavor), flavor)))
+      bases.push(candidate)
+  }
+
+  if (fileAnchor.workingDir) {
+    addBase(fileAnchor.workingDir)
+    // Include repoRoot as well when workingDir is inside repoRoot (such as a subdirectory
+    // checkout), but not when workingDir points to a separate sibling worktree.
+    if (
+      comment.repoRoot
+      && (pathEq(cleanPath(fileAnchor.workingDir, flavor), cleanPath(comment.repoRoot, flavor), flavor)
+        || relativeUnder(cleanPath(fileAnchor.workingDir, flavor), cleanPath(comment.repoRoot, flavor), flavor) !== null)
+    ) {
+      addBase(comment.repoRoot)
+    }
+  }
+  else if (comment.repoRoot) {
+    addBase(comment.repoRoot)
+  }
+
+  // Only allow the viewer's checkoutRoot as a base when the comment recorded no scope at all,
+  // or when checkoutRoot resolves to the same Git repository as the comment (for example, a CLI
+  // comment with empty workingDir viewed from a linked worktree on the same branch).
+  if (checkoutRoot) {
+    const cleanCheckout = cleanPath(checkoutRoot, flavor)
+    const noCommentScope = !fileAnchor.workingDir && !comment.repoRoot
+    const resolvedRoot = checkoutRepoRoot || checkoutRoot
+    const sameRepo = Boolean(comment.repoRoot)
+      && pathEq(cleanPath(resolvedRoot, flavor), cleanPath(comment.repoRoot, flavor), flavor)
+    const sameWorkingDir = Boolean(fileAnchor.workingDir)
+      && pathEq(cleanCheckout, cleanPath(fileAnchor.workingDir, flavor), flavor)
+    if (noCommentScope || sameWorkingDir || (sameRepo && !fileAnchor.workingDir)) {
+      addBase(checkoutRoot)
+    }
+    else if (sameRepo && fileAnchor.workingDir && checkoutBranch && comment.branchName && checkoutBranch === comment.branchName) {
+      addBase(checkoutRoot)
+    }
+  }
+
   for (const base of bases) {
     const rel = relativeUnder(cleanTarget, base, flavor)
     if (rel) {
@@ -206,6 +261,8 @@ function matchesFilePath(comment: ReviewDraftComment, absoluteFilePath: string, 
 export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   const [draftsByWorker, setDraftsByWorker] = createStore<Record<string, ReviewDraftComment[]>>({})
   const [pendingSent, setPendingSent] = createStore<Record<string, readonly PendingSentClaim[]>>({})
+  /** Per-overlay anchor resolution map: `overlayKey -> commentId -> moved` (`true` = unresolved, `false` = resolved). */
+  const [overlayAnchors, setOverlayAnchors] = createStore<Record<string, Record<string, boolean>>>({})
   const [selectedTargetAgentId, setSelectedTargetAgentId] = createSignal<string | undefined>(undefined)
   const [sending, setSending] = createSignal(false)
 
@@ -266,6 +323,36 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     setSelectedTargetAgentId(undefined)
     setDraftsByWorker(reconcile({}))
     setPendingSent(reconcile({}))
+    setOverlayAnchors(reconcile({}))
+  }
+
+  function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>): void {
+    if (states.size === 0) {
+      if (overlayKey in overlayAnchors)
+        setOverlayAnchors(overlayKey, undefined!)
+      return
+    }
+    const next: Record<string, boolean> = {}
+    for (const [id, moved] of states)
+      next[id] = moved
+    setOverlayAnchors(overlayKey, reconcile(next))
+  }
+
+  function clearOverlayAnchors(overlayKey: string): void {
+    if (overlayKey in overlayAnchors)
+      setOverlayAnchors(overlayKey, undefined!)
+  }
+
+  function isAnchorMoved(commentId: string): boolean {
+    let anyMoved = false
+    for (const key of Object.keys(overlayAnchors)) {
+      const state = overlayAnchors[key]?.[commentId]
+      if (state === false)
+        return false
+      if (state === true)
+        anyMoved = true
+    }
+    return anyMoved
   }
 
   onCleanup(onAccountDataDeleted(clearAll))
@@ -371,6 +458,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         reload.drop(prevWorkerId)
       setDraftsByWorker(reconcile({}))
       setPendingSent(reconcile({}))
+      setOverlayAnchors(reconcile({}))
     }
     if (!wsId)
       return
@@ -439,8 +527,11 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   const draftCount = createMemo(() => allDrafts().length)
 
   function draftsForFile(workerId: string, filePath: string, checkoutRoot?: string): WorkspaceDraftComment[] {
+    const checkoutRepoRoot = checkoutRoot ? deps.repoRootOf?.(workerId, checkoutRoot) : undefined
+    const checkoutBranch = checkoutRoot ? deps.branchOf?.(workerId, checkoutRoot) : undefined
     return allDrafts().filter(entry =>
-      entry.workerId === workerId && matchesFilePath(entry.comment, filePath, checkoutRoot),
+      entry.workerId === workerId
+      && matchesFilePath(entry.comment, filePath, { checkoutRoot, checkoutRepoRoot, checkoutBranch }),
     )
   }
 
@@ -506,6 +597,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     workerId: string,
     req: { path?: string, comment: MessageInitShape<typeof ReviewDraftCommentSchema> },
   ): Promise<ReviewDraftComment> {
+    const gen = workspaceGeneration
     const wsId = deps.workspaceId()
     const commentInit: MessageInitShape<typeof ReviewDraftCommentSchema> = {
       ...req.comment,
@@ -518,9 +610,11 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     if (!resp.comment)
       throw new Error('The Worker returned no saved comment.')
     const created = resp.comment
-    markLocalChange(workerId)
-    setDraftsByWorker(workerId, (current = []) => [...current.filter(c => c.id !== created.id), created])
-    void reload.request(workerId)
+    if (gen === workspaceGeneration) {
+      markLocalChange(workerId)
+      setDraftsByWorker(workerId, (current = []) => [...current.filter(c => c.id !== created.id), created])
+      void reload.request(workerId)
+    }
     return created
   }
 
@@ -532,6 +626,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       keepAttachmentIds?: string[]
     },
   ): Promise<ReviewDraftComment> {
+    const gen = workspaceGeneration
     const resp = await workerGit.saveReviewDraftComment(workerId, {
       path: req.path ?? '',
       comment: req.comment,
@@ -540,24 +635,29 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     if (!resp.comment)
       throw new Error('The Worker returned no updated comment.')
     const updated = resp.comment
-    clearAttachmentCache(updated.id)
-    markLocalChange(workerId)
-    const replaceOrAppend = (current: readonly ReviewDraftComment[] = []) => (
-      current.some(c => c.id === updated.id)
-        ? current.map(c => c.id === updated.id ? updated : c)
-        : [...current, updated]
-    )
-    setDraftsByWorker(workerId, replaceOrAppend)
-    void reload.request(workerId)
+    if (gen === workspaceGeneration) {
+      clearAttachmentCache(updated.id)
+      markLocalChange(workerId)
+      const replaceOrAppend = (current: readonly ReviewDraftComment[] = []) => (
+        current.some(c => c.id === updated.id)
+          ? current.map(c => c.id === updated.id ? updated : c)
+          : [...current, updated]
+      )
+      setDraftsByWorker(workerId, replaceOrAppend)
+      void reload.request(workerId)
+    }
     return updated
   }
 
   async function deleteComment(workerId: string, id: string): Promise<void> {
+    const gen = workspaceGeneration
     await workerGit.deleteReviewDraftComments(workerId, { ids: [id] })
-    clearAttachmentCache(id)
-    markLocalChange(workerId)
-    setDraftsByWorker(workerId, (current = []) => current.filter(c => c.id !== id))
-    void reload.request(workerId)
+    if (gen === workspaceGeneration) {
+      clearAttachmentCache(id)
+      markLocalChange(workerId)
+      setDraftsByWorker(workerId, (current = []) => current.filter(c => c.id !== id))
+      void reload.request(workerId)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -911,6 +1011,9 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     unsupportedAttachmentsFor,
     sending,
     sendDrafts,
+    reportOverlayAnchors,
+    clearOverlayAnchors,
+    isAnchorMoved,
     refresh,
     clearAll,
   }

@@ -107,4 +107,120 @@ describe('diffSelectionRuns', () => {
       },
     ])
   })
+
+  function buildSplitDiffDom(): HTMLDivElement {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <pre data-diff>
+        <code data-deletions>
+          <div data-line="2" data-alt-line="2" data-line-index="1,1" data-line-type="context">two\n</div>
+          <div data-line="3" data-line-index="2,2" data-line-type="change-deletion">three\n</div>
+          <div data-line="4" data-alt-line="5" data-line-index="5,3" data-line-type="context">four\n</div>
+          <div data-line="5" data-alt-line="6" data-line-index="6,4" data-line-type="context">five\n</div>
+        </code>
+        <code data-additions>
+          <div data-line="2" data-alt-line="2" data-line-index="1,1" data-line-type="context">two\n</div>
+          <div data-line="3" data-line-index="3,2" data-line-type="change-addition">THREE\n</div>
+          <div data-line="4" data-line-index="4,3" data-line-type="change-addition">three and a half\n</div>
+          <div data-line="5" data-alt-line="4" data-line-index="5,4" data-line-type="context">four\n</div>
+          <div data-line="6" data-alt-line="5" data-line-index="6,5" data-line-type="context">five\n</div>
+        </code>
+      </pre>
+    `
+    return root
+  }
+
+  it('extracts patch, oldLines, newLines, and unified hunk text across split [data-deletions] and [data-additions]', () => {
+    const root = buildSplitDiffDom()
+    const pre = root.querySelector('pre[data-diff]')!
+    const deletionLines = pre.querySelectorAll('[data-deletions] [data-line]')
+    const additionLines = pre.querySelectorAll('[data-additions] [data-line]')
+    const range = selectElements(deletionLines[0]!, additionLines[4]!)
+
+    expect(diffSelectionRuns(pre, [range], true)).toEqual([
+      {
+        text: ' two\n-three\n+THREE\n+three and a half\n four\n five',
+        patch: true,
+        oldLines: { startLine: 2, endLine: 5 },
+        newLines: { startLine: 2, endLine: 6 },
+      },
+    ])
+  })
+
+  it('attributes context-only split selections to beforeChange/oldLines on [data-deletions] and newLines on [data-additions]', () => {
+    const root = buildSplitDiffDom()
+    const pre = root.querySelector('pre[data-diff]')!
+    const deletionLines = pre.querySelectorAll('[data-deletions] [data-line]')
+    const additionLines = pre.querySelectorAll('[data-additions] [data-line]')
+
+    const beforeRange = selectElements(deletionLines[2]!, deletionLines[3]!)
+    expect(diffSelectionRuns(pre, [beforeRange], true)).toEqual([
+      {
+        text: 'four\nfive',
+        beforeChange: true,
+        lines: { startLine: 4, endLine: 5 },
+        oldLines: { startLine: 4, endLine: 5 },
+      },
+    ])
+
+    const afterRange = selectElements(additionLines[3]!, additionLines[4]!)
+    expect(diffSelectionRuns(pre, [afterRange], true)).toEqual([
+      {
+        text: 'four\nfive',
+        lines: { startLine: 5, endLine: 6 },
+        newLines: { startLine: 5, endLine: 6 },
+      },
+    ])
+  })
+
+  it('handles plain split diffs with data-selection-diff-side for single-column context and cross-column mixed selections', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <div data-plain-diff-type="split">
+        <div data-plain-line data-line-num="2" data-alt-line="2" data-line-index="1" data-selection-diff-side="before">two\n</div>
+        <div data-plain-line data-line-num="2" data-alt-line="2" data-line-index="1" data-selection-diff-side="after">two\n</div>
+        <div data-plain-line data-line-num="3" data-line-index="2" data-selection-diff-side="before" data-plain-diff-change="deletion">three\n</div>
+        <div data-plain-line data-line-num="3" data-line-index="3" data-selection-diff-side="after" data-plain-diff-change="addition">THREE\n</div>
+        <div data-plain-line data-line-num="4" data-alt-line="5" data-line-index="4" data-selection-diff-side="before">four\n</div>
+        <div data-plain-line data-line-num="5" data-alt-line="4" data-line-index="4" data-selection-diff-side="after">four\n</div>
+        <div data-plain-line data-line-num="5" data-alt-line="6" data-line-index="5" data-selection-diff-side="before">five\n</div>
+        <div data-plain-line data-line-num="6" data-alt-line="5" data-line-index="5" data-selection-diff-side="after">five\n</div>
+      </div>
+    `
+    const diff = root.querySelector('[data-plain-diff-type="split"]')!
+    const beforeRows = diff.querySelectorAll('[data-selection-diff-side="before"]')
+    const afterRows = diff.querySelectorAll('[data-selection-diff-side="after"]')
+
+    // Context-only in before column skips interleaved after rows.
+    const beforeContext = selectElements(beforeRows[2]!, beforeRows[3]!)
+    expect(diffSelectionRuns(diff, [beforeContext], true)).toEqual([
+      {
+        text: 'four\nfive',
+        beforeChange: true,
+        lines: { startLine: 4, endLine: 5 },
+        oldLines: { startLine: 4, endLine: 5 },
+      },
+    ])
+
+    // Context-only in after column skips interleaved before rows.
+    const afterContext = selectElements(afterRows[2]!, afterRows[3]!)
+    expect(diffSelectionRuns(diff, [afterContext], true)).toEqual([
+      {
+        text: 'four\nfive',
+        lines: { startLine: 5, endLine: 6 },
+        newLines: { startLine: 5, endLine: 6 },
+      },
+    ])
+
+    // Cross-column mixed selection returns patch + oldLines + newLines + unified hunk text.
+    const mixedRange = selectElements(beforeRows[0]!, afterRows[2]!)
+    expect(diffSelectionRuns(diff, [mixedRange], true)).toEqual([
+      {
+        text: ' two\n-three\n+THREE\n four',
+        patch: true,
+        oldLines: { startLine: 2, endLine: 4 },
+        newLines: { startLine: 2, endLine: 5 },
+      },
+    ])
+  })
 })

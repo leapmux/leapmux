@@ -31,6 +31,10 @@ export type ArchivedPreviewState
     filePath: string
     workingDir: string
     openSource?: FileOpenSource | undefined
+    forceModes?: {
+      fileViewMode: NonNullable<FileTab['fileViewMode']>
+      fileDiffBase?: FileDiffBase | undefined
+    } | undefined
     navigationTarget?: FileNavigationTarget | undefined
   }
   | {
@@ -77,7 +81,7 @@ const ArchivedFilePreviewDialog: Component<{
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }> = (props) => {
   const preferences = usePreferences()
-  const initial = untrack(() => initialFileModes(props.preview.openSource, preferences.diffView()))
+  const initial = untrack(() => props.preview.forceModes ?? initialFileModes(props.preview.openSource, preferences.diffView()))
   const [fileViewMode, setFileViewMode] = createSignal<NonNullable<FileTab['fileViewMode']>>(initial.fileViewMode)
   const [fileDiffBase, setFileDiffBase] = createSignal<FileDiffBase | undefined>(initial.fileDiffBase)
   const [displayMode, setDisplayMode] = createSignal<FileTab['displayMode']>()

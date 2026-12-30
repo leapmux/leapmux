@@ -1,10 +1,16 @@
 import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { SelectionComment } from '~/components/common/selectionComment'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
+import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createEffect, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
+import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
+import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 
 const showWarnToastMock = vi.fn()
 vi.mock('~/components/common/Toast', () => ({
@@ -12,6 +18,7 @@ vi.mock('~/components/common/Toast', () => ({
 }))
 
 let latestOnAnchorHandle: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
+let latestOnStaticMount: ((region: HTMLElement | undefined) => void) | undefined
 let latestTextTarget: FileNavigationTarget | undefined
 let latestTextConsume: ((nonce: number) => void) | undefined
 let previewMountCount = 0
@@ -36,10 +43,12 @@ vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
       bytes: Uint8Array
       visible: boolean
       onAnchorHandle?: (handle: HtmlPreviewAnchorHandle) => void
+      onStaticMount?: (region: HTMLElement | undefined) => void
     }) => {
       previewMountCount += 1
       createEffect(() => {
         latestOnAnchorHandle = props.onAnchorHandle
+        latestOnStaticMount = props.onStaticMount
       })
       return (
         <output>
@@ -87,6 +96,7 @@ afterEach(() => {
   cleanup()
   showWarnToastMock.mockReset()
   latestOnAnchorHandle = undefined
+  latestOnStaticMount = undefined
   latestTextTarget = undefined
   latestTextConsume = undefined
   previewMountCount = 0
@@ -501,5 +511,138 @@ describe('HtmlFileView', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(onModeChange).toHaveBeenCalledExactlyOnceWith('preview')
     expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
+  })
+
+  it('mounts SelectionQuotePopover and FloatingCommentOverlay in preview mode and defers anchor reporting/focus until onStaticMount', () => {
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      writable: true,
+      value: () => [new DOMRect(20, 40, 120, 18)],
+    })
+    let selectionSpy: { mockRestore: () => void } | undefined
+    const html = new TextEncoder().encode('<p>Preview fixture</p>')
+    const quoteDraft = create(ReviewDraftCommentSchema, {
+      id: 'q-html-1',
+      workspaceId: 'ws-1',
+      body: 'Clarify HTML preview.',
+      quotedHunk: 'Preview fixture',
+      anchor: {
+        target: {
+          case: 'fileQuote',
+          value: {
+            filePath: '/work/report.html',
+            workingDir: '/work',
+            quoteExact: 'Preview fixture',
+            quotePrefix: '<p>',
+            quoteSuffix: '</p>',
+          },
+        },
+      },
+    })
+    const missingDraft = create(ReviewDraftCommentSchema, {
+      id: 'q-html-missing',
+      workspaceId: 'ws-1',
+      body: 'Stale anchor note.',
+      quotedHunk: 'Removed sentence',
+      anchor: {
+        target: {
+          case: 'fileQuote',
+          value: {
+            filePath: '/work/report.html',
+            workingDir: '/work',
+            quoteExact: 'Removed sentence',
+          },
+        },
+      },
+    })
+    const startComment = vi.fn(() => true)
+    const selectionComment: () => SelectionComment | undefined = () => ({
+      disabledReason: () => undefined,
+      start: startComment,
+    })
+    const [highlightedId, setHighlightedId] = createSignal<string | undefined>('q-html-missing')
+    const onHighlightedHandled = vi.fn(() => setHighlightedId(undefined))
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const fakeStore = {
+      reportOverlayAnchors,
+      clearOverlayAnchors,
+    } as unknown as DraftCommentsStore
+
+    try {
+      render(() => (
+        <DraftCommentsContext.Provider value={fakeStore}>
+          <SelectionCommentContext.Provider value={selectionComment}>
+            <HtmlFileView
+              bytes={html}
+              totalSize={html.length}
+              filePath="/work/report.html"
+              visible
+              workerId="w-1"
+              draftComments={[quoteDraft, missingDraft]}
+              highlightedCommentId={highlightedId()}
+              onHighlightedCommentHandled={onHighlightedHandled}
+              selectionDestination={{
+                title: 'Agent',
+                insert: () => true,
+                formatSourcePath: p => p,
+              }}
+            />
+          </SelectionCommentContext.Provider>
+        </DraftCommentsContext.Provider>
+      ))
+
+      // FloatingCommentOverlay mounts in preview mode and resolves the matched quote rect.
+      expect(screen.getAllByTestId('floating-comment-pin')).toHaveLength(2)
+      expect(screen.getByTestId('floating-comment-rect')).toBeInTheDocument()
+
+      // Before onStaticMount fires, previewMountVersion is 0 so unresolved focus & anchor-moved reporting wait.
+      expect(reportOverlayAnchors).not.toHaveBeenCalled()
+      expect(onHighlightedHandled).not.toHaveBeenCalled()
+
+      // SelectionQuotePopover is mounted in preview mode: selecting text shows Comment action.
+      const output = screen.getByRole('status')
+      const textNode = output.firstChild!
+      const range = document.createRange()
+      range.setStart(textNode, 3)
+      range.setEnd(textNode, 18)
+      range.getClientRects = () => [new DOMRect(20, 40, 120, 18)] as unknown as DOMRectList
+      range.getBoundingClientRect = () => new DOMRect(20, 40, 120, 18)
+      selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: textNode,
+        anchorOffset: 3,
+        focusNode: textNode,
+        focusOffset: 18,
+        toString: () => 'Preview fixture',
+        getRangeAt: () => range,
+        removeAllRanges: vi.fn(),
+      } as unknown as Selection)
+      fireEvent(document, new Event('selectionchange'))
+      fireEvent.mouseUp(output)
+      const commentBtn = screen.getByRole('button', { name: 'Comment' })
+      fireEvent.click(commentBtn)
+      expect(startComment).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'file_quote',
+        quoteExact: 'Preview fixture',
+      }))
+
+      // Once onStaticMount fires, contentReady becomes true: overlay reports anchor states and consumes deferred focus.
+      latestOnStaticMount?.(output)
+      expect(reportOverlayAnchors).toHaveBeenCalled()
+      const states = reportOverlayAnchors.mock.calls.at(-1)?.[1] as ReadonlyMap<string, boolean> | undefined
+      expect(states?.get('q-html-1')).toBe(false)
+      expect(states?.get('q-html-missing')).toBe(true)
+      expect(onHighlightedHandled).toHaveBeenCalledOnce()
+    }
+    finally {
+      selectionSpy?.mockRestore()
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    }
   })
 })

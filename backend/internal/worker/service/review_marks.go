@@ -935,14 +935,18 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 		}
 		resultMeta = make([]*leapmuxv1.ReviewDraftAttachment, 0, len(incoming))
 		for i, att := range incoming {
+			data := att.GetData()
+			if data == nil {
+				data = []byte{}
+			}
 			inserted, err := qtx.InsertReviewDraftCommentAttachment(ctx, db.InsertReviewDraftCommentAttachmentParams{
 				ID:        id.Generate(),
 				CommentID: row.ID,
 				Ordinal:   int64(i),
 				Filename:  att.GetFilename(),
 				MimeType:  att.GetMimeType(),
-				Data:      att.GetData(),
-				SizeBytes: int64(len(att.GetData())),
+				Data:      data,
+				SizeBytes: int64(len(data)),
 			})
 			if err != nil {
 				slog.Error("failed to store draft comment attachment", "error", err)
@@ -1075,14 +1079,18 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 				resultMeta = append(resultMeta, reviewDraftAttachmentProto(att, false))
 			}
 			for i, att := range incoming {
+				data := att.GetData()
+				if data == nil {
+					data = []byte{}
+				}
 				inserted, err := qtx.InsertReviewDraftCommentAttachment(ctx, db.InsertReviewDraftCommentAttachmentParams{
 					ID:        id.Generate(),
 					CommentID: existing.ID,
 					Ordinal:   nextOrdinal + int64(i),
 					Filename:  att.GetFilename(),
 					MimeType:  att.GetMimeType(),
-					Data:      att.GetData(),
-					SizeBytes: int64(len(att.GetData())),
+					Data:      data,
+					SizeBytes: int64(len(data)),
 				})
 				if err != nil {
 					return err

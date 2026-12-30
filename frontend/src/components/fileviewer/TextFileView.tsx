@@ -11,7 +11,7 @@ import type { ViewerPositionController } from '~/components/common/viewerPositio
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -314,23 +314,23 @@ export function TextFileView(props: {
       comments={lineDraftsBySlot().map.get(slotName) ?? []}
       highlightedCommentId={props.highlightedCommentId}
       disabled={props.commentsDisabled}
-      composer={
-        props.activeComposer && lineDraftsBySlot().composerSlot === slotName
-          ? (
-              <InlineNewCommentCard
-                target={props.activeComposer.target}
-                value={props.activeComposer.value}
-                onChange={props.activeComposer.onChange}
-                attachments={props.activeComposer.attachments}
-                onAttachmentsChange={props.activeComposer.onAttachmentsChange}
-                submitting={props.activeComposer.submitting}
-                error={props.activeComposer.error}
-                onSubmit={props.activeComposer.onSubmit}
-                onCancel={props.activeComposer.onCancel}
-              />
-            )
-          : undefined
-      }
+      composer={(
+        <Show when={lineDraftsBySlot().composerSlot === slotName ? props.activeComposer : undefined}>
+          {active => (
+            <InlineNewCommentCard
+              target={active().target}
+              value={active().value}
+              onChange={active().onChange}
+              attachments={active().attachments}
+              onAttachmentsChange={active().onAttachmentsChange}
+              submitting={active().submitting}
+              error={active().error}
+              onSubmit={active().onSubmit}
+              onCancel={active().onCancel}
+            />
+          )}
+        </Show>
+      )}
     />
   )
 

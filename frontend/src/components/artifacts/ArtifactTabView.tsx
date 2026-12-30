@@ -24,7 +24,7 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import Table from 'lucide-solid/icons/table'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
@@ -292,12 +292,12 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       : [preview, source]
   })
   const hasViewToggle = () => viewOptions().length > 1
-  const view = (): ArtifactViewMode => {
+  const view = createMemo<ArtifactViewMode>(() => {
     const requested = requestedView()
     return viewOptions().some(option => option.key === requested)
       ? requested
       : 'preview'
-  }
+  })
   let writing: AbortController | undefined
   onCleanup(() => writing?.abort())
 
@@ -652,6 +652,21 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const draftComments = useContext(DraftCommentsContext)
   const [pendingCommentTarget, setPendingCommentTarget] = createSignal<Extract<SelectionCommentTarget, { kind: 'artifact' }> | undefined>(undefined)
   const [overlayVersion, setOverlayVersion] = createSignal(0)
+  const [markdownApplied, setMarkdownApplied] = createSignal(false)
+  const markdownText = createMemo(() => {
+    const doc = document()
+    return doc?.kind === 'markdown' ? doc.value : undefined
+  })
+  createRenderEffect(() => {
+    void markdownText()
+    void view()
+    setMarkdownApplied(false)
+  })
+  createEffect(() => {
+    void displayedBody()
+    void view()
+    setOverlayVersion(v => v + 1)
+  })
   const artifactDrafts = createMemo(() => {
     const artId = revision()?.ref?.artifactId ?? props.address.ref?.artifactId
     const revId = revision()?.ref?.revisionId ?? props.address.ref?.revisionId
@@ -858,8 +873,16 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                           dataOnly={view() === 'data'}
                           readiness={contentReadiness}
                           onStaticMount={(region) => {
-                            setOverlayVersion(v => v + 1)
-                            setStaticRegion(region)
+                            batch(() => {
+                              setStaticRegion(region)
+                              setOverlayVersion(v => v + 1)
+                            })
+                          }}
+                          onContentApplied={() => {
+                            batch(() => {
+                              setMarkdownApplied(true)
+                              setOverlayVersion(v => v + 1)
+                            })
                           }}
                           onFragmentNavigation={position.cancelRestore}
                           onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
@@ -907,6 +930,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   workerId={() => props.workerId}
                   comments={artifactDrafts}
                   contentVersion={overlayVersion}
+                  contentReady={() => Boolean(displayedBody())
+                    && contentReadiness.measurable()
+                    && (view() !== 'preview'
+                      || ((document()?.kind !== 'markdown' || markdownApplied())
+                        && (document()?.kind !== 'html' || Boolean(staticRegion()))))}
                   pendingTarget={pendingCommentTarget}
                   onSavePending={handleSaveArtifactComment}
                   onCancelPending={() => setPendingCommentTarget(undefined)}

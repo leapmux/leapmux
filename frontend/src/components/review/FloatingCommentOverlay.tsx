@@ -4,10 +4,11 @@ import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './FloatingCommentOverlay.css'
 import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
@@ -16,6 +17,17 @@ import { anchorFromDraftComment, resolveTextQuote } from './textQuoteMatcher'
 const HIGHLIGHT_NAME = 'leapmux-draft-comment'
 
 const activeHighlightGroups = new Map<symbol, Range[]>()
+let nextOverlayKey = 0
+
+function hasLocatableQuoteAnchor(anchor: TextQuoteAnchor | null): boolean {
+  if (!anchor)
+    return false
+  return Boolean(
+    anchor.elementId
+    || (anchor.quoteExact && anchor.quoteExact.trim().length > 0)
+    || (anchor.startLine !== undefined && anchor.startLine >= 1),
+  )
+}
 
 function supportsCssHighlights(): boolean {
   return typeof CSS !== 'undefined'
@@ -54,6 +66,7 @@ interface PositionedRect {
 
 interface ResolvedCommentPin {
   comment: ReviewDraftComment
+  hasQuoteAnchor: boolean
   resolved: ResolvedQuoteAnchor | null
   fallbackRects: PositionedRect[]
   pinTop: number
@@ -114,6 +127,8 @@ export interface FloatingCommentOverlayProps {
   comments: Accessor<readonly ReviewDraftComment[]>
   /** Incrementing signal to re-resolve anchors after async renders or ShadowRoot remounts. */
   contentVersion?: Accessor<number> | undefined
+  /** Whether the host surface's async content has finished rendering and is ready for anchor resolution. */
+  contentReady?: Accessor<boolean> | undefined
   /** Active selection target for creating a new comment in a floating popover. */
   pendingTarget?: Accessor<SelectionCommentTarget | undefined> | undefined
   onSavePending?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
@@ -125,7 +140,9 @@ export interface FloatingCommentOverlayProps {
 }
 
 export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.Element {
+  const draftComments = useContext(DraftCommentsContext)
   const highlightKey = Symbol('floating-comment-overlay')
+  const overlayKey = `floating-comment-overlay-${++nextOverlayKey}`
   const [measureTick, setMeasureTick] = createSignal(0)
   const [openCommentId, setOpenCommentId] = createSignal<string | undefined>(undefined)
   const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
@@ -136,6 +153,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
   onCleanup(() => {
     activeHighlightGroups.delete(highlightKey)
     syncCssHighlights()
+    draftComments?.clearOverlayAnchors?.(overlayKey)
   })
 
   // Re-resolve when the host container resizes or the window resizes.
@@ -173,6 +191,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     for (let idx = 0; idx < list.length; idx++) {
       const comment = list[idx]!
       const quoteAnchor = anchorFromDraftComment(comment)
+      const hasQuoteAnchor = hasLocatableQuoteAnchor(quoteAnchor)
       const resolved = quoteAnchor ? resolveTextQuote(el, quoteAnchor) : null
       const rects = resolved?.rects ?? []
       const needsFallbackRects = resolved !== null
@@ -196,6 +215,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
 
       pins.push({
         comment,
+        hasQuoteAnchor,
         resolved,
         fallbackRects,
         pinTop,
@@ -232,6 +252,24 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       setOpenCommentId(undefined)
   })
 
+  // Report unresolved quote anchors to DraftCommentsStore once async content is ready.
+  createEffect(() => {
+    if (!draftComments)
+      return
+    const el = props.container()
+    if (!el || props.contentReady?.() === false) {
+      draftComments.clearOverlayAnchors?.(overlayKey)
+      return
+    }
+    const pins = resolvedPins()
+    const states = new Map<string, boolean>()
+    for (const pin of pins) {
+      if (pin.hasQuoteAnchor)
+        states.set(pin.comment.id, pin.resolved === null)
+    }
+    draftComments.reportOverlayAnchors?.(overlayKey, states)
+  })
+
   // Open & scroll to a comment when jumping from the Review Drawer.
   createEffect(() => {
     const focusId = props.focusedCommentId?.()
@@ -239,6 +277,8 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       return
     const match = resolvedPins().find(p => p.comment.id === focusId)
     if (!match)
+      return
+    if (match.resolved === null && props.contentReady?.() === false)
       return
     const targetNode = match.resolved?.element ?? match.resolved?.ranges[0]?.startContainer.parentElement
     targetNode?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })

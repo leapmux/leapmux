@@ -12,6 +12,7 @@ import type { UseChatScrollOptions } from './useChatScroll'
 import type { ChatVirtualizerRange, UseChatVirtualizerResult } from './useChatVirtualizer'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Landmark } from '~/stores/chatLandmarks'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { batch, createEffect, createRenderEffect, createRoot, createSignal, For } from 'solid-js'
@@ -19,8 +20,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { COPILOT_EVENT, COPILOT_TOOL } from '~/generated/contracts/copilot-protocol'
 import { AgentChatMessageSchema, AgentProvider, AgentStatus, BackgroundTaskRole, ContentCompression, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { KEY_BROWSER_PREFS, localStorageSet, localStorageStore, PREFIX_CHAT_ROW_HEIGHTS } from '~/lib/browserStorage'
 import { fnv1a32Hex } from '~/lib/stringDigest'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
 import { measureHiddenCopies, reportChatListSize, reportChatViewportSize } from '~/test-support/chatViewRows'
 import { copilotFrame, copilotToolComplete, copilotToolStart } from '~/test-support/copilotFixtures'
@@ -1586,6 +1589,148 @@ describe('ChatView', () => {
       await measureHiddenCopies(view.container)
       expect(pending()).toHaveLength(0)
       expect(view.container.querySelector('[data-seq="2"]')).toHaveTextContent('built')
+    })
+
+    it('emits data-message-id only on committed rows, provides SelectionCommentContext, and attaches FloatingCommentOverlay per matching row', async () => {
+      const origGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        writable: true,
+        value: () => [new DOMRect(12, 20, 90, 18)],
+      })
+      let selectionSpy: { mockRestore: () => void } | undefined
+      const BASH_SPAN = 'pending-bash-comment'
+      const bashMessage = claudeSpanMessage(BASH_SPAN, 'Bash')
+      const assistantMsg: AgentChatMessage = {
+        ...makeMessage('assistant', 'Committed message phrase here.', 'msg-committed-1'),
+        seq: 1n,
+      }
+      const bashRequest = bashMessage('msg-bash-2', 2n, {
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: BASH_SPAN,
+              name: 'Bash',
+              input: { command: 'make' },
+            },
+          ],
+        },
+      })
+      const chatComment = create(ReviewDraftCommentSchema, {
+        id: 'c-chat-1',
+        workspaceId: 'ws-chat',
+        body: 'Verify this phrasing.',
+        quotedHunk: 'message phrase',
+        anchor: {
+          target: {
+            case: 'chatMessage',
+            value: {
+              agentId: 'agent-chat-1',
+              agentTitle: 'Claude',
+              messageSeq: 1n,
+              messageId: 'msg-committed-1',
+              quoteExact: 'message phrase',
+              quotePrefix: 'Committed ',
+              quoteSuffix: ' here.',
+            },
+          },
+        },
+      })
+      const addComment = vi.fn().mockResolvedValue(chatComment)
+      const fakeStore = {
+        draftsForChat: (workerId: string, agentId: string) => (
+          workerId === 'worker-chat' && agentId === 'agent-chat-1'
+            ? [{ workerId, comment: chatComment }]
+            : []
+        ),
+        draftsForArtifact: () => [],
+        addComment,
+        reportOverlayAnchors: vi.fn(),
+        clearOverlayAnchors: vi.fn(),
+      } as unknown as DraftCommentsStore
+
+      const [messages] = createSignal([assistantMsg, bashRequest])
+      const messageContext = testMessageContext({
+        messages,
+        progress: () => ({ outputTail: 'building target...' }),
+      })
+
+      try {
+        const view = render(() => (
+          <PreferencesProvider>
+            <DraftCommentsContext.Provider value={fakeStore}>
+              <ChatView
+                messages={messages()}
+                messageContext={messageContext}
+                agentId="agent-chat-1"
+                artifactWorkerId="worker-chat"
+                selectionDestination={{
+                  title: 'Agent',
+                  insert: () => true,
+                  formatSourcePath: p => p,
+                }}
+              />
+            </DraftCommentsContext.Provider>
+          </PreferencesProvider>
+        ))
+        await reportChatViewportSize(view)
+        await settleWorkerReplies()
+
+        // Committed rows emit both data-seq and data-message-id; pending row omits both.
+        const row1 = view.container.querySelector<HTMLElement>('[data-chat-row-id="msg-committed-1"]')!
+        const row2 = view.container.querySelector<HTMLElement>('[data-chat-row-id="msg-bash-2"]')!
+        const pendingRow = view.container.querySelector<HTMLElement>(`[data-chat-row-id="${pendingRowId('msg-bash-2')}"]`)!
+        expect(row1).toHaveAttribute('data-seq', '1')
+        expect(row1).toHaveAttribute('data-message-id', 'msg-committed-1')
+        expect(row2).toHaveAttribute('data-seq', '2')
+        expect(row2).toHaveAttribute('data-message-id', 'msg-bash-2')
+        expect(pendingRow).not.toBeNull()
+        expect(pendingRow).not.toHaveAttribute('data-seq')
+        expect(pendingRow).not.toHaveAttribute('data-message-id')
+
+        // FloatingCommentOverlay attaches ONLY to the matching row (seq 1 / msg-committed-1).
+        await triggerResizeObserverFor(row1)
+        expect(within(row1).getByTestId('floating-comment-pin')).toBeInTheDocument()
+        expect(within(row1).getByTestId('floating-comment-rect')).toBeInTheDocument()
+        expect(within(row2).queryByTestId('floating-comment-pin')).toBeNull()
+        expect(within(pendingRow).queryByTestId('floating-comment-pin')).toBeNull()
+
+        // SelectionCommentContext is provided: selecting text in row 1 exposes Comment and opens floating composer.
+        const textHost = within(row1).getByText(/Committed message phrase here\./)
+        const textNode = textHost.firstChild!
+        const range = document.createRange()
+        range.setStart(textNode, 0)
+        range.setEnd(textNode, 9)
+        range.getClientRects = () => [new DOMRect(12, 20, 90, 18)] as unknown as DOMRectList
+        range.getBoundingClientRect = () => new DOMRect(12, 20, 90, 18)
+        selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: textNode,
+          anchorOffset: 0,
+          focusNode: textNode,
+          focusOffset: 9,
+          toString: () => 'Committed',
+          getRangeAt: () => range,
+          removeAllRanges: vi.fn(),
+        } as unknown as Selection)
+        fireEvent(document, new Event('selectionchange'))
+        fireEvent.mouseUp(textHost)
+        fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+        expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
+        expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
+        view.unmount()
+      }
+      finally {
+        selectionSpy?.mockRestore()
+        if (origGetClientRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', origGetClientRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
     })
 
     // The request row of a running file change offers the diff toggle only while its

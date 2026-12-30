@@ -409,9 +409,7 @@ export function InlineCommentSlotGroup(props: InlineCommentSlotGroupProps): JSX.
           />
         )}
       </For>
-      <Show when={props.composer}>
-        {props.composer}
-      </Show>
+      {props.composer}
     </div>
   )
 }

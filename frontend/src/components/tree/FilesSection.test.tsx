@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, For } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
-import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { localStorageGet, localStorageSet, PREFIX_FILES_SORT_ORDER, PREFIX_FILES_VIEW_MODE } from '~/lib/browserStorage'
 import { DEFAULT_FILE_SORT_ORDER } from '~/lib/fileSort'
@@ -1217,5 +1217,62 @@ describe('FilesSection Changes sub-filter and inline search', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(screen.getByTestId('files-search-error')).toHaveTextContent('permission denied')
+  })
+
+  it('preserves workingDir-relative paths when All-tab search matches a changed file inside a repo subdirectory', async () => {
+    vi.useFakeTimers()
+    const subdir = '/repo/frontend'
+    const key = repoKey(WORKER_ID, subdir)
+    vi.mocked(workerFile.globFiles).mockResolvedValueOnce({
+      paths: ['src/app.ts'],
+      truncated: false,
+    } as never)
+
+    const onFileOpen = vi.fn()
+    render(() => {
+      const store = createRepoGitStore()
+      store.upsert(key, {
+        workerId: WORKER_ID,
+        toplevel: WORKING_DIR,
+        repoRoot: WORKING_DIR,
+        files: [
+          create(GitFileStatusEntrySchema, {
+            path: 'frontend/src/app.ts',
+            unstagedStatus: GitFileStatusCode.MODIFIED,
+            linesAdded: 4,
+            linesDeleted: 1,
+          }),
+        ],
+      })
+      store.setFocusedKey(key)
+      return (
+        <FilesSection
+          workerId={WORKER_ID}
+          workingDir={subdir}
+          homeDir="/home/alice"
+          flavor="posix"
+          fileTreePath={subdir}
+          activeFilePath="/repo/frontend/src/app.ts"
+          onFileSelect={() => {}}
+          onFileOpen={onFileOpen}
+          gitStatusStore={store}
+          hasActiveFileTab={true}
+        />
+      )
+    })
+
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'app' } })
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const row = screen.getByTestId('files-flat-list-item')
+    expect(row.textContent).toBe('src/app.ts+4 -1')
+    expect(row).toHaveAttribute('data-active', 'true')
+    expect(row).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(row)
+    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/frontend/src/app.ts', 'all')
   })
 })
