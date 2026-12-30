@@ -19,9 +19,9 @@ import { tabKey } from '~/stores/tab.helpers'
 import { deferred, settle } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
+import { rowBadges } from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
-import * as listStyles from './workspaceList.css'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
 
 const showWarnToast = vi.hoisted(() => vi.fn())
@@ -277,19 +277,21 @@ describe('WorkspaceSectionContent', () => {
     const row = screen.getByTestId(`workspace-item-${workspaceId}`)
     expect(screen.queryByText('Empty', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByTestId(`workspace-chevron-${workspaceId}`)).not.toBeInTheDocument()
-    // While loading, the spinner sits in flow inside trailingMeta and the floating menu is omitted.
-    expect(row.querySelector(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    // While loading, the spinner sits in flow beside the badges and the floating menu is omitted.
+    expect(row.querySelector(`.${rowBadges}`)).not.toBeNull()
     expect(row.querySelector(`.${sidebarActions}`)).toBeNull()
     setLoaded(true)
     const emptyHint = screen.getByText('Empty', { exact: true })
-    expect(emptyHint).toBeInTheDocument()
-    expect(emptyHint.closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(emptyHint).toHaveClass('badge', 'compact')
+    expect(emptyHint).toHaveAttribute('data-variant', 'secondary')
+    expect(emptyHint.closest(`.${rowBadges}`)).not.toBeNull()
     expect(emptyHint.closest(`.${sidebarActions}`)).toBeNull()
     expect(row.querySelector(`.${sidebarActions}`)).not.toBeNull()
     setPin(true)
     const noTabs = screen.getByText('No tabs', { exact: true })
-    expect(noTabs).toBeInTheDocument()
-    expect(noTabs.closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(noTabs).toHaveClass('badge', 'compact')
+    expect(noTabs).toHaveAttribute('data-variant', 'secondary')
+    expect(noTabs.closest(`.${rowBadges}`)).not.toBeNull()
     expect(noTabs.closest(`.${sidebarActions}`)).toBeNull()
     expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'false')
     const title = screen.getByTestId('workspace-title').closest('button')!
@@ -334,7 +336,7 @@ describe('WorkspaceSectionContent', () => {
     })
     const row = screen.getByTestId('workspace-item-ws-1')
     expect(row).toHaveAttribute('data-expanded', 'false')
-    expect(within(row).getByText('1').closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(within(row).getByText('1').closest(`.${rowBadges}`)).not.toBeNull()
     tabs.replace('ws-1', [
       parent,
       child,
@@ -344,7 +346,7 @@ describe('WorkspaceSectionContent', () => {
     expect(within(row).getByText('3')).toHaveAttribute('data-variant', 'secondary')
     expect(within(screen.getByTestId('workspace-item-ws-2')).getByText('1')).toBeInTheDocument()
     tabs.replace('ws-1', [])
-    expect(row.querySelector(`.${listStyles.trailingMeta}`)).toBeNull()
+    expect(row.querySelector(`.${rowBadges}`)).toBeNull()
   })
 
   it('reserves an empty disclosure column without a false control', () => {

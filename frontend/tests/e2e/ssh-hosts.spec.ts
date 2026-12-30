@@ -49,6 +49,7 @@ import {
   expandSidebarSection,
   expectAssistantAnswer,
   expectKeyMaterialPresentation,
+  expectSidebarBadgeAtRight,
   openAgentLauncher,
   openAppAs,
   openMenu,
@@ -782,6 +783,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(connectedRow).toBeVisible()
     await expect(connectedRow.getByTestId('worker-ssh-badge')).toHaveText('SSH')
     await expect(connectedRow.locator('[data-status="connected"]')).toBeVisible()
+    await expectSidebarBadgeAtRight(connectedRow, connectedRow.getByTestId('worker-ssh-badge'), connectedRow.locator('[data-dropdown-trigger]').first())
     await expect(workersSection.locator('[data-testid="ssh-host-row"]:visible')).toHaveCount(0)
 
     // With zero tabs open, an out-of-band CLI disconnect still reaches the browser

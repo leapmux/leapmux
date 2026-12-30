@@ -13,7 +13,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { terminalXterm } from './helpers/terminal'
-import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
+import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -221,6 +221,12 @@ test.describe('unified flat places and needs attention section', () => {
     )
     expect(parentRefusal.code).not.toBe(0)
     expect(`${parentRefusal.stdout}\n${parentRefusal.stderr}`).toMatch(/parent/i)
+
+    await viewersRow.getByRole('button', { name: 'Toggle Group' }).click()
+    await expectSidebarBadgeOverlay(viewersRow, viewersRow.locator('.badge'), viewersRow.getByTestId('viewers-row-menu-trigger'))
+    await page.mouse.move(0, 0)
+    await expect(viewersRow.getByTestId('viewers-row-menu-trigger')).toHaveCSS('opacity', '0')
+    await test.info().attach('viewers-count', { body: await viewersRow.screenshot(), contentType: 'image/png' })
   })
 
   test('shows the attention queue in Workspaces when a background terminal exits, jumps cross-workspace, and auto-hides across devices', async ({

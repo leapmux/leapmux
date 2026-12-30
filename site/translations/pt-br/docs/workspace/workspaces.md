@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre a aba que precisa de você, fixe um repositório, arquive ou exclua trabalhos antigos e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
+source_blob: 3b83e516b2926382b25b0139a6c37a1337afd93a
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. Esta página mostra como criar um workspace, como encontrar uma aba nele e como guardar trabalhos antigos.
@@ -36,7 +36,7 @@ Abaixo de cada workspace, a barra lateral agrupa as abas por local:
 
 {{< screenshot src="sidebar-workspaces" alt="Barra lateral esquerda com três workspaces, um deles aberto com três checkouts e as abas deles, a seção Archived, dois Workers e a seção Usage" caption="Cada workspace lista as abas abaixo do repositório e do branch que elas usam." >}}
 
-Uma marca de seleção indica a aba que você está vendo. O número no fim da linha de um workspace indica quantas abas abertas ele tem.
+Uma marca de seleção indica a aba que você está vendo. O selo à direita de cada workspace indica quantas abas estão abertas nele. **No tabs** significa que ainda há um checkout fixado ou uma pasta fixada no workspace. **Empty** significa que não há abas abertas nem itens fixados.
 
 | Para | Faça isto |
 | --- | --- |
@@ -156,7 +156,9 @@ Passe o ponteiro sobre a linha para ver o caminho salvo e o motivo. Depois, use 
 | **Inaccessible** | O LeapMux não consegue ler a pasta. | Corrija as permissões e escolha **Retry**. |
 | **Replaced** | O caminho contém outra pasta ou outro repositório. | Abra uma aba nele, fixe a nova linha e desafixe a linha antiga. |
 
-Você pode desafixar uma linha mesmo enquanto a máquina dela está offline. Se um workspace mostrar o botão **Retry Pin Change**, o Hub não confirmou a sua última ação de fixar ou desafixar. Clique no botão para enviá-la novamente.
+Quando o Worker está offline, **Offline** aparece à direita na linha da pasta ou do checkout que você fixou. Você ainda pode desafixar a pasta ou o checkout. Quando o Worker se reconectar, você poderá abrir uma aba nesse local novamente.
+
+Se um workspace mostrar o botão **Retry Pin Change**, o Hub não confirmou a sua última ação de fixar ou desafixar. Clique no botão para enviá-la novamente.
 
 ### Um segundo dispositivo não mostra uma alteração {#a-second-device-does-not-show-a-change}
 

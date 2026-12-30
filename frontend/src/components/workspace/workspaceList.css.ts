@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { childrenWrapper, node } from '~/components/tree/sharedTree.css'
+import { childrenWrapper, node, rowBadges } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
@@ -65,7 +65,7 @@ globalStyle(`${item}, ${placeRow}, ${leafNode}`, {
   },
 })
 
-// One tooltip covers the title and its Git stats. flex: 0 1 auto keeps the wrapper
+// The tooltip includes the Git stats. flex: 0 1 auto keeps the wrapper
 // sized to its content (shrinking with ellipsis when the row is narrow)
 // so the tooltip centers over the visible label, not trailing empty space.
 export const itemLabel = style({
@@ -207,43 +207,17 @@ globalStyle(`${itemActive} > ${disclosure} svg`, {
   strokeWidth: 3,
 })
 
-export const trailingMeta = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  marginLeft: 'auto',
-  flexShrink: 0,
-})
-
 export const itemHint = style({
   color: 'var(--sidebar-meta)',
   fontSize: 'var(--text-8)',
   whiteSpace: 'nowrap',
   flexShrink: 0,
-  transition: 'opacity var(--transition)',
 })
 
-// The menu replaces the count on hover. Wider counts grow toward the title.
-globalStyle(`${trailingMeta} > ${itemHint}[data-tab-count]:last-child`, {
+// Center the count over the menu button. Wider badges grow toward the title.
+globalStyle(`${rowBadges} > ${itemHint}:last-child`, {
   minWidth: iconSize.container.md,
   textAlign: 'center',
-})
-
-// Align Empty and No tabs with the last dot. The dots span 18 of 24 icon units.
-globalStyle(`${trailingMeta} > ${itemHint}:not([data-tab-count]):last-child`, {
-  marginRight: `calc((${iconSize.container.md} - ${iconSize.sm}px * 18 / 24) / 2)`,
-})
-
-globalStyle(`${item}:not(${itemDropTarget}):has(> ${sidebarActions}):hover > ${trailingMeta} ${itemHint}`, {
-  '@media': {
-    '(hover: hover)': {
-      opacity: 0,
-    },
-  },
-})
-
-globalStyle(`${item}:has(> ${sidebarActions} :is([aria-expanded="true"], ${menuTrigger}:focus-visible)) > ${trailingMeta} ${itemHint}`, {
-  opacity: 0,
 })
 
 export const retryPinButton = style({

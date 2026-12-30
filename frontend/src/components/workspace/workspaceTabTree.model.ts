@@ -777,8 +777,7 @@ export function buildTree(
     // Keep pins with transient connectivity or verification states in their
     // regular checkout/directory place (or as a plain "Pinned location" before
     // the first resolution) so row labels stay stable while a Worker is offline
-    // or retrying. Only affirmative disk states (missing, replaced, inaccessible)
-    // have a status badge.
+    // or retrying. The row shows Worker connectivity separately from disk errors.
     const showStatus = pin.state === 'missing' || pin.state === 'replaced' || pin.state === 'inaccessible'
     if (showStatus || !path) {
       const displayLabel = path

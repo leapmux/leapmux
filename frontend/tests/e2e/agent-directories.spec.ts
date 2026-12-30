@@ -6,12 +6,14 @@ import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { getTestChannel, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { currentNativeAgent, nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { deliberateWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { branchGroupRow, chooseGitMode, clickBranchMenuItem, expectPrimaryDirectory, openAgentLauncher, openFileInDiffMode, pickMenuOption, selectScratchFolder, setWorkingDir, sidebarLeafIds, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady } from './helpers/ui'
+import { tabIdSelector } from './helpers/tabSelectors'
+import { branchGroupRow, chooseGitMode, clickBranchMenuItem, expectPrimaryDirectory, expectSidebarBadgeAtRight, openAgentLauncher, openFileInDiffMode, pickMenuOption, selectScratchFolder, setWorkingDir, sidebarLeafIds, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
 import { waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { addWorktree, createGitRepo, git, managedWorktreePath } from './helpers/worktree'
 import { restartWorker, processTest as test } from './process-control-fixtures'
@@ -141,6 +143,15 @@ test('changing the inspected folder leaves the primary checkout intact and preve
   ])
   await expect.poll(async () => (await sidebarLeafIds(page, authenticatedWorkspace.workspaceId)).filter(id => id === agentId))
     .toEqual([agentId])
+  const leaf = workspaceChildren(page, authenticatedWorkspace.workspaceId).locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(agentId)}:visible`)
+  const extraCount = leaf.getByText('+1', { exact: true })
+  await expectSidebarBadgeAtRight(leaf, extraCount)
+  const cli = await mintCLITokenForAdmin(server)
+  await runCLI(cli, ['tab', 'status', 'set', agentId, 'Reviewing'])
+  const status = leaf.getByTestId('tab-status')
+  await expectSidebarBadgeAtRight(leaf, status)
+  await expectSidebarBadgeAtRight(leaf, extraCount, status)
+  await test.info().attach('folder-count-and-status', { body: await leaf.screenshot(), contentType: 'image/png' })
   const files = page.locator('[data-working-dir]:visible').first()
   const diff = page.locator('[data-file-diff]:visible')
   const fileTab = page.locator('[data-testid="tab"][data-tab-type="file"]:visible')

@@ -3466,6 +3466,7 @@ it('keeps a pinned location actionable without fake children or a drop target', 
   const row = screen.getByTestId('tab-tree-directory-group')
   expect(row).not.toHaveAttribute('aria-expanded')
   expect(row).not.toHaveAttribute('data-detach-drop')
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
   expect(row.nextElementSibling).toBeNull()
   expect(screen.queryByTestId('tab-tree-leaf')).toBeNull()
 })
@@ -3718,7 +3719,10 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
   const testId = kind === 'checkout'
     ? 'tab-tree-branch-group'
     : 'tab-tree-directory-group'
-  fireEvent.click(screen.getByTestId(testId).querySelector('[data-dropdown-trigger]')!)
+  const row = screen.getByTestId(testId)
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
+  expect(within(row).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
+  fireEvent.click(row.querySelector('[data-dropdown-trigger]')!)
   const launch = screen.getByRole('menuitem', { name: 'New Tab Here', hidden: true })
   const pin = screen.getByRole('menuitem', {
     name: kind === 'checkout'
@@ -3734,7 +3738,49 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
   expect(startActions.onNewAgentAt).not.toHaveBeenCalled()
 })
 
+it('reads the current Worker status when a pinned folder scrolls back into view', () => {
+  const [online, setOnline] = createSignal(true)
+  const scroller = document.createElement('div')
+  Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+  const pins = {
+    forWorkspace: () => [{ workerId: 'w1', pinId: 'pin', path: '/docs', state: 'ready' }],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        largeSection
+        scroller={() => scroller}
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        isWorkerKnownOnline={online}
+        startActions={stubWorkspaceStartActions()}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const tree = screen.getByTestId('workspace-tab-tree')
+  const launch = () => within(tree).queryByRole('button', { name: 'New Tab Here' })
+  expect(launch()).toBeEnabled()
+  let top = 1000
+  tree.getBoundingClientRect = () => new DOMRect(0, top, 320, 28)
+  measureRowWindows(scroller)
+  expect(within(tree).queryByTestId('tab-tree-directory-group')).not.toBeInTheDocument()
+  setOnline(false)
+  top = 0
+  measureRowWindows(scroller)
+  expect(within(tree).getByText('Offline')).toBeVisible()
+  expect(launch()).not.toBeInTheDocument()
+  setOnline(true)
+  expect(within(tree).queryByText('Offline')).not.toBeInTheDocument()
+  expect(launch()).toBeEnabled()
+})
+
 it('targets each checkout and folder action with its own Worker and pin', () => {
+  const [offlineWorker, setOfflineWorker] = createSignal<string>()
   const checkout = {
     workerId: 'checkout-worker',
     pinId: 'checkout-pin',
@@ -3765,6 +3811,7 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
         repoGitStore={repoGitStore}
         isLocalWorkerFn={() => false}
         isWorkerStreamOnline={() => true}
+        isWorkerKnownOnline={id => id !== offlineWorker()}
         branchActions={branchActions}
         startActions={startActions}
       />
@@ -3774,6 +3821,20 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
   const folderRowEl = screen.getByTestId('tab-tree-directory-group')
   const checkoutRow = within(checkoutRowEl)
   const folderRow = within(folderRowEl)
+  // Both pins have the same path. The Hub can report a disconnect before
+  // the pin cache or the private stream reflects it.
+  for (const [workerId, offline, online] of [
+    [checkout.workerId, checkoutRow, folderRow],
+    [folder.workerId, folderRow, checkoutRow],
+  ] as const) {
+    setOfflineWorker(workerId)
+    expect(offline.getByText('Offline')).toHaveAttribute('data-variant', 'secondary')
+    expect(offline.queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
+    expect(online.queryByText('Offline')).not.toBeInTheDocument()
+    expect(online.getByRole('button', { name: 'New Tab Here' })).toBeEnabled()
+  }
+  setOfflineWorker(undefined)
+  expect(screen.queryByText('Offline')).not.toBeInTheDocument()
   for (const [rowEl, row, target] of [
     [checkoutRowEl, checkoutRow, checkout],
     [folderRowEl, folderRow, folder],
@@ -3967,7 +4028,7 @@ it('skips resolvePendingReason on hydrated workspaces and preserves PendingPlace
   expect(screen.getByTestId('tab-tree-pending-group').querySelector('svg')).toBe(svgBefore)
 })
 
-it('keeps a pinned checkout label stable without status text while its worker goes offline and retries', () => {
+it('shows Offline beside a pinned checkout only while its Worker is offline', () => {
   const [online, setOnline] = createSignal(true)
   const [state, setState] = createSignal<'ready' | 'offline' | 'loading' | 'unknown'>('ready')
   const resolvePins = vi.fn()
@@ -4010,13 +4071,14 @@ it('keeps a pinned checkout label stable without status text while its worker go
   // Ready pin online: Retry is not offered in the row menu.
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
-  // Worker drops offline: same row and label, no "Worker offline" suffix, launch and Retry hidden.
+  // The badge stays separate from the checkout label.
   setOnline(false)
   setState('offline')
   expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
   expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
   expect(row).toHaveTextContent('app · main')
-  expect(row).not.toHaveTextContent('Worker offline')
+  expect(within(row).getByTestId('checkout-label')).toHaveTextContent(/^app · main$/)
+  expect(within(row).getByText('Offline')).toBeVisible()
   expect(within(row).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
@@ -4025,6 +4087,7 @@ it('keeps a pinned checkout label stable without status text while its worker go
   setState('loading')
   expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
   expect(row).toHaveTextContent('app · main')
+  expect(within(row).queryByText('Offline')).not.toBeInTheDocument()
   expect(row).not.toHaveTextContent('Loading')
 
   setState('unknown')
@@ -4095,23 +4158,24 @@ it('keeps pinned home and directory labels tildified and stable across offline a
   expect(notesRow).toHaveTextContent('~/notes')
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
-  // Going offline keeps both labels tildified without expanding /home/dev or showing status text.
+  // Both folders keep their abbreviated paths when the Worker goes offline.
   setOnline(false)
   setState('offline')
   expect(screen.getAllByTestId('tab-tree-directory-group')).toEqual([homeRow, notesRow])
   expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
   expect(homeRow).toHaveTextContent('~')
   expect(homeRow).not.toHaveTextContent('/home/dev')
-  expect(homeRow).not.toHaveTextContent('Worker offline')
+  expect(within(homeRow).getByText('Offline')).toBeVisible()
   expect(notesRow).toHaveTextContent('~/notes')
   expect(notesRow).not.toHaveTextContent('/home/dev')
-  expect(notesRow).not.toHaveTextContent('Worker offline')
+  expect(within(notesRow).getByText('Offline')).toBeVisible()
   expect(within(homeRow).queryByRole('button', { name: 'New Tab Here' })).not.toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
 
   // Coming online while pin verification is unknown keeps labels unchanged and exposes Retry.
   setOnline(true)
   setState('unknown')
+  expect(screen.queryByText('Offline')).not.toBeInTheDocument()
   expect(homeRow).toHaveTextContent('~')
   expect(notesRow).toHaveTextContent('~/notes')
   fireEvent.keyDown(notesRow, { key: 'F10', shiftKey: true })

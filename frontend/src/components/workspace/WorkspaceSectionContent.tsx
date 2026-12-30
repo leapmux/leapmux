@@ -499,7 +499,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           <Show when={isActive()}>
                             <Check class={styles.currentCheck} size={14} aria-hidden="true" data-testid="workspace-current" />
                           </Show>
-                          <DiffStatsBadge stats={stats()} />
                         </button>
                       </Tooltip>
                     </Show>
@@ -534,15 +533,15 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
                     <Show when={tabSummary() || isLoading()}>
-                      <div class={styles.trailingMeta}>
+                      <div class={shared.rowBadges}>
+                        <Show when={!isRenaming()}>
+                          <DiffStatsBadge stats={stats()} />
+                        </Show>
                         <Show when={tabSummary()}>
                           {summary => (
                             <span
-                              class={styles.itemHint}
-                              classList={{ 'badge compact': !!tabCount() }}
-                              data-variant={tabCount()
-                                ? 'secondary'
-                                : undefined}
+                              class={`badge compact ${styles.itemHint}`}
+                              data-variant="secondary"
                               data-tab-count={tabCount()}
                             >
                               {summary()}

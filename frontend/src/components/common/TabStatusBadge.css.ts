@@ -13,7 +13,6 @@ export const status = style({
     '&:where([data-tone="warning"])': { color: 'var(--tab-warning-text)', backgroundColor: 'var(--lm-warning-subtle)' },
     '&:where([data-tone="success"])': { color: 'var(--tab-success-text)', backgroundColor: 'var(--lm-success-subtle)' },
     '&:where([data-tone="error"])': { color: 'var(--tab-error-text)', backgroundColor: 'var(--lm-danger-subtle)' },
-    '&[data-layout="sidebar"]': { marginLeft: 'auto' },
     '&[data-layout="info"]': {
       minWidth: 0,
       maxWidth: '100%',
@@ -83,11 +82,11 @@ globalStyle(`${status}[data-layout="strip"][data-percent] ${text}`, {
   display: 'none',
 })
 
-// The sidebar row measures its content after tree indentation. Drop the
-// status text before the title or percentage would lose its space.
+// After indentation the default sidebar leaves about 216px for a tab.
+// Keep the percentage and give the remaining space to the title.
 globalStyle(`${status}[data-layout="sidebar"][data-percent] ${text}`, {
   '@container': {
-    '(width < 13rem)': { display: 'none' },
+    '(width < 14rem)': { display: 'none' },
   },
 })
 

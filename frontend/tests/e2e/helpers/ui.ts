@@ -2135,6 +2135,32 @@ export function treeMenuItem(row: Locator, testId: string): Locator {
   return row.locator(`[data-testid="${testId}"]:visible`)
 }
 
+/** Check that a badge ends at the row's right padding or just before the next control. */
+export async function expectSidebarBadgeAtRight(row: Locator, badge: Locator, next?: Locator) {
+  await expect(badge).toBeVisible()
+  await expect.poll(async () => {
+    const right = await badge.evaluate(el => el.getBoundingClientRect().right)
+    const end = next
+      ? await next.evaluate(el => el.getBoundingClientRect().left)
+      : await row.evaluate(el => el.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(el).paddingRight))
+    return end - right
+  }, { message: `Check the gap after ${badge}` }).toBeCloseTo(next ? 4 : 0, 0)
+}
+
+/** A floating button covers the badge on hover. Neither one should move. */
+export async function expectSidebarBadgeOverlay(row: Locator, badge: Locator, button: Locator) {
+  await row.page().mouse.move(0, 0)
+  await expect(button).toHaveCSS('opacity', '0')
+  const restingBadge = await stableBox(badge)
+  const restingButton = await stableBox(button)
+  expect(restingBadge.x + restingBadge.width).toBeCloseTo(restingButton.x + restingButton.width, 0)
+  await row.hover()
+  await expect(button).toHaveCSS('opacity', '1')
+  await expect(badge).toHaveCSS('opacity', '1')
+  expect(await stableBox(badge)).toEqual(restingBadge)
+  expect(await stableBox(button)).toEqual(restingButton)
+}
+
 /**
  * Locate the first visible branch-group row below `root`.
  * The sidebar has two mounted copies. An unfiltered first() can select a covered copy that rejects pointer actions.

@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { agentTabs, branchGroupRow, loginViaToken, openWorkspace, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { agentTabs, branchGroupRow, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, loginViaToken, openWorkspace, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
 
@@ -48,8 +48,13 @@ test.describe('Diff Stat Isolation', () => {
     // First wait for the agent tab to be visible (confirms restore is done).
     await agentTabs(page).first().waitFor()
 
-    // Wait for any git-diff-stats badge on the page (workspace item or tab tree).
-    await expect(page.locator('[data-testid="git-diff-stats"]').first()).toBeVisible()
+    const dirty = workspaceRow(page, wsB)
+    const checkout = branchGroupRow(workspaceChildren(page, wsB))
+    await expectSidebarBadgeAtRight(dirty, dirty.getByTestId('git-diff-stats'), dirty.locator('[data-tab-count]'))
+    const stats = checkout.getByTestId('git-diff-stats')
+    await expectSidebarBadgeAtRight(checkout, stats)
+    await expectSidebarBadgeOverlay(checkout, stats, checkout.locator('[data-dropdown-trigger]'))
+    await expect(checkout.getByRole('button', { name: 'New Tab Here' })).toHaveCSS('opacity', '1')
 
     // Now switch to workspace A.
     await workspaceRowTitle(page, wsA).click()
