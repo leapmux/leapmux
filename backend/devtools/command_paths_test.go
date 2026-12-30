@@ -119,21 +119,37 @@ func TestStableSetupCLIRejectsCanonicalTemporaryLocations(t *testing.T) {
 	}
 }
 
-func TestExternalCLIRequiresExecutePermission(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX execute permissions")
-	}
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/leapmux/leapmux/cmd/leapmux\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main(){}\n"), 0o600))
-	exe := filepath.Join(dir, "leapmux")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", exe, ".")
+func buildTestCLI(t *testing.T, dir, exe string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=true", "-o", exe, ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	require.True(t, externalLeapMux(exe))
+}
+
+func testCLIRepo(t *testing.T) string {
+	t.Helper()
+	dir := testutil.NewGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/leapmux/leapmux/cmd/leapmux\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main(){}\n"), 0o600))
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", "Test CLI"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	return dir
+}
+
+func TestExternalCLIRequiresExecutePermission(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX execute permissions")
+	}
+	exe := filepath.Join(t.TempDir(), "leapmux")
+	buildTestCLI(t, testCLIRepo(t), exe)
 	h, a := newTestHost(t)
 	dest := filepath.Join(userCommandDir(a), "lmx")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o755))

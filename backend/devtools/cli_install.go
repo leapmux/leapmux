@@ -28,26 +28,32 @@ func cliNoteID(a Account, kind pb.SetupNoteKind, spelling, path string) string {
 	return digestParts("terminal", kind.String(), a.destinationID(), canonicalProfileKey(path), spelling)
 }
 
-// externalLeapMux reports whether path resolves to a LeapMux CLI executable
-// (such as one installed by Homebrew or a system package) by inspecting its
-// embedded Go build info without executing it.
+// externalLeapMux recognizes a CLI installed by Homebrew or another package manager.
 func externalLeapMux(path string) bool {
+	return commandIsExecutable(path) && cliBuildInfo(path) != nil
+}
+
+// Read the embedded metadata without running a program found on PATH.
+func cliBuildInfo(path string) *buildinfo.BuildInfo {
 	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || !commandIsExecutable(resolved) {
-		return false
+	if err != nil {
+		return nil
 	}
 	root, err := os.OpenRoot(filepath.Dir(resolved))
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = root.Close() }()
 	file, err := setupfs.OpenRegular(root, filepath.Base(resolved))
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = file.Close() }()
 	build, err := buildinfo.Read(file)
-	return err == nil && build.Path == "github.com/leapmux/leapmux/cmd/leapmux"
+	if err != nil || build.Path != "github.com/leapmux/leapmux/cmd/leapmux" {
+		return nil
+	}
+	return build
 }
 
 func commandIsExecutable(path string) bool {
@@ -123,6 +129,11 @@ type cliSpellingStatus struct {
 	owned   ManagedCLIEntry
 	issue   *pb.SetupNote
 }
+
+func (st cliSpellingStatus) followsSibling() bool {
+	return st.command.Command == "lmx" && st.owned.LinkTarget == "leapmux"
+}
+
 type cliInspection struct {
 	binDir            string
 	sourceAvailable   bool
@@ -164,11 +175,30 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 		var problem string
 		switch {
 		case winner != "" && !sameCommandEntry(winner, dest) && usableLeapMuxCommand(winner, source):
-			cmd.Path, issuePath, cmd.State = winner, winner, cliExternal
+			// A package manager may provide only leapmux. Its command still
+			// wins on PATH, but a local lmx needs a local leapmux too.
+			if runtime.GOOS != "windows" && name == "leapmux" && needsLocalSibling(out.binDir, sp, state) {
+				kind := pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI
+				out.notes = append(out.notes, &pb.SetupNote{
+					Id: cliNoteID(a, kind, name, winner), Kind: kind, Severity: infoNote,
+					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
+					Title:      "Using existing leapmux", Path: winner,
+					Message: "The local lmx link uses leapmux in the same folder.",
+				})
+				problem = st.inspectDestination(state, source, sourceToken)
+			} else {
+				cmd.Path, issuePath, cmd.State = winner, winner, cliExternal
+			}
 		case sp.commandShadowsDestination(winner, dest, name, onPath):
 			cmd.Path, issuePath, cmd.State = winner, winner, cliConflict
 		default:
 			problem = st.inspectDestination(state, source, sourceToken)
+		}
+		// The relative alias depends on the local command. Report a bad
+		// sibling once, and leave the alias in place when repairing it.
+		if st.followsSibling() && cmd.State == cliOutdated {
+			out.entries = append(out.entries, st)
+			continue
 		}
 		if cmd.State == cliCurrent || cmd.State == cliExternal {
 			out.installedCount++
@@ -230,6 +260,22 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 	return out
 }
 
+func needsLocalSibling(bin string, sp accountSearchPath, state AccountState) bool {
+	alias := filepath.Join(bin, "lmx")
+	if winner := sp.winningCommand("lmx", sp.directories, nil); winner != "" && !sameCommandEntry(winner, alias) {
+		return false
+	}
+	if _, err := os.Lstat(alias); errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	entry, recorded := findManagedCLIEntry(state.ManagedCLIPaths, alias)
+	if !recorded {
+		return false
+	}
+	owned, _ := ownsCommand(entry)
+	return owned
+}
+
 func (st *cliSpellingStatus) inspectDestination(state AccountState, source, sourceToken string) string {
 	cmd := st.command
 	cmd.State = cliConflict
@@ -286,7 +332,13 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 	}
 	var result cliInstallResult
 	var failures []error
+	// Install leapmux before lmx, including in previews. Never point the
+	// alias at a missing sibling or an unrelated program.
+	siblingInstalled := false
 	for _, st := range insp.entries {
+		if st.followsSibling() {
+			continue
+		}
 		selected := opts.resolveIDs[st.issue.GetId()]
 		if len(opts.resolveIDs) > 0 && !selected || opts.refreshOnly && st.command.State != cliOutdated {
 			continue
@@ -312,6 +364,13 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 			verb = "Replace "
 		case cliOutdated:
 			verb = "Update "
+		}
+		if runtime.GOOS != "windows" && st.command.Command == "lmx" && !siblingInstalled &&
+			!usableLeapMuxCommand(filepath.Join(insp.binDir, "leapmux"), h.cfg.CommandSource) {
+			if selected {
+				failures = append(failures, errors.New("install leapmux in the same folder before installing lmx"))
+			}
+			continue
 		}
 		change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: verb + st.command.Command, Paths: []string{st.dest}}
 		if !opts.dryRun {
@@ -344,6 +403,9 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 				state.ManagedCLIPaths = append(state.ManagedCLIPaths, *written.retired)
 			}
 		}
+		if st.command.Command == "leapmux" {
+			siblingInstalled = true
+		}
 		result.changes = append(result.changes, change)
 	}
 	return result, errors.Join(failures...)
@@ -354,7 +416,15 @@ func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.
 	var changes []*pb.SetupPlannedChange
 	var failures []error
 	var kept []ManagedCLIEntry
-	for i, entry := range state.ManagedCLIPaths {
+	// Remove lmx first. Otherwise its target disappears before the
+	// setup fixture can verify that the alias stays inside the account.
+	entries := state.ManagedCLIPaths
+	if i := slices.IndexFunc(entries, func(entry ManagedCLIEntry) bool {
+		return entry.LinkTarget == "leapmux" && samePath(entry.Path, filepath.Join(bin, "lmx"))
+	}); i > 0 {
+		entries[0], entries[i] = entries[i], entries[0]
+	}
+	for i, entry := range entries {
 		if entry.Retired || !slices.ContainsFunc(cliSpellings, func(name string) bool {
 			return samePath(entry.Path, filepath.Join(bin, commandFilename(name))) && entry.Path == filepath.Clean(entry.Path)
 		}) {
@@ -372,7 +442,8 @@ func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.
 		}
 		if !dryRun {
 			if err := validateDestinationPath(a, entry.Path); err != nil {
-				state.ManagedCLIPaths = append(kept, state.ManagedCLIPaths[i:]...)
+				kept = append(kept, entries[i:]...)
+				state.ManagedCLIPaths = kept
 				return changes, errors.Join(append(failures, err)...)
 			}
 			retired, err := removeCLIBinary(entry)

@@ -152,9 +152,18 @@ func TestSet_BatchSelection(t *testing.T) {
 	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Agents: &on})
 	require.NoError(t, err)
 	missing := filepath.Join(userCommandDir(a), commandFilename("lmx"))
-	other := filepath.Join(userCommandDir(a), commandFilename("leapmux"))
+	// The unrelated program wins on PATH. The local leapmux remains
+	// available as the target of the selected lmx repair.
+	otherDir := filepath.Join(a.Home, "other-bin")
+	require.NoError(t, os.Mkdir(otherDir, 0o700))
+	other := filepath.Join(otherDir, commandFilename("leapmux"))
+	h.cfg.Getenv = func(k string) string {
+		if k == "PATH" {
+			return otherDir + string(os.PathListSeparator) + userCommandDir(a)
+		}
+		return ""
+	}
 	require.NoError(t, os.Remove(missing))
-	require.NoError(t, os.Remove(other))
 	testutil.WriteExecutable(t, other, "other")
 	originals := make(map[string]string)
 	for _, target := range []string{".agents", ".claude"} {

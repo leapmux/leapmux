@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { lstat, readFile, unlink, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
@@ -22,7 +22,7 @@ import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
-import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
+import { fixturePath, runDevtoolsCLI, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
@@ -184,6 +184,8 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     const command = fixturePath(join(bin, windows ? 'leapmux.exe' : 'leapmux'))
     const sibling = fixturePath(join(bin, windows ? 'lmx.exe' : 'lmx'))
     const original = await lstat(sibling, { bigint: true })
+    if (!windows)
+      expect(await readlink(sibling)).toBe('leapmux')
     const profile = fixturePath(windows
       ? join(worker.home, 'Documents', 'PowerShell', 'profile.ps1')
       : join(worker.home, '.zshrc'))
@@ -558,8 +560,9 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   let agentsOn = false
   let setCalls = 0
 
+  let destinationId = 'desktop-local-dest'
   const buildStatus = () => create(DevtoolsStatusSchema, {
-    destinationId: 'desktop-local-dest',
+    destinationId,
     workerId,
     hostname: 'local-mac',
     account: 'dev',
@@ -733,8 +736,26 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   const remote = await startDevtoolsWorker(leapmuxServer, 'Remote')
   try {
     await expect(invitation.getByRole('button', { name: 'Review…' })).toBeVisible()
-    await remote.stop()
-    await expect(invitation).toBeHidden()
+    // A separately registered Worker can share the Desktop account. On
+    // reload, Desktop reports a healthy setup and the Worker still reports off.
+    const result = await runDevtoolsCLI(remote, ['setup', 'status', '--json'])
+    expect(result.exitCode, result.stderr).toBe(0)
+    destinationId = JSON.parse(result.stdout).data.destinations[0].status.status.destination_id
+    expect(destinationId).toBeTruthy()
+    await page.reload()
+    await openWorkspace(page, workspace)
+    const other = await startDevtoolsWorker(leapmuxServer, 'Other')
+    try {
+      await invitation.getByRole('button', { name: 'Review…' }).click()
+      await expect(panel.getByTestId('devtools-detail')).toContainText('Other')
+      await expect(panel.getByTestId(`devtools-row-${remote.workerId}`)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await other.stop()
+      await expect(invitation).toBeHidden()
+    }
+    finally {
+      await other.dispose()
+    }
   }
   finally {
     await remote.dispose()

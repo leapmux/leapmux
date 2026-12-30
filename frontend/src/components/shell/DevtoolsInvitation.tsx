@@ -3,7 +3,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SetupMachine } from '~/lib/devtoolsRepair'
 import Terminal from 'lucide-solid/icons/terminal'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, For, mapArray, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, mapArray, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { desktopSetupMachine, inspectMachine, workerSetupMachines } from '~/api/devtools'
 import { desktopSetup } from '~/api/platformBridge'
 import { Alert } from '~/components/common/Alert'
@@ -17,7 +17,7 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { SETTING_KEY_SHOW_DEVTOOLS_REMINDERS } from '~/generated/contracts/user-settings'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { createConcurrencyLimit } from '~/lib/concurrencyLimit'
-import { issueCount, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
+import { assembleMachines, issueCount, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { pluralize } from '~/lib/plural'
@@ -174,12 +174,12 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
   const updates = new Map<string, (row?: SetupMachine) => void>()
   const checks = mapArray(() => [...connected().keys()], (route) => {
     const row = untrack(connected).get(route)!
-    const [reminder, setReminder] = createSignal<ReturnType<typeof reminderFor>>()
+    const [result, setResult] = createSignal<SetupMachine | undefined>(row)
     const read = new AbortController()
     const request = AbortSignal.any([signal, read.signal])
     updates.set(route, (machine) => {
       read.abort()
-      setReminder(machine && reminderFor(machine))
+      setResult(machine)
     })
     onCleanup(() => {
       updates.delete(route)
@@ -190,13 +190,15 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
         return
       if (machine.error && route === 'desktop')
         log.warn('Could not check for a developer tools invitation')
-      attention.record(machine, true)
-      setReminder(reminderFor(machine))
+      setResult(machine)
     }).catch((err: unknown) => {
-      if (!request.aborted && !isAbortError(err))
-        log.warn('Could not check for a developer tools invitation')
+      if (!request.aborted) {
+        setResult(undefined)
+        if (!isAbortError(err))
+          log.warn('Could not check for a developer tools invitation')
+      }
     })
-    return reminder
+    return result
   })
 
   // A check or change in Preferences takes precedence over an earlier read.
@@ -212,8 +214,24 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
       : previous)
   }))
 
+  // A Worker can report the same account as Desktop. Wait for Desktop to
+  // identify it before showing a reminder or a repair dot for that Worker.
+  const machines = createMemo(() => {
+    const rows = checks().map(read => read()).filter((row): row is SetupMachine => !!row)
+    if (rows.some(row => row.route === 'desktop' && row.loading))
+      return []
+    return assembleMachines(rows)
+  })
+  createEffect((previous: Set<SetupMachine['status']>) => {
+    const rows = machines()
+    for (const row of rows) {
+      if (row.status && !previous.has(row.status))
+        attention.record(row, true)
+    }
+    return new Set(rows.map(row => row.status))
+  }, new Set<SetupMachine['status']>())
   const target = createMemo(() => {
-    const reminders = checks().map(read => read())
+    const reminders = machines().map(reminderFor)
     return reminders.find(item => item?.repair) ?? reminders.find(Boolean)
   })
 

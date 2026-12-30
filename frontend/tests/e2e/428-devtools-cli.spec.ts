@@ -131,6 +131,9 @@ test.describe('developer tools CLI', () => {
     expect(termOff.destinations[0]!.result?.status?.terminal?.state).toBe('SETUP_CAPABILITY_STATE_OFF')
     expect(termOff.destinations[0]!.result?.status?.agents?.state).toBe('SETUP_CAPABILITY_STATE_ON')
 
+    for (const path of commandPaths)
+      expect(lstatSync(path, { throwIfNoEntry: false }), path).toBeUndefined()
+
     // Edit a bundled skill, verify --force restores it cleanly.
     const reviewSkill = fixturePath(join(home, '.agents', 'skills', 'leapmux-review', 'SKILL.md'))
     const bundled = readFileSync(reviewSkill, 'utf8')

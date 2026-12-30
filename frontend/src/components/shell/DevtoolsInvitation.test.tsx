@@ -13,7 +13,7 @@ import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
 import { DevtoolsInvitation } from './DevtoolsInvitation'
 
@@ -339,6 +339,54 @@ describe('DevtoolsInvitation', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
     expect(mocks.workerGet).toHaveBeenCalledTimes(3)
     expect(mocks.getDevtools).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('uses Desktop for a shared destination when Desktop replies first (%s)', async (desktopFirst) => {
+    const desktop = deferred<{ status: ReturnType<typeof setupHost> }>()
+    const worker = deferred<{ status: ReturnType<typeof setupHost> }>()
+    mocks.getDevtools.mockReturnValueOnce(desktop.promise)
+    mocks.workerGet.mockReturnValueOnce(worker.promise)
+    const [workers, setWorkers] = createSignal([create(WorkerSchema, { id: 'shared', online: true })])
+    render(() => <DevtoolsInvitation ready={true} workers={workers()} isConnected={() => true} />)
+    await waitFor(() => expect(mocks.workerGet).toHaveBeenCalledOnce())
+    const on = { state: SetupCapabilityState.ON }
+    const healthy = { status: setupHost('local', { terminal: on, agents: on }) }
+    const issue = { ...on, notes: [{ kind: SetupNoteKind.CLI_OUTDATED, severity: SetupNoteSeverity.WARNING }] }
+    const shared = { status: setupHost('shared', { destinationId: 'local', terminal: issue, agents: on }) }
+    if (desktopFirst)
+      desktop.resolve(healthy)
+    else
+      worker.resolve(shared)
+    await settle()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    if (desktopFirst)
+      worker.resolve(shared)
+    else
+      desktop.resolve(healthy)
+    await settle()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(devtoolsAttention(scopeController.signal).routes().size).toBe(0)
+
+    mocks.workerGet.mockResolvedValueOnce({ status: setupHost('remote', { terminal: issue, agents: on }) })
+    setWorkers(rows => [...rows, create(WorkerSchema, { id: 'remote', online: true })])
+    fireEvent.click(await screen.findByRole('button', { name: 'Review…' }))
+    expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('remote')
+    expect([...devtoolsAttention(scopeController.signal).routes()]).toEqual(['remote'])
+  })
+
+  it('shows the Worker reminder if Desktop cannot identify its account', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.getDevtools.mockRejectedValueOnce(new Error('Unavailable'))
+      mocks.workerGet.mockResolvedValueOnce({ status: setupHost('ready') })
+      const workers = [create(WorkerSchema, { id: 'ready', online: true })]
+      render(() => <DevtoolsInvitation ready={true} workers={workers} isConnected={() => true} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Review…' }))
+      expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('ready')
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it('uses the latest inspection, including failed checks and partial setup', async () => {
