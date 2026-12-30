@@ -1,3 +1,4 @@
+import type { WorkerColorSlug } from '~/generated/contracts/worker-appearance'
 import { style, styleVariants } from '@vanilla-extract/css'
 
 export const icon = style({
@@ -5,14 +6,21 @@ export const icon = style({
   display: 'inline-block',
 })
 
-export const colorClass = styleVariants({
-  red: { color: 'var(--worker-color-red)' },
-  orange: { color: 'var(--worker-color-orange)' },
-  amber: { color: 'var(--worker-color-amber)' },
-  green: { color: 'var(--worker-color-green)' },
-  teal: { color: 'var(--worker-color-teal)' },
-  blue: { color: 'var(--worker-color-blue)' },
-  indigo: { color: 'var(--worker-color-indigo)' },
-  magenta: { color: 'var(--worker-color-magenta)' },
-  neutral: { color: 'var(--worker-color-neutral)' },
-})
+/** The picker and the icon must use the same theme token for each color. */
+export const workerColorVars = {
+  red: 'var(--worker-color-red)',
+  orange: 'var(--worker-color-orange)',
+  amber: 'var(--worker-color-amber)',
+  lime: 'var(--worker-color-lime)',
+  green: 'var(--worker-color-green)',
+  mint: 'var(--worker-color-mint)',
+  teal: 'var(--worker-color-teal)',
+  sky: 'var(--worker-color-sky)',
+  blue: 'var(--worker-color-blue)',
+  indigo: 'var(--worker-color-indigo)',
+  magenta: 'var(--worker-color-magenta)',
+  rose: 'var(--worker-color-rose)',
+  neutral: 'var(--worker-color-neutral)',
+} satisfies { [K in WorkerColorSlug]: `var(--worker-color-${K})` }
+
+export const colorClass = styleVariants(workerColorVars, color => ({ color }))

@@ -1300,6 +1300,8 @@ export const dialogFooter = style({
 
 export const dialogFooterRight = style({
   display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'flex-end',
   alignItems: 'center',
   gap: 'var(--space-2)',
   marginLeft: 'auto',

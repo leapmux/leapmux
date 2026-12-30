@@ -3,7 +3,7 @@ title: "Prüfungen und Bedingungen"
 description: "Prüfbefehle und Bedingungen mit Only if für Automatisierungen: Exit-Codes, Shells, YAML-Formatierung, Ausgabelimits und getestete Beispiele."
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 Eine **Prüfung** fragt ein System in einem festen Intervall ab und startet eine Ausführung, wenn sie ein Problem findet. Eine **Only if**-Bedingung läuft vor jeder geplanten oder durch eine Prüfung ausgelösten Ausführung und entscheidet, ob die Ausführung starten darf. Diese Seite erklärt Exit-Codes, Shells, Grenzen und getestete Befehle.
@@ -20,6 +20,8 @@ Prüfungen und **Only if**-Bedingungen geben dem Exit-Code `0` gegensätzliche B
 | `126` oder höher | Fehler. Drei Fehler in Folge benachrichtigen Sie, während die Prüfung ihr Intervall beibehält. | Fehler. Es startet keine Ausführung, und LeapMux benachrichtigt Sie, ohne die Automatisierung anzuhalten. |
 
 Beenden Sie eine Prüfung bei einem Übertragungsfehler oder einer fehlenden Anmeldung mit `126` statt `1`. LeapMux überspringt die Ausführung dann, statt in jedem Intervall einen Agent zu starten, und zeigt nach drei Fehlern in Folge eine Benachrichtigung unter **Tabs That Need You** an. Beenden Sie eine **Only if**-Bedingung bei einem Fehler mit `2`, damit LeapMux sofort eine Benachrichtigung anzeigt, ohne die Automatisierung anzuhalten, statt den Fehler mit „nichts zu tun“ zu verwechseln.
+
+Solange eine durch eine Prüfung gestartete Ausführung arbeitet, hält LeapMux diese Prüfung zurück, statt sie in ihrem Intervall laufen zu lassen, und wartet nach dem Ende der Ausführung 30 Minuten, bevor LeapMux erneut prüft. Siehe [Sich überschneidende Ausführungen](/docs/automations/runs/#overlapping-runs) für das Zusammenspiel von Prüfungen mit anderen Ereignissen und gemeinsamen Ordnern.
 
 ## Wie LeapMux Befehle ausführt {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## Verwandte Seiten {#related}
 
 - [Eine Automatisierung erstellen](/docs/automations/create-an-automation/): Ereignisse, zufällige Verzögerungen und Bedingungen kombinieren.
-- [Ausführungen, Bereinigung und Änderungen durch Agents](/docs/automations/runs/): wann aufeinanderfolgende fehlgeschlagene oder ungelöste Ausführungen eine Automatisierung oder ein Prüfereignis anhalten.
+- [Ausführungen, Bereinigung und Änderungen durch Agents](/docs/automations/runs/): was bei sich überschneidenden Ausführungen geschieht und wann aufeinanderfolgende fehlgeschlagene oder ungelöste Ausführungen eine Automatisierung oder ein Prüfereignis anhalten.
 - [Vertrauensmodell](/docs/security/trust-model/): Sicherheitsgrenzen von Prüfbefehlen und Prüfausgaben.

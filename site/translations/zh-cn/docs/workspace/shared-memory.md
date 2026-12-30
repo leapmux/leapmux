@@ -3,7 +3,7 @@ title: "共享记忆与角色"
 description: "让所有厂商的智能体共用一套记忆：保存事实，审查智能体的更改，为智能体分配角色，并导入您已有的笔记。"
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 共享记忆保存事实和指令，供 LeapMux 中的所有智能体读取，无论智能体来自哪个厂商。本页介绍如何开启共享记忆、如何管理其中的条目，以及 LeapMux 将它们存储在哪里。
@@ -144,7 +144,7 @@ roles:
 
 许多智能体程序会保存自己的笔记。只有在您导入这些笔记之后，其他智能体才能看到它们。
 
-1. 打开 **Preferences → Memory**，然后点击 **Import Their Memories…**。
+1. 在 **Memory** 对话框或 **Preferences → Memory** 中点击 **Import Memories…**。
 2. 选择机器和程序。
 3. 选中笔记，为每条笔记选择层级，然后点击 **Import**。
 
@@ -208,7 +208,7 @@ LeapMux 无法导入 GitHub Copilot 的笔记，因为该程序将笔记保存�
 
 第二台机器就是所有内容的备份。如果您只有一台机器，请不时执行以下任一操作：
 
-- **将记忆保存到文件。**\ 在任意层级的 **`⋯`** 菜单中选择 **Export All…**。该文件包含条目、指令、角色和已关联的仓库，但不包含以前的版本、已删除的条目和标题。如需重新导入，请点击 **Import Their Memories…**，然后在程序列表中选择 **Exported File…**。
+- **将记忆保存到文件。**\ 在任意层级的 **`⋯`** 菜单中选择 **Export All…**。该文件包含条目、指令、角色和已关联的仓库，但不包含以前的版本、已删除的条目和标题。如需重新导入，请点击 **Import Memories…**，然后在程序列表中选择 **Exported File…**。
 - **[备份 Worker](/docs/self-hosting/upgrade-backup-remove/)。**\ 只有 `worker.db` 的副本才会同时包含工作空间的标题。
 
 ## 个别智能体的限制 {#limits-of-single-agents}

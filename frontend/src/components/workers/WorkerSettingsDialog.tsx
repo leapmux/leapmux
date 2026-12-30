@@ -35,16 +35,18 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
 
   return (
     <Dialog title="Deregister Worker" busy={submitting.loading()} data-testid="worker-settings-dialog" onClose={() => props.onClose()}>
-      <div class={styles.description}>
-        Are you sure you want to deregister this Worker?
-      </div>
-      <div class={styles.warning} data-testid="deregister-warning">
-        This stops every agent and terminal on this Worker. This action cannot be undone.
-      </div>
-      <WorkerRemovalWarnings removal={removal} busy={submitting.loading()} />
-      <Show when={deregisterError()}>
-        <div class={errorText}>{deregisterError()}</div>
-      </Show>
+      <section>
+        <div class={styles.description}>
+          Are you sure you want to deregister this Worker?
+        </div>
+        <div class={styles.warning} data-testid="deregister-warning">
+          This stops every agent and terminal on this Worker. This action cannot be undone.
+        </div>
+        <WorkerRemovalWarnings removal={removal} busy={submitting.loading()} />
+        <Show when={deregisterError()}>
+          <div class={errorText}>{deregisterError()}</div>
+        </Show>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={submitting.loading()} onClick={() => props.onClose()} data-testid="deregister-cancel">
           Cancel

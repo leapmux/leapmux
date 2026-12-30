@@ -110,7 +110,7 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"semantic_event_entries.gap_reason", "UPDATE semantic_event_entries SET gap_reason = ?1, fact = CASE WHEN ?1 IS NULL THEN X'01' ELSE X'' END", "SELECT typeof(gap_reason), gap_reason FROM semantic_event_entries", 2, 3, nil, true},
 		{"ssh_hosts.binary_source", "UPDATE ssh_hosts SET binary_source = ?", "SELECT typeof(binary_source), binary_source FROM ssh_hosts", 1, 4, nil, false},
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
-		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL), nil, true},
+		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_ROSE), nil, true},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
 		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW), nil, false},
@@ -657,8 +657,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "worker_settings.color",
-			check:        "CHECK (color BETWEEN 1 AND 9)",
-			lastAccepted: int32(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL),
+			check:        "CHECK (color BETWEEN 1 AND 13)",
+			lastAccepted: int32(leapmuxv1.WorkerColor_WORKER_COLOR_ROSE),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.WorkerColor_name),
 		},
 		{

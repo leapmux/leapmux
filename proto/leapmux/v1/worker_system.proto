@@ -72,8 +72,8 @@ service WorkerSystemService {
   }
 }
 
-// Semantic theme-palette slot for a Worker's icon color. Ordinals 1..8 are
-// chromatic slots eligible for random assignment on registration; 9 is neutral.
+// Semantic color of a Worker icon. The Worker appearance contract specifies
+// the display order and which colors registration can assign at random.
 enum WorkerColor {
   WORKER_COLOR_UNSPECIFIED = 0;
   WORKER_COLOR_RED = 1;
@@ -85,6 +85,10 @@ enum WorkerColor {
   WORKER_COLOR_INDIGO = 7;
   WORKER_COLOR_MAGENTA = 8;
   WORKER_COLOR_NEUTRAL = 9;
+  WORKER_COLOR_LIME = 10;
+  WORKER_COLOR_MINT = 11;
+  WORKER_COLOR_SKY = 12;
+  WORKER_COLOR_ROSE = 13;
 }
 
 enum WorkerLaunchKind {

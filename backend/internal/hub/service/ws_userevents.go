@@ -1030,6 +1030,12 @@ func (h *UserEventsHandler) handleSyncNotification(
 				allowed: user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ACCOUNT_READ) || user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ADMIN_APPS),
 			},
 			{
+				bit:    syncbus.AccountDomainDevtoolsInvitationDismissed,
+				domain: leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_DEVTOOLS_INVITATION_DISMISSED,
+				allowed: user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ACCOUNT_READ) &&
+					(note.DevtoolsInvitationSender == "" || note.DevtoolsInvitationSender != req.clientID),
+			},
+			{
 				bit:     syncbus.AccountDomainAdminSettings,
 				domain:  leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS,
 				allowed: user.IsAdmin && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ADMIN_READ),

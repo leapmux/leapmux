@@ -54,6 +54,7 @@ import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { BootSplash } from '~/components/common/BootSplash'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
@@ -768,11 +769,8 @@ export const AppShell: Component = () => {
     view: tabView,
     metadata: tabMetadata,
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
-    // An entry of the sidebar offers the permission presets of its agent, whose tab is often not
-    // on the screen. A prompt below the preview of the list counts also: one call reads all agents
-    // of a Worker, and the menu is then complete when the list expands.
-    needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile)
-      || controlStore.getRequests(tab.id).some(takesPermissionPreset),
+    needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile),
+    needsPermissionPresets: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
@@ -3530,6 +3528,10 @@ export const AppShell: Component = () => {
     workspace: {
       activeWorkspace,
       warmWorkspaceIds,
+      automationOf: (workspaceId) => {
+        const owner = workspaceTitles.automationOf({ id: workspaceId })
+        return owner && { ...owner, workspaceId, name: workspaceTitleText(workspaceTitles.titleOf({ id: workspaceId })) }
+      },
       isWorkspaceArchived,
       isWorkspaceMutatable: isWorkspaceMutatableById,
     },
@@ -4247,22 +4249,26 @@ export const AppShell: Component = () => {
           */}
                   <Show when={artifactLinkFailure()}>
                     <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
-                      <p>Check that the workspace and its Worker are available, then try again.</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setArtifactLinkFailure(false)
-                          if (workspaceStore.state.error !== null)
-                            void loadWorkspaces()
-                          if (sectionStore.state.error !== null)
-                            void loadSections()
-                          if (workerSection.registry.error() !== null)
-                            void workerSection.refetchWorkers()
-                          setArtifactLinkAttempt(attempt => attempt + 1)
-                        }}
-                      >
-                        Retry
-                      </button>
+                      <section>
+                        <p>Check that the workspace and its Worker are available, then try again.</p>
+                      </section>
+                      <footer class={actionsFooter}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArtifactLinkFailure(false)
+                            if (workspaceStore.state.error !== null)
+                              void loadWorkspaces()
+                            if (sectionStore.state.error !== null)
+                              void loadSections()
+                            if (workerSection.registry.error() !== null)
+                              void workerSection.refetchWorkers()
+                            setArtifactLinkAttempt(attempt => attempt + 1)
+                          }}
+                        >
+                          Retry
+                        </button>
+                      </footer>
                     </Dialog>
                   </Show>
                   <tileRenderer.RecoveryDialog />

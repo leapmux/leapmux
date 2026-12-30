@@ -3,7 +3,7 @@ title: "從 tmux 或其他工具移轉"
 description: "以 6 個步驟將代理程式、shell 與指令碼從 tmux 移至 LeapMux，查詢日常 tmux 工作的對應做法，並沿用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
+source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 ---
 
 本頁協助您將 `tmux` 中的工作移至 LeapMux，每次移轉一個工作階段。移轉期間可以讓 `tmux` 保持開啟。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，請直接前往[從其他工具移轉](#move-from-another-tool)。
@@ -30,7 +30,7 @@ source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 
 ### 開啟啟動器 {#open-the-launcher}
 
-按 `⌥⌘N` / `Ctrl+Alt+N`，或按一下左側邊欄中 **In Progress** 旁的 **New Workspace**（**+**）。畫面上會出現啟動器，也就是用來開啟分頁的表單。當您在其中開啟第一個分頁時，LeapMux 會為該分頁建立工作空間。
+按 `⌥⌘N` / `Ctrl+Alt+N`，或按一下左側邊欄中 **Workspaces** 旁的 **New Workspace**（**+**）。畫面上會出現啟動器，也就是用來開啟分頁的表單。當您在其中開啟第一個分頁時，LeapMux 會為該分頁建立工作空間。
 
 ### 結束 tmux 中的代理程式 {#end-the-agent-in-tmux}
 

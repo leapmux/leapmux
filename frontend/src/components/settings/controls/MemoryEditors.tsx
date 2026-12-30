@@ -174,7 +174,7 @@ const Import: Component<{ store: MemoryStore }> = (props) => {
   const [open, setOpen] = createSignal(false)
   return (
     <div class={styles.editor}>
-      <button type="button" class="outline" onClick={() => setOpen(true)}>Import Their Memories…</button>
+      <button type="button" class="outline" onClick={() => setOpen(true)}>Import Memories…</button>
       <Show when={open()}>
         <ImportMemoriesDialog store={props.store} onClose={() => setOpen(false)} />
       </Show>

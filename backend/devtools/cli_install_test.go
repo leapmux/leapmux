@@ -73,7 +73,15 @@ func TestInstallCLI_ExternalHomebrewShadow(t *testing.T) {
 	on := true
 	resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
-	assert.NoFileExists(t, filepath.Join(binDir, commandFilename("leapmux")), "must skip installing leapmux when shadowed earlier on PATH")
+	if runtime.GOOS == "windows" {
+		assert.NoFileExists(t, filepath.Join(binDir, "leapmux.exe"))
+	} else {
+		assert.FileExists(t, filepath.Join(binDir, "leapmux"))
+		target, err := os.Readlink(filepath.Join(binDir, "lmx"))
+		require.NoError(t, err)
+		assert.Equal(t, "leapmux", target)
+		assert.True(t, sameTargetFile(externalBin, source))
+	}
 	assert.FileExists(t, filepath.Join(binDir, commandFilename("lmx")), "lmx is not shadowed and must be installed")
 
 	var sawExternal bool
@@ -166,7 +174,7 @@ func TestInstallCLI_ForeignConflictAndResolve(t *testing.T) {
 		assert.Equal(t, source, target)
 		target, err = os.Readlink(lmxPath)
 		require.NoError(t, err)
-		assert.Equal(t, source, target)
+		assert.Equal(t, "leapmux", target)
 	}
 }
 
@@ -333,6 +341,10 @@ func TestCLIStatusAndRepairWithLaterForeignWinner(t *testing.T) {
 		}
 		return ""
 	}
+	require.NoError(t, os.MkdirAll(bin, 0o700))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(h.cfg.CommandSource, filepath.Join(bin, "leapmux")))
+	}
 	require.NoError(t, saveAccountState(a, AccountState{TerminalEnabled: true}))
 	dest := filepath.Join(bin, commandFilename("lmx"))
 	get, err := h.Get(t.Context(), nil)
@@ -411,7 +423,7 @@ func TestCLIRequiresExecutableSourceLinks(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	target, err := os.Readlink(filepath.Join(bin, "lmx"))
 	require.NoError(t, err)
-	assert.Equal(t, source, target)
+	assert.Equal(t, "leapmux", target)
 	assert.FileExists(t, source)
 }
 
@@ -478,7 +490,11 @@ func TestCLIHealth(t *testing.T) {
 		assert.Equal(t, []string{path}, fixed.Changes[0].Paths)
 		target, err := os.Readlink(path)
 		require.NoError(t, err)
-		assert.Equal(t, src, target)
+		if name == "lmx" {
+			assert.Equal(t, "leapmux", target)
+		} else {
+			assert.Equal(t, src, target)
+		}
 		after, err := os.Lstat(sibling)
 		require.NoError(t, err)
 		assert.True(t, os.SameFile(before, after))
@@ -501,10 +517,10 @@ func TestCLIHealth(t *testing.T) {
 	require.NoError(t, os.Mkdir(dest, 0o700))
 	assert.Equal(t, errorNote, inspect().Notes[0].Severity)
 	require.NoError(t, os.Remove(dest))
-	require.NoError(t, os.Symlink(src, dest))
+	require.NoError(t, os.Symlink("leapmux", dest))
 	h.cfg.CommandSource = filepath.Join(a.Home, "updated")
 	testutil.WriteExecutable(t, h.cfg.CommandSource, "v2")
-	assert.Equal(t, cliOutdated, inspect().CliCommands[1].State)
+	assert.Equal(t, cliOutdated, inspect().CliCommands[0].State)
 	h.cfg.CommandSource = src
 	require.NoError(t, os.Remove(stateFilePath(a)))
 	assert.Equal(t, cliExternal, inspect().CliCommands[1].State)
@@ -517,7 +533,7 @@ func TestCLIHealth(t *testing.T) {
 	require.NoError(t, err)
 	target, err = os.Readlink(dest)
 	require.NoError(t, err)
-	assert.Equal(t, src, target)
+	assert.Equal(t, "leapmux", target)
 	assert.FileExists(t, src)
 }
 

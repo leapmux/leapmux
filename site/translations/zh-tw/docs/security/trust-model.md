@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
+source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -45,6 +45,7 @@ flowchart LR
 | 您的 Worker：ID、公開金鑰、IP 位址、連線狀態與上次連線時間 | Worker 的名稱、主機名稱與作業系統 |
 | 某個工作空間有釘選的資料夾，以及該資料夾位於哪個 Worker 上 | 該資料夾的路徑 |
 | 您的帳號偏好設定，以及目前使用中的用戶端 | 您的 token 用量與費用 |
+| 用戶端何時要求 Hub 隱藏您其他裝置上的設定提醒 | Worker 上有哪些檔案需要修復 |
 | 每則加密訊息的時間與大小 | 任何加密訊息的內容 |
 
 ### LeapMux 如何保護工作空間標題 {#how-leapmux-protects-workspace-titles}

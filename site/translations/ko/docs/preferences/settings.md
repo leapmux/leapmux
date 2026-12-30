@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -133,7 +133,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 | 설정 | 기본값 | 하는 일 |
 | --- | --- | --- |
 | **Shared memory** | 꺼짐 | LeapMux의 에이전트가 메모리 하나를 함께 쓰게 합니다. 켜면 Claude Code, Codex, Muse Code는 LeapMux에서 자체 메모리 없이 시작됩니다. |
-| **Their own memories** | | 사용자의 컴퓨터에 있는 에이전트 프로그램의 메모, 또는 내보낸 파일을 가져옵니다. |
+| **Agent memories** | | 에이전트 프로그램이 사용자의 컴퓨터에 저장한 메모나 내보낸 파일을 가져옵니다. |
 | **Where LeapMux keeps it** | | 컴퓨터마다 사본이 최신 상태인지 보여 줍니다. |
 | **Entries** | | 메모리를 엽니다. |
 ## 개발자 도구(Developer Tools) {#developer-tools}
@@ -144,6 +144,8 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 - **Coding agents:** 에이전트에 LeapMux 사용법을 가르치는 [Agent Skills](/docs/cli/agent-skills/)입니다. LeapMux 탭과 LeapMux 밖의 터미널에서 모두 작동합니다.
 
 **Show setup reminders**는 계정에서 기본적으로 켜져 있습니다. 연결된 컴퓨터에 개발자 도구를 설정하거나 복구해야 하면 LeapMux가 배너를 표시합니다. 배너의 ×를 클릭해 알림을 잠시 멈추거나 끌 수 있습니다.
+
+**Review…**\ 를 선택하거나 대화 상자에서 배너 닫기를 확정하면 같은 계정으로 연결된 다른 브라우저와 데스크톱 앱에서도 현재 배너가 닫힙니다. 다른 기기에 따로 지정한 설정은 바뀌지 않습니다. 새 세션이 시작되면 LeapMux가 표시할 알림이 있는지 다시 확인합니다.
 
 - **Remind Me Later**를 선택하면 이 기기에서 24시간 동안 배너가 표시되지 않습니다. 페이지를 새로고침하거나 앱을 다시 시작해도 마찬가지입니다. 스위치는 그대로 유지됩니다.
 - **Turn Off on This Device**를 선택하면 이 기기에서만 알림이 꺼집니다.

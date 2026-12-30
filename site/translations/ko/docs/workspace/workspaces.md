@@ -3,7 +3,7 @@ title: "워크스페이스 관리하기"
 description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 워크스페이스를 저장소별로 묶고, 폴더를 고정하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 **워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 사이드바를 정돈하는 방법을 설명합니다.
@@ -14,10 +14,10 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 
 워크스페이스는 첫 탭을 여는 것으로 시작합니다. 그 탭이 열릴 때 LeapMux가 워크스페이스를 만듭니다.
 
-1. 왼쪽 사이드바에서 **In Progress** 옆의 **New Workspace**(**+**)를 클릭하거나 `⌥⌘N` / `Ctrl+Alt+N`을 누르세요. **Start Working**이라는 제목 아래에 런처가 열립니다. 런처는 탭을 여는 양식입니다.
+1. 왼쪽 사이드바에서 **Workspaces** 옆의 **New Workspace**(**+**)를 클릭하거나 `⌥⌘N` / `Ctrl+Alt+N`을 누르세요. 런처가 열리면 양식 위에 인사말이 표시됩니다. LeapMux는 새 초안마다 인사말을 무작위로 선택합니다.
 2. 컴퓨터와 폴더를 선택하고 [첫 탭을 여세요](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="Start Working 제목 아래의 런처. 컴퓨터, 폴더, Scratch 버튼, 에이전트에 보낼 메시지, 그리고 첫 탭이 새 워크스페이스에서 열린다는 안내가 있습니다." caption="첫 탭은 새 워크스페이스에서 열립니다." >}}
+{{< screenshot src="workspace-launcher" alt="컴퓨터와 폴더를 선택하는 버튼과 Scratch 버튼이 있는 런처. 에이전트에 보낼 메시지와 첫 탭이 새 워크스페이스에서 열린다는 안내가 있습니다." caption="첫 탭은 새 워크스페이스에서 열립니다." >}}
 
 새 워크스페이스가 열리고 사이드바에 제목이 표시됩니다. LeapMux는 다음 순서로 살펴보고, 가장 먼저 찾은 것을 제목으로 사용합니다.
 
@@ -31,14 +31,14 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 **Workspaces** 옆의 **`⋯`** 메뉴에는 다른 시작 방법도 있습니다.
 
 - **저장소에서:** **New Workspace In** 아래에서 저장소를 선택하세요. 그러면 런처가 그 폴더와, 그 폴더에서 마지막으로 사용한 [Git 모드](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 선택한 상태로 시작합니다. 메뉴에는 열려 있는 탭에서 사용하는 저장소가 최대 8개까지 표시됩니다.
-- **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **In Progress** 옆에 있는 상자 아이콘 버튼은 **New Scratch Agent**와 같은 역할을 합니다. 휴대폰에서처럼 사이드바가 넓으면, 이 버튼에 **+ Scratch**가 표시됩니다.
+- **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **Workspaces** 옆에 있는 상자 아이콘 버튼은 **New Scratch Agent**와 같은 역할을 합니다. 사이드바가 넓으면 이 버튼에 **Scratch**가 표시됩니다.
 - **일정이나 검사에 따라:** 자체 워크스페이스를 가진 [자동화](/docs/automations/)를 만들려면 **New Automation…**\ 를 선택하세요.
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, New Workspace In 아래의 저장소들, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, Memory…가 있습니다." caption="Workspaces 옆의 메뉴." >}}
 
 ## 사이드바에서 원하는 항목 찾기 {#find-your-way-in-the-sidebar}
 
-사이드바는 고정된 워크스페이스를 **Pinned** 아래에, 나머지 워크스페이스를 **In Progress** 아래에 표시합니다. 각 워크스페이스 아래에는 탭을 위치별로 묶어 표시합니다.
+사이드바에는 고정된 워크스페이스가 **Pinned** 아래에 먼저 나오고, 구분선 아래에 나머지 워크스페이스가 표시됩니다. 각 워크스페이스 아래에는 탭을 위치별로 묶어 표시합니다.
 
 - **체크아웃**은 저장소의 작업 사본 하나입니다. 행에는 `payments-api · main`처럼 저장소와 브랜치가 표시됩니다.
 - Git을 사용하지 않는 **폴더**에는 경로가 표시됩니다.

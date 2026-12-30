@@ -45,8 +45,7 @@ export function subscribeUserSettingsPush(listener: UserSettingsListener): () =>
 }
 
 /**
- * Publishes a scoped AccountStateChanged notification (PROFILE, CREDENTIALS,
- * APPS, ADMIN_SETTINGS) to mounted AuthContext / settings panels / admin store.
+ * Send a Hub notification to the listeners for that account domain.
  */
 export function emitAccountStateChanged(event: AccountStateChangedEvent): void {
   for (const listener of [...accountStateListeners]) {

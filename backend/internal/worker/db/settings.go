@@ -48,7 +48,7 @@ func RandomWorkerColor() leapmuxv1.WorkerColor {
 	return choices[n.Int64()]
 }
 
-// ValidateWorkerIcon checks that icon matches either a built-in os:<name> icon
+// ValidateWorkerIcon checks that icon matches a built-in OS or platform icon
 // or a valid lucide:<kebab-name> identifier within the maximum length.
 func ValidateWorkerIcon(icon string) error {
 	if icon == "" {
@@ -57,11 +57,11 @@ func ValidateWorkerIcon(icon string) error {
 	if len(icon) > contracts.WorkerIconMaxLength {
 		return fmt.Errorf("worker icon exceeds %d characters", contracts.WorkerIconMaxLength)
 	}
-	if strings.HasPrefix(icon, contracts.WorkerIconPrefixOS) {
+	if strings.HasPrefix(icon, contracts.WorkerIconPrefixOS) || strings.HasPrefix(icon, contracts.WorkerIconPrefixPlatform) {
 		if slices.Contains(contracts.WorkerCustomIcons, icon) {
 			return nil
 		}
-		return fmt.Errorf("unsupported OS worker icon %q", icon)
+		return fmt.Errorf("unsupported built-in Worker icon %q", icon)
 	}
 	if name, ok := strings.CutPrefix(icon, contracts.WorkerIconPrefixLucide); ok {
 		if len(name) == 0 {
@@ -78,7 +78,7 @@ func ValidateWorkerIcon(icon string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("worker icon %q must start with %q or %q", icon, contracts.WorkerIconPrefixOS, contracts.WorkerIconPrefixLucide)
+	return fmt.Errorf("worker icon %q must start with %q, %q, or %q", icon, contracts.WorkerIconPrefixOS, contracts.WorkerIconPrefixPlatform, contracts.WorkerIconPrefixLucide)
 }
 
 // ValidateWorkerColor checks that color is an assigned non-zero WorkerColor slot.

@@ -6,10 +6,6 @@ import type {
   MarkdownCarouselSlide,
   MarkdownSlideSegment,
 } from '~/lib/markdownSegments'
-import ChevronLeft from 'lucide-solid/icons/chevron-left'
-import ChevronRight from 'lucide-solid/icons/chevron-right'
-import Maximize2 from 'lucide-solid/icons/maximize-2'
-import Search from 'lucide-solid/icons/search'
 import {
   batch,
   createEffect,
@@ -27,23 +23,20 @@ import {
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { Dialog } from '~/components/common/Dialog'
-import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { normalizeWheelDelta } from '~/components/common/panZoomMath'
-import { Tooltip } from '~/components/common/Tooltip'
-import { ViewerActions } from '~/components/common/viewerActions'
-import { attachHorizontalSwipe, scrollerConsumesSwipe, SWIPE_MIN_PX } from '~/lib/horizontalSwipe'
+import { viewerStep } from '~/components/common/viewerStep'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './CarouselBlock.css'
+import { CarouselNavigation, positionLabel } from './CarouselNavigation'
 import { markdownContent, markdownHtmlSegment } from './markdownEditor/markdownContent.css'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 import { MarkdownSegmentList } from './MarkdownSegmentList'
 import { ISOLATED_DOCUMENT_CONTEXT_OVERRIDES, overlayRenderContext } from './renderContext'
 import { createRenderReadinessScope, useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import * as cardStyles from './richMarkdownCard.css'
+import { useCarouselGestures } from './useCarouselGestures'
 
-const MAX_DOT_INDICATORS = 12
 const INTERSECTION_THRESHOLD = 0.55
 const SCROLL_SETTLE_INITIAL_MS = 500
 const SCROLL_SETTLE_DEBOUNCE_MS = 150
@@ -109,7 +102,7 @@ function extractSlideSearchText(slide: MarkdownCarouselSlide): string {
   const parts: string[] = []
   for (const segment of slide.segments)
     collectSegmentSearchText(segment, parts)
-  return parts.join('\n').toLowerCase()
+  return parts.join('\n')
 }
 
 interface CarouselHeightLatch {
@@ -488,44 +481,7 @@ function createCarouselScrollSync(opts: {
       goToSlide(target)
   }
 
-  // A trackpad can send many small deltas and a long momentum tail. Native
-  // snapping can return a short swipe to its starting slide on a wide track.
-  let travel = 0
-  let paged = false
-  let cancelWheelEnd: (() => void) | undefined
-  const onWheel = (event: WheelEvent) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY))
-      return
-    const track = trackEl()
-    if (!track || opts.slideCount() < 2)
-      return
-    if (event.target instanceof Element && scrollerConsumesSwipe(event.target, track, event.deltaX > 0 ? 'left' : 'right'))
-      return
-    event.preventDefault()
-    cancelWheelEnd?.()
-    cancelWheelEnd = timers.after(SCROLL_SETTLE_DEBOUNCE_MS, () => {
-      travel = 0
-      paged = false
-    })
-    if (paged)
-      return
-    travel += normalizeWheelDelta(event.deltaX, event.deltaMode, track.clientWidth)
-    if (Math.abs(travel) >= SWIPE_MIN_PX) {
-      paged = true
-      step(Math.sign(travel))
-    }
-  }
-
-  createEffect(() => {
-    const el = trackEl()
-    if (!el || opts.isPremeasure() || !opts.interactive() || opts.slideCount() < 2)
-      return
-    onCleanup(attachHorizontalSwipe(el, {
-      onSwipe: direction => step(direction === 'left' ? 1 : -1),
-    }))
-    el.addEventListener('wheel', onWheel, { passive: false })
-    onCleanup(() => el.removeEventListener('wheel', onWheel))
-  })
+  useCarouselGestures(trackEl, () => !opts.isPremeasure() && opts.interactive() && opts.slideCount() > 1, step)
 
   const attachTrack = (el: HTMLDivElement) => {
     setTrackEl(el)
@@ -556,67 +512,6 @@ function createCarouselScrollSync(opts: {
     registerSlideOuter,
     goToSlide,
   }
-}
-
-function SlideSearch(props: {
-  slides: readonly MarkdownCarouselSlide[]
-  activeIndex: number
-  onSelect: (index: number) => void
-  onClose: () => void
-}): JSX.Element {
-  let input!: HTMLInputElement
-  onMount(() => input.focus())
-  const [query, setQuery] = createSignal('')
-  const texts = createMemo(() => props.slides.map(extractSlideSearchText))
-  const matches = createMemo(() => {
-    const term = query().trim().toLowerCase()
-    return texts().flatMap((text, index) => text.includes(term) ? [index] : [])
-  })
-  const matchActionState = () => matches().length === 0 ? IconButtonState.Disabled : IconButtonState.Enabled
-  const find = (backward: boolean) => {
-    const indices = matches()
-    const current = props.activeIndex
-    const target = backward
-      ? indices.findLast(index => index < current) ?? indices.at(-1)
-      : indices.find(index => index > current) ?? indices[0]
-    if (target !== undefined)
-      props.onSelect(target)
-  }
-
-  return (
-    <div class={styles.searchBar}>
-      <input
-        ref={input}
-        type="search"
-        class={styles.searchInput}
-        placeholder="Search all slides…"
-        aria-label="Search all slides"
-        value={query()}
-        onInput={(event) => {
-          setQuery(event.currentTarget.value)
-          if (!matches().includes(props.activeIndex))
-            find(false)
-        }}
-        onKeyDown={(event) => {
-          if (event.isComposing)
-            return
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            find(event.shiftKey)
-          }
-          else if (event.key === 'Escape') {
-            event.preventDefault()
-            props.onClose()
-          }
-        }}
-      />
-      <span class={styles.searchCount} aria-live="polite">
-        {`${matches().length} of ${props.slides.length} slides`}
-      </span>
-      <IconButton icon={ChevronLeft} size="md" title="Previous Match" state={matchActionState()} onClick={() => find(true)} />
-      <IconButton icon={ChevronRight} size="md" title="Next Match" state={matchActionState()} onClick={() => find(false)} />
-    </div>
-  )
 }
 
 export interface CarouselBlockProps {
@@ -715,6 +610,13 @@ function CarouselExpandedDialog(props: CarouselViewProps & { onClose: () => void
           title="Slides"
           onClose={props.onClose}
           initialFocus={() => navigation}
+          onKeyDown={(event) => {
+            const by = viewerStep(event)
+            if (!by)
+              return
+            event.preventDefault()
+            props.onSelect(clampSlideIndex(props.activeIndex + by, props.slides.length))
+          }}
           data-testid="carousel-expand-dialog"
         >
           <CarouselViewport
@@ -768,146 +670,61 @@ function CarouselViewport(props: CarouselViewportProps): JSX.Element {
     }),
   )
 
-  const [searching, setSearching] = createSignal(false)
-  let searchButton: HTMLButtonElement | undefined
-
-  const handleChromeKeyDown = (event: KeyboardEvent) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+  let container!: HTMLDivElement
+  // Standalone carousel tabs can receive a key while the tab strip or the document has focus.
+  createEffect(() => {
+    if (expanded || !props.context?.carouselTabActive || isPremeasure() || props.nonInteractive)
       return
-    const count = props.slides.length
-    if (count === 0)
-      return
-    if (event.key === 'ArrowLeft') {
+    const handleKey = (event: KeyboardEvent) => {
+      const by = viewerStep(event)
+      if (!by || document.querySelector('dialog[open]'))
+        return
+      const target = event.target
+      if (target !== document.body && !(target instanceof Element && (container.closest('[data-tile-id]') ?? container).contains(target)))
+        return
       event.preventDefault()
-      scrollSync.goToSlide(activeIndex() - 1)
+      scrollSync.goToSlide(activeIndex() + by)
     }
-    else if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      scrollSync.goToSlide(activeIndex() + 1)
-    }
-    else if (event.key === 'Home') {
-      event.preventDefault()
-      scrollSync.goToSlide(0)
-    }
-    else if (event.key === 'End') {
-      event.preventDefault()
-      scrollSync.goToSlide(count - 1)
-    }
-  }
-
-  const counterLabel = () =>
-    props.slides.length === 0
-      ? '0 / 0'
-      : `${activeIndex() + 1} / ${props.slides.length}`
-
-  const navigation = () => (
-    <div
-      class={expanded ? styles.dialogNavigation : cardStyles.header}
-      ref={el => props.navigationRef?.(el)}
-      tabIndex={expanded ? -1 : undefined}
-      data-selection-skip=""
-      onKeyDown={handleChromeKeyDown}
-    >
-      <div class={cardStyles.headerLeft}>
-        <span class={styles.counter} aria-live="polite">{counterLabel()}</span>
-        <Show when={props.slides.length > 0 && props.slides.length <= MAX_DOT_INDICATORS}>
-          <div class={styles.dots} role="group" aria-label="Slide navigation">
-            <Index each={props.slides}>
-              {(_, index) => (
-                <Tooltip text={`Slide ${index + 1} of ${props.slides.length}`}>
-                  <button
-                    type="button"
-                    class={styles.dot}
-                    classList={{ [styles.dotActive]: index === activeIndex() }}
-                    aria-label={`Go to Slide ${index + 1}`}
-                    aria-current={index === activeIndex()
-                      ? 'true'
-                      : undefined}
-                    onClick={() => scrollSync.goToSlide(index)}
-                  />
-                </Tooltip>
-              )}
-            </Index>
-          </div>
-        </Show>
-      </div>
-      <div class={cardStyles.headerRight}>
-        <IconButton
-          icon={ChevronLeft}
-          size={expanded ? 'lg' : 'sm'}
-          title="Previous Slide"
-          state={props.slides.length === 0 || activeIndex() <= 0
-            ? IconButtonState.Disabled
-            : IconButtonState.Enabled}
-          onClick={() => scrollSync.goToSlide(activeIndex() - 1)}
-        />
-        <IconButton
-          icon={ChevronRight}
-          size={expanded ? 'lg' : 'sm'}
-          title="Next Slide"
-          state={props.slides.length === 0 || activeIndex() >= props.slides.length - 1
-            ? IconButtonState.Disabled
-            : IconButtonState.Enabled}
-          onClick={() => scrollSync.goToSlide(activeIndex() + 1)}
-        />
-        <Show
-          when={expanded}
-          fallback={(
-            <IconButton
-              icon={Maximize2}
-              size="sm"
-              title="Expand Slides"
-              state={props.slides.length === 0 ? IconButtonState.Disabled : IconButtonState.Enabled}
-              onClick={() => props.onExpand?.()}
-            />
-          )}
-        >
-          <IconButton
-            ref={el => searchButton = el}
-            icon={Search}
-            size="lg"
-            title="Search Slides"
-            aria-expanded={searching()}
-            state={searching() ? IconButtonState.Active : IconButtonState.Enabled}
-            onClick={() => setSearching(value => !value)}
-          />
-        </Show>
-      </div>
-    </div>
-  )
+    document.addEventListener('keydown', handleKey)
+    onCleanup(() => document.removeEventListener('keydown', handleKey))
+  })
 
   return (
     <div
+      ref={container}
       class={expanded ? `${styles.expandedContainer} ${markdownContent}` : cardStyles.card}
       role="region"
       aria-roledescription="carousel"
       aria-label="Slide carousel"
       data-carousel-block=""
+      onKeyDown={(event) => {
+        const by = viewerStep(event)
+        if (!by || props.nonInteractive || isPremeasure())
+          return
+        event.preventDefault()
+        scrollSync.goToSlide(activeIndex() + by)
+      }}
       data-local-links-active={expanded && localLinks?.workerId ? '' : undefined}
     >
       <Show when={!props.nonInteractive}>
-        <Switch>
-          <Match when={isPremeasure()}>
+        <Show
+          when={!isPremeasure()}
+          fallback={(
             <div class={cardStyles.header} aria-hidden="true" data-selection-skip="">
-              <span class={styles.counter}>{counterLabel()}</span>
+              <span class={styles.counter}>{positionLabel(activeIndex(), props.slides.length)}</span>
             </div>
-          </Match>
-          <Match when={expanded}>
-            <ViewerActions>{navigation()}</ViewerActions>
-          </Match>
-          <Match when={!expanded}>{navigation()}</Match>
-        </Switch>
-      </Show>
-      <Show when={searching()}>
-        <SlideSearch
-          slides={props.slides}
-          activeIndex={activeIndex()}
-          onSelect={scrollSync.goToSlide}
-          onClose={() => {
-            setSearching(false)
-            searchButton?.focus()
-          }}
-        />
+          )}
+        >
+          <CarouselNavigation
+            noun="Slide"
+            count={props.slides.length}
+            activeIndex={activeIndex()}
+            onSelect={scrollSync.goToSlide}
+            searchTexts={props.slides.map(extractSlideSearchText)}
+            navigationRef={props.navigationRef}
+            onExpand={props.onExpand}
+          />
+        </Show>
       </Show>
       <div
         class={styles.track}

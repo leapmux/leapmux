@@ -61,6 +61,7 @@ export type ScreenshotGroup
     | 'memory'
     | 'memory-proposals'
     | 'branch-review'
+    | 'attention'
     | 'automations'
     | 'usage'
 
@@ -170,10 +171,16 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   'branch-review': [
     'branch-review-comments',
   ],
+  'attention': [
+    'attention-list',
+    'attention-snooze',
+    'attention-sound',
+  ],
   'automations': [
     'automation-form',
     'automation-runs',
     'automations-in-the-sidebar',
+    'automation-workspace',
   ],
   'usage': [
     'usage-overview',
@@ -207,6 +214,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'memory': false,
   'memory-proposals': false,
   'branch-review': false,
+  'attention': false,
   'automations': false,
   'usage': true,
 }

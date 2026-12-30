@@ -44,6 +44,7 @@ In this table, "the Hub" means everybody who can read its RAM, its logs, or its 
 | Your Workers: ID, public keys, IP address, online state, and time of the last connection | The name, the host name, and the operating system of a Worker |
 | That a workspace has a pinned folder, and on which Worker | The path of that folder |
 | Your account preferences, and which of your clients is active | Your token usage and costs |
+| When a client asks the Hub to close a setup reminder on your other devices | Which files on a Worker need repair |
 | The time and the size of each encrypted message | The content of any encrypted message |
 
 ### How LeapMux protects workspace titles

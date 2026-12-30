@@ -3,7 +3,7 @@ title: "Verificações e condições"
 description: "Escreva comandos de verificação e condições Only if para automações: códigos de saída, shells, formatação YAML, limites de saída e exemplos testados."
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 Uma **verificação** consulta um sistema em intervalos regulares e inicia uma execução quando encontra um problema. Uma condição **Only if** roda antes de cada execução programada ou disparada por verificação e decide se a execução pode começar. Esta página explica os códigos de saída, os shells, os limites e apresenta comandos testados.
@@ -20,6 +20,8 @@ As verificações e as condições **Only if** dão significados opostos ao cód
 | `126` ou superior | Erro. Três erros seguidos avisam você enquanto a verificação mantém o intervalo. | Erro. Nenhuma execução começa, e o LeapMux avisa você sem pausar a automação. |
 
 Em uma verificação, saia com `126` em vez de `1` diante de uma falha de transporte ou ausência de login. Com isso, o LeapMux pula a execução em vez de iniciar um agente a cada intervalo e mostra um alerta em **Tabs That Need You** após três erros seguidos. Em uma condição **Only if**, saia com `2` em caso de erro para que o LeapMux mostre um alerta imediatamente sem pausar a automação, em vez de confundir o erro com “nada a fazer”.
+
+Enquanto uma execução iniciada por uma verificação está em execução, o LeapMux retém essa verificação em vez de rodá-la no intervalo dela e, depois que a execução termina, aguarda 30 minutos antes de verificar novamente. Consulte [Execuções sobrepostas](/docs/automations/runs/#overlapping-runs) para saber como as verificações interagem com outros eventos e pastas compartilhadas.
 
 ## Como o LeapMux roda os comandos {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## Páginas relacionadas {#related}
 
 - [Criar uma automação](/docs/automations/create-an-automation/): combine eventos, atrasos aleatórios e condições.
-- [Execuções, limpeza e alterações feitas por agentes](/docs/automations/runs/): veja quando execuções seguidas com falha ou sem solução pausam uma automação ou um evento de verificação.
+- [Execuções, limpeza e alterações feitas por agentes](/docs/automations/runs/): veja como funcionam as execuções sobrepostas e quando execuções seguidas com falha ou sem solução pausam uma automação ou um evento de verificação.
 - [Modelo de confiança](/docs/security/trust-model/): limites de segurança dos comandos e da saída das verificações.

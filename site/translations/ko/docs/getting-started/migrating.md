@@ -3,7 +3,7 @@ title: "tmux나 다른 도구에서 옮겨 오기"
 description: "에이전트, 셸, 스크립트를 여섯 단계로 tmux에서 LeapMux로 옮기고, 매일 하는 tmux 작업에 해당하는 방법을 찾고, Orca, Herdr, Paseo의 워크트리를 가져옵니다."
 type: docs
 weight: 6
-source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
+source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 ---
 
 이 페이지에서는 `tmux`에서 하던 작업을 세션 하나씩 LeapMux로 옮깁니다. 옮기는 동안 `tmux`를 열어 두어도 됩니다. Orca, Herdr, cmux, T3 Code, Paseo를 사용한다면 [다른 도구에서 옮겨 오기](#move-from-another-tool)로 이동하세요.
@@ -30,7 +30,7 @@ source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 
 ### 런처 열기 {#open-the-launcher}
 
-`⌥⌘N` / `Ctrl+Alt+N`을 누르거나, 왼쪽 사이드바에서 **In Progress** 옆의 **New Workspace**(**+**)를 클릭하세요. 탭을 여는 양식인 런처가 열립니다. 여기에서 첫 탭을 열면 LeapMux가 그 탭을 담을 워크스페이스를 만듭니다.
+`⌥⌘N` / `Ctrl+Alt+N`을 누르거나, 왼쪽 사이드바에서 **Workspaces** 옆의 **New Workspace**(**+**)를 클릭하세요. 탭을 여는 양식인 런처가 열립니다. 여기에서 첫 탭을 열면 LeapMux가 그 탭을 담을 워크스페이스를 만듭니다.
 
 ### tmux에서 에이전트 종료하기 {#end-the-agent-in-tmux}
 

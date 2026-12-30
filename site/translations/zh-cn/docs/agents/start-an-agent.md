@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -53,7 +53,7 @@ source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空间。用于创建工作空间的启动器（标题为 **Start Working**）不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
+**Keep Draft** 需要有工作空间。用于创建工作空间的启动器不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
 
 1. 在发送之前选中 **Keep Draft**。
 2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。启动器保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。

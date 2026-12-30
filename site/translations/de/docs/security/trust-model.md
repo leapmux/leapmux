@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
+source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -45,6 +45,7 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Ihre Worker: ID, öffentliche Schlüssel, IP-Adresse, Online-Status und Zeitpunkt der letzten Verbindung | Den Namen, den Hostnamen und das Betriebssystem eines Workers |
 | Dass ein Workspace einen angehefteten Ordner hat und auf welchem Worker | Den Pfad dieses Ordners |
 | Ihre Kontoeinstellungen und welcher Ihrer Clients aktiv ist | Ihren Tokenverbrauch und Ihre Kosten |
+| Wann ein Client den Hub auffordert, auf Ihren anderen Geräten eine Erinnerung an die Einrichtung zu schließen | Welche Dateien auf einem Worker repariert werden müssen |
 | Den Zeitpunkt und die Größe jeder verschlüsselten Nachricht | Den Inhalt verschlüsselter Nachrichten |
 
 ### Wie LeapMux die Titel von Workspaces schützt {#how-leapmux-protects-workspace-titles}

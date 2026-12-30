@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 11
-source_blob: c52db540b15c652774445af678147f019c817ba1
+source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -53,6 +53,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 
 - **變更版本：**\ 開啟標題旁的選單，例如 **Version 1**。分頁會停留在該版本，直到您選擇其他版本為止。
 - **比較兩張圖片：**\ 按一下 **Compare**，選擇另一個版本，然後選擇 **Swipe**、**Overlay** 或 **Split**。圖片或 SVG 有兩個版本時，此按鈕就會出現。
+- **切換投影片：**\ 在輪播分頁或展開的檢視器中，按 `[` 可切換至上一張投影片，按 `]` 則可切換至下一張。
 - **縮放圖片或示意圖：**\ 按住 `⌘` 或 `Ctrl` 並轉動滑鼠滾輪，或以兩指縮放。拖曳即可移動圖片或示意圖。
 - **返回聊天：**\ 按一下 **Message**，即可查看發布該 artifact 的訊息。
 - **跳至 Markdown 標題：**\ 在 **Preview** 中，包含兩個以上標題的長篇 Markdown artifact 會在右上方顯示一個浮動的 **Contents** 面板。按一下標題即可跳至該處，或使用 **Minimize Table of Contents** 與 **Show Table of Contents** 收合或展開面板。

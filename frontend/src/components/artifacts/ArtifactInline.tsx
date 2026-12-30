@@ -11,15 +11,13 @@ import { useRequestReadiness } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { saveBytesFile } from '~/lib/fileDownload'
 import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { extractUrlHost } from '~/lib/url'
 import { clippedText } from '~/styles/shared.css'
 import { ArtifactActions } from './ArtifactActions'
-import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
+import { peekCachedArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
-import { artifactDownloadName } from './artifactExport'
 import { artifactKindIcon } from './artifactKind'
 import {
   artifactCard,
@@ -35,6 +33,7 @@ import {
   artifactPanZoomInline,
 } from './artifacts.css'
 import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
+import { createArtifactDownload } from './createArtifactDownload'
 import { useArtifactBody } from './useArtifactBody'
 
 export function ArtifactInline(props: {
@@ -156,31 +155,7 @@ export function ArtifactInline(props: {
     onCleanup(() => observer?.disconnect())
   }
 
-  const [downloadFailed, setDownloadFailed] = createSignal(false)
-  let downloadController: AbortController | undefined
-  onCleanup(() => downloadController?.abort())
-  const download = async () => {
-    const workerId = props.context?.workerId
-    if (workerId === undefined)
-      return
-    downloadController?.abort()
-    const controller = new AbortController()
-    downloadController = controller
-    setDownloadFailed(false)
-    try {
-      const result = await readArtifactBody(workerId, address(), ArtifactRepresentation.SOURCE, controller.signal)
-      controller.signal.throwIfAborted()
-      await saveBytesFile(result.bytes, artifactDownloadName(result.revision), 'application/octet-stream', 'dialog')
-    }
-    catch {
-      if (!controller.signal.aborted)
-        setDownloadFailed(true)
-    }
-    finally {
-      if (downloadController === controller)
-        downloadController = undefined
-    }
-  }
+  const { download, downloadFailed } = createArtifactDownload(() => props.context?.workerId, address, body)
 
   const subtitle = () => {
     const fileLabel = props.publication.fileName || props.publication.title

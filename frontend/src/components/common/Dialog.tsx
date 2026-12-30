@@ -29,6 +29,7 @@ interface DialogProps {
   'busy'?: boolean
   'class'?: string
   'data-testid'?: string
+  'headerActions'?: JSX.Element
   'headingRef'?: ((el: HTMLHeadingElement) => void) | undefined
   'headingTabIndex'?: number | undefined
   'initialFocus'?: (() => HTMLElement | null | undefined) | undefined
@@ -266,6 +267,7 @@ export const Dialog: Component<DialogProps> = (props) => {
         fallback={(
           <header class={styles.header}>
             <h2 ref={el => props.headingRef?.(el)} tabIndex={props.headingTabIndex}>{props.title}</h2>
+            {props.headerActions}
             {closeButton()}
           </header>
         )}

@@ -3,7 +3,7 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 Eine Automatisierung startet einen Coding-Agent auf einem Ihrer Rechner nach einem Zeitplan, wenn ein Prüfbefehl fehlschlägt oder wenn Sie die Automatisierung selbst starten. Diese Seite zeigt, wie Sie eine Automatisierung erstellen und wie ihre Optionen funktionieren.
@@ -42,6 +42,8 @@ Eine Automatisierung kann unter **Starts on** mehrere Ereignisse haben und zusä
 | --- | --- |
 | Starten, sobald eines von mehreren Ereignissen auslöst (**OR**) | Fügen Sie unter **Starts on** mehrere Ereignisse hinzu. Jedes Ereignis startet eine eigene Ausführung. |
 | Nur starten, wenn zwei Prüfungen oder Bedingungen gleichzeitig zutreffen (**AND**) | Kombinieren Sie sie mit `&&` in einem einzigen Prüfbefehl oder in **Only if**. |
+
+Mit **Create New Worktree** oder **Scratch** können verschiedene Ereignisse derselben Automatisierung parallel laufen, während sich ein einzelnes Ereignis nie selbst überschneidet. In einem gemeinsamen Ordner arbeitet immer nur eine Ausführung gleichzeitig. Siehe [Sich überschneidende Ausführungen](/docs/automations/runs/#overlapping-runs) für das Verhalten von Prüfungen, Zeitplänen und **Run Now**, während eine Ausführung arbeitet.
 
 ### Ausführungen mit Start (zufällige Verzögerung) verteilen {#spread-runs-with-start-random-delay}
 

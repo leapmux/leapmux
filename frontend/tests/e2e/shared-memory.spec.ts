@@ -63,6 +63,10 @@ test('turns the memory on, and shows each change of an entry on two devices', as
   await expect(dialog.getByTestId('memory-switch-card')).toContainText('Claude Code, Codex, and Muse Code start without their own memories in LeapMux.')
   await dialog.getByRole('button', { name: 'Turn On' }).click()
   await expect(dialog.getByTestId('memory-switch-card')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Import Memories…' }).click()
+  const importer = page.getByRole('dialog', { name: 'Import Memories' })
+  await importer.getByRole('button', { name: 'Cancel' }).click()
+  await expect(importer).toBeHidden()
 
   const add = async (title: string, text: string) => {
     await dialog.getByRole('button', { name: 'Add Entry' }).click()
@@ -371,15 +375,16 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
     // says where the programs keep their notes.
     write(agentEnv.XDG_DATA_HOME, 'muse/memory/personal/dates.md', '---\ndescription: Dates\n---\n\nWrite a date as 2026-12-26.\n')
     write(agentEnv.CODEX_HOME, 'memories/MEMORY.md', '# Task Group: Retry tests\n\napplies_to: cwd=/nowhere\n\nThe retry tests use a fake clock.\n')
-    write(agentEnv.HERMES_HOME, 'memories/USER.md', 'The user prefers small commits.\n§\nRun the tests before each push.\n')
-    // The environment of the suite selects this profile.
+    const wrapped = 'Run the integration tests for the database before every change to the payment service.'
+    const notes = ['The user prefers small commits.', wrapped, ...Array.from({ length: 36 }, (_, i) => `Run test number ${i + 1} before each push.`)]
+    write(agentEnv.HERMES_HOME, 'memories/USER.md', notes.join('\n§\n'))
     write(agentEnv.HOME, join('.omp/profiles', OH_MY_PI_PROFILE, 'agent/memories/--nowhere--/learned.md'), '- Generate the mocks again after a change of an interface. _(context: a test failed)_\n')
     write(agentEnv.GROK_HOME, 'memory-v2/global/observations/_inbox/one.md', '---\nschema_version: 7\n---\n\n# Unknown\n\nText.\n')
     await openAppAs(page, leapmuxServer.adminToken)
     await openPreferencesDialog(page, 'memory')
     const dialog = page.getByTestId('memory-import')
     const openImport = async () => {
-      await page.getByRole('button', { name: 'Import Their Memories…' }).click()
+      await page.getByRole('button', { name: 'Import Memories…' }).click()
       await clickRowMenuItem(null, dialog.getByTestId('memory-import-machine-trigger'), page.getByRole('menuitemradio', { name: /notes-box/ }))
     }
     await openImport()
@@ -391,7 +396,40 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
     await choose('Hermes')
     await expect(note('The user prefers small commits.')).toBeVisible()
     await note('The user prefers small commits.').getByRole('checkbox').check()
-    await dialog.getByRole('button', { name: 'Import 1 Entry' }).click()
+    const submit = dialog.getByRole('button', { name: 'Import 1 Entry' })
+    const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+    for (const width of [1024, 390]) {
+      await page.setViewportSize({ width, height: 460 })
+      await expect(submit).toBeInViewport({ ratio: 1 })
+      await expect(cancel).toBeInViewport({ ratio: 1 })
+      const top = await submit.evaluate(button => button.getBoundingClientRect().top)
+      const list = dialog.locator(':scope > div > section')
+      await expect(list).toHaveCSS('overflow-y', 'auto')
+      const offsets = await dialog.getByRole('checkbox').evaluateAll(boxes => boxes.map((box) => {
+        const item = box.closest('[data-memory-import]')
+        const title = item
+          ? item.querySelector('button[aria-expanded]')!
+          : box.closest('section[aria-label]')!.querySelector('span:not(:empty):not(:has(input))')!
+        const range = document.createRange()
+        range.selectNodeContents(title)
+        const line = range.getClientRects()[0]!
+        const rect = box.getBoundingClientRect()
+        return Math.abs(rect.top + rect.height / 2 - line.top - line.height / 2)
+      }))
+      expect(Math.max(...offsets), `checkbox offset at ${width}px`).toBeLessThanOrEqual(2)
+      await test.info().attach(`memory-first-line-${width}`, { body: await dialog.screenshot(), contentType: 'image/png' })
+      const last = note('Run test number 36 before each push.')
+      await last.scrollIntoViewIfNeeded()
+      await expect(last).toBeInViewport({ ratio: 1 })
+      expect(await list.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+      await test.info().attach(`memory-import-${width}`, { body: await dialog.screenshot(), contentType: 'image/png' })
+      expect(await submit.evaluate(button => button.getBoundingClientRect().top)).toBeCloseTo(top, 0)
+      await cancel.click({ trial: true })
+      await submit.click({ trial: true })
+      await note('The user prefers small commits.').scrollIntoViewIfNeeded()
+    }
+    await submit.click()
+    await page.setViewportSize({ width: 1280, height: 800 })
     await expect(dialog).toBeHidden()
     await openImport()
     await choose('Hermes')
@@ -434,7 +472,7 @@ test('takes the whole memory to another account in one file', async ({ page, lea
     expect(await readMemoryViaAPI(server)).toEqual({ entries: [], instructions: [], roles: [] })
     await openAppAs(page, cookie)
     await openPreferencesDialog(page, 'memory')
-    await page.getByRole('button', { name: 'Import Their Memories…' }).click()
+    await page.getByRole('button', { name: 'Import Memories…' }).click()
     const dialog = page.getByTestId('memory-import')
     const chooser = page.waitForEvent('filechooser')
     await clickRowMenuItem(null, dialog.getByTestId('memory-import-program-trigger'), page.getByRole('menuitemradio', { name: 'Exported File…' }))
@@ -456,7 +494,7 @@ test('brings a deleted entry back from an exported file', async ({ page, leapmux
   await runCLI(cli, ['memory', 'delete', id])
   await openAppAs(page, leapmuxServer.adminToken)
   await openPreferencesDialog(page, 'memory')
-  await page.getByRole('button', { name: 'Import Their Memories…' }).click()
+  await page.getByRole('button', { name: 'Import Memories…' }).click()
   const dialog = page.getByTestId('memory-import')
   await dialog.getByTestId('memory-import-file').setInputFiles(file)
   const item = dialog.locator('[data-memory-import]').filter({ hasText: 'Port of the test database' })

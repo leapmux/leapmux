@@ -446,6 +446,9 @@ test('persists local draft text across immediate page.reload without blocking be
   await waitForActiveTabContext(page)
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
   const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
+  const greeting = visibleLauncher(page).getByTestId('draft-greeting')
+  await expect(greeting).toBeVisible()
+  const before = await greeting.textContent()
   await prompt.fill('Persist across reload')
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
 
@@ -459,6 +462,7 @@ test('persists local draft text across immediate page.reload without blocking be
   expect(dialogs).toEqual([])
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Persist across reload')
+  await expect(greeting).toHaveText(before!)
 })
 
 test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, middle-click close, and reopen via $mod+Shift+t, toast button, and reload', async ({ page, authenticatedWorkspace }) => {

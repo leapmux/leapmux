@@ -3,7 +3,7 @@ title: "Configurer les outils de développement"
 description: "Installez, réparez ou supprimez la commande leapmux, sa complétion et les Agent Skills sur chaque machine, dans l’application ou avec leapmux setup."
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 Les outils de développement comprennent la commande `leapmux`, destinée à votre propre terminal, et les Agent Skills, destinés à vos agents. Cette page indique comment les installer, les réparer et les supprimer. LeapMux les installe pour votre compte utilisateur sur une machine :
@@ -12,6 +12,8 @@ Les outils de développement comprennent la commande `leapmux`, destinée à vot
 | --- | --- | --- |
 | **Terminal** | `leapmux`, `lmx` et la complétion pour Bash, Zsh, Fish, PowerShell, Nushell et Elvish | `~/.local/bin`. Sous Windows : `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | Les [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills` et les dossiers des agents que LeapMux trouve, comme `~/.claude/skills` |
+
+Sous macOS et Linux, LeapMux installe les deux commandes sous forme de liens symboliques. `lmx` pointe vers `leapmux` dans le même dossier. Lorsque LeapMux Desktop et un Worker s’exécutent sous le même compte du système d’exploitation, ils partagent ces deux liens. S’ils utilisent le même build, vous pouvez démarrer l’un ou l’autre sans changer la copie de `leapmux` que votre shell exécute.
 
 ## Installer les outils dans l’application {#install-them-in-the-app}
 

@@ -17,6 +17,7 @@ import type { UsageWorkerTarget } from '~/stores/usage.store'
 import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
+import Box from 'lucide-solid/icons/box'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
@@ -37,7 +38,7 @@ import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces
 import { NeedsAttentionPanel } from '~/components/workspace/NeedsAttentionSection'
 import { bell } from '~/components/workspace/needsAttentionSection.css'
 import { TitlesOfflineNotice } from '~/components/workspace/TitlesOfflineNotice'
-import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
+import { createButton, createButtonLabel, emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
 import { RolledUpNotificationDot } from '~/components/workspace/WorkspaceTabTree'
@@ -254,6 +255,26 @@ export function buildSectionDef(
               onClick={locate}
             />
           </Show>
+          <Show when={!archived}>
+            <IconButton
+              icon={Box}
+              class={createButton}
+              title="New Scratch Agent"
+              data-testid="workspace-new-scratch"
+              onClick={() => ctx.onStartWorkspace({ sectionId, mode: 'agent', scratch: true })}
+            >
+              <span class={createButtonLabel}>Scratch</span>
+            </IconButton>
+            <IconButton
+              icon={Plus}
+              class={createButton}
+              title="New Workspace"
+              data-testid="workspace-new-workspace"
+              onClick={() => ctx.onStartWorkspace({ sectionId })}
+            >
+              <span class={createButtonLabel}>New Workspace</span>
+            </IconButton>
+          </Show>
           <WorkspaceSectionMenu
             triggerRef={el => menuTrigger = el}
             section={liveSection()}
@@ -308,7 +329,7 @@ export function buildSectionDef(
             scroller={pane?.scroller}
             isSynced={ctx.isSyncConnected?.() ?? true}
             attentionSettled={ctx.attentionSettled}
-            repositories={ctx.workspaceRepositories}
+            repositories={archived ? undefined : ctx.workspaceRepositories}
             workspaces={ctx.getWorkspacesForGroup(sectionId)}
             // Once, in the section that every user has, because it counts every workspace.
             reviewDebt={sectionType === SectionType.WORKSPACES_IN_PROGRESS
@@ -328,12 +349,6 @@ export function buildSectionDef(
             onUnarchive={ctx.wsOps.unarchiveWorkspace}
             onDelete={ctx.wsOps.deleteWorkspace}
             onSetPinned={(id, pinned) => void ctx.wsOps.setWorkspacePinned(id, pinned)}
-            newWorkspaceActions={archived
-              ? undefined
-              : {
-                  onNewScratch: () => ctx.onStartWorkspace({ sectionId, mode: 'agent', scratch: true }),
-                  onNewWorkspace: () => ctx.onStartWorkspace({ sectionId }),
-                }}
             checkoutTabActions={{
               onMoveToNewWorkspace: (id, place) => void ctx.wsOps.moveCheckoutTabs(id, place),
               onArchiveTabs: (id, place) => void ctx.wsOps.archiveCheckoutTabs(id, place),

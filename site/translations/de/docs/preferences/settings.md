@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -133,7 +133,7 @@ Diese Einstellungen steuern das [gemeinsame Gedächtnis](/docs/workspace/shared-
 | Einstellung | Standardwert | Wirkung |
 | --- | --- | --- |
 | **Shared memory** | Aus | Gibt den Agents in LeapMux ein gemeinsames Gedächtnis. Claude Code, Codex und Muse Code starten dann in LeapMux ohne ihr eigenes Gedächtnis. |
-| **Their own memories** | | Importiert die Notizen, die die Agent-Programme auf Ihren Rechnern speichern, oder eine exportierte Datei. |
+| **Agent memories** | | Importiert die Notizen, die die Agent-Programme auf Ihren Rechnern speichern, oder eine exportierte Datei. |
 | **Where LeapMux keeps it** | | Zeigt jeden Rechner und ob dessen Kopie auf dem neuesten Stand ist. |
 | **Entries** | | Öffnet das Gedächtnis. |
 ## Entwicklertools (Developer Tools) {#developer-tools}
@@ -144,6 +144,8 @@ Diese Einstellungen steuern das [gemeinsame Gedächtnis](/docs/workspace/shared-
 - **Coding agents:** die [Agent Skills](/docs/cli/agent-skills/), die Ihren Agents die Verwendung von LeapMux beibringen. Sie funktionieren in LeapMux-Tabs und in Ihren eigenen Terminals.
 
 **Show setup reminders** ist für Ihr Konto standardmäßig aktiviert. LeapMux zeigt ein Banner an, wenn die Tools auf einem verbundenen Rechner eingerichtet oder repariert werden müssen. Klicken Sie im Banner auf ×, um die Erinnerungen zu pausieren oder zu deaktivieren.
+
+Wenn Sie **Review…** wählen oder das Schließen des Banners bestätigen, verschwindet das aktuelle Banner auch in Ihren anderen Browsern und Desktop-Apps, die mit demselben Konto verbunden sind. Die Geräteeinstellungen dort bleiben unverändert. Bei jeder neuen Sitzung prüft LeapMux erneut, ob Erinnerungen anstehen.
 
 - **Remind Me Later** blendet das Banner auf diesem Gerät für 24 Stunden aus, auch wenn Sie die Seite neu laden oder die App neu starten. Der Schalter bleibt unverändert.
 - **Turn Off on This Device** gilt nur für dieses Gerät.

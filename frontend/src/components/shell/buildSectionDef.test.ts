@@ -171,6 +171,32 @@ describe('section default sizes', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('offers both creation actions in the Workspaces header, even when empty or collapsed, and neither in Archived', () => {
+    const start = vi.fn()
+    const active = sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces')
+    const archived = sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived')
+    const ctx = context({
+      sectionStore: { state: { sections: [active, archived] } } as unknown as SectionDefContext['sectionStore'],
+      wsOps: {
+        canAddToSection: (section: typeof active) => section.id === active.id,
+        archivedWorkspaceIds: () => [],
+      } as unknown as SectionDefContext['wsOps'],
+      getWorkspacesForGroup: () => [],
+      onStartWorkspace: start,
+    })
+    const header = render(() => buildSectionDef(active, ctx).headerActions?.({ open: () => false }))
+    fireEvent.click(header.getByRole('button', { name: 'New Scratch Agent' }))
+    fireEvent.click(header.getByRole('button', { name: 'New Workspace' }))
+    expect(start.mock.calls).toEqual([
+      [{ sectionId: active.id, mode: 'agent', scratch: true }],
+      [{ sectionId: active.id }],
+    ])
+    header.unmount()
+    const archive = render(() => buildSectionDef(archived, ctx).headerActions?.())
+    expect(archive.queryByRole('button', { name: 'New Scratch Agent' })).toBeNull()
+    expect(archive.queryByRole('button', { name: 'New Workspace' })).toBeNull()
+  })
+
   it('keeps the bell, rail count and locate action reactive in Workspaces', async () => {
     const makeAttention = (id: string, dismissable: boolean): TabAttentionItem => ({
       kind: 'tab',

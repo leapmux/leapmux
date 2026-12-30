@@ -3,7 +3,7 @@ title: "Memoria compartida y roles"
 description: "Dé una misma memoria a los agentes de todos los proveedores: guarde datos, revise qué cambian los agentes, asigne roles e importe las notas que ya tiene."
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 La memoria compartida contiene datos e instrucciones que leen todos los agentes en LeapMux, sea cual sea su proveedor. Esta página muestra cómo activarla, cómo trabajar con sus entradas y dónde las guarda LeapMux.
@@ -144,7 +144,7 @@ Los roles de repositorio pueden establecer **Bypass permissions** sin ninguna co
 
 Muchos programas de agentes guardan sus propias notas. Los demás agentes las ven solo después de que usted las importe.
 
-1. Abra **Preferences → Memory** y haga clic en **Import Their Memories…**.
+1. Haga clic en **Import Memories…** en el cuadro de diálogo **Memory** o en **Preferences → Memory**.
 2. Elija la máquina y el programa.
 3. Seleccione las notas, elija un ámbito para cada una y haga clic en **Import**.
 
@@ -208,7 +208,7 @@ Cada una de sus máquinas guarda la memoria compartida completa y los títulos d
 
 Una segunda máquina es una copia de seguridad de todo. Si tiene una sola, haga de vez en cuando una de estas dos cosas:
 
-- **Guarde la memoria en un archivo.** Seleccione **Export All…** en el menú **`⋯`** de cualquier ámbito. El archivo contiene las entradas, las instrucciones, los roles y los repositorios vinculados. No contiene versiones anteriores, entradas eliminadas ni títulos. Para volver a cargarlo, haga clic en **Import Their Memories…** y seleccione **Exported File…** en la lista de programas.
+- **Guarde la memoria en un archivo.** Seleccione **Export All…** en el menú **`⋯`** de cualquier ámbito. El archivo contiene las entradas, las instrucciones, los roles y los repositorios vinculados. No contiene versiones anteriores, entradas eliminadas ni títulos. Para volver a cargarlo, haga clic en **Import Memories…** y seleccione **Exported File…** en la lista de programas.
 - **[Haga una copia de seguridad del Worker](/docs/self-hosting/upgrade-backup-remove/).** Solo una copia de `worker.db` contiene también los títulos de sus espacios de trabajo.
 
 ## Limitaciones de algunos agentes {#limits-of-single-agents}

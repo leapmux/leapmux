@@ -70,19 +70,20 @@ var userProcedureElevation = map[string]struct {
 	leapmuxv1connect.UserServiceDeactivatePasskeyAuthProcedure:     {protectedByPasskeyManagementAuth, "removes every passkey at once"},
 
 	// Deliberately unprotected, each for a stated reason.
-	leapmuxv1connect.UserServiceListMyAPITokensProcedure:         {unprotectedOnPurpose, "metadata only; no secret and no hash leaves the store layer"},
-	leapmuxv1connect.UserServiceRevokeMyAPITokenProcedure:        {unprotectedOnPurpose, "only REDUCES access; a delay is the attacker's gain"},
-	leapmuxv1connect.UserServiceDisconnectAppProcedure:           {unprotectedOnPurpose, "ends every credential one app holds; it only REDUCES access, and it is the remedy on realizing an app is malicious"},
-	leapmuxv1connect.UserServiceListMySessionsProcedure:          {unprotectedOnPurpose, "metadata only; no secret and no hash leaves the store layer"},
-	leapmuxv1connect.UserServiceRevokeMySessionProcedure:         {unprotectedOnPurpose, "only REDUCES access; the owner of a stolen laptop must be able to sign it out at once"},
-	leapmuxv1connect.UserServiceRevokeMyOtherSessionsProcedure:   {unprotectedOnPurpose, "only REDUCES access, for every session but the acting one"},
-	leapmuxv1connect.UserServiceUpdateProfileProcedure:           {unprotectedOnPurpose, "a username and a display name are not credentials"},
-	leapmuxv1connect.UserServiceListPasskeysProcedure:            {unprotectedOnPurpose, "reads the owner's own credential metadata"},
-	leapmuxv1connect.UserServiceResendVerificationEmailProcedure: {unprotectedOnPurpose, "re-sends to the address already on the account; it moves nothing"},
-	leapmuxv1connect.UserServiceVerifyEmailProcedure:             {unprotectedOnPurpose, "the emailed code IS the proof; requiring elevation on top would demand a factor to finish proving a factor"},
-	leapmuxv1connect.UserServiceListUserSettingsProcedure:        {unprotectedOnPurpose, "reads the caller's own preferences"},
-	leapmuxv1connect.UserServiceUpdateUserSettingProcedure:       {unprotectedOnPurpose, "writes the caller's own preference"},
-	leapmuxv1connect.UserServiceResetUserSettingProcedure:        {unprotectedOnPurpose, "returns the caller's own preference to its default"},
+	leapmuxv1connect.UserServiceListMyAPITokensProcedure:           {unprotectedOnPurpose, "metadata only; no secret and no hash leaves the store layer"},
+	leapmuxv1connect.UserServiceRevokeMyAPITokenProcedure:          {unprotectedOnPurpose, "only REDUCES access; a delay is the attacker's gain"},
+	leapmuxv1connect.UserServiceDisconnectAppProcedure:             {unprotectedOnPurpose, "ends every credential one app holds; it only REDUCES access, and it is the remedy on realizing an app is malicious"},
+	leapmuxv1connect.UserServiceListMySessionsProcedure:            {unprotectedOnPurpose, "metadata only; no secret and no hash leaves the store layer"},
+	leapmuxv1connect.UserServiceRevokeMySessionProcedure:           {unprotectedOnPurpose, "only REDUCES access; the owner of a stolen laptop must be able to sign it out at once"},
+	leapmuxv1connect.UserServiceRevokeMyOtherSessionsProcedure:     {unprotectedOnPurpose, "only REDUCES access, for every session but the acting one"},
+	leapmuxv1connect.UserServiceUpdateProfileProcedure:             {unprotectedOnPurpose, "a username and a display name are not credentials"},
+	leapmuxv1connect.UserServiceListPasskeysProcedure:              {unprotectedOnPurpose, "reads the owner's own credential metadata"},
+	leapmuxv1connect.UserServiceResendVerificationEmailProcedure:   {unprotectedOnPurpose, "re-sends to the address already on the account; it moves nothing"},
+	leapmuxv1connect.UserServiceVerifyEmailProcedure:               {unprotectedOnPurpose, "the emailed code IS the proof; requiring elevation on top would demand a factor to finish proving a factor"},
+	leapmuxv1connect.UserServiceListUserSettingsProcedure:          {unprotectedOnPurpose, "reads the caller's own preferences"},
+	leapmuxv1connect.UserServiceUpdateUserSettingProcedure:         {unprotectedOnPurpose, "writes the caller's own preference"},
+	leapmuxv1connect.UserServiceResetUserSettingProcedure:          {unprotectedOnPurpose, "returns the caller's own preference to its default"},
+	leapmuxv1connect.UserServiceDismissDevtoolsInvitationProcedure: {unprotectedOnPurpose, "broadcasts a UI banner dismissal to the caller's other connected clients; touches no credentials"},
 }
 
 // protoProcedurePaths walks one proto file's service descriptors and builds

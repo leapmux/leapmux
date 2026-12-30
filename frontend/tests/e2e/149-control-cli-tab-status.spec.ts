@@ -296,6 +296,44 @@ test.describe('control CLI tab status', () => {
   test.describe('phone', () => {
     test.use(COARSE_POINTER_METRICS)
 
+    test('aligns sidebar tab grips with and without a status badge', async ({ page, leapmuxServer }) => {
+      await page.setViewportSize({ width: 402, height: 874 })
+      await page.emulateMedia({ colorScheme: 'dark' })
+      const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Release checks', {
+        agentTitles: ['Tab ordering', 'Plan Review', 'Implement'],
+      })
+      const parent = agentIds[0]!
+      const review = agentIds[1]!
+      const implement = agentIds[2]!
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      for (const id of [review, implement])
+        await runCLI(cli, ['tab', 'set-parent', id, parent])
+      await runCLI(cli, ['tab', 'status', 'set', parent, 'Verifying plan', '--progress', '60'])
+      await runCLI(cli, ['tab', 'status', 'set', implement, 'Committed', '--progress', '100', '--tone', 'success'])
+      await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
+      const row = (id: string) => sidebarLeaf(page, workspaceId, id)
+      const grip = (id: string) => row(id).getByTestId('sidebar-tab-drag-handle')
+      const badge = row(review).getByTestId('tab-status')
+      await expect(row(parent).getByTestId('tab-status')).toBeVisible()
+      await expect(row(implement).getByTestId('tab-status')).toBeVisible()
+      await expect(badge).toHaveCount(0)
+      await expect(grip(review)).toBeInViewport()
+      const column = (await stableBox(grip(parent))).x
+      expect((await stableBox(grip(implement))).x).toBeCloseTo(column)
+      await test.info().attach('sidebar-grips', {
+        body: await workspaceChildren(page, workspaceId).screenshot({ animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+      expect((await stableBox(grip(review))).x).toBeCloseTo(column)
+
+      await runCLI(cli, ['tab', 'status', 'set', review, 'Reviewing', '--progress', '50'])
+      await expect(badge).toBeVisible()
+      expect((await stableBox(grip(review))).x).toBeCloseTo(column)
+      await runCLI(cli, ['tab', 'status', 'clear', review])
+      await expect(badge).toHaveCount(0)
+      expect((await stableBox(grip(review))).x).toBeCloseTo(column)
+    })
+
     test('shows a ring in the chip and the full badge in the tab sheet', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
       const cli = await mintCLITokenForAdmin(leapmuxServer)
       await runCLI(cli, ['tab', 'status', 'set', authenticatedWorkspace.agentId, 'Testing', '--progress', '60'])

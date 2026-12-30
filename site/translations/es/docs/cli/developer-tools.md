@@ -3,7 +3,7 @@ title: "Configurar las herramientas de desarrollo"
 description: "Instale el comando leapmux, su autocompletado y las Agent Skills en cada máquina, en la aplicación o con leapmux setup, y repárelos o elimínelos."
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 Las herramientas de desarrollo son el comando `leapmux` para su propia terminal y las Agent Skills para sus agentes. Esta página muestra cómo instalarlas, repararlas y eliminarlas. LeapMux las instala para la cuenta que usted tiene en una máquina:
@@ -12,6 +12,8 @@ Las herramientas de desarrollo son el comando `leapmux` para su propia terminal 
 | --- | --- | --- |
 | **Terminal** | `leapmux`, `lmx` y el autocompletado para Bash, Zsh, Fish, PowerShell, Nushell y Elvish | `~/.local/bin`. En Windows: `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | Las [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills` y las carpetas de los agentes que LeapMux encuentra, como `~/.claude/skills` |
+
+En macOS y Linux, LeapMux instala ambos comandos como enlaces simbólicos. `lmx` apunta a `leapmux` en la misma carpeta. LeapMux Desktop y un Worker comparten los dos enlaces si se ejecutan con la misma cuenta del sistema operativo. Si ambos usan la misma compilación, cualquiera de los dos puede iniciarse sin cambiar la copia de `leapmux` que ejecuta su shell.
 
 ## Instalarlas en la aplicación {#install-them-in-the-app}
 

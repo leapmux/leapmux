@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -133,7 +133,7 @@ composer 是聊天下方的訊息輸入框。
 | 設定 | 預設值 | 作用 |
 | --- | --- | --- |
 | **Shared memory** | 關閉 | 讓 LeapMux 中的代理程式使用同一份記憶。啟用後，在 LeapMux 中啟動的 Claude Code、Codex 與 Muse Code 不會使用自身的記憶功能。 |
-| **Their own memories** | | 匯入代理程式在您的機器上保存的筆記，或匯入先前匯出的檔案。 |
+| **Agent memories** | | 匯入代理程式在您的機器上保存的筆記，或匯入先前匯出的檔案。 |
 | **Where LeapMux keeps it** | | 顯示每台機器，以及其副本是否為最新狀態。 |
 | **Entries** | | 開啟共享記憶。 |
 ## 開發者工具（Developer Tools） {#developer-tools}
@@ -144,6 +144,8 @@ composer 是聊天下方的訊息輸入框。
 - **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用來教導您的代理程式使用 LeapMux。這些技能在 LeapMux 分頁與您自己的終端機中都能使用。
 
 您的帳號預設會啟用 **Show setup reminders**。當已連線的機器需要設定或修復開發者工具時，LeapMux 會顯示橫幅。按一下橫幅上的 ×，即可暫停或停用提醒。
+
+當您選取 **Review…** 或確認隱藏橫幅時，其他以同一個帳號連線的瀏覽器與桌面應用程式也會隱藏目前的橫幅。這不會變更其他裝置的設定。新的工作階段開始時，LeapMux 會再次檢查是否需要顯示提醒。
 
 - 選取 **Remind Me Later** 後，這部裝置上的橫幅會隱藏 24 小時。重新載入頁面或重新啟動應用程式都不會改變這段時間。開關狀態不會改變。
 - 選取 **Turn Off on This Device** 只會停用這部裝置上的提醒。

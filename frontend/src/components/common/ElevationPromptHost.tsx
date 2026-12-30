@@ -114,7 +114,7 @@ export const ElevationPromptHost: Component = () => {
             the hub's own refusal, which every surface already renders.
           */}
           <Dialog title="Verify Your Identity" onClose={() => settle(done, false)}>
-            <div class="vstack gap-4">
+            <section class="vstack gap-4">
               <p>This change needs a recent sign-in.</p>
               <Show
                 when={ceremoniesRunInBrowser()}
@@ -132,7 +132,7 @@ export const ElevationPromptHost: Component = () => {
               >
                 <BrowserStepUp onElevated={() => settle(done, true)} />
               </Show>
-            </div>
+            </section>
           </Dialog>
         </>
       )}

@@ -3,7 +3,7 @@ title: "Iniciar un agente"
 description: "Inicie un agente en LeapMux: elija su carpeta, su worktree de Git, su modelo y sus permisos, y envíe el primer mensaje. También puede iniciar varios a la vez."
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 Inicie un agente de programación en la carpeta que elija, con o sin un primer mensaje.
@@ -53,7 +53,7 @@ Más tarde puede cambiar todo esto, excepto el propio agente. El rol se cambia e
 
 ## Iniciar varios agentes a partir de un borrador {#start-several-agents-from-one-draft}
 
-**Keep Draft** necesita un espacio de trabajo. El lanzador que crea un espacio de trabajo, con el encabezado **Start Working**, no lo muestra. El lanzador de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation) tampoco lo muestra.
+Para usar **Keep Draft** necesita un espacio de trabajo. Esta opción no aparece en el lanzador para crear un espacio de trabajo ni en el de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation).
 
 1. Seleccione **Keep Draft** antes de enviar.
 2. Escriba la primera tarea y haga clic en **Send**. El agente se inicia en una pestaña en segundo plano. El lanzador permanece abierto con un campo de mensaje vacío, y conserva la carpeta, el agente y los ajustes.

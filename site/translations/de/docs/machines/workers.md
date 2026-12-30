@@ -3,7 +3,7 @@ title: "Ihre Rechner (Worker)"
 description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 Diese Seite erklärt den Abschnitt **Workers** der linken Seitenleiste. Er zeigt die Rechner, auf denen Ihre Agents laufen, und Sie steuern dort jeden Rechner.
@@ -25,13 +25,13 @@ Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem R
 
 ### Symbol und Farbe eines Rechners ändern {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="Der Dialog Customize Worker für gpu-devbox mit einer Live-Vorschau samt Beispiel-Checkout-Zeile, neun Farbfeldern des Farbschemas mit ausgewähltem Orange, einer Schaltfläche Random, Tabs für Symbolkategorien, einem Suchfeld und einem Symbolraster" caption="Wählen Sie eine Farbe aus dem Farbschema und ein beliebiges Betriebssystem- oder Lucide-Symbol für einen Rechner." >}}
+{{< screenshot src="worker-appearance-dialog" alt="Der Dialog Customize Worker für gpu-devbox zeigt eine Live-Vorschau mit einer Beispielzeile für einen Checkout, dreizehn Farbfelder des Farbschemas mit ausgewähltem Orange, die Schaltfläche Random, Tabs für Symbolkategorien, ein Suchfeld und ein Symbolraster." caption="Wählen Sie für einen Rechner eine Farbe aus dem Farbschema und ein Symbol aus." >}}
 
 1. Klicken Sie in **Workers** auf das Symbol des Rechners oder öffnen Sie sein Menü `⋯` und wählen Sie **Change Icon & Color…** aus.
 2. Wählen Sie eine Farbe aus der Palette des Farbschemas aus oder klicken Sie auf **Random**, um eine andere Farbe zu erhalten.
-3. Wählen Sie ein Betriebssystem-Symbol aus oder suchen Sie nach einem beliebigen Lucide-Symbol, und klicken Sie dann auf **Save**.
+3. Wählen Sie ein Symbol aus und klicken Sie auf **Save**. Unter **OS & Devices** finden Sie Linux-Distributionen wie Ubuntu, Debian und Fedora. Unter **Server & Cloud** finden Sie Plattformen wie Docker und Kubernetes. Über das Suchfeld durchsuchen Sie alle Kategorien einschließlich der gesamten Lucide-Sammlung.
 
-Die Auswahl wird auf dem Rechner gespeichert und passt sich automatisch an, wenn Sie das Farbschema wechseln. Sie können auch `--icon` und `--icon-color` an `leapmux daemon worker register` übergeben.
+Die Auswahl wird auf dem Rechner gespeichert und passt sich automatisch an, wenn Sie das Farbschema wechseln. Sie können auch `--icon` und `--icon-color` an `leapmux daemon worker register` übergeben. Verwenden Sie zum Beispiel `--icon os:ubuntu`, `--icon platform:docker` oder `--icon lucide:rocket`.
 
 Wenn Sie einen Agent, ein Terminal oder einen Browser-Tab starten, wählen Sie den Rechner im Menü **Worker** des Launchers aus.
 

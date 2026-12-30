@@ -14,7 +14,7 @@ export const WORKER_COLOR_MIN_CONTRAST = 3.5
  * surface a Worker icon can appear on.
  *
  * Every `--worker-color-*` key is written as an explicit quoted property so
- * static CSS-variable checks (`noUndefinedCssVars.test.ts`) register all nine.
+ * static CSS-variable checks (`noUndefinedCssVars.test.ts`) register every color.
  */
 export function workerPaletteVarsForVariant({ palette, terminal, polarity }: ThemeVariant) {
   const bg = paletteColorToHex(palette['--background']!)
@@ -31,6 +31,8 @@ export function workerPaletteVarsForVariant({ palette, terminal, polarity }: The
 
   const redBase = paletteColorToHex(terminal.red)
   const yellowBase = paletteColorToHex(terminal.yellow)
+  const greenBase = paletteColorToHex(terminal.green)
+  const cyanBase = paletteColorToHex(terminal.cyan)
   const blueBase = paletteColorToHex(terminal.blue)
   const magentaBase = paletteColorToHex(terminal.magenta)
   const icon = (base: string) => ensureContrast(base, target, surfaces, WORKER_COLOR_MIN_CONTRAST)
@@ -46,11 +48,15 @@ export function workerPaletteVarsForVariant({ palette, terminal, polarity }: The
     '--worker-color-red': icon(redBase),
     '--worker-color-orange': icon(mixOklab(redBase, yellowBase, 50)),
     '--worker-color-amber': icon(yellowBase),
-    '--worker-color-green': icon(paletteColorToHex(terminal.green)),
-    '--worker-color-teal': icon(paletteColorToHex(terminal.cyan)),
+    '--worker-color-lime': icon(mixOklab(yellowBase, greenBase, 50)),
+    '--worker-color-green': icon(greenBase),
+    '--worker-color-mint': icon(mixOklab(greenBase, cyanBase, 50)),
+    '--worker-color-teal': icon(cyanBase),
+    '--worker-color-sky': icon(mixOklab(cyanBase, blueBase, 50)),
     '--worker-color-blue': icon(blueBase),
     '--worker-color-indigo': icon(mixOklab(blueBase, magentaBase, 45)),
     '--worker-color-magenta': icon(magentaBase),
+    '--worker-color-rose': icon(mixOklab(magentaBase, redBase, 50)),
     '--worker-color-neutral': icon(paletteColorToHex(palette['--muted-foreground']!)),
     '--worker-swatch-check': swatchCheck,
   }

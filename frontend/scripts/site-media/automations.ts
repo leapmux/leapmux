@@ -6,7 +6,7 @@ import { AgentProvider, PermissionPresetKind } from '../../src/generated/proto/l
 import { deleteAllAutomationsViaAPI, listAutomationRunsViaAPI, runAutomationViaAPI, saveAutomationViaAPI } from '../../tests/e2e/helpers/automations'
 import { finishCleanup } from '../../tests/e2e/helpers/cleanup'
 import { deliberateWorkingDir } from '../../tests/e2e/helpers/providerWorkingDir'
-import { sidebarSectionHeader } from '../../tests/e2e/helpers/ui'
+import { sidebarSectionHeader, workspaceRowTitle } from '../../tests/e2e/helpers/ui'
 import { clampClip, openSiteMediaPage, padClip, requireBox, requireSettledBox, snap, waitForTheme } from '../sitePageHelpers'
 
 const VIEW = { width: 1280, height: 1120 }
@@ -28,7 +28,7 @@ async function sidebarClip(page: Page, last: ClipRect): Promise<ClipRect> {
   return clampClip({ x: 0, y: 0, width: box.x + box.width + 16, height: last.y + last.height + 24 }, VIEW)
 }
 
-/** Capture `automation-form`, `automation-runs`, and `automations-in-the-sidebar` in light and dark themes. */
+/** Capture the workspace, sidebar, runs and form of an Automation in light and dark themes. */
 export async function captureAutomations(
   browser: Browser,
   server: Server,
@@ -84,7 +84,7 @@ export async function captureAutomations(
       notifyWhenDone: true,
     })
 
-    await saveAutomationViaAPI(server, {
+    const review = await saveAutomationViaAPI(server, {
       name: 'Review Dependabot PRs',
       launch: {
         agentProvider: AgentProvider.CLAUDE_CODE,
@@ -138,6 +138,17 @@ export async function captureAutomations(
       ? page.locator(`[data-testid="workspace-item-${ciWorkspaceId}"]:visible`).first()
       : page.getByText('Watch CI on main').first()
     await ciRow.waitFor({ state: 'visible', timeout: 25_000 })
+
+    // Show the controls of a scheduled Automation that has no run tabs.
+    await workspaceRowTitle(page, review.response.automation!.workspaceId).click()
+    const empty = page.locator('[data-testid="automation-empty"]:visible')
+    const summary = empty.getByTestId('automation-summary')
+    await summary.getByText('Next run', { exact: true }).waitFor()
+    await summary.getByText(/Weekdays at 09:00/).waitFor()
+    for (const theme of ['light', 'dark'] as const) {
+      await waitForTheme(page, theme)
+      await snap(page, 'automation-workspace', theme, async () => padClip(await requireSettledBox(summary, 'the Automation details'), 12, 8), recorded)
+    }
 
     // Expand Watch CI on main so the sidebar shot also shows its run checkout and tab.
     await ciRow.locator('button').first().click().catch(() => undefined)

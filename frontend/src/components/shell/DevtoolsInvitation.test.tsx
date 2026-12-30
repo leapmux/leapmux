@@ -9,17 +9,21 @@ import {
   SetupNoteKind,
   SetupNoteSeverity,
 } from '~/generated/proto/leapmux/v1/setup_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { emitAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
 import { DevtoolsInvitation } from './DevtoolsInvitation'
 
 const mocks = vi.hoisted(() => ({
   desktop: true,
   workerGet: vi.fn(),
+  dismiss: vi.fn(),
   saveAccount: vi.fn(),
   saveDevice: vi.fn(),
   snooze: vi.fn(),
@@ -40,7 +44,7 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-vi.mock('~/api/clients', () => ({ authClient: {}, systemClient: {} }))
+vi.mock('~/api/clients', () => ({ authClient: {}, systemClient: {}, userClient: { dismissDevtoolsInvitation: mocks.dismiss } }))
 vi.mock('~/api/workerRpc', () => ({ workerSystem: { getDevtools: mocks.workerGet } }))
 vi.mock('~/lib/listAllWorkers', () => ({ listAllWorkers: vi.fn() }))
 vi.mock('~/lib/sshGateways', () => ({ isCurrentLocalWorker: vi.fn() }))
@@ -83,6 +87,7 @@ describe('DevtoolsInvitation', () => {
     }))
     mocks.desktop = true
     mocks.workerGet.mockReset()
+    mocks.dismiss.mockReset().mockResolvedValue({})
     mocks.enabled = () => true
     mocks.saveAccount.mockReset().mockResolvedValue(undefined)
     mocks.saveDevice.mockReset()
@@ -121,6 +126,7 @@ describe('DevtoolsInvitation', () => {
     expect(mocks.saveAccount).not.toHaveBeenCalled()
     expect(mocks.saveDevice).not.toHaveBeenCalled()
     expect(mocks.snooze).not.toHaveBeenCalled()
+    expect(mocks.dismiss).not.toHaveBeenCalled()
   })
 
   it('defers reminders without changing either preference and checks again after the delay', async () => {
@@ -147,6 +153,7 @@ describe('DevtoolsInvitation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
     expect(mocks.snooze).toHaveBeenCalledOnce()
+    expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith({ expectedUserId: 'u-1', clientId: getTabInstanceId() }, { signal: scopeController.signal })
     expect(mocks.saveAccount).not.toHaveBeenCalled()
     expect(mocks.saveDevice).not.toHaveBeenCalled()
   })
@@ -341,6 +348,113 @@ describe('DevtoolsInvitation', () => {
     expect(mocks.getDevtools).not.toHaveBeenCalled()
   })
 
+  it.each([true, false])('uses Desktop for a shared destination when Desktop replies first (%s)', async (desktopFirst) => {
+    const desktop = deferred<{ status: ReturnType<typeof setupHost> }>()
+    const worker = deferred<{ status: ReturnType<typeof setupHost> }>()
+    mocks.getDevtools.mockReturnValueOnce(desktop.promise)
+    mocks.workerGet.mockReturnValueOnce(worker.promise)
+    const [workers, setWorkers] = createSignal([create(WorkerSchema, { id: 'shared', online: true })])
+    render(() => <DevtoolsInvitation ready={true} workers={workers()} isConnected={() => true} />)
+    await waitFor(() => expect(mocks.workerGet).toHaveBeenCalledOnce())
+    const on = { state: SetupCapabilityState.ON }
+    const healthy = { status: setupHost('local', { terminal: on, agents: on }) }
+    const issue = { ...on, notes: [{ kind: SetupNoteKind.CLI_OUTDATED, severity: SetupNoteSeverity.WARNING }] }
+    const shared = { status: setupHost('shared', { destinationId: 'local', terminal: issue, agents: on }) }
+    if (desktopFirst)
+      desktop.resolve(healthy)
+    else
+      worker.resolve(shared)
+    await settle()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    if (desktopFirst)
+      worker.resolve(shared)
+    else
+      desktop.resolve(healthy)
+    await settle()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(devtoolsAttention(scopeController.signal).routes().size).toBe(0)
+
+    mocks.workerGet.mockResolvedValueOnce({ status: setupHost('remote', { terminal: issue, agents: on }) })
+    setWorkers(rows => [...rows, create(WorkerSchema, { id: 'remote', online: true })])
+    fireEvent.click(await screen.findByRole('button', { name: 'Review…' }))
+    expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('remote')
+    expect([...devtoolsAttention(scopeController.signal).routes()]).toEqual(['remote'])
+  })
+
+  it('shows the Worker reminder if Desktop cannot identify its account', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.getDevtools.mockRejectedValueOnce(new Error('Unavailable'))
+      mocks.workerGet.mockResolvedValueOnce({ status: setupHost('ready') })
+      const workers = [create(WorkerSchema, { id: 'ready', online: true })]
+      render(() => <DevtoolsInvitation ready={true} workers={workers} isConnected={() => true} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Review…' }))
+      expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('ready')
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('closes only the current invitation for this account and keeps the repair dot', async () => {
+    const attention = devtoolsAttention(scopeController.signal)
+    const dismiss = (userId: string) => emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, userId),
+      domain: AccountStateDomain.DEVTOOLS_INVITATION_DISMISSED,
+    })
+    const on = { state: SetupCapabilityState.ON }
+    const row = { route: 'desktop', label: 'Local', os: '', online: true, loading: false }
+    const issue = { ...on, notes: [{ severity: SetupNoteSeverity.WARNING }] }
+    renderDesktopInvitation()
+    await screen.findByRole('button', { name: 'Set Up' })
+    attention.replace([{ ...row, status: setupHost('local', { terminal: issue, agents: on }) }], true)
+    dismiss('another-user')
+    expect(screen.getByRole('button', { name: 'Review…' })).toBeVisible()
+    dismiss('u-1')
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(attention.routes().has('desktop')).toBe(true)
+    expect(mocks.dismiss).not.toHaveBeenCalled()
+    expect(mocks.saveAccount).not.toHaveBeenCalled()
+    expect(mocks.saveDevice).not.toHaveBeenCalled()
+    attention.replace([{ ...row, status: setupHost('local', { terminal: on, agents: on }) }], true)
+    attention.replace([{ ...row, status: setupHost('local') }], true)
+    expect(screen.getByRole('button', { name: 'Set Up' })).toBeVisible()
+  })
+
+  it('shows a new Worker reminder while the dismissed Worker still needs setup', async () => {
+    mocks.desktop = false
+    const [workers, setWorkers] = createSignal([create(WorkerSchema, { id: 'first', online: true })])
+    mocks.workerGet.mockImplementation(async (id: string) => ({ status: setupHost(id) }))
+    render(() => <DevtoolsInvitation ready={true} workers={workers()} isConnected={() => true} />)
+    await screen.findByRole('button', { name: 'Review…' })
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'u-1'),
+      domain: AccountStateDomain.DEVTOOLS_INVITATION_DISMISSED,
+    })
+    expect(screen.queryByRole('complementary')).toBeNull()
+    setWorkers(rows => [...rows, create(WorkerSchema, { id: 'second', online: true })])
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Review…' }))
+    expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('second')
+  })
+
+  it('opens Review even if the notification fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.desktop = false
+      mocks.workerGet.mockResolvedValueOnce({ status: setupHost('ready') })
+      mocks.dismiss.mockRejectedValueOnce(new Error('Offline'))
+      const workers = [create(WorkerSchema, { id: 'ready', online: true })]
+      render(() => <DevtoolsInvitation ready={true} workers={workers} isConnected={() => true} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Review…' }))
+      expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('ready')
+      await waitFor(() => expect(warn).toHaveBeenCalledOnce())
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
   it('uses the latest inspection, including failed checks and partial setup', async () => {
     const pending = deferred<{ status: ReturnType<typeof setupHost> }>()
     mocks.getDevtools.mockReturnValueOnce(pending.promise)
@@ -382,6 +496,7 @@ describe('DevtoolsInvitation', () => {
     setEnabled(true)
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     fireEvent.click(screen.getByRole('button', { name: 'Turn Off on This Device' }))
+    expect(mocks.dismiss).toHaveBeenCalledOnce()
     expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(false)
     expect(mocks.saveAccount).not.toHaveBeenCalled()
     expect(screen.queryByRole('complementary')).toBeNull()
@@ -405,8 +520,10 @@ describe('DevtoolsInvitation', () => {
     expect(screen.getByRole('button', { name: 'Remind Me Later' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Turn Off on This Device' })).toBeDisabled()
+    expect(mocks.dismiss).not.toHaveBeenCalled()
     pending.resolve()
     await waitFor(() => expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(null))
+    expect(mocks.dismiss).toHaveBeenCalledOnce()
   })
 
   it('keeps the override after a failed account save and allows a local choice', async () => {
@@ -416,6 +533,7 @@ describe('DevtoolsInvitation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     fireEvent.click(screen.getByRole('button', { name: 'Turn Off for Account' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed')
+    expect(mocks.dismiss).not.toHaveBeenCalled()
     expect(mocks.saveDevice).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Turn Off on This Device' }))
     expect(mocks.saveDevice).toHaveBeenCalledExactlyOnceWith(false)
@@ -431,6 +549,7 @@ describe('DevtoolsInvitation', () => {
     scopeController.abort()
     pending.resolve()
     await pending.promise
+    expect(mocks.dismiss).not.toHaveBeenCalled()
     expect(mocks.saveDevice).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
   })

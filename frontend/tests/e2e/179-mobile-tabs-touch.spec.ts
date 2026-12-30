@@ -168,16 +168,17 @@ test.describe('mobile tab sheet (phone)', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspace(page, 'Mobile inline launch')
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
-    await page.locator('[data-testid="workspace-group-new-workspace"]:visible').first().tap()
+    await page.locator('[data-testid="workspace-new-workspace"]:visible').first().tap()
     const launcher = visibleLauncher(page)
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeInViewport()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
+    await expect(launcher.getByTestId('draft-greeting')).toBeInViewport()
     const start = launcher.getByTestId('launch-agent')
     await start.scrollIntoViewIfNeeded()
     await expect(start).toBeInViewport()
 
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
     await page.getByTestId('workspace-title').filter({ visible: true, hasText: 'Mobile inline launch' }).tap()
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeHidden()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeHidden()
     await expect(page.getByTestId('tab')).toHaveCount(0)
 
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
@@ -556,10 +557,15 @@ test.describe('mobile drawers (phone)', () => {
     await expect(leafMenu).toBeHidden()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
 
-    // Tapping near the trailing right edge of the tab leaf where the desktop
-    // close button sits must select the tab, keep it open, and close the drawer.
+    // The grip is for dragging. A tap on the row beside it selects the tab.
     const countBefore = await leaves.count()
-    await touchTap(page, { x: box.x + box.width - 8, y: box.y + box.height / 2 })
+    const grip = keepLeaf.getByTestId('sidebar-tab-drag-handle')
+    await grip.tap()
+    await expect(keepLeaf).toHaveAttribute('data-active', 'false')
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    const gripBox = await stableBox(grip)
+    // Chromium redirects a touch just outside the grip to the grip. Leave one grip width of clearance.
+    await touchTap(page, { x: gripBox.x - gripBox.width, y: gripBox.y + gripBox.height / 2 })
 
     await expect(leaves).toHaveCount(countBefore)
     await expect(keepLeaf).toHaveAttribute('data-active', 'true')

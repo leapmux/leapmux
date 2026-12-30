@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'bun:test'
-import { buildLucideCatalog, emitLucideCatalogTs, extractAliasesFromIndex, parseIconModule, WORKER_SYNONYMS } from './generate-lucide-catalog.mjs'
+import { buildLucideCatalog, emitLucideCatalogTs, extractAliasesFromIndex, WORKER_SYNONYMS } from './generate-lucide-catalog.mjs'
 
 describe('generate-lucide-catalog', () => {
   it('extracts Lucide alias words and strips Lucide/Icon wrappers', () => {
@@ -14,23 +14,7 @@ describe('generate-lucide-catalog', () => {
     assert.equal(map.get('rocket')?.size, 0)
   })
 
-  it('parses __iconData and strips key attributes deterministically', () => {
-    const src = `
-      const __iconData = {
-        name: 'rocket',
-        size: 24,
-        node: [['path', { key: 'abc', d: 'M1 2', stroke: 'none' }], ['circle', { cx: '12', key: 'def', cy: '12', r: '3' }]]
-      };
-    `
-    const parsed = parseIconModule(src, 'rocket.mjs')
-    assert.equal(parsed.name, 'rocket')
-    assert.deepEqual(parsed.nodes, [
-      ['path', { d: 'M1 2', stroke: 'none' }],
-      ['circle', { cx: '12', cy: '12', r: '3' }],
-    ])
-  })
-
-  it('builds a deterministic sorted catalog with >1500 icons, zero key props, and worker synonyms', () => {
+  it('builds a deterministic sorted catalog with >1500 icons, lazy imports, and worker synonyms', () => {
     const first = buildLucideCatalog()
     const second = buildLucideCatalog()
     assert.ok(first.length > 1500, `expected >1500 icons, got ${first.length}`)
@@ -43,19 +27,17 @@ describe('generate-lucide-catalog', () => {
     for (const key of Object.keys(WORKER_SYNONYMS))
       assert.ok(byName.has(key), `WORKER_SYNONYMS key ${key} must exist in lucide-solid catalog`)
 
+    const ts = emitLucideCatalogTs(first)
+    assert.equal(ts.match(/import\('lucide-solid\/icons\//g)?.length, first.length)
     for (const entry of first) {
       assert.match(entry.name, /^[a-z][a-z0-9-]{0,63}$/)
-      assert.ok(entry.nodes.length > 0, `${entry.name} must have SVG nodes`)
-      for (const [, attrs] of entry.nodes)
-        assert.equal('key' in attrs, false, `${entry.name} must strip key attributes`)
+      assert.ok(ts.includes(`() => import('lucide-solid/icons/${entry.name}')`))
     }
 
     const cpu = first.find(e => e.name === 'cpu')
     assert.ok(cpu, 'cpu icon must exist')
     assert.ok(cpu.aliases.includes('gpu'), 'cpu should carry gpu synonym')
 
-    const ts = emitLucideCatalogTs(first.slice(0, 3))
     assert.ok(ts.includes('export const LUCIDE_ICON_CATALOG'))
-    assert.ok(ts.includes('export const LUCIDE_ICON_NODES'))
   })
 })

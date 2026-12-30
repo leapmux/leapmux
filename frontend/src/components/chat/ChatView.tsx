@@ -39,9 +39,9 @@ import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
+import { ChatExpansion } from './ChatExpansion'
 import { createChatFonts } from './chatFonts'
 import { ChatHiddenPremeasure } from './chatHiddenPremeasure'
-import { ChatImageExpansion } from './ChatImageExpansion'
 import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { createMessageUiState } from './chatMessageUiState'
 import { createOrderedTailReveal } from './chatOrderedReveal'
@@ -1630,9 +1630,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   )
 
   const ChatRowProviders: ParentComponent = rowProps => (
-    <ChatImageExpansion active={props.tabActive ?? true}>
+    <ChatExpansion active={props.tabActive ?? true}>
       <MessageContextMenuHostProvider>{rowProps.children}</MessageContextMenuHostProvider>
-    </ChatImageExpansion>
+    </ChatExpansion>
   )
 
   return (

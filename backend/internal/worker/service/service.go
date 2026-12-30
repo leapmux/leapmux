@@ -851,7 +851,7 @@ type Config struct {
 	// Optional.
 	WorkerID string                // This worker's ID (set after registration)
 	Name     string                // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
-	Icon     string                // Worker icon identifier (os:<name> or lucide:<name>)
+	Icon     string                // Worker icon identifier (os:<name>, platform:<name>, or lucide:<name>)
 	Color    leapmuxv1.WorkerColor // Worker theme palette color slot
 	// ControlCLI is the absolute path of the leapmux binary used for control IPC
 	// links and local-binary SSH provisioning (never falls back to os.Executable).

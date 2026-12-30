@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -133,7 +133,7 @@ Estos ajustes controlan la [memoria compartida](/docs/workspace/shared-memory/) 
 | Ajuste | Valor predeterminado | Qué hace |
 | --- | --- | --- |
 | **Shared memory** | Desactivado | Proporciona una misma memoria a los agentes en LeapMux. Mientras está activado, Claude Code, Codex y Muse Code se inician en LeapMux sin sus propias memorias. |
-| **Their own memories** | | Importa las notas que los programas de los agentes guardan en sus máquinas, o un archivo exportado. |
+| **Agent memories** | | Importa las notas que los programas de los agentes guardan en sus máquinas, o un archivo exportado. |
 | **Where LeapMux keeps it** | | Muestra cada máquina e indica si su copia está al día. |
 | **Entries** | | Abre la memoria. |
 ## Herramientas de desarrollo (Developer Tools) {#developer-tools}
@@ -144,6 +144,8 @@ Esta categoría instala dos cosas en cada una de sus máquinas:
 - **Coding agents:** las [Agent Skills](/docs/cli/agent-skills/), que enseñan a sus agentes a usar LeapMux. Funcionan en las pestañas de LeapMux y en sus propias terminales.
 
 El interruptor **Show setup reminders** está activado de forma predeterminada para su cuenta. LeapMux muestra un aviso cuando hay que instalar o reparar las herramientas en una máquina conectada. Haga clic en × en el aviso para pausar o desactivar los recordatorios.
+
+Cuando selecciona **Review…** o confirma que quiere descartar el aviso, este se cierra también en los demás navegadores y aplicaciones de escritorio conectados a la misma cuenta. Los ajustes propios de esos dispositivos no cambian. Al iniciar una nueva sesión, LeapMux vuelve a comprobar si hay recordatorios.
 
 - **Remind Me Later** oculta el aviso en este dispositivo durante 24 horas, incluso si vuelve a cargar la página o reinicia la aplicación. El interruptor no cambia de estado.
 - **Turn Off on This Device** afecta solo a este dispositivo.

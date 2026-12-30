@@ -463,12 +463,17 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
     <MemoryViewContext.Provider value={view}>
       <Dialog
         title="Memory"
+        headerActions={(
+          <button type="button" class="outline small" onClick={() => setImporting({ repositoryKey: undefined })}>
+            Import Memories…
+          </button>
+        )}
         huge
         data-testid="memory-dialog"
         onClose={() => view.guard.leave(props.onClose)}
       >
         <div class={styles.body}>
-          <MemorySwitchCard onImport={() => setImporting({ repositoryKey: undefined })} />
+          <MemorySwitchCard />
           <ListWithDetails
             list={(
               <MemoryLevels

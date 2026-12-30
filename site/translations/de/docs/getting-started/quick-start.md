@@ -3,7 +3,7 @@ title: "Schnellstart"
 description: "Installieren Sie LeapMux, starten Sie in etwa fünf Minuten zwei Coding-Agents in eigenen Worktrees, prüfen Sie eine Änderung und schließen Sie die Arbeit ab."
 type: docs
 weight: 2
-source_blob: 6bf290ad3623c3f016cddb6615ac5ff72be9b481
+source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
 ---
 
 In etwa fünf Minuten installieren Sie LeapMux und führen zwei Coding-Agents nebeneinander in einem Repository aus. Danach prüfen Sie eine Änderung und schließen die Arbeit ab. Jeder Agent arbeitet in einem eigenen Ordner und auf einem eigenen Branch, sodass die beiden Agents ihre Dateien nicht gegenseitig überschreiben.
@@ -78,13 +78,13 @@ Auf einem Server kann `sudo` in Schritt 4 nach Ihrem Passwort fragen. Führen Si
 {{< /tab >}}
 {{< /tabs >}}
 
-Sie sehen jetzt die Überschrift **Start Working** mit einem Formular darunter. Die Dokumentation nennt dieses Formular den Launcher.
+Sie sehen jetzt den Launcher, das Formular zum Öffnen eines Tabs. Die Begrüßung über dem Formular kann anders lauten als im Screenshot.
 
 ### Den ersten Agent starten {#start-the-first-agent}
 
 Lassen Sie im Formular **Agent** ausgewählt. Die Zeile über dem Nachrichtenfeld gibt an, wo der Agent arbeitet. Die Zeile darunter gibt an, welchen Agent Sie verwenden.
 
-{{< screenshot src="quick-start-launcher" alt="Das Formular mit der Überschrift Start Working: Das Repository payments-api ist ausgewählt, die Branch-Schaltfläche zeigt Create New Worktree, der Branch-Name lautet explore, und das Nachrichtenfeld enthält die Nachricht für den Agent" caption="Das Formular, bevor Sie auf **Send** klicken." >}}
+{{< screenshot src="quick-start-launcher" alt="Im Launcher ist das Repository payments-api ausgewählt. Die Branch-Schaltfläche zeigt Create New Worktree, der Branch-Name lautet explore und das Nachrichtenfeld enthält eine Nachricht für den Agent." caption="Das Formular, bevor Sie auf **Send** klicken." >}}
 
 1. Klicken Sie auf die Ordnerschaltfläche über dem Nachrichtenfeld. Die Schaltfläche zeigt den Namen Ihres Home-Verzeichnisses.
 2. Klicken Sie auf Ihr Home-Verzeichnis, um es zu öffnen, und gehen Sie weiter zu Ihrem Repository. Sie können den Pfad auch in das Feld über der Liste eingeben. Klicken Sie dann auf **Use Folder**. Eine Branch-Schaltfläche erscheint, zum Beispiel `main · Use Current State`.

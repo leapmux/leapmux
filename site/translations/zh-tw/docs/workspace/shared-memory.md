@@ -3,7 +3,7 @@ title: "共享記憶與角色"
 description: "讓不同廠商的代理程式使用同一份記憶：儲存事實、審查代理程式的變更、為代理程式指定角色，並匯入您現有的筆記。"
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 共享記憶包含事實與指示，LeapMux 中的所有代理程式都會讀取，不論來自哪家廠商。本頁說明如何啟用共享記憶、如何使用其中的條目，以及 LeapMux 將這些內容儲存在哪裡。
@@ -144,7 +144,7 @@ roles:
 
 許多代理程式都會保留自己的筆記。只有在您匯入這些筆記之後，其他代理程式才看得到。
 
-1. 開啟 **Preferences → Memory**，然後按一下 **Import Their Memories…**。
+1. 在 **Memory** 對話方塊或 **Preferences → Memory** 中按一下 **Import Memories…**。
 2. 選擇機器與程式。
 3. 選取筆記，為每則筆記選擇層級，然後按一下 **Import**。
 
@@ -208,7 +208,7 @@ LeapMux 無法匯入 GitHub Copilot 的筆記，因為此程式將筆記保存�
 
 第二台機器就是所有內容的備份。如果您只有一台機器，請不時執行下列其中一項操作：
 
-- **將共享記憶儲存為檔案。**\ 在任何層級的 **`⋯`** 選單中選擇 **Export All…**。該檔案包含條目、指示、角色與已連結的儲存庫，但不包含先前的版本、已刪除的條目與標題。若要重新匯入該檔案，請按一下 **Import Their Memories…**，然後在程式清單中選擇 **Exported File…**。
+- **將共享記憶儲存為檔案。**\ 在任何層級的 **`⋯`** 選單中選擇 **Export All…**。該檔案包含條目、指示、角色與已連結的儲存庫，但不包含先前的版本、已刪除的條目與標題。若要重新匯入該檔案，請按一下 **Import Memories…**，然後在程式清單中選擇 **Exported File…**。
 - **[備份 Worker](/docs/self-hosting/upgrade-backup-remove/)。**\ 只有 `worker.db` 的副本才會一併包含工作空間的標題。
 
 ## 個別代理程式的限制 {#limits-of-single-agents}

@@ -15,6 +15,7 @@ import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/compone
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from '~/components/artifacts/ArtifactTabView'
 import type { LibraryFocus } from '~/components/artifacts/libraryPosition'
+import type { AutomationRef } from '~/components/automation/automationShell'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
@@ -62,6 +63,7 @@ import { ArtifactGroupTabView } from '~/components/artifacts/ArtifactGroupTabVie
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { focusedLibraryAction } from '~/components/artifacts/libraryPosition'
+import { AutomationEmptyState } from '~/components/automation/AutomationEmptyState'
 import { BrowserPane } from '~/components/browser/BrowserPane'
 import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
@@ -199,6 +201,7 @@ interface TileRendererOpts {
   /** Workspace state and tab-context accessors. */
   workspace: {
     activeWorkspace: () => { id: string } | null
+    automationOf?: ((workspaceId: string) => AutomationRef | undefined) | undefined
     /** Desktop warm workspace LRU IDs kept mounted simultaneously. Defaults to `[activeWorkspace.id]`. */
     warmWorkspaceIds?: () => readonly string[]
     /** Per-workspace archived predicate for multi-workspace warm mounting. */
@@ -1411,6 +1414,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
     )
   }
 
+  const isWorkerReachable = (workerId: string) =>
+    workerOnline.isOnline(workerId) && (opts.branch?.isWorkerKnownOnline?.(workerId) ?? true)
+
   const renderTileContent = (tileId: string, workspaceId: string) => {
     const workspaceOnScreen = () => isWorkspaceOnScreen(workspaceId)
     const workspaceArchived = () => isWorkspaceArchived(workspaceId)
@@ -1427,20 +1433,28 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? !hasMultipleLeaves(root)
         : !layoutStore.hasMultipleTiles()
     }
-    const draft = createMemo(() => {
+    // A selected draft takes precedence. Only an empty Automation workspace replaces the implicit launcher.
+    const emptyContent = createMemo(() => {
       if (!workspaceId || !drafts || !launcher)
         return undefined
       const item = displayed()
-      if (item) {
-        return item.kind === 'draft'
-          ? item.draft
-          : undefined
-      }
-      const isSoleMainTile = isSoleMainTileForWorkspace()
-      if (workspaceArchived() || (!isSoleMainTile && workspaceFocusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
+      if (item)
+        return item.kind === 'draft' ? item : undefined
+      if (workspaceArchived() || (!isSoleMainTileForWorkspace() && workspaceFocusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
         return undefined
-      return untrack(() => drafts.empty({ workspaceId, tileId }))
+      const automation = opts.workspace.automationOf?.(workspaceId)
+      if (automation && !view.forWorkspace(workspaceId).length)
+        return { kind: 'automation' as const, automation }
+      return { kind: 'draft' as const, draft: untrack(() => drafts.empty({ workspaceId, tileId })) }
     })
+    const draft = () => {
+      const content = emptyContent()
+      return content?.kind === 'draft' ? content.draft : undefined
+    }
+    const emptyAutomation = () => {
+      const content = emptyContent()
+      return content?.kind === 'automation' && workspaceOnScreen() ? content.automation : undefined
+    }
     // Memoised so the per-tile JSX bindings below can read `tab()` (and the
     // discriminated wrappers) many times per render without re-resolving the
     // tile's active tab through the projection on each access.
@@ -2239,10 +2253,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
               })
               const shown = () => fileTab()?.id === fileTabId
-              const fileWorkerOnline = createMemo(() => {
-                const workerId = ft()?.workerId ?? ''
-                return workerOnline.isOnline(workerId) && (opts.branch?.isWorkerKnownOnline?.(workerId) ?? true)
-              })
+              const fileWorkerOnline = createMemo(() => isWorkerReachable(ft()?.workerId ?? ''))
               // The app loads only the status of the checkout with the focus. Without these requests, one
               // now and one after each Git event, the base of a diff would change when the user moves the
               // focus to this tile.
@@ -2412,6 +2423,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           workspaceArchived={workspaceArchived()}
                           address={address()}
                           visible={visible()}
+                          focused={layoutStore.focusedTileId() === tileId}
                           viewMode={artifact()?.artifactViewMode}
                           onViewModeChange={(artifactViewMode) => {
                             if (workspaceArchived())
@@ -2702,6 +2714,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
         </For>
         <Show when={!tab() && Boolean(workspaceId)}>
           <EmptyTilePlaceholder archived={workspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || isSoleMainTileForWorkspace() || workspaceFocusedTileId() === tileId}>
+            <Show when={emptyAutomation()}>
+              {owner => (
+                <AutomationEmptyState automation={owner()} isOnline={isWorkerReachable(owner().workerId)} />
+              )}
+            </Show>
             <Show when={draft()} keyed>
               {item => <TabLauncher draft={item} launcher={launcher!} repoGitStore={repoGitStore} view={view} activity={id => agentActivityStore.publishedStateIfKnown(id)} />}
             </Show>
@@ -3180,16 +3197,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <Show when={draftClose()} keyed>
           {review => (
             <Dialog title="Edited drafts in this layout" onClose={() => { setDraftClose(undefined) }}>
-              <p>
-                {review.count}
-                {' '}
-                edited drafts will lose their tile. Pending launches stay available for recovery.
-              </p>
-              <div class={actionsFooter}>
+              <section>
+                <p>
+                  {review.count}
+                  {' '}
+                  edited drafts will lose their tile. Pending launches stay available for recovery.
+                </p>
+              </section>
+              <footer class={actionsFooter}>
                 <button type="button" class="outline" onClick={() => setDraftClose(undefined)}>Cancel</button>
                 <button type="button" class="outline" data-variant="danger" onClick={() => review.choose(true)}>Discard Edited Drafts</button>
                 <button type="button" onClick={() => review.choose(false)}>Move Drafts to Surviving Tile</button>
-              </div>
+              </footer>
             </Dialog>
           )}
         </Show>

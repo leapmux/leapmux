@@ -3,7 +3,7 @@ title: "Groupes d’artefacts"
 description: "Conservez les captures d’écran, rapports et tableaux liés d’un agent dans un même groupe. Parcourez sa galerie, téléchargez-le en ZIP et publiez un dossier."
 type: docs
 weight: 12
-source_blob: 09abc3f0854b61418b5707f74590221388b9e049
+source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
 ---
 
 Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artifacts/) liés, comme les captures d’écran et le rapport d’une exécution de tests. Il peut contenir des sous-groupes, et chacun de ses artefacts conserve ses propres versions.
@@ -16,7 +16,9 @@ Un **groupe d’artefacts** est un dossier d’[artefacts](/docs/workspace/artif
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. Une seule carte pour l’ensemble du groupe apparaît dans la discussion, avec des miniatures de ses premières images. Cliquez sur **Open in Tab** pour afficher la galerie, ou cliquez sur une miniature pour ouvrir cette image.
+2. Une seule carte pour l’ensemble du groupe apparaît dans la discussion, avec des miniatures de ses premières images. Cliquez sur une miniature pour afficher un aperçu de l’image par-dessus la discussion. Pour afficher un aperçu d’un autre fichier, cliquez sur **View Contents**, puis sur le nom du fichier. Pour afficher la galerie, cliquez sur **Open in Tab** sur la carte.
+
+Dans l’aperçu, cliquez sur **Previous Item** ou **Next Item**, ou appuyez sur `[` ou `]`. Vous parcourez ainsi tous les artefacts du groupe, y compris ceux des sous-groupes. Appuyez sur `Esc` pour revenir à la discussion.
 
 Lorsque l’agent modifie un fichier et publie de nouveau le dossier, le fichier reçoit une nouvelle version, tandis que le groupe reste le même. Un onglet ouvert affiche la modification sans rechargement.
 

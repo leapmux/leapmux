@@ -35,6 +35,7 @@ import { installControllableResizeObserver, triggerResizeObserverFor } from '~/t
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
+import { draftGreeting, draftGreetings } from './draftGreeting'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
 import { formatLauncherSendHint, formatTerminalCommandHint } from './launcherHelpers'
 import { isCrampedTile, TabLauncher } from './TabLauncher'
@@ -1002,6 +1003,7 @@ describe('launcher lifetime', () => {
       const { draft } = setup('agent', true, [], undefined, true, undefined, true)
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
       expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
+      expect(screen.getByTestId('draft-greeting').textContent).toBe(draftGreeting(draft.id))
       expect(screen.queryByTestId('launcher-footer')).toBeNull()
 
       fireEvent.click(screen.getByTestId('launcher-quick-terminal'))
@@ -1900,29 +1902,28 @@ describe('launcher lifetime', () => {
     expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true')
   }))
 
-  it('shows a visible heading only on the welcome screen and full-view overlay with contextual copy', () => withTestLayoutBridge(async () => {
-    // Inline workspace draft keeps its heading screen-reader-only.
+  it('keeps each greeting when its draft changes mode or expands and preserves the launch context', () => withTestLayoutBridge(async () => {
     const { draft, launcher } = setup('agent', false, [], undefined, true, undefined, true)
-    const inlineHeading = screen.getByTestId('launcher-heading')
-    expect(inlineHeading).toHaveTextContent('New Tab')
-    expect(inlineHeading).toHaveClass(srOnly)
-    // A tab in an open workspace creates no workspace.
+    const greeting = draftGreeting(draft.id)
+    const headingFor = (text: string) => {
+      const heading = within(screen.getByTestId('tab-launcher')).getByTestId('launcher-heading')
+      expect(heading).not.toHaveClass(srOnly)
+      expect(within(heading).getByTestId('draft-greeting').textContent).toBe(text)
+      return heading
+    }
+    headingFor(greeting)
     expect(screen.queryByTestId('launcher-new-workspace-note')).toBeNull()
-
-    // Expanding into full-view overlay reveals the contextual heading, and collapsing restores srOnly.
+    launcher.changeMode(draft, 'terminal')
+    expect(draft.mode).toBe('terminal')
+    headingFor(greeting)
     launcher.expand(draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
-    const overlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(overlayHeading).toHaveTextContent('New Tab')
-    expect(overlayHeading).not.toHaveClass(srOnly)
-    expect(overlayHeading).toHaveClass(launcherCss.headingRow)
-
+    expect(headingFor(greeting)).toHaveClass(launcherCss.headingRow)
     launcher.collapse(draft.id)
     await waitFor(() => expect(screen.getByTestId('tab-launcher')).toBeInTheDocument())
-    expect(within(screen.getByTestId('tab-launcher')).getByTestId('launcher-heading')).toHaveClass(srOnly)
+    headingFor(greeting)
     cleanup()
 
-    // Child draft in full-view overlay shows "New Child Tab".
     const parentTab: Tab = {
       type: TabType.AGENT,
       id: 'parent-1',
@@ -1935,30 +1936,23 @@ describe('launcher lifetime', () => {
       agentStatus: AgentStatus.ACTIVE,
     }
     const child = setup('agent', false, [parentTab], parentTab.id, true, undefined, true)
-    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('New Child Tab')
-    expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
+    const childGreeting = draftGreeting(child.draft.id)
+    expect(headingFor(childGreeting)).toHaveTextContent('New Child Tab')
     child.launcher.expand(child.draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
-    const childOverlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(childOverlayHeading).toHaveTextContent('New Child Tab')
-    expect(childOverlayHeading).toHaveClass(launcherCss.headingRow)
-    expect(childOverlayHeading).not.toHaveClass(srOnly)
+    expect(headingFor(childGreeting)).toHaveTextContent('New Child Tab')
     cleanup()
 
-    // Fork draft (even with a parentTabId) shows "Fork Agent" inline beside header actions in full-view overlay.
     const fork = setup('agent', false, [parentTab], parentTab.id, true, { forkId: parentTab.id }, true)
-    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('Fork Agent')
-    expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
+    const forkGreeting = draftGreeting(fork.draft.id)
+    expect(headingFor(forkGreeting)).toHaveTextContent('Fork Agent')
     fork.launcher.expand(fork.draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
-    const forkHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(forkHeading).toHaveTextContent('Fork Agent')
-    expect(forkHeading).toHaveClass(launcherCss.heading)
-    expect(forkHeading).not.toHaveClass(launcherCss.headingRow)
-    expect(forkHeading).not.toHaveClass(srOnly)
+    expect(headingFor(forkGreeting)).toHaveTextContent('Fork Agent')
     cleanup()
+  }))
 
-    // No-workspace welcome screen shows "Start Working" visibly.
+  it('shows a greeting and explains where the first tab opens on the welcome screen', () => withTestLayoutBridge(async () => {
     const stores = createTestTabStores('ws-welcome')
     const repoGitStore = createRepoGitStore()
     const drafts = createDraftTabStore()
@@ -1995,7 +1989,7 @@ describe('launcher lifetime', () => {
       />
     )))
     const welcomeHeading = screen.getByTestId('launcher-heading')
-    expect(welcomeHeading).toHaveTextContent('Start Working')
+    expect(draftGreetings).toContain(welcomeHeading.textContent)
     expect(screen.getByTestId('launcher-new-workspace-note')).toHaveTextContent(
       'Opens in a new workspace. It can use any folder or machine. Only your devices and Workers can read its title.',
     )

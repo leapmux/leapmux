@@ -118,6 +118,9 @@ export const rowBadges = style({
   },
 })
 
+// When the empty badge group disappears, the grip takes its auto margin.
+globalStyle(`${rowBadges}:empty + [data-drag-handle]`, { marginLeft: 'auto' })
+
 globalStyle(`${node} > .badge`, { marginLeft: 'auto' })
 globalStyle(`${node} > :is(.badge, ${rowBadges}:not(:empty)) + ${sidebarActions}`, { marginLeft: 0 })
 

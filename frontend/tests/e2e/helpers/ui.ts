@@ -2160,12 +2160,15 @@ export async function expectSidebarBadgeAtRight(row: Locator, badge: Locator, ne
 
 /** A floating button covers the badge on hover. Neither one should move. */
 export async function expectSidebarBadgeOverlay(row: Locator, badge: Locator, button: Locator) {
+  await badge.scrollIntoViewIfNeeded()
   await row.page().mouse.move(0, 0)
   await expect(button).toHaveCSS('opacity', '0')
   const restingBadge = await stableBox(badge)
   const restingButton = await stableBox(button)
   expect(restingBadge.x + restingBadge.width).toBeCloseTo(restingButton.x + restingButton.width, 0)
-  await row.hover()
+  // Hovering the whole row can scroll a wide tree horizontally and move
+  // its sticky badge. Move the pointer without changing the scroll position.
+  await row.page().mouse.move(restingBadge.x + restingBadge.width / 2, restingBadge.y + restingBadge.height / 2)
   await expect(button).toHaveCSS('opacity', '1')
   await expect(badge).toHaveCSS('opacity', '1')
   expect(await stableBox(badge)).toEqual(restingBadge)
@@ -2806,11 +2809,11 @@ export async function waitForAppPageReady(page: Page) {
 }
 
 /**
- * Show the launcher without a workspace, through the button beside the group In Progress.
+ * Show the launcher without a workspace, through the button in the Workspaces header.
  * Its first tab creates a workspace.
  */
 export async function openStartLauncher(page: Page): Promise<Locator> {
-  const button = page.locator('[data-testid="workspace-group-new-workspace"]:visible').first()
+  const button = page.locator('[data-testid="workspace-new-workspace"]:visible').first()
   if (!await isMaybeVisible(button)) {
     const toggle = page.locator('[aria-label="Toggle Workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
     if (await isMaybeVisible(toggle))
@@ -2818,7 +2821,7 @@ export async function openStartLauncher(page: Page): Promise<Locator> {
   }
   await button.click()
   const launcher = visibleLauncher(page)
-  await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+  await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
   return launcher
 }
 

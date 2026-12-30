@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { lstat, readFile, unlink, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
@@ -22,13 +22,14 @@ import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
-import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
+import { fixturePath, runDevtoolsCLI, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { withExtraClients } from './helpers/multiClient'
 import { preferenceScopeChip, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, getBrowserPrefValue, gotoWorkspace, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -37,6 +38,39 @@ async function openDevtools(page: Page) {
   const panel = page.getByTestId('devtools')
   await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
   return panel
+}
+
+for (const action of ['Review…', 'Remind Me Later', 'Turn Off on This Device', 'Turn Off for Account']) {
+  test(`closes the invitation in another client after ${action}`, setupFixtureRequired, async ({ page, browser, leapmuxServer, authenticatedWorkspace }) => {
+    await withExtraClients(browser, leapmuxServer, 1, async ([other]) => {
+      await gotoWorkspace(other, leapmuxServer.adminToken, authenticatedWorkspace.workspaceId)
+      const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
+      const peer = other.getByRole('complementary', { name: 'Developer tools invitation' })
+      await expect(invitation).toBeVisible()
+      await expect(peer).toBeVisible()
+      if (action === 'Review…') {
+        await invitation.getByRole('button', { name: action }).click()
+        await expect(page.getByTestId('devtools-detail')).toBeVisible()
+      }
+      else {
+        await invitation.getByRole('button', { name: 'Dismiss' }).click()
+        const dialog = page.getByRole('dialog', { name: 'Pause or turn off setup reminders?' })
+        await dialog.getByRole('button', { name: 'Cancel' }).click()
+        await expect(peer).toBeVisible()
+        await invitation.getByRole('button', { name: 'Dismiss' }).click()
+        await dialog.getByRole('button', { name: action }).click()
+        await expect(invitation).toBeHidden()
+      }
+      await expect(peer).toBeHidden()
+      await openDevtools(other)
+      const toggle = other.getByRole('switch', { name: 'Show setup reminders' })
+      if (action === 'Turn Off for Account')
+        await expect(toggle).not.toBeChecked()
+      else
+        await expect(toggle).toBeChecked()
+      await expect(preferenceScopeChip(other, 'devtools.reminders')).toHaveText(/Account default/)
+    })
+  })
 }
 
 test('pauses reminders on this device for 24 hours across reloads without changing the switch', setupFixtureRequired, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -184,6 +218,8 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     const command = fixturePath(join(bin, windows ? 'leapmux.exe' : 'leapmux'))
     const sibling = fixturePath(join(bin, windows ? 'lmx.exe' : 'lmx'))
     const original = await lstat(sibling, { bigint: true })
+    if (!windows)
+      expect(await readlink(sibling)).toBe('leapmux')
     const profile = fixturePath(windows
       ? join(worker.home, 'Documents', 'PowerShell', 'profile.ps1')
       : join(worker.home, '.zshrc'))
@@ -558,8 +594,9 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   let agentsOn = false
   let setCalls = 0
 
+  let destinationId = 'desktop-local-dest'
   const buildStatus = () => create(DevtoolsStatusSchema, {
-    destinationId: 'desktop-local-dest',
+    destinationId,
     workerId,
     hostname: 'local-mac',
     account: 'dev',
@@ -733,8 +770,26 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   const remote = await startDevtoolsWorker(leapmuxServer, 'Remote')
   try {
     await expect(invitation.getByRole('button', { name: 'Review…' })).toBeVisible()
-    await remote.stop()
-    await expect(invitation).toBeHidden()
+    // A separately registered Worker can share the Desktop account. On
+    // reload, Desktop reports a healthy setup and the Worker still reports off.
+    const result = await runDevtoolsCLI(remote, ['setup', 'status', '--json'])
+    expect(result.exitCode, result.stderr).toBe(0)
+    destinationId = JSON.parse(result.stdout).data.destinations[0].status.status.destination_id
+    expect(destinationId).toBeTruthy()
+    await page.reload()
+    await openWorkspace(page, workspace)
+    const other = await startDevtoolsWorker(leapmuxServer, 'Other')
+    try {
+      await invitation.getByRole('button', { name: 'Review…' }).click()
+      await expect(panel.getByTestId('devtools-detail')).toContainText('Other')
+      await expect(panel.getByTestId(`devtools-row-${remote.workerId}`)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await other.stop()
+      await expect(invitation).toBeHidden()
+    }
+    finally {
+      await other.dispose()
+    }
   }
   finally {
     await remote.dispose()

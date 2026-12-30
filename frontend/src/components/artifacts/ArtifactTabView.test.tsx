@@ -491,6 +491,7 @@ describe('ArtifactTabView', () => {
     })
     const [address, setAddress] = createSignal(revisionAddress('first'))
     const [visible, setVisible] = createSignal(true)
+    const [focused, setFocused] = createSignal(true)
     const bytes = new TextEncoder().encode('Intro slide\n<!-- slide -->\nSecond slide')
     vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
       view: {
@@ -515,6 +516,7 @@ describe('ArtifactTabView', () => {
         workspaceId="workspace"
         address={address()}
         visible={visible()}
+        focused={focused()}
         onRevision={vi.fn()}
         backToMessage={vi.fn()}
       />
@@ -529,9 +531,21 @@ describe('ArtifactTabView', () => {
 
     await reopen()
     expect(secondSlide()).not.toHaveAttribute('aria-current')
+    setFocused(false)
+    fireEvent.keyDown(document.body, { key: ']' })
+    expect(secondSlide()).not.toHaveAttribute('aria-current')
+    setFocused(true)
+    fireEvent.keyDown(document.body, { key: ']' })
+    expect(secondSlide()).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(document.body, { key: '[', ctrlKey: true })
+    expect(secondSlide()).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(document.body, { key: '[' })
+    expect(secondSlide()).not.toHaveAttribute('aria-current')
     fireEvent.click(secondSlide())
     expect(secondSlide()).toHaveAttribute('aria-current', 'true')
     setVisible(false)
+    fireEvent.keyDown(document.body, { key: '[' })
+    expect(secondSlide()).toHaveAttribute('aria-current', 'true')
     expect(screen.getByRole('region', { name: 'Slide carousel' })).toBeInTheDocument()
     setVisible(true)
     await reopen()
@@ -1097,7 +1111,7 @@ describe('ArtifactTabView', () => {
         ref: { artifactId: 'notes-md', revisionId: 'notes-md-v2' },
         source: { reference: { case: 'groupTabId', value: 'group-tab' } },
       })
-      const stepping = { index: 1, total: 3, hasPrev: true, hasNext: false, onPrev: vi.fn(), onNext: vi.fn() }
+      const stepping = { index: 1, total: 3, hasPrev: true, hasNext: false, onSelect: vi.fn() }
       const onOpenStandaloneTab = vi.fn()
       render(() => (
         <ArtifactTabView
@@ -1123,7 +1137,7 @@ describe('ArtifactTabView', () => {
       expect(header).toHaveTextContent('2 / 3')
       expect(screen.getByRole('button', { name: 'Next Item' })).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Previous Item' }))
-      expect(stepping.onPrev).toHaveBeenCalledOnce()
+      expect(stepping.onSelect).toHaveBeenCalledExactlyOnceWith(0)
 
       fireEvent.click(screen.getByRole('button', { name: 'Open in Tab' }))
       expect(onOpenStandaloneTab).toHaveBeenCalledWith(address, 'Notes')

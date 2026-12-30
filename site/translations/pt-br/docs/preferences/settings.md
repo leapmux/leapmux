@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -133,7 +133,7 @@ Estas configurações controlam a [memória compartilhada](/docs/workspace/share
 | Configuração | Padrão | O que faz |
 | --- | --- | --- |
 | **Shared memory** | Desativada | Dá uma única memória aos agentes no LeapMux. Quando ela está ativada, o Claude Code, o Codex e o Muse Code são iniciados no LeapMux sem a memória nativa deles. |
-| **Their own memories** | | Importa as anotações que os programas de agentes mantêm nas suas máquinas ou um arquivo exportado. |
+| **Agent memories** | | Importa as anotações que os programas de agentes mantêm nas suas máquinas ou um arquivo exportado. |
 | **Where LeapMux keeps it** | | Mostra cada máquina e se a cópia dela está atualizada. |
 | **Entries** | | Abre a memória. |
 ## Ferramentas de desenvolvedor (Developer Tools) {#developer-tools}
@@ -144,6 +144,8 @@ Esta categoria instala duas coisas em cada uma das suas máquinas:
 - **Coding agents:** as [Agent Skills](/docs/cli/agent-skills/), que ensinam os seus agentes a usar o LeapMux. Elas funcionam nas abas do LeapMux e nos seus próprios terminais.
 
 A opção **Show setup reminders** vem ativada por padrão na sua conta. O LeapMux mostra um banner quando é preciso instalar ou reparar as ferramentas em uma máquina conectada. Clique no × do banner para pausar ou desativar os lembretes.
+
+Quando você escolhe **Review…** ou confirma que quer fechar o lembrete, o banner atual também se fecha nos outros navegadores e aplicativos para desktop conectados à mesma conta. As configurações desses dispositivos permanecem inalteradas. A cada nova sessão, o LeapMux verifica novamente se há lembretes.
 
 - **Remind Me Later** oculta o banner neste dispositivo por 24 horas, mesmo que você recarregue a página ou reinicie o aplicativo. A opção permanece inalterada.
 - **Turn Off on This Device** afeta apenas este dispositivo.

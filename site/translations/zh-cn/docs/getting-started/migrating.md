@@ -3,7 +3,7 @@ title: "从 tmux 或其他工具迁移"
 description: "分六步将智能体、shell 和脚本从 tmux 迁移到 LeapMux，查询日常 tmux 任务的对应操作，并继续使用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
+source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 ---
 
 本页介绍如何将您在 `tmux` 中的工作迁移到 LeapMux，每次迁移一个会话。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
@@ -30,7 +30,7 @@ source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 
 ### 打开启动器 {#open-the-launcher}
 
-按 `⌥⌘N` / `Ctrl+Alt+N`，或点击左侧边栏中 **In Progress** 旁的 **New Workspace**（**+**）。启动器随即打开，它是用于打开标签页的表单。您在其中打开第一个标签页时，LeapMux 会为该标签页创建工作空间。
+按 `⌥⌘N` / `Ctrl+Alt+N`，或点击左侧边栏中 **Workspaces** 旁的 **New Workspace**（**+**）。启动器随即打开，它是用于打开标签页的表单。您在其中打开第一个标签页时，LeapMux 会为该标签页创建工作空间。
 
 ### 在 tmux 中结束智能体 {#end-the-agent-in-tmux}
 

@@ -81,6 +81,10 @@ func TestWorkerAppearanceSettings(t *testing.T) {
 			"os:linux",
 			"os:macos",
 			"os:windows",
+			"os:debian",
+			"os:arch-linux",
+			"platform:docker",
+			"platform:kubernetes",
 			"lucide:server",
 			"lucide:cpu",
 			"lucide:a",
@@ -94,6 +98,11 @@ func TestWorkerAppearanceSettings(t *testing.T) {
 			"",
 			"server",
 			"os:freebsd",
+			"os:unknown",
+			"platform:",
+			"platform:unknown",
+			"platform:ubuntu",
+			"os:docker",
 			"os:LINUX",
 			"lucide:",
 			"lucide:Server",
@@ -114,6 +123,22 @@ func TestWorkerAppearanceSettings(t *testing.T) {
 		assert.Error(t, ValidateWorkerColor(leapmuxv1.WorkerColor(99)))
 		assert.NoError(t, ValidateWorkerColor(leapmuxv1.WorkerColor_WORKER_COLOR_RED))
 		assert.NoError(t, ValidateWorkerColor(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL))
+
+		for _, color := range []leapmuxv1.WorkerColor{
+			leapmuxv1.WorkerColor_WORKER_COLOR_LIME,
+			leapmuxv1.WorkerColor_WORKER_COLOR_MINT,
+			leapmuxv1.WorkerColor_WORKER_COLOR_SKY,
+			leapmuxv1.WorkerColor_WORKER_COLOR_ROSE,
+		} {
+			assert.NoError(t, ValidateWorkerColor(color))
+			assert.Contains(t, contracts.WorkerColorRandomEligible, color)
+			slug := strings.ToLower(strings.TrimPrefix(color.String(), "WORKER_COLOR_"))
+			for _, token := range []string{slug, color.String()} {
+				got, err := ParseWorkerColor(token)
+				require.NoError(t, err)
+				assert.Equal(t, color, got)
+			}
+		}
 
 		got, err := ParseWorkerColor("blue")
 		require.NoError(t, err)

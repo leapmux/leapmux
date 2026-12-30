@@ -39,7 +39,7 @@ import {
 } from '~/lib/localMarkdownImages'
 import { MARKDOWN_DETAILS_ATTRIBUTE, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
-import { useChatImageExpansion } from './ChatImageExpansion'
+import { useChatImageExpansion } from './ChatExpansion'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'

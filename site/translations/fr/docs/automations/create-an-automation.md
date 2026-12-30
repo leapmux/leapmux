@@ -3,7 +3,7 @@ title: "Créer une automatisation"
 description: "Créez une automatisation : calendrier ou vérification, délai aléatoire, condition Only if, mode Quiet ou Tell Me, et exécution depuis la CLI."
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 Une automatisation démarre un agent de programmation sur l’une de vos machines selon un calendrier, lorsqu’une commande de vérification échoue ou lorsque vous la lancez vous-même. Cette page montre comment en créer une et comment fonctionnent ses options.
@@ -42,6 +42,8 @@ Une automatisation peut comporter plusieurs événements sous **Starts on**, ain
 | --- | --- |
 | Démarrer dès que l’un des événements se déclenche (**OR**) | Ajoutez plusieurs événements sous **Starts on**. Chaque événement démarre sa propre exécution. |
 | Démarrer uniquement lorsque deux vérifications ou conditions sont toutes deux remplies (**AND**) | Combinez-les avec `&&` dans une seule commande de vérification ou dans **Only if**. |
+
+Avec **Create New Worktree** ou **Scratch**, des événements distincts d’une même automatisation peuvent s’exécuter en parallèle, tandis qu’un même événement ne se chevauche jamais. Dans un dossier partagé, une seule exécution travaille à la fois. Consultez la section [Exécutions simultanées](/docs/automations/runs/#overlapping-runs) pour savoir comment se comportent les vérifications, les calendriers et **Run Now** pendant qu’une exécution travaille.
 
 ### Étaler les exécutions avec Start (délai aléatoire) {#spread-runs-with-start-random-delay}
 

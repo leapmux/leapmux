@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-solid'
 import type { JSX } from 'solid-js'
 import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode } from './artifactGroupData'
 import type { ArtifactGroupSelection } from './artifactGroupTreeState'
-import type { ArtifactStepping } from './ArtifactTabView'
+import type { ArtifactStepping } from './ArtifactStepping'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -47,7 +47,6 @@ export interface ArtifactGroupMobileBarProps {
   actions: readonly ArtifactGroupHeaderAction[]
   onSelectFolder: (groupId: string) => void
   onSelectLeaf: (leaf: ArtifactGroupLeafNode) => void
-  onStep: (delta: -1 | 1) => void
 }
 
 /** Compact top bar and flat entry picker shown instead of the desktop contents tree on narrow screens. */
@@ -164,10 +163,10 @@ export function ArtifactGroupMobileBar(props: ArtifactGroupMobileBarProps): JSX.
           {place => (
             <span class={viewerStyles.controls}>
               <Tooltip text="Previous Item" ariaLabel>
-                <button type="button" class={artifactActionOutline} disabled={!place().hasPrev} onClick={() => props.onStep(-1)}>Prev</button>
+                <button type="button" class={artifactActionOutline} disabled={!place().hasPrev} onClick={() => place().onSelect(place().index - 1)}>Prev</button>
               </Tooltip>
               <Tooltip text="Next Item" ariaLabel>
-                <button type="button" class={artifactActionOutline} disabled={!place().hasNext} onClick={() => props.onStep(1)}>Next</button>
+                <button type="button" class={artifactActionOutline} disabled={!place().hasNext} onClick={() => place().onSelect(place().index + 1)}>Next</button>
               </Tooltip>
             </span>
           )}

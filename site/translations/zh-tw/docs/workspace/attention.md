@@ -1,86 +1,127 @@
 ---
 title: "需要您處理的分頁"
-description: "在任何工作空間中找到等待您的代理程式、直接從側邊欄回應、決定共享記憶的變更，並在回合結束時聽到音效。"
+description: "在各個工作空間中找到等待回應的代理程式，在側邊欄回應核准要求，審查變更，並在單一裝置上停用回合結束音效。"
 type: docs
 weight: 4
-source_blob: 9a24adf6b8e5947f399cff3d330224dc9c8b234e
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
-LeapMux 會在左側邊欄的 **Workspaces** 標題正下方，列出需要您處理的分頁。本頁說明如何查看此清單、如何從清單回應代理程式，以及如何暫時隱藏項目。
+左側邊欄的 **Workspaces** 下方會列出正在等待您回應的代理程式。您可以直接在這裡核准命令，不必離開目前的聊天。
+
+{{< screenshot src="attention-list" alt="Workspaces 下方，Refunds 工作空間中的 Check retries 要求執行 go test ./...。Telemetry 工作空間中的 Trace retention 正在等待回應。" caption="按一下 Allow 或 Deny，決定是否允許執行命令。按一下 Trace retention，即可在聊天中回答問題。" >}}
 
 ## 查看清單 {#read-the-list}
 
-該清單涵蓋您所有未封存的工作空間，並將最緊急的項目列在最前面：
+按一下清單中的分頁即可開啟該分頁，或按 `⇧⌘A` / `Ctrl+Shift+A` 跳到清單中的下一個分頁。這個快速鍵會略過沒有對應分頁的項目，例如關於共享記憶的提問。
 
-1. 等待權限、回答或計畫核准的代理程式。
-2. 關於[共享記憶](#review-changes-to-memory-roles-and-launch-defaults)的提問（已變更的遠端，以及現已收錄於 `AGENTS.md` 的已確認條目）、[自動化警示](/docs/automations/runs/#notifications-and-attention)，以及針對自動化、角色、指示、共享記憶設定、啟動預設值與高影響共享記憶條目的變更後審查卡片。在這些項目等待處理期間，代理程式會繼續工作。
-3. 錯誤，以及已結束的終端機。
-4. 已完成的回合、設為 **Tell Me** 且已完成的自動化執行，以及終端機中的新活動。回合是代理程式從收到您的訊息到最後一則回覆之間的工作。
+**Workspaces** 旁的鈴鐺會顯示項目數量。按一下鈴鐺即可隱藏或顯示清單。清單為空時，鈴鐺會消失。
 
-按一下項目即可前往其分頁，或按 `⇧⌘A` / `Ctrl+Shift+A` 前往下一個項目。清單最多會顯示 4 個項目。按一下 **Show N More**，即可查看其餘項目。
+清單涵蓋所有未封存的工作空間，一開始最多顯示 4 個項目。按一下 **Show N More**，即可查看其餘項目。
 
-清單不會顯示目前螢幕上分頁的錯誤或更新。清單也會略過[已靜音與已委派的分頁](/docs/workspace/tabs/#tab-notifications)，除非已委派的子分頁正在等待核准要求或問題的回覆，且其父分頁停止或持續閒置，或是[自動化執行](/docs/automations/runs/#notifications-and-attention)正在等待您的回應。
+| 順序 | 顯示的項目 |
+| --- | --- |
+| 1 | 等待您授予權限、回答問題或核准計畫的代理程式 |
+| 2 | [關於共享記憶的提問](#review-changes-to-memory-roles-and-launch-defaults)、[自動化警示](/docs/automations/runs/#notifications-and-attention)，以及代理程式變更內容後顯示的審查卡片 |
+| 3 | 錯誤與已結束的終端機 |
+| 4 | 已完成的回合、設為 **Tell Me** 且已完成的自動化執行，以及終端機的新輸出 |
 
-按一下 **Workspaces** 旁的鈴鐺，即可隱藏或顯示清單。清單為空時，鈴鐺會消失。
+一個回合從您傳送訊息開始，到代理程式送出最後一則回覆為止。對於畫面上已顯示的分頁，清單會略過該分頁的錯誤與更新，但仍會顯示需要您回應的要求。
+
+清單通常會略過[已靜音與已委派的分頁](/docs/workspace/tabs/#tab-notifications)。下列兩種情況仍可能需要您回應。
+
+- 已委派的子分頁正在等待核准或答覆，而父分頁已停止或持續閒置。
+- [自動化執行](/docs/automations/runs/#notifications-and-attention)正在等待您的回應，即使您已將該分頁設為靜音也一樣。
 
 ## 回應代理程式 {#answer-an-agent}
 
-要求權限的項目會顯示命令或檔案。按一下 **Allow** 或 **Deny** 即可回應。**Allow** 旁的箭頭會開啟選單，其中的選項會允許該動作，接著變更工作階段的權限模式。如需每個按鈕的說明，請參閱[從側邊欄回應](/docs/agents/permissions/#answer-from-the-sidebar)。
+先查看分頁標題下方的命令或檔名，再做決定。
 
-如果文字過長而無法在清單中完整顯示，**Allow** 的位置會顯示 **Review…**。如果代理程式要變更檔案，則一律顯示該按鈕。按一下該按鈕會開啟對話方塊，其中顯示完整的文字或變更的內容，您可以在其中允許或拒絕該動作。
+- **Allow** 會核准該動作，**Deny** 會拒絕該動作，**Deny & Stop** 則會拒絕該動作並結束回合。
+- 按一下 **Allow** 旁的箭頭，即可查看核准選項。選取其中一項，就會核准該動作，並變更此工作階段後續使用的權限模式。
+- 如果代理程式要變更檔案，或側邊欄無法完整顯示要求，**Allow** 的位置會顯示 **Review…**。先在對話方塊中查看要求，再做決定。如果 LeapMux 未取得該要求的部分引數，請按一下 **Open Chat**。
 
-若為提問或計畫，請按一下項目，然後在聊天中回應。
+若為提問或計畫，請按一下分頁標題，然後在聊天中回應。若要了解各種核准方式的適用範圍，請參閱[從側邊欄回應](/docs/agents/permissions/#answer-from-the-sidebar)。
 
 ## 審查共享記憶、角色與啟動預設值的變更 {#review-changes-to-memory-roles-and-launch-defaults}
 
-當代理程式建立、編輯或刪除角色、編輯指示、變更共享記憶設定、變更[啟動預設值](/docs/agents/permissions/#launch-defaults)，或變更高影響的共享記憶條目（**You**、**Role**、**Confirmed**、移至 **You** 或 **Role**，或已刪除分支的整理變更）時，該變更會立即生效並在此顯示審查卡片，即使在共享記憶已停用時也是如此。這些卡片採用與自動化相同的變更後審查模式：
+審查卡片上的變更都已生效。您審查變更時，代理程式可以繼續工作。
 
-- **Review…** 會開啟對話方塊，顯示目前狀態、自版本 1 以來的累計變更，以及每個較早的版本與各自的 **Restore** 按鈕。
-- **Restore**（若有兩個以上較早的版本，則顯示 **Restore…**）會還原為較早的版本。還原 **Deleted Role** 會一併還原該角色與隨之刪除的所有條目。
-- **Delete** 會刪除新建的條目或角色（如果新角色已有條目或後續編輯，會先開啟 **Review…**）。
-- **×**（Dismiss）會清除卡片並保留目前狀態；**Snooze** 會將卡片隱藏至指定時間，或直到代理程式再次編輯同一個目標為止。只有您能清除或延後卡片。
-- 如果卡片選取了 **Bypass** 或不經詢問就會執行的代理程式，側邊欄與 **Review…** 中都會顯示琥珀色警告。
+代理程式變更角色、指示、共享記憶設定或[啟動預設值](/docs/agents/permissions/#launch-defaults)時，即使共享記憶已停用，也會顯示審查卡片。[共享記憶條目的高影響變更](/docs/workspace/shared-memory/#review-what-agents-change)與[自動化的變更](/docs/automations/runs/#when-an-agent-changes-an-automation)也會顯示審查卡片。
 
-{{< screenshot src="launch-defaults-approval-dialog" alt="已變更的 Launch defaults 審查對話方塊，顯示 Bypass 警告、New agent tabs、Agents that an agent opens 與 New automations 的目前預設值表格、附有 Restore 的 Earlier versions，以及 Dismiss。" caption="在 Review… 中檢視 Changed Launch Defaults 時，會顯示 Bypass 警告、目前預設值，以及各版本的 Restore。" >}}
+按一下 **Review…**，即可比較目前狀態與版本 1，並查看較早的版本。如果變更後選用的是 **Bypass** 或不經詢問就會執行的代理程式，卡片與對話方塊中都會顯示琥珀色警告。
 
-啟用共享記憶時，LeapMux 也會在此提出兩個變更前問題：預設分支上的 `AGENTS.md` 現已包含某個已確認的條目時，是否刪除該條目（**Keep** / **Delete**），以及儲存庫的 Git 遠端變更後，是否保留該儲存庫的記憶（**Start Empty** / **Review…**）。請參閱[審查代理程式的變更](/docs/workspace/shared-memory/#review-what-agents-change)。
+{{< screenshot src="launch-defaults-approval-dialog" alt="Changed Launch Defaults 對話方塊，顯示琥珀色的 Bypass 警告、目前的預設值，以及各個較早版本的 Restore 按鈕" caption="先查看目前的權限，再決定是否還原為較早的版本。" >}}
+
+只有您可以清除或延後審查卡片。無法延後 **Deleted Automation** 卡片。清除自動化的審查卡片也會刪除為該次變更儲存的先前版本。
+
+- 若要保留變更，請按一下卡片上的 **×** 或對話方塊中的 **Dismiss**。
+- 若要復原變更，請按一下 **Restore**。如果有多個較早的版本可供還原，請按一下 **Restore…**，然後選擇其中一個版本。還原已刪除的角色時，也會一併還原隨該角色刪除的條目。
+- 若要移除新建的條目或角色，請按一下 **Delete**。如果新角色已有條目，或建立後又經過編輯，會先顯示審查對話方塊。
+
+啟用共享記憶後，遇到下列兩種情況之一時，LeapMux 會等您回答問題後才進行變更。
+
+- 如果代理程式發起了將已確認的條目寫入 `AGENTS.md` 或 `CLAUDE.md` 的工作，預設分支包含該條目的文字後，LeapMux 會詢問您如何處理該條目。請為共享記憶中的該條目選擇 **Keep** 或 **Delete**。這兩種操作都不會變更檔案。
+- 如果 Git checkout 改為指向另一個遠端儲存庫，請選擇 **Start Empty**，或按一下 **Review…**，先比較兩個儲存庫，再決定是否保留共享記憶。
 
 ## 隱藏或移除項目 {#hide-or-remove-an-item}
 
-- 鬧鐘圖示（**Snooze for 30 Minutes**）會將要求隱藏 30 分鐘。旁邊的箭頭還提供 **2 Hours** 與 **Until Tomorrow at 9:00**。如果分頁中有新的動態，該項目會提早重新出現。代理程式不會察覺要求已延後，仍會等待您的回應。
-- **×** 會移除不需要回應的項目。要求或提問會留在清單中，直到有人回應，或代理程式將其取消為止。
-- **Clear Done** 會從清單中移除已完成的回合與新活動。您使用 **Snooze** 隱藏的項目仍會重新出現。當清單包含超過 4 個項目、至少有一個已完成的回合，且處於已展開狀態，或摺疊的其餘項目只包含已完成的回合時，才會出現此按鈕。
+按一下鬧鐘圖示，即可將要求隱藏 30 分鐘。若要選擇其他時間，請按一下鬧鐘旁的箭頭，然後選擇 **2 Hours** 或 **Until Tomorrow at 9:00**。
+
+{{< screenshot src="attention-snooze" alt="Trace retention 的鬧鐘選單提供 30 Minutes、2 Hours 與 Until Tomorrow at 9:00" caption="延後要求會暫時隱藏該要求。代理程式仍會等待您的回應。" >}}
+
+如果分頁中有新的動態，或代理程式再次編輯同一個項目，已延後的項目可能會提早重新出現。
+
+- 按一下 **×** 即可清除更新。要求會留在清單中，直到有人回應或代理程式取消要求為止。
+- 按一下 **Clear Done** 即可移除已完成的回合與終端機的新輸出。已延後的項目仍會重新出現。
+
+當清單中的項目超過 4 個，且其中至少有 1 個已完成的回合或 1 筆終端機的新輸出時，就會顯示 **Clear Done**。如果清單隱藏了其他類型的項目，請先按一下 **Show N More**。
 
 ## 查看尚未審查的變更 {#see-what-you-did-not-review}
 
-如果有 3 個或更多工作空間包含您尚未[標記為已檢視](/docs/guides/review-a-change/)的變更，**In Progress** 下方會出現通知，顯示您尚未審查的行數。按一下該通知並選擇一個工作空間，即可開啟其中已變更檔案的清單。[已釘選的工作空間](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不計入。
+如果至少有 3 個工作空間包含您尚未[標記為已檢視](/docs/guides/review-a-change/)的變更，**Workspaces** 區段中的通知會顯示尚未審查的行數。按一下通知，然後選擇工作空間，即可查看其中已變更的檔案。[已釘選的工作空間](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不計入。
 
 ## 回合結束時播放音效 {#hear-when-a-turn-ends}
 
-當代理程式完成回合、等待您的回應或結束執行時，LeapMux 會播放音效。[已靜音的分頁](/docs/workspace/tabs/#tab-notifications)不會播放音效，已委派的分頁只有在其核准要求或問題需要您回應時，才會播放音效。您可以在 **Preferences → Notifications → Turn-end sound** 中變更音效。如果 **Workspaces** 旁的鈴鐺畫有斜線，表示音效已停用。
+當代理程式完成回合、等待回應或結束執行時，LeapMux 可以播放音效。只有您最後使用的瀏覽器分頁或桌面視窗會播放音效，每分鐘最多 1 次。
 
-只有您最後使用的視窗會播放音效。無論顯示哪個工作空間，每個瀏覽器分頁與每個桌面視窗都各算一個視窗。若要讓某部裝置靜音，請在該裝置上執行下列步驟：
+已靜音的分頁不會播放音效。已委派的分頁只有在核准要求或問題需要您回應時，才會播放音效。若要了解 LeapMux 在哪些其他情況下不會播放音效，請參閱[通知（Notifications）](/docs/preferences/settings/#notifications)。
+
+如果 **Workspaces** 旁的鈴鐺畫有斜線，表示音效已停用。若只想讓一部裝置靜音，請在該裝置上變更設定。
 
 1. 開啟 **Preferences → Notifications**。
-2. 按一下 **Turn-end sound** 旁的 **Account default**，然後選擇 **Override on This Device**。如果略過此步驟，您的下一個選擇會套用至您的所有裝置。
+2. 按一下 **Turn-end sound** 旁的 **Account default**，然後選擇 **Override on This Device**。如果略過此步驟，就會變更整個帳號的音效設定。
 3. 選擇 **None**。
+
+{{< screenshot src="attention-sound" alt="Turn-end sound 旁的 Account default 選單顯示 Use Account Default 與 Override on This Device" caption="先選擇 Override on This Device，再選取 None。" >}}
 
 ## 使用命令列 {#use-the-command-line}
 
-顯示清單、將分頁的項目隱藏 2 小時，或移除該項目：
+列出需要您處理的分頁。這個命令會列出已靜音與已委派的分頁，並略過已延後的分頁。加上 `--json`，即可查看每個分頁的通知模式。
 
 ```sh
 leapmux tab list --attention
+```
+
+將 `<tab>` 替換為分頁 ID。第一個命令會將該分頁從清單中隱藏 2 小時。第二個命令會清除更新。您無法清除仍需回應的要求。
+
+```sh
 leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
-關於共享記憶的審查卡片與提問有專屬的命令：`leapmux memory notices` 會列出使用中的審查卡片，`leapmux memory dismiss <notice>`、`revert <notice>` 與 `snooze <notice>` 用於處理這些卡片，`leapmux role restore <role>` 會還原角色及其已刪除的條目，而 `leapmux memory requests`、`approve`、`deny` 與 `snooze` 則用來處理遠端變更與檔案相符的提問。
+請使用下列[命令](/docs/reference/commands/memory/)處理與共享記憶、角色和啟動預設值有關的提問與審查卡片。自動化卡片有[專用命令](/docs/reference/commands/automations/)。
 
-`leapmux tab list --attention` 也會列出[已靜音與已委派的分頁](/docs/workspace/tabs/#tab-notifications)，側邊欄的清單則會略過這些分頁。加上 `--json`，即可查看每個分頁的通知模式。
+| 工作 | 命令 |
+| --- | --- |
+| 列出審查卡片 | `leapmux memory notices` |
+| 清除卡片或復原變更 | `leapmux memory dismiss <notice>` 或 `leapmux memory revert <notice>` |
+| 還原已刪除的角色及其條目 | `leapmux role restore <role>` |
+| 列出提問 | `leapmux memory requests` |
+| 回答問題 | `leapmux memory approve <change>` 或 `leapmux memory deny <change>` |
+| 延後卡片或提問 | `leapmux memory snooze <id>` |
 
 ## 相關頁面 {#related}
 
-- [權限與核准](/docs/agents/permissions/)：決定代理程式多常詢問您。
+- [權限與核准](/docs/agents/permissions/)：決定代理程式詢問您的頻率。
 - [管理工作空間](/docs/workspace/workspaces/)：在側邊欄中尋找分頁，並依儲存庫將工作空間分組。
 - [鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)：使用命令選擇區尋找核准要求、分頁或檔案。

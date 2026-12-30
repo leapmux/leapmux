@@ -203,10 +203,16 @@ a heading is the symptom that the reader sees.
 ## Translations
 
 Write English only. The skill `translate-site` updates the other languages later,
-and `task test-site` shows what they still need. Two habits keep that work small:
+and `task test-site` shows what they still need.
 
-- **Change a sentence only when its meaning or its clarity improves.** Each
-  change of a page needs a change in every language.
+Do not let the cost of translation stop a refactor or rewrite that improves the
+documentation for the reader. Restructure pages, add tables or examples, and add
+cross-references wherever they improve clarity or learning — `translate-site`
+updates every language afterwards. Avoid only churn that does not help the
+reader:
+
+- **Do not reword a clear sentence only for style.** Every edit to a page
+  requires updates across every language.
 - **Keep a heading when only its wording could be better.** Its anchor changes
   with it, in every language and in the links of the app.
 

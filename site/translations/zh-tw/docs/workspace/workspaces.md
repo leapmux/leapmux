@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、依儲存庫將工作空間分組、釘選資料夾，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何讓側邊欄保持整齊。
@@ -14,10 +14,10 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 
 工作空間從第一個分頁開始。該分頁開啟時，LeapMux 就會建立工作空間。
 
-1. 按一下左側邊欄中 **In Progress** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。啟動器隨即在標題 **Start Working** 下開啟。啟動器是用來開啟分頁的表單。
+1. 按一下左側邊欄中 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。啟動器隨即出現，表單上方會顯示問候語。每次建立新草稿時，LeapMux 都會隨機選擇一句問候語。
 2. 選擇機器與資料夾，然後[開啟第一個分頁](/docs/workspace/open-a-tab/)。
 
-{{< screenshot src="workspace-launcher" alt="標題 Start Working 下的啟動器，包含機器、資料夾與 Scratch 的按鈕、要傳送給代理程式的訊息，以及第一個分頁會在新工作空間中開啟的說明" caption="第一個分頁會在新的工作空間中開啟。" >}}
+{{< screenshot src="workspace-launcher" alt="啟動器，包含機器、資料夾與 Scratch 的按鈕、要傳送給代理程式的訊息，以及第一個分頁會在新工作空間中開啟的說明" caption="第一個分頁會在新的工作空間中開啟。" >}}
 
 新的工作空間隨即開啟，側邊欄會顯示其標題。LeapMux 會依下列順序，以第一個存在的項目作為標題：
 
@@ -31,14 +31,14 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 **Workspaces** 旁的 **`⋯`** 選單提供更多開始方式：
 
 - **在儲存庫中：**\ 在 **New Workspace In** 下選擇儲存庫。啟動器隨即在該資料夾中啟動，並使用您上次在該處使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。選單會列出已開啟的分頁所使用的儲存庫，最多 8 個。
-- **不使用專案：**\ 選擇 **New Scratch Agent** 或 **New Scratch Terminal**。啟動器隨即使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子圖示按鈕與 **New Scratch Agent** 的作用相同。當側邊欄較寬時（例如在手機上），此按鈕會顯示 **+ Scratch**。
+- **不使用專案：**\ 選擇 **New Scratch Agent** 或 **New Scratch Terminal**。啟動器隨即使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。**Workspaces** 旁的盒子圖示按鈕與 **New Scratch Agent** 的作用相同。側邊欄較寬時，此按鈕會顯示 **Scratch**。
 - **依排程或檢查執行：**\ 選擇 **New Automation…**\ 以建立擁有專屬工作空間的[自動化](/docs/automations/)。
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 區段的選單，包含 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的儲存庫、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab 與 Memory…" caption="Workspaces 旁的選單" >}}
 
 ## 使用側邊欄尋找項目 {#find-your-way-in-the-sidebar}
 
-側邊欄會在 **Pinned** 下顯示已釘選的工作空間，並在 **In Progress** 下顯示其他工作空間。在每個工作空間之下，側邊欄會依位置將分頁分組：
+側邊欄會先在 **Pinned** 下列出已釘選的工作空間。其他工作空間則列在分隔線下方。在每個工作空間之下，側邊欄會依位置將分頁分組：
 
 - **checkout** 是儲存庫的一份工作副本。該項目會顯示儲存庫與分支，例如 `payments-api · main`。
 - 不使用 Git 的**資料夾**會顯示其路徑。

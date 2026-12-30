@@ -20,6 +20,9 @@ func installCLIBinary(binDir, name, source string, _ ManagedCLIEntry, requireVac
 		return cliWriteResult{}, fmt.Errorf("create CLI directory %s: %w", binDir, err)
 	}
 	dest := filepath.Join(binDir, commandFilename(name))
+	if name == "lmx" {
+		source = "leapmux"
+	}
 	if requireVacant {
 		if err := os.Symlink(source, dest); err != nil {
 			return cliWriteResult{}, fmt.Errorf("publish CLI symlink %s: %w", dest, err)

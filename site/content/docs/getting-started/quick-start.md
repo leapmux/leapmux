@@ -77,13 +77,13 @@ On a server, `sudo` can ask for your password in step 4. Before step 5, run `ssh
 {{< /tab >}}
 {{< /tabs >}}
 
-You now see the heading **Start Working** with a form below it. The docs call this form the launcher.
+You now see the launcher, the form for opening a tab. The greeting at the top can differ from the one in the screenshot.
 
 ### Start the first agent
 
 In the form, keep **Agent** selected. The row above the message box says where the agent works. The row below it says which agent you use.
 
-{{< screenshot src="quick-start-launcher" alt="The form with the heading Start Working: the repository payments-api is selected, the branch button shows Create New Worktree, the branch name is explore, and the message box holds the message for the agent" caption="The form before you click **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="The launcher with the payments-api repository selected, Create New Worktree on the branch button, explore as the branch name, and a message for the agent" caption="The form before you click **Send**." >}}
 
 1. Click the folder button above the message box. It shows the name of your home folder.
 2. Click your home folder to open it, and go on to your repository. You can also type the path into the box above the list. Then click **Use Folder**. A branch button appears, such as `main · Use Current State`.

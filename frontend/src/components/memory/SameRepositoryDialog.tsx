@@ -44,7 +44,7 @@ export const SameRepositoryDialog: Component<{ repositoryKey: string, onClose: (
 
   return (
     <Dialog title="Same Repository" busy={busy()} onClose={props.onClose} data-testid="memory-same-repository">
-      <div class={styles.dialogBody}>
+      <section class={styles.dialogBody}>
         <div>{`${names.nameOf(levelKey('repository', props.repositoryKey))} is the same repository as:`}</div>
         <div>
           <div class={textLabel}>Repository</div>
@@ -66,7 +66,7 @@ export const SameRepositoryDialog: Component<{ repositoryKey: string, onClose: (
         <Show when={problem()}>
           {text => <NoticeBox warning>{text()}</NoticeBox>}
         </Show>
-      </div>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Cancel</button>
         <Tooltip text={view.block()}>

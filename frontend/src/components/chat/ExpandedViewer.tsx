@@ -8,11 +8,13 @@ export function ExpandedViewer(props: {
   title: string
   testId: string
   onClose: () => void
+  initialFocus?: (() => HTMLElement | undefined) | undefined
+  onKeyDown?: ((event: KeyboardEvent) => void) | undefined
   children: JSX.Element
 }) {
   return (
     <Portal>
-      <Dialog huge viewer title={props.title} onClose={props.onClose} data-testid={props.testId}>
+      <Dialog huge viewer title={props.title} onClose={props.onClose} initialFocus={props.initialFocus} onKeyDown={props.onKeyDown} data-testid={props.testId}>
         {props.children}
       </Dialog>
     </Portal>

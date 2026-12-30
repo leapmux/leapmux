@@ -3,7 +3,7 @@ title: "Mémoire partagée et rôles"
 description: "Donnez une même mémoire aux agents de tous les fournisseurs : enregistrez des faits, examinez leurs modifications, attribuez des rôles et importez vos notes."
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 La mémoire partagée contient des faits et des instructions que tous les agents lisent dans LeapMux, quel que soit leur fournisseur. Cette page explique comment l’activer, comment gérer ses entrées et où LeapMux les conserve.
@@ -144,7 +144,7 @@ Les rôles de dépôt peuvent définir **Bypass permissions** sans confirmation 
 
 Les programmes de nombreux agents conservent leurs propres notes. Les autres agents ne les voient qu’une fois que vous les avez importées.
 
-1. Ouvrez **Preferences → Memory**, et cliquez sur **Import Their Memories…**.
+1. Cliquez sur **Import Memories…** dans la boîte de dialogue **Memory** ou dans **Preferences → Memory**.
 2. Choisissez la machine et le programme.
 3. Sélectionnez les notes, choisissez une portée pour chacune, et cliquez sur **Import**.
 
@@ -208,7 +208,7 @@ Chacune de vos machines conserve la totalité de la mémoire partagée et les ti
 
 Une seconde machine constitue une sauvegarde de l’ensemble. Si vous n’avez qu’une seule machine, effectuez de temps en temps l’une des opérations suivantes :
 
-- **Enregistrez la mémoire dans un fichier.** Choisissez **Export All…** dans le menu **`⋯`** de n’importe quelle portée. Le fichier contient les entrées, les instructions, les rôles et les dépôts associés. Il ne contient ni les versions antérieures, ni les entrées supprimées, ni les titres. Pour le réimporter, cliquez sur **Import Their Memories…**, et choisissez **Exported File…** dans la liste des programmes.
+- **Enregistrez la mémoire dans un fichier.** Choisissez **Export All…** dans le menu **`⋯`** de n’importe quelle portée. Le fichier contient les entrées, les instructions, les rôles et les dépôts associés. Il ne contient ni les versions antérieures, ni les entrées supprimées, ni les titres. Pour le réimporter, cliquez sur **Import Memories…**, et choisissez **Exported File…** dans la liste des programmes.
 - **[Sauvegardez le Worker](/docs/self-hosting/upgrade-backup-remove/).** Seule une copie de `worker.db` contient aussi les titres de vos espaces de travail.
 
 ## Limites propres à certains agents {#limits-of-single-agents}

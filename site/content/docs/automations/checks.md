@@ -20,6 +20,8 @@ Checks and **Only if** conditions give exit code `0` opposite meanings:
 
 In a check, exit `126` instead of `1` for a transport failure or missing sign-in. LeapMux then skips the run instead of starting an agent every interval, and shows an alert in **Tabs That Need You** after three consecutive errors. In an **Only if** condition, exit `2` on an error so LeapMux shows an alert immediately without pausing the Automation, instead of mistaking the error for "nothing to do".
 
+While a run from a check is working, LeapMux holds that check back instead of running it on its interval, then waits 30 minutes after the run ends before checking again. See [Overlapping runs](/docs/automations/runs/#overlapping-runs) for how checks interact with other events and shared folders.
+
 ## How LeapMux runs commands
 
 LeapMux runs each check and condition directly on the Worker with your operating system account and without an approval prompt.
@@ -157,5 +159,5 @@ exit 1
 ## Related
 
 - [Create an Automation](/docs/automations/create-an-automation/): combine events, random delays, and conditions.
-- [Runs, Cleanup, and Changes by Agents](/docs/automations/runs/): see when consecutive failed or unsolved runs pause an Automation or a check event.
+- [Runs, Cleanup, and Changes by Agents](/docs/automations/runs/): see how overlapping runs work, and when consecutive failed or unsolved runs pause an Automation or a check event.
 - [Trust Model](/docs/security/trust-model/): security limits of check commands and check output.

@@ -1,11 +1,13 @@
 ---
 title: "Tabs That Need You"
-description: "Find the agent that waits for you in any workspace, answer it from the sidebar, decide about the shared memory, and hear when a turn ends."
+description: "Find waiting agents across workspaces, answer approval prompts in the sidebar, review changes, and silence the turn-end sound on one device."
 type: docs
 weight: 4
 ---
 
-LeapMux lists the tabs that need you directly below the **Workspaces** heading in the left sidebar. This page shows how to read the list, how to answer an agent from it, and how to hide an item for some time.
+Look below **Workspaces** in the left sidebar to see which agents need an answer. You can approve a command there without leaving the chat you are reading.
+
+{{< screenshot src="attention-list" alt="Under Workspaces, Check retries asks to run go test ./... in Refunds. Trace retention needs an answer in Telemetry." caption="Click Allow or Deny for the command. Click Trace retention to answer the question in chat." >}}
 
 ## Read the list
 
@@ -13,40 +15,56 @@ LeapMux lists the tabs that need you directly below the **Workspaces** heading i
 Press [[cmd:app.nextAttentionTab]] to go to the next tab that needs you, in any workspace.
 {{< /tip-of-the-day >}}
 
-The list covers all your workspaces that are not archived. It shows the most urgent items first:
+Click a tab in the list to open it, or press `⇧⌘A` / `Ctrl+Shift+A` to jump to the next tab in the list. The shortcut skips items that have no tab, such as questions about shared memory.
 
-1. Agents that wait for a permission, an answer, or the approval of a plan.
-2. Questions about the [shared memory](#review-changes-to-memory-roles-and-launch-defaults) (changed remotes and confirmed entries now in `AGENTS.md`), [Automation alerts](/docs/automations/runs/#notifications-and-attention), and post-change review cards for Automations, roles, instructions, memory settings, launch defaults, and high-impact memory entries. The agents continue to work while these wait.
-3. Errors, and terminals that ended.
-4. Completed turns, finished Automation runs set to **Tell Me**, and new activity in terminals. A turn is the work of an agent from your message to its last reply.
+The bell beside **Workspaces** shows the number of items. Click the bell to hide or show the list. The bell disappears when the list is empty.
 
-Click an item to go to its tab, or press `⇧⌘A` / `Ctrl+Shift+A` for the next one. The list shows at most four items. Click **Show N More** to see the rest.
+The list covers all unarchived workspaces. It shows up to four items at first. Click **Show N More** to see the rest.
 
-The list does not show an error or an update of a tab that is on your screen. It also skips [muted and delegated tabs](/docs/workspace/tabs/#tab-notifications), except when a delegated child waits for an approval prompt or a question and its parent stops or stays idle, or when an [Automation run](/docs/automations/runs/#notifications-and-attention) waits for your answer.
+| Order | What appears |
+| --- | --- |
+| 1 | Agents waiting for permission, an answer, or approval of a plan |
+| 2 | [Questions about shared memory](#review-changes-to-memory-roles-and-launch-defaults), [Automation alerts](/docs/automations/runs/#notifications-and-attention), and review cards for changes by agents |
+| 3 | Errors and terminals that have exited |
+| 4 | Completed turns, finished Automation runs set to **Tell Me**, and new terminal output |
 
-Click the bell beside **Workspaces** to hide or show the list. The bell disappears when the list is empty.
+A turn runs from your message to the agent’s last reply. If you can already see a tab, the list skips its errors and updates. Requests for your input still appear.
+
+The list normally skips [muted and delegated tabs](/docs/workspace/tabs/#tab-notifications). You may still need to answer in two cases.
+
+- A delegated child waits for permission or an answer and its parent stops or stays idle.
+- An [Automation run](/docs/automations/runs/#notifications-and-attention) waits for your answer, even if you muted its tab.
 
 ## Answer an agent
 
-An item for a permission shows the command or the file. Click **Allow** or **Deny** to answer it. The arrow beside **Allow** opens a menu. Its entries allow the action, and then change the permission mode of the session. [Answer from the sidebar](/docs/agents/permissions/#answer-from-the-sidebar) explains each button.
+Read the command or file name below the tab title before you decide.
 
-**Review…** stands in the place of **Allow** when the text is too long for the list, and always when the agent wants to change a file. It opens a dialog with the whole text or with the change. You allow or deny the action there.
+- **Allow** approves the action. **Deny** refuses it. **Deny & Stop** also ends the turn.
+- The arrow beside **Allow** offers ways to approve the action and change the permission mode for the rest of the session.
+- **Review…** replaces **Allow** for file changes and when the sidebar cannot show the full request. Inspect the request in the dialog before you decide. If LeapMux lacks some arguments, click **Open Chat**.
 
-For a question or a plan, click the item, and answer in the chat.
+For a question or a plan, click the tab title and answer in chat. See [Answer from the sidebar](/docs/agents/permissions/#answer-from-the-sidebar) for the scope of each approval.
 
 ## Review changes to memory, roles, and launch defaults
 
-When an agent creates, edits, or deletes a role, edits instructions, changes memory settings, changes [launch defaults](/docs/agents/permissions/#launch-defaults), or changes a high-impact memory entry (**You**, **Role**, **Confirmed**, a move into **You** or a **Role**, or a gone-branch tidying change), the change applies right away and posts a review card here, even while the shared memory is off. These cards share the same post-change review model as Automations:
+On a review card, the change has already taken effect. The agent can keep working while you review it.
 
-- **Review…** opens a dialog with the current state, cumulative changes since version 1, and every earlier version with its own **Restore** button.
-- **Restore** (or **Restore…** when more than one earlier version exists) reverts to an earlier version. Restoring a **Deleted Role** restores both the role and every entry deleted with it.
-- **Delete** deletes a newly created entry or role (opening **Review…** first when a new role already has entries or follow-up edits).
-- **×** (Dismiss) clears the card and keeps the current state; **Snooze** hides the card until its deadline or until an agent edits the same target again. Only you can dismiss or snooze a card.
-- Cards that select **Bypass** or an agent that runs without asking show an amber warning in the sidebar and in **Review…**.
+A card appears when an agent changes a role, instructions, memory settings, or [launch defaults](/docs/agents/permissions/#launch-defaults), even when shared memory is off. Cards also appear for [high-impact changes to memory entries](/docs/workspace/shared-memory/#review-what-agents-change) and [changes to Automations](/docs/automations/runs/#when-an-agent-changes-an-automation).
 
-{{< screenshot src="launch-defaults-approval-dialog" alt="The review dialog for changed Launch defaults, showing the Bypass warning, the current defaults table for New agent tabs, Agents that an agent opens, and New automations, Earlier versions with Restore, and Dismiss." caption="Changed Launch Defaults in Review… shows the Bypass warning, current defaults, and per-version Restore." >}}
+Click **Review…** to compare the current state with version 1 and inspect earlier versions. An amber warning appears on the card and in the dialog if the change selects **Bypass** or an agent that runs without asking.
 
-LeapMux also asks two pre-change questions here when the shared memory is on: whether to delete a confirmed entry that `AGENTS.md` on the default branch now holds (**Keep** / **Delete**), and whether to keep the memory of a repository whose Git remote changed (**Start Empty** / **Review…**). See [Review what agents change](/docs/workspace/shared-memory/#review-what-agents-change).
+{{< screenshot src="launch-defaults-approval-dialog" alt="Changed Launch Defaults with an amber Bypass warning, the current defaults, and a Restore button for each earlier version" caption="Check the current permissions before you decide whether to restore an earlier version." >}}
+
+Only you can dismiss or snooze a review card. You cannot snooze a **Deleted Automation** card. Dismissing an Automation review card deletes the earlier versions saved for that change.
+
+- To keep the change, click **×** on the card or **Dismiss** in the dialog.
+- To undo a change, click **Restore**. If several earlier versions are available, click **Restore…** and choose one. Restoring a deleted role also brings back the entries deleted with it.
+- To remove a new entry or role, click **Delete**. If a new role already has entries or further edits, the review dialog opens first.
+
+When shared memory is on, two questions need your answer before LeapMux makes a change.
+
+- If an agent started the task of adding a confirmed entry to `AGENTS.md` or `CLAUDE.md`, LeapMux asks what to do when the text reaches the default branch. Choose **Keep** or **Delete** for the memory entry. The file stays unchanged.
+- If a Git checkout points to a different remote repository, choose **Start Empty** or click **Review…** to compare the repositories before keeping the shared memory.
 
 ## Hide or remove an item
 
@@ -54,13 +72,20 @@ LeapMux also asks two pre-change questions here when the shared memory is on: wh
 Click the alarm clock on an approval prompt that you cannot answer now. The item returns after 30 minutes.
 {{< /tip-of-the-day >}}
 
-- The alarm clock, **Snooze for 30 Minutes**, hides a request for 30 minutes. The arrow beside it offers **2 Hours** and **Until Tomorrow at 9:00** also. The item returns earlier when something new happens in the tab. The agent does not notice the snooze, and it still waits for your answer.
-- **×** removes an item that asks nothing. A request or a question stays in the list until somebody answers it, or until the agent cancels it.
-- **Clear Done** removes the completed turns and the new activity from the list. An item that you hid with **Snooze** still returns. The button appears when the list has more than four items, includes at least one completed turn, and is either expanded or has only completed turns in the overflow.
+Click the alarm clock to hide a request for 30 minutes. For a different time, click the arrow beside the clock and choose **2 Hours** or **Until Tomorrow at 9:00**.
+
+{{< screenshot src="attention-snooze" alt="The alarm clock menu for Trace retention offers 30 Minutes, 2 Hours, and Until Tomorrow at 9:00" caption="Snoozing hides the request. The agent still waits for your answer." >}}
+
+A snoozed item can return early if something new happens in the tab or an agent edits the same item again.
+
+- Click **×** to dismiss an update. A request stays until someone answers it or the agent cancels it.
+- Click **Clear Done** to remove completed turns and new terminal output. Snoozed items still return.
+
+**Clear Done** appears when the list has more than four items and includes at least one completed turn or new terminal output. If the list hides any other kind of item, click **Show N More** first.
 
 ## See what you did not review
 
-When three or more workspaces have changes that you did not [mark as viewed](/docs/guides/review-a-change/), a note below **In Progress** says how many lines you still have to review. Click the note, and choose a workspace to open the list of its changed files. A [pinned workspace](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) does not count.
+When three or more workspaces have changes you have not [marked as viewed](/docs/guides/review-a-change/), a note in **Workspaces** shows the number of unreviewed lines. Click the note, then choose a workspace to see its changed files. [Pinned workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) do not count.
 
 ## Hear when a turn ends
 
@@ -68,27 +93,43 @@ When three or more workspaces have changes that you did not [mark as viewed](/do
 LeapMux plays the turn-end sound only in the window that you used last, so your other devices stay quiet.
 {{< /tip-of-the-day >}}
 
-LeapMux plays a sound when an agent finishes a turn, waits for your answer, or exits. A [muted tab](/docs/workspace/tabs/#tab-notifications) makes no sound, and a delegated tab makes one only when its prompt needs you. **Preferences → Notifications → Turn-end sound** changes the sound. A crossed-out bell beside **Workspaces** means that the sound is off.
+LeapMux can play a sound when an agent finishes a turn, waits for an answer, or exits. Only the browser tab or desktop window you used last plays the sound, at most once per minute.
 
-Only the window that you used last plays the sound. Each browser tab and each desktop window counts as one window, whatever workspace it shows. To keep one device quiet, do these steps on that device:
+A muted tab stays silent. A delegated tab makes a sound only when its prompt needs you. See [Notifications](/docs/preferences/settings/#notifications) for the other cases when LeapMux stays quiet.
+
+A crossed-out bell beside **Workspaces** means the sound is off. To silence just one device, change the setting on that device.
 
 1. Open **Preferences → Notifications**.
-2. Click **Account default** beside **Turn-end sound**, and choose **Override on This Device**. Without this step, your next choice applies to all your devices.
+2. Beside **Turn-end sound**, click **Account default** and choose **Override on This Device**. If you skip this step, you change the sound for the whole account.
 3. Choose **None**.
+
+{{< screenshot src="attention-sound" alt="The Account default menu beside Turn-end sound shows Use Account Default and Override on This Device" caption="Choose Override on This Device before you select None." >}}
 
 ## Use the command line
 
-Print the list, hide the item of a tab for two hours, or remove the item:
+List the tabs that need you. The command includes muted and delegated tabs and skips snoozed tabs. Add `--json` to see each tab’s notification mode.
 
 ```sh
 leapmux tab list --attention
+```
+
+Replace `<tab>` with a tab ID. The first command snoozes the tab for two hours. The second dismisses an update. You cannot dismiss a request that still needs an answer.
+
+```sh
 leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
-The review cards and questions about the memory have commands of their own: `leapmux memory notices` lists active review cards, `leapmux memory dismiss <notice>`, `revert <notice>`, and `snooze <notice>` act on them, `leapmux role restore <role>` restores a role and its deleted entries, and `leapmux memory requests`, `approve`, `deny`, and `snooze` handle remote-change and file-match questions.
+Use these [commands](/docs/reference/commands/memory/) for questions and review cards about shared memory, roles, and launch defaults. Automation cards have [their own commands](/docs/reference/commands/automations/).
 
-`leapmux tab list --attention` also lists [muted and delegated tabs](/docs/workspace/tabs/#tab-notifications), which the list in the sidebar skips. Add `--json` to see the mode of each tab.
+| Task | Command |
+| --- | --- |
+| List review cards | `leapmux memory notices` |
+| Dismiss a card or undo a change | `leapmux memory dismiss <notice>` or `leapmux memory revert <notice>` |
+| Restore a deleted role and its entries | `leapmux role restore <role>` |
+| List questions | `leapmux memory requests` |
+| Answer a question | `leapmux memory approve <change>` or `leapmux memory deny <change>` |
+| Snooze a card or question | `leapmux memory snooze <id>` |
 
 ## Related
 

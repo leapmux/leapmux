@@ -296,7 +296,8 @@ export const header = style({
   flexDirection: 'row',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: 0,
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
   // The close button stands above the header, so a long title needs this room.
   padding: 'var(--space-4) calc(var(--space-6) + var(--space-8)) 0 var(--space-6)',
 })
@@ -307,8 +308,13 @@ export const closeButton = style({
   right: 'var(--space-6)',
 })
 
+// A history title or a browser origin can fill a short viewport on
+// its own. Keep the full title readable and leave room for the actions.
 globalStyle(`${header} > h2`, {
   margin: 0,
+  overflowWrap: 'anywhere',
+  maxHeight: '30dvh',
+  overflowY: 'auto',
 })
 
 // Dialog body wrapper provides consistent padding for all dialog content.
@@ -321,7 +327,9 @@ export const body = style({
   flex: '1 1 auto',
   minHeight: 0,
   minWidth: 0,
-  overflow: 'hidden',
+  // Content without a dedicated pane must still scroll, including a
+  // component that renders several siblings or a plain text node.
+  overflow: 'auto',
   padding: 'var(--space-6)',
   paddingBlockStart: 'var(--space-4)',
   outline: 'none',
@@ -333,64 +341,47 @@ export const viewerBody = style({
   },
 })
 
-// Footer inside dialog body: the padding alone. The actions layout (flex,
-// right-aligned, wrapping, space-2 gap) is the shared actionsFooter style
-// every dialog footer element carries, so the dialog states only the chrome
-// it owns -- the gap between the body and its actions.
-globalStyle(`${standard} > .${body} > footer, ${standard} > .${body} > form > footer`, {
-  flexShrink: 0,
-  paddingBlockStart: 'var(--space-6)',
-})
+// The form and the body both keep overflow reachable, even if a caller
+// omits the section. The form spans the body padding so its scrollbar
+// and the section scrollbar both sit at the edge of the dialog.
+const edgeInset = {
+  marginInline: 'calc(-1 * var(--space-6))',
+  paddingInline: 'var(--space-6)',
+}
 
-// Make dialog forms use flex layout so the tree container can fill remaining space.
-//
-// The negative inline margin + matching padding bleeds the form out to the
-// body's edges so the SECTION below can put its scrollbar at the dialog's edge
-// instead of inside the body's padding. The pair of declarations keeps every
-// other form child (the footer) at its old inset. Clipping stays sound:
-// `overflow` clips at the padding box, which spans the bleed, so neither this
-// box's `overflow: hidden` nor the body's cuts it off.
 globalStyle(`${standard} > .${body} > form`, {
   display: 'flex',
   flexDirection: 'column',
-  overflow: 'hidden',
-  flex: 1,
+  flex: '1 1 auto',
   minHeight: 0,
-  marginInline: 'calc(-1 * var(--space-6))',
-  paddingInline: 'var(--space-6)',
+  overflow: 'auto',
+  ...edgeInset,
 })
 
-// Same bleed for the bare (form-less) section, carrying the scroller directly
-// in the padded body. The section repaints the inset itself.
-globalStyle(`${standard} > .${body} > section`, {
-  display: 'flex',
-  flexDirection: 'column',
-  flex: 1,
-  minHeight: 0,
-  overflowY: 'auto',
-  marginInline: 'calc(-1 * var(--space-6))',
-  paddingInline: 'var(--space-6)',
-})
-
-// The section is the dialog's ONE scroll container, in both the form-wrapped
-// and bare shapes. The `overflowY` was missing here for the form shape for a
-// long time unnoticed: desktop never scrolled the section, because the panels
-// scrolled their own slices inside the fixed-height fill chain. The phone
-// band's single-scroll layout depends on this — without it the section lets
-// its content spill `visible` straight under the footer, with no scrollbar.
-//
-// The bleed-and-repad pair, one level deeper than the form's own, lands the
-// section's border box on the body's edges — the scrollbar draws at the
-// dialog's edge, and the padding restores the content inset.
-globalStyle(`${standard} > .${body} > form > section`, {
-  display: 'flex',
-  flexDirection: 'column',
-  flex: 1,
-  minHeight: 0,
-  overflowY: 'auto',
-  marginInline: 'calc(-1 * var(--space-6))',
-  paddingInline: 'var(--space-6)',
-})
+for (const layout of [`${standard} > .${body}`, `${standard} > .${body} > form`]) {
+  // A section supplies the column layout. A plain wrapper before the
+  // footer also scrolls, without changing its display or padding.
+  globalStyle(`${layout} > section`, {
+    display: 'flex',
+    flexDirection: 'column',
+    flex: '1 1 auto',
+    ...edgeInset,
+  })
+  // Keep the two rules separate. The production CSS build drops the
+  // wrapper selector when it shares a selector list with the section.
+  for (const content of ['section', ':first-child:has(+ footer)']) {
+    globalStyle(`${layout} > ${content}`, {
+      minHeight: 'var(--space-8)',
+      minWidth: 0,
+      overflowY: 'auto',
+    })
+  }
+  globalStyle(`${layout} > footer`, {
+    flexShrink: 0,
+    flexWrap: 'wrap',
+    paddingBlockStart: 'var(--space-6)',
+  })
+}
 
 globalStyle(`${standard} > .${body} > form > section > .vstack`, {
   '@media': {

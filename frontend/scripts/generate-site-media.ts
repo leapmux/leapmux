@@ -59,6 +59,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, launcherPrompt, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { attentionRules, captureAttention } from './site-media/attention'
 import { automationsRules, captureAutomations } from './site-media/automations'
 import { captureBranchReview } from './site-media/branchReview'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
@@ -777,7 +778,7 @@ async function captureDialogsAndMenus(
   else
     await newWsMenuItem.click()
   const startLauncher = visibleLauncher(page)
-  await startLauncher.getByRole('heading', { name: 'Start Working', exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
+  await startLauncher.getByTestId('launcher-new-workspace-note').waitFor({ state: 'visible', timeout: 10_000 })
   await startLauncher.getByTestId('git-mode-trigger').waitFor({ state: 'visible', timeout: 10_000 })
   await launcherPrompt(startLauncher).fill('Add a rate limit to the checkout endpoint and test the retry response.')
   await page.waitForTimeout(450)
@@ -1512,7 +1513,7 @@ async function captureSshHostViews(
         const icon = row.locator('[data-testid="worker-icon"]').first()
         const actualIcon = await icon.getAttribute('data-worker-icon')
         const actualColor = await icon.getAttribute('data-worker-color')
-        return actualIcon === iconId && actualColor === colorSlug
+        return actualIcon === iconId && actualColor === colorSlug && await icon.getAttribute('data-worker-icon-ready') === 'true'
       }, 10_000)
     }
     await customizeWorker('Local', 'os:macos', 'teal')
@@ -1553,6 +1554,7 @@ async function captureSshHostViews(
     const appearanceDialog = p.locator('[data-testid="worker-appearance-dialog"]').first()
     await appearanceDialog.waitFor({ state: 'visible', timeout: 10_000 })
     await appearanceDialog.locator('[data-testid="worker-icon-option-lucide:cpu"]').waitFor({ state: 'visible', timeout: 15_000 })
+    await appearanceDialog.locator('[data-testid^="worker-icon-option-"]:not(:has([data-worker-icon-ready="true"]))').first().waitFor({ state: 'detached', timeout: 15_000 })
     // Move focus off the search input so the dialog looks balanced without an active caret ring.
     await appearanceDialog.locator('[data-testid="worker-color-swatch-orange"]').focus()
     await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -1782,6 +1784,8 @@ async function runStandaloneCaptures(
   if (plan.groups.has('interactive-artifacts') && browser) {
     await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
   }
+  if (plan.groups.has('attention') && browser)
+    await captureAttention(browser, server, repos, recordedClips)
   if (plan.groups.has('memory') && browser) {
     console.log('Capturing the shared memory, and the workspaces by repository (light & dark) ...')
     await captureMemory(browser, server, repos, recordedClips)
@@ -2011,6 +2015,7 @@ async function main(runDir: string): Promise<void> {
         ...workspaceTabRules(),
         ...transcriptNavRules(),
         interactiveArtifactsRule,
+        ...attentionRules,
         ...memoryRules,
         ...memoryProposalsRules,
         ...automationsRules,

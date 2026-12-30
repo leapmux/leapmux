@@ -278,6 +278,7 @@ export const versionSource = style([branch, {
 
 /** The card of the switch, with its button below the text. */
 export const switchCard = style([notice, {
+  flexWrap: 'nowrap',
   flexDirection: 'column',
   alignItems: 'stretch',
   gap: 'var(--space-2)',

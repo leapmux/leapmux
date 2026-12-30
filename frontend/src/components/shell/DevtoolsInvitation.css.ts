@@ -37,6 +37,24 @@ export const content = style({
   },
 })
 
+// Let the prompt wrap beside its action. A separate button row can cover the launcher above the keyboard.
+export const prompt = style([content, {
+  flexWrap: 'nowrap',
+  lineHeight: 1.25,
+}])
+
+export const promptLabel = style({
+  display: 'flex',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const promptIcon = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '1lh',
+})
+
 export const icon = style({
   color: 'var(--primary)',
   flexShrink: 0,

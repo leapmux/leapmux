@@ -22,7 +22,7 @@ test.describe('workspace navigation', () => {
     await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'false')
     await workspaceRowTitle(page, workspaceId).click()
     await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeHidden()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeHidden()
     expect(await workspaces.created()).toEqual([])
   })
 
@@ -39,7 +39,7 @@ test.describe('workspace navigation', () => {
       const tip = visibleLauncher(welcome).getByTestId('launcher-tip')
       await expect(tip).toBeVisible()
       await expect(tip.getByTestId('launcher-tip-link')).toHaveAttribute('href', url)
-      await expect(tip).toContainText('Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.')
+      await expect(tip).toContainText(SITE_TIPS[index]!.text)
     }
     finally {
       await welcome.close()
@@ -63,10 +63,16 @@ test.describe('workspace navigation', () => {
     await expect(emptyState).toBeVisible()
     await expect(launcher).toBeVisible()
     await expect(launcherPrompt(launcher)).toBeVisible()
+    const greeting = launcher.getByTestId('draft-greeting')
+    await expect(greeting).toBeInViewport()
+    const initialGreeting = await greeting.textContent()
+    expect(initialGreeting).toBeTruthy()
+    await test.info().attach('welcome-greeting', { body: await launcher.screenshot(), contentType: 'image/png' })
 
     // Terminal shortcut switches the welcome launcher to Terminal mode in place.
     await page.keyboard.press(`${PLATFORM_MOD}+t`)
     await expect(launcher.getByRole('radio', { name: 'Terminal', exact: true })).toBeChecked()
+    await expect(greeting).toHaveText(initialGreeting!)
     expect(createRequests).toEqual([])
 
     // Tip of the Day sits above the footer and links to the exact documentation section in a new tab.
@@ -104,7 +110,7 @@ test.describe('workspace navigation', () => {
       // The shortcut keeps the launcher without a workspace and goes back to its defaults.
       await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
       await expect(launcher.getByRole('radio', { name: 'Agent', exact: true })).toBeChecked()
-      await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+      await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
       expect(createRequests).toEqual([])
 
       const workspaceId = await createEmptyWorkspace(page)

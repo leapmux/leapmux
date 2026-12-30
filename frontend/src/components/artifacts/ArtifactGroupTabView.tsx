@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode, ArtifactGroupLeafSelection } from './artifactGroupData'
 import type { ArtifactGroupHeaderAction } from './ArtifactGroupMobileBar'
-import type { ArtifactRevisionMeta, ArtifactStepping, ArtifactViewerHandlers } from './ArtifactTabView'
+import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from './ArtifactTabView'
 import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import { create } from '@bufbuild/protobuf'
@@ -22,7 +22,7 @@ import { createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { browserLinkOrigin } from '~/lib/systemInfo'
-import { hasOpenMenuPopover, INPUT_OR_EDITABLE_SELECTOR, isEscapeBlockedByFocus, isTypingElement } from '~/lib/textInputBehavior'
+import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { sameArtifactAddress } from './artifactData'
 import {
   artifactGroupAddress,
@@ -42,6 +42,7 @@ import {
   artifactActionOutline,
   artifactGroupFolderIcon,
 } from './artifacts.css'
+import { createArtifactStepping, handleArtifactStepKey } from './ArtifactStepping'
 import { ArtifactHeaderLinkButton, ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
 import { createGroupArchiveDownload } from './createGroupArchiveDownload'
@@ -90,26 +91,6 @@ export function ArtifactGroupTabView(props: ArtifactGroupTabViewProps): JSX.Elem
 /** Tell whether the entry at `path` is this subgroup or lies below it. */
 function folderContains(folder: ArtifactGroupFolderNode, path: string): boolean {
   return path === folder.relativePath || path.startsWith(`${folder.relativePath}/`)
-}
-
-/** The step that a key asks for: -1 for the previous artifact, 1 for the next one, or 0. */
-function stepOfKey(event: KeyboardEvent): -1 | 0 | 1 {
-  if (event.metaKey)
-    return 0
-  // Some keyboard layouts type a bracket with AltGr or with Option.
-  if (!event.ctrlKey || event.getModifierState('AltGraph')) {
-    if (event.key === '[')
-      return -1
-    if (event.key === ']')
-      return 1
-  }
-  if (event.altKey && !event.ctrlKey && !event.shiftKey) {
-    if (event.key === 'ArrowLeft')
-      return -1
-    if (event.key === 'ArrowRight')
-      return 1
-  }
-  return 0
 }
 
 function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
@@ -267,34 +248,14 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
       ? listed
       : leaves()
   })
-  function step(by: -1 | 1) {
+  const stepping = createArtifactStepping(steppingLeaves, () => {
     const shown = selection()
-    const list = steppingLeaves()
-    const index = list.findIndex(leaf => shown.kind === 'leaf' && leafArtifactId(leaf) === shown.artifactId)
-    const target = index < 0
-      ? undefined
-      : list[index + by]
-    if (!target)
-      return
+    return shown.kind === 'leaf' ? shown.artifactId : undefined
+  }, (target) => {
     showLeaf(target)
     // The browser drops the focus of a button that becomes disabled at the end of the list.
     if (!rootElement.contains(document.activeElement))
       focusDetail()
-  }
-  const stepping = createMemo<ArtifactStepping | undefined>(() => {
-    const shown = selection()
-    const list = steppingLeaves()
-    const index = list.findIndex(leaf => shown.kind === 'leaf' && leafArtifactId(leaf) === shown.artifactId)
-    return index < 0
-      ? undefined
-      : {
-          index,
-          total: list.length,
-          hasPrev: index > 0,
-          hasNext: index < list.length - 1,
-          onPrev: () => step(-1),
-          onNext: () => step(1),
-        }
   })
 
   // A live change can remove the entry that the tab shows, or remove every artifact
@@ -462,12 +423,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
         : rootId())
       return
     }
-    const by = stepOfKey(event)
-    if (by === 0 || isTypingElement(target) || target.closest(`${INPUT_OR_EDITABLE_SELECTOR}, [role="menu"], [role="tree"]`) || hasOpenMenuPopover())
-      return
-    // Also at the end of the list, because Alt with an arrow key leaves the page in a browser.
-    event.preventDefault()
-    step(by)
+    handleArtifactStepKey(event, stepping())
   }
 
   const setFolderExpanded = (groupId: string, open: boolean) => setExpanded((current) => {
@@ -598,7 +554,6 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
                 actions={headerActions}
                 onSelectFolder={selectFolder}
                 onSelectLeaf={leaf => openLeaf(leaf, undefined)}
-                onStep={step}
               />
             </Show>
             <div class={styles.groupSplit} classList={{ [styles.stacked]: treeLimit() === undefined }}>

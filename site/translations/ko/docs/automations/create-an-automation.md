@@ -3,7 +3,7 @@ title: "자동화 만들기"
 description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 자동화는 일정에 따라, 검사 명령이 실패할 때, 또는 사용자가 직접 시작할 때 컴퓨터에서 코딩 에이전트를 시작합니다. 이 페이지에서는 자동화를 만드는 방법과 각 옵션의 작동 방식을 설명합니다.
@@ -42,6 +42,8 @@ source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
 | --- | --- |
 | 여러 이벤트 중 하나라도 발생하면 시작하기(**OR**) | **Starts on** 아래에 이벤트를 여러 개 추가하세요. 각 이벤트가 별도의 실행을 시작합니다. |
 | 두 검사나 조건이 모두 참일 때만 시작하기(**AND**) | 하나의 검사 명령이나 **Only if** 안에서 `&&`로 연결하세요. |
+
+**Create New Worktree** 또는 **Scratch**를 사용하면 같은 자동화의 서로 다른 이벤트는 병렬로 실행될 수 있지만, 하나의 이벤트가 자기 자신과 겹쳐 실행되는 경우는 없습니다. 공유 폴더에서는 한 번에 하나의 실행만 작업합니다. 실행이 작업 중인 동안 검사, 일정, **Run Now**가 어떻게 동작하는지는 [겹치는 실행](/docs/automations/runs/#overlapping-runs)을 참고하세요.
 
 ### Start(무작위 지연)로 실행 시점 분산하기 {#spread-runs-with-start-random-delay}
 

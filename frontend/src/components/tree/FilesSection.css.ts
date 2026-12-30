@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { filterTabBarHost } from '~/components/common/FilterTabBar.css'
-import { iconSize, sidebarActionRight } from '~/styles/tokens'
+import { node } from './sharedTree.css'
 
 export const wrapper = style({
   display: 'flex',
@@ -42,46 +42,16 @@ export const flatList = style({
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
-  padding: 'var(--space-1) var(--overlay-inset)',
+  paddingBlock: 'var(--space-1)',
 })
 
-export const flatListItem = style({
-  'position': 'relative',
-  'isolation': 'isolate',
-  'display': 'flex',
-  'alignItems': 'center',
-  'flexShrink': 0,
-  'gap': 'var(--space-1)',
-  'padding': `2px ${sidebarActionRight} 2px var(--space-2)`,
-  // The height of the menu button, as in the rows of the tree.
-  'minHeight': `calc(${iconSize.container.md} + 4px)`,
-  'borderRadius': 'var(--radius-pill)',
-  'cursor': 'pointer',
-  'fontSize': 'var(--text-chrome)',
-  'letterSpacing': 'var(--tracking-chrome)',
-  'color': 'var(--sidebar-text)',
-  'userSelect': 'none',
-  'whiteSpace': 'nowrap',
-  '@media': {
-    '(hover: hover)': {
-      ':hover': { backgroundColor: 'var(--sidebar-hover)' },
-    },
-  },
-})
+export const flatListItem = style([node, { flexShrink: 0 }])
 
 export const emptyList = style({
   padding: 'var(--space-4)',
   color: 'var(--faint-foreground)',
   fontSize: 'var(--text-7)',
   textAlign: 'center',
-})
-
-/** The row of the file that the active tab shows. */
-export const flatListItemActive = style({
-  backgroundColor: 'var(--sidebar-selected)',
-  selectors: {
-    '&:hover': { backgroundColor: 'var(--sidebar-selected-hover)' },
-  },
 })
 
 export const viewedLabel = style({

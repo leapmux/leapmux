@@ -492,26 +492,26 @@ export const AccountPasskeys: Component = () => {
 
       <Show when={modal() === 'add'}>
         <Dialog title="Add Passkey" onClose={closeModal} busy={working()}>
-          <div class="vstack gap-4">
+          <section class="vstack gap-4">
             <label class={styles.fieldLabel}>
               Name
               <input type="text" value={friendlyName()} onInput={e => setFriendlyName(e.currentTarget.value)} />
             </label>
             <StatusLine message={modalMessage()} />
-            <div class={actionsFooter}>
-              <button type="button" onClick={() => void handleAddPasskey()} disabled={working()}>
-                {busy()
-                  ? 'Adding…'
-                  : 'Continue'}
-              </button>
-            </div>
-          </div>
+          </section>
+          <footer class={actionsFooter}>
+            <button type="button" onClick={() => void handleAddPasskey()} disabled={working()}>
+              {busy()
+                ? 'Adding…'
+                : 'Continue'}
+            </button>
+          </footer>
         </Dialog>
       </Show>
 
       <Show when={modal() === 'delete'}>
         <Dialog title="Remove Passkey" onClose={closeModal} busy={working()}>
-          <div class="vstack gap-4">
+          <section class="vstack gap-4">
             <Show when={deleteIsDeactivation()}>
               <div class={warningText}>
                 This is your only sign-in method. Removing it requires setting a password.
@@ -539,24 +539,24 @@ export const AccountPasskeys: Component = () => {
               above, and its ending should not read quieter for that.
               Right-aligned like an Oat dialog footer's primary.
             */}
-            <div class={actionsFooter}>
-              <ConfirmButton
-                data-variant="danger"
-                onClick={() => void handleDeletePasskey()}
-                disabled={deleteConfirmDisabled()}
-              >
-                {busy()
-                  ? 'Removing…'
-                  : 'Remove Passkey'}
-              </ConfirmButton>
-            </div>
-          </div>
+          </section>
+          <footer class={actionsFooter}>
+            <ConfirmButton
+              data-variant="danger"
+              onClick={() => void handleDeletePasskey()}
+              disabled={deleteConfirmDisabled()}
+            >
+              {busy()
+                ? 'Removing…'
+                : 'Remove Passkey'}
+            </ConfirmButton>
+          </footer>
         </Dialog>
       </Show>
 
       <Show when={modal() === 'deactivate'}>
         <Dialog title="Disable Passkey Sign-In" onClose={closeModal} busy={working()}>
-          <div class="vstack gap-4">
+          <section class="vstack gap-4">
             <p>Removes all passkeys from your account.</p>
             <Show when={passwordSet()}>
               <p>{SESSIONS_OUTLIVE_PASSKEY}</p>
@@ -571,14 +571,14 @@ export const AccountPasskeys: Component = () => {
               />
             </Show>
             <StatusLine message={modalMessage()} />
-            <div class={actionsFooter}>
-              <button type="button" onClick={() => void handleDeactivate()} disabled={deactivateConfirmDisabled()}>
-                {busy()
-                  ? 'Disabling…'
-                  : 'Disable Passkey Sign-In'}
-              </button>
-            </div>
-          </div>
+          </section>
+          <footer class={actionsFooter}>
+            <button type="button" onClick={() => void handleDeactivate()} disabled={deactivateConfirmDisabled()}>
+              {busy()
+                ? 'Disabling…'
+                : 'Disable Passkey Sign-In'}
+            </button>
+          </footer>
         </Dialog>
       </Show>
 

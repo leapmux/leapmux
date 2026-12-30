@@ -32,8 +32,6 @@ const TWO_SPELLINGS = new Set([
   'new workspace',
   // The field of a new branch, and the menu that chooses the base of a review.
   'base branch',
-  // The group of the workspaces, and the state of a task.
-  'in progress',
   // The menu item, and the row of the Preferences for the same setting.
   'compact indentation',
   // The menu item loads them, and the other text is the heading of their list.

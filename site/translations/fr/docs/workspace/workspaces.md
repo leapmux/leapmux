@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez un espace de travail, trouvez un onglet dans la barre latérale, regroupez vos travaux par dépôt, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment garder la barre latérale en ordre.
@@ -14,10 +14,10 @@ Vous consultez un seul espace de travail à la fois. Les agents et les terminaux
 
 Un espace de travail commence par son premier onglet. LeapMux crée l’espace de travail à l’ouverture de cet onglet.
 
-1. Cliquez sur **New Workspace** (**+**) à côté de **In Progress** dans la barre latérale gauche, ou appuyez sur `⌥⌘N` / `Ctrl+Alt+N`. Le lanceur s’ouvre sous le titre **Start Working**. Le lanceur est le formulaire qui permet d’ouvrir un onglet.
+1. Cliquez sur **New Workspace** (**+**) à côté de **Workspaces** dans la barre latérale gauche, ou appuyez sur `⌥⌘N` / `Ctrl+Alt+N`. Le lanceur s’ouvre avec un message d’accueil au-dessus du formulaire. LeapMux choisit ce message au hasard pour chaque nouveau brouillon.
 2. Choisissez la machine et le dossier, puis [ouvrez le premier onglet](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="Le lanceur sous le titre Start Working, avec les boutons pour la machine, le dossier et Scratch, un message pour l’agent et une note indiquant que le premier onglet s’ouvre dans un nouvel espace de travail" caption="Le premier onglet s’ouvre dans un nouvel espace de travail." >}}
+{{< screenshot src="workspace-launcher" alt="Le lanceur avec les boutons pour la machine, le dossier et Scratch, un message pour l’agent et une note indiquant que le premier onglet s’ouvre dans un nouvel espace de travail" caption="Le premier onglet s’ouvre dans un nouvel espace de travail." >}}
 
 Le nouvel espace de travail s’ouvre, et la barre latérale affiche son titre. Pour ce titre, LeapMux utilise le premier des éléments suivants qui existe :
 
@@ -31,14 +31,14 @@ Pour changer le titre, double-cliquez dessus. L’une de vos machines doit être
 Le menu **`⋯`** à côté de **Workspaces** propose d’autres façons de commencer :
 
 - **Dans un dépôt :** choisissez un dépôt sous **New Workspace In**. Le lanceur démarre alors dans ce dossier, avec le [mode Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que vous y avez utilisé en dernier. Le menu répertorie jusqu’à huit dépôts utilisés par vos onglets ouverts.
-- **Sans projet :** choisissez **New Scratch Agent** ou **New Scratch Terminal**. Le lanceur utilise alors un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). Le bouton avec une boîte à côté de **In Progress** a le même effet que **New Scratch Agent**. Dans une barre latérale large, comme sur un téléphone, ce bouton affiche **+ Scratch**.
+- **Sans projet :** choisissez **New Scratch Agent** ou **New Scratch Terminal**. Le lanceur utilise alors un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). À côté de **Workspaces**, le bouton dont l’icône représente une boîte a le même effet que **New Scratch Agent**. Lorsque la barre latérale est assez large, ce bouton affiche **Scratch**.
 - **Selon un calendrier ou une vérification :** choisissez **New Automation…** pour créer une [automatisation](/docs/automations/) dotée de son propre espace de travail.
 
 {{< screenshot src="workspace-section-menu" alt="Menu de la section Workspaces avec New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, des dépôts sous New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab et Memory…" caption="Le menu à côté de Workspaces." >}}
 
 ## Se repérer dans la barre latérale {#find-your-way-in-the-sidebar}
 
-La barre latérale affiche vos espaces de travail épinglés sous **Pinned**, et les autres sous **In Progress**. Sous chaque espace de travail, elle regroupe les onglets par emplacement :
+La barre latérale affiche d’abord vos espaces de travail épinglés sous **Pinned**. Une ligne les sépare des autres. Sous chaque espace de travail, la barre latérale regroupe les onglets par emplacement :
 
 - Un **checkout** est une copie de travail d’un dépôt. Sa ligne affiche le dépôt et la branche, par exemple `payments-api · main`.
 - Un **dossier** sans Git affiche son chemin.

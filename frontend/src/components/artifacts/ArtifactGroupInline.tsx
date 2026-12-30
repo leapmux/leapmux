@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
-import type { ArtifactGroupLeafSelection, ArtifactGroupTree } from './artifactGroupData'
+import type { ExpandedArtifact } from './ArtifactExpansion'
+import type { ArtifactGroupTree } from './artifactGroupData'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { ArtifactGroupPublicationItem, ArtifactGroupPublicationLeaf, ArtifactGroupPublicationRow } from '~/components/chat/model/artifactGroupPublication'
 import type { ArtifactAddress, ArtifactGroupNode } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -11,6 +12,7 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { useChatExpansion } from '~/components/chat/ChatExpansion'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -23,6 +25,7 @@ import { pluralize } from '~/lib/plural'
 import { clippedText } from '~/styles/shared.css'
 import { createAccountScopedCache } from './accountScopedCache'
 import { artifactViewAddress } from './artifactData'
+import { ArtifactExpansion } from './ArtifactExpansion'
 import {
   artifactGroupAddress,
   groupContentLabel,
@@ -125,8 +128,37 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
     ref: { artifactId: leaf.artifactId, revisionId: leaf.revisionId },
     source: { reference: { case: 'messageId', value: props.context?.messageId ?? '' } },
   })
-  const openGroup = (groupId: string, selection?: ArtifactGroupLeafSelection) => props.context?.openGroup?.(groupAddress(groupId), selection)
-  const openThisGroup = (selection?: ArtifactGroupLeafSelection) => openGroup(props.publication.groupId, selection)
+  const openGroup = (groupId: string) => props.context?.openGroup?.(groupAddress(groupId))
+  const openThisGroup = () => openGroup(props.publication.groupId)
+
+  const expand = useChatExpansion()
+  // Capture the address and the tab action before the virtualizer can unmount this row.
+  const preview = (initial: ExpandedArtifact, fromThumbnail: boolean) => {
+    const host = props.context
+    if (!host)
+      return
+    const { workerId, open, openGroup, workspaceArchived } = host
+    const group = groupAddress(props.publication.groupId)
+    const openInTab = fromThumbnail && openGroup
+      ? ({ address, relativePath }: ExpandedArtifact) => {
+          const ref = address.ref!
+          openGroup(group, { artifactId: ref.artifactId, revisionId: ref.revisionId, relativePath })
+        }
+      : open && ((item: ExpandedArtifact) => open(item.address))
+    if (!expand) {
+      openInTab?.(initial)
+      return
+    }
+    expand(close => (
+      <ArtifactExpansion
+        workerId={workerId}
+        group={group}
+        initial={initial}
+        openInTab={workspaceArchived ? undefined : openInTab}
+        onClose={close}
+      />
+    ))
+  }
 
   const canOpenAsChild = () => props.context?.openGroupAsChild !== undefined && !props.context.workspaceArchived
 
@@ -296,8 +328,8 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
     const activate = () => {
       if (row.entry.kind === 'group')
         props.onToggleSubgroup(row.entry.groupId)
-      else
-        openEntry()
+      else if (row.entry.address)
+        preview({ address: row.entry.address, relativePath: row.entry.name }, false)
     }
     const indent = () => ({ 'padding-left': `${row.depth * INDENT_PX}px` })
     return (
@@ -336,11 +368,6 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
     )
   }
 
-  const thumbnailSelection = (leaf: ArtifactGroupPublicationLeaf): ArtifactGroupLeafSelection => ({
-    artifactId: leaf.artifactId,
-    revisionId: leaf.revisionId,
-    relativePath: leaf.relativePath,
-  })
   const disclosureLabel = () => `${props.expanded
     ? 'Hide'
     : 'View'} Contents (${props.publication.itemCount})`
@@ -433,7 +460,7 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
                     type="button"
                     class={artifactThumbnailTile}
                     aria-label={`Open ${groupEntryName(leaf.relativePath)}`}
-                    onClick={() => openThisGroup(thumbnailSelection(leaf))}
+                    onClick={() => preview({ address: leafAddress(leaf), relativePath: leaf.relativePath }, true)}
                   >
                     <ArtifactThumbnail workerId={props.context?.workerId ?? ''} address={leafAddress(leaf)} kind={leaf.artifactKind} />
                   </button>

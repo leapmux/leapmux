@@ -300,380 +300,381 @@ export const AutomationRunsDialog: Component<AutomationRunsDialogProps> = (props
       class={styles.runsDialog}
       onClose={props.onClose}
     >
-      <div class={styles.subheader}>
-        <div class={styles.subheaderMeta}>
-          <Show when={(automation()?.events.length ?? 0) > 0}>
-            <span class={styles.subheaderEvents}>
-              {automation()!.events.map(e => showHiddenCharacters(e.title || eventStartText(e))).join(', ')}
+      <section>
+        <div class={styles.subheader}>
+          <div class={styles.subheaderMeta}>
+            <Show when={(automation()?.events.length ?? 0) > 0}>
+              <span class={styles.subheaderEvents}>
+                {automation()!.events.map(e => showHiddenCharacters(e.title || eventStartText(e))).join(', ')}
+              </span>
+            </Show>
+            <span class={styles.subheaderDetails}>
+              <Show when={automation()?.repositoryKey}>
+                {key => <span>{`${repoShortName(key())} on`}</span>}
+              </Show>
+              <WorkerIcon workerId={workerId()} size="xs" />
+              <span>{workerName()}</span>
+              <span>·</span>
+              <span>{creatorText()}</span>
+              <Show when={nextLine()}>
+                {next => (
+                  <>
+                    <span>·</span>
+                    <span>{next()}</span>
+                  </>
+                )}
+              </Show>
             </span>
-          </Show>
-          <span class={styles.subheaderDetails}>
-            <Show when={automation()?.repositoryKey}>
-              {key => <span>{`${repoShortName(key())} on`}</span>}
-            </Show>
-            <WorkerIcon workerId={workerId()} size="xs" />
-            <span>{workerName()}</span>
-            <span>·</span>
-            <span>{creatorText()}</span>
-            <Show when={nextLine()}>
-              {next => (
-                <>
-                  <span>·</span>
-                  <span>{next()}</span>
-                </>
-              )}
-            </Show>
-          </span>
-        </div>
+          </div>
 
-        <div class={styles.headerActions}>
-          <Show when={!isArchived()}>
-            <Tooltip text={offline()} showWhen="always">
-              <button
-                type="button"
-                class="outline small"
-                disabled={offline() !== undefined}
-                onClick={() => {
-                  props.onClose()
-                  editAutomation(currentRef())
-                }}
-              >
-                Edit…
-              </button>
-            </Tooltip>
-            <Tooltip text={offline()} showWhen="always">
-              <button
-                type="button"
-                class="outline small"
-                disabled={offline() !== undefined}
-                onClick={() => void (paused() ? resumeAutomation : pauseAutomation)(currentRef())}
-              >
-                {paused() ? 'Resume' : 'Pause'}
-              </button>
-            </Tooltip>
-            <Tooltip text={runNowReason()} showWhen="always">
-              <button
-                type="button"
-                class="small"
-                disabled={runNowReason() !== undefined}
-                onClick={() => void runNow(currentRef())}
-              >
-                Run Now
-              </button>
-            </Tooltip>
-          </Show>
-          <DropdownMenu
-            trigger={moreHorizontalTrigger({ 'data-testid': 'automation-runs-header-menu', 'title': 'More Actions' })}
-            data-testid="automation-runs-header-menu-items"
-          >
+          <div class={styles.headerActions}>
             <Show when={!isArchived()}>
-              <DisabledReasonMenuItem
-                reason={runTextReason()}
-                onClick={() => openAutomationDialog({ kind: 'text', automation: currentRef() })}
-              >
-                Run Now with Text…
-              </DisabledReasonMenuItem>
+              <Tooltip text={offline()} showWhen="always">
+                <button
+                  type="button"
+                  class="outline small"
+                  disabled={offline() !== undefined}
+                  onClick={() => {
+                    props.onClose()
+                    editAutomation(currentRef())
+                  }}
+                >
+                  Edit…
+                </button>
+              </Tooltip>
+              <Tooltip text={offline()} showWhen="always">
+                <button
+                  type="button"
+                  class="outline small"
+                  disabled={offline() !== undefined}
+                  onClick={() => void (paused() ? resumeAutomation : pauseAutomation)(currentRef())}
+                >
+                  {paused() ? 'Resume' : 'Pause'}
+                </button>
+              </Tooltip>
+              <Tooltip text={runNowReason()} showWhen="always">
+                <button
+                  type="button"
+                  class="small"
+                  disabled={runNowReason() !== undefined}
+                  onClick={() => void runNow(currentRef())}
+                >
+                  Run Now
+                </button>
+              </Tooltip>
             </Show>
-            <DisabledReasonMenuItem
-              reason={offline()}
-              onClick={() => void exportAutomation(currentRef())}
+            <DropdownMenu
+              trigger={moreHorizontalTrigger({ 'data-testid': 'automation-runs-header-menu', 'title': 'More Actions' })}
+              data-testid="automation-runs-header-menu-items"
             >
-              Export…
-            </DisabledReasonMenuItem>
-            <Show when={!isArchived() && renameWorkspace()}>
-              {rename => (
+              <Show when={!isArchived()}>
                 <DisabledReasonMenuItem
-                  reason={offline()}
-                  onClick={() => {
-                    props.onClose()
-                    rename()(workspaceId())
-                  }}
+                  reason={runTextReason()}
+                  onClick={() => openAutomationDialog({ kind: 'text', automation: currentRef() })}
                 >
-                  Rename
+                  Run Now with Text…
                 </DisabledReasonMenuItem>
-              )}
-            </Show>
-            <Show when={!isArchived() && setWorkspacePinned()}>
-              {pin => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => pin()(workspaceId(), !workspacePinned())}
-                >
-                  {workspacePinned() ? 'Unpin Workspace' : 'Pin Workspace'}
-                </button>
-              )}
-            </Show>
-            <Show when={!isArchived() && archiveWorkspace()}>
-              {archive => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    archive()(workspaceId())
-                    props.onClose()
-                  }}
-                >
-                  Archive
-                </button>
-              )}
-            </Show>
-            <hr />
-            <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => void handleDelete()}>
-              Delete Automation…
-            </button>
-          </DropdownMenu>
-        </div>
-      </div>
-
-      <div class={styles.bannerStack}>
-        <Show when={!isOnline()}>
-          <div class={styles.banner} role="status" data-testid="automation-runs-offline">
-            <span>{`${workerName()} is offline, so this Automation does not run. You see its runs when the machine is back.`}</span>
-          </div>
-        </Show>
-
-        <Show when={automation()?.condition?.failure}>
-          {(failure) => {
-            const cond = () => automation()!.condition!
-            const since = () => cond().failingSince ? elapsedText(Math.max(0, now().getTime() - timestampDate(cond().failingSince!).getTime())) : ''
-            return (
-              <div class={styles.banner} role="alert" data-testid="automation-runs-condition-banner">
-                <div class={styles.bannerRow}>
-                  <span class={styles.iconWarning}><Icon icon={TriangleExclamationPoint} size="sm" /></span>
-                  <span class={styles.bannerTitle}>The condition fails, so no run starts</span>
-                  <Show when={since()}>
-                    {forTime => <span class={styles.bannerMeta}>{`for ${forTime()}`}</span>}
-                  </Show>
-                </div>
-                <pre class={styles.bannerOutput}>{showHiddenInCode(trimBlanks(failure()))}</pre>
-                <div class={styles.bannerFooter}>
-                  <span class={styles.bannerHint}>{`It stopped ${pluralize(cond().stoppedEvents, 'run')}.`}</span>
-                  <button
-                    type="button"
-                    class="outline small"
-                    disabled={!isOnline() || isArchived()}
-                    onClick={() => {
-                      props.onClose()
-                      editAutomation(currentRef())
-                    }}
-                  >
-                    Edit…
-                  </button>
-                  <button
-                    type="button"
-                    class="small"
-                    disabled={!isOnline() || isArchived() || retryingId() === ''}
-                    onClick={() => void handleRetry('')}
-                  >
-                    Try Again
-                  </button>
-                </div>
-              </div>
-            )
-          }}
-        </Show>
-
-        <For each={failingChecks()}>
-          {(event) => {
-            const since = () => event.failingSince ? elapsedText(Math.max(0, now().getTime() - timestampDate(event.failingSince).getTime())) : ''
-            const label = () => showHiddenCharacters(event.title || eventStartText(event))
-            return (
-              <div class={styles.banner} role="alert" data-testid={`automation-runs-check-banner-${event.eventId}`}>
-                <div class={styles.bannerRow}>
-                  <span class={styles.iconWarning}><Icon icon={TriangleExclamationPoint} size="sm" /></span>
-                  <span class={styles.bannerTitle}>{`The check “${label()}” fails`}</span>
-                  <Show when={since()}>
-                    {forTime => <span class={styles.bannerMeta}>{`for ${forTime()}`}</span>}
-                  </Show>
-                </div>
-                <pre class={styles.bannerOutput}>{showHiddenInCode(trimBlanks(event.failure))}</pre>
-                <div class={styles.bannerFooter}>
-                  <span class={styles.bannerHint}>It starts no run until it works again.</span>
-                  <button
-                    type="button"
-                    class="outline small"
-                    disabled={!isOnline() || isArchived()}
-                    onClick={() => {
-                      props.onClose()
-                      editAutomation(currentRef())
-                    }}
-                  >
-                    Edit Check…
-                  </button>
-                  <button
-                    type="button"
-                    class="small"
-                    disabled={!isOnline() || isArchived() || retryingId() === event.eventId}
-                    onClick={() => void handleRetry(event.eventId)}
-                  >
-                    Try Again
-                  </button>
-                </div>
-              </div>
-            )
-          }}
-        </For>
-
-        <For each={pausedChecks()}>
-          {(event) => {
-            const label = () => showHiddenCharacters(event.title || eventStartText(event))
-            return (
-              <div class={styles.banner} role="status" data-testid={`automation-runs-paused-check-${event.eventId}`}>
-                <div class={styles.bannerRow}>
-                  <span class={styles.bannerHint}>
-                    {`3 runs did not solve “${label()}”. LeapMux starts no new run for it until you resume it, or until the check finds no problem.`}
-                  </span>
-                  <button
-                    type="button"
-                    class="small"
-                    disabled={!isOnline() || isArchived() || retryingId() === event.eventId}
-                    onClick={() => void handleRetry(event.eventId)}
-                  >
-                    Resume
-                  </button>
-                </div>
-              </div>
-            )
-          }}
-        </For>
-
-        <Show when={automation()?.pauseReason === AutomationPauseReason.RUNS_FAILED}>
-          <div class={styles.banner} role="alert" data-testid="automation-runs-three-failures">
-            <div class={styles.bannerRow}>
-              <span class={styles.bannerHint}>Paused, because 3 runs in a row failed.</span>
-              <button
-                type="button"
-                class="small"
-                disabled={offline() !== undefined || isArchived()}
-                onClick={() => void resumeAutomation(currentRef())}
+              </Show>
+              <DisabledReasonMenuItem
+                reason={offline()}
+                onClick={() => void exportAutomation(currentRef())}
               >
-                Resume
+                Export…
+              </DisabledReasonMenuItem>
+              <Show when={!isArchived() && renameWorkspace()}>
+                {rename => (
+                  <DisabledReasonMenuItem
+                    reason={offline()}
+                    onClick={() => {
+                      props.onClose()
+                      rename()(workspaceId())
+                    }}
+                  >
+                    Rename
+                  </DisabledReasonMenuItem>
+                )}
+              </Show>
+              <Show when={!isArchived() && setWorkspacePinned()}>
+                {pin => (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => pin()(workspaceId(), !workspacePinned())}
+                  >
+                    {workspacePinned() ? 'Unpin Workspace' : 'Pin Workspace'}
+                  </button>
+                )}
+              </Show>
+              <Show when={!isArchived() && archiveWorkspace()}>
+                {archive => (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      archive()(workspaceId())
+                      props.onClose()
+                    }}
+                  >
+                    Archive
+                  </button>
+                )}
+              </Show>
+              <hr />
+              <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => void handleDelete()}>
+                Delete Automation…
               </button>
+            </DropdownMenu>
+          </div>
+        </div>
+
+        <div class={styles.bannerStack}>
+          <Show when={!isOnline()}>
+            <div class={styles.banner} role="status" data-testid="automation-runs-offline">
+              <span>{`${workerName()} is offline, so this Automation does not run. You see its runs when the machine is back.`}</span>
+            </div>
+          </Show>
+
+          <Show when={automation()?.condition?.failure}>
+            {(failure) => {
+              const cond = () => automation()!.condition!
+              const since = () => cond().failingSince ? elapsedText(Math.max(0, now().getTime() - timestampDate(cond().failingSince!).getTime())) : ''
+              return (
+                <div class={styles.banner} role="alert" data-testid="automation-runs-condition-banner">
+                  <div class={styles.bannerRow}>
+                    <span class={styles.iconWarning}><Icon icon={TriangleExclamationPoint} size="sm" /></span>
+                    <span class={styles.bannerTitle}>The condition fails, so no run starts</span>
+                    <Show when={since()}>
+                      {forTime => <span class={styles.bannerMeta}>{`for ${forTime()}`}</span>}
+                    </Show>
+                  </div>
+                  <pre class={styles.bannerOutput}>{showHiddenInCode(trimBlanks(failure()))}</pre>
+                  <div class={styles.bannerFooter}>
+                    <span class={styles.bannerHint}>{`It stopped ${pluralize(cond().stoppedEvents, 'run')}.`}</span>
+                    <button
+                      type="button"
+                      class="outline small"
+                      disabled={!isOnline() || isArchived()}
+                      onClick={() => {
+                        props.onClose()
+                        editAutomation(currentRef())
+                      }}
+                    >
+                      Edit…
+                    </button>
+                    <button
+                      type="button"
+                      class="small"
+                      disabled={!isOnline() || isArchived() || retryingId() === ''}
+                      onClick={() => void handleRetry('')}
+                    >
+                      Try Again
+                    </button>
+                  </div>
+                </div>
+              )
+            }}
+          </Show>
+
+          <For each={failingChecks()}>
+            {(event) => {
+              const since = () => event.failingSince ? elapsedText(Math.max(0, now().getTime() - timestampDate(event.failingSince).getTime())) : ''
+              const label = () => showHiddenCharacters(event.title || eventStartText(event))
+              return (
+                <div class={styles.banner} role="alert" data-testid={`automation-runs-check-banner-${event.eventId}`}>
+                  <div class={styles.bannerRow}>
+                    <span class={styles.iconWarning}><Icon icon={TriangleExclamationPoint} size="sm" /></span>
+                    <span class={styles.bannerTitle}>{`The check “${label()}” fails`}</span>
+                    <Show when={since()}>
+                      {forTime => <span class={styles.bannerMeta}>{`for ${forTime()}`}</span>}
+                    </Show>
+                  </div>
+                  <pre class={styles.bannerOutput}>{showHiddenInCode(trimBlanks(event.failure))}</pre>
+                  <div class={styles.bannerFooter}>
+                    <span class={styles.bannerHint}>It starts no run until it works again.</span>
+                    <button
+                      type="button"
+                      class="outline small"
+                      disabled={!isOnline() || isArchived()}
+                      onClick={() => {
+                        props.onClose()
+                        editAutomation(currentRef())
+                      }}
+                    >
+                      Edit Check…
+                    </button>
+                    <button
+                      type="button"
+                      class="small"
+                      disabled={!isOnline() || isArchived() || retryingId() === event.eventId}
+                      onClick={() => void handleRetry(event.eventId)}
+                    >
+                      Try Again
+                    </button>
+                  </div>
+                </div>
+              )
+            }}
+          </For>
+
+          <For each={pausedChecks()}>
+            {(event) => {
+              const label = () => showHiddenCharacters(event.title || eventStartText(event))
+              return (
+                <div class={styles.banner} role="status" data-testid={`automation-runs-paused-check-${event.eventId}`}>
+                  <div class={styles.bannerRow}>
+                    <span class={styles.bannerHint}>
+                      {`3 runs did not solve “${label()}”. LeapMux starts no new run for it until you resume it, or until the check finds no problem.`}
+                    </span>
+                    <button
+                      type="button"
+                      class="small"
+                      disabled={!isOnline() || isArchived() || retryingId() === event.eventId}
+                      onClick={() => void handleRetry(event.eventId)}
+                    >
+                      Resume
+                    </button>
+                  </div>
+                </div>
+              )
+            }}
+          </For>
+
+          <Show when={automation()?.pauseReason === AutomationPauseReason.RUNS_FAILED}>
+            <div class={styles.banner} role="alert" data-testid="automation-runs-three-failures">
+              <div class={styles.bannerRow}>
+                <span class={styles.bannerHint}>Paused, because 3 runs in a row failed.</span>
+                <button
+                  type="button"
+                  class="small"
+                  disabled={offline() !== undefined || isArchived()}
+                  onClick={() => void resumeAutomation(currentRef())}
+                >
+                  Resume
+                </button>
+              </div>
+            </div>
+          </Show>
+        </div>
+
+        <Show when={family().length > 0}>
+          <div class={styles.section} data-testid="automation-runs-family">
+            <span class={styles.sectionLabel}>Created by its runs</span>
+            <div class={styles.list}>
+              <For each={family()}>
+                {(member) => {
+                  const memberSubtitle = () => isPaused(member.automation)
+                    ? 'Paused'
+                    : member.automation.events.map(eventStartText).join(', ')
+                  return (
+                    <div class={styles.card}>
+                      <div class={styles.cardHeader}>
+                        <span class={styles.iconPrimary}><Icon icon={Zap} size="xs" /></span>
+                        <Show when={member.workerId !== workerId()}>
+                          <WorkerIcon workerId={member.workerId} size="xs" />
+                        </Show>
+                        <span class={styles.cardTitle}>{showHiddenCharacters(member.automation.name)}</span>
+                        <span class={styles.statusText}>{memberSubtitle()}</span>
+                        <span class={styles.spacer} />
+                        <button
+                          type="button"
+                          class="outline small"
+                          onClick={() => openAutomationDialog({ kind: 'runs', automation: refOf(member) })}
+                        >
+                          Show
+                        </button>
+                      </div>
+                    </div>
+                  )
+                }}
+              </For>
             </div>
           </div>
         </Show>
-      </div>
 
-      <Show when={family().length > 0}>
-        <div class={styles.section} data-testid="automation-runs-family">
-          <span class={styles.sectionLabel}>Created by its runs</span>
-          <div class={styles.list}>
-            <For each={family()}>
-              {(member) => {
-                const memberSubtitle = () => isPaused(member.automation)
-                  ? 'Paused'
-                  : member.automation.events.map(eventStartText).join(', ')
-                return (
-                  <div class={styles.card}>
-                    <div class={styles.cardHeader}>
-                      <span class={styles.iconPrimary}><Icon icon={Zap} size="xs" /></span>
-                      <Show when={member.workerId !== workerId()}>
-                        <WorkerIcon workerId={member.workerId} size="xs" />
-                      </Show>
-                      <span class={styles.cardTitle}>{showHiddenCharacters(member.automation.name)}</span>
-                      <span class={styles.statusText}>{memberSubtitle()}</span>
-                      <span class={styles.spacer} />
-                      <button
-                        type="button"
-                        class="outline small"
-                        onClick={() => openAutomationDialog({ kind: 'runs', automation: refOf(member) })}
-                      >
-                        Show
-                      </button>
-                    </div>
-                  </div>
-                )
-              }}
-            </For>
-          </div>
-        </div>
-      </Show>
-
-      <Show when={isOnline()}>
-        <Show
-          when={!loading()}
-          fallback={(
-            <div class={styles.loadingBox} data-testid="automation-runs-loading">
-              <Spinner size="sm" />
-              <span>Loading the runs…</span>
-            </div>
-          )}
-        >
+        <Show when={isOnline()}>
           <Show
-            when={!loadError()}
+            when={!loading()}
             fallback={(
-              <div class={styles.banner} role="alert" data-testid="automation-runs-error">
-                <div class={styles.bannerRow}>
-                  <span class={styles.bannerHint}>The runs did not load.</span>
-                  <button type="button" class="outline small" onClick={() => void loadFirstPage()}>Retry</button>
-                </div>
+              <div class={styles.loadingBox} data-testid="automation-runs-loading">
+                <Spinner size="sm" />
+                <span>Loading the runs…</span>
               </div>
             )}
           >
             <Show
-              when={runs().length > 0}
+              when={!loadError()}
               fallback={(
-                <div class={styles.emptyBox} data-testid="automation-runs-empty">
-                  <span class={styles.emptyTitle}>No runs yet</span>
-                  <span class={styles.emptyHint}>
-                    {nextLine() ? `${nextLine()}. You can also start one now.` : 'You can also start one now.'}
-                  </span>
+                <div class={styles.banner} role="alert" data-testid="automation-runs-error">
+                  <div class={styles.bannerRow}>
+                    <span class={styles.bannerHint}>The runs did not load.</span>
+                    <button type="button" class="outline small" onClick={() => void loadFirstPage()}>Retry</button>
+                  </div>
                 </div>
               )}
             >
-              <div class={styles.list} data-testid="automation-runs-list">
-                <For each={runs()}>
-                  {run => (
-                    <AutomationRunRow
-                      run={run}
-                      workerId={workerId()}
-                      workspaceId={workspaceId()}
-                      tabs={allTabs()}
-                      spawnedByAgentId={shell()?.spawnedByAgentId}
-                      agentActivity={shell()?.agentActivity}
-                      isFolderPinned={isFolderPinned}
-                      ownWorktree={ownWorktree()}
-                      now={now()}
-                      onOpenTab={(agentId) => {
-                        shell()?.openRun([agentId], workspaceId())
-                        props.onClose()
-                      }}
-                      onTogglePin={shell()?.toggleTabPin}
-                    />
-                  )}
-                </For>
-              </div>
-              <Show when={hasMore()}>
-                <div class={styles.showMoreWrap}>
-                  <button
-                    type="button"
-                    class="outline small"
-                    disabled={loadingMore()}
-                    onClick={() => void handleLoadMore()}
-                  >
-                    Show More
-                  </button>
+              <Show
+                when={runs().length > 0}
+                fallback={(
+                  <div class={styles.emptyBox} data-testid="automation-runs-empty">
+                    <span class={styles.emptyTitle}>No runs yet</span>
+                    <span class={styles.emptyHint}>
+                      {nextLine() ? `${nextLine()}. You can also start one now.` : 'You can also start one now.'}
+                    </span>
+                  </div>
+                )}
+              >
+                <div class={styles.list} data-testid="automation-runs-list">
+                  <For each={runs()}>
+                    {run => (
+                      <AutomationRunRow
+                        run={run}
+                        workerId={workerId()}
+                        workspaceId={workspaceId()}
+                        tabs={allTabs()}
+                        spawnedByAgentId={shell()?.spawnedByAgentId}
+                        agentActivity={shell()?.agentActivity}
+                        isFolderPinned={isFolderPinned}
+                        ownWorktree={ownWorktree()}
+                        now={now()}
+                        onOpenTab={(agentId) => {
+                          shell()?.openRun([agentId], workspaceId())
+                          props.onClose()
+                        }}
+                        onTogglePin={shell()?.toggleTabPin}
+                      />
+                    )}
+                  </For>
                 </div>
+                <Show when={hasMore()}>
+                  <div class={styles.showMoreWrap}>
+                    <button
+                      type="button"
+                      class="outline small"
+                      disabled={loadingMore()}
+                      onClick={() => void handleLoadMore()}
+                    >
+                      Show More
+                    </button>
+                  </div>
+                </Show>
               </Show>
             </Show>
           </Show>
         </Show>
-
-        <Show when={footerSummary()}>
-          {summaryText => (
-            <div class={styles.footerRow} data-testid="automation-runs-footer">
-              <span class={styles.footerText}>{summaryText()}</span>
-              <button
-                type="button"
-                class="outline small"
-                onClick={() => openAutomationRunsSetting(workerId())}
-              >
-                Change…
-              </button>
-            </div>
-          )}
-        </Show>
+      </section>
+      <Show when={isOnline() && footerSummary()}>
+        {summaryText => (
+          <footer class={styles.footerRow} data-testid="automation-runs-footer">
+            <span class={styles.footerText}>{summaryText()}</span>
+            <button
+              type="button"
+              class="outline small"
+              onClick={() => openAutomationRunsSetting(workerId())}
+            >
+              Change…
+            </button>
+          </footer>
+        )}
       </Show>
     </Dialog>
   )

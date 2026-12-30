@@ -152,7 +152,7 @@ These settings control the [shared memory](/docs/workspace/shared-memory/) of yo
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Shared memory** | Off | Gives the agents in LeapMux one memory. Claude Code, Codex, and Muse Code then start without their own memories in LeapMux. |
-| **Their own memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
+| **Agent memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
 | **Where LeapMux keeps it** | | Shows each machine, and whether its copy is up to date. |
 | **Entries** | | Opens the memory. |
 ## Developer Tools
@@ -163,6 +163,8 @@ This category installs two things on each of your machines:
 - **Coding agents:** the [Agent Skills](/docs/cli/agent-skills/), which teach your agents to use LeapMux. They work in LeapMux tabs and in your own terminals.
 
 **Show setup reminders** is on by default for your account. LeapMux shows a banner when a connected machine needs setup or repair. Click × on the banner to pause or turn off reminders.
+
+When you choose **Review…** or confirm a dismissal, the current banner closes in your other connected browsers and desktop apps on the same account. This leaves their device settings unchanged. A new session checks for reminders again.
 
 - **Remind Me Later** hides the banner on this device for 24 hours, even if you reload the page or restart the app. It leaves the switch unchanged.
 - **Turn Off on This Device** changes only this device.

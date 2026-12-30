@@ -213,6 +213,8 @@ vi.mock('~/components/chat/AgentEditorPanel', async (importOriginal) => {
   }
 })
 
+vi.mock('./LauncherFooter', () => ({ LauncherFooter: () => null }))
+
 vi.mock('./TabLauncher', () => ({
   TabLauncher: (props: { draft: DraftTab }) => (
     <div data-testid="tab-launcher" role="tabpanel" id={`launcher-${props.draft.id}`} aria-label={draftTabLabel(props.draft)} />
@@ -414,6 +416,7 @@ function fakeLauncher(drafts: DraftTabStore) {
 interface RenderRendererOptions {
   account?: () => { userId: string, signal: AbortSignal }
   launcher?: Launcher
+  automationOf?: Parameters<typeof createTileRenderer>[0]['workspace']['automationOf']
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onOpenArtifactGroup?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifactGroup']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
@@ -597,6 +600,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         } as any,
       },
       workspace: {
+        automationOf: options.automationOf,
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
         ...(options.warmWorkspaceIds
           ? { warmWorkspaceIds: options.warmWorkspaceIds }
@@ -6020,6 +6024,26 @@ describe('TileRenderer warm workspace isolation', () => {
     // Evicting ws2 from warmWorkspaceIds tears down its messageContext subscription.
     setWarmIds([ws1])
     expect(renderer.messageContext('worker-1', 'a-ws2')).toBeUndefined()
+  })
+
+  it('keeps an empty Automation free of implicit drafts and honors an explicit draft', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    renderRenderer(s, tileId, {
+      launcher: fakeLauncher(drafts),
+      automationOf: workspaceId => ({ workspaceId, workerId: 'worker-1', automationId: 'a', name: 'Weekly review' }),
+    })
+    expect(drafts.all()).toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Weekly review' })).toBeInTheDocument()
+    expect(screen.queryByTestId('tab-launcher')).toBeNull()
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
+    expect(screen.queryByTestId('automation-empty')).toBeNull()
+    drafts.closeDraft(draft.id)
+    expect(screen.getByTestId('automation-empty')).toBeInTheDocument()
+    expect(drafts.all()).toHaveLength(0)
   })
 
   it('isolates empty-tile drafts across warm workspaces for 1-tile, default-focused 2-tile, and floating tiles', () => {

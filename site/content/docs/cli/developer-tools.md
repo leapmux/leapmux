@@ -12,6 +12,8 @@ The developer tools are the `leapmux` command for your own terminal, and the Age
 | **Terminal** | `leapmux`, `lmx`, and completion for Bash, Zsh, Fish, PowerShell, Nushell, and Elvish | `~/.local/bin`. On Windows: `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | The [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills`, and the folders of the agents that LeapMux finds, such as `~/.claude/skills` |
 
+On macOS and Linux, LeapMux installs both commands as symbolic links. `lmx` points to `leapmux` in the same folder. LeapMux Desktop and a Worker running under the same operating system account share both links. When both use the same build, either can start without changing which copy of `leapmux` your shell runs.
+
 ## Install them in the app
 
 {{< tip-of-the-day >}}

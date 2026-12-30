@@ -3,7 +3,7 @@ title: "Vérifications et conditions"
 description: "Écrivez des vérifications et conditions Only if pour vos automatisations : codes de sortie, shells, format YAML, limites de sortie et exemples testés."
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 Une **vérification** interroge un système à intervalle régulier et démarre une exécution lorsqu’elle détecte un problème. Une condition **Only if** s’exécute avant chaque exécution planifiée ou déclenchée par une vérification et décide si l’exécution peut démarrer. Cette page explique leurs codes de sortie, les shells utilisés, les limites et des commandes testées.
@@ -20,6 +20,8 @@ Les vérifications et les conditions **Only if** donnent au code de sortie `0` d
 | `126` ou plus | Erreur. Trois erreurs de suite vous alertent pendant que la vérification conserve son intervalle. | Erreur. Aucune exécution ne démarre, et LeapMux vous alerte sans mettre l’automatisation en pause. |
 
 Dans une vérification, terminez avec le code `126` plutôt que `1` en cas d’erreur de transport ou d’authentification manquante. LeapMux ignore alors l’exécution au lieu de démarrer un agent à chaque intervalle, et affiche une alerte dans **Tabs That Need You** après trois erreurs de suite. Dans une condition **Only if**, renvoyez `2` en cas d’erreur afin que LeapMux affiche une alerte immédiatement sans mettre l’automatisation en pause, au lieu de confondre l’erreur avec « rien à faire ».
+
+Tant qu’une exécution déclenchée par une vérification travaille, LeapMux retient cette vérification au lieu de l’exécuter à son intervalle, puis attend 30 minutes après la fin de l’exécution avant de vérifier à nouveau. Consultez la section [Exécutions simultanées](/docs/automations/runs/#overlapping-runs) pour savoir comment les vérifications interagissent avec les autres événements et les dossiers partagés.
 
 ## Comment LeapMux exécute les commandes {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## Pages associées {#related}
 
 - [Créer une automatisation](/docs/automations/create-an-automation/) : combinez événements, délais aléatoires et conditions.
-- [Exécutions, nettoyage et modifications par les agents](/docs/automations/runs/) : voyez quand des exécutions consécutives en échec ou non résolues mettent en pause une automatisation ou un événement de vérification.
+- [Exécutions, nettoyage et modifications par les agents](/docs/automations/runs/) : voyez comment fonctionnent les exécutions simultanées et quand des exécutions consécutives en échec ou non résolues mettent en pause une automatisation ou un événement de vérification.
 - [Modèle de confiance](/docs/security/trust-model/) : limites de sécurité des commandes de vérification et de leur sortie.

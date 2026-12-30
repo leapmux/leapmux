@@ -19,7 +19,7 @@ import { settle } from '~/test-support/async'
 import { pickMenuValue } from '~/test-support/menu'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
 import { FilesSection, FilesSectionHeaderActions } from './FilesSection'
-import { flatListItemActive } from './FilesSection.css'
+import { nodeSelected } from './sharedTree.css'
 
 vi.mock('~/api/workerRpc', () => ({
   workerFile: {
@@ -941,7 +941,7 @@ describe('FilesSection Branch tab', () => {
     expect(screen.getByTestId('files-branch-header')).toHaveTextContent('Sorted by review risk')
     expect(screen.getByTestId('files-branch-viewed')).toHaveTextContent('1 of 3 viewed')
     expect(screen.getByTestId('files-base-branch')).toHaveTextContent('3 changed since main')
-    expect(rows().map(row => row.classList.contains(flatListItemActive))).toEqual([false, false, true])
+    expect(rows().map(row => row.classList.contains(nodeSelected))).toEqual([false, false, true])
 
     fireEvent.click(rows()[0]!)
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/db/schema.sql', 'branch')

@@ -3,7 +3,7 @@ title: "建立自動化"
 description: "在 LeapMux 中建立自動化：設定排程或檢查、新增隨機延遲或 Only if 條件、選擇 Quiet 或 Tell Me，並從命令列執行。"
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 自動化會依排程、在檢查命令失敗時，或由您手動啟動時，在您的其中一台機器上啟動程式開發代理程式。本頁說明如何建立自動化，以及各項選項的運作方式。
@@ -42,6 +42,8 @@ source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
 | --- | --- |
 | 多個事件中任一事件觸發時就啟動（**OR**） | 在 **Starts on** 下方新增多個事件。每個事件都會啟動各自的執行。 |
 | 只有在兩個檢查或條件同時成立時才啟動（**AND**） | 在同一個檢查命令或 **Only if** 中，使用 `&&` 結合兩者。 |
+
+使用 **Create New Worktree** 或 **Scratch** 時，同一個自動化的不同事件可以平行執行，但單一事件絕不會與自身重疊。在共用資料夾中，同一時間只能有一次執行在運作。若要了解檢查、排程與 **Run Now** 在執行運作期間的行為，請參閱[重疊執行](/docs/automations/runs/#overlapping-runs)。
 
 ### 透過 Start（隨機延遲）分散執行時間 {#spread-runs-with-start-random-delay}
 

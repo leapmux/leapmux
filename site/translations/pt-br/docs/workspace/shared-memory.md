@@ -3,7 +3,7 @@ title: "Memória compartilhada e funções"
 description: "Dê uma só memória aos agentes de todos os fornecedores: salve fatos, revise o que os agentes alteram, atribua funções e importe anotações existentes."
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 A memória compartilhada contém fatos e instruções que todos os agentes no LeapMux leem, qualquer que seja o fornecedor deles. Esta página mostra como ativá-la, como trabalhar com as entradas dela e onde o LeapMux as armazena.
@@ -144,7 +144,7 @@ Funções de repositório podem definir **Bypass permissions** sem confirmação
 
 Muitos programas de agentes mantêm as próprias anotações. Os outros agentes as veem somente depois que você as importa.
 
-1. Abra **Preferences → Memory** e clique em **Import Their Memories…**.
+1. Na caixa de diálogo **Memory** ou em **Preferences → Memory**, clique em **Import Memories…**.
 2. Escolha a máquina e o programa.
 3. Selecione as anotações, escolha um nível para cada uma e clique em **Import**.
 
@@ -208,7 +208,7 @@ Cada uma das suas máquinas mantém a memória compartilhada completa e os títu
 
 Uma segunda máquina é um backup de tudo. Se você tem apenas uma máquina, faça uma destas coisas de tempos em tempos:
 
-- **Salve a memória em um arquivo.** Escolha **Export All…** no menu **`⋯`** de qualquer nível. O arquivo contém as entradas, as instruções, as funções e os repositórios vinculados. Ele não contém versões anteriores, entradas excluídas nem títulos. Para importá-lo de volta, clique em **Import Their Memories…** e escolha **Exported File…** na lista de programas.
+- **Salve a memória em um arquivo.** Escolha **Export All…** no menu **`⋯`** de qualquer nível. O arquivo contém as entradas, as instruções, as funções e os repositórios vinculados. Ele não contém versões anteriores, entradas excluídas nem títulos. Para importá-lo de volta, clique em **Import Memories…** e escolha **Exported File…** na lista de programas.
 - **[Faça backup do Worker](/docs/self-hosting/upgrade-backup-remove/).** Somente uma cópia de `worker.db` contém também os títulos dos seus workspaces.
 
 ## Limites de alguns agentes {#limits-of-single-agents}

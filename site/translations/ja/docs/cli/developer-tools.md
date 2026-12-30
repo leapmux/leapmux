@@ -3,7 +3,7 @@ title: "開発者ツールをセットアップする"
 description: "leapmuxコマンド、シェルの補完、Agent Skillsを、アプリまたはleapmux setupで各マシンにインストールします。修復と削除の方法も説明します。"
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 開発者ツールとは、自分のターミナルで使う`leapmux`コマンドと、エージェントが使うAgent Skillsのことです。このページでは、これらをインストール、修復、削除する方法を説明します。LeapMuxは、マシン上のユーザーのOSアカウント用に、次のものをインストールします。
@@ -12,6 +12,8 @@ source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 | --- | --- | --- |
 | **Terminal** | `leapmux`、`lmx`、およびBash、Zsh、Fish、PowerShell、Nushell、Elvish用の補完機能 | `~/.local/bin`（Windowsでは`%LOCALAPPDATA%\leapmux\data\bin`） |
 | **Coding agents** | [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills`と、`~/.claude/skills`など、LeapMuxが見つけたエージェントのフォルダー |
+
+macOSとLinuxでは、LeapMuxは両方のコマンドをシンボリックリンクとしてインストールします。`lmx`は同じフォルダーにある`leapmux`を指します。LeapMux DesktopとWorkerは、同じOSアカウントで動作する場合、この2つのリンクを共有します。両方が同じビルドを使っていれば、どちらを起動しても、シェルが実行する`leapmux`の実体は変わりません。
 
 ## アプリでインストールする {#install-them-in-the-app}
 

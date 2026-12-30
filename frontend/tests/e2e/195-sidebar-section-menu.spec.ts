@@ -9,14 +9,14 @@ import { callHub, openAgentViaAPI, trackCreatedWorkspaces } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, clickRowMenuItem, expectPrimaryDirectory, openRowMenu, openStartLauncher, setWorkingDir, sidebarSectionHeader, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, clickRowMenuItem, expectPrimaryDirectory, openRowMenu, openStartLauncher, setWorkingDir, sidebarSectionHeader, visibleLauncher, visibleOnly, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createUserEventsHold } from './helpers/userEventsHold'
 import { listTabsForWorkspace } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
 
 /**
- * The section header's menu, which replaced the `+`.
+ * The menu in the section header.
  *
  * The item SET is unit-tested in `WorkspaceSectionMenu.test.tsx`. What needs a
  * real browser is what jsdom cannot answer: that the trigger renders while the
@@ -83,7 +83,7 @@ test.describe('sidebar section menu', () => {
     }).toPass()
 
     const launcher = visibleLauncher(page)
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
     await waitForWorker(page)
     await expectPrimaryDirectory(launcher, repo)
     await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use Current State')
@@ -281,7 +281,7 @@ test.describe('sidebar section menu', () => {
     const filter = section.getByRole('textbox', { name: 'Filter Workspaces' })
     await filter.fill('does-not-match-any-workspace')
     await expect(workspaceRow(page, id)).toHaveCount(0)
-    await section.getByTestId('section-header-workspaces_in_progress-summary').click()
+    await section.getByTestId('section-header-workspaces_in_progress-summary').getByText('Workspaces', { exact: true }).click()
     await section.getByTestId('workspace-locate').click()
     await expect(filter).toHaveValue('')
     const leaf = section.locator('[data-testid="tab-tree-leaf"][aria-current="true"]:visible')
@@ -342,7 +342,7 @@ test('retries and reveals a workspace that a launch creates from a collapsed fil
     await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-filter-workspaces'))
     const filter = page.getByTestId(`workspace-filter-${sectionId}`).filter({ visible: true })
     await filter.fill(query)
-    await section.getByTestId('section-header-workspaces_in_progress-summary').click()
+    await section.getByTestId('section-header-workspaces_in_progress-summary').getByText('Workspaces', { exact: true }).click()
     await expect(section).toHaveAttribute('data-closed', '')
     await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-new-workspace'))
     const launcher = visibleLauncher(page)
@@ -391,14 +391,14 @@ test('retries and reveals a workspace that a launch creates from a collapsed fil
     await expect(filter).toHaveValue('')
     await expect(workspaceRow(page, workspaceId!)).toHaveAttribute('data-active', 'true')
     await expect(workspaceRowTitle(page, workspaceId!)).toHaveText(basename(dataDir))
-    await expect(page.getByTestId('tab')).toHaveCount(1)
+    await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(1)
     expect(moves).toEqual([])
 
     await page.reload()
     await waitForWorkspaceReady(page)
     expect(await activeWorkspaceId(page)).toBe(workspaceId)
     await expect(activeWorkspaceRow(page)).toContainText(basename(dataDir))
-    await expect(page.getByTestId('tab')).toHaveCount(1)
+    await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(1)
   }, async () => {
     userEvents.release()
     releaseSections()

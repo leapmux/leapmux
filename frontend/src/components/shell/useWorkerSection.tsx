@@ -23,6 +23,7 @@ import {
 import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { preloadWorkerIcon } from '~/components/common/WorkerIcon'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
@@ -216,6 +217,15 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       void workerInfoStore.fetchWorkerInfo(w.id, { force: true })
     }
   }
+
+  // A saved appearance can arrive after the list, while the sidebar is collapsed.
+  createEffect(() => {
+    for (const worker of workers()) {
+      const icon = workerInfoStore.getAppearance(worker.id)?.icon
+      if (icon)
+        untrack(() => preloadWorkerIcon(icon))
+    }
+  })
 
   let workersApplySeq = 0
 

@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -53,7 +53,7 @@ Alle diese Einstellungen können Sie später ändern, nur den Agent selbst nicht
 
 ## Mehrere Agents aus einem Entwurf starten {#start-several-agents-from-one-draft}
 
-**Keep Draft** benötigt einen Workspace. Der Launcher mit der Überschrift **Start Working**, der einen Workspace erstellt, zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
+**Keep Draft** benötigt einen Workspace. Der Launcher für einen neuen Workspace zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
 
 1. Wählen Sie **Keep Draft** aus, bevor Sie senden.
 2. Geben Sie die erste Aufgabe ein und klicken Sie auf **Send**. Der Agent startet in einem Tab im Hintergrund. Der Launcher bleibt mit leerem Nachrichtenfeld geöffnet und behält den Ordner, den Agent und die Einstellungen.

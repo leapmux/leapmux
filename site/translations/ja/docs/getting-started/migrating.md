@@ -3,7 +3,7 @@ title: "tmuxなどのツールから移行する"
 description: "エージェント、シェル、スクリプトを、6つの手順でtmuxからLeapMuxに移行します。日常のtmux操作の対応表と、Orca、Herdr、Paseoのworktreeを引き継ぐ方法も掲載しています。"
 type: docs
 weight: 6
-source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
+source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 ---
 
 このページでは、`tmux`で行っている作業を、1セッションずつLeapMuxに移行します。移行の間、`tmux`は開いたままでかまいません。Orca、Herdr、cmux、T3 Code、Paseoを使っている場合は、「[別のツールから移行する](#move-from-another-tool)」に進んでください。
@@ -30,7 +30,7 @@ source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 
 ### ランチャーを開く {#open-the-launcher}
 
-`⌥⌘N` / `Ctrl+Alt+N`を押すか、左サイドバーの**In Progress**の横にある**New Workspace**（**+**）をクリックします。ランチャー（タブを開くためのフォーム）が開きます。そこで最初のタブを開くと、LeapMuxがそのタブ用のワークスペースを作成します。
+`⌥⌘N` / `Ctrl+Alt+N`を押すか、左サイドバーの**Workspaces**の横にある**New Workspace**（**+**）をクリックします。ランチャー（タブを開くためのフォーム）が開きます。そこで最初のタブを開くと、LeapMuxがそのタブ用のワークスペースを作成します。
 
 ### tmuxでエージェントを終了する {#end-the-agent-in-tmux}
 

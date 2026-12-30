@@ -306,7 +306,7 @@ test('closes the Files drawer of a phone when a file opens from it, and not befo
   await expectFile('login.ts')
 })
 
-test('keeps the buttons for a new workspace in view on a phone, below the approvals', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+test('keeps the buttons for a new workspace in view on a phone, above the approvals', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken } = leapmuxServer
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
@@ -324,19 +324,19 @@ test('keeps the buttons for a new workspace in view on a phone, below the approv
     await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
     await expect(page.locator('[data-testid="needs-attention-row"]:visible')).toHaveCount(asked.length)
 
-    const header = page.locator('[data-testid="workspace-group-in-progress"]:visible')
-    const position = (scrollTo?: number) => header.evaluate((row, to) => {
-      const list = row.closest('[data-testid="sidebar-section-scroll"]')!
-      if (to !== undefined)
-        list.scrollTop = to
-      const view = list.getBoundingClientRect()
-      const top = row.getBoundingClientRect()
-      return { scrolled: list.scrollTop > 0, whole: top.top >= view.top - 0.5 && top.bottom <= view.bottom }
-    }, scrollTo)
-    await expect.poll(() => position()).toEqual({ scrolled: false, whole: true })
-    expect(await position(1000), 'the header stays when the rows move').toEqual({ scrolled: true, whole: true })
-    await expect(header.getByRole('button', { name: 'New Workspace' })).toBeInViewport({ ratio: 1 })
-    await expectGroupButtons(header, 'words')
+    const header = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('section-header-workspaces_in_progress-summary')
+    const list = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('sidebar-section-scroll')
+    const before = await header.boundingBox()
+    expect(await list.evaluate(el => el.scrollTop)).toBe(0)
+    expect(await list.evaluate((el) => {
+      el.scrollTop = 1000
+      return el.scrollTop
+    })).toBeGreaterThan(0)
+    expect((await header.boundingBox())!.y).toBe(before!.y)
+    await expectCreationButtons(header, 'icons')
+    const approval = await attentionEntry(page, asked[0]!).boundingBox()
+    expect(before!.y + before!.height).toBeLessThanOrEqual(approval!.y)
+    await test.info().attach('phone-header', { body: await header.screenshot(), contentType: 'image/png' })
     await expectAnswerRow(page, attentionEntry(page, asked[0]!))
 
     for (const agentId of asked) {
@@ -350,16 +350,18 @@ test('keeps the buttons for a new workspace in view on a phone, below the approv
   }
 })
 
-/** With room for the words, the buttons beside **In Progress** say **+ Scratch** and **+ New Workspace**. Otherwise each one is an icon. */
-async function expectGroupButtons(header: Locator, form: 'words' | 'icons'): Promise<void> {
+async function expectCreationButtons(header: Locator, form: 'words' | 'icons'): Promise<void> {
   const words = form === 'words'
-  const scratch = header.getByRole('button', { name: 'New Scratch Agent' })
-  const workspace = header.getByRole('button', { name: 'New Workspace' })
+  const scratch = header.getByRole('button', { name: 'New Scratch Agent', exact: true })
+  const workspace = header.getByRole('button', { name: 'New Workspace', exact: true })
+  await expect(scratch).toBeInViewport({ ratio: 1 })
+  await expect(workspace).toBeInViewport({ ratio: 1 })
   await expect(scratch.getByText('Scratch', { exact: true })).toBeVisible({ visible: words })
-  await expect(scratch.locator('.lucide-plus')).toBeVisible({ visible: words })
-  await expect(scratch.locator('.lucide-box')).toBeVisible({ visible: !words })
+  await expect(scratch.locator('.lucide-box')).toBeVisible()
   await expect(workspace.getByText('New Workspace', { exact: true })).toBeVisible({ visible: words })
   await expect(workspace.locator('.lucide-plus')).toBeVisible()
+  const title = header.getByText('Workspaces', { exact: true })
+  expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth), 'the Workspaces title fits').toBe(true)
 }
 
 /**
@@ -400,6 +402,10 @@ async function expectAnswerRow(page: Page, entry: Locator): Promise<void> {
   }
 }
 
+// For a single output file Claude includes the absolute blocked_path,
+// which can fill the sidebar. Use two short lines with separate files.
+const shortCommand = 'printf approved > approved.txt\nprintf ok > check.txt'
+
 test('answers and snoozes the prompts of agents whose tabs are not open, and keeps the chat where it is', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   void authenticatedWorkspace
   const { hubUrl, adminToken } = leapmuxServer
@@ -416,9 +422,9 @@ test('answers and snoozes the prompts of agents whose tabs are not open, and kee
     await expect.poll(() => chatScrollContainer(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(200)
     const position = await chatScrollTop(page)
 
-    const once = await askInBackground(leapmuxServer, cli, modelScript, 'Allows once')
+    const once = await askInBackground(leapmuxServer, cli, modelScript, 'Allows once', shortCommand)
     const first = attentionEntry(page, once.agentId)
-    await expect(first.getByTestId('needs-attention-subject')).toHaveText('printf approved > approved.txt')
+    await expect(first.getByTestId('needs-attention-subject')).toHaveText(shortCommand)
     await modelScript.queue({ text: 'Done once.' })
     await first.getByRole('button', { name: 'Allow', exact: true }).click()
     await modelScript.waitForSteps()
@@ -427,7 +433,7 @@ test('answers and snoozes the prompts of agents whose tabs are not open, and kee
     expect(await chatScrollTop(page)).toBe(position)
 
     // The browser never showed this agent, so it reads the options of the agent for the menu.
-    const smart = await askInBackground(leapmuxServer, cli, modelScript, 'Allows with Smart')
+    const smart = await askInBackground(leapmuxServer, cli, modelScript, 'Allows with Smart', shortCommand)
     const second = attentionEntry(page, smart.agentId)
     await second.getByRole('button', { name: 'More Ways to Allow' }).click()
     const allowMenu = second.getByTestId('needs-attention-allow-menu')
@@ -473,7 +479,7 @@ const FITS = { hidden: false, buttons: ['deny', 'allow', 'allow-choose'] }
 const CUT = { hidden: true, buttons: ['deny', 'review'] }
 
 async function dragSidebarTo(page: Page, width: number): Promise<void> {
-  const header = page.locator('[data-testid="workspace-group-in-progress"]:visible')
+  const header = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('section-header-workspaces_in_progress-summary')
   const widthOf = async () => (await header.boundingBox())!.width
   const handle = (await page.getByTestId('resize-handle').first().boundingBox())!
   const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
@@ -657,7 +663,11 @@ test('shows the change of a file before its approval, on the desktop and on the 
     })
     await attentionEntry(page, unknown.agentId).getByRole('button', { name: /^Review: / }).click()
     await expect(dialog.getByTestId('prompt-review-unknown')).toContainText('LeapMux does not know what this tool does with the file.')
-    await expect(dialog.getByRole('group', { name: 'Arguments' })).toHaveText('{"mode": "compact"}')
+    expect(JSON.parse((await dialog.getByRole('group', { name: 'Arguments' }).textContent())!)).toEqual({
+      mode: 'compact',
+      mcp_server: { name: 'permission_probe', source: 'project' },
+      server_policy_ask_only: true,
+    })
     await dialog.getByRole('button', { name: 'Open Chat' }).focus()
     // The second press without a release is a repeat of the first one.
     await page.keyboard.down('Enter')
@@ -738,8 +748,11 @@ test('says how much is unreviewed when three workspaces have changes, and leads 
     await expect(page.getByRole('treeitem', { name: 'debt-three.txt' })).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('file-viewer-content').filter({ visible: true })).toContainText('a line')
-    // The agent that comes back on the screen takes the keyboard again.
+    // Closing the file from the tree leaves the keyboard there until the user selects the agent.
     await page.keyboard.press(`${platformModifier(process.platform)}+w`)
+    await expect(page.getByTestId('file-viewer-content').filter({ visible: true })).toHaveCount(0)
+    await expect(page.getByRole('treeitem', { name: 'debt-three.txt' })).toBeFocused()
+    await selectedTabRow(page).getByRole('tab').click()
     await expect(composerEditor(page)).toBeFocused()
 
     await review('debt-one', small)
@@ -885,7 +898,7 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
   try {
     const long = await open('OAuth PKCE for the mobile sign-in')
     const short = await open('Docs')
-    const asked = await askInBackground(leapmuxServer, cli, modelScript, 'Long command')
+    const asked = await askInBackground(leapmuxServer, cli, modelScript, 'Long command', shortCommand)
     await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
 
     const entry = attentionEntry(page, asked.agentId)
@@ -897,9 +910,10 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
     const edges = await entry.evaluate(element => ['[data-attention-open] > [aria-hidden]', '[data-testid="needs-attention-subtitle"]', '[data-testid="needs-attention-subject"]', '[data-testid="needs-attention-actions"]']
       .map(part => Math.round(element.querySelector(part)!.getBoundingClientRect().left)))
     expect(new Set(edges).size, `the left edges ${edges.join(', ')}`).toBe(1)
-    const header = page.locator('[data-testid="workspace-group-in-progress"]:visible')
-    expect(await onOneLine(header, 'span, button')).toMatchObject({ lines: 1, inside: true })
-    await expectGroupButtons(header, 'icons')
+    const header = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('section-header-workspaces_in_progress-summary')
+    await test.info().attach('header-with-updates', { body: await header.screenshot(), contentType: 'image/png' })
+    expect(await onOneLine(header, 'button')).toMatchObject({ lines: 1, inside: true })
+    await expectCreationButtons(header, 'icons')
 
     // The place appears only beside a title that leaves it enough room.
     const row = (id: string) => workspaceRow(page, id)
@@ -907,7 +921,9 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
       const title = element.querySelector<HTMLElement>('[data-testid="workspace-title"]')!
       const place = element.querySelector<HTMLElement>('[data-testid="workspace-place"]')!
       const line = title.getBoundingClientRect()
-      return { cut: title.scrollWidth > title.clientWidth, placeShows: place.getBoundingClientRect().top < line.bottom - 2, line: line.width, box: title.parentElement!.getBoundingClientRect().width }
+      // The title's immediate parent uses display: contents. The place
+      // sits directly in the flex row that gives the title its width.
+      return { cut: title.scrollWidth > title.clientWidth, placeShows: place.getBoundingClientRect().top < line.bottom - 2, line: line.width, box: place.parentElement!.getBoundingClientRect().width }
     })
     await expect(row(short).getByTestId('workspace-place')).toHaveText(/fix\/token-refresh-race/)
     expect(await widths(short)).toMatchObject({ cut: false, placeShows: true })
@@ -931,11 +947,12 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
     expect(await base.evaluate(button => Array.from(button.querySelectorAll('span')).some(text => text.scrollWidth > text.clientWidth)), 'the name is longer than the button').toBe(true)
     expect(await onOneLine(page.locator('[data-testid="files-branch-header"]:visible'), '[data-testid="files-base-branch"], [data-testid="files-base-branch"] svg'), 'the button, the icon of the branch, and the chevron').toEqual({ parts: 3, lines: 1, inside: true })
 
-    // The words need a section of 320 pixels, and they fit there on the line of the title.
-    for (const [width, form] of [[319, 'icons'], [320, 'words']] as const) {
+    // Keep the title, both creation buttons and the other header actions on one line.
+    for (const [width, form] of [[320, 'icons'], [450, 'words']] as const) {
       await dragSidebarTo(page, width)
-      await expectGroupButtons(header, form)
-      expect(await onOneLine(header, 'button')).toEqual({ parts: 2, lines: 1, inside: true })
+      await expectCreationButtons(header, form)
+      await test.info().attach(`header-${width}`, { body: await header.screenshot(), contentType: 'image/png' })
+      expect(await onOneLine(header, 'button')).toMatchObject({ lines: 1, inside: true })
     }
 
     await modelScript.queue({ text: 'I leave the file alone.' })

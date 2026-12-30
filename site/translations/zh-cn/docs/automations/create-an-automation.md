@@ -3,7 +3,7 @@ title: "创建自动化"
 description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 自动化可以在您的一台机器上按计划、在检查命令失败时，或由您手动启动编程智能体。本页介绍如何创建自动化，以及各项选项的作用。
@@ -42,6 +42,8 @@ source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
 | --- | --- |
 | 多个事件中任意一个触发时即启动（**OR**） | 在 **Starts on** 下方添加多个事件。每个事件都会启动各自的运行。 |
 | 仅当两个检查或条件同时成立时才启动（**AND**） | 在一条检查命令或 **Only if** 中使用 `&&` 组合它们。 |
+
+使用 **Create New Worktree** 或 **Scratch** 时，同一自动化的不同事件可以并行运行，而单个事件绝不会与自身重叠。在共享文件夹中，同一时间只能有一次运行在工作。请参阅[重叠运行](/docs/automations/runs/#overlapping-runs)，了解检查、计划和 **Run Now** 在运行工作期间的行为方式。
 
 ### 使用 Start（随机延迟）错开运行 {#spread-runs-with-start-random-delay}
 

@@ -59,8 +59,7 @@ function open(first: Record<string, WorkspaceGroupKey>, more: Partial<WorkspaceS
       onUnarchive={noop}
       onDelete={noop}
       onSetPinned={noop}
-      newWorkspaceActions={archive ? undefined : { onNewScratch: noop, onNewWorkspace: noop }}
-      isArchived={() => false}
+      isArchived={() => archive}
       isWorkspaceLoading={() => false}
       getTabsForWorkspace={id => tabs.filter(tab => tab.workspaceId === id)}
       getTabMru={() => undefined}
@@ -71,14 +70,16 @@ function open(first: Record<string, WorkspaceGroupKey>, more: Partial<WorkspaceS
       isLocalWorkerFn={() => false}
       isWorkerStreamOnline={() => true}
       repoGitStore={createRepoGitStore()}
-      repositories={{
-        enabled,
-        groupOf: id => groups()[id]!,
-        nameOf: key => key.split('/').at(-1)!,
-        searchableNames: () => [],
-        hasResolvedFolders: () => true,
-        reveal: noop,
-      }}
+      repositories={archive
+        ? undefined
+        : {
+            enabled,
+            groupOf: id => groups()[id]!,
+            nameOf: key => key.split('/').at(-1)!,
+            searchableNames: () => [],
+            hasResolvedFolders: () => true,
+            reveal: noop,
+          }}
       {...props}
     />
   )))
@@ -93,7 +94,7 @@ function list() {
 }
 const header = (key: WorkspaceGroupKey) => document.querySelector<HTMLElement>(`[data-group="${key}"]`)!
 const toggle = (key: WorkspaceGroupKey) => within(header(key)).getByRole('button')
-const listElement = () => screen.getByTestId('workspace-group-in-progress').parentElement!
+const listElement = () => screen.getByTestId('workspace-list')
 
 beforeEach(async () => {
   drag.active = undefined
@@ -109,12 +110,12 @@ beforeEach(async () => {
 })
 
 describe('the groups of the workspaces', () => {
-  it('stand below In Progress, and a pinned workspace stands in none', () => {
+  it('follow the pinned group and its divider without repeating pinned workspaces', () => {
     open({ pin: APP, w: WEB, a: APP, s: 'several', n: 'none', b: APP, u: 'unknown' }, { pinned: ['pin'] })
     expect(list()).toEqual(['pin', '[app 2]', 'a', 'b', '[web 1]', 'w', '[Several repositories 1]', 's', '[No repository 1]', 'n', '[Repository not known 1]', 'u'])
-    const inProgress = screen.getByTestId('workspace-group-in-progress')
-    expect(inProgress.compareDocumentPosition(header(APP)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(inProgress).getByTestId('workspace-group-new-workspace')).toBeInTheDocument()
+    const divider = screen.getByRole('separator')
+    expect(divider.previousElementSibling).toBe(screen.getByTestId('workspace-pinned'))
+    expect(divider.nextElementSibling).toBe(header(APP))
   })
 
   it('go away with the option, and mount no row again', () => {

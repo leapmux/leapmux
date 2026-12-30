@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -133,7 +133,7 @@ Ces paramètres contrôlent la [mémoire partagée](/docs/workspace/shared-memor
 | Paramètre | Valeur par défaut | Effet |
 | --- | --- | --- |
 | **Shared memory** | Désactivé | Donne une même mémoire aux agents dans LeapMux. Claude Code, Codex et Muse Code démarrent alors dans LeapMux sans leur propre mémoire. |
-| **Their own memories** | | Importe les notes que les programmes des agents conservent sur vos machines, ou un fichier exporté. |
+| **Agent memories** | | Importe les notes que les programmes des agents conservent sur vos machines, ou un fichier exporté. |
 | **Where LeapMux keeps it** | | Affiche chaque machine, et indique si sa copie est à jour. |
 | **Entries** | | Ouvre la mémoire. |
 ## Outils de développement (Developer Tools) {#developer-tools}
@@ -144,6 +144,8 @@ Cette catégorie installe deux éléments sur chacune de vos machines :
 - **Coding agents :** les [Agent Skills](/docs/cli/agent-skills/), qui apprennent à vos agents à utiliser LeapMux. Ces skills fonctionnent dans les onglets de LeapMux et dans vos propres terminaux.
 
 L’interrupteur **Show setup reminders** est activé par défaut pour votre compte. LeapMux affiche une bannière lorsque des outils doivent être installés ou réparés sur une machine connectée. Cliquez sur × dans la bannière pour suspendre ou désactiver les rappels.
+
+Lorsque vous choisissez **Review…** ou confirmez la fermeture de la bannière, celle-ci se ferme aussi dans vos autres navigateurs et applications de bureau connectés au même compte. Les paramètres propres à ces appareils restent inchangés. À chaque nouvelle session, LeapMux vérifie de nouveau s’il y a des rappels à afficher.
 
 - **Remind Me Later** masque la bannière sur cet appareil pendant 24 heures, même si vous rechargez la page ou redémarrez l’application. L’interrupteur reste dans la même position.
 - **Turn Off on This Device** ne concerne que cet appareil.

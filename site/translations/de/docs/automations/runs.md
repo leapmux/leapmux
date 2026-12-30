@@ -3,7 +3,7 @@ title: "Ausführungen, Bereinigung und Änderungen durch Agents"
 description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 ---
 
 Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
@@ -13,6 +13,10 @@ Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung i
 In der linken Seitenleiste hat jede Automatisierung eine eigene Workspace-Zeile. Öffnen Sie das Menü **`⋯`** des Workspaces und wählen Sie **Show Runs…** (oder klicken Sie auf einer Automatisierungskarte unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) auf **Show Runs**), um den Dialog mit den Ausführungen zu öffnen.
 
 {{< screenshot src="automations-in-the-sidebar" alt="Die linke Seitenleiste mit der Workspace-Zeile einer Automatisierung, den Tabs ihrer Ausführungen und einer Hinweiskarte der Automatisierung unter Workspaces" caption="Jede Automatisierung hat ihren eigenen Workspace in der Seitenleiste und Hinweise unter Workspaces." >}}
+
+Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen. Sie sehen dann den Zeitplan und den Zeitpunkt der nächsten Ausführung oder Prüfung. Mit **Run Now** starten Sie eine Ausführung, mit **Show Runs…** öffnen Sie den Verlauf und mit **Edit…** ändern Sie die Automatisierung.
+
+{{< screenshot src="automation-workspace" alt="Zeitplan und nächste Ausführung von Review Dependabot PRs über den Schaltflächen Run Now, Show Runs… und Edit…" caption="Die Auswahl des Workspaces startet keine Ausführung." >}}
 
 {{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
 
@@ -25,9 +29,23 @@ Zu einer Ausführung gehören ihr Haupt-Agent-Tab und jeder Agent- oder Terminal
 - **Zeitlimit:** **A run stops after** begrenzt, wie lange eine Ausführung arbeitet. Der Timer pausiert, während die Ausführung auf Ihre Antwort auf eine Genehmigungsanfrage oder eine Frage wartet. Wenn Sie die Warteschlange des Agents manuell anhalten, läuft der Timer weiter.
 - **Nach dem Ende einer Ausführung:** Eine beendete Ausführung hält das Programm ihres Agents bis zum Ablauf des Zeitlimits geöffnet, damit Sie den Zustand prüfen oder weiterarbeiten können. Nach Ablauf des Zeitlimits stoppt LeapMux das Programm.
 - **Wecker innerhalb einer Ausführung:** Wenn ein Agent eine Folgeaktion über einen eigenen eingebauten Wecker oder ein Sleep im Hintergrund plant, läuft dieser Wecker im Prozess des Agents und geht verloren, sobald die Ausführung am Zeitlimit stoppt. Verwenden Sie stattdessen `leapmux agent send <agent> "<message>" --at <time>`: LeapMux speichert geplante Nachrichten in der Warteschlange und wertet eine ausstehende geplante Nachricht als aktive Arbeit der Ausführung.
-- **Eine Ausführung übernehmen:** Wenn Sie dem Agent einer Ausführung eine Nachricht senden, beendet LeapMux das Zeitlimit der Ausführung und schließt diese Ausführung von der automatischen Bereinigung aus. Wenn Sie eine noch laufende Ausführung fortsetzen, hält sie neue Ausführungen derselben Automatisierung zurück, bis sie beendet ist.
+- **Eine Ausführung übernehmen:** Wenn Sie dem Agent einer Ausführung eine Nachricht senden, beendet LeapMux das Zeitlimit der Ausführung und schließt diese Ausführung von der automatischen Bereinigung aus. Solange diese Ausführung arbeitet, gelten die [Regeln für sich überschneidende Ausführungen](#overlapping-runs) unten.
 - **Nachrichten von einem anderen Agent:** Eine Nachricht, die ein anderer Agent an eine beendete Ausführung sendet, wartet in der Warteschlange, bis Sie die Ausführung selbst fortsetzen, denn nur Sie können eine beendete Ausführung fortsetzen.
 - **Einen Tab anheften:** Wenn Sie für den Tab einer Ausführung **Pin Tab** wählen, bleibt diese Ausführung von der automatischen Bereinigung ausgeschlossen.
+
+## Sich überschneidende Ausführungen {#overlapping-runs}
+
+Was geschieht, während bereits eine Ausführung arbeitet, hängt davon ab, was als Nächstes zu starten versucht und ob sich die Ausführungen einen Ordner teilen:
+
+| Was zu starten versucht | Dasselbe Ereignis oder dieselbe manuelle Ausführung | Anderes Ereignis oder andere manuelle Ausführung, gemeinsamer Ordner | Anderes Ereignis oder andere manuelle Ausführung, **Create New Worktree** oder **Scratch** |
+| --- | --- | --- | --- |
+| Prüfung | Wartet, bis die Ausführung endet, und wartet dann 30 Minuten | Wartet und läuft dann sofort nach dem Ende der Ausführung | Läuft im eigenen Intervall weiter |
+| Zeitplan | Trägt **Skipped** ein und geht zum nächsten geplanten Zeitpunkt über | Trägt **Skipped** ein und geht zum nächsten geplanten Zeitpunkt über | Startet parallel eine eigene Ausführung |
+| **Run Now** | Lehnt den Start einer zweiten manuellen Ausführung ab | Lehnt den Start ab | Startet parallel eine manuelle Ausführung |
+| **Run Now with Text…** | Stellt Ihren Text in die Warteschlange der laufenden manuellen Ausführung ein | Lehnt den Start ab | Startet parallel eine manuelle Ausführung |
+
+- **Gemeinsame Ordner:** Ausführungen teilen sich in jedem Modus außer **Create New Worktree** und **Scratch** einen Ordner – dazu gehören **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** und jeder Ordner ohne Git. In einem gemeinsamen Ordner arbeitet immer nur eine Ausführung gleichzeitig.
+- **Beendete Ausführungen mit geöffnetem Agent-Programm:** Sobald eine Ausführung beendet ist, blockiert sie keine neuen Ausführungen mehr, während ihr Agent-Programm bis zu seinem Zeitlimit geöffnet bleibt. Bevor die nächste Ausführung desselben Ereignisses oder derselben manuellen Ausführung – oder in einem gemeinsamen Ordner eine beliebige Ausführung – startet, stoppt LeapMux dieses geöffnete Programm zuerst.
 
 ## Benachrichtigungen und Aufmerksamkeit {#notifications-and-attention}
 
