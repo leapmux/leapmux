@@ -93,14 +93,23 @@ test.describe('Worker visual identity and customization', () => {
 
         await dialog.getByTestId('worker-icon-search').fill('rocket')
         await dialog.getByTestId('worker-icon-option-lucide:rocket').click()
-        await dialog.getByTestId('worker-color-swatch-blue').click()
+        const colors = dialog.getByRole('radiogroup', { name: 'Worker color' })
+        await expect(colors.getByRole('radio')).toHaveCount(13)
+        const preview = dialog.getByTestId('worker-appearance-preview').getByTestId('worker-icon').first()
+        for (const name of ['Lime', 'Mint', 'Sky', 'Rose']) {
+          const swatch = colors.getByRole('radio', { name, exact: true })
+          await swatch.click()
+          await expect(swatch).toBeChecked()
+          await expect(preview).toHaveAttribute('data-worker-color', name.toLowerCase())
+          await expect(preview).toHaveCSS('color', await swatch.evaluate(el => getComputedStyle(el).backgroundColor))
+        }
         await dialog.getByTestId('worker-appearance-save').click()
         await expect(dialog).toBeHidden()
 
         // Verify live update on Worker row and tab bar.
         await expect(iconA).toHaveAttribute('data-worker-icon', 'lucide:rocket')
-        await expect(iconA).toHaveAttribute('data-worker-color', 'blue')
-        await expect(page.locator('[data-testid="tab"]:visible [data-testid="worker-icon"][data-worker-icon="lucide:rocket"][data-worker-color="blue"]')).toHaveCount(1)
+        await expect(iconA).toHaveAttribute('data-worker-color', 'rose')
+        await expect(page.locator('[data-testid="tab"]:visible [data-testid="worker-icon"][data-worker-icon="lucide:rocket"][data-worker-color="rose"]')).toHaveCount(1)
 
         // Customize Worker B via its context menu ("Change Icon & Color…").
         await rowB.hover()
@@ -124,7 +133,7 @@ test.describe('Worker visual identity and customization', () => {
         const reloadedA = page.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerA.id)}"]:visible [data-testid="worker-icon"]`)
         const reloadedB = page.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerB.id)}"]:visible [data-testid="worker-icon"]`)
         await expect(reloadedA).toHaveAttribute('data-worker-icon', 'lucide:rocket')
-        await expect(reloadedA).toHaveAttribute('data-worker-color', 'blue')
+        await expect(reloadedA).toHaveAttribute('data-worker-color', 'rose')
         await expect(reloadedB).toHaveAttribute('data-worker-icon', 'lucide:cpu')
         await expect(reloadedB).toHaveAttribute('data-worker-color', 'teal')
       })

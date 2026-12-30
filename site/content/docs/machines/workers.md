@@ -24,7 +24,7 @@ Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open 
 
 ### Change a machine's icon and color
 
-{{< screenshot src="worker-appearance-dialog" alt="The Customize Worker dialog for gpu-devbox showing a live preview with a sample checkout row, nine theme color swatches with orange selected, a Random button, icon category tabs, a search box, and a grid of icons" caption="Pick a theme color and any OS or Lucide icon for a machine." >}}
+{{< screenshot src="worker-appearance-dialog" alt="The Customize Worker dialog for gpu-devbox showing a live preview with a sample checkout row, thirteen theme color swatches with orange selected, a Random button, icon category tabs, a search box, and a grid of icons" caption="Pick a theme color and any OS or Lucide icon for a machine." >}}
 
 1. Click the machine's icon in **Workers**, or open its `⋯` menu and choose **Change Icon & Color…**.
 2. Pick a color from the theme palette, or click **Random** for another color.

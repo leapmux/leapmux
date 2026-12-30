@@ -922,7 +922,7 @@ leapmux daemon worker register [flags]
 | `--hub string` | URL of the Hub to register with: http[s]://..., unix:&lt;socket-path&gt;, or npipe:&lt;pipe-name&gt; (required) |
 | `--name string` | Worker display name (default: hostname) |
 | `--icon string` | Worker icon ID (default: OS icon, e.g. os:linux, os:macos, os:windows, or lucide:rocket) |
-| `--icon-color string` | Worker icon theme palette color (default: random chromatic color; red, orange, amber, green, teal, blue, indigo, magenta, neutral) |
+| `--icon-color string` | Worker icon color ("red", "orange", "amber", "lime", "green", "mint", "teal", "sky", "blue", "indigo", "magenta", "rose", "neutral"). The default is a random color except neutral. |
 | `--timeout duration` | maximum wait for the Hub, such as 30s, 5m, or 1d (default: 5m) |
 | `--registration-key-stdin` | read one registration key from a pipe or file on standard input |
 

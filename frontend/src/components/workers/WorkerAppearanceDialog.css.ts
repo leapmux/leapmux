@@ -1,5 +1,6 @@
 import { globalStyle, style, styleVariants } from '@vanilla-extract/css'
 import { pillOption, selectionLabel } from '~/components/common/PillGroup.css'
+import { workerColorVars } from '~/components/common/WorkerIcon.css'
 import { overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
@@ -92,17 +93,7 @@ export const swatch = style({
   },
 })
 
-export const swatchBg = styleVariants({
-  red: { backgroundColor: 'var(--worker-color-red)' },
-  orange: { backgroundColor: 'var(--worker-color-orange)' },
-  amber: { backgroundColor: 'var(--worker-color-amber)' },
-  green: { backgroundColor: 'var(--worker-color-green)' },
-  teal: { backgroundColor: 'var(--worker-color-teal)' },
-  blue: { backgroundColor: 'var(--worker-color-blue)' },
-  indigo: { backgroundColor: 'var(--worker-color-indigo)' },
-  magenta: { backgroundColor: 'var(--worker-color-magenta)' },
-  neutral: { backgroundColor: 'var(--worker-color-neutral)' },
-})
+export const swatchBg = styleVariants(workerColorVars, backgroundColor => ({ backgroundColor }))
 
 export const searchWrap = style({
   position: 'relative',

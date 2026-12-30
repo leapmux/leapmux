@@ -2112,6 +2112,11 @@ export function checkWorkerAppearance(c, colorEnumValues) {
   return {}
 }
 
+// Keep the CLI and picker in palette order, independent of the stored ordinals.
+function workerColorsInDisplayOrder(c) {
+  return Object.keys(c.colors).filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
+}
+
 function WorkerColorKey(name) {
   return `WorkerColor.${name.replace(/^WORKER_COLOR_/, '')}`
 }
@@ -2136,8 +2141,7 @@ export function emitGoWorkerAppearance(c, colorEnumValues) {
     value: goEnum(name),
   })))
   const eligible = colorEnumValues.filter(name => c.colors[name].randomEligible)
-  const named = colorEnumValues.filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
-  const accepted = named.map(n => jsonString(c.colors[n].slug)).join(', ')
+  const accepted = workerColorsInDisplayOrder(c).map(n => jsonString(c.colors[n].slug)).join(', ')
   return `${GO_HEADER('worker-appearance.json')}package contracts
 
 import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -2187,7 +2191,7 @@ export function emitTsWorkerAppearance(c, colorEnumValues) {
   const labelRows = colorEnumValues
     .map(name => `  [${WorkerColorKey(name)}]: ${jsonString(c.colors[name].label)},`)
     .join('\n')
-  const ordered = colorEnumValues.filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
+  const ordered = workerColorsInDisplayOrder(c)
   const eligible = colorEnumValues.filter(name => c.colors[name].randomEligible)
   const slugUnion = ordered.map(name => jsonString(c.colors[name].slug)).join(' | ')
   return `${TS_HEADER('worker-appearance.json')}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { WORKER_COLORS_ORDERED } from '~/generated/contracts/worker-appearance'
+import { WORKER_COLORS_ORDERED, WORKER_COLORS_RANDOM_ELIGIBLE } from '~/generated/contracts/worker-appearance'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { contrast, mixOklab, paletteColorToHex, parseColor } from './colorMath'
 import { ALL_VARIANTS } from './themes'
@@ -27,7 +27,9 @@ describe('workerPaletteVarsForVariant', () => {
       expect(parseColor(swatchCheck), `${variant.id} --worker-swatch-check=${swatchCheck} must parse`).toBeDefined()
 
       const colorEntries = Object.entries(vars).filter(([token]) => token.startsWith('--worker-color-'))
-      expect(colorEntries, `${variant.id} should emit 9 worker color vars`).toHaveLength(9)
+      expect(colorEntries.map(([key]) => key).sort()).toEqual(
+        WORKER_COLORS_ORDERED.map(color => `--worker-color-${workerColorSlug(color)}`).sort(),
+      )
       for (const [token, hex] of colorEntries) {
         expect(parseColor(hex), `${variant.id} ${token}=${hex} must parse`).toBeDefined()
         for (const surface of surfaces) {
@@ -42,22 +44,28 @@ describe('workerPaletteVarsForVariant', () => {
         ).toBeGreaterThanOrEqual(WORKER_COLOR_MIN_CONTRAST)
       }
 
-      // All 8 chromatic slots must produce distinct colors.
-      const chromatic = [
-        vars['--worker-color-red'],
-        vars['--worker-color-orange'],
-        vars['--worker-color-amber'],
-        vars['--worker-color-green'],
-        vars['--worker-color-teal'],
-        vars['--worker-color-blue'],
-        vars['--worker-color-indigo'],
-        vars['--worker-color-magenta'],
-      ]
-      expect(
-        new Set(chromatic).size,
-        `${variant.id} must produce 8 distinct chromatic colors: ${chromatic.join(', ')}`,
-      ).toBe(8)
+      const colors = colorEntries.map(([, hex]) => hex)
+      expect(new Set(colors).size, `${variant.id} has duplicate swatches`).toBe(colors.length)
     }
+  })
+
+  it('orders the Worker swatches by hue and reserves neutral for explicit choices', () => {
+    expect(WORKER_COLORS_ORDERED.map(workerColorSlug)).toEqual([
+      'red',
+      'orange',
+      'amber',
+      'lime',
+      'green',
+      'mint',
+      'teal',
+      'sky',
+      'blue',
+      'indigo',
+      'magenta',
+      'rose',
+      'neutral',
+    ])
+    expect(new Set(WORKER_COLORS_RANDOM_ELIGIBLE)).toEqual(new Set(WORKER_COLORS_ORDERED.filter(color => color !== WorkerColor.NEUTRAL)))
   })
 
   it('maps every WorkerColor enum value to a valid slug', () => {

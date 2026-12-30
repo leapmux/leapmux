@@ -1,5 +1,5 @@
 {
-  "_readme": "Single source of truth for Worker icon and theme-palette color vocabulary shared across Go and TypeScript. Every Worker icon ID uses an explicit pack prefix (`os:{linux,macos,windows}` for built-in OS icons, `lucide:<kebab-name>` for Lucide icons) so future icon packs can be added without collisions. `colors` maps every WorkerColor proto enum value to its slug, human label, and whether registration may assign it randomly; `task generate-contracts` verifies 1:1 coverage against the WorkerColor enum in worker_system.proto.",
+  "_readme": "Single source of truth for Worker icon and theme-palette color vocabulary shared across Go and TypeScript. Every Worker icon ID uses an explicit pack prefix (`os:{linux,macos,windows}` for built-in OS icons, `lucide:<kebab-name>` for Lucide icons) so future icon packs can be added without collisions. `colors` follows the display order of the swatches. It maps every WorkerColor proto enum value to its slug, human label, and whether registration may assign it randomly; `task generate-contracts` verifies 1:1 coverage against the WorkerColor enum in worker_system.proto.",
   "prefixes": {
     "os": "os:",
     "lucide": "lucide:"
@@ -37,14 +37,29 @@
       "label": "Amber",
       "randomEligible": true
     },
+    "WORKER_COLOR_LIME": {
+      "slug": "lime",
+      "label": "Lime",
+      "randomEligible": true
+    },
     "WORKER_COLOR_GREEN": {
       "slug": "green",
       "label": "Green",
       "randomEligible": true
     },
+    "WORKER_COLOR_MINT": {
+      "slug": "mint",
+      "label": "Mint",
+      "randomEligible": true
+    },
     "WORKER_COLOR_TEAL": {
       "slug": "teal",
       "label": "Teal",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_SKY": {
+      "slug": "sky",
+      "label": "Sky",
       "randomEligible": true
     },
     "WORKER_COLOR_BLUE": {
@@ -60,6 +75,11 @@
     "WORKER_COLOR_MAGENTA": {
       "slug": "magenta",
       "label": "Magenta",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_ROSE": {
+      "slug": "rose",
+      "label": "Rose",
       "randomEligible": true
     },
     "WORKER_COLOR_NEUTRAL": {

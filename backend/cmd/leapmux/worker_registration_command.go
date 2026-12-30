@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
@@ -173,7 +174,7 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.name, "name", "", "Worker display name (default: hostname)")
 	fs.StringVar(&f.icon, "icon", "", "Worker icon ID (default: OS icon, e.g. os:linux, os:macos, os:windows, or lucide:rocket)")
-	fs.StringVar(&f.color, "icon-color", "", "Worker icon theme palette color (default: random chromatic color; red, orange, amber, green, teal, blue, indigo, magenta, neutral)")
+	fs.StringVar(&f.color, "icon-color", "", "Worker icon color ("+contracts.WorkerColorAcceptedTokens+"). The default is a random color except neutral.")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }

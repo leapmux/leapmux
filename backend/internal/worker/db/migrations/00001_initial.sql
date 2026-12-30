@@ -1592,14 +1592,14 @@ CREATE TABLE provider_option_catalogs (
 );
 
 -- Singleton table for Worker-local persisted identity settings.
--- color stores WorkerColor proto enum ordinals (1=RED .. 9=NEUTRAL; pinned in enum_column_numbering_test.go).
+-- color stores WorkerColor proto enum ordinals (1=RED .. 13=ROSE; pinned in enum_column_numbering_test.go).
 CREATE TABLE worker_settings (
     singleton    INTEGER PRIMARY KEY CHECK (singleton = 1),
     display_name TEXT NOT NULL DEFAULT '',
     icon         TEXT NOT NULL DEFAULT '',
     color        INTEGER
         CHECK (color IS NULL OR typeof(color) = 'integer')
-        CHECK (color BETWEEN 1 AND 9),
+        CHECK (color BETWEEN 1 AND 13),
     updated_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
