@@ -59,7 +59,7 @@ test.describe('Current tab in the sidebar after a page load', () => {
 
   test('scrolls when a section that was closed at the load first opens', async ({ page, leapmuxServer }) => {
     const leaf = await openLongList(page, leapmuxServer)
-    const header = section(page).getByTestId('section-header-workspaces_in_progress-summary')
+    const header = section(page).getByTestId('section-header-workspaces_in_progress-summary').getByText('Workspaces', { exact: true })
     await header.click()
     await expect(section(page)).toHaveAttribute('data-closed', '')
 

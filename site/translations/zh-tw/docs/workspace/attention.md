@@ -3,7 +3,7 @@ title: "需要您處理的分頁"
 description: "在各個工作空間中找到等待回應的代理程式，在側邊欄回應核准要求，審查變更，並在單一裝置上停用回合結束音效。"
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 左側邊欄的 **Workspaces** 下方會列出正在等待您回應的代理程式。您可以直接在這裡核准命令，不必離開目前的聊天。
@@ -78,7 +78,7 @@ source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 
 ## 查看尚未審查的變更 {#see-what-you-did-not-review}
 
-如果至少有 3 個工作空間包含您尚未[標記為已檢視](/docs/guides/review-a-change/)的變更，**In Progress** 下方的通知會顯示尚未審查的行數。按一下通知，然後選擇工作空間，即可查看其中已變更的檔案。[已釘選的工作空間](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不計入。
+如果至少有 3 個工作空間包含您尚未[標記為已檢視](/docs/guides/review-a-change/)的變更，**Workspaces** 區段中的通知會顯示尚未審查的行數。按一下通知，然後選擇工作空間，即可查看其中已變更的檔案。[已釘選的工作空間](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不計入。
 
 ## 回合結束時播放音效 {#hear-when-a-turn-ends}
 

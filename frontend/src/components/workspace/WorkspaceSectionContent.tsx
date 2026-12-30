@@ -19,10 +19,8 @@ import type { WorkspaceAutomation } from '~/stores/workspaceTitles.store'
 
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { createDroppable, SortableProvider, useDragDropContext } from '@thisbeyond/solid-dnd'
-import Box from 'lucide-solid/icons/box'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import Plus from 'lucide-solid/icons/plus'
 import Zap from 'lucide-solid/icons/zap'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { isAutomationDeleting } from '~/components/automation/automationActions'
@@ -87,11 +85,6 @@ function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
   (directive as unknown as (el: HTMLElement) => void)(el)
 }
 
-export interface NewWorkspaceActions {
-  onNewScratch: () => void
-  onNewWorkspace: () => void
-}
-
 export interface WorkspaceSectionContentProps {
   workspaces: readonly Workspace[]
   /** The list still loads, so an empty one says nothing yet. */
@@ -111,9 +104,7 @@ export interface WorkspaceSectionContentProps {
   onUnarchive: (workspaceId: string) => void
   onDelete: (workspaceId: string) => void
   onSetPinned: (workspaceId: string, pinned: boolean) => void
-  /** What the buttons beside **In Progress** do. Absent in the archive, which has no groups. */
-  newWorkspaceActions?: NewWorkspaceActions | undefined
-  /** Shows a notice below the header of **In Progress**, when it is large enough. */
+  /** The unreviewed changes across active workspaces. */
   reviewDebt?: ReviewDebt | undefined
   reviewDebtActions?: ReviewDebtActions | undefined
   isArchived: (workspaceId: string) => boolean
@@ -170,7 +161,7 @@ export interface WorkspaceSectionContentProps {
   isSynced?: boolean
   /** Whether the first entries of Needs Attention are there, which stand above the list and push it down. */
   attentionSettled?: (() => boolean) | undefined
-  /** The repositories of the workspaces, for the groups of **In Progress**. */
+  /** The repository groups of active workspaces. The archive has none. */
   repositories?: WorkspaceRepositories | undefined
 }
 
@@ -258,9 +249,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       setWorkspacesExpanded([activeId], true)
   })
 
-  // Only the section of the active workspaces has groups, and only it passes the actions.
   const pinnedHeadingId = createUniqueId()
-  const isPinned = (w: Workspace) => w.pinned && props.newWorkspaceActions !== undefined
+  const isPinned = (w: Workspace) => w.pinned && !props.isArchived(w.id)
   const pinnedIds = () => props.workspaces.filter(isPinned).map(w => w.id)
   const otherIds = () => props.workspaces.filter(w => !isPinned(w)).map(w => w.id)
 
@@ -301,7 +291,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     return (editingId !== null && otherIds().includes(editingId)) || dragState?.active.draggable != null
   })
 
-  const repositories = () => props.newWorkspaceActions !== undefined && props.repositories?.enabled()
+  const repositories = () => props.repositories?.enabled()
     ? props.repositories
     : undefined
   /** The group of each row. No row moves to another group below the pointer of the user. */
@@ -329,7 +319,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     const key = groupOfWorkspace().get(id)
     return groups().find(group => group.key === key)?.workspaceIds
   }
-  /** The headers and the workspaces below **In Progress**, as one list, so that a move to another group mounts no row again. */
+  /** Keep group headers and unpinned workspaces in one list so moving a row between groups preserves it. */
   const rows = createMemo(() => repositories()
     ? groups().flatMap(group => [
         `${GROUP_ROW}${group.key}`,
@@ -1072,6 +1062,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           droppable(el)
         }}
         class={styles.sectionItems}
+        data-testid="workspace-list"
         classList={{
           [styles.sectionHeaderDropTarget]: droppable.isActiveDroppable,
         }}
@@ -1107,39 +1098,12 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           {/* The heading says that these rows are pinned, so a row has no pin. A pin marks a tab or a place, which has no
               heading of its own. */}
           <div class={styles.pinnedGroup} role="group" aria-labelledby={pinnedHeadingId} data-testid="workspace-pinned">
-            <div class={styles.groupHeader} id={pinnedHeadingId} data-testid="workspace-group-pinned">Pinned</div>
+            <div class={styles.pinnedHeading} id={pinnedHeadingId} data-testid="workspace-group-pinned">Pinned</div>
             <For each={pinnedIds()}>{id => renderRow(id)}</For>
           </div>
-        </Show>
-        <Show when={props.newWorkspaceActions}>
-          {actions => (
-            <div class={styles.groupHeader} data-testid="workspace-group-in-progress">
-              <span class={styles.groupTitle}>In Progress</span>
-              <Tooltip text="New Scratch Agent" ariaLabel="New Scratch Agent">
-                <button
-                  type="button"
-                  class={`outline ${styles.groupButton}`}
-                  data-testid="workspace-group-new-scratch"
-                  onClick={() => actions().onNewScratch()}
-                >
-                  <Icon icon={Box} size="xs" class={styles.groupButtonNarrow} />
-                  <Icon icon={Plus} size="xs" class={styles.groupButtonWide} />
-                  <span class={styles.groupButtonWide}>Scratch</span>
-                </button>
-              </Tooltip>
-              <Tooltip text="New Workspace" ariaLabel="New Workspace">
-                <button
-                  type="button"
-                  class={`outline ${styles.groupButton}`}
-                  data-testid="workspace-group-new-workspace"
-                  onClick={() => actions().onNewWorkspace()}
-                >
-                  <Icon icon={Plus} size="xs" />
-                  <span class={styles.groupButtonWide}>New Workspace</span>
-                </button>
-              </Tooltip>
-            </div>
-          )}
+          <Show when={otherIds().length > 0}>
+            <div role="separator" class={styles.pinnedDivider} />
+          </Show>
         </Show>
         <Show when={(props.reviewDebt?.workspaces.length ?? 0) >= REVIEW_DEBT_WORKSPACES
           ? props.reviewDebt

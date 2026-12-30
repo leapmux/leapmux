@@ -33,7 +33,7 @@ Did you start a Claude Code or Codex session in another terminal? End it there, 
 
 ### Open the launcher
 
-Press `⌥⌘N` / `Ctrl+Alt+N`, or click **New Workspace** (**+**) beside **In Progress** in the left sidebar. The launcher opens, which is the form that opens a tab. LeapMux creates a workspace for the first tab that you open there.
+Press `⌥⌘N` / `Ctrl+Alt+N`, or click **New Workspace** (**+**) beside **Workspaces** in the left sidebar. The launcher opens, which is the form that opens a tab. LeapMux creates a workspace for the first tab that you open there.
 
 ### End the agent in tmux
 

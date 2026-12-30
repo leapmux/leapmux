@@ -3,7 +3,7 @@ title: "Tabs, die Ihre Aufmerksamkeit erfordern"
 description: "Wartende Agents aller Workspaces finden, Genehmigungsanfragen in der Seitenleiste klären, Änderungen prüfen und den Ton am Durchgangsende pro Gerät ausschalten."
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 In der linken Seitenleiste sehen Sie unter **Workspaces**, welche Agents auf eine Antwort warten. Dort können Sie einen Befehl genehmigen, ohne den Chat zu verlassen, den Sie gerade lesen.
@@ -78,7 +78,7 @@ Ein zurückgestellter Eintrag kann früher wieder erscheinen, wenn im Tab etwas 
 
 ## Sehen, was Sie noch nicht geprüft haben {#see-what-you-did-not-review}
 
-Wenn mindestens drei Workspaces Änderungen enthalten, die Sie noch nicht [als angesehen markiert](/docs/guides/review-a-change/) haben, zeigt ein Hinweis unter **In Progress** die Anzahl der ungeprüften Zeilen an. Klicken Sie auf den Hinweis und wählen Sie einen Workspace aus, um dessen geänderte Dateien zu sehen. [Angeheftete Workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) zählen nicht mit.
+Wenn mindestens drei Workspaces Änderungen enthalten, die Sie noch nicht [als angesehen markiert](/docs/guides/review-a-change/) haben, zeigt ein Hinweis im Abschnitt **Workspaces** die Anzahl der ungeprüften Zeilen an. Klicken Sie auf den Hinweis und wählen Sie einen Workspace aus, um dessen geänderte Dateien zu sehen. [Angeheftete Workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) zählen nicht mit.
 
 ## Hören, wenn ein Durchgang endet {#hear-when-a-turn-ends}
 

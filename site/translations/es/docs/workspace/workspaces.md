@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree espacios de trabajo, agrúpelos por repositorio, úselos en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo mantener ordenada la barra lateral.
@@ -14,7 +14,7 @@ Usted ve un espacio de trabajo a la vez. Los agentes y las terminales de sus dem
 
 Un espacio de trabajo empieza con su primera pestaña. LeapMux crea el espacio de trabajo cuando se abre esa pestaña.
 
-1. Haga clic en **New Workspace** (**+**), junto a **In Progress**, en la barra lateral izquierda, o presione `⌥⌘N` / `Ctrl+Alt+N`. El lanzador se abre bajo el encabezado **Start Working**. El lanzador es el formulario para abrir una pestaña.
+1. Haga clic en **New Workspace** (**+**), junto a **Workspaces**, en la barra lateral izquierda, o presione `⌥⌘N` / `Ctrl+Alt+N`. El lanzador se abre bajo el encabezado **Start Working**. El lanzador es el formulario para abrir una pestaña.
 2. Elija la máquina y la carpeta, y [abra la primera pestaña](/docs/workspace/open-a-tab/).
 
 {{< screenshot src="workspace-launcher" alt="El lanzador bajo el encabezado Start Working, con los botones para la máquina, la carpeta y Scratch, un mensaje para el agente y una nota que indica que la primera pestaña se abre en un espacio de trabajo nuevo" caption="La primera pestaña se abre en un espacio de trabajo nuevo." >}}
@@ -31,14 +31,14 @@ Para cambiar el título, haga doble clic en él. Una de sus máquinas debe estar
 El menú **`⋯`** situado junto a **Workspaces** ofrece más formas de empezar:
 
 - **En un repositorio:** Seleccione un repositorio bajo **New Workspace In**. El lanzador se abre en esa carpeta, con el último [modo de Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que usó en ella. El menú enumera hasta ocho de los repositorios en uso en sus pestañas abiertas.
-- **Sin un proyecto:** Seleccione **New Scratch Agent** o **New Scratch Terminal**. En ese caso, el lanzador usa una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). El botón con la caja, junto a **In Progress**, hace lo mismo que **New Scratch Agent**. En una barra lateral ancha, como en un teléfono, este botón muestra **+ Scratch**.
+- **Sin un proyecto:** Seleccione **New Scratch Agent** o **New Scratch Terminal**. En ese caso, el lanzador usa una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). El botón con el icono de una caja, junto a **Workspaces**, hace lo mismo que **New Scratch Agent**. Si la barra lateral es ancha, el botón muestra **Scratch**.
 - **Según un horario o una comprobación:** Seleccione **New Automation…** para crear una [automatización](/docs/automations/) con su propio espacio de trabajo.
 
 {{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositorios bajo New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab y Memory…" caption="El menú situado junto a Workspaces." >}}
 
 ## Orientarse en la barra lateral {#find-your-way-in-the-sidebar}
 
-En la barra lateral, los espacios de trabajo anclados aparecen bajo **Pinned**, y los demás, bajo **In Progress**. Debajo de cada espacio de trabajo, la barra lateral agrupa las pestañas por ubicación:
+En la barra lateral, los espacios de trabajo anclados aparecen primero, bajo **Pinned**. Una línea los separa de los demás. Debajo de cada espacio de trabajo, la barra lateral agrupa las pestañas por ubicación:
 
 - Un **checkout** es una copia de trabajo de un repositorio. Su fila muestra el repositorio y la rama, como `payments-api · main`.
 - Una **carpeta** sin Git muestra su ruta.

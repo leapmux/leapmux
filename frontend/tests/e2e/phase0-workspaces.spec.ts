@@ -9,7 +9,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { typeInTerminal } from './helpers/terminal'
-import { activeWorkspaceId, archiveWorkspaceViaUI, branchGroupRow, clickBranchMenuItem, clickWorkspaceMenuItem, directoryGroupRow, expandSidebarSection, expandWorkspaceRow, launcherPrompt, loginViaToken, openAppAs, openStartLauncher, openTerminalViaUI, openWorkspace, openWorkspaceRowMenu, pinnedWorkspaceRow, sidebarLeaves, sidebarSectionHeader, tabById, visibleLauncher, waitForWorker, workspaceMenuItem, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, archiveWorkspaceViaUI, branchGroupRow, clickBranchMenuItem, clickWorkspaceMenuItem, directoryGroupRow, expandSidebarSection, expandWorkspaceRow, launcherPrompt, loginViaToken, openAppAs, openStartLauncher, openTerminalViaUI, openWorkspace, openWorkspaceRowMenu, pinnedWorkspaceRow, sidebarLeaves, sidebarSectionHeader, tabById, visibleLauncher, visibleOnly, waitForWorker, workspaceMenuItem, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { listAgentsViaAPI, listTabsForWorkspace, listTerminalsViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -22,7 +22,7 @@ async function launchScratchAgent(page: Page, launcher: Locator, prompt: string)
   await launcherPrompt(launcher).fill(prompt)
   await launcher.getByTestId('launch-agent').click()
   await expect(visibleLauncher(page)).toHaveCount(0)
-  await expect(page.getByTestId('tab')).toHaveCount(1)
+  await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(1)
   return activeWorkspaceId(page)
 }
 
@@ -70,7 +70,7 @@ test('keeps a scratch agent and a scratch terminal in one row, and deletes their
   const workspaces = await trackCreatedWorkspaces(hubUrl, cookie)
   try {
     await openAppAs(page, cookie)
-    await page.locator('[data-testid="workspace-group-new-scratch"]:visible').first().click()
+    await page.locator('[data-testid="workspace-new-scratch"]:visible').first().click()
     const launcher = visibleLauncher(page)
     await expect(launcher.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'true')
     const workspaceId = await launchScratchAgent(page, launcher, modelScript.prompt('Try an idea'))
@@ -123,7 +123,7 @@ test('starts a scratch terminal in a workspace of its own', async ({ page, leapm
     await expect(launcher.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'true')
     await launcher.getByTestId('terminal-initial-command').fill('touch scratch-made')
     await launcher.getByTestId('launch-terminal').click()
-    await expect(page.getByTestId('tab')).toHaveCount(1)
+    await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(1)
     const workspaceId = await activeWorkspaceId(page)
     await expect(workspaceRowTitle(page, workspaceId)).toHaveText('touch scratch-made')
     await expect(workspaceRow(page, workspaceId).getByTestId('workspace-place')).toHaveText('· Scratch')
@@ -134,6 +134,61 @@ test('starts a scratch terminal in a workspace of its own', async ({ page, leapm
       return terminal!.workingDir
     })
     await expect.poll(() => existsSync(join(folder, 'scratch-made'))).toBe(true)
+  }
+  finally {
+    await workspaces.deleteAll()
+  }
+})
+
+test('separates pinned workspaces from the rest and keeps creation in the header', async ({ page, leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
+  try {
+    const titles = ['Release notes', 'Review payment retries', 'Search settings', 'Fix login redirect']
+    const ids = []
+    for (const title of titles)
+      ids.push(await createWorkspaceViaAPI(hubUrl, adminToken, title))
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, ids[0]!)
+    const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+    const header = section.getByTestId('section-header-workspaces_in_progress-summary')
+    const list = section.getByTestId('workspace-list')
+    const divider = list.getByRole('separator')
+    const capture = async (name: string) => {
+      await page.mouse.move(0, 0)
+      const top = (await header.boundingBox())!
+      const rows = (await list.boundingBox())!
+      await test.info().attach(name, {
+        body: await page.screenshot({ clip: { ...top, height: rows.y + rows.height - top.y + 6 }, animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+    }
+    for (const [i, id] of ids.entries())
+      await expect(workspaceRowTitle(page, id)).toHaveText(titles[i]!)
+    await expect(header.getByTestId('workspace-new-workspace')).toBeVisible()
+    await expect(header.getByTestId('workspace-new-scratch')).toBeVisible()
+    await expect(section.getByText('In Progress', { exact: true })).toHaveCount(0)
+    await expect(divider).toHaveCount(0)
+    await capture('without-pins')
+    for (const id of ids.slice(0, 2)) {
+      await clickWorkspaceMenuItem(page, id, 'Pin Workspace')
+      await expect(pinnedWorkspaceRow(page, id)).toBeVisible()
+    }
+    await expect(divider).toHaveCount(1)
+    await expect(divider).toHaveCSS('height', '1px')
+    const line = (await divider.boundingBox())!
+    for (const [index, id] of ids.entries()) {
+      const box = (await workspaceRow(page, id).boundingBox())!
+      if (index < 2)
+        expect(box.y + box.height).toBeLessThanOrEqual(line.y)
+      else
+        expect(box.y).toBeGreaterThan(line.y)
+    }
+    await capture('with-pins')
+    for (const id of ids.slice(0, 2))
+      await clickWorkspaceMenuItem(page, id, 'Unpin Workspace')
+    await expect(divider).toHaveCount(0)
+    await expect(list.getByRole('group', { name: 'Pinned' })).toHaveCount(0)
   }
   finally {
     await workspaces.deleteAll()
@@ -175,7 +230,7 @@ test('shows both levels for a second folder, pins a workspace, and moves a check
     await expect(workspaceRowTitle(page, moved!)).toHaveText('move-me')
     await expect(workspaceRow(page, moved!).getByTestId('workspace-place')).toHaveText('· main')
     await expect(tabById(page, inRepo)).toBeVisible()
-    await expect(page.getByTestId('tab')).toHaveCount(1)
+    await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(1)
     // The workspace that keeps one folder shows it in its own row again.
     await expect(row.getByTestId('workspace-place')).toBeVisible()
     const tabsOf = async (id: string) => (await listTabsForWorkspace(hubUrl, cookie, id)).map(tab => tab.tab?.tabId)

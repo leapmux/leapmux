@@ -3,7 +3,7 @@ title: "Pestañas que requieren su atención"
 description: "Vea qué agentes esperan en sus espacios de trabajo, apruebe o deniegue en la barra lateral, revise cambios y silencie el sonido de fin de turno por dispositivo."
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes esperan una respuesta. Allí puede aprobar un comando sin salir del chat que está leyendo.
@@ -78,7 +78,7 @@ Un elemento pospuesto puede volver a aparecer antes de lo previsto si ocurre alg
 
 ## Ver qué le queda por revisar {#see-what-you-did-not-review}
 
-Cuando tres o más espacios de trabajo tienen cambios que no ha [marcado como vistos](/docs/guides/review-a-change/), un aviso debajo de **In Progress** indica cuántas líneas quedan por revisar. Haga clic en el aviso y seleccione un espacio de trabajo para ver los archivos modificados. Los [espacios de trabajo anclados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) no cuentan.
+Cuando tres o más espacios de trabajo tienen cambios que no ha [marcado como vistos](/docs/guides/review-a-change/), un aviso en la sección **Workspaces** indica cuántas líneas quedan por revisar. Haga clic en el aviso y seleccione un espacio de trabajo para ver los archivos modificados. Los [espacios de trabajo anclados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) no cuentan.
 
 ## Oír un sonido cuando termina un turno {#hear-when-a-turn-ends}
 

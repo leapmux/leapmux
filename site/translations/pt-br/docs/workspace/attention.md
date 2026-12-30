@@ -3,7 +3,7 @@ title: "Abas que precisam de você"
 description: "Veja agentes em espera nos workspaces, responda a solicitações de aprovação na barra lateral, revise mudanças e silencie o som de fim de turno num dispositivo."
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes aguardam uma resposta. Você pode aprovar um comando ali sem sair do chat que está lendo.
@@ -78,7 +78,7 @@ O botão **Clear Done** aparece quando a lista tem mais de quatro itens e inclui
 
 ## Ver o que você ainda não revisou {#see-what-you-did-not-review}
 
-Quando três ou mais workspaces têm alterações que você ainda não [marcou como visualizadas](/docs/guides/review-a-change/), um aviso abaixo de **In Progress** informa quantas linhas você ainda precisa revisar. Clique no aviso e escolha um workspace para ver os arquivos alterados. Os [workspaces fixados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) não entram na contagem.
+Quando três ou mais workspaces têm alterações que você ainda não [marcou como visualizadas](/docs/guides/review-a-change/), um aviso na seção **Workspaces** informa quantas linhas você ainda precisa revisar. Clique no aviso e escolha um workspace para ver os arquivos alterados. Os [workspaces fixados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) não entram na contagem.
 
 ## Ouvir quando um turno termina {#hear-when-a-turn-ends}
 

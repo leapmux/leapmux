@@ -1,9 +1,11 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css'
-import { sidebarContent } from '~/components/shell/CollapsibleSidebar.css'
+import { base as iconButton } from '~/components/common/IconButton.css'
+import { collapsibleTrigger, sidebarHeaderActions } from '~/components/shell/CollapsibleSidebar.css'
 import { childrenWrapper, node, rowBadges } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText, warningBanner } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
+import { bell } from './needsAttentionSection.css'
 import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR } from './workspaceIndent'
 import { childDisclosure, leafNode, placeRow } from './workspaceTabTree.css'
 
@@ -13,7 +15,7 @@ export const list = style({
   padding: 'var(--space-1) 0',
 })
 
-const sectionContainer = createContainer()
+const headerContainer = createContainer()
 
 /**
  * The workspace tree's row container, constrained to the sidebar width.
@@ -22,13 +24,8 @@ const sectionContainer = createContainer()
  * and directory paths ellipsize cleanly inside the
  * sidebar without shifting hover action buttons or introducing horizontal
  * scrollbar jitter.
- *
- * It is the container that tells the group headers how wide the section is. It
- * has no padding, so a container query measures the whole width of the section.
  */
 export const sectionItems = style({
-  containerType: 'inline-size',
-  containerName: sectionContainer,
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
@@ -202,38 +199,22 @@ export const automationEvents = style({
 /** The rows stay in the layout of the whole list. */
 export const pinnedGroup = style({ display: 'contents' })
 
-/** The height of a group header, which covers the top of the list while the list scrolls. */
-const GROUP_HEADER_PX = 30
-const COARSE_GROUP_HEADER_PX = 40
-
-/**
- * The row above a group of workspaces. It stays at the top while its rows move below it, so the
- * buttons for new work are always there, also when the app scrolls to the current tab.
- */
-export const groupHeader = style({
-  position: 'sticky',
-  top: 0,
-  // Above the rows, which isolate their own layers.
-  zIndex: 2,
-  backgroundColor: 'var(--card)',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
+// The heading scrolls away with the pinned rows.
+export const pinnedHeading = style({
   padding: 'var(--space-1) var(--space-2)',
   fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-medium)',
   color: 'var(--sidebar-meta)',
 })
 
-// A row that the app scrolls to must stop below the header.
-globalStyle(`${sidebarContent}:has(${groupHeader})`, {
-  'scrollPaddingTop': `${GROUP_HEADER_PX}px`,
-  '@media': {
-    '(pointer: coarse)': { scrollPaddingTop: `${COARSE_GROUP_HEADER_PX}px` },
-  },
+export const pinnedDivider = style({
+  height: '1px',
+  flexShrink: 0,
+  margin: 'var(--space-1) var(--space-2)',
+  backgroundColor: 'var(--border)',
 })
 
-/** The row above the workspaces of one repository. It scrolls with them, so only one header covers the top of the list. */
+/** The row above the workspaces of one repository. */
 export const repositoryGroup = style([node, {
   paddingLeft: 'var(--space-1)',
   // It looks like the heading of the list. In the bold type of a workspace, it would look like one, in the same column.
@@ -274,8 +255,6 @@ globalStyle(`${repositoryGroup} > .badge`, {
   flexShrink: 0,
 })
 
-export const groupTitle = style({ marginInlineEnd: 'auto' })
-
 export const groupButton = style({
   'display': 'inline-flex',
   'alignItems': 'center',
@@ -292,21 +271,54 @@ export const groupButton = style({
   },
 })
 
-/** A sidebar that is wide enough for the words of the group buttons, as the drawer of a phone is. */
-const wideSection = `${sectionContainer} (min-width: 320px)`
+// The header also holds the update count, locator, menu and disclosure arrow.
+const wideHeader = `${headerContainer} (min-width: 400px)`
 
-/** The words of a button, and the plus sign before them. */
-export const groupButtonWide = style({
+export const createButton = style({
+  'minWidth': iconSize.container.md,
+  'minHeight': iconSize.container.md,
+  'gap': 'var(--space-1)',
+  'whiteSpace': 'nowrap',
+  '@media': {
+    '(pointer: coarse)': { minWidth: iconSize.container.xl, minHeight: iconSize.container.xl },
+  },
+  '@container': {
+    [wideHeader]: { paddingInline: 'var(--space-1)', fontSize: 'var(--text-8)' },
+  },
+})
+
+export const createButtonLabel = style({
   'display': 'none',
-  '@container': { [wideSection]: { display: 'inline' } },
+  'lineHeight': 'var(--leading-normal)',
+  '@container': { [wideHeader]: { display: 'inline' } },
 })
 
-/** The icon that stands for the words in a narrow sidebar. */
-export const groupButtonNarrow = style({
-  '@container': { [wideSection]: { display: 'none' } },
+globalStyle(`${collapsibleTrigger}:has(${createButton})`, {
+  containerType: 'inline-size',
+  containerName: headerContainer,
 })
 
-/** The notice lines up with the header of the group above it. */
+const narrowHeader = `${headerContainer} (max-width: 249px)`
+globalStyle(sidebarHeaderActions, {
+  '@container': { [narrowHeader]: { gap: 0 } },
+})
+
+// Keep the title readable when the update count adds a fifth button.
+globalStyle(`${sidebarHeaderActions}:has(${bell}) ${iconButton}:not(${bell})`, {
+  '@media': {
+    '(pointer: fine)': {
+      '@container': { [narrowHeader]: { width: iconSize.container.sm, minWidth: iconSize.container.sm } },
+    },
+  },
+})
+globalStyle(`${sidebarHeaderActions} ${bell}`, {
+  '@container': { [narrowHeader]: { paddingInline: '2px', gap: '2px' } },
+})
+globalStyle(`${bell} .badge`, {
+  '@container': { [narrowHeader]: { padding: 0, minWidth: 0, background: 'none' } },
+})
+
+/** The review notice lines up with the pinned heading. */
 export const reviewDebtRow = style({
   position: 'relative',
   margin: 'var(--space-1) var(--space-2)',

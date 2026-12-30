@@ -3,7 +3,7 @@ title: "需要您处理的标签页"
 description: "查找各个工作空间中等待您回应的智能体，在侧边栏中处理审批请求，审查更改，并了解如何仅在一台设备上关闭轮次结束提示音。"
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 左侧边栏的 **Workspaces** 下方列出了正在等待您回应的智能体。可以直接在这里批准智能体的命令执行请求，无需离开当前聊天。
@@ -78,7 +78,7 @@ source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 
 ## 查看尚未审查的内容 {#see-what-you-did-not-review}
 
-如果有三个或更多工作空间包含您尚未[标记为已查看](/docs/guides/review-a-change/)的更改，**In Progress** 下方会出现一条提示，说明您尚未审查的行数。点击该提示并选择一个工作空间，即可打开其中已更改文件的列表。[已固定的工作空间](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不计算在内。
+如果有三个或更多工作空间包含您尚未[标记为已查看](/docs/guides/review-a-change/)的更改，**Workspaces** 分区中会出现一条提示，显示您尚未审查的行数。点击该提示并选择一个工作空间，即可打开其中已更改文件的列表。[已固定的工作空间](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)不计算在内。
 
 ## 轮次结束时播放提示音 {#hear-when-a-turn-ends}
 

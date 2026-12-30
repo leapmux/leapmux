@@ -2809,11 +2809,11 @@ export async function waitForAppPageReady(page: Page) {
 }
 
 /**
- * Show the launcher without a workspace, through the button beside the group In Progress.
+ * Show the launcher without a workspace, through the button in the Workspaces header.
  * Its first tab creates a workspace.
  */
 export async function openStartLauncher(page: Page): Promise<Locator> {
-  const button = page.locator('[data-testid="workspace-group-new-workspace"]:visible').first()
+  const button = page.locator('[data-testid="workspace-new-workspace"]:visible').first()
   if (!await isMaybeVisible(button)) {
     const toggle = page.locator('[aria-label="Toggle Workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
     if (await isMaybeVisible(toggle))

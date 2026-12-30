@@ -3,7 +3,7 @@ title: "Onglets qui ont besoin de vous"
 description: "Agents en attente dans tous vos espaces de travail, approbations dans la barre latérale, examen des modifications et coupure du son de fin de tour par appareil."
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 Regardez sous **Workspaces** dans la barre latérale gauche pour voir quels agents attendent une réponse. Vous pouvez y approuver une commande sans quitter la discussion que vous lisez.
@@ -78,7 +78,7 @@ Un élément reporté peut réapparaître plus tôt si un nouvel événement se 
 
 ## Voir ce que vous n’avez pas encore relu {#see-what-you-did-not-review}
 
-Lorsqu’au moins trois espaces de travail contiennent des modifications que vous n’avez pas [marquées comme vues](/docs/guides/review-a-change/), une note sous **In Progress** indique le nombre de lignes qu’il vous reste à relire. Cliquez sur la note, puis choisissez un espace de travail pour voir ses fichiers modifiés. Les [espaces de travail épinglés](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) ne sont pas pris en compte.
+Lorsqu’au moins trois espaces de travail contiennent des modifications que vous n’avez pas [marquées comme vues](/docs/guides/review-a-change/), une note dans la section **Workspaces** indique le nombre de lignes qu’il vous reste à relire. Cliquez sur la note, puis choisissez un espace de travail pour voir ses fichiers modifiés. Les [espaces de travail épinglés](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) ne sont pas pris en compte.
 
 ## Entendre un son à la fin d’un tour {#hear-when-a-turn-ends}
 

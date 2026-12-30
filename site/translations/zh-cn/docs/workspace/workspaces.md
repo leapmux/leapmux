@@ -3,7 +3,7 @@ title: "管理工作空间"
 description: "创建工作空间，在侧边栏中查找标签页，按仓库对工作空间分组，固定文件夹，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 ---
 
 一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何让侧边栏保持井然有序。
@@ -14,7 +14,7 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 
 如需创建工作空间，只需打开其第一个标签页。该标签页打开时，LeapMux 会创建工作空间。
 
-1. 在左侧边栏中，点击 **In Progress** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。启动器会打开，其标题为 **Start Working**。启动器是用于打开标签页的表单。
+1. 在左侧边栏中，点击 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。启动器会打开，其标题为 **Start Working**。启动器是用于打开标签页的表单。
 2. 选择机器和文件夹，然后[打开第一个标签页](/docs/workspace/open-a-tab/)。
 
 {{< screenshot src="workspace-launcher" alt="标题为 Start Working 的启动器，其中有机器、文件夹和 Scratch 按钮、发给智能体的消息，以及一条提示，说明第一个标签页会在新的工作空间中打开" caption="第一个标签页会在新的工作空间中打开。" >}}
@@ -31,14 +31,14 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 **Workspaces** 旁的 **`⋯`** 菜单提供了更多创建方式：
 
 - **在仓库中：**\ 在 **New Workspace In** 下选择仓库。启动器随即打开并选定该文件夹，同时采用您上次在那里使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。该菜单会列出已打开标签页正在使用的仓库，最多八个。
-- **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子图标按钮与 **New Scratch Agent** 的作用相同。当侧边栏较宽时（例如在手机上），此按钮显示 **+ Scratch**。
+- **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**Workspaces** 旁带有盒子图标的按钮与 **New Scratch Agent** 的作用相同。侧边栏较宽时，此按钮显示 **Scratch**。
 - **按计划或检查：**\ 选择 **New Automation…** 以创建一个带有独立工作空间的[自动化](/docs/automations/)。
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace In 下的仓库、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab 和 Memory…" caption="Workspaces 旁的菜单。" >}}
 
 ## 在侧边栏中定位 {#find-your-way-in-the-sidebar}
 
-侧边栏在 **Pinned** 下显示已固定的工作空间，在 **In Progress** 下显示其他工作空间。在每个工作空间下方，侧边栏按位置对标签页分组：
+侧边栏先在 **Pinned** 下列出已固定的工作空间。它们与其他工作空间之间有一条分隔线。在每个工作空间下方，侧边栏按位置对标签页分组：
 
 - **checkout** 是仓库的一个工作副本。其所在的行显示仓库和分支，例如 `payments-api · main`。
 - 不使用 Git 的**文件夹**显示其路径。

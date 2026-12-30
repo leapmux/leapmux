@@ -3,7 +3,7 @@ title: "ワークスペースを管理する"
 description: "ワークスペースを作成する、サイドバーでタブを見つける、リポジトリ別にまとめる、フォルダーをピン留めする、1つのワークスペースを複数のデバイスで使う方法を説明します。"
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 ---
 
 **ワークスペース**は、機能の開発やバグの修正など、1つの作業で使うタブをまとめたものです。タブごとに、自分のどのマシンのどのフォルダーでも使えます。このページでは、ワークスペースを作成する方法、その中でタブを見つける方法、サイドバーを整理する方法を説明します。
@@ -14,7 +14,7 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 
 ワークスペースを始めるには、最初のタブを開きます。そのタブが開くときに、LeapMuxがワークスペースを作成します。
 
-1. 左サイドバーの**In Progress**の横にある**New Workspace**（**+**）をクリックするか、`⌥⌘N` / `Ctrl+Alt+N`を押します。**Start Working**という見出しの下に、ランチャーが開きます。ランチャーは、タブを開くためのフォームです。
+1. 左サイドバーの**Workspaces**の横にある**New Workspace**（**+**）をクリックするか、`⌥⌘N` / `Ctrl+Alt+N`を押します。**Start Working**という見出しの下に、ランチャーが開きます。ランチャーは、タブを開くためのフォームです。
 2. マシンとフォルダーを選択し、[最初のタブを開きます](/docs/workspace/open-a-tab/)。
 
 {{< screenshot src="workspace-launcher" alt="Start Workingという見出しの下のランチャー。マシン、フォルダー、Scratchの各ボタン、エージェントへのメッセージ、最初のタブが新しいワークスペースで開くことを示す説明がある画面" caption="最初のタブは、新しいワークスペースで開きます。" >}}
@@ -31,14 +31,14 @@ source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
 **Workspaces**の横にある\ **`⋯`**\ メニューからは、次の方法でも作成できます。
 
 - **リポジトリを指定して作成する:** **New Workspace In**の下でリポジトリを選択してください。ランチャーは、そのフォルダーと、そこで最後に使った[Gitモード](/docs/workspace/worktrees-and-branches/#the-five-git-modes)が選択された状態で開きます。メニューには、開いているタブが使っているリポジトリが最大8つ表示されます。
-- **プロジェクトなしで作成する:** **New Scratch Agent**または**New Scratch Terminal**を選択してください。この場合、ランチャーは[スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)を使います。**In Progress**の横にある箱のアイコンのボタンは、**New Scratch Agent**と同じ動作をします。スマートフォンのようにサイドバーの幅が広い場合、このボタンには\ **+ Scratch**と表示されます。
+- **プロジェクトなしで作成する:** **New Scratch Agent**または**New Scratch Terminal**を選択してください。この場合、ランチャーは[スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)を使います。**Workspaces**の横にある箱のアイコンのボタンは、**New Scratch Agent**と同じ動作をします。サイドバーの幅が広い場合、このボタンには**Scratch**と表示されます。
 - **スケジュールまたはチェックで実行する:** **New Automation…**\ を選択し、専用のワークスペースを持つ[オートメーション](/docs/automations/)を作成します。
 
 {{< screenshot src="workspace-section-menu" alt="Workspacesセクションのメニュー。New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace Inの下のリポジトリ、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab、Memory…がある画面" caption="Workspacesの横にあるメニューです。" >}}
 
 ## サイドバーで目的の項目を見つける {#find-your-way-in-the-sidebar}
 
-サイドバーには、ピン留めしたワークスペースが**Pinned**の下に、そのほかのワークスペースが**In Progress**の下に表示されます。各ワークスペースの下には、タブが場所ごとにまとめて表示されます。
+サイドバーでは、まず**Pinned**の下にピン留めしたワークスペースが並びます。その下に区切り線があり、続いてほかのワークスペースが並びます。各ワークスペースの下には、タブが場所ごとにまとめて表示されます。
 
 - **チェックアウト**は、リポジトリの1つの作業コピーです。行には、`payments-api · main`のように、リポジトリとブランチが表示されます。
 - Gitを使っていない**フォルダー**には、パスが表示されます。

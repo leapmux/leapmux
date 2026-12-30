@@ -3,7 +3,7 @@ title: "Migrar do tmux ou de outra ferramenta"
 description: "Leve agentes, shells e scripts do tmux para o LeapMux em seis etapas, consulte suas tarefas diárias do tmux e traga worktrees do Orca, do Herdr ou do Paseo."
 type: docs
 weight: 6
-source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
+source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 ---
 
 Esta página mostra como levar para o LeapMux o trabalho que você faz no `tmux`, uma sessão por vez. Você pode manter o `tmux` aberto durante esse processo. Se você usa o Orca, o Herdr, o cmux, o T3 Code ou o Paseo, vá para [Migrar de outra ferramenta](#move-from-another-tool).
@@ -30,7 +30,7 @@ O que mais muda é a forma como você vê um agente. No `tmux`, você vê o term
 
 ### Abrir o launcher {#open-the-launcher}
 
-Pressione `⌥⌘N` / `Ctrl+Alt+N` ou clique em **New Workspace** (**+**) ao lado de **In Progress** na barra lateral esquerda. Com isso, aparece o launcher, que é o formulário que abre uma aba. O LeapMux cria um workspace para a primeira aba que você abrir nele.
+Pressione `⌥⌘N` / `Ctrl+Alt+N` ou clique em **New Workspace** (**+**) ao lado de **Workspaces** na barra lateral esquerda. Com isso, aparece o launcher, que é o formulário que abre uma aba. O LeapMux cria um workspace para a primeira aba que você abrir nele.
 
 ### Encerrar o agente no tmux {#end-the-agent-in-tmux}
 

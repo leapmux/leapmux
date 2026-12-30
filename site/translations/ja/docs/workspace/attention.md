@@ -3,7 +3,7 @@ title: "対応が必要なタブ"
 description: "各ワークスペースで応答を待つエージェントを探し、サイドバーで承認リクエストに応答します。変更のレビュー方法と、1台のデバイスだけでターン終了時の音をオフにする方法も説明します。"
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 左サイドバーの**Workspaces**の下に、応答を待っているエージェントが表示されます。今読んでいるチャットを開いたまま、ここでコマンドの実行を許可できます。
@@ -78,7 +78,7 @@ source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 
 ## まだレビューしていない変更を確認する {#see-what-you-did-not-review}
 
-[閲覧済みにしていない](/docs/guides/review-a-change/)変更があるワークスペースが3つ以上になると、**In Progress**の下に、まだレビューしていない行の数を示す通知が表示されます。通知をクリックしてワークスペースを選択すると、そのワークスペースで変更されたファイルの一覧が開きます。[ピン留めしたワークスペース](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)は対象外です。
+[閲覧済みにしていない](/docs/guides/review-a-change/)変更があるワークスペースが3つ以上になると、**Workspaces**セクションに、まだレビューしていない行の数を示す通知が表示されます。通知をクリックしてワークスペースを選択すると、そのワークスペースで変更されたファイルの一覧が開きます。[ピン留めしたワークスペース](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)は対象外です。
 
 ## ターンの終了を音で知る {#hear-when-a-turn-ends}
 

@@ -53,7 +53,7 @@ vi.mock('~/api/workerRpc', async importOriginal => ({
 
 function noop() {}
 
-type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'onSelect' | 'onSetPinned' | 'newWorkspaceActions' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'onTabClick' | 'workspaces' | 'automationOf' | 'renameBlockedReason' | 'onArchive' | 'onDelete' | 'sectionName' | 'tabItemOps'>> & {
+type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'onSelect' | 'onSetPinned' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'onTabClick' | 'workspaces' | 'automationOf' | 'renameBlockedReason' | 'onArchive' | 'onDelete' | 'sectionName' | 'tabItemOps'>> & {
   workspaceIds?: readonly string[]
   /** The workspaces that the user pinned. */
   pinned?: readonly string[]
@@ -355,15 +355,15 @@ describe('a workspace with one place', () => {
 })
 
 describe('the groups of a section', () => {
-  const actions = () => ({ onNewScratch: vi.fn(), onNewWorkspace: vi.fn() })
   const rows = () => screen.queryAllByTestId(/^workspace-item-/).map(el => el.dataset.testid)
 
   it('shows the pinned workspaces in a group of their own', () => {
     const onSetPinned = vi.fn()
-    renderSection({ workspaceIds: ['ws-1', 'ws-2', 'ws-3'], pinned: ['ws-2'], newWorkspaceActions: actions(), onSetPinned })
+    renderSection({ workspaceIds: ['ws-1', 'ws-2', 'ws-3'], pinned: ['ws-2'], onSetPinned })
     const header = screen.getByTestId('workspace-group-pinned')
     expect(header).toHaveTextContent('Pinned')
     expect(rows()).toEqual(['workspace-item-ws-2', 'workspace-item-ws-1', 'workspace-item-ws-3'])
+    expect(screen.getByRole('separator').previousElementSibling).toBe(screen.getByTestId('workspace-pinned'))
     expect(header.nextElementSibling).toBe(screen.getByTestId('workspace-item-ws-2'))
     const pinned = screen.getByRole('group', { name: 'Pinned' })
     expect(within(pinned).getAllByTestId(/^workspace-item-/).map(el => el.dataset.testid), 'a screen reader learns it from the group').toEqual(['workspace-item-ws-2'])
@@ -374,15 +374,11 @@ describe('the groups of a section', () => {
     expect(onSetPinned).toHaveBeenCalledExactlyOnceWith('ws-2', false)
   })
 
-  it('always shows In Progress with both buttons, also without a workspace', () => {
-    const newWorkspaceActions = actions()
-    renderSection({ workspaceIds: [], newWorkspaceActions })
+  it('shows the workspace list without a group header or divider when there are no pins', () => {
+    renderSection({ workspaceIds: [] })
+    expect(screen.queryByText('In Progress')).toBeNull()
     expect(screen.queryByTestId('workspace-group-pinned')).toBeNull()
-    expect(screen.getByTestId('workspace-group-in-progress')).toHaveTextContent('In Progress')
-    fireEvent.click(screen.getByRole('button', { name: 'New Scratch Agent' }))
-    fireEvent.click(screen.getByRole('button', { name: 'New Workspace' }))
-    expect(newWorkspaceActions.onNewScratch).toHaveBeenCalledOnce()
-    expect(newWorkspaceActions.onNewWorkspace).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('separator')).toBeNull()
     expect(screen.getByText('No workspaces')).toBeInTheDocument()
   })
 
@@ -394,7 +390,6 @@ describe('the groups of a section', () => {
     const [ids, setIds] = createSignal(['ws-1', 'ws-2', 'ws-3'])
     renderSection({
       workspaceIds: ['ws-1', 'ws-2', 'ws-3'],
-      newWorkspaceActions: actions(),
       activeWorkspaceId,
       reviewDebtActions: { open: noop, canOpen: () => true },
       get reviewDebt() {
@@ -408,10 +403,16 @@ describe('the groups of a section', () => {
     expect(within(screen.getByTestId(`workspace-item-${focused}`)).getByTestId('workspace-title').closest('button')).toHaveFocus()
   })
 
-  it('has no groups and no buttons in the archive', () => {
-    renderSection({ workspaceIds: ['ws-1', 'ws-2'], pinned: ['ws-2'] })
+  it('omits the trailing divider when all workspaces are pinned', () => {
+    renderSection({ workspaceIds: ['ws-1'], pinned: ['ws-1'] })
+    expect(screen.getByRole('group', { name: 'Pinned' })).toContainElement(screen.getByTestId('workspace-item-ws-1'))
+    expect(screen.queryByRole('separator')).toBeNull()
+  })
+
+  it('has no groups in the archive', () => {
+    renderSection({ workspaceIds: ['ws-1', 'ws-2'], pinned: ['ws-2'], isArchived: () => true })
     expect(screen.queryByTestId('workspace-group-pinned')).toBeNull()
-    expect(screen.queryByTestId('workspace-group-in-progress')).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
     expect(rows()).toEqual(['workspace-item-ws-1', 'workspace-item-ws-2'])
     expect(screen.queryByTestId('workspace-pinned')).toBeNull()
   })

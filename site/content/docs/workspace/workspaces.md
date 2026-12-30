@@ -17,7 +17,7 @@ Start a workspace in a repository that you already use: open the `⋯` menu of W
 
 You start a workspace with its first tab. LeapMux creates the workspace when that tab opens.
 
-1. Click **New Workspace** (**+**) beside **In Progress** in the left sidebar, or press `⌥⌘N` / `Ctrl+Alt+N`. The launcher opens under the heading **Start Working**. The launcher is the form that opens a tab.
+1. Click **New Workspace** (**+**) beside **Workspaces** in the left sidebar, or press `⌥⌘N` / `Ctrl+Alt+N`. The launcher opens under the heading **Start Working**. The launcher is the form that opens a tab.
 2. Choose the machine and the folder, and [open the first tab](/docs/workspace/open-a-tab/).
 
 {{< screenshot src="workspace-launcher" alt="The launcher under the heading Start Working, with the buttons for the machine, the folder, and Scratch, a message for the agent, and a note that the first tab opens in a new workspace" caption="The first tab opens in a new workspace." >}}
@@ -34,7 +34,7 @@ To change the title, double-click it. One of your machines must be online for th
 The **`⋯`** menu beside **Workspaces** has more ways to start:
 
 - **In a repository:** Choose a repository under **New Workspace In**. The launcher then starts in that folder, with the [Git mode](/docs/workspace/worktrees-and-branches/#the-five-git-modes) that you used there last. The menu lists up to eight repositories that your open tabs use.
-- **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The button with a box beside **In Progress** does the same as **New Scratch Agent**. In a wide sidebar, as on a phone, this button shows **+ Scratch**.
+- **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The button with a box beside **Workspaces** does the same as **New Scratch Agent**. In a wide sidebar, this button shows **Scratch**.
 - **On a schedule or a check:** Choose **New Automation…** to create an [Automation](/docs/automations/) with its own workspace.
 
 {{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositories under New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, and Memory…" caption="The menu beside Workspaces." >}}
@@ -45,7 +45,7 @@ The **`⋯`** menu beside **Workspaces** has more ways to start:
 Click the crosshair beside Workspaces to show the current tab in the sidebar, even when its group is closed.
 {{< /tip-of-the-day >}}
 
-The sidebar shows your pinned workspaces under **Pinned**, and the others under **In Progress**. Below each workspace, it groups the tabs by location:
+The sidebar lists pinned workspaces first, under **Pinned**. A line separates them from the other workspaces. Below each workspace, it groups the tabs by location:
 
 - A **checkout** is one working copy of a repository. Its row shows the repository and the branch, such as `payments-api · main`.
 - A **folder** without Git shows its path.

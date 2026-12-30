@@ -85,7 +85,7 @@ A snoozed item can return early if something new happens in the tab or an agent 
 
 ## See what you did not review
 
-When three or more workspaces have changes you have not [marked as viewed](/docs/guides/review-a-change/), a note below **In Progress** shows the number of unreviewed lines. Click the note, then choose a workspace to see its changed files. [Pinned workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) do not count.
+When three or more workspaces have changes you have not [marked as viewed](/docs/guides/review-a-change/), a note in **Workspaces** shows the number of unreviewed lines. Click the note, then choose a workspace to see its changed files. [Pinned workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) do not count.
 
 ## Hear when a turn ends
 

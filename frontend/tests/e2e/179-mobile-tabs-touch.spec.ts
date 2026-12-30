@@ -168,7 +168,7 @@ test.describe('mobile tab sheet (phone)', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspace(page, 'Mobile inline launch')
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
-    await page.locator('[data-testid="workspace-group-new-workspace"]:visible').first().tap()
+    await page.locator('[data-testid="workspace-new-workspace"]:visible').first().tap()
     const launcher = visibleLauncher(page)
     await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeInViewport()
     const start = launcher.getByTestId('launch-agent')

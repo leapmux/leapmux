@@ -3,7 +3,7 @@ title: "확인이 필요한 탭"
 description: "여러 워크스페이스에서 응답을 기다리는 에이전트를 찾고, 사이드바에서 승인 요청에 응답하고, 변경 사항을 검토하고, 한 기기에서만 턴 종료 알림음을 끄는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
+source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 ---
 
 왼쪽 사이드바의 **Workspaces** 아래에서 어떤 에이전트가 응답을 기다리는지 확인하세요. 지금 보고 있는 채팅을 그대로 둔 채 사이드바에서 명령 실행을 승인할 수 있습니다.
@@ -78,7 +78,7 @@ source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 
 ## 검토하지 않은 변경 사항 확인하기 {#see-what-you-did-not-review}
 
-[확인한 것으로 표시](/docs/guides/review-a-change/)하지 않은 변경 사항이 있는 워크스페이스가 세 개 이상이면, 아직 검토하지 않은 줄 수를 알리는 문구가 **In Progress** 아래에 나타납니다. 이 문구를 클릭하고 워크스페이스를 선택하면 그 워크스페이스에서 변경된 파일의 목록이 열립니다. [고정된 워크스페이스](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)는 세지 않습니다.
+[확인한 것으로 표시](/docs/guides/review-a-change/)하지 않은 변경 사항이 있는 워크스페이스가 세 개 이상이면, 아직 검토하지 않은 줄 수를 알리는 문구가 **Workspaces** 섹션에 나타납니다. 이 문구를 클릭하고 워크스페이스를 선택하면 그 워크스페이스에서 변경된 파일의 목록이 열립니다. [고정된 워크스페이스](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)는 세지 않습니다.
 
 ## 턴이 끝나면 소리로 알림 받기 {#hear-when-a-turn-ends}
 

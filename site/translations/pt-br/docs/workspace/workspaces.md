@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre uma aba na barra lateral, agrupe os workspaces por repositório, fixe pastas e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 8a5b39fbaa6a6a411d7b7f0334b2a2ee76eb7c14
+source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como manter a barra lateral em ordem.
@@ -14,7 +14,7 @@ Você vê um workspace por vez. Os agentes e os terminais dos seus outros worksp
 
 Um workspace começa com a primeira aba. O LeapMux cria o workspace quando essa aba é aberta.
 
-1. Clique em **New Workspace** (**+**) ao lado de **In Progress** na barra lateral esquerda ou pressione `⌥⌘N` / `Ctrl+Alt+N`. O launcher, que é o formulário que abre uma aba, aparece com o título **Start Working**.
+1. Clique em **New Workspace** (**+**) ao lado de **Workspaces** na barra lateral esquerda ou pressione `⌥⌘N` / `Ctrl+Alt+N`. O launcher, que é o formulário que abre uma aba, aparece com o título **Start Working**.
 2. Escolha a máquina e a pasta e [abra a primeira aba](/docs/workspace/open-a-tab/).
 
 {{< screenshot src="workspace-launcher" alt="Launcher com o título Start Working, os botões para a máquina, a pasta e Scratch, uma mensagem para o agente e uma observação de que a primeira aba é aberta em um novo workspace" caption="A primeira aba é aberta em um novo workspace." >}}
@@ -31,14 +31,14 @@ Para mudar o título, clique duas vezes nele. Uma das suas máquinas precisa est
 O menu **`⋯`** ao lado de **Workspaces** oferece outras formas de começar:
 
 - **Em um repositório:** Escolha um repositório em **New Workspace In**. O launcher já começa nessa pasta, com o último [modo do Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que você usou nela. O menu lista até oito repositórios usados pelas suas abas abertas.
-- **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O botão com a caixa ao lado de **In Progress** faz o mesmo que **New Scratch Agent**. Em uma barra lateral larga, como no celular, esse botão mostra **+ Scratch**.
+- **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O botão com o ícone de caixa ao lado de **Workspaces** faz o mesmo que **New Scratch Agent**. Quando a barra lateral é larga, esse botão mostra **Scratch**.
 - **Em um horário programado ou por uma verificação:** Escolha **New Automation…** para criar uma [automação](/docs/automations/) com workspace próprio.
 
 {{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositórios em New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab e Memory…" caption="Este é o menu ao lado de Workspaces." >}}
 
 ## Navegar na barra lateral {#find-your-way-in-the-sidebar}
 
-A barra lateral mostra os seus workspaces fixados em **Pinned** e os outros em **In Progress**. Abaixo de cada workspace, ela agrupa as abas por local:
+A barra lateral mostra primeiro os workspaces fixados, em **Pinned**. Uma linha separa esse grupo dos demais workspaces. Abaixo de cada workspace, a barra lateral agrupa as abas por local:
 
 - Um **checkout** é uma cópia de trabalho de um repositório. A linha dele mostra o repositório e o branch, como `payments-api · main`.
 - Uma **pasta** sem Git mostra o próprio caminho.
