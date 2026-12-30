@@ -95,7 +95,10 @@ func (svc *Service) handleFailoverAgent(ctx context.Context, caller channel.Call
 			return
 		}
 	} else {
-		if source.ClosedAt.Valid || source.ParentAgentID.Valid || source.WorkspaceArchived || source.AgentProvider == req.GetTargetProvider() {
+		if refuseArchivedWrite(sender, v1.Scope_SCOPE_AGENT_WRITE, source.WorkspaceArchived, "agent") {
+			return
+		}
+		if source.ClosedAt.Valid || source.ParentAgentID.Valid || source.AgentProvider == req.GetTargetProvider() {
 			sendFailedPrecondition(sender, "choose a different provider for a live root agent in an active workspace")
 			return
 		}
@@ -190,7 +193,10 @@ func (svc *Service) admitAgentFailover(ctx context.Context, caller channel.Calle
 	if err != nil {
 		return db.AgentFailover{}, err
 	}
-	if fresh.ClosedAt.Valid || fresh.WorkspaceArchived || fresh.ReplacedByAgentID != "" {
+	if fresh.WorkspaceArchived {
+		return db.AgentFailover{}, errors.New("agent belongs to an archived workspace")
+	}
+	if fresh.ClosedAt.Valid || fresh.ReplacedByAgentID != "" {
 		return db.AgentFailover{}, errors.New("the source agent is no longer available")
 	}
 	source = fresh

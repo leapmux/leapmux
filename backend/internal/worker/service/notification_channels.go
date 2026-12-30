@@ -915,6 +915,9 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 	if err != nil {
 		return nil, codes.Internal, errors.New("could not load the agent for this action")
 	}
+	if dbAgent.WorkspaceArchived {
+		return nil, codes.FailedPrecondition, errors.New("agent belongs to an archived workspace")
+	}
 	// If this exact claim already has a durable answer record (for example, a duplicate click
 	// or retry after a lost reply), return its recorded state without issuing a second decision.
 	if existing, answerErr := svc.Queries.GetControlResponseAnswer(ctx, db.GetControlResponseAnswerParams{
@@ -966,6 +969,19 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 		if verifyErr != nil {
 			admitCode = code
 			return verifyErr
+		}
+		freshAgent, agentErr := svc.getAgentByID(admitCtx, dbAgent.ID)
+		if errors.Is(agentErr, sql.ErrNoRows) {
+			admitCode = codes.NotFound
+			return errors.New("the agent for this action no longer exists")
+		}
+		if agentErr != nil {
+			admitCode = codes.Internal
+			return errors.New("could not load the agent for this action")
+		}
+		if freshAgent.WorkspaceArchived {
+			admitCode = codes.FailedPrecondition
+			return errors.New("agent belongs to an archived workspace")
 		}
 		return nil
 	})

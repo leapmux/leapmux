@@ -425,6 +425,69 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// Agent failover, webhook, browser profile, and notification tables.
+	require.NoError(t, queries.CreateAgentFailover(ctx, gendb.CreateAgentFailoverParams{
+		ID: "failover-1", RequestID: "req-failover-1", OwnerUserID: "user", WorkerID: "worker-1",
+		HubAuthorityID: "hub-auth-1", OldAgentID: "agent-1", NewAgentID: "agent-2",
+		TargetProvider: int64(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX), State: failoverPending, RequestPayload: []byte{},
+	}))
+	_, err = queries.UpdateAgentFailoverState(ctx, gendb.UpdateAgentFailoverStateParams{
+		NextState: failoverStarted, ErrorText: "", ID: "failover-1", PreviousState: failoverPending,
+	})
+	require.NoError(t, err)
+	require.NoError(t, queries.UpsertAutomationWebhookSecret(ctx, gendb.UpsertAutomationWebhookSecretParams{
+		AutomationID: "automation", EventID: "webhook", SecretBytes: []byte("0123456789abcdef"),
+	}))
+	require.NoError(t, queries.UpsertAutomationWebhookSecret(ctx, gendb.UpsertAutomationWebhookSecretParams{
+		AutomationID: "automation", EventID: "webhook", SecretBytes: []byte("fedcba9876543210"),
+	}))
+	require.NoError(t, queries.InsertAutomationWebhookDelivery(ctx, gendb.InsertAutomationWebhookDeliveryParams{
+		ID: "deliv-1", AutomationID: "automation", EventID: "webhook", DeliveryKey: "key-1",
+		Mode:   leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_DOORBELL,
+		Status: leapmuxv1.AutomationWebhookDeliveryStatus_AUTOMATION_WEBHOOK_DELIVERY_STATUS_STARTED,
+		Detail: "", RunID: "run-of-user", ReceivedAt: at,
+	}))
+	_, err = queries.InsertAutomationMailboxReceipt(ctx, gendb.InsertAutomationMailboxReceiptParams{
+		MailboxID: "mbx-1", ExpiresAt: at,
+	})
+	require.NoError(t, err)
+	profile, err := queries.InsertBrowserProfile(ctx, gendb.InsertBrowserProfileParams{
+		ID: "profile-1", OwnerUserID: "user", Name: "Work",
+	})
+	require.NoError(t, err)
+	_, err = queries.RenameBrowserProfile(ctx, gendb.RenameBrowserProfileParams{
+		Name: "Work Renamed", OwnerUserID: "user", ID: profile.ID,
+	})
+	require.NoError(t, err)
+	require.NoError(t, queries.InsertWebPushVapidKey(ctx, gendb.InsertWebPushVapidKeyParams{
+		PublicKey: make([]byte, 65), PrivateKey: make([]byte, 32), Subject: "mailto:test@example.com",
+	}))
+	sub, err := queries.UpsertWebPushSubscription(ctx, gendb.UpsertWebPushSubscriptionParams{
+		ID: "sub-1", OwnerUserID: "user", Endpoint: "https://push.example.test/1",
+		P256dh: make([]byte, 65), Auth: make([]byte, 16), Label: "Laptop", UserAgent: "Test",
+	})
+	require.NoError(t, err)
+	_, err = queries.UpdateWebPushSubscriptionDelivery(ctx, gendb.UpdateWebPushSubscriptionDeliveryParams{
+		LastSentAt: sqltime.SQLiteNullTimeOf(now), LastError: "",
+		OwnerUserID: "user", ID: sub.ID, P256dh: sub.P256dh, Auth: sub.Auth,
+	})
+	require.NoError(t, err)
+	require.NoError(t, queries.SetMessagingChannelRuntimeStatus(ctx, gendb.SetMessagingChannelRuntimeStatusParams{
+		ChannelID: "chan-1", LastError: "", ConnectedAt: sqltime.SQLiteNullTimeOf(now),
+	}))
+	require.NoError(t, queries.SetMessagingChannelRuntimeOffset(ctx, gendb.SetMessagingChannelRuntimeOffsetParams{
+		ChannelID: "chan-1", TelegramOffset: 10,
+	}))
+	require.NoError(t, queries.InsertMessagingActionToken(ctx, gendb.InsertMessagingActionTokenParams{
+		Token: "tok-1", ChannelID: "chan-1", AgentID: "agent-1", RequestID: "req-1",
+		ClaimToken: "claim-1", Action: "approve", OptionValue: "", ExpiresAt: at,
+	}))
+	_, err = queries.InsertMessagingSentCard(ctx, gendb.InsertMessagingSentCardParams{
+		ChannelID: "chan-1", AgentID: "agent-1", RequestID: "req-1",
+		ClaimToken: "claim-1", ExternalChannelID: "ext-chan", ExternalMessageID: "ext-msg",
+	})
+	require.NoError(t, err)
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

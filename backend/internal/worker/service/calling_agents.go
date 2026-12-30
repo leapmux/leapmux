@@ -150,20 +150,20 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure:                msgAutomationNotice,
 	leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure:              msgAutomationSettings,
 	leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure:         "only the Worker owner can change a webhook signing secret",
-	leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:                   browserProfileOwnerRequired,
-	leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:                  browserProfileOwnerRequired,
-	leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:                  browserProfileOwnerRequired,
-	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:                  browserProfileOwnerRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure:        notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure:          notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure:  notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure: notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure:   notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure:     notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure:    notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure:    notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    notificationAdminRequired,
-	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      notificationAdminRequired,
+	leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:                   msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:                  msgBrowserProfileByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure:        msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure:          msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure:  msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure: msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure:   msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure:     msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      msgNotificationSettingsByAgent,
 }
 
 // agentRules states the rule of every other procedure that can change an agent, a terminal, the shared
@@ -345,9 +345,11 @@ const (
 	msgRenameWorkspace        = "a process in a LeapMux tab cannot rename a workspace"
 	msgDeleteScratchFolder    = "an agent cannot delete a scratch folder; ask the user to delete it"
 
-	msgAutomationNotice   = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
-	msgAutomationSettings = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"
-	msgMemoryNotice       = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"
+	msgAutomationNotice            = "an agent cannot hide from the user what an Automation did or what an agent changed; ask the user"
+	msgAutomationSettings          = "an agent cannot change how many runs of an Automation this machine keeps; ask the user"
+	msgMemoryNotice                = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"
+	msgBrowserProfileByAgent       = "an agent cannot manage browser profiles; ask the user"
+	msgNotificationSettingsByAgent = "an agent cannot manage notification settings; ask the user"
 )
 
 // changesOnlyModelOrEffort reports whether settings leaves every permission and the role alone. An agent

@@ -465,6 +465,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		Color:                 leapmuxv1.WorkerColor_WORKER_COLOR_BLUE,
 		ControlCLI:            "/usr/local/bin/leapmux",
 		HubEndpoint:           hubEndpoint,
+		HubAuthorityID:        "hub-auth-1",
 		EncryptionMode:        "classic",
 		SshEnabled:            true,
 		SshAuthBroker:         newRecordingServiceAuthBroker(),
@@ -483,6 +484,9 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		PublishTab:            fixturePublishTab,
 		ResolveTabPublication: fixtureResolveTabPublication,
 		CancelTabPublication:  fixtureCancelTabPublication,
+		ReplacePublishedTab: func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+			return &leapmuxv1.ReplacePublishedTabResponse{}, nil
+		},
 		ReserveCheckoutPin: func(context.Context) (*leapmuxv1.ReserveCheckoutPinResponse, error) {
 			return &leapmuxv1.ReserveCheckoutPinResponse{OwnerUserId: "user-1"}, nil
 		},
@@ -542,6 +546,8 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, setupAccount, actualAccount)
 	assert.Equal(t, "/opt/leapmux/bin/leapmux", svc.SetupCommandSource)
 	assert.Same(t, hubEndpoint, svc.HubEndpoint)
+	assert.Equal(t, "hub-auth-1", svc.HubAuthorityID)
+	assert.NotNil(t, svc.ReplacePublishedTab)
 	assert.Equal(t, "classic", svc.EncryptionMode)
 	assert.True(t, svc.SshEnabled)
 	assert.True(t, svc.WorkerControl.SshManaged)
@@ -702,10 +708,13 @@ func newMinimalService(t *testing.T, sqlDB *sql.DB) *Service {
 		PublishTab:            fixturePublishTab,
 		ResolveTabPublication: fixtureResolveTabPublication,
 		CancelTabPublication:  fixtureCancelTabPublication,
-		DB:                    sqlDB,
-		Channels:              channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
-		Send:                  func(*leapmuxv1.ConnectRequest) error { return nil },
-		Agents:                agent.NewManager(testRegistry, nil),
+		ReplacePublishedTab: func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+			return &leapmuxv1.ReplacePublishedTabResponse{}, nil
+		},
+		DB:       sqlDB,
+		Channels: channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
+		Send:     func(*leapmuxv1.ConnectRequest) error { return nil },
+		Agents:   agent.NewManager(testRegistry, nil),
 	})
 }
 

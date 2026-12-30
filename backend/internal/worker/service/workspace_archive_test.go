@@ -675,12 +675,14 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 
 	ctx := context.Background()
 	svc, dispatcher, _ := setupTestService(t)
+	configureFailoverAccessTest(t, svc)
 	const agentID = "archived-agent"
 	const terminalID = "archived-terminal"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: agentID, WorkingDir: t.TempDir(), Title: "before",
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
+	seedSideQuestionCreation(t, svc, agentID, testTabOwner.String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
 		ID: terminalID, WorkingDir: t.TempDir(), Title: "before",
 		Shell: testutil.TestShell(), Cols: 80, Rows: 24, Screen: []byte{},
@@ -701,10 +703,13 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	browserBeforeDisabled, err := svc.TabPayloads.Get(ctx, testTabOwner.String(), browserTabID)
 	require.NoError(t, err)
 
+	liveDirectOwner := directOwnerCaller(t, "agent:write file:read")
 	refused := []struct {
 		method string
 		req    proto.Message
 	}{
+		{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, &leapmuxv1.FailoverAgentRequest{AgentId: agentID, RequestId: "failover-archived", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}},
+		{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, &leapmuxv1.AskSideQuestionRequest{AgentId: agentID, Question: "what changed?"}},
 		{leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{AgentId: agentID, Title: "after"}},
 		{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}},
 		{leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, &leapmuxv1.RestartAgentRequest{AgentId: agentID}},
@@ -755,11 +760,16 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	for _, tc := range refused {
 		t.Run(tc.method, func(t *testing.T) {
 			w := newTestWriter()
-			dispatch(dispatcher, tc.method, tc.req, w)
-			require.Len(t, w.errors, 1, "%s must answer an error while archived", tc.method)
-			assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code,
+			if tc.method == leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure {
+				dispatchWithCaller(dispatcher, liveDirectOwner, tc.method, tc.req, w)
+			} else {
+				dispatch(dispatcher, tc.method, tc.req, w)
+			}
+			rejections := w.rejections()
+			require.Len(t, rejections, 1, "%s must answer an error while archived", tc.method)
+			assert.Equal(t, int32(codes.FailedPrecondition), rejections[0].code,
 				"%s must name the archive as the reason, not fail for some other cause", tc.method)
-			assert.Contains(t, w.errors[0].message, "archived workspace", "%s must state the archive as the reason", tc.method)
+			assert.Contains(t, rejections[0].message, "archived workspace", "%s must state the archive as the reason", tc.method)
 		})
 	}
 
@@ -814,33 +824,37 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	// methods register through registerOwnerGuarded for that reason, not through
 	// the agent/terminal guards.
 	unguarded := map[string]string{
-		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                    "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure: "refreshes Worker-wide provider option catalogs, not a tab or workspace",
-		leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure:        "diagnoses Worker-wide agent installation and startup, not a tab or workspace",
-		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:              "creates a tab, so it addresses no archived one",
-		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:              "addresses the workspace, not one tab",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:          "configures Worker-wide agent skills, not a tab or workspace",
-		leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure:  "the owner controls the shared gateway on this Worker",
-		leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure:        "the owner controls the shared gateway on this Worker",
-		leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure:                "renames the Worker itself, not a tab or workspace",
-		leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure:      "configures the Worker's icon and color, not a tab or workspace",
-		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:           "TestArtifactPublicationRefusesAnArchivedTurn checks the scoped IPC caller at commit",
-		leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure:      "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure:       "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure:         "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure:       "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure:  "TestArtifactGroupArchiveBoundariesOfEachRPC checks the scoped IPC caller before start, append, or cancel",
-		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:         "derives snapshots from saved history while leaving the archived transcript intact",
-		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure:    "buffers a discovery request in memory",
-		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:      "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:              "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:            "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure: "TestUpdateArtifactTabRevisionValidationAndAuthorizationGuards checks the tab and source archive state in the write transaction",
-		leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure:          "configures Worker-wide usage retention and local history scan consent, not a tab or workspace",
-		leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:      "configures Worker-wide model pricing overrides, not a tab or workspace",
-		leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:         "refreshes Worker-wide provider quota snapshots, not a tab or workspace",
-		leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure:        "refreshes the Worker-wide model catalog, not a tab or workspace",
-		leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure:          "configures account-wide launch defaults, not a tab or workspace",
+		leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                            "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure:         "refreshes Worker-wide provider option catalogs, not a tab or workspace",
+		leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure:                "diagnoses Worker-wide agent installation and startup, not a tab or workspace",
+		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:                      "creates a tab, so it addresses no archived one",
+		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:                      "addresses the workspace, not one tab",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:                  "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure:          "the owner controls the shared gateway on this Worker",
+		leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure:                "the owner controls the shared gateway on this Worker",
+		leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure:                        "renames the Worker itself, not a tab or workspace",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure:              "configures the Worker's icon and color, not a tab or workspace",
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:                   "TestArtifactPublicationRefusesAnArchivedTurn checks the scoped IPC caller at commit",
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure:              "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure:               "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure:                 "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure:               "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure:          "TestArtifactGroupArchiveBoundariesOfEachRPC checks the scoped IPC caller before start, append, or cancel",
+		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:                 "derives snapshots from saved history while leaving the archived transcript intact",
+		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure:            "buffers a discovery request in memory",
+		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:              "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:                      "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:                    "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
+		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure:         "TestUpdateArtifactTabRevisionValidationAndAuthorizationGuards checks the tab and source archive state in the write transaction",
+		leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure:                  "configures Worker-wide usage retention and local history scan consent, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:              "configures Worker-wide model pricing overrides, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:                 "refreshes Worker-wide provider quota snapshots, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure:                "refreshes the Worker-wide model catalog, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure:                  "configures account-wide launch defaults, not a tab or workspace",
+		leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:               "configures Worker-wide browser profiles, not a tab or workspace",
+		leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:               "configures Worker-wide browser profiles, not a tab or workspace",
+		leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:               "configures Worker-wide browser profiles, not a tab or workspace",
+		leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: "TestNotificationChannel_ResolveMessagingActionRefusesArchivedWorkspace checks the target agent archive state after authenticating the listener relay and action token",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {

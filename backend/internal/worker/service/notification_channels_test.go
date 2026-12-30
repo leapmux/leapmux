@@ -750,6 +750,77 @@ func TestNotificationChannel_ResolveMessagingActionPreAdmissionRefusal(t *testin
 	assert.True(t, messaging.IsRefusal(err), "expected messaging.Refusal, got %v", err)
 }
 
+func TestNotificationChannel_ResolveMessagingActionRefusesArchivedWorkspace(t *testing.T) {
+	t.Parallel()
+	f := setupAccountStoreService(t)
+	hub := &fakeMessagingHub{}
+	f.svc.ConfigureNotifications(t.Context(), hub, nil)
+	t.Cleanup(func() { f.svc.Notifications.Close() })
+
+	owner := userid.MustNew("user-1")
+	admin := liveDirectAdminCaller(t, owner, authscope.UnscopedGrant())
+	createW := dispatchNotificationRPC(t, f.d, admin, leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure, &leapmuxv1.CreateMessagingChannelRequest{
+		Kind: leapmuxv1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_TELEGRAM,
+		Settings: &leapmuxv1.MessagingChannelSettings{
+			DisplayName:     "Ops Bot",
+			Enabled:         true,
+			TargetChannelId: "84729103",
+			AllowedUserIds:  []string{"42"},
+			BotToken:        "12345:telegram-bot-secret",
+		},
+	})
+	require.Empty(t, createW.rejections())
+	var created leapmuxv1.CreateMessagingChannelResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &created))
+	channelID := created.GetChannel().GetId()
+
+	const agentID = "agent-archived-msg-1"
+	const requestID = "req-1"
+	const claimToken = "claim-1"
+	seedAgent(t, f.svc, agentID)
+	payload := `{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}`
+	createTestControlRequest(t, t.Context(), f.svc.Output, testControlRequestParams{
+		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken, Payload: []byte(payload),
+	})
+	const actionToken = "act_01234567_archivedtoken012345678"
+	require.NoError(t, f.svc.Queries.InsertMessagingActionToken(t.Context(), db.InsertMessagingActionTokenParams{
+		Token: actionToken, ChannelID: channelID, AgentID: agentID, RequestID: requestID,
+		ClaimToken: claimToken, Action: "approve", OptionValue: "", ExpiresAt: sqltime.NewSQLiteTime(f.svc.Clock.Now().Add(time.Hour)),
+	}))
+	_, err := f.svc.ApplyTabArchiveState(t.Context(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, owner, []*leapmuxv1.TabIdent{
+		{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID},
+	})
+	require.NoError(t, err)
+
+	hub.setLease("listener-worker", "lease-1", 1)
+	relayCaller := channel.Caller{
+		UserID:        owner,
+		Scopes:        authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_WRITE),
+		Origin:        channel.CallerOriginRelay,
+		RelayWorkerID: "listener-worker",
+	}
+	req := &leapmuxv1.ResolveMessagingActionRequest{
+		Token: actionToken, ChannelId: channelID, ExternalUserId: "42", ExternalDestinationId: "84729103",
+		ConfigRevision: 1, LeaseId: "lease-1",
+	}
+	resW := dispatchNotificationRPC(t, f.d, relayCaller, leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure, req)
+	require.Len(t, resW.rejections(), 1, "archived workspace must refuse messaging actions")
+	assert.Equal(t, int32(codes.FailedPrecondition), resW.rejections()[0].code)
+	assert.Contains(t, resW.rejections()[0].message, "archived workspace")
+
+	hub.setLease(f.svc.WorkerID, "lease-local", 1)
+	localReq := proto.CloneOf(req)
+	localReq.LeaseId = "lease-local"
+	_, err = f.svc.ResolveLocalMessagingAction(t.Context(), localReq)
+	require.Error(t, err)
+	assert.True(t, messaging.IsRefusal(err), "expected messaging.Refusal, got %v", err)
+
+	_, answerErr := f.svc.Queries.GetControlResponseAnswer(t.Context(), db.GetControlResponseAnswerParams{
+		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken,
+	})
+	assert.ErrorIs(t, answerErr, sql.ErrNoRows)
+}
+
 func TestNotificationChannel_ResolveMessagingActionConflictingSecondClickSetsAnsweredBefore(t *testing.T) {
 	t.Parallel()
 	f := setupAccountStoreService(t)

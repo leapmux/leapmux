@@ -56,7 +56,10 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 		sendInternalError(sender, "could not resolve the agent")
 		return
 	}
-	if row.ClosedAt.Valid || row.WorkspaceArchived || row.WorkingDir == "" {
+	if refuseArchivedWrite(sender, v1.Scope_SCOPE_AGENT_WRITE, row.WorkspaceArchived, "agent") {
+		return
+	}
+	if row.ClosedAt.Valid || row.WorkingDir == "" {
 		sendFailedPrecondition(sender, "the selected agent cannot start a side question")
 		return
 	}

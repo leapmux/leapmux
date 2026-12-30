@@ -1638,6 +1638,12 @@ func TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape(t *testing.T)
 	// 0xff starts a varint and never ends it, so no message decodes it.
 	undecodable := []byte{0xff}
 	owner := channel.LocalAgentCaller(userid.MustNew("user-1"))
+	listenerRelay := channel.Caller{
+		UserID:        userid.MustNew("user-1"),
+		Scopes:        authscope.UnscopedGrant(),
+		Origin:        channel.CallerOriginRelay,
+		RelayWorkerID: "listener-worker",
+	}
 	for _, method := range streaming {
 		t.Run(method, func(t *testing.T) {
 			w := newTestWriter()
@@ -1654,7 +1660,12 @@ func TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape(t *testing.T)
 	for _, method := range unary {
 		t.Run(method, func(t *testing.T) {
 			w := newTestWriter()
-			dispatchTestRequest(d, context.Background(), owner, &leapmuxv1.InnerRpcRequest{Method: method, Payload: undecodable}, w)
+			caller := owner
+			// ResolveMessagingAction checks the authenticated listener relay origin before decoding.
+			if method == leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure {
+				caller = listenerRelay
+			}
+			dispatchTestRequest(d, context.Background(), caller, &leapmuxv1.InnerRpcRequest{Method: method, Payload: undecodable}, w)
 			assert.Empty(t, w.streamsSnapshot(), "a unary method must not refuse with a stream frame")
 			assert.Empty(t, w.responses, "a refused call must return no data")
 			require.Len(t, w.errors, 1, "the refusal must arrive as exactly one unary error")
