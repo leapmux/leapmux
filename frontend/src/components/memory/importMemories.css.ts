@@ -53,6 +53,19 @@ export const unusable = style({
   opacity: 0.6,
 })
 
+export const selection = style({
+  display: 'grid',
+  gridColumn: '1 / 3',
+  gridTemplateColumns: 'subgrid',
+  minWidth: 0,
+})
+
+export const firstLine = style({
+  display: 'flex',
+  alignItems: 'center',
+  height: '1lh',
+})
+
 export const main = style({
   minWidth: 0,
 })

@@ -395,30 +395,34 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     ].filter(Boolean).join(' · ')
     return (
       <li class={styles.row} classList={{ [styles.unusable]: !usable(item()) && item().state !== TOO_LONG }} data-memory-import={item().itemId}>
-        <input
-          type="checkbox"
-          aria-label={`Import “${itemTitle(item())}”`}
-          checked={choice().selected && usable(item())}
-          disabled={!usable(item()) || busy()}
-          onChange={e => choose([item()], { selected: e.currentTarget.checked })}
-        />
-        <div class={styles.main}>
-          <Show when={canOpen()} fallback={<span class={styles.plainTitle}>{itemTitle(item())}</span>}>
-            <button type="button" class={styles.title} aria-expanded={isOpen()} onClick={() => setOpenRow(isOpen() ? undefined : item().itemId)}>{itemTitle(item())}</button>
-          </Show>
-          <div class={source}>
-            <Show
-              when={item().state !== UNREADABLE}
-              fallback={fromFile()
-                ? 'LeapMux cannot read this item.'
-                : 'LeapMux cannot read this note.'}
-            >
-              <Show when={item().modifiedAt}>
-                {time => <RelativeTime class={age} timestamp={timestampDate(time()).toISOString()} suffix=" ago" />}
-              </Show>
-              <Show when={item().modifiedAt && details() !== ''}><span>·</span></Show>
-              <span>{details()}</span>
+        <div class={styles.selection}>
+          <span class={styles.firstLine}>
+            <input
+              type="checkbox"
+              aria-label={`Import “${itemTitle(item())}”`}
+              checked={choice().selected && usable(item())}
+              disabled={!usable(item()) || busy()}
+              onChange={e => choose([item()], { selected: e.currentTarget.checked })}
+            />
+          </span>
+          <div class={styles.main}>
+            <Show when={canOpen()} fallback={<span class={styles.plainTitle}>{itemTitle(item())}</span>}>
+              <button type="button" class={styles.title} aria-expanded={isOpen()} onClick={() => setOpenRow(isOpen() ? undefined : item().itemId)}>{itemTitle(item())}</button>
             </Show>
+            <div class={source}>
+              <Show
+                when={item().state !== UNREADABLE}
+                fallback={fromFile()
+                  ? 'LeapMux cannot read this item.'
+                  : 'LeapMux cannot read this note.'}
+              >
+                <Show when={item().modifiedAt}>
+                  {time => <RelativeTime class={age} timestamp={timestampDate(time()).toISOString()} suffix=" ago" />}
+                </Show>
+                <Show when={item().modifiedAt && details() !== ''}><span>·</span></Show>
+                <span>{details()}</span>
+              </Show>
+            </div>
           </div>
         </div>
         <span>
@@ -480,18 +484,22 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     return (
       <section aria-label={list.group.name}>
         <div class={`${styles.row} ${styles.groupRow}`}>
-          <TriStateCheckbox
-            aria-label={`Import everything of ${list.group.name}`}
-            state={chosen() === 0
-              ? 'none'
-              : chosen() === selectable().length ? 'all' : 'some'}
-            disabled={selectable().length === 0 || busy()}
-            onChange={selected => choose(selectable(), { selected })}
-          />
-          <div class={styles.main}>
-            <span class={styles.name}>{list.group.name}</span>
-            {' '}
-            <span class={memoryStyles.muted}>{list.group.about ?? `${chosen()} of ${list.group.items.length} selected`}</span>
+          <div class={styles.selection}>
+            <span class={styles.firstLine}>
+              <TriStateCheckbox
+                aria-label={`Import everything of ${list.group.name}`}
+                state={chosen() === 0
+                  ? 'none'
+                  : chosen() === selectable().length ? 'all' : 'some'}
+                disabled={selectable().length === 0 || busy()}
+                onChange={selected => choose(selectable(), { selected })}
+              />
+            </span>
+            <div class={styles.main}>
+              <span class={styles.name}>{list.group.name}</span>
+              {' '}
+              <span class={memoryStyles.muted}>{list.group.about ?? `${chosen()} of ${list.group.items.length} selected`}</span>
+            </div>
           </div>
           <span />
           <Show when={!fromFile() && withLevel().length > 0} fallback={<span class={styles.level} />}>

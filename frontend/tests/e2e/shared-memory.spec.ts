@@ -375,7 +375,8 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
     // says where the programs keep their notes.
     write(agentEnv.XDG_DATA_HOME, 'muse/memory/personal/dates.md', '---\ndescription: Dates\n---\n\nWrite a date as 2026-12-26.\n')
     write(agentEnv.CODEX_HOME, 'memories/MEMORY.md', '# Task Group: Retry tests\n\napplies_to: cwd=/nowhere\n\nThe retry tests use a fake clock.\n')
-    const notes = ['The user prefers small commits.', ...Array.from({ length: 36 }, (_, i) => `Run test number ${i + 1} before each push.`)]
+    const wrapped = 'Run the integration tests for the database before every change to the payment service.'
+    const notes = ['The user prefers small commits.', wrapped, ...Array.from({ length: 36 }, (_, i) => `Run test number ${i + 1} before each push.`)]
     write(agentEnv.HERMES_HOME, 'memories/USER.md', notes.join('\n§\n'))
     write(agentEnv.HOME, join('.omp/profiles', OH_MY_PI_PROFILE, 'agent/memories/--nowhere--/learned.md'), '- Generate the mocks again after a change of an interface. _(context: a test failed)_\n')
     write(agentEnv.GROK_HOME, 'memory-v2/global/observations/_inbox/one.md', '---\nschema_version: 7\n---\n\n# Unknown\n\nText.\n')
@@ -404,6 +405,19 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
       const top = await submit.evaluate(button => button.getBoundingClientRect().top)
       const list = dialog.locator(':scope > div > section')
       await expect(list).toHaveCSS('overflow-y', 'auto')
+      const offsets = await dialog.getByRole('checkbox').evaluateAll(boxes => boxes.map((box) => {
+        const item = box.closest('[data-memory-import]')
+        const title = item
+          ? item.querySelector('button[aria-expanded]')!
+          : box.closest('section[aria-label]')!.querySelector('span:not(:empty):not(:has(input))')!
+        const range = document.createRange()
+        range.selectNodeContents(title)
+        const line = range.getClientRects()[0]!
+        const rect = box.getBoundingClientRect()
+        return Math.abs(rect.top + rect.height / 2 - line.top - line.height / 2)
+      }))
+      expect(Math.max(...offsets), `checkbox offset at ${width}px`).toBeLessThanOrEqual(2)
+      await test.info().attach(`memory-first-line-${width}`, { body: await dialog.screenshot(), contentType: 'image/png' })
       const last = note('Run test number 36 before each push.')
       await last.scrollIntoViewIfNeeded()
       await expect(last).toBeInViewport({ ratio: 1 })
