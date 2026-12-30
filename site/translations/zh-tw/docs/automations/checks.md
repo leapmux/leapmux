@@ -3,7 +3,7 @@ title: "檢查與條件"
 description: "撰寫自動化的檢查命令與 Only if 條件：結束代碼、shell、YAML 格式、輸出限制與經測試的範例。"
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 **檢查**會定期輪詢系統，並在發現問題時啟動執行。**Only if** 條件會在每次排程執行或檢查觸發的執行之前執行，並決定是否可以啟動執行。本頁說明兩者的結束代碼、shell、限制與經測試的命令。
@@ -20,6 +20,8 @@ source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
 | `126` 以上 | 錯誤。連續發生 3 次錯誤會提醒您，同時該檢查維持原定間隔。 | 錯誤。不會啟動執行，且 LeapMux 會立即提醒您，不會暫停該自動化。 |
 
 在檢查中，遇到傳輸失敗或缺少登入狀態時，請以 `126` 而非 `1` 結束。LeapMux 便會略過此次執行，而不會在每個間隔啟動代理程式，並在連續發生 3 次錯誤後於 **Tabs That Need You** 中顯示提醒。在 **Only if** 條件中，發生錯誤時請以 `2` 結束，讓 LeapMux 立即顯示提醒而不暫停該自動化，避免將錯誤誤判為「無須處理」。
+
+當檢查觸發的執行正在運作時，LeapMux 會暫緩該檢查，不會依原定間隔執行，並在該次執行結束後等待 30 分鐘才再次檢查。若要了解檢查如何與其他事件及共用資料夾互動，請參閱[重疊執行](/docs/automations/runs/#overlapping-runs)。
 
 ## LeapMux 如何執行命令 {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## 相關頁面 {#related}
 
 - [建立自動化](/docs/automations/create-an-automation/)：組合事件、隨機延遲與條件。
-- [執行、清理與代理程式的變更](/docs/automations/runs/)：了解連續失敗或未解決的執行在什麼時候會暫停自動化或檢查事件。
+- [執行、清理與代理程式的變更](/docs/automations/runs/)：了解重疊執行的運作方式，以及連續失敗或未解決的執行在什麼時候會暫停自動化或檢查事件。
 - [信任模型](/docs/security/trust-model/)：檢查命令與檢查輸出的安全性限制。

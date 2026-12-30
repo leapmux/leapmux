@@ -3,7 +3,7 @@ title: "Execuções, limpeza e alterações feitas por agentes"
 description: "Como funcionam as execuções de automação: limites de tempo, notificações, limpeza de worktrees e branches, confiança em pastas e restauração de alterações."
 type: docs
 weight: 3
-source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
+source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
 ---
 
 Cada vez que uma automação começa, o LeapMux abre uma execução no workspace dessa automação. Esta página explica o que pertence a uma execução, como a limpeza trata os arquivos e branches dela, como funcionam as notificações e como revisar ou desfazer alterações feitas por um agente em uma automação.
@@ -29,9 +29,23 @@ Uma execução é dona da própria aba de agente principal e de cada aba de agen
 - **Limite de tempo:** **A run stops after** limita por quanto tempo uma execução trabalha. O temporizador pausa enquanto a execução aguarda a sua resposta a uma solicitação de aprovação ou a uma pergunta. Se você pausar manualmente a fila do agente, o temporizador continua rodando.
 - **Depois que uma execução termina:** Uma execução concluída mantém o programa do agente aberto até o limite de tempo expirar, para que você possa consultar o estado dela ou continuá-la. Depois do limite de tempo, o LeapMux encerra o programa.
 - **Alarmes dentro de uma execução:** Se um agente agendar uma etapa futura com o próprio alarme interno ou com uma espera em segundo plano, esse alarme roda dentro do processo do agente e desaparece quando a execução para ao atingir o limite de tempo. Em vez disso, use `leapmux agent send <agent> "<message>" --at <time>`: o LeapMux armazena mensagens agendadas na fila e considera uma mensagem agendada pendente como trabalho ativo da execução.
-- **Assumir uma execução:** Quando você envia uma mensagem ao agente de uma execução, o LeapMux encerra o limite de tempo da execução e a deixa fora da limpeza automática. Se você continuou uma execução em andamento, ela impede o início de novas execuções da mesma automação até terminar.
+- **Assumir uma execução:** Quando você envia uma mensagem ao agente de uma execução, o LeapMux encerra o limite de tempo da execução e a deixa fora da limpeza automática. Enquanto estiver em execução, essa execução segue as [regras de execuções sobrepostas](#overlapping-runs) abaixo.
 - **Mensagens de outro agente:** Uma mensagem que outro agente envia para uma execução encerrada aguarda na fila até você retomá-la, porque somente você pode continuar uma execução encerrada.
 - **Fixar uma aba:** Escolher **Pin Tab** em uma aba de execução protege essa execução contra a limpeza automática.
+
+## Execuções sobrepostas {#overlapping-runs}
+
+O que acontece enquanto uma execução já está em andamento depende do que tenta iniciar em seguida e de as execuções compartilharem ou não uma pasta:
+
+| O que tenta iniciar | Mesmo evento ou execução manual | Outro evento ou execução manual, pasta compartilhada | Outro evento ou execução manual, **Create New Worktree** ou **Scratch** |
+| --- | --- | --- | --- |
+| Verificação | Aguarda até a execução terminar e depois espera 30 minutos | Aguarda e depois roda imediatamente após o término da execução | Continua rodando no próprio intervalo |
+| Agendamento de horário | Registra **Skipped** e avança para o próximo horário planejado | Registra **Skipped** e avança para o próximo horário planejado | Inicia a própria execução em paralelo |
+| **Run Now** | Recusa iniciar uma segunda execução manual | Recusa iniciar | Inicia uma execução manual em paralelo |
+| **Run Now with Text…** | Coloca o seu texto na fila para a execução manual em execução | Recusa iniciar | Inicia uma execução manual em paralelo |
+
+- **Pastas compartilhadas:** As execuções compartilham uma pasta em todos os modos, exceto **Create New Worktree** e **Scratch** — isso inclui **Use Current State**, **Create New Branch**, **Switch to Branch**, **Use Existing Worktree** e qualquer pasta sem Git. Apenas uma execução roda por vez em uma pasta compartilhada.
+- **Execuções concluídas com o programa do agente aberto:** Depois que uma execução termina, ela deixa de bloquear novas execuções enquanto o programa do agente permanece aberto até o limite de tempo. Antes que a próxima execução comece para o mesmo evento ou execução manual, ou para qualquer execução em uma pasta compartilhada, o LeapMux encerra primeiro esse programa aberto.
 
 ## Notificações e atenção {#notifications-and-attention}
 

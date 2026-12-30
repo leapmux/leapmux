@@ -42,6 +42,8 @@ An Automation can have more than one event under **Starts on**, and it can also 
 | Start when any one of several events fires (**OR**) | Add several events under **Starts on**. Each event starts its own run. |
 | Start only when two checks or conditions are both true (**AND**) | Combine them with `&&` in one check command or in **Only if**. |
 
+With **Create New Worktree** or **Scratch**, separate events of the same Automation can run in parallel, while a single event never overlaps itself. In a shared folder, only one run works at a time. See [Overlapping runs](/docs/automations/runs/#overlapping-runs) for how checks, schedules, and **Run Now** behave while a run is working.
+
 ### Spread runs with Start (random delay)
 
 In a time event, **Start** sets a random delay window after the scheduled time, such as **Up to 15 Minutes Later**. LeapMux picks a random moment inside that window for each run so that schedules on the hour do not all hit an external service at once.

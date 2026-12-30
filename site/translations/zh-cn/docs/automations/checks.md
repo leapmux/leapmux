@@ -3,7 +3,7 @@ title: "检查与条件"
 description: "为自动化编写检查命令和 Only if 条件：退出码、shell、YAML 格式、输出限制以及经过测试的示例。"
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 **检查**按一定间隔轮询系统，并在发现问题时启动一次运行。**Only if** 条件在每次按计划或由检查触发的运行之前执行，决定是否允许启动运行。本页说明两者的退出码、shell、限制以及经过测试的命令示例。
@@ -20,6 +20,8 @@ source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
 | `126` 或更高 | 错误。连续三次出错会提醒您，同时该检查保持原定间隔。 | 错误。不启动运行，LeapMux 会立即提醒您，但不暂停该自动化。 |
 
 在检查中，遇到传输失败或未登录时，请以退出码 `126` 而不是 `1` 退出。这样 LeapMux 会跳过本次运行，而不是在每个间隔都启动智能体，并在连续三次出错后在 **Tabs That Need You** 中显示提醒。在 **Only if** 条件中，发生错误时请以 `2` 退出，让 LeapMux 立即显示提醒而不暂停该自动化，避免将错误误判为“无需操作”。
+
+当检查触发的运行正在工作时，LeapMux 会暂缓该检查，而不会按其间隔继续执行，并在该运行结束后等待 30 分钟再重新检查。请参阅[重叠运行](/docs/automations/runs/#overlapping-runs)，了解检查如何与其他事件和共享文件夹交互。
 
 ## LeapMux 如何运行命令 {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## 相关页面 {#related}
 
 - [创建自动化](/docs/automations/create-an-automation/)：组合事件、随机延迟和条件。
-- [运行、清理与智能体的更改](/docs/automations/runs/)：了解连续失败或未解决的运行何时会暂停自动化或检查事件。
+- [运行、清理与智能体的更改](/docs/automations/runs/)：了解重叠运行如何工作，以及连续失败或未解决的运行何时会暂停自动化或检查事件。
 - [信任模型](/docs/security/trust-model/)：检查命令和检查输出的安全限制。

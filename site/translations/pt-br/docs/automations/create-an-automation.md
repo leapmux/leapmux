@@ -3,7 +3,7 @@ title: "Criar uma automação"
 description: "Crie uma automação no LeapMux: configure horários ou verificações, atraso aleatório, condição Only if, Quiet ou Tell Me e execução pela CLI."
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 Uma automação inicia um agente de programação em uma das suas máquinas em um horário programado, quando um comando de verificação falha ou quando você mesmo a inicia. Esta página mostra como criar uma automação e como as opções dela funcionam.
@@ -42,6 +42,8 @@ Uma automação pode ter mais de um evento em **Starts on** e também pode ter u
 | --- | --- |
 | Iniciar quando qualquer um de vários eventos disparar (**OR**) | Adicione vários eventos em **Starts on**. Cada evento inicia uma execução própria. |
 | Iniciar somente quando duas verificações ou condições forem ambas verdadeiras (**AND**) | Combine-as com `&&` em um único comando de verificação ou em **Only if**. |
+
+Com **Create New Worktree** ou **Scratch**, eventos diferentes da mesma automação podem rodar em paralelo, enquanto um único evento nunca se sobrepõe a si mesmo. Em uma pasta compartilhada, apenas uma execução roda por vez. Consulte [Execuções sobrepostas](/docs/automations/runs/#overlapping-runs) para saber como verificações, programações e **Run Now** se comportam enquanto uma execução está em execução.
 
 ### Distribuir execuções com Start (atraso aleatório) {#spread-runs-with-start-random-delay}
 

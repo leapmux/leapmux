@@ -39,6 +39,8 @@ An Automation needs 1 to 20 events. Each event is either a **time** or a **check
 
 Several events mean **OR**: each event starts its own run. Combine conditions with **AND** inside one command using `&&`.
 
+**Overlapping runs:** While a run is working, its own check waits until the run ends and then waits 30 minutes before checking again; an overlapping time schedule records `Skipped` and advances to the next planned time instead of queuing. When runs share a folder (no `worktree` and not `scratch: true`), only one run of the Automation works at a time, so other events wait (checks) or record `Skipped` (schedules). With `worktree` or `scratch: true`, other events of the same Automation keep running in parallel.
+
 **`only_if` (optional):** one command for the whole Automation that runs directly before each run (except `leapmux automation run`). Its exit codes are the **opposite** of a check:
 
 | Command | Exit `0` | Exit `1` | Exit `2`..`125` | Exit `126`+ |

@@ -3,7 +3,7 @@ title: "Crear una automatización"
 description: "Cree una automatización en LeapMux: defina horarios o comprobaciones, añada retrasos aleatorios o condiciones, elija notificaciones y ejecútela con la CLI."
 type: docs
 weight: 1
-source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 ---
 
 Una automatización inicia un agente de programación en una de sus máquinas según una programación horaria, cuando falla un comando de comprobación o cuando usted la inicia manualmente. Esta página explica cómo crear una y cómo funcionan sus opciones.
@@ -42,6 +42,8 @@ Una automatización puede tener varios eventos debajo de **Starts on** y tambié
 | --- | --- |
 | Iniciar cuando se dispare cualquiera de varios eventos (**OR**) | Añada varios eventos debajo de **Starts on**. Cada evento inicia su propia ejecución. |
 | Iniciar solo cuando dos comprobaciones o condiciones se cumplan a la vez (**AND**) | Combínelas con `&&` en un mismo comando de comprobación o en **Only if**. |
+
+Con **Create New Worktree** o **Scratch**, distintos eventos de la misma automatización pueden ejecutarse en paralelo, mientras que un mismo evento nunca se superpone consigo mismo. En una carpeta compartida trabaja solo una ejecución a la vez. Consulte [Ejecuciones superpuestas](/docs/automations/runs/#overlapping-runs) para ver cómo se comportan las comprobaciones, las programaciones y **Run Now** mientras una ejecución está trabajando.
 
 ### Distribuir las ejecuciones con Start (retraso aleatorio) {#spread-runs-with-start-random-delay}
 

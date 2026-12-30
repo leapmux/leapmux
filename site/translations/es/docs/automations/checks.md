@@ -3,7 +3,7 @@ title: "Comprobaciones y condiciones"
 description: "Escriba comprobaciones y condiciones Only if para automatizaciones: códigos de salida, shells, formato YAML, límites de salida y ejemplos probados."
 type: docs
 weight: 2
-source_blob: 2115bf98dc8cd53408611a906b8ddfc0ca8f0e70
+source_blob: 7b502a613c304331479d25571873834a08002245
 ---
 
 Una **comprobación** consulta un sistema periódicamente e inicia una ejecución cuando detecta un problema. Una condición **Only if** se ejecuta antes de cada ejecución programada o activada por una comprobación y decide si la ejecución puede iniciarse. Esta página explica los códigos de salida, los shells, los límites y comandos probados.
@@ -20,6 +20,8 @@ Las comprobaciones y las condiciones **Only if** dan significados opuestos al c�
 | `126` o superior | Error. Tres errores seguidos le avisan mientras la comprobación mantiene su intervalo. | Error. No se inicia ninguna ejecución y LeapMux le avisa sin pausar la automatización. |
 
 En una comprobación, termine con el código `126` en lugar de `1` ante un fallo de transporte o falta de inicio de sesión. En ese caso, LeapMux omite la ejecución en lugar de iniciar un agente en cada intervalo y muestra una alerta en **Tabs That Need You** tras tres errores seguidos. En una condición **Only if**, termine con el código `2` ante un error para que LeapMux muestre una alerta de inmediato sin pausar la automatización, en lugar de confundir el error con “nada que hacer”.
+
+Mientras una ejecución iniciada por una comprobación está trabajando, LeapMux retiene esa comprobación en lugar de ejecutarla según su intervalo y después espera 30 minutos tras terminar la ejecución antes de volver a comprobar. Consulte [Ejecuciones superpuestas](/docs/automations/runs/#overlapping-runs) para ver cómo interactúan las comprobaciones con otros eventos y con las carpetas compartidas.
 
 ## Cómo ejecuta LeapMux los comandos {#how-leapmux-runs-commands}
 
@@ -158,5 +160,5 @@ exit 1
 ## Páginas relacionadas {#related}
 
 - [Crear una automatización](/docs/automations/create-an-automation/): combine eventos, retrasos aleatorios y condiciones.
-- [Ejecuciones, limpieza y cambios hechos por agentes](/docs/automations/runs/): vea cuándo las ejecuciones fallidas o sin resolver consecutivas pausan una automatización o un evento de comprobación.
+- [Ejecuciones, limpieza y cambios hechos por agentes](/docs/automations/runs/): vea cómo funcionan las ejecuciones superpuestas y cuándo las ejecuciones fallidas o sin resolver consecutivas pausan una automatización o un evento de comprobación.
 - [Modelo de confianza](/docs/security/trust-model/): límites de seguridad de los comandos de comprobación y de su salida.
