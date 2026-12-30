@@ -13,9 +13,15 @@ read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## CI Matrix & Native Service Tests
 
-- **Linux amd64** runs the complete validation pipeline: Go tests, full Vitest frontend suite, repository script tests, JSON Schema validation, Go lint/vet across all three OS targets, and native build.
-- **Linux arm64** runs `task test-native-linux` (native tests plus cross-OS Go lint/vet) and the full native build.
-- **macOS and Windows** run `task test-native` and the full native build.
+Each job in the CI workflow has a 30-minute timeout. This includes the jobs that build and publish a prerelease. The separate release workflow keeps its own limits.
+
+- **Linux amd64** runs four jobs. The build job also checks the site and Renovate. The lint job runs full lint. The web job validates schemas and runs the script and frontend tests. The native test job runs the backend tests with Docker and the desktop tests.
+- **Linux arm64** runs the native build and `task test-native-linux` in separate jobs. The latter includes cross-platform Go checks.
+- **macOS and Windows** run the native build and `task test-native` in the core job. Only this job installs the test browser. It runs the Go backend tests for `cmd/leapmux` and `internal/worker/browser`.
+
+On macOS and Windows, the numbered jobs split the tests of `internal/worker/service`, `internal/worker/gitutil`, and `internal/cli/control/cmd`. The backend job runs all remaining packages.
+
+To reproduce a numbered job, run, for example, `LEAPMUX_BACKEND_TEST_SHARD=slow-1-of-3 task test-native-backend-shard`. Job I of N runs the top-level tests whose name length leaves remainder I − 1 when divided by N. All subtests stay with their parent. When a job approaches 30 minutes, use the JUnit reports to check the distribution before changing the matrix. Update the required checks in `scripts/check-renovate-protection.mjs` with the matrix.
 
 `task test-native` runs:
 

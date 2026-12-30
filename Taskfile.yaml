@@ -1541,13 +1541,21 @@ tasks:
       - task: test-desktop
 
   test-ci:
-    desc: Run all test suites without repeating lint tasks owned by the Linux build job
+    desc: Run the Linux amd64 CI tests without repeating lint
     cmds:
-      # Run schema validation first in every complete test pipeline.
-      # Every test runner must validate the schemas.
+      - task: test-ci-web
+      - task: test-ci-native
+
+  test-ci-web:
+    desc: Validate schemas and test scripts and the frontend
+    cmds:
       - task: validate-json
       - task: test-scripts
       - task: test-frontend-run
+
+  test-ci-native:
+    desc: Test the backend with Docker and the desktop on Linux amd64
+    cmds:
       - task: test-backend-run
       - task: test-desktop-run
 
@@ -1677,6 +1685,8 @@ tasks:
     env:
       # storetest.SQLContainer skips each test that starts a container.
       LEAPMUX_TEST_SKIP_DOCKER: '1'
+      # Task does not pass a parent task's env to a nested task.
+      LEAPMUX_BACKEND_TEST_SHARD: '{{.LEAPMUX_BACKEND_TEST_SHARD | default ""}}'
     cmds:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...
 
@@ -1717,15 +1727,16 @@ tasks:
 
   test-native-backend-shard:
     desc: Run a sharded slice of backend no-Docker tests selected by LEAPMUX_BACKEND_TEST_SHARD
+    requires:
+      vars: [LEAPMUX_BACKEND_TEST_SHARD]
     cmds:
-      # The `service` shard tests only ./internal/worker/service, which does not
-      # embed the frontend; skip building and embedding the frontend on that shard.
+      # The numbered shards test only Go packages that need no frontend assets.
       - task: prepare-backend-code
-        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" = "service" ]'
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "backend" ]'
       - task: prepare-backend
-        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "service" ]'
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" = "backend" ]'
       - task: test-backend-no-docker-run
-        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' }
+        vars: { NATIVE_TEST_TIMEOUT: '23m' }
 
   test-ci-monitor:
     desc: Test the CI resource monitor against the probe of this OS

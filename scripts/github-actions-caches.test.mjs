@@ -1894,7 +1894,7 @@ describe('renovate workflow and protection', () => {
     const buildImageSteps = actionSteps('.github/actions/build-docker-image/action.yaml')
     expect(buildImageSteps.find(step => step.id === 'image')?.with?.target).toBe('runtime')
     expect(buildImageSteps.find(step => step.id === 'browser-image')?.with?.target).toBe('runtime-browser')
-    expect(ci.jobs.linux.steps.find(step => step.run === 'task lint').if).toBe('matrix.role == \'build\'')
+    expect(ci.jobs.linux.steps.find(step => step.run === 'task lint').if).toBe('matrix.role == \'lint\'')
     expect(ci.jobs.linux.steps.find(step => step.run === 'task validate-site-tools').if).toBe('matrix.role == \'build\'')
     expect(ci.jobs.linux.steps.find(step => step.run === 'task renovate-extract').if).toBe('matrix.role == \'build\'')
     // Every JavaScript tool comes from a lockfile that the release-age check reads.

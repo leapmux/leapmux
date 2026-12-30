@@ -85,6 +85,11 @@ on:
     # Shortly after midnight in UTC, because an announced price starts at the start of a UTC day.
     - cron: "23 0 * * *"
   workflow_call:
+    inputs:
+      timeout_minutes:
+        description: Maximum runtime per job when called by CI.
+        type: number
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -93,6 +98,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     environment: cloudflare-publish
     # One deploy at a time. A run of this group never cancels another one, and `queue: max`
     # keeps every waiting run: without it, a third run cancels the one that waits. The group

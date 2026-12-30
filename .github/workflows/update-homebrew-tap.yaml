@@ -14,6 +14,11 @@ name: Update Homebrew tap
 # reach a `workflow_call` target without it.
 on:
   workflow_call:
+    inputs:
+      timeout_minutes:
+        description: Maximum runtime per job when called by CI.
+        type: number
+        required: false
   # A manual run repairs the tap after a failed update, with no new release.
   workflow_dispatch:
 
@@ -23,6 +28,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     environment: homebrew-tap
     # One push at a time. Every waiting run waits (`queue: max`), and then renders the same
     # newest releases. A cancelled caller still cancels this job, because a called workflow

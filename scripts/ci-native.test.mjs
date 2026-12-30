@@ -110,7 +110,7 @@ describe('native CI validation', () => {
     const linux = readYaml('.github/workflows/ci.yaml').jobs.linux
     for (const arch of ['amd64', 'arm64'])
       expect(linux.strategy.matrix.include.map(entry => entry.arch)).toContain(arch)
-    expect(linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-linux task test-native-linux')?.if).toBe('matrix.arch == \'arm64\'')
+    expect(linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-linux task test-native-linux')?.if).toBe('matrix.role == \'test\' && matrix.arch == \'arm64\'')
     const fullLint = commands(tasks, 'lint')
     const armTests = commands(tasks, 'test-native-linux')
     for (const module of ['backend', 'desktop/go']) {
@@ -285,7 +285,7 @@ describe('native CI validation', () => {
     const docker = readFileSync(resolve(root, 'backend/internal/util/testutil/docker.go'), 'utf8')
     const name = /^const SkipDockerEnv = "(\w+)"$/m.exec(docker)?.[1]
     expect(name).toBe('LEAPMUX_TEST_SKIP_DOCKER')
-    expect(tasks['test-backend-no-docker-run'].env).toEqual({ [name]: '1' })
+    expect(tasks['test-backend-no-docker-run'].env[name]).toBe('1')
     for (const entry of ['test-native', 'test-native-linux', 'test-no-docker']) {
       const reached = new Set()
       commands(tasks, entry, reached)
@@ -305,51 +305,78 @@ describe('native CI validation', () => {
     expect(readFileSync(resolve(root, '.github/workflows/ci.yaml'), 'utf8')).not.toContain(name)
   })
 
-  it('skips building and embedding the frontend on the service backend test shard', () => {
-    const tasks = readYaml('Taskfile.yaml').tasks
-    const shardCmds = tasks['test-native-backend-shard'].cmds
-    expect(shardCmds).toEqual([
-      {
-        task: 'prepare-backend-code',
-        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" = "service" ]',
-      },
-      {
-        task: 'prepare-backend',
-        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "service" ]',
-      },
-      {
-        task: 'test-backend-no-docker-run',
-        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' },
-      },
-    ])
+  it('limits every CI job including reusable workflows to 30 minutes', () => {
+    const ci = readYaml('.github/workflows/ci.yaml')
+    for (const [name, job] of Object.entries(ci.jobs)) {
+      if (!job.uses) {
+        expect(job['timeout-minutes'], name).toBe(30)
+        continue
+      }
+      expect(job.with.timeout_minutes, name).toBe(30)
+      const workflow = readYaml(job.uses)
+      expect(workflow.on.workflow_call.inputs.timeout_minutes.type).toBe('number')
+      for (const called of Object.values(workflow.jobs))
+        expect(called['timeout-minutes']).toMatch(/^\$\{\{ inputs\.timeout_minutes \|\| (60|120|360) \}\}$/)
+    }
   })
 
-  it('runs complete validation on Linux and native validation plus packaging on macOS and Windows', () => {
+  it('separates Linux lint, web tests and native tests while keeping every suite', () => {
+    const { steps } = readYaml('.github/workflows/ci.yaml').jobs.linux
+    const condition = run => steps.find(step => step.run === run)?.if
+    expect(condition('task lint')).toBe('matrix.role == \'lint\'')
+    expect(condition('node scripts/run-test-suite.mjs web task test-ci-web')).toBe('matrix.role == \'web\'')
+    expect(condition('node scripts/run-test-suite.mjs native task test-ci-native')).toBe('matrix.role == \'test\' && matrix.arch == \'amd64\'')
+    expect(condition('task build-backend')).toBe('matrix.role == \'test\'')
+    const tasks = readYaml('Taskfile.yaml').tasks
+    expect(tasks['test-ci'].cmds.map(cmd => cmd.task)).toEqual(['test-ci-web', 'test-ci-native'])
+    expect(tasks['test-ci-web'].cmds.map(cmd => cmd.task)).toEqual(['validate-json', 'test-scripts', 'test-frontend-run'])
+    expect(tasks['test-ci-native'].cmds.map(cmd => cmd.task)).toEqual(['test-backend-run', 'test-desktop-run'])
+  })
+
+  it.each(['environment', 'command line'])('passes the shard from the %s to Go and prepares only the required assets', (source) => {
+    const { tasks } = readYaml('Taskfile.yaml')
+    mkdirSync(join(root, '.tmp'), { recursive: true })
+    const dir = mkdtempSync(join(root, '.tmp', 'ci-shard-'))
+    fixtures.push(dir)
+    const name = 'test-native-backend-shard'
+    const selected = {
+      [name]: tasks[name],
+      'prepare-backend': { cmds: ['bun record.mjs frontend'] },
+      'prepare-backend-code': { cmds: ['bun record.mjs code'] },
+      'test-backend-no-docker-run': { ...tasks['test-backend-no-docker-run'], cmds: ['bun record.mjs'] },
+    }
+    writeFileSync(join(dir, 'Taskfile.yaml'), Bun.YAML.stringify({ version: '3', tasks: selected }))
+    writeFileSync(join(dir, 'record.mjs'), `import { appendFileSync } from 'node:fs'
+appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_SHARD) + '\\n')`)
+    const env = { ...process.env }
+    delete env.LEAPMUX_BACKEND_TEST_SHARD
+    expect(spawnSync('task', [name], { cwd: dir, env }).status).not.toBe(0)
+    for (const shard of ['backend', 'slow-2-of-3']) {
+      const args = [name]
+      if (source === 'environment')
+        env.LEAPMUX_BACKEND_TEST_SHARD = shard
+      else
+        args.push(`LEAPMUX_BACKEND_TEST_SHARD=${shard}`)
+      const result = spawnSync('task', args, { cwd: dir, env, encoding: 'utf8' })
+      expect(result.status, result.stderr).toBe(0)
+    }
+    expect(readFileSync(join(dir, 'executed'), 'utf8')).toBe('frontend\nbackend\ncode\nslow-2-of-3\n')
+  })
+
+  it('runs every native shard and keeps a single build cache writer per platform', () => {
     const { jobs } = readYaml('.github/workflows/ci.yaml')
-    expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test-ci')?.if).toBe('matrix.role == \'test\'')
-    expect(jobs.linux.steps.find(step => step.run === 'task lint')?.if).toBe('matrix.role == \'build\'')
-    for (const { os, shards, shardIf, shardEnv } of [
-      {
-        os: 'macos',
-        shards: ['core', 'heavy'],
-        shardIf: 'matrix.shard == \'heavy\'',
-        shardEnv: 'heavy',
-      },
-      {
-        os: 'windows',
-        shards: ['core', 'backend', 'service'],
-        shardIf: 'matrix.shard != \'core\'',
-        shardEnv: expression('matrix.shard'),
-      },
-    ]) {
-      expect(jobs[os].strategy.matrix.shard).toEqual(shards)
+    for (const [os, count] of [['macos', 3], ['windows', 8]]) {
+      const numbered = Array.from({ length: count }, (_, i) => `slow-${i + 1}-of-${count}`)
+      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'backend', ...numbered])
       const steps = jobs[os].steps
       const nativeStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native task test-native')
       const heavyStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-backend task test-native-backend-shard')
       expect(nativeStep?.if).toBe('matrix.shard == \'core\'')
       expect(nativeStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe('core')
-      expect(heavyStep?.if).toBe(shardIf)
-      expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe(shardEnv)
+      expect(heavyStep?.if).toBe('matrix.shard != \'core\'')
+      expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe(expression('matrix.shard'))
+      const setup = steps.find(step => step.uses === './.github/actions/setup-build')
+      expect(setup.with['save-build-caches']).toBe(expression('github.ref == \'refs/heads/main\' && matrix.shard == \'core\''))
       expect(steps.some(step => step.run === 'task test-no-docker')).toBe(false)
       expect(steps.some(step => step.run === 'task build')).toBe(true)
       expect(steps.some(step => step.run === 'task check-build-cache')).toBe(true)

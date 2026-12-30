@@ -22,6 +22,7 @@ jobs:
     # image that the container is built FROM, not the runner it is built ON.
     # The two track the same release today but are not the same knob.
     runs-on: ubuntu-24.04${{ matrix.runner_suffix }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,8 +33,17 @@ jobs:
           - arch: amd64
             role: test
             runner_suffix: ''
+          - arch: amd64
+            role: lint
+            runner_suffix: ''
+          - arch: amd64
+            role: web
+            runner_suffix: ''
           - arch: arm64
             role: native
+            runner_suffix: '-arm'
+          - arch: arm64
+            role: test
             runner_suffix: '-arm'
     permissions:
       contents: read
@@ -61,7 +71,7 @@ jobs:
           rust-components: clippy,rustfmt
           test-shells: 'true'
           # Only push-to-main saves the compiled caches; see the input's docs.
-          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.role != 'test' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && (matrix.role == 'build' || matrix.role == 'native') }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
       - name: Generate code (proto + sqlc)
@@ -72,18 +82,18 @@ jobs:
         run: task validate-site-tools
 
       - name: Install the pinned Renovate packages
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         run: task install-renovate-packages
 
       - name: Setup Node.js for Renovate
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The pinned Renovate release supports Node 24, while the app toolchain is testing Node 26.
           node-version: 24
 
       - name: Select Renovate Node.js
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         run: |
           renovate_node="$(command -v node)"
           echo "RENOVATE_NODE=$renovate_node" >> "$GITHUB_ENV"
@@ -95,7 +105,7 @@ jobs:
       # sources, toolchain, and recipe match, and rebuilds it otherwise.
       - name: Compute the Renovate RE2 snapshot key
         id: re2-key
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         env:
           CACHE_HASH: ${{ hashFiles('.github/renovate/bun.lock') }}-${{ hashFiles('Taskfile.yaml', 'scripts/task-state.mjs') }}
         run: |
@@ -111,7 +121,7 @@ jobs:
         # A writer on main publishes through the explicit save below, after
         # the extraction validated the engine; it passes no fallback.
         id: re2-restore
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         uses: ./.github/actions/build-output-cache
         with:
           kind: renovate-re2
@@ -131,7 +141,7 @@ jobs:
           key: ${{ steps.re2-key.outputs.key }}
 
       - name: Restore project Node.js
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.role != 'test'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -145,22 +155,22 @@ jobs:
 
       - name: Build
         id: build
-        if: matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'native'
         run: task build
 
       - name: Check the unchanged native build
-        if: matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'native'
         run: task check-build-cache
 
       - name: Verify native CLI service lifecycle
-        if: matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'native'
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
         # publish. Linux and Windows publish; macOS has no Tauri cache.
-        # The test role skips that build and finishes first. Without this
-        # condition, it occupies the key with an empty archive.
+        # Other roles skip that build and can finish first. Without this
+        # condition, they can occupy the key with an empty archive.
         if: runner.os != 'macOS' && steps.build.outcome == 'success' && steps.setup.outputs.tauri-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
@@ -193,7 +203,7 @@ jobs:
         run: bash scripts/diagnose-linuxdeploy.sh
 
       - name: Lint (full)
-        if: matrix.role == 'build'
+        if: matrix.role == 'lint'
         run: task lint
 
       - name: Compute the site resources key
@@ -232,14 +242,14 @@ jobs:
         # which the Worker and the Ubuntu browser image install through the
         # same command, and never the runner's own Chrome.
         id: browser
-        if: matrix.role != 'build'
+        if: matrix.role == 'test'
         uses: ./.github/actions/install-test-browser
 
       - name: Prepare the runner for the browser
         # The runner lacks some of the browser's libraries, and its AppArmor
         # restriction of unprivileged user namespaces keeps Chrome for Testing
         # from its sandbox.
-        if: matrix.role != 'build'
+        if: matrix.role == 'test'
         env:
           BROWSER_EXECUTABLE: ${{ steps.browser.outputs.executable }}
         run: |
@@ -252,15 +262,16 @@ jobs:
           bash scripts/ci-apt.sh install $packages
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Test (full)
-        if: matrix.role == 'test'
-        # `task test-ci` runs every module's tests, including Docker-backed
-        # storage backends (postgres/mysql/cockroachdb/tidb/yugabytedb), without
-        # repeating the lint tasks already run by the `build` role.
-        run: node scripts/run-test-suite.mjs full task test-ci
+      - name: Test scripts and the frontend
+        if: matrix.role == 'web'
+        run: node scripts/run-test-suite.mjs web task test-ci-web
+
+      - name: Test the backend with Docker and the desktop
+        if: matrix.role == 'test' && matrix.arch == 'amd64'
+        run: node scripts/run-test-suite.mjs native task test-ci-native
 
       - name: Test native modules and cross-platform Go analysis
-        if: matrix.arch == 'arm64'
+        if: matrix.role == 'test' && matrix.arch == 'arm64'
         # Keep architecture-dependent tests and Go lint/vet on arm64.
         # Linux amd64 owns application frontend tests and portable validation,
         # including Docker-backed storage tests.
@@ -307,10 +318,11 @@ jobs:
 
   macos:
     runs-on: macos-26
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, heavy]
+        shard: [core, backend, slow-1-of-3, slow-2-of-3, slow-3-of-3]
     permissions:
       contents: read
       actions: write
@@ -359,9 +371,9 @@ jobs:
         run: node scripts/run-test-suite.mjs native task test-native
 
       - name: Test native heavy backend packages
-        if: matrix.shard == 'heavy'
+        if: matrix.shard != 'core'
         env:
-          LEAPMUX_BACKEND_TEST_SHARD: heavy
+          LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
       - name: Build
@@ -458,10 +470,11 @@ jobs:
     # taken. util/procutil now links no process that started before its
     # recorded parent.
     runs-on: windows-2025-vs2026
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, backend, service]
+        shard: [core, backend, slow-1-of-8, slow-2-of-8, slow-3-of-8, slow-4-of-8, slow-5-of-8, slow-6-of-8, slow-7-of-8, slow-8-of-8]
     permissions:
       contents: read
       actions: write
@@ -615,6 +628,7 @@ jobs:
         variant: [alpine, ubuntu]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -656,6 +670,7 @@ jobs:
     # nothing: no job needs this one, and it is no required check, because the maintainer
     # updates the translations with the skill translate-site after a change.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -694,6 +709,7 @@ jobs:
     # judge the lockfile that adds it. The workspace holds the merge commit, so every
     # local action and script that sets up the job resolves against one commit.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       # A security branch exempts only the fixes of the packages that open Dependabot
@@ -791,6 +807,7 @@ jobs:
     uses: ./.github/workflows/desktop-artifacts.yaml
     with:
       ref: ${{ github.sha }}
+      timeout_minutes: 30
       sign_macos: true
     secrets: inherit
 
@@ -798,6 +815,7 @@ jobs:
     needs: desktop-artifacts
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -910,6 +928,8 @@ jobs:
     needs: prerelease
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/update-homebrew-tap.yaml
+    with:
+      timeout_minutes: 30
     permissions:
       contents: read
     secrets: inherit
@@ -920,6 +940,8 @@ jobs:
     needs: [prerelease, homebrew-tap]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/publish-site.yaml
+    with:
+      timeout_minutes: 30
     permissions:
       contents: read
     secrets: inherit
@@ -933,6 +955,7 @@ jobs:
     needs: [homebrew-tap, publish-site]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:

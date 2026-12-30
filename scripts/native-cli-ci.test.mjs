@@ -188,14 +188,17 @@ describe('native CLI per-commit verification', () => {
     expect(workflow.jobs.linux.strategy.matrix.include.map(({ arch, role }) => ({ arch, role }))).toEqual([
       { arch: 'amd64', role: 'build' },
       { arch: 'amd64', role: 'test' },
+      { arch: 'amd64', role: 'lint' },
+      { arch: 'amd64', role: 'web' },
       { arch: 'arm64', role: 'native' },
+      { arch: 'arm64', role: 'test' },
     ])
     for (const name of ['linux', 'macos', 'windows']) {
       const job = workflow.jobs[name]
       const checks = job.steps.filter(step => step.run === 'node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs')
       expect(checks).toHaveLength(1)
       expect(checks[0].if).toBe(name === 'linux'
-        ? 'matrix.role != \'test\''
+        ? 'matrix.role == \'build\' || matrix.role == \'native\''
         : 'matrix.shard == \'core\'')
       const position = job.steps.indexOf(checks[0])
       expect(position).toBeGreaterThan(job.steps.findIndex(step => step.run === 'task build'))

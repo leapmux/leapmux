@@ -13,6 +13,10 @@ name: Build desktop artifacts
 on:
   workflow_call:
     inputs:
+      timeout_minutes:
+        description: Maximum runtime per job when called by CI.
+        type: number
+        required: false
       ref:
         description: Git ref (sha or tag) to check out and build from.
         required: true
@@ -33,6 +37,7 @@ jobs:
     # The desktop app needs the glibc of this runner or a later one. The installation page and the troubleshooting page
     # of LeapMux Desktop state the version, and scripts/ci-native.test.mjs fails when it does not match the runner.
     runs-on: ubuntu-24.04${{ matrix.runner_suffix }}
+    timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     permissions:
       contents: read
     strategy:
@@ -124,6 +129,7 @@ jobs:
 
   macos:
     runs-on: macos-26
+    timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     permissions:
       contents: read
     steps:
@@ -206,7 +212,7 @@ jobs:
     if: ${{ inputs.sign_macos }}
     runs-on: macos-26
     environment: apple-signing
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.timeout_minutes || 120 }}
     permissions:
       contents: read
     steps:
@@ -299,7 +305,7 @@ jobs:
     if: ${{ inputs.sign_macos }}
     runs-on: macos-26
     environment: apple-signing
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.timeout_minutes || 60 }}
     permissions:
       contents: read
     steps:
@@ -369,6 +375,7 @@ jobs:
     # are keyed by the runner image, so the two jobs share them only on the
     # same image. WINDOWS_RUNNER in versions.env sets both.
     runs-on: windows-2025-vs2026
+    timeout-minutes: ${{ inputs.timeout_minutes || 360 }}
     permissions:
       contents: read
     steps:

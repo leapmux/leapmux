@@ -26,17 +26,10 @@ export const PRIORITY_GO_TEST_PACKAGES = [
   './internal/worker/gitutil',
 ]
 
-// Browser-dependent backend packages stay in `core`, where the pinned test
-// browser is installed alongside desktop, frontend-native, packaging, and
-// native CLI verification. All other backend packages run outside `core`:
-// macOS runs them together in `heavy`, while Windows isolates
-// `./internal/worker/service` in `service` and runs the rest in `backend`.
-export const CORE_BACKEND_TEST_PACKAGES = [
-  './cmd/leapmux',
-  './internal/worker/browser',
-]
-
-export const SERVICE_BACKEND_TEST_PACKAGE = './internal/worker/service'
+// Only core installs the pinned browser on macOS and Windows.
+const corePackages = ['./cmd/leapmux', './internal/worker/browser']
+// Each of these packages can occupy most of a runner's time on its own.
+const slowPackages = ['./internal/worker/service', './internal/cli/control/cmd', './internal/worker/gitutil']
 
 // The directories outside the Go modules that Go tests read, each with the files
 // that count. Go caches the result of a test and does not notice a change of a
@@ -96,25 +89,28 @@ export function repositoryInputEnv(checkout, run = spawnSync) {
 
 export function selectBackendTestShard(packages, shard) {
   if (!shard)
-    return packages
-  if (shard !== 'core' && shard !== 'heavy' && shard !== 'backend' && shard !== 'service')
-    throw new Error(`Unknown backend test shard: ${shard}. Expected "core", "heavy", "backend", or "service".`)
-  const packageSet = new Set(packages)
-  const required = [
-    ...CORE_BACKEND_TEST_PACKAGES,
-    SERVICE_BACKEND_TEST_PACKAGE,
-  ]
-  const missing = required.filter(pkg => !packageSet.has(pkg))
+    return { packages, flags: [] }
+  const numbered = /^slow-([1-9]\d*)-of-([1-9]\d*)$/.exec(shard)
+  const index = Number(numbered?.[1])
+  const count = Number(numbered?.[2])
+  // Go's regexp package permits at most 1000 repetitions.
+  if (shard !== 'core' && shard !== 'backend' && (!numbered || index > count || count > 1000))
+    throw new Error(`Unknown backend test shard: ${shard}. Expected core, backend, or slow-I-of-N.`)
+
+  const assigned = new Set([...corePackages, ...slowPackages])
+  const missing = [...assigned].filter(pkg => !packages.includes(pkg))
   if (missing.length > 0)
-    throw new Error(`Backend test shard "${shard}" references missing package(s): ${missing.join(', ')}.`)
-  const coreSet = new Set(CORE_BACKEND_TEST_PACKAGES)
+    throw new Error(`Backend test shard "${shard}" requires missing package(s): ${missing.join(', ')}.`)
+
   if (shard === 'core')
-    return packages.filter(pkg => coreSet.has(pkg))
-  if (shard === 'heavy')
-    return packages.filter(pkg => !coreSet.has(pkg))
-  if (shard === 'service')
-    return packages.filter(pkg => pkg === SERVICE_BACKEND_TEST_PACKAGE)
-  return packages.filter(pkg => !coreSet.has(pkg) && pkg !== SERVICE_BACKEND_TEST_PACKAGE)
+    return { packages: corePackages, flags: [] }
+  if (shard === 'backend')
+    return { packages: packages.filter(pkg => !assigned.has(pkg)), flags: [] }
+
+  // Split by the length of the top-level test name modulo the shard count.
+  // One -run component keeps every subtest with its parent. Listing thousands
+  // of individual tests in the expression exceeds Windows' command line limit.
+  return { packages: slowPackages, flags: [`-run=^(.{${count}})*.{${index - 1}}$`] }
 }
 
 export function orderGoTestPackages(packages, priority = PRIORITY_GO_TEST_PACKAGES) {
@@ -180,10 +176,11 @@ function expandPriorityGoTestArgs(args, { cwd, env, run }) {
       throw new Error(`No backend packages found for shard "${shard}".`)
     return args
   }
-  const ordered = orderGoTestPackages(selectBackendTestShard(packages, shard))
+  const selected = selectBackendTestShard(packages, shard)
   return [
     ...args.slice(0, wildcardIndex),
-    ...ordered,
+    ...selected.flags,
+    ...orderGoTestPackages(selected.packages),
     ...args.slice(wildcardIndex + 1),
   ]
 }
