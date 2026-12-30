@@ -1,46 +1,27 @@
 import type { WebPushSubscription } from '~/generated/proto/leapmux/v1/notification_channels_pb'
 import { workerNotificationChannel } from '~/api/workerRpc'
+import { onStorageAccountChange } from '~/lib/browserStorage'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 
 export const PUSH_SERVICE_WORKER_PATH = '/push-sw.js'
+
+const localSubscriptionsByWorker = new Map<string, { subscriptionId: string, endpoint: string }>()
+
+function clearLocalSubscriptions(): void {
+  localSubscriptionsByWorker.clear()
+}
+
+onStorageAccountChange(clearLocalSubscriptions)
+registerTestResetHook(clearLocalSubscriptions)
 
 /** Returns the per-Worker Service Worker scope for Web Push registrations. */
 export function workerPushScope(workerId: string): string {
   return `/push-workers/${encodeURIComponent(workerId)}/`
 }
 
-/** Validates that a push notification deep link stays on the same-origin LeapMux root tab route (`/` or `/?tab=<id>`). */
-export function sanitizePushTargetUrl(raw: unknown, origin: string): string {
-  const fallback = `${origin}/`
-  if (typeof raw !== 'string')
-    return fallback
-  const trimmed = raw.trim()
-  if (!trimmed)
-    return fallback
-  try {
-    const parsed = new URL(trimmed, origin)
-    if (
-      parsed.origin !== origin
-      || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
-      || parsed.username !== ''
-      || parsed.password !== ''
-      || parsed.pathname !== '/'
-      || parsed.hash !== ''
-    ) {
-      return fallback
-    }
-    const keys = [...parsed.searchParams.keys()]
-    if (keys.length === 0)
-      return fallback
-    if (keys.length !== 1 || keys[0] !== 'tab')
-      return fallback
-    const tab = (parsed.searchParams.get('tab') ?? '').trim()
-    if (!tab)
-      return fallback
-    return `${origin}/?tab=${encodeURIComponent(tab)}`
-  }
-  catch {
-    return fallback
-  }
+/** Reports whether subscriptionId is known to belong to this browser for workerId. */
+export function isLocalBrowserWebPushSubscription(workerId: string, subscriptionId: string): boolean {
+  return localSubscriptionsByWorker.get(workerId)?.subscriptionId === subscriptionId
 }
 
 export function isWebPushSupported(): boolean {
@@ -203,6 +184,10 @@ export async function subscribeWorkerWebPush(
     })
     if (!resp.subscription)
       throw new Error('The Worker returned no Web Push subscription.')
+    localSubscriptionsByWorker.set(workerId, {
+      subscriptionId: resp.subscription.id,
+      endpoint: subscription.endpoint,
+    })
     return resp.subscription
   }
   catch (err) {
@@ -213,31 +198,28 @@ export async function subscribeWorkerWebPush(
 }
 
 /**
- * Removes a Web Push subscription from the Worker and reconciles any local
- * browser PushSubscription under that Worker's Service Worker scope.
+ * Removes a Web Push subscription from the Worker and reconciles the local
+ * browser PushSubscription only after server deletion succeeds and only when
+ * this browser owns the removed subscription (or when explicitly requested).
  */
 export async function unsubscribeWorkerWebPush(
   workerId: string,
   subscriptionId: string,
   options?: { unsubscribeLocalBrowser?: boolean },
 ): Promise<void> {
-  let serverErr: unknown
+  await workerNotificationChannel.deleteWebPushSubscription(workerId, { subscriptionId })
+  const local = localSubscriptionsByWorker.get(workerId)
+  const shouldUnsubscribeLocal = options?.unsubscribeLocalBrowser ?? (local?.subscriptionId === subscriptionId)
+  if (!shouldUnsubscribeLocal)
+    return
+  if (local?.subscriptionId === subscriptionId)
+    localSubscriptionsByWorker.delete(workerId)
   try {
-    await workerNotificationChannel.deleteWebPushSubscription(workerId, { subscriptionId })
+    const sub = await getWorkerBrowserPushSubscription(workerId)
+    if (sub && (!local || sub.endpoint === local.endpoint || options?.unsubscribeLocalBrowser === true))
+      await sub.unsubscribe()
   }
-  catch (err) {
-    serverErr = err
+  catch {
+    // Browser cleanup is best-effort once the server subscription is removed.
   }
-  if (options?.unsubscribeLocalBrowser !== false) {
-    try {
-      const sub = await getWorkerBrowserPushSubscription(workerId)
-      if (sub)
-        await sub.unsubscribe()
-    }
-    catch {
-      // Browser cleanup is best-effort once the server subscription is removed.
-    }
-  }
-  if (serverErr !== undefined)
-    throw serverErr
 }

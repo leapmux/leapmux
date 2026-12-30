@@ -147,7 +147,7 @@ type Registration struct {
 	SideQuestionOptions func(baseOptions map[string]string) map[string]string
 	// SideQuestionReady checks the installed program and credentials for
 	// discovery. Startup still confirms the effective native permissions.
-	SideQuestionReady func() bool
+	SideQuestionReady func(context.Context) bool
 	// ProbeCatalog discovers the provider's live option-group catalog without
 	// leaving a persistent session behind. Every registered provider must supply this probe.
 	ProbeCatalog CatalogProbeFunc
@@ -433,12 +433,6 @@ func (r *Registry) ForkSupport(provider leapmuxv1.AgentProvider) ForkSupport {
 
 func (r *Registry) SupportsSideQuestion(provider leapmuxv1.AgentProvider) bool {
 	return r.byProvider[provider].SideQuestionOptions != nil
-}
-
-// OffersSideQuestion is the local Worker's discovery result.
-func (r *Registry) OffersSideQuestion(provider leapmuxv1.AgentProvider) bool {
-	registration := r.byProvider[provider]
-	return registration.SideQuestionOptions != nil && registration.SideQuestionReady != nil && registration.SideQuestionReady()
 }
 
 func (r *Registry) SideQuestionOptions(provider leapmuxv1.AgentProvider, baseOptions map[string]string) map[string]string {

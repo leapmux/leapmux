@@ -97,8 +97,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		func(ctx context.Context, caller channel.Caller, req *leapmuxv1.FailoverAgentRequest, sender channel.ResponseWriter) {
 			svc.handleFailoverAgent(ctx, caller, req, failoverRule, sender)
 		})
-	registerUserOnly(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
-		svc.handleAskSideQuestion)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
+		"only the connected Worker owner can start a side question", svc.handleAskSideQuestion)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
@@ -425,8 +425,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if r.GetHistoricalAttempt() {
-				if _, err := svc.agentAttemptCreation(ctx, caller.UserID, agentRow.ID); err != nil {
-					sendNotFoundError(sender, "the historical agent attempt is unavailable")
+				if err := svc.requireHistoricalFailoverAttempt(ctx, caller.UserID, agentRow); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						sendNotFoundError(sender, "the historical agent attempt is unavailable")
+					} else {
+						slog.Error("failed to verify historical agent attempt", "agent_id", agentRow.ID, "error", err)
+						sendInternalError(sender, "failed to verify historical agent attempt")
+					}
 					return
 				}
 			} else {
@@ -464,12 +469,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendProtoResponse(sender, page)
 		})
 
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSnapshotProcedure,
-		func(ctx context.Context, caller channel.Caller, _ *leapmuxv1.GetAgentSnapshotRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
-			if !ok {
-				return
-			}
+	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSnapshotProcedure, dispatchPlain,
+		func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.GetAgentSnapshotRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if agentRow.ClosedAt.Valid {
 				sendProtoResponse(sender, &leapmuxv1.GetAgentSnapshotResponse{})
 				return
@@ -484,12 +485,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// GetAgentMessages fetches rows for a batch of sequence lookups, stopping
 	// before the first lookup whose rows would exceed the channel payload budget.
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
-		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
-			if !ok {
-				return
-			}
+	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, dispatchPlain,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			agentID := agentRow.ID
 			lookups := r.GetLookups()
 
@@ -642,14 +639,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendProtoResponse(sender, &leapmuxv1.GetAgentSessionInfoResponse{SessionInfoJson: string(raw)})
 		})
 
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure,
-		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentSpanMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure, dispatchPlain,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentSpanMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if strings.TrimSpace(r.GetSpanId()) == "" {
 				sendInvalidArgument(sender, "span_id must not be empty")
-				return
-			}
-			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
-			if !ok {
 				return
 			}
 			if agentRow.ClosedAt.Valid {
@@ -683,12 +676,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// ListLandmarks returns every landmark row of the agent plus its whole-history
 	// sequence range. Plain indexed SQL -- no content decompression -- because
 	// landmark_kind and completion are set at write time.
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure,
-		func(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListLandmarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
-			if !ok {
-				return
-			}
+	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure, dispatchPlain,
+		func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.ListLandmarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			agentID := agentRow.ID
 
 			// Return empty for closed agents with a present 0 range so the client
@@ -1473,7 +1462,7 @@ func buildAvailableAgentProvider(
 		PermissionPresets:              registry.PermissionPresets(provider),
 		OptionGroups:                   optionGroups,
 		OptionGroupsUpdatedAt:          updatedAt,
-		SupportsSideQuestion:           registry.OffersSideQuestion(provider),
+		SupportsSideQuestion:           agents.OffersSideQuestion(provider),
 	}
 }
 
@@ -1503,6 +1492,34 @@ func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.User
 		return db.TabCreation{}, err
 	}
 	return svc.exactAgentCreation(ctx, userID, rootID)
+}
+
+// requireHistoricalFailoverAttempt verifies that agentRow belongs to an owned
+// failover attempt whose root was actually replaced by a successor. Ordinary
+// closed agents have no replacement and must not expose transcripts through
+// historical_attempt.
+func (svc *Service) requireHistoricalFailoverAttempt(ctx context.Context, userID userid.UserID, agentRow db.Agent) error {
+	if svc.WorkerID == "" || !callerIsWorkerOwner(svc, userID) {
+		return sql.ErrNoRows
+	}
+	rootID, err := svc.Queries.GetRootAgentID(ctx, agentRow.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := svc.exactAgentCreation(ctx, userID, rootID); err != nil {
+		return err
+	}
+	rootRow := agentRow
+	if rootID != agentRow.ID {
+		rootRow, err = svc.getAgentByID(ctx, rootID)
+		if err != nil {
+			return err
+		}
+	}
+	if rootRow.ReplacedByAgentID == "" {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (svc *Service) exactAgentCreation(ctx context.Context, userID userid.UserID, agentID string) (db.TabCreation, error) {
@@ -2029,7 +2046,7 @@ func (svc *Service) agentToProtoWithFacts(a *db.Agent, live agentLiveness, gs *l
 		CreatedAt:            timefmt.Format(a.CreatedAt.Time),
 		GitStatus:            gs,
 		AgentProvider:        a.AgentProvider,
-		SupportsSideQuestion: svc.Agents.Registry().OffersSideQuestion(a.AgentProvider),
+		SupportsSideQuestion: svc.Agents.OffersSideQuestion(a.AgentProvider),
 		ReplacesAgentId:      a.ReplacesAgentID, ReplacedByAgentId: a.ReplacedByAgentID, AttemptNumber: uint32(a.AttemptNumber),
 		OptionGroups:      svc.optionGroupsForAgent(a),
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),

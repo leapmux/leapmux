@@ -511,7 +511,7 @@ func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, i
 		FailedTurnSeq: failedTurnSeq, FailedTurnSummary: failedTurnSummary,
 		AgentId:              a.ID,
 		Provider:             a.AgentProvider,
-		SupportsSideQuestion: svc.Agents.Registry().OffersSideQuestion(a.AgentProvider),
+		SupportsSideQuestion: svc.Agents.OffersSideQuestion(a.AgentProvider),
 		ReplacesAgentId:      a.ReplacesAgentID, ReplacedByAgentId: a.ReplacedByAgentID, AttemptNumber: uint32(a.AttemptNumber),
 		Status:                 derived.status,
 		PublishedActivityState: publishedState,

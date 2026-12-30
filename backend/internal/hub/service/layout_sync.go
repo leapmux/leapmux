@@ -68,38 +68,72 @@ func replacedLayoutTabs(ctx context.Context, ls store.LayoutStore, owner userid.
 	for _, row := range after.Tabs {
 		live[row.GetTab().GetTabId()] = row
 	}
-	var changes []*leapmuxv1.LayoutTabChange
+	type replacementChain struct {
+		index     int
+		row       *leapmuxv1.LayoutTabRecord
+		currentID string
+	}
+	var active []replacementChain
 	for _, row := range before.Tabs {
 		tab := row.GetTab()
 		if tab.GetTabType() != agent || row.GetNativeRootAgentId() != "" || live[tab.GetTabId()] != nil {
 			continue
 		}
-		tabID := tab.GetTabId()
-		// A notification can observe several committed replacements at once.
-		for range 16 {
-			link, err := ls.GetTabReplacement(ctx, owner, tabID)
-			if errors.Is(err, store.ErrNotFound) {
-				break
+		active = append(active, replacementChain{
+			index:     len(active),
+			row:       row,
+			currentID: tab.GetTabId(),
+		})
+	}
+	if len(active) == 0 {
+		return nil, nil
+	}
+
+	resolved := make([]*leapmuxv1.LayoutTabChange, len(active))
+	// A notification can observe several committed replacements at once.
+	for range 16 {
+		if len(active) == 0 {
+			break
+		}
+		seen := make(map[string]struct{}, len(active))
+		batch := make([]string, 0, len(active))
+		for _, chain := range active {
+			if _, ok := seen[chain.currentID]; !ok {
+				seen[chain.currentID] = struct{}{}
+				batch = append(batch, chain.currentID)
 			}
-			if err != nil {
-				return nil, err
-			}
-			if link.WorkerID != row.WorkerId {
-				break
-			}
-			tabID = link.NewTabID
-			successor := live[tabID]
-			if successor == nil {
+		}
+		links, err := ls.ListTabReplacementsByOldIDs(ctx, owner, batch)
+		if err != nil {
+			return nil, err
+		}
+		next := active[:0]
+		for _, chain := range active {
+			link, ok := links[chain.currentID]
+			if !ok || link.WorkerID != chain.row.WorkerId {
 				continue
 			}
-			if successor.GetTab().GetTabType() == agent && successor.GetNativeRootAgentId() == "" && successor.WorkerId == row.WorkerId {
+			chain.currentID = link.NewTabID
+			successor := live[chain.currentID]
+			if successor == nil {
+				next = append(next, chain)
+				continue
+			}
+			if successor.GetTab().GetTabType() == agent && successor.GetNativeRootAgentId() == "" && successor.WorkerId == chain.row.WorkerId {
 				fact := layout.TabClosedFact(store.LayoutTab{
-					TabID: tab.GetTabId(), TabType: agent, WorkspaceID: row.WorkspaceId, TileID: row.TileId, WorkerID: row.WorkerId,
+					TabID: chain.row.GetTab().GetTabId(), TabType: agent, WorkspaceID: chain.row.WorkspaceId, TileID: chain.row.TileId, WorkerID: chain.row.WorkerId,
 				}).GetTab()
 				fact.ReplacementTab = successor.GetTab()
-				changes = append(changes, fact)
+				resolved[chain.index] = fact
 			}
-			break
+		}
+		active = next
+	}
+
+	var changes []*leapmuxv1.LayoutTabChange
+	for _, fact := range resolved {
+		if fact != nil {
+			changes = append(changes, fact)
 		}
 	}
 	return changes, nil

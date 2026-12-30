@@ -472,12 +472,6 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		OwnerUserID: "user", ID: sub.ID, P256dh: sub.P256dh, Auth: sub.Auth,
 	})
 	require.NoError(t, err)
-	require.NoError(t, queries.SetMessagingChannelRuntimeStatus(ctx, gendb.SetMessagingChannelRuntimeStatusParams{
-		ChannelID: "chan-1", LastError: "", ConnectedAt: sqltime.SQLiteNullTimeOf(now),
-	}))
-	require.NoError(t, queries.SetMessagingChannelRuntimeOffset(ctx, gendb.SetMessagingChannelRuntimeOffsetParams{
-		ChannelID: "chan-1", TelegramOffset: 10,
-	}))
 	require.NoError(t, queries.InsertMessagingActionToken(ctx, gendb.InsertMessagingActionTokenParams{
 		Token: "tok-1", ChannelID: "chan-1", AgentID: "agent-1", RequestID: "req-1",
 		ClaimToken: "claim-1", Action: "approve", OptionValue: "", ExpiresAt: at,

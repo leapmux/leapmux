@@ -720,14 +720,6 @@ SELECT EXISTS (
            OR a.agent_session_id <> '' AND a.agent_session_id = sqlc.arg(handle))
 ) AS newer;
 
--- name: SetAgentPredecessor :execrows
-UPDATE agents SET replaces_agent_id = ?, attempt_number = ?
-WHERE id = ? AND closed_at IS NULL;
-
--- name: SetAgentSuccessor :execrows
-UPDATE agents SET replaced_by_agent_id = ?
-WHERE id = ? AND replaced_by_agent_id = '';
-
 -- name: SetAgentAttemptOrigin :execrows
 UPDATE agents
 SET replaces_agent_id = sqlc.arg(source_id), attempt_number = sqlc.arg(attempt_number)

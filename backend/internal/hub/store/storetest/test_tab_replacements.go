@@ -33,11 +33,22 @@ func (s *Suite) testTabReplacements(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, store.TabReplacement{NewTabID: "other-current", WorkerID: otherWorker.ID}, got)
 
+	require.NoError(t, ls.InsertTabReplacement(ctx, owner, "second-old", "second-new", worker.ID))
+	batch, err := ls.ListTabReplacementsByOldIDs(ctx, owner, []string{"previous", "second-old", "missing"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]store.TabReplacement{
+		"previous":   {NewTabID: "current", WorkerID: worker.ID},
+		"second-old": {NewTabID: "second-new", WorkerID: worker.ID},
+	}, batch)
+
 	now := time.Now().UTC()
-	deleted, err := ls.DeleteExpiredTabReplacements(ctx, now.Add(-30*24*time.Hour))
+	deleted, err := ls.DeleteExpiredTabReplacements(ctx, now.Add(-30*24*time.Hour), 256)
 	require.NoError(t, err)
 	assert.Zero(t, deleted)
-	deleted, err = ls.DeleteExpiredTabReplacements(ctx, now.Add(time.Hour))
+	deleted, err = ls.DeleteExpiredTabReplacements(ctx, now.Add(time.Hour), 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	deleted, err = ls.DeleteExpiredTabReplacements(ctx, now.Add(time.Hour), 256)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, deleted)
 	_, err = ls.GetTabReplacement(ctx, owner, "previous")

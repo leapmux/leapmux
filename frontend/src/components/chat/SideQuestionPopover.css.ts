@@ -8,7 +8,6 @@ export const panel = style({
   background: 'var(--background)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-medium)',
   fontSize: compactTextSize,
 })
 
@@ -33,7 +32,7 @@ export const badge = style({
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-small)',
   padding: '0 var(--space-1)',
-  color: 'var(--primary)',
+  color: 'var(--muted-foreground)',
 })
 
 export const question = style({

@@ -3,7 +3,7 @@ import type { Component, JSX } from 'solid-js'
 import type { Tab } from '~/stores/tab.types'
 import Hand from 'lucide-solid/icons/hand'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import { Show } from 'solid-js'
+import { createEffect, Show } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
@@ -84,26 +84,37 @@ const ControlButton: Component<{
   busy: boolean
   onClick: () => void
   buttonRef?: ((el: HTMLButtonElement) => void) | undefined
-}> = props => (
-  // `''` rather than undefined: `Tooltip` decides by truthiness, and the empty
-  // string is its spelling for "nothing to show".
-  <Tooltip text={props.disabledReason ?? ''}>
-    <button
-      type="button"
-      class={`outline small ${styles.labeledButton}`}
-      data-testid={props.testId}
-      aria-label={props.accessibleLabel}
-      disabled={props.disabledReason !== undefined || props.busy}
-      onClick={() => props.onClick()}
-      ref={el => props.buttonRef?.(el)}
-    >
-      <Show when={props.busy} fallback={<Icon icon={props.icon} size="sm" />}>
-        <Spinner size="sm" />
-      </Show>
-      {props.label}
-    </button>
-  </Tooltip>
-)
+}> = (props) => {
+  let buttonEl: HTMLButtonElement | undefined
+  createEffect(() => {
+    const ref = props.buttonRef
+    if (ref && buttonEl)
+      ref(buttonEl)
+  })
+  return (
+    // `''` rather than undefined: `Tooltip` decides by truthiness, and the empty
+    // string is its spelling for "nothing to show".
+    <Tooltip text={props.disabledReason ?? ''}>
+      <button
+        type="button"
+        class={`outline small ${styles.labeledButton}`}
+        data-testid={props.testId}
+        aria-label={props.accessibleLabel}
+        disabled={props.disabledReason !== undefined || props.busy}
+        onClick={() => props.onClick()}
+        ref={(el) => {
+          buttonEl = el
+          props.buttonRef?.(el)
+        }}
+      >
+        <Show when={props.busy} fallback={<Icon icon={props.icon} size="sm" />}>
+          <Spinner size="sm" />
+        </Show>
+        {props.label}
+      </button>
+    </Tooltip>
+  )
+}
 
 function agentLine(windowShown: boolean): string {
   return windowShown

@@ -184,3 +184,44 @@ func TestFailoverHistoricalNativeTranscriptUsesTheExactOwnedRoot(t *testing.T) {
 	require.Len(t, refused.rejections(), 1)
 	assert.EqualValues(t, codes.NotFound, refused.rejections()[0].code)
 }
+
+func TestHistoricalAttemptRefusesOrdinaryClosedAgent(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "closed-ordinary", WorkingDir: t.TempDir(), AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	seedSideQuestionCreation(t, svc, "closed-ordinary", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+	seedLandmark(t, svc, "closed-ordinary", "secret-message", v1.LandmarkKind_LANDMARK_KIND_TURN_END)
+	_, err := svc.Queries.CloseAgent(ctx, "closed-ordinary")
+	require.NoError(t, err)
+
+	w := newTestWriter()
+	dispatch(dispatcher, rpc.WorkerAgentServiceListAgentMessagesProcedure, &v1.ListAgentMessagesRequest{
+		AgentId: "closed-ordinary", HistoricalAttempt: true,
+	}, w)
+	require.Len(t, w.rejections(), 1)
+	assert.EqualValues(t, codes.NotFound, w.rejections()[0].code)
+}
+
+func TestEnqueueAgentInputDoesNotLeakRawDBError(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	_, err := svc.DB.ExecContext(ctx, `DROP TABLE agents`)
+	require.NoError(t, err)
+
+	w := newTestWriter()
+	dispatch(dispatcher, rpc.WorkerAgentInputServiceEnqueueAgentInputProcedure, &v1.EnqueueAgentInputRequest{
+		AgentId: "agent-1", InputId: "in-1", Kind: v1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hello",
+	}, w)
+	require.Len(t, w.rejections(), 1)
+	assert.EqualValues(t, codes.Internal, w.rejections()[0].code)
+	assert.NotContains(t, w.rejections()[0].message, "no such table", "must not leak raw SQLite error text")
+}

@@ -166,6 +166,13 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      msgNotificationSettingsByAgent,
 }
 
+// relayOnlyProcedures lists procedures that accept only an authenticated sibling
+// Worker relay (no agents, no source tab). registerRelayListenerOnly applies the
+// check before decoding, and registrar.register enforces this table.
+var relayOnlyProcedures = map[string]string{
+	leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: messagingListenerRequired,
+}
+
 // agentRules states the rule of every other procedure that can change an agent, a terminal, the shared
 // memory, or an Automation.
 // registrar.register panics when such a procedure stands in neither list, so a new one cannot
@@ -246,8 +253,6 @@ var agentRules = map[string]agentRule{
 	leapmuxv1connect.WorkerAutomationServiceRunAutomationProcedure:         {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceStopAutomationRunProcedure:     {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure: {callers: anyAgent},
-	// The handler refuses any agent or source-tab lineage and requires an authenticated listener Worker relay before decoding.
-	leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: {callers: anyAgent},
 }
 
 // needsAgentRule reports whether a procedure that requires scope must stand in agentRules or in

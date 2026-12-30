@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -142,3 +143,5 @@ func TestRestartTerminal_MissingIdentityFailsAndRetiresPreviousToken(t *testing.
 }
 
 func (f *noIdentityRemoteIPC) HoldDelegation(userid.UserID) func() { return func() {} }
+func (f *noIdentityRemoteIPC) RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent) {
+}

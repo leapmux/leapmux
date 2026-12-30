@@ -913,7 +913,10 @@ CREATE TABLE worker_tab_publications (
     worker_id VARCHAR(48) NOT NULL,
     tab_id VARCHAR(128) NOT NULL,
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
+    -- 0 = PublishTabResponse, 1 = ReplacePublishedTabResponse.
+    receipt_kind TINYINT NOT NULL DEFAULT 0 CHECK (receipt_kind IN (0, 1)),
     response_payload LONGBLOB NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -923,6 +926,7 @@ CREATE TABLE worker_tab_publications (
 -- Serves the worker_id foreign key, which MySQL requires an index for, and its
 -- ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_kind_created ON worker_tab_publications(receipt_kind, created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,

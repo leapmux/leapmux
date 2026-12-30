@@ -463,7 +463,8 @@ type LayoutStore interface {
 
 	InsertTabReplacement(ctx context.Context, owner userid.UserID, oldTabID, newTabID, workerID string) error
 	GetTabReplacement(ctx context.Context, owner userid.UserID, oldTabID string) (TabReplacement, error)
-	DeleteExpiredTabReplacements(ctx context.Context, cutoff time.Time) (int64, error)
+	ListTabReplacementsByOldIDs(ctx context.Context, owner userid.UserID, oldTabIDs []string) (map[string]TabReplacement, error)
+	DeleteExpiredTabReplacements(ctx context.Context, cutoff time.Time, limit int32) (int64, error)
 	UpsertNativeAgentLineage(ctx context.Context, p UpsertNativeAgentLineageParams) error
 
 	// Workspace checkout pins

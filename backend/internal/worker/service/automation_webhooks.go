@@ -24,9 +24,11 @@ import (
 	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/automation"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -64,18 +66,22 @@ type webhookInbox struct {
 }
 
 func (svc *Service) ConfigureAutomationWebhooks(transport automationWebhookTransport, keys *noise.CompositeKeypair) {
-	svc.automations.webhooks.transport = transport
-	svc.automations.webhooks.keys = keys
+	inbox := &svc.automations.webhooks
+	inbox.mu.Lock()
+	inbox.transport = transport
+	inbox.keys = keys
+	inbox.mu.Unlock()
 }
 
 // NoteAutomationNudge passes a Doorbell or a mailbox wake from the Hub to the run loop.
 func (svc *Service) NoteAutomationNudge(nudge *v1.AutomationNudge) {
 	e := svc.automations
 	inbox := &e.webhooks
+	inbox.mu.Lock()
 	if inbox.transport == nil {
+		inbox.mu.Unlock()
 		return
 	}
-	inbox.mu.Lock()
 	switch {
 	case nudge == nil || nudge.GetMailboxPending():
 		inbox.checkMailbox = true
@@ -155,7 +161,14 @@ func (e *AutomationEngine) drainWebhooks() {
 }
 
 func (e *AutomationEngine) drainWebhookMailboxBatch() (bool, error) {
-	transport := e.webhooks.transport
+	inbox := &e.webhooks
+	inbox.mu.Lock()
+	transport := inbox.transport
+	keys := inbox.keys
+	inbox.mu.Unlock()
+	if transport == nil {
+		return false, nil
+	}
 	events, err := transport.ClaimMailboxEvents(e.ctx, seal.AutomationMailboxBatch)
 	if err != nil {
 		return false, err
@@ -163,7 +176,7 @@ func (e *AutomationEngine) drainWebhookMailboxBatch() (bool, error) {
 	ack := make([]string, 0, len(events))
 	var failed error
 	for _, row := range events {
-		event, openErr := seal.OpenAutomationWebhookEvent(e.webhooks.keys, e.svc.WorkerID, row.GetAutomationId(), row.GetEventId(), row.GetSealedPayload())
+		event, openErr := seal.OpenAutomationWebhookEvent(keys, e.svc.WorkerID, row.GetAutomationId(), row.GetEventId(), row.GetSealedPayload())
 		delivery := webhookDelivery{
 			automationID: row.GetAutomationId(), eventID: row.GetEventId(), mailboxID: row.GetId(),
 			expiresAt: row.GetExpiresAt().AsTime(), mode: mailboxMode, event: event, unreadable: openErr != nil,
@@ -207,22 +220,36 @@ func (e *AutomationEngine) processWebhook(delivery webhookDelivery) error {
 	}
 	condition := &webhookCondition{}
 	for {
-		var runID string
-		var audited bool
+		var outcome webhookCommitOutcome
 		err := e.underLock(func() ([]func(), error) {
 			steps, err := e.storeDecision(ctx, delivery.automationID, delivery.eventID, initial.GetLaunch(), func(q *db.Queries, open []db.AutomationRun) error {
 				var err error
-				runID, audited, err = e.commitWebhook(ctx, q, delivery, open, condition)
+				outcome, err = e.commitWebhook(ctx, q, delivery, open, condition)
 				return err
 			})
-			if err == nil && runID != "" {
-				steps = append(steps, e.beginRun(delivery.automationID, runID), func() { e.publishRuns(delivery.automationID) })
+			if err == nil && outcome.runID != "" {
+				steps = append(steps, e.beginRun(delivery.automationID, outcome.runID), func() { e.publishRuns(delivery.automationID) })
 			}
 			return steps, err
 		})
 		if !errors.Is(err, errAsksCondition) {
-			if err == nil && audited {
+			if err == nil && outcome.audited {
 				e.publish(delivery.automationID)
+			}
+			if err == nil && outcome.notice != noNotice {
+				e.notice(outcome.notice, delivery.automationID, delivery.eventID, "")
+				owner := outcome.owner
+				if owner.IsZero() {
+					owner = e.svc.RegisteredBy()
+				}
+				e.svc.Notifications.Publish(notify.Event{
+					Kind:  notify.AutomationFailure,
+					Owner: owner,
+					Title: "An Automation condition failed",
+					Body:  outcome.failure,
+					URL:   notificationTabLink(""),
+					Tag:   delivery.automationID + ":condition:" + delivery.eventID,
+				})
 			}
 			return err
 		}
@@ -236,37 +263,46 @@ func (e *AutomationEngine) processWebhook(delivery webhookDelivery) error {
 	}
 }
 
-func (e *AutomationEngine) commitWebhook(ctx context.Context, q *db.Queries, delivery webhookDelivery, open []db.AutomationRun, condition *webhookCondition) (string, bool, error) {
+type webhookCommitOutcome struct {
+	runID   string
+	audited bool
+	notice  v1.AutomationNoticeKind
+	failure string
+	owner   userid.UserID
+}
+
+func (e *AutomationEngine) commitWebhook(ctx context.Context, q *db.Queries, delivery webhookDelivery, open []db.AutomationRun, condition *webhookCondition) (webhookCommitOutcome, error) {
 	now := e.svc.Clock.Now()
 	if delivery.mailboxID != "" {
 		inserted, err := q.InsertAutomationMailboxReceipt(ctx, db.InsertAutomationMailboxReceiptParams{
 			MailboxID: delivery.mailboxID, ExpiresAt: sqltime.NewSQLiteTime(delivery.expiresAt),
 		})
 		if err != nil || inserted == 0 {
-			return "", false, err
+			return webhookCommitOutcome{}, err
 		}
 	}
 	row, err := e.svc.shownAutomation(ctx, q, delivery.automationID)
 	if errors.Is(err, errAutomationGone) {
-		return "", false, nil
+		return webhookCommitOutcome{}, nil
 	}
 	if err != nil {
-		return "", false, err
+		return webhookCommitOutcome{}, err
 	}
 	if !e.svc.hubConnected() {
-		return "", false, errAutomationsOffline
+		return webhookCommitOutcome{}, errAutomationsOffline
 	}
 	spec, err := decodeAutomationSpec(row)
 	if err != nil {
-		return "", false, err
+		return webhookCommitOutcome{}, err
 	}
 	event := eventOf(spec, delivery.eventID)
 	config := event.GetWebhook()
 	status, detail, err := webhookAdmission(ctx, q, delivery, row, config, now)
 	if err != nil {
-		return "", false, err
+		return webhookCommitOutcome{}, err
 	}
-	var runID string
+	var outcome webhookCommitOutcome
+	outcome.owner, _ = userid.New(row.OwnerUserID)
 	if status == webhookStarted {
 		sharesFolder := runsShareFolder(spec.GetLaunch())
 		switch {
@@ -276,25 +312,47 @@ func (e *AutomationEngine) commitWebhook(ctx context.Context, q *db.Queries, del
 			status, detail = webhookSkipped, "the Automation changed while the condition ran"
 		case spec.GetOnlyIf() != nil && condition.answer == nil:
 			condition.spec, condition.launch, condition.command = row.Spec, spec.GetLaunch(), spec.GetOnlyIf()
-			return "", false, errAsksCondition
+			return webhookCommitOutcome{}, errAsksCondition
+		case condition.answer != nil && condition.answer.GetAnswer() == answerOfNobody:
+			failure := automation.FailureText(condition.answer)
+			isNew := !row.ConditionFailingSince.Valid
+			if err := q.SetConditionFailure(ctx, db.SetConditionFailureParams{
+				ID: delivery.automationID, At: sqltime.SQLiteNullTimeOf(now), Failure: failure, IsNew: isNew,
+			}); err != nil {
+				return webhookCommitOutcome{}, err
+			}
+			if isNew {
+				outcome.notice = v1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_CONDITION_FAILED
+				outcome.failure = failure
+			}
+			status, detail = webhookSkipped, failure
 		case condition.answer != nil && condition.answer.GetAnswer() != answerRun:
+			if err := clearConditionFailure(ctx, q, delivery.automationID); err != nil {
+				return webhookCommitOutcome{}, err
+			}
 			status, detail = webhookSkipped, "the condition did not allow a run"
 		default:
-			if older := endedRuns(open, delivery.eventID, sharesFolder); len(older) != 0 {
-				return "", false, closesFirst{older}
+			if condition.answer != nil {
+				if err := clearConditionFailure(ctx, q, delivery.automationID); err != nil {
+					return webhookCommitOutcome{}, err
+				}
 			}
-			runID = id.Generate()
+			if older := endedRuns(open, delivery.eventID, sharesFolder); len(older) != 0 {
+				return webhookCommitOutcome{}, closesFirst{older}
+			}
+			outcome.runID = id.Generate()
 			cause := runCause{eventID: delivery.eventID, title: automation.EventTitle(event), text: webhookContext(delivery)}
-			if err := e.insertRun(ctx, q, delivery.automationID, runID, spec, cause, now); err != nil {
-				return "", false, err
+			if err := e.insertRun(ctx, q, delivery.automationID, outcome.runID, spec, cause, now); err != nil {
+				return webhookCommitOutcome{}, err
 			}
 		}
 	}
 	err = q.InsertAutomationWebhookDelivery(ctx, db.InsertAutomationWebhookDeliveryParams{
 		ID: id.Generate(), AutomationID: delivery.automationID, EventID: delivery.eventID, DeliveryKey: delivery.event.DeliveryID,
-		Mode: delivery.mode, Status: status, Detail: detail, RunID: runID, ReceivedAt: sqltime.NewSQLiteTime(now),
+		Mode: delivery.mode, Status: status, Detail: detail, RunID: outcome.runID, ReceivedAt: sqltime.NewSQLiteTime(now),
 	})
-	return runID, err == nil, err
+	outcome.audited = err == nil
+	return outcome, err
 }
 
 func signedWebhook(config *v1.AutomationWebhook) bool {
@@ -398,15 +456,11 @@ func (e *AutomationEngine) webhookEventState(ctx context.Context, automationID, 
 }
 
 func registerAutomationWebhookHandlers(d ownerOnlyRegistrar, svc *Service) {
-	registerUserOnly(d, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, dispatchTracked, svc.handleSetAutomationWebhookSecret)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, dispatchTracked, "changing a webhook secret requires a live direct account caller", svc.handleSetAutomationWebhookSecret)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerAutomationServiceListAutomationWebhookDeliveriesProcedure, dispatchPlain, svc.handleListAutomationWebhookDeliveries)
 }
 
 func (svc *Service) handleSetAutomationWebhookSecret(ctx context.Context, caller channel.Caller, req *v1.SetAutomationWebhookSecretRequest, sender channel.ResponseWriter) {
-	if !caller.IsLiveDirectAccount() || !svc.RegisteredBy().MatchesUser(caller.UserID) {
-		sendPermissionDenied(sender, "changing a webhook secret requires a live direct account caller")
-		return
-	}
 	var secret string
 	reply := &v1.SetAutomationWebhookSecretResponse{}
 	switch op := req.GetOperation().(type) {

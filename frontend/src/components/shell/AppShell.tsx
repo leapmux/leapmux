@@ -43,6 +43,7 @@ import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import { workspaceClient } from '~/api/clients'
 import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -1095,7 +1096,9 @@ export const AppShell: Component = () => {
     revealTab,
     revealWorkspace: handleSelectWorkspace,
     loadArchivedWorkspace: archivedWorkspaces.loadWorkspace,
-    loadArchivedWorkspaceOfTab: archivedWorkspaces.loadWorkspaceOfTab,
+    loadArchivedWorkspaceOfTab: async (tabId) => {
+      await archivedWorkspaces.loadWorkspaceOfTab(tabId)
+    },
   })
 
   // Streaming connection management (FULL content for visible tabs and active Quake panels)
@@ -2823,6 +2826,15 @@ export const AppShell: Component = () => {
       && sectionStore.state.loaded && !sectionStore.state.loading,
     findTab: id => tabView.all().find(candidate => candidate.id === id),
     loadArchivedWorkspaceOfTab: archivedWorkspaces.loadWorkspaceOfTab,
+    resolveTabId: async (id) => {
+      try {
+        const { tab } = await workspaceClient.locateTab({ tabId: id })
+        return tab?.tab?.tabId || undefined
+      }
+      catch {
+        return undefined
+      }
+    },
     revealTab,
     clearTabParam: () => setSearchParams({ tab: undefined }, { replace: true }),
   })

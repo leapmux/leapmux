@@ -399,7 +399,7 @@ stop_after: 15m
     // 3b. Open Edit Automation on the saved Webhook E2E automation with Release Mailbox expanded,
     // capturing the saved Sealed Mailbox endpoint URL, signature header, rate limit, and secret controls.
     const autoRow = page.locator('[data-testid^="workspace-item-"]:visible').filter({ hasText: 'Webhook E2E' }).first()
-    await expect(autoRow).toBeVisible({ timeout: 15_000 })
+    await expect(autoRow).toBeVisible()
     await autoRow.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Edit…' }).click()
     await expect(autoDialog).toBeVisible()
@@ -592,28 +592,31 @@ stop_after: 15m
     leapmuxServer,
   }) => {
     void authenticatedWorkspace
-    const fixture = await startNotificationFixtureServer()
-    const workerOutput = createServerOutput()
-    const workerEnv: NodeJS.ProcessEnv = {
-      LEAPMUX_E2E_WEBPUSH_ENDPOINT_PREFIX: fixture.pushPrefix,
-      LEAPMUX_E2E_TELEGRAM_API_URL: fixture.baseUrl,
-    }
-    const workerA = await spawnRegisteredWorker(leapmuxServer, {
-      name: 'notify-alpha',
-      dataDir: createTestDirectory('phase3-worker-alpha-'),
-      env: workerEnv,
-      output: workerOutput,
-    })
-    const workerB = await spawnRegisteredWorker(leapmuxServer, {
-      name: 'notify-beta',
-      dataDir: createTestDirectory('phase3-worker-beta-'),
-      env: workerEnv,
-      output: workerOutput,
-    })
+    let fixture: Awaited<ReturnType<typeof startNotificationFixtureServer>> | undefined
+    let workerA: Awaited<ReturnType<typeof spawnRegisteredWorker>> | undefined
+    let workerB: Awaited<ReturnType<typeof spawnRegisteredWorker>> | undefined
     let createdChannelId = ''
     let createdSubId = ''
     let cli: Awaited<ReturnType<typeof mintCLITokenForAdmin>> | undefined
     try {
+      fixture = await startNotificationFixtureServer()
+      const workerOutput = createServerOutput()
+      const workerEnv: NodeJS.ProcessEnv = {
+        LEAPMUX_E2E_WEBPUSH_ENDPOINT_PREFIX: fixture.pushPrefix,
+        LEAPMUX_E2E_TELEGRAM_API_URL: fixture.baseUrl,
+      }
+      workerA = await spawnRegisteredWorker(leapmuxServer, {
+        name: 'notify-alpha',
+        dataDir: createTestDirectory('phase3-worker-alpha-'),
+        env: workerEnv,
+        output: workerOutput,
+      })
+      workerB = await spawnRegisteredWorker(leapmuxServer, {
+        name: 'notify-beta',
+        dataDir: createTestDirectory('phase3-worker-beta-'),
+        env: workerEnv,
+        output: workerOutput,
+      })
       cli = await mintCLITokenForAdmin(leapmuxServer)
 
       // 1. Register actual active per-Worker `/push-sw.js` service workers on TWO distinct Workers,
@@ -889,15 +892,29 @@ stop_after: 15m
       expect(channelsAfterDelete.channels.some(c => c.id === createdChannel.id)).toBe(false)
     }
     finally {
-      if (cli && createdChannelId)
+      await page.evaluate(async () => {
+        if (!('serviceWorker' in navigator))
+          return
+        const regs = await navigator.serviceWorker.getRegistrations()
+        for (const r of regs) {
+          if (r.scope.includes('/push-workers/'))
+            await r.unregister()
+        }
+      }).catch(() => {})
+      if (cli && workerA && createdChannelId)
         await runCLI(cli, ['notification', 'channel', 'delete', createdChannelId, '--worker', workerA.workerId]).catch(() => {})
-      if (cli && createdSubId)
+      if (cli && workerA && createdSubId)
         await runCLI(cli, ['notification', 'push', 'remove', createdSubId, '--worker', workerA.workerId]).catch(() => {})
-      await stopProcess(workerA.proc)
-      await stopProcess(workerB.proc)
-      await deregisterWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, workerA.workerId).catch(() => {})
-      await deregisterWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, workerB.workerId).catch(() => {})
-      await fixture.close()
+      if (workerA) {
+        await stopProcess(workerA.proc)
+        await deregisterWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, workerA.workerId).catch(() => {})
+      }
+      if (workerB) {
+        await stopProcess(workerB.proc)
+        await deregisterWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, workerB.workerId).catch(() => {})
+      }
+      if (fixture)
+        await fixture.close()
     }
   })
 })

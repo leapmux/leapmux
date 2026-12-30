@@ -1397,8 +1397,9 @@ func (ws *replyWaitSession) followInput(ctx context.Context, s *session, req sen
 			receiptKnown, enqueueUncertain = true, false
 			if next == "" {
 				spec.acceptedSeq = inputAcceptedSeq(receipt.observation)
+				result = pendingReply(spec, ws.state)
 				if ws.feedErr != nil {
-					return pendingReply(spec, ws.state), 0, true, ws.feedErr
+					return result, 0, true, ws.feedErr
 				}
 				reply, outcome, err := ws.awaitInput(s, spec)
 				if err == nil {
@@ -1433,6 +1434,9 @@ func (ws *replyWaitSession) followInput(ctx context.Context, s *session, req sen
 			return result, replyWaitSettled, true, nil
 		}
 		spec.agentID, spec.baseline, spec.acceptedSeq = next, 0, 0
+		if receiptKnown {
+			result = pendingReply(spec, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED)
+		}
 		if waitErr = ws.watch(ctx, s); waitErr != nil {
 			continue
 		}
@@ -1451,6 +1455,7 @@ func (ws *replyWaitSession) followInput(ctx context.Context, s *session, req sen
 		}
 		spec.acceptedSeq = inputAcceptedSeq(receipt.observation)
 		receiptKnown = true
+		result = pendingReply(spec, ws.state)
 		reply, outcome, err := ws.awaitInput(s, spec)
 		if err == nil {
 			return reply, outcome, true, nil
@@ -1458,6 +1463,9 @@ func (ws *replyWaitSession) followInput(ctx context.Context, s *session, req sen
 		result, waitErr = reply, err
 	}
 	if receiptKnown && errors.Is(replyWaitError(ctx, waitErr), errAgentWaitExpired) {
+		if result.ID == "" {
+			result = pendingReply(spec, ws.state)
+		}
 		return result, replyWaitTimedOut, true, nil
 	}
 	return result, 0, receiptKnown, waitErr

@@ -46,10 +46,11 @@ Use `leapmux automation fire` for a Doorbell. Use `fire --seal` to submit a
 sealed event, or run `leapmux automation relay` beside the producer. Connect
 to the Worker once to establish its key pin before sealing while it is offline.
 
-An Automation needs 1 to 20 events. Each event is either a **time** or a **check**:
+An Automation needs 1 to 20 events. Each event is a **time**, a **check**, or a **webhook**:
 
 - **Time:** a schedule such as `daily 09:00`, `weekdays 09:00`, `mon 09:00`, `mon,thu 14:30`, or a 5-field cron expression. Set `zone` (IANA name such as `UTC` or `Asia/Seoul`, otherwise the Worker's zone), optional `random_delay` (`0` to `60m`), and `missed` (`run-once` default, or `skip`).
 - **Check:** a command that runs every `every` interval (default `10m`), optionally in a specific `shell`, with a short `title`.
+- **Webhook:** an external trigger with `mode` (`doorbell` or `mailbox`), optional `signature_header` (sealed mailbox only), `max_runs_per_hour`, and `dedup_window_seconds`.
 
 Several events mean **OR**: each event starts its own run. Combine conditions with **AND** inside one command using `&&`.
 

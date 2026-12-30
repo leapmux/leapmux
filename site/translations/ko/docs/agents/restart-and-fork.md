@@ -3,7 +3,7 @@ title: "다시 시작, 재개, 분기"
 description: "업데이트하거나 다시 로그인한 뒤에 에이전트를 같은 탭에서 다시 시작하고, 이전 세션을 새 탭에서 재개하고, 대화를 분기하고, 시작되지 않는 에이전트 문제를 해결하는 방법을 설명합니다."
 type: docs
 weight: 5
-source_blob: adddea28c38b887d9779682b55f84a30f292d15d
+source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
 ---
 
 이 페이지에서는 에이전트의 새 버전을 불러오는 방법, 이전 대화를 이어 가는 방법, 같은 대화에서 다른 방향을 시도하는 방법을 설명합니다.
@@ -48,15 +48,15 @@ leapmux agent restart <agent> <agent>
 
 이 명령은 `--allow-busy`를 추가하지 않으면 작업 중인 에이전트를 거부합니다. 에이전트를 하나씩 차례로 다시 시작하며, 처음 실패한 곳에서 멈춥니다. 그러면 오류에 다시 시작된 에이전트와 그렇지 않은 에이전트가 표시됩니다.
 
-## 장애 조치로 제공자 전환하기 {#switch-providers-with-failover}
+## 장애 조치로 에이전트 전환하기 {#switch-agents-with-failover}
 
-에이전트 탭 메뉴를 열고 **Failover to Another Provider…**\ 를 선택하세요. 전환할 제공자를 선택하세요. 필요하면 인계 메모를 추가한 후 **Fail Over**를 클릭하세요. 턴이 실패하면 컴포저 위에도 **Failover…**\ 가 표시됩니다.
+에이전트 탭 메뉴를 열고 **Failover to Another Agent…**\ 를 선택하세요. 전환할 에이전트를 선택하세요. 필요하면 인계 메모를 추가한 후 **Fail Over**를 클릭하세요. 턴이 실패하면 컴포저 위에도 **Failover…**\ 가 표시됩니다.
 
 LeapMux는 새 에이전트를 시작한 뒤 이전 에이전트를 중지합니다. 새 에이전트는 타일, 워크트리, 역할, 옮길 수 있는 대기 중인 메시지를 이어받습니다. 이전 제공자의 네이티브 세션에서 나온 승인 요청이나 질문에 연결된 입력은 이전 시도에 남습니다. LeapMux는 해당 입력이 전달되지 않았다고 알립니다.
 
 **Info**를 열고 **Previous Attempt**를 클릭해 이전 대화 기록을 읽으세요. LeapMux가 ID 연결을 유지하는 동안, 이전 에이전트 ID로 열려 있는 탭을 조회하면 전환된 에이전트를 찾을 수 있습니다. 대화를 분기하면 독립된 세션이 있는 별도의 탭이 생깁니다.
 
-{{< screenshot src="agent-failover" alt="현재 탭, 전환 대상 선택, 인계 메모, Fail Over 버튼을 보여 주는 Failover to Another Provider 대화 상자." >}}
+{{< screenshot src="agent-failover" alt="현재 탭, 전환 대상 선택, 인계 메모, Fail Over 버튼을 보여 주는 Failover to Another Agent 대화 상자." >}}
 
 명령줄에서 전환하려면 `leapmux agent failover <agent> --provider codex`를 실행하세요.
 

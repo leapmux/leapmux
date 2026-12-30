@@ -31,22 +31,6 @@ DELETE FROM web_push_subscriptions WHERE owner_user_id = ? AND id = ? AND p256dh
 UPDATE web_push_subscriptions SET last_sent_at = ?, last_error = ?
 WHERE owner_user_id = ? AND id = ? AND p256dh = ? AND auth = ?;
 
--- name: GetMessagingChannelRuntime :one
-SELECT * FROM messaging_channel_runtime WHERE channel_id = ?;
-
--- name: SetMessagingChannelRuntimeOffset :exec
-INSERT INTO messaging_channel_runtime (channel_id, telegram_offset) VALUES (?, ?)
-ON CONFLICT (channel_id) DO UPDATE SET telegram_offset = excluded.telegram_offset,
-    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
-
--- name: SetMessagingChannelRuntimeStatus :exec
-INSERT INTO messaging_channel_runtime (channel_id, last_error, connected_at) VALUES (?, ?, ?)
-ON CONFLICT (channel_id) DO UPDATE SET last_error = excluded.last_error,
-    connected_at = excluded.connected_at, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
-
--- name: DeleteMessagingChannelRuntime :exec
-DELETE FROM messaging_channel_runtime WHERE channel_id = ?;
-
 -- name: InsertMessagingActionToken :exec
 INSERT INTO messaging_action_tokens (token, channel_id, agent_id, request_id, claim_token, action, option_value, expires_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
@@ -66,5 +50,15 @@ ON CONFLICT (channel_id, agent_id, request_id, claim_token) DO NOTHING;
 SELECT * FROM messaging_sent_cards WHERE agent_id = ? AND request_id = ? AND claim_token = ?
 ORDER BY channel_id;
 
+-- name: ListAllMessagingSentCards :many
+SELECT * FROM messaging_sent_cards
+ORDER BY created_at, channel_id;
+
 -- name: DeleteMessagingSentCard :execrows
 DELETE FROM messaging_sent_cards WHERE channel_id = ? AND agent_id = ? AND request_id = ? AND claim_token = ?;
+
+-- name: DeleteMessagingSentCardsByChannel :execrows
+DELETE FROM messaging_sent_cards WHERE channel_id = ?;
+
+-- name: DeleteExpiredMessagingSentCards :execrows
+DELETE FROM messaging_sent_cards WHERE created_at <= ?;

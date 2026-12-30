@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -123,7 +124,10 @@ func (svc *Service) webPushSender() *webpush.Sender {
 	if svc.WebPush != nil {
 		return svc.WebPush
 	}
-	return webpush.NewSender(svc.Queries, svc.Clock, webPushVAPIDSubject(svc.hubEndpointURL()))
+	svc.defaultWebPushOnce.Do(func() {
+		svc.defaultWebPush = webpush.NewSender(svc.Queries, svc.Clock, webPushVAPIDSubject(svc.hubEndpointURL()))
+	})
+	return svc.defaultWebPush
 }
 
 func (svc *Service) readMessagingChannels(ctx context.Context) (userid.UserID, []messaging.ChannelVersion, error) {
@@ -163,36 +167,23 @@ func (svc *Service) publishNotificationChannelsChanged(owner userid.UserID) {
 }
 
 func registerNotificationChannelHandlers(d ownerOnlyRegistrar, svc *Service) {
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure, dispatchPlain, svc.handleGetWebPushVapidKey)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure, dispatchTracked, svc.handleSubscribeWebPush)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure, dispatchPlain, svc.handleListWebPushSubscriptions)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure, dispatchTracked, svc.handleDeleteWebPushSubscription)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure, dispatchPlain, svc.handleTestWebPushSubscription)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure, dispatchPlain, notificationAdminRequired, svc.handleGetWebPushVapidKey)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure, dispatchTracked, notificationAdminRequired, svc.handleSubscribeWebPush)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure, dispatchPlain, notificationAdminRequired, svc.handleListWebPushSubscriptions)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure, dispatchTracked, notificationAdminRequired, svc.handleDeleteWebPushSubscription)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure, dispatchPlain, notificationAdminRequired, svc.handleTestWebPushSubscription)
 
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure, dispatchPlain, svc.handleListMessagingChannels)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure, dispatchTracked, svc.handleCreateMessagingChannel)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure, dispatchTracked, svc.handleUpdateMessagingChannel)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure, dispatchTracked, svc.handleDeleteMessagingChannel)
-	registerUserOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure, dispatchPlain, svc.handleTestMessagingChannel)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure, dispatchPlain, notificationAdminRequired, svc.handleListMessagingChannels)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure, dispatchTracked, notificationAdminRequired, svc.handleCreateMessagingChannel)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure, dispatchTracked, notificationAdminRequired, svc.handleUpdateMessagingChannel)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure, dispatchTracked, notificationAdminRequired, svc.handleDeleteMessagingChannel)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure, dispatchPlain, notificationAdminRequired, svc.handleTestMessagingChannel)
 
-	// Authenticate the relay origin and refuse any agent or source-tab lineage BEFORE decoding.
-	d.RegisterMode(
-		leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure,
-		dispatchTracked,
-		svc.requireAuthenticatedListenerOrigin(decodeInto[leapmuxv1.ResolveMessagingActionRequest, *leapmuxv1.ResolveMessagingActionRequest](svc.handleResolveMessagingAction)),
-	)
+	registerRelayListenerOnly(d, leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure, dispatchTracked, svc.handleResolveMessagingAction)
 }
 
 func (svc *Service) isNotificationAdmin(caller channel.Caller) bool {
 	return caller.IsLiveDirectAccount() && svc.RegisteredBy().MatchesUser(caller.UserID)
-}
-
-func (svc *Service) requireNotificationAdmin(caller channel.Caller, sender channel.ResponseWriter) bool {
-	if !svc.isNotificationAdmin(caller) {
-		sendPermissionDenied(sender, notificationAdminRequired)
-		return false
-	}
-	return true
 }
 
 func (svc *Service) requireAuthenticatedListenerOrigin(next channel.HandlerFunc) channel.HandlerFunc {
@@ -209,7 +200,7 @@ func (svc *Service) requireAuthenticatedListenerOrigin(next channel.HandlerFunc)
 	}
 }
 
-func cleanBoundedText(raw string, maxRunes int, allowEmpty bool, label string) (string, error) {
+func cleanCappedText(raw string, maxRunes int, allowEmpty bool, label string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !allowEmpty && trimmed == "" {
 		return "", messagingChannelInputError{message: label + " is required"}
@@ -250,10 +241,7 @@ func webPushSubscriptionProto(row db.WebPushSubscription) *leapmuxv1.WebPushSubs
 	return out
 }
 
-func (svc *Service) handleGetWebPushVapidKey(ctx context.Context, caller channel.Caller, _ *leapmuxv1.GetWebPushVapidKeyRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
+func (svc *Service) handleGetWebPushVapidKey(ctx context.Context, _ channel.Caller, _ *leapmuxv1.GetWebPushVapidKeyRequest, sender channel.ResponseWriter) {
 	key, err := svc.webPushSender().Key(ctx)
 	if err != nil {
 		sendInternalError(sender, "failed to load Web Push signing key")
@@ -266,9 +254,6 @@ func (svc *Service) handleGetWebPushVapidKey(ctx context.Context, caller channel
 }
 
 func (svc *Service) handleSubscribeWebPush(ctx context.Context, caller channel.Caller, req *leapmuxv1.SubscribeWebPushRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
 	endpointURL, err := webpush.ParseEndpoint(strings.TrimSpace(req.GetEndpoint()))
 	if err != nil {
 		sendInvalidArgument(sender, err.Error())
@@ -278,12 +263,12 @@ func (svc *Service) handleSubscribeWebPush(ctx context.Context, caller channel.C
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
-	label, err := cleanBoundedText(req.GetLabel(), maxWebPushLabelRunes, true, "label")
+	label, err := cleanCappedText(req.GetLabel(), maxWebPushLabelRunes, true, "label")
 	if err != nil {
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
-	userAgent, err := cleanBoundedText(req.GetUserAgent(), maxWebPushUserAgentRunes, true, "user_agent")
+	userAgent, err := cleanCappedText(req.GetUserAgent(), maxWebPushUserAgentRunes, true, "user_agent")
 	if err != nil {
 		sendInvalidArgument(sender, err.Error())
 		return
@@ -315,9 +300,6 @@ func (svc *Service) handleSubscribeWebPush(ctx context.Context, caller channel.C
 }
 
 func (svc *Service) handleListWebPushSubscriptions(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListWebPushSubscriptionsRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
 	ownerID, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
 		sendPermissionDenied(sender, notificationAdminRequired)
@@ -336,9 +318,6 @@ func (svc *Service) handleListWebPushSubscriptions(ctx context.Context, caller c
 }
 
 func (svc *Service) handleDeleteWebPushSubscription(ctx context.Context, caller channel.Caller, req *leapmuxv1.DeleteWebPushSubscriptionRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
 	subID := strings.TrimSpace(req.GetSubscriptionId())
 	if subID == "" {
 		sendInvalidArgument(sender, "subscription_id is required")
@@ -366,9 +345,6 @@ func (svc *Service) handleDeleteWebPushSubscription(ctx context.Context, caller 
 }
 
 func (svc *Service) handleTestWebPushSubscription(ctx context.Context, caller channel.Caller, req *leapmuxv1.TestWebPushSubscriptionRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
 	subID := strings.TrimSpace(req.GetSubscriptionId())
 	if subID == "" {
 		sendInvalidArgument(sender, "subscription_id is required")
@@ -432,7 +408,7 @@ func normalizeMessagingChannelConfig(channelID string, kind leapmuxv1.MessagingC
 	default:
 		return nil, messagingChannelInputError{message: "choose Slack, Discord, or Telegram"}
 	}
-	displayName, err := cleanBoundedText(settings.GetDisplayName(), maxChannelNameRunes, false, "display_name")
+	displayName, err := cleanCappedText(settings.GetDisplayName(), maxChannelNameRunes, false, "display_name")
 	if err != nil {
 		return nil, err
 	}
@@ -538,11 +514,7 @@ func (svc *Service) messagingChannelToProto(ctx context.Context, version account
 		}
 	}
 	if out.Status == leapmuxv1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_UNSPECIFIED {
-		if out.ActiveListenerWorkerId != "" {
-			out.Status = leapmuxv1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_CONNECTED
-		} else {
-			out.Status = leapmuxv1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_STANDBY
-		}
+		out.Status = leapmuxv1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_STANDBY
 	}
 	return out
 }
@@ -560,10 +532,7 @@ func sendMessagingChannelWriteError(sender channel.ResponseWriter, what string, 
 	}
 }
 
-func (svc *Service) handleListMessagingChannels(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListMessagingChannelsRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
+func (svc *Service) handleListMessagingChannels(ctx context.Context, _ channel.Caller, _ *leapmuxv1.ListMessagingChannelsRequest, sender channel.ResponseWriter) {
 	if svc.AccountStore == nil {
 		sendUnavailable(sender, "the account store is unavailable")
 		return
@@ -580,17 +549,24 @@ func (svc *Service) handleListMessagingChannels(ctx context.Context, caller chan
 		}
 		return cmp.Compare(a.Object.GetMessagingChannel().GetId(), b.Object.GetMessagingChannel().GetId())
 	})
-	channels := make([]*leapmuxv1.MessagingChannel, 0, len(versions))
-	for _, version := range versions {
-		channels = append(channels, svc.messagingChannelToProto(ctx, version))
+	const maxConcurrentListenerLookups = 8
+	channels := make([]*leapmuxv1.MessagingChannel, len(versions))
+	if len(versions) > 0 {
+		sem := make(chan struct{}, min(len(versions), maxConcurrentListenerLookups))
+		var wg sync.WaitGroup
+		for i, version := range versions {
+			sem <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				channels[i] = svc.messagingChannelToProto(ctx, version)
+			})
+		}
+		wg.Wait()
 	}
 	sendProtoResponse(sender, &leapmuxv1.ListMessagingChannelsResponse{Channels: channels})
 }
 
 func (svc *Service) handleCreateMessagingChannel(ctx context.Context, caller channel.Caller, req *leapmuxv1.CreateMessagingChannelRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
 	if svc.AccountStore == nil {
 		sendUnavailable(sender, "the account store is unavailable")
 		return
@@ -637,47 +613,43 @@ func (svc *Service) handleCreateMessagingChannel(ctx context.Context, caller cha
 	sendProtoResponse(sender, &leapmuxv1.CreateMessagingChannelResponse{Channel: svc.messagingChannelToProto(ctx, version)})
 }
 
-func (svc *Service) handleUpdateMessagingChannel(ctx context.Context, caller channel.Caller, req *leapmuxv1.UpdateMessagingChannelRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
+func (svc *Service) mutateMessagingChannel(
+	ctx context.Context,
+	owner userid.UserID,
+	what, rawChannelID, expectedChangeID string,
+	sender channel.ResponseWriter,
+	buildObject func(channelID, objectID string, existing *leapmuxv1.MessagingChannelConfig) (*leapmuxv1.StoredObject, error),
+) (channelID, objectID string, ok bool) {
 	if svc.AccountStore == nil {
 		sendUnavailable(sender, "the account store is unavailable")
-		return
+		return "", "", false
 	}
-	channelID := strings.TrimSpace(req.GetChannelId())
-	objectID := seal.MessagingChannelObjectPrefix + channelID
+	channelID = strings.TrimSpace(rawChannelID)
+	objectID = seal.MessagingChannelObjectPrefix + channelID
 	if channelID == "" || seal.ValidateObjectID(objectID) != nil {
 		sendInvalidArgument(sender, "channel_id is required")
-		return
+		return "", "", false
 	}
-	if req.GetSettings() == nil {
-		sendInvalidArgument(sender, "channel settings are required")
-		return
-	}
+	expected := strings.TrimSpace(expectedChangeID)
 	build := func(view accountstore.View) ([]*leapmuxv1.StoredObject, error) {
-		present, ok := view.Object(objectID)
-		if !ok || present.Object.GetDeleted() || present.Object.GetMessagingChannel() == nil {
+		present, found := view.Object(objectID)
+		if !found || present.Object.GetDeleted() || present.Object.GetMessagingChannel() == nil {
 			if reason := view.WaitReason(); reason != nil {
 				return nil, reason
 			}
 			return nil, errMessagingChannelNotFound
 		}
-		if expected := strings.TrimSpace(req.GetExpectedChangeId()); expected != "" && expected != present.ChangeID {
+		if expected != "" && expected != present.ChangeID {
 			if reason := view.WaitReason(); reason != nil {
 				return nil, reason
 			}
 			return nil, errMessagingChannelChanged
 		}
-		updated, err := normalizeMessagingChannelConfig(channelID, present.Object.GetMessagingChannel().GetKind(), req.GetSettings(), present.Object.GetMessagingChannel())
+		obj, err := buildObject(channelID, objectID, present.Object.GetMessagingChannel())
 		if err != nil {
 			return nil, err
 		}
-		return []*leapmuxv1.StoredObject{{
-			ObjectId:  objectID,
-			ChangedBy: changedByUser(),
-			Body:      &leapmuxv1.StoredObject_MessagingChannel{MessagingChannel: updated},
-		}}, nil
+		return []*leapmuxv1.StoredObject{obj}, nil
 	}
 	_, err := svc.AccountStore.Change(ctx, id.Generate(), build)
 	if errors.Is(err, errMessagingChannelChanged) {
@@ -685,20 +657,52 @@ func (svc *Service) handleUpdateMessagingChannel(ctx context.Context, caller cha
 		_, err = svc.AccountStore.Change(ctx, id.Generate(), build)
 	}
 	if err != nil {
-		sendMessagingChannelWriteError(sender, "update messaging channel", err)
-		return
+		sendMessagingChannelWriteError(sender, what, err)
+		return "", "", false
 	}
 	if svc.Messaging != nil {
 		svc.Messaging.Wake()
 	}
-	svc.publishNotificationChannelsChanged(caller.UserID)
+	svc.publishNotificationChannelsChanged(owner)
+	return channelID, objectID, true
+}
+
+func (svc *Service) handleUpdateMessagingChannel(ctx context.Context, caller channel.Caller, req *leapmuxv1.UpdateMessagingChannelRequest, sender channel.ResponseWriter) {
+	if req.GetSettings() == nil {
+		if svc.AccountStore == nil {
+			sendUnavailable(sender, "the account store is unavailable")
+			return
+		}
+		channelID := strings.TrimSpace(req.GetChannelId())
+		if channelID == "" || seal.ValidateObjectID(seal.MessagingChannelObjectPrefix+channelID) != nil {
+			sendInvalidArgument(sender, "channel_id is required")
+			return
+		}
+		sendInvalidArgument(sender, "channel settings are required")
+		return
+	}
+	_, objectID, ok := svc.mutateMessagingChannel(ctx, caller.UserID, "update messaging channel", req.GetChannelId(), req.GetExpectedChangeId(), sender,
+		func(channelID, objectID string, existing *leapmuxv1.MessagingChannelConfig) (*leapmuxv1.StoredObject, error) {
+			updated, err := normalizeMessagingChannelConfig(channelID, existing.GetKind(), req.GetSettings(), existing)
+			if err != nil {
+				return nil, err
+			}
+			return &leapmuxv1.StoredObject{
+				ObjectId:  objectID,
+				ChangedBy: changedByUser(),
+				Body:      &leapmuxv1.StoredObject_MessagingChannel{MessagingChannel: updated},
+			}, nil
+		})
+	if !ok {
+		return
+	}
 	view, err := svc.AccountStore.View(ctx)
 	if err != nil {
 		sendAccountStoreError(sender, "read updated messaging channel", err)
 		return
 	}
-	version, ok := view.Object(objectID)
-	if !ok || version.Object.GetDeleted() || version.Object.GetMessagingChannel() == nil {
+	version, found := view.Object(objectID)
+	if !found || version.Object.GetDeleted() || version.Object.GetMessagingChannel() == nil {
 		sendNotFoundError(sender, errMessagingChannelNotFound.Error())
 		return
 	}
@@ -706,60 +710,22 @@ func (svc *Service) handleUpdateMessagingChannel(ctx context.Context, caller cha
 }
 
 func (svc *Service) handleDeleteMessagingChannel(ctx context.Context, caller channel.Caller, req *leapmuxv1.DeleteMessagingChannelRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
+	channelID, _, ok := svc.mutateMessagingChannel(ctx, caller.UserID, "delete messaging channel", req.GetChannelId(), req.GetExpectedChangeId(), sender,
+		func(_, objectID string, _ *leapmuxv1.MessagingChannelConfig) (*leapmuxv1.StoredObject, error) {
+			return &leapmuxv1.StoredObject{
+				ObjectId:  objectID,
+				Deleted:   true,
+				ChangedBy: changedByUser(),
+			}, nil
+		})
+	if !ok {
 		return
 	}
-	if svc.AccountStore == nil {
-		sendUnavailable(sender, "the account store is unavailable")
-		return
-	}
-	channelID := strings.TrimSpace(req.GetChannelId())
-	objectID := seal.MessagingChannelObjectPrefix + channelID
-	if channelID == "" || seal.ValidateObjectID(objectID) != nil {
-		sendInvalidArgument(sender, "channel_id is required")
-		return
-	}
-	build := func(view accountstore.View) ([]*leapmuxv1.StoredObject, error) {
-		present, ok := view.Object(objectID)
-		if !ok || present.Object.GetDeleted() || present.Object.GetMessagingChannel() == nil {
-			if reason := view.WaitReason(); reason != nil {
-				return nil, reason
-			}
-			return nil, errMessagingChannelNotFound
-		}
-		if expected := strings.TrimSpace(req.GetExpectedChangeId()); expected != "" && expected != present.ChangeID {
-			if reason := view.WaitReason(); reason != nil {
-				return nil, reason
-			}
-			return nil, errMessagingChannelChanged
-		}
-		return []*leapmuxv1.StoredObject{{
-			ObjectId:  objectID,
-			Deleted:   true,
-			ChangedBy: changedByUser(),
-		}}, nil
-	}
-	_, err := svc.AccountStore.Change(ctx, id.Generate(), build)
-	if errors.Is(err, errMessagingChannelChanged) {
-		svc.refreshAccountStore(ctx)
-		_, err = svc.AccountStore.Change(ctx, id.Generate(), build)
-	}
-	if err != nil {
-		sendMessagingChannelWriteError(sender, "delete messaging channel", err)
-		return
-	}
-	_ = svc.Queries.DeleteMessagingChannelRuntime(ctx, channelID)
-	if svc.Messaging != nil {
-		svc.Messaging.Wake()
-	}
-	svc.publishNotificationChannelsChanged(caller.UserID)
+	_, _ = svc.Queries.DeleteMessagingSentCardsByChannel(ctx, channelID)
 	sendProtoResponse(sender, &leapmuxv1.DeleteMessagingChannelResponse{})
 }
 
-func (svc *Service) handleTestMessagingChannel(ctx context.Context, caller channel.Caller, req *leapmuxv1.TestMessagingChannelRequest, sender channel.ResponseWriter) {
-	if !svc.requireNotificationAdmin(caller, sender) {
-		return
-	}
+func (svc *Service) handleTestMessagingChannel(ctx context.Context, _ channel.Caller, req *leapmuxv1.TestMessagingChannelRequest, sender channel.ResponseWriter) {
 	if svc.AccountStore == nil {
 		sendUnavailable(sender, "the account store is unavailable")
 		return
@@ -905,8 +871,11 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 		return nil, codes.Unavailable, errors.New("notification dispatcher is unavailable")
 	}
 	actionRow, err := svc.Notifications.Action(ctx, req.GetToken(), req.GetChannelId())
-	if err != nil {
+	if errors.Is(err, notify.ErrActionUnavailable) {
 		return nil, codes.NotFound, errors.New("this messaging action is invalid or expired")
+	}
+	if err != nil {
+		return nil, codes.Unavailable, errors.New("could not load the messaging action")
 	}
 	dbAgent, err := svc.getAgentByID(ctx, actionRow.AgentID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -925,9 +894,10 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 	}); answerErr == nil {
 		opErr := svc.resumeControlResponseFinalization(bgCtx(), existing)
 		state, _ := svc.reportControlResponseState(dbAgent, actionRow.RequestID, actionRow.ClaimToken, opErr)
+		answeredBefore := svc.messagingAnsweredBefore(dbAgent, existing, actionRow)
 		return &leapmuxv1.ResolveMessagingActionResponse{
-			ResolvedSummary: messagingResolvedSummary(state),
-			AnsweredBefore:  svc.messagingAnsweredBefore(dbAgent, existing, actionRow),
+			ResolvedSummary: messagingResolvedSummary(state, answeredBefore),
+			AnsweredBefore:  answeredBefore,
 			State:           state,
 		}, codes.OK, nil
 	} else if !errors.Is(answerErr, sql.ErrNoRows) {
@@ -943,7 +913,7 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 			return nil, codes.Internal, errors.New("could not read the control request state")
 		}
 		return &leapmuxv1.ResolveMessagingActionResponse{
-			ResolvedSummary: messagingResolvedSummary(state),
+			ResolvedSummary: messagingResolvedSummary(state, true),
 			AnsweredBefore:  true,
 			State:           state,
 		}, codes.OK, nil
@@ -1000,7 +970,7 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 		return nil, codes.FailedPrecondition, errors.New(sanitizeMessagingActionError(answerResp.GetError()))
 	}
 	return &leapmuxv1.ResolveMessagingActionResponse{
-		ResolvedSummary: messagingResolvedSummary(state),
+		ResolvedSummary: messagingResolvedSummary(state, answerResp.GetAnsweredBefore()),
 		AnsweredBefore:  answerResp.GetAnsweredBefore(),
 		State:           state,
 	}, codes.OK, nil
@@ -1048,17 +1018,10 @@ func buildMessagingControlDecision(prompt *leapmuxv1.ControlPrompt, action, opti
 	}
 }
 
-func messagingResolvedSummary(state leapmuxv1.ControlResponseState) string {
-	switch state {
-	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED:
-		return "Response delivered."
-	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED:
-		return "Response completed."
-	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED:
-		return "This request is no longer pending."
-	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN:
-		return "Check LeapMux to see whether the response arrived."
-	default:
-		return "Waiting for confirmation in LeapMux."
+func messagingResolvedSummary(state leapmuxv1.ControlResponseState, answeredBefore bool) string {
+	if answeredBefore && (state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED ||
+		state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED) {
+		return "This request was already answered."
 	}
+	return messaging.DispositionText(state)
 }

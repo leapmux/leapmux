@@ -97,10 +97,12 @@ export const WebhookEventFields: Component<WebhookEventFieldsProps> = (props) =>
       </p>
       <Show when={endpoint()} fallback={<p class={styles.note}>Save this webhook event to get its URL.</p>}>
         {value => (
-          <div class={styles.webhookRow}>
-            <textarea aria-label="Webhook endpoint URL" class={styles.webhookEndpoint} readonly value={value()} rows={2} />
-            <button type="button" class="outline small" onClick={() => void copyEndpoint.copy()}>{copyEndpoint.copied() ? 'Copied' : 'Copy'}</button>
-          </div>
+          <LabeledField label="Webhook endpoint URL">
+            <div class={styles.webhookRow}>
+              <textarea aria-label="Webhook endpoint URL" class={styles.webhookEndpoint} readonly value={value()} rows={2} />
+              <button type="button" class="outline small" onClick={() => void copyEndpoint.copy()}>{copyEndpoint.copied() ? 'Copied' : 'Copy'}</button>
+            </div>
+          </LabeledField>
         )}
       </Show>
       <p class={styles.note}>{`Requires a bearer with the ${mailbox() ? 'automation:deposit' : 'automation:fire'} permission.`}</p>
@@ -155,6 +157,13 @@ export const WebhookEventFields: Component<WebhookEventFieldsProps> = (props) =>
             <button type="button" class="outline small" disabled={!canSetSecret() || working()} onClick={() => void changeSecret(true)}>Clear</button>
           </Show>
         </div>
+        <Show when={!canSetSecret()}>
+          <p class={styles.note}>
+            {current()?.online === false
+              ? 'Bring this Worker online to manage its signing secret.'
+              : 'Save this signature header before generating or changing its signing secret.'}
+          </p>
+        </Show>
         <Show when={generated()}>
           {value => (
             <NoticeBox actions={<button type="button" class="outline small" onClick={() => void copySecret.copy()}>{copySecret.copied() ? 'Copied' : 'Copy'}</button>}>

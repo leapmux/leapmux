@@ -42,7 +42,7 @@ type document struct {
 	agentLine, eventsLine int
 }
 
-// event is a time or a check. Only the first four values belong to a time, and only the next three belong to a check.
+// event is a time, a check, or a webhook. Only the first four values belong to a time, only the next three belong to a check, and only webhook belongs to a webhook.
 type event struct {
 	Time        text          `yaml:"time,omitempty"`
 	Zone        text          `yaml:"zone,omitempty"`
@@ -111,22 +111,19 @@ func readEvent(o *yamlfile.Object) event {
 	}
 	// A key of the other kind stays in the object, so the reader refuses it as an unknown one.
 	switch {
-	case e.Time.Set && !e.Check.Set:
+	case e.Time.Set && !e.Check.Set && e.Webhook == nil:
 		o.Is("a time")
-	case e.Check.Set && !e.Time.Set:
+	case e.Check.Set && !e.Time.Set && e.Webhook == nil:
 		o.Is("a check")
-	case e.Webhook != nil:
+	case e.Webhook != nil && !e.Time.Set && !e.Check.Set:
 		o.Is("a webhook")
 	}
-	if e.Webhook != nil {
-		return e
-	}
-	if e.Time.Set || !e.Check.Set {
+	if e.Time.Set || (!e.Check.Set && e.Webhook == nil) {
 		e.Zone = yamlfile.Take[string](o, "zone")
 		e.Missed = yamlfile.Take[string](o, "missed")
 		e.RandomDelay = yamlfile.Take[string](o, "random_delay")
 	}
-	if e.Check.Set || !e.Time.Set {
+	if e.Check.Set || (!e.Time.Set && e.Webhook == nil) {
 		e.Shell = yamlfile.Take[string](o, "shell")
 		e.Every = yamlfile.Take[string](o, "every")
 	}

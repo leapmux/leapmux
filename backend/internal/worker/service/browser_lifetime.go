@@ -33,11 +33,11 @@ type browserUse struct {
 }
 
 // beginUse registers a call while it still holds the tab lock.
-func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, tabID string, scope leapmuxv1.Scope, refuseArchivedRead bool, delegated ...bool) (context.Context, func()) {
+func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, tabID string, scope leapmuxv1.Scope, refuseArchivedRead bool, delegated bool) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	use := &browserUse{
 		owner:           owner,
-		delegated:       len(delegated) != 0 && delegated[0],
+		delegated:       delegated,
 		cancelOnArchive: scope != leapmuxv1.Scope_SCOPE_BROWSER_READ || refuseArchivedRead,
 		cancel:          cancel,
 	}

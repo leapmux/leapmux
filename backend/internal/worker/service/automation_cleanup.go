@@ -496,8 +496,12 @@ func (svc *Service) closeTabAsWorker(ctx context.Context, owner userid.UserID, t
 // run stays as long as it has a folder, because nothing else knows that LeapMux made this folder.
 func (e *AutomationEngine) shortenLists(ctx context.Context) error {
 	q := e.svc.Queries
-	if err := q.DeleteOldAutomationLines(ctx, sqltime.SQLiteNullTimeOf(e.svc.Clock.Now().Add(-listedLineAge))); err != nil {
+	cutoff := e.svc.Clock.Now().Add(-listedLineAge)
+	if err := q.DeleteOldAutomationLines(ctx, sqltime.SQLiteNullTimeOf(cutoff)); err != nil {
 		return fmt.Errorf("delete the old lines without a run: %w", err)
+	}
+	if _, err := q.DeleteExpiredAutomationWebhookDeliveries(ctx, sqltime.NewSQLiteTime(cutoff)); err != nil {
+		return fmt.Errorf("delete the old webhook deliveries: %w", err)
 	}
 	long, err := q.ListAutomationsWithManyRuns(ctx, listedRuns)
 	if err != nil {

@@ -77,34 +77,53 @@ func (svc *Service) workerDigest(ctx context.Context, caller channel.Caller, wor
 	}
 	cutoff := sqltime.NewSQLiteTime(since)
 	agentType := int64(v1.TabType_TAB_TYPE_AGENT)
-	landmarks, err := svc.Queries.ListDigestLandmarks(ctx, db.ListDigestLandmarksParams{
-		OwnerUserID: owner, WorkerID: svc.WorkerID, AgentTabType: agentType, WorkspaceID: workspace, Since: cutoff,
-	})
-	if err != nil {
-		return nil, err
-	}
 	rows, err := svc.Queries.ListDigestAgents(ctx, db.ListDigestAgentsParams{
 		OwnerUserID: owner, WorkerID: svc.WorkerID, AgentTabType: agentType, WorkspaceID: workspace,
 	})
 	if err != nil {
 		return nil, err
 	}
-	usage, err := svc.Queries.SumDigestUsage(ctx, db.SumDigestUsageParams{
-		OwnerUserID: owner, WorkerID: svc.WorkerID, AgentTabType: agentType, WorkspaceID: workspace, Since: cutoff,
-	})
-	if err != nil {
-		return nil, err
-	}
-	result.TotalInputTokens, result.TotalOutputTokens = uint64(usage.InputTokens), uint64(usage.OutputTokens)
-	result.TotalCostUsdMicros = usage.CostUsdMicros
 
 	entries := make(map[string]*v1.DigestAgentEntry, len(rows))
+	ownedIDs := make([]string, 0, len(rows))
 	for _, row := range rows {
 		entry := &v1.DigestAgentEntry{
 			AgentId: row.Agent.ID, WorkspaceId: row.EffectiveWorkspace,
 			Title: row.Agent.Title, Provider: row.Agent.AgentProvider, RoleId: row.Agent.RoleID,
 		}
 		entries[entry.AgentId] = entry
+		ownedIDs = append(ownedIDs, row.Agent.ID)
+	}
+
+	var landmarks []db.ListDigestLandmarksByAgentIDsRow
+	for batch := range slices.Chunk(ownedIDs, privateSnapshotBatchSize) {
+		chunk, err := svc.Queries.ListDigestLandmarksByAgentIDs(ctx, db.ListDigestLandmarksByAgentIDsParams{
+			Since: cutoff, AgentIds: batch,
+		})
+		if err != nil {
+			return nil, err
+		}
+		landmarks = append(landmarks, chunk...)
+		usage, err := svc.Queries.SumDigestUsageByAgentIDs(ctx, db.SumDigestUsageByAgentIDsParams{
+			Since: cutoff, AgentIds: batch,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result.TotalInputTokens += uint64(usage.InputTokens)
+		result.TotalOutputTokens += uint64(usage.OutputTokens)
+		result.TotalCostUsdMicros += usage.CostUsdMicros
+	}
+	if workspace == "" {
+		orphanUsage, err := svc.Queries.SumDigestOrphanUsage(ctx, db.SumDigestOrphanUsageParams{
+			Since: cutoff, AgentTabType: agentType, OwnerUserID: owner, WorkerID: svc.WorkerID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result.TotalInputTokens += uint64(orphanUsage.InputTokens)
+		result.TotalOutputTokens += uint64(orphanUsage.OutputTokens)
+		result.TotalCostUsdMicros += orphanUsage.CostUsdMicros
 	}
 	for _, landmark := range landmarks {
 		entry := entries[landmark.AgentID]
@@ -129,7 +148,9 @@ func (svc *Service) workerDigest(ctx context.Context, caller channel.Caller, wor
 		}
 		switch kind {
 		case v1.LandmarkKind_LANDMARK_KIND_TURN_END:
-			entry.TurnsFinished += count
+			if !failed {
+				entry.TurnsFinished += count
+			}
 		case v1.LandmarkKind_LANDMARK_KIND_COMPACTION:
 			entry.CompactionsCount += count
 		case v1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT:
@@ -202,6 +223,7 @@ func (svc *Service) workerDigest(ctx context.Context, caller channel.Caller, wor
 			entry := &v1.DigestAutomationEntry{
 				AutomationId: run.AutomationID, RunId: run.ID, AutomationName: spec.GetName(),
 				Status: run.Status, Summary: cmp.Or(run.Failure, run.LastReply, run.Title),
+				StartedAt: timestamppb.New(run.StartedAt.Time),
 			}
 			if run.EndedAt.Valid {
 				entry.EndedAt = timestamppb.New(run.EndedAt.Time)
@@ -244,8 +266,14 @@ func (svc *Service) digestGitStats(ctx context.Context, directories []string) ma
 		if branch == nil {
 			continue
 		}
+		stats := digestGitStatus{branch: branch.GetBranch()}
+		if !gitStatusHasTrackedDiff(branch) {
+			mu.Lock()
+			results[directory] = stats
+			mu.Unlock()
+			continue
+		}
 		group.Go(func() error {
-			stats := digestGitStatus{branch: branch.GetBranch()}
 			numstat, err := gitutil.Output(ctx, directory, "diff", "--numstat", "-z", "--no-ext-diff", "--no-renames", "HEAD", "--")
 			if err == nil {
 				for line := range strings.SplitSeq(numstat, "\x00") {
@@ -268,4 +296,9 @@ func (svc *Service) digestGitStats(ctx context.Context, directories []string) ma
 	}
 	_ = group.Wait()
 	return results
+}
+
+func gitStatusHasTrackedDiff(status *v1.GitRepoStatus) bool {
+	return status.GetModified() || status.GetAdded() || status.GetDeleted() ||
+		status.GetRenamed() || status.GetTypeChanged() || status.GetConflicted()
 }

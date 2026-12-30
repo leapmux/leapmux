@@ -3,12 +3,13 @@ import type { AgentChoices } from '~/components/shell/agentChoices'
 import type { FailoverAgentRequestSchema, FailoverAgentResponse, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Dialog } from '~/components/common/Dialog'
 import { LabeledField } from '~/components/common/LabeledField'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { SelectMenu } from '~/components/common/SelectMenu'
-import { changedAgentProvider, choicesOf, extraOptionGroups, permissionsOf, replacementChoices } from '~/components/shell/agentChoices'
+import { choicesOf, extraOptionGroups, permissionsOf, replacementChoices } from '~/components/shell/agentChoices'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { LaunchOptionsPanel, LaunchOptionsToggle } from '~/components/shell/LaunchOptionsDisclosure'
 import { OptionalAgentChoices } from '~/components/shell/OptionalAgentChoices'
@@ -113,7 +114,7 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     `${props.childCount} child ${props.childCount === 1 ? 'tab' : 'tabs'}`,
   ].join(' · ')
   function changeChoices(value: AgentChoices) {
-    if (changedAgentProvider(untrack(choices), value))
+    if (untrack(choices).provider !== value.provider)
       setExtra({})
     edit(() => setChoices(value))
   }
@@ -122,56 +123,58 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     void submit()
   }
   return (
-    <Dialog title="Failover to Another Provider" class={css.dialog} busy={busy()} onClose={props.onClose} data-testid="failover-agent-dialog">
-      <form class={css.fields} onSubmit={submitForm}>
-        <p>Replace this agent in place while keeping its tile, role, shared memory, and child tabs.</p>
-        <dl class={css.details}>
-          <dt class={css.label}>Current tab</dt>
-          <dd class={css.value}><strong>{currentTab()}</strong></dd>
-          <dt class={css.label}>Carried over</dt>
-          <dd class={css.value}>{carriedOver()}</dd>
-          <dt class={css.label}>Pending on this attempt</dt>
-          <dd class={css.value}>{`${props.pendingInputCount} ${props.pendingInputCount === 1 ? 'message' : 'messages'}`}</dd>
-        </dl>
-        <div>
-          <span>Target agent</span>
-          <OptionalAgentChoices
-            choices={choices()}
-            onChange={changeChoices}
-            workerId={workerId}
-            machine={chooser}
-            disabled={busy()}
-            testIdPrefix="failover"
-          />
-        </div>
-        <Show when={startupGroups().length > 0 || extraGroups().length > 0}>
-          <LaunchOptionsToggle open={optionsOpen()} onOpenChange={setOptionsOpen} hasError={false} defaultHint="Provider startup options" controlsId={optionsId} overrides={[]} />
-          <LaunchOptionsPanel open={optionsOpen()} id={optionsId}>
-            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={changeOption} disabled={busy()} />
-            <For each={extraGroups()}>
-              {group => (
-                <LabeledField label={group.label}>
-                  <SelectMenu
-                    variant="field"
-                    ariaLabel={group.label}
-                    value={extra()[group.id] ?? ''}
-                    options={group.options}
-                    emptyLabel="No options"
-                    disabled={busy()}
-                    onChange={value => changeOption(group.id, value)}
-                  />
-                </LabeledField>
-              )}
-            </For>
-          </LaunchOptionsPanel>
-        </Show>
-        <label>
-          Handoff note (optional)
-          <textarea class={css.note} value={note()} disabled={busy()} onInput={event => edit(() => setNote(event.currentTarget.value))} />
-        </label>
-        <NoticeBox>LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous provider session stay with that attempt.</NoticeBox>
-        <Show when={failure()}>{error => <div role="alert">{error()}</div>}</Show>
-        <footer class={css.footer}>
+    <Dialog title="Failover to Another Agent" class={css.dialog} busy={busy()} onClose={props.onClose} data-testid="failover-agent-dialog">
+      <form onSubmit={submitForm}>
+        <section class={css.fields}>
+          <p>Replace this agent in place while keeping its tile, role, shared memory, and child tabs.</p>
+          <dl class={css.details}>
+            <dt class={css.label}>Current tab</dt>
+            <dd class={css.value}><strong>{currentTab()}</strong></dd>
+            <dt class={css.label}>Carried over</dt>
+            <dd class={css.value}>{carriedOver()}</dd>
+            <dt class={css.label}>Pending on this attempt</dt>
+            <dd class={css.value}>{`${props.pendingInputCount} ${props.pendingInputCount === 1 ? 'message' : 'messages'}`}</dd>
+          </dl>
+          <div>
+            <span>Target agent</span>
+            <OptionalAgentChoices
+              choices={choices()}
+              onChange={changeChoices}
+              workerId={workerId}
+              machine={chooser}
+              disabled={busy()}
+              testIdPrefix="failover"
+            />
+          </div>
+          <Show when={startupGroups().length > 0 || extraGroups().length > 0}>
+            <LaunchOptionsToggle open={optionsOpen()} onOpenChange={setOptionsOpen} hasError={false} defaultHint="Agent startup options" controlsId={optionsId} overrides={[]} />
+            <LaunchOptionsPanel open={optionsOpen()} id={optionsId}>
+              <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={changeOption} disabled={busy()} />
+              <For each={extraGroups()}>
+                {group => (
+                  <LabeledField label={group.label}>
+                    <SelectMenu
+                      variant="field"
+                      ariaLabel={group.label}
+                      value={extra()[group.id] ?? ''}
+                      options={group.options}
+                      emptyLabel="No options"
+                      disabled={busy()}
+                      onChange={value => changeOption(group.id, value)}
+                    />
+                  </LabeledField>
+                )}
+              </For>
+            </LaunchOptionsPanel>
+          </Show>
+          <label>
+            Handoff note (optional)
+            <textarea class={css.note} value={note()} disabled={busy()} onInput={event => edit(() => setNote(event.currentTarget.value))} />
+          </label>
+          <NoticeBox>LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous agent session stay with that attempt.</NoticeBox>
+          <Show when={failure()}>{error => <div role="alert">{error()}</div>}</Show>
+        </section>
+        <footer class={actionsFooter}>
           <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Cancel</button>
           <button type="submit" disabled={busy() || candidates().target(choices()) === undefined}>{busy() ? 'Replacing agent…' : 'Fail Over'}</button>
         </footer>

@@ -88,7 +88,7 @@ func (a telegramAdapter) settle(ctx context.Context, card notify.Card, state v1.
 		return errors.New("invalid Telegram card ID")
 	}
 	return a.telegram(ctx, "editMessageText", map[string]any{
-		"chat_id": card.DestinationID, "message_id": messageID, "text": dispositionText(state),
+		"chat_id": card.DestinationID, "message_id": messageID, "text": DispositionText(state),
 		"reply_markup": map[string]any{"inline_keyboard": []any{}},
 	}, nil)
 }
@@ -114,9 +114,13 @@ func (a telegramAdapter) listen(ctx context.Context, handler listener) error {
 		if err := handler.check(ctx); err != nil {
 			return err
 		}
+		pollTimeout := 25
+		if !connected {
+			pollTimeout = 0
+		}
 		var updates []telegramUpdate
 		err := a.telegram(ctx, "getUpdates", map[string]any{
-			"offset": offset, "timeout": 25, "limit": 32, "allowed_updates": []string{"callback_query"},
+			"offset": offset, "timeout": pollTimeout, "limit": 32, "allowed_updates": []string{"callback_query"},
 		}, &updates)
 		if err != nil {
 			return err
@@ -124,11 +128,6 @@ func (a telegramAdapter) listen(ctx context.Context, handler listener) error {
 		if !connected {
 			handler.connected()
 			connected = true
-		}
-		if offset > 0 {
-			if err := handler.confirmed(ctx, offset); err != nil {
-				return err
-			}
 		}
 		for _, update := range updates {
 			if err := handler.check(ctx); err != nil {

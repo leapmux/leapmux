@@ -360,3 +360,51 @@ instruction: Inspect the event.
 		assert.Equal(t, "webhook event (skipped by local test)", entry["failure"])
 	}
 }
+
+func TestAutomationRelayRequiresBearerPrefix(t *testing.T) {
+	const (
+		workerID     = "worker-relay-auth"
+		automationID = "auto-relay-auth"
+		eventID      = "event-relay-auth"
+		secretToken  = "relay-ingress-secret"
+	)
+	_, keys := sharedHarnessCompositeKeypair(t)
+	hub := startOfflineWebhookHub(t, workerID, keys)
+	pinWorkerKeys(t, hub.url, workerID, keys)
+
+	t.Setenv("LEAPMUX_TEST_RELAY_TOKEN", secretToken)
+	out := newLineSink()
+	errOut := newLineSink()
+	cancel, exit := executeLive(t, strings.NewReader(""), out, errOut,
+		"automation", "relay",
+		"--worker", workerID,
+		"--automation", automationID,
+		"--event", eventID,
+		"--listen", "127.0.0.1:0",
+		"--ingress-token-env", "LEAPMUX_TEST_RELAY_TOKEN",
+	)
+	defer func() {
+		cancel()
+		assert.Zero(t, testutil.Receive(t, exit, "relay exited cleanly"))
+	}()
+	line := receive(t, testutil.DeadlineContext(t), out.lines)
+	addr, ok := strings.CutPrefix(line, "Webhook relay listening on ")
+	require.True(t, ok, "unexpected relay startup line: %q", line)
+	addr = strings.TrimSpace(addr)
+
+	postWithAuth := func(authHeader string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/", bytes.NewReader([]byte(`{"ok":true}`)))
+		require.NoError(t, err)
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	assert.Equal(t, http.StatusUnauthorized, postWithAuth(secretToken), "raw token without Bearer prefix must be rejected")
+	assert.Equal(t, http.StatusAccepted, postWithAuth("Bearer "+secretToken))
+}

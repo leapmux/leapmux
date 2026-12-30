@@ -3,7 +3,7 @@ title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
@@ -123,7 +123,7 @@ Por padrão, uma aba de navegador inicia com um perfil vazio e esquece os logins
 - **Uma aba por vez:** Cada perfil pertence a uma aba de navegador por vez no Worker desse perfil. Abra um perfil apenas quando nenhuma outra aba estiver usando esse perfil.
 - **Armazenado no Worker:** O LeapMux mantém o diretório do perfil no Worker ao qual esse perfil pertence. Encerrar o navegador ou reiniciar o Worker mantém o perfil.
 - **Excluir para limpar:** Clique em **Delete** em **Manage Profiles…** (ou rode `leapmux browser profile delete`) para remover o perfil e os dados salvos do navegador. Não é possível excluir um perfil enquanto uma aba estiver usando esse perfil.
-- **Cabeçalho da aba:** Uma aba que usa um perfil persistente mostra o nome do perfil ao lado da própria barra de status.
+- **Barra de ferramentas do navegador:** Uma aba que usa um perfil persistente mostra o nome do perfil na barra de ferramentas do navegador, ao lado da barra de endereços.
 
 ## Quando o navegador é encerrado {#when-the-browser-stops}
 

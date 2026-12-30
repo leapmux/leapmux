@@ -41,7 +41,8 @@ type Manager struct {
 	// be rebuilt exactly by walking conns. An emptied bucket is deleted rather
 	// than left at zero, so the index cannot grow one entry per account the Hub
 	// has ever seen.
-	connsByOwner map[string]int // owner -> live connection count
+	connsByOwner map[string]int              // owner -> live connection count
+	ownerConns   map[string]map[string]*Conn // owner -> workerID -> Conn
 	// fenced latches true the first time every connection is fenced, and never
 	// clears: a Manager whose Hub is shutting down must not accept a worker
 	// again. Guarded by mu so Register's check and FenceAll's snapshot cannot
@@ -154,6 +155,7 @@ func New(a ReachAuthorizer) *Manager {
 	return &Manager{
 		conns:         make(map[string]*Conn),
 		connsByOwner:  make(map[string]int),
+		ownerConns:    make(map[string]map[string]*Conn),
 		deregistering: make(map[string]bool),
 		reachAuth:     a,
 	}
@@ -277,6 +279,15 @@ func (m *Manager) Register(c *Conn) (*Conn, error) {
 		}
 	}
 	m.conns[c.WorkerID] = c
+	if replaced != nil {
+		m.removeOwnerConnLocked(replaced.owner, replaced.WorkerID)
+	}
+	if c.owner != "" {
+		if m.ownerConns[c.owner] == nil {
+			m.ownerConns[c.owner] = make(map[string]*Conn)
+		}
+		m.ownerConns[c.owner][c.WorkerID] = c
+	}
 	m.publishMessagingMembershipLocked(c.owner)
 	if replaced != nil && replaced.owner != c.owner {
 		m.publishMessagingMembershipLocked(replaced.owner)
@@ -315,6 +326,7 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 	if m.conns[workerID] == conn {
 		delete(m.conns, workerID)
 		delete(m.deregistering, workerID)
+		m.removeOwnerConnLocked(conn.owner, workerID)
 		// Released here and nowhere else: the predicate above is what makes the
 		// tally survive replacement. A superseded connection's deferred cleanup
 		// reaches this method too, and releasing unconditionally would give its

@@ -64,7 +64,7 @@ type automationEvent struct {
 	Every           string `json:"every,omitempty"`
 	Webhook         string `json:"webhook,omitempty"`
 	SignatureHeader string `json:"signature_header,omitempty"`
-	HasSecret       bool   `json:"has_secret,omitempty"`
+	HasSecret       *bool  `json:"has_secret,omitempty"`
 	// NextAt is the next start of a time, with its random delay, or the next look of a check.
 	NextAt      automationMoment `json:"next_at,omitzero"`
 	PausedSince automationMoment `json:"paused_since,omitzero"`
@@ -303,7 +303,10 @@ func automationEventsOf(level *leapmuxv1.Automation, spec *leapmuxv1.AutomationS
 			continue
 		}
 		state := level.GetEvents()[at]
-		out.HasSecret = state.GetWebhook().GetHasSecret()
+		if event.GetWebhook() != nil {
+			hasSecret := state.GetWebhook().GetHasSecret()
+			out.HasSecret = &hasSecret
+		}
 		out.NextAt, out.PausedSince = momentOf(state.GetNextDueAt(), out.Zone), momentOf(state.GetPausedSince(), "")
 		out.FailingSince, out.Failure = momentOf(state.GetFailingSince(), ""), state.GetFailure()
 	}
@@ -391,7 +394,7 @@ func (e *automationEvent) addTo(p *textPage, ref string) {
 		p.heading("Webhook %s: %s", e.ID, e.Title)
 		p.key(2, "mode", e.Webhook)
 		p.key(2, "signature header", e.SignatureHeader)
-		if e.HasSecret {
+		if e.HasSecret != nil && *e.HasSecret {
 			p.line(2, "A signing secret is configured.")
 		}
 		return

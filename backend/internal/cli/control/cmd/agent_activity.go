@@ -270,23 +270,25 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 		case <-sessionCtx.Done():
 		}
 	}
-	reportClosed := func(id, successor string) {
+	reportClosed := func(id, successor string) bool {
 		if replaced[id] {
-			return
+			return sessionCtx.Err() == nil
 		}
 		if successor == "" && f.source.lookupReplacement != nil {
 			var err error
 			successor, err = f.source.lookupReplacement(sessionCtx, id)
 			if err != nil {
-				emit(activityEvent{kind: activityFailed, err: err})
-				return
+				if sessionCtx.Err() != nil {
+					return false
+				}
+				return emit(activityEvent{kind: activityFailed, err: err})
 			}
 		}
 		if successor != "" && successor != id {
 			reportReplacement(id, successor)
-		} else {
-			emit(activityEvent{kind: activityClosed, agentID: id})
+			return sessionCtx.Err() == nil
 		}
+		return emit(activityEvent{kind: activityClosed, agentID: id})
 	}
 
 	inputChanged := func(id string) {
@@ -391,8 +393,8 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 						if !emit(activityEvent{kind: activityLevel, agentID: id, state: st.activity, requests: bootRequests[id]}) {
 							return
 						}
-					} else {
-						reportClosed(id, "")
+					} else if !reportClosed(id, "") {
+						return
 					}
 				}
 				bootRequests = nil

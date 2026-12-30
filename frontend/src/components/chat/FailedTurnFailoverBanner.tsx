@@ -21,7 +21,7 @@ export function FailedTurnFailoverBanner(props: {
     <div class={visible() ? css.banner : srOnly} role="status" aria-live="polite" data-testid={visible() ? 'failed-turn-failover-banner' : undefined}>
       <Show when={visible()}>
         <Icon icon={Info} size="xs" class={css.icon} />
-        <span class={css.text}>{`${props.failedTurnSummary || 'The last turn failed.'} Continue this tab on another provider?`}</span>
+        <span class={css.text}>{`${props.failedTurnSummary || 'The last turn failed.'} Continue this tab on another agent?`}</span>
         <div class={css.actions}>
           <button type="button" class={`outline ${css.button}`} onClick={() => setDismissed(previous => new Set([...previous, identity()]))}>Dismiss</button>
           <button type="button" class={`outline ${css.failover}`} onClick={() => props.onFailover?.()}>Failover…</button>

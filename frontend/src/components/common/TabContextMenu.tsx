@@ -346,7 +346,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onFailover}>
           <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
-            Failover to Another Provider…
+            Failover to Another Agent…
           </button>
         </Show>
         <Show when={heldRestart()}>

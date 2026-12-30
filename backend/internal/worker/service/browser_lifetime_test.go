@@ -70,11 +70,11 @@ func TestBrowserCancellationRequiresMatchingOwner(t *testing.T) {
 
 	owner := userid.MustNew("owner")
 	foreignOwner := userid.MustNew("foreign-owner")
-	ownerCall, releaseOwner := state.beginUse(t.Context(), owner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false)
+	ownerCall, releaseOwner := state.beginUse(t.Context(), owner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
 	defer releaseOwner()
-	foreignCall, releaseForeign := state.beginUse(t.Context(), foreignOwner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false)
+	foreignCall, releaseForeign := state.beginUse(t.Context(), foreignOwner, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
 	defer releaseForeign()
-	unownedCall, releaseUnowned := state.beginUse(t.Context(), userid.UserID{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false)
+	unownedCall, releaseUnowned := state.beginUse(t.Context(), userid.UserID{}, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false)
 	defer releaseUnowned()
 
 	state.cancelUses(userid.UserID{}, tabID, errBrowserArchived, nil)

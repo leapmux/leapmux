@@ -53,8 +53,8 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.browserSessionOwnedBy":                "TestBrowserSessionRequiresMatchingOwner",
 	// Persistent browser profile management requires a live direct owner matching the Worker's registered owner.
 	"internal/worker/service.(*Service).isBrowserProfileOwner": "TestBrowserProfileLifecycle",
-	// Webhook signing secret updates require the live direct owner matching the Worker's registered owner.
-	"internal/worker/service.(*Service).handleSetAutomationWebhookSecret": "TestAutomationWebhookSecretManagementAndAccessControl",
+	// Live direct account procedures require the live direct owner matching the Worker's registered owner before decoding.
+	"internal/worker/service.refuseNonLiveDirectAccount": "TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape",
 	// External notification dispatch and messaging listeners match the active owner with MatchesUser/Matches (zero rejects).
 	"internal/worker/notify.(*Dispatcher).run":                              "TestDispatcherSendsOnlyALinkForSecretPrompts",
 	"internal/worker/notify/messaging.(*Manager).reconcile":                 "TestMessagingCandidateAndActionRouting",

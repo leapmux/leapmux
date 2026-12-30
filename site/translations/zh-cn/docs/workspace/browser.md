@@ -3,7 +3,7 @@ title: "浏览器标签页"
 description: "在智能体旁边打开实时网页，自己操作或观看智能体操作，针对页面上的元素提问，并在智能体需要时登录。"
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 **浏览器标签页**在智能体旁边显示实时网页。您和智能体共用该页面：一方控制，另一方观看。浏览器在智能体所在的机器上运行，因此 `localhost` 指的就是那台机器。即使在远程机器上，也无需隧道即可打开智能体的开发服务器。
@@ -123,7 +123,7 @@ source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
 - **同一时间仅限一个标签页：**\ 每个 profile 同一时间只能供所属 Worker 上的一个浏览器标签页使用。只有在没有其他标签页使用该 profile 时才能打开它。
 - **存储在 Worker 上：**\ LeapMux 将 profile 目录保留在所属的 Worker 上。停止浏览器或重启 Worker 都不会删除该 profile。
 - **通过删除清除数据：**\ 在 **Manage Profiles…** 中点击 **Delete**（或运行 `leapmux browser profile delete`）即可移除该 profile 及其保存的浏览器数据。当有标签页正在使用某个 profile 时，无法将其删除。
-- **标签页顶栏：**\ 使用持久化 profile 的标签页会在状态栏旁边显示 profile 名称。
+- **浏览器工具栏：**\ 使用持久化 profile 的标签页会在浏览器工具栏的地址栏旁显示 profile 名称。
 
 ## 浏览器停止的情况 {#when-the-browser-stops}
 

@@ -1,17 +1,16 @@
 import type { Component } from 'solid-js'
 import type { SettingBinding } from '../types'
+import type { NotificationWorkerOption } from './useNotificationWorkers'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { WebPushSubscription } from '~/generated/proto/leapmux/v1/notification_channels_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { workerNotificationChannel } from '~/api/workerRpc'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { formatCompactAge } from '~/lib/dateFormat'
 import { formatErrorMessage } from '~/lib/errors'
-import { listAllWorkers } from '~/lib/listAllWorkers'
 import {
   getNotificationPermissionState,
   isWebPushSupported,
@@ -19,55 +18,12 @@ import {
   unsubscribeWorkerWebPush,
 } from '~/lib/webPush'
 import { notificationChannelsStore } from '~/stores/notificationChannels.store'
-import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './NotificationChannelsControl.css'
-
-export interface NotificationWorkerOption {
-  id: string
-  name: string
-  online: boolean
-}
+import { useNotificationWorkers } from './useNotificationWorkers'
 
 export interface WebPushControlProps {
   binding?: SettingBinding | undefined
   workers?: readonly NotificationWorkerOption[] | undefined
-}
-
-export function useNotificationWorkers(
-  explicit: () => readonly NotificationWorkerOption[] | undefined,
-): () => NotificationWorkerOption[] {
-  const registry = useWorkerRegistry()
-  const [fetched, setFetched] = createSignal<NotificationWorkerOption[]>([])
-
-  createEffect(() => {
-    if (explicit() !== undefined || registry !== undefined)
-      return
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    void listAllWorkers(controller.signal).then((list) => {
-      if (controller.signal.aborted)
-        return
-      setFetched(list.map(w => ({
-        id: w.id,
-        name: workerInfoStore.getName(w.id) || w.id,
-        online: w.online,
-      })))
-    }).catch(() => {})
-  })
-
-  return createMemo<NotificationWorkerOption[]>(() => {
-    const provided = explicit()
-    if (provided !== undefined)
-      return [...provided]
-    if (registry !== undefined) {
-      return registry.workers().map(w => ({
-        id: w.id,
-        name: workerInfoStore.getName(w.id) || w.id,
-        online: w.online,
-      }))
-    }
-    return fetched()
-  })
 }
 
 function formatLastAlert(sub: WebPushSubscription): string {

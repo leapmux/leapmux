@@ -254,7 +254,7 @@ func runNotificationPushList(inv *cli.Invocation) (any, error) {
 	return webPushSubscriptionListResult{WorkerID: workerID, Subscriptions: rows}, nil
 }
 
-func runNotificationPushTest(inv *cli.Invocation) (any, error) {
+func runNotificationPushAction(inv *cli.Invocation, status string, call func(ctx context.Context, w workerCall, subID string) error) (any, error) {
 	s, workerID, err := openWorkerSession(inv)
 	if err != nil {
 		return nil, err
@@ -267,35 +267,26 @@ func runNotificationPushTest(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
-		return w.Call(s.ctx, leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure,
-			&v1.TestWebPushSubscriptionRequest{SubscriptionId: subID}, &v1.TestWebPushSubscriptionResponse{})
+		return call(s.ctx, w, subID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return webPushSubscriptionActionResult{ID: subID, WorkerID: workerID, Status: "sent"}, nil
+	return webPushSubscriptionActionResult{ID: subID, WorkerID: workerID, Status: status}, nil
+}
+
+func runNotificationPushTest(inv *cli.Invocation) (any, error) {
+	return runNotificationPushAction(inv, "sent", func(ctx context.Context, w workerCall, subID string) error {
+		return w.Call(ctx, leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure,
+			&v1.TestWebPushSubscriptionRequest{SubscriptionId: subID}, &v1.TestWebPushSubscriptionResponse{})
+	})
 }
 
 func runNotificationPushRemove(inv *cli.Invocation) (any, error) {
-	s, workerID, err := openWorkerSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	var subID string
-	err = withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
-		var err error
-		subID, err = resolveWebPushSubscriptionID(s.ctx, w, inv.Arg("subscription"))
-		if err != nil {
-			return err
-		}
-		return w.Call(s.ctx, leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure,
+	return runNotificationPushAction(inv, "removed", func(ctx context.Context, w workerCall, subID string) error {
+		return w.Call(ctx, leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure,
 			&v1.DeleteWebPushSubscriptionRequest{SubscriptionId: subID}, &v1.DeleteWebPushSubscriptionResponse{})
 	})
-	if err != nil {
-		return nil, err
-	}
-	return webPushSubscriptionActionResult{ID: subID, WorkerID: workerID, Status: "removed"}, nil
 }
 
 type messagingChannelRow struct {
@@ -309,7 +300,7 @@ type messagingChannelRow struct {
 	PreferredWorkerID      string   `json:"preferred_worker_id,omitempty"`
 	AllowedUserIDs         []string `json:"allowed_user_ids,omitempty"`
 	HasBotToken            bool     `json:"has_bot_token"`
-	HasAppToken            bool     `json:"has_app_token,omitempty"`
+	HasAppToken            *bool    `json:"has_app_token,omitempty"`
 	LastError              string   `json:"last_error,omitempty"`
 	ConfigChangeID         string   `json:"config_change_id,omitempty"`
 }
@@ -381,7 +372,7 @@ func messagingStatusName(status v1.MessagingChannelStatus) string {
 }
 
 func messagingChannelRowOf(ch *v1.MessagingChannel) messagingChannelRow {
-	return messagingChannelRow{
+	row := messagingChannelRow{
 		ID:                     ch.GetId(),
 		Platform:               messagingPlatformName(ch.GetKind()),
 		Name:                   ch.GetDisplayName(),
@@ -392,10 +383,14 @@ func messagingChannelRowOf(ch *v1.MessagingChannel) messagingChannelRow {
 		PreferredWorkerID:      ch.GetPreferredWorkerId(),
 		AllowedUserIDs:         ch.GetAllowedUserIds(),
 		HasBotToken:            ch.GetHasBotToken(),
-		HasAppToken:            ch.GetHasAppToken(),
 		LastError:              ch.GetLastError(),
 		ConfigChangeID:         ch.GetConfigChangeId(),
 	}
+	if ch.GetKind() == v1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_SLACK {
+		hasAppToken := ch.GetHasAppToken()
+		row.HasAppToken = &hasAppToken
+	}
+	return row
 }
 
 func openNotificationChannelSession(inv *cli.Invocation) (*session, string, error) {
@@ -526,6 +521,27 @@ func runNotificationChannelList(inv *cli.Invocation) (any, error) {
 	return messagingChannelListResult{Channels: rows}, nil
 }
 
+func applyMessagingRoutingFlags(inv *cli.Invocation, base *v1.MessagingChannelRouting, changedOnly bool) *v1.MessagingChannelRouting {
+	routing := &v1.MessagingChannelRouting{
+		AgentPrompts:          base.GetAgentPrompts(),
+		AutomationFailures:    base.GetAutomationFailures(),
+		NotifyCommands:        base.GetNotifyCommands(),
+		TurnErrors:            base.GetTurnErrors(),
+		IncludeCommandPreview: base.GetIncludeCommandPreview(),
+	}
+	set := func(name string, dst *bool) {
+		if !changedOnly || inv.Changed(name) {
+			*dst = boolFlag(inv, name)
+		}
+	}
+	set("prompts", &routing.AgentPrompts)
+	set("automation-failures", &routing.AutomationFailures)
+	set("notify", &routing.NotifyCommands)
+	set("turn-errors", &routing.TurnErrors)
+	set("command-preview", &routing.IncludeCommandPreview)
+	return routing
+}
+
 func runNotificationChannelCreate(inv *cli.Invocation) (any, error) {
 	kind, err := parseMessagingPlatform(stringFlag(inv, "platform"))
 	if err != nil {
@@ -579,13 +595,7 @@ func runNotificationChannelCreate(inv *cli.Invocation) (any, error) {
 			PreferredWorkerId: preferredWorkerID,
 			BotToken:          botToken,
 			AppToken:          appToken,
-			Routing: &v1.MessagingChannelRouting{
-				AgentPrompts:          boolFlag(inv, "prompts"),
-				AutomationFailures:    boolFlag(inv, "automation-failures"),
-				NotifyCommands:        boolFlag(inv, "notify"),
-				TurnErrors:            boolFlag(inv, "turn-errors"),
-				IncludeCommandPreview: boolFlag(inv, "command-preview"),
-			},
+			Routing:           applyMessagingRoutingFlags(inv, nil, false),
 		},
 	}
 	var resp v1.CreateMessagingChannelResponse
@@ -636,28 +646,7 @@ func runNotificationChannelUpdate(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
-		routing := &v1.MessagingChannelRouting{
-			AgentPrompts:          existing.GetRouting().GetAgentPrompts(),
-			AutomationFailures:    existing.GetRouting().GetAutomationFailures(),
-			NotifyCommands:        existing.GetRouting().GetNotifyCommands(),
-			TurnErrors:            existing.GetRouting().GetTurnErrors(),
-			IncludeCommandPreview: existing.GetRouting().GetIncludeCommandPreview(),
-		}
-		if inv.Changed("prompts") {
-			routing.AgentPrompts = boolFlag(inv, "prompts")
-		}
-		if inv.Changed("automation-failures") {
-			routing.AutomationFailures = boolFlag(inv, "automation-failures")
-		}
-		if inv.Changed("notify") {
-			routing.NotifyCommands = boolFlag(inv, "notify")
-		}
-		if inv.Changed("turn-errors") {
-			routing.TurnErrors = boolFlag(inv, "turn-errors")
-		}
-		if inv.Changed("command-preview") {
-			routing.IncludeCommandPreview = boolFlag(inv, "command-preview")
-		}
+		routing := applyMessagingRoutingFlags(inv, existing.GetRouting(), true)
 
 		settings := &v1.MessagingChannelSettings{
 			DisplayName:       existing.GetDisplayName(),
@@ -698,7 +687,7 @@ func runNotificationChannelUpdate(inv *cli.Invocation) (any, error) {
 	return messagingChannelRowOf(resp.GetChannel()), nil
 }
 
-func runNotificationChannelTest(inv *cli.Invocation) (any, error) {
+func runNotificationChannelAction(inv *cli.Invocation, status string, call func(ctx context.Context, w workerCall, target *v1.MessagingChannel) error) (any, error) {
 	s, workerID, err := openNotificationChannelSession(inv)
 	if err != nil {
 		return nil, err
@@ -715,8 +704,7 @@ func runNotificationChannelTest(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
-		return w.Call(s.ctx, leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure,
-			&v1.TestMessagingChannelRequest{ChannelId: target.GetId()}, &v1.TestMessagingChannelResponse{})
+		return call(s.ctx, w, target)
 	})
 	if err != nil {
 		return nil, err
@@ -725,37 +713,20 @@ func runNotificationChannelTest(inv *cli.Invocation) (any, error) {
 		ID:       target.GetId(),
 		Platform: messagingPlatformName(target.GetKind()),
 		Name:     target.GetDisplayName(),
-		Status:   "sent",
+		Status:   status,
 	}, nil
 }
 
+func runNotificationChannelTest(inv *cli.Invocation) (any, error) {
+	return runNotificationChannelAction(inv, "sent", func(ctx context.Context, w workerCall, target *v1.MessagingChannel) error {
+		return w.Call(ctx, leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure,
+			&v1.TestMessagingChannelRequest{ChannelId: target.GetId()}, &v1.TestMessagingChannelResponse{})
+	})
+}
+
 func runNotificationChannelDelete(inv *cli.Invocation) (any, error) {
-	s, workerID, err := openNotificationChannelSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	var target *v1.MessagingChannel
-	err = withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
-		var listed v1.ListMessagingChannelsResponse
-		if err := w.Call(s.ctx, leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure, &v1.ListMessagingChannelsRequest{}, &listed); err != nil {
-			return err
-		}
-		var err error
-		target, err = resolveChannelRef(listed.GetChannels(), inv.Arg("channel"))
-		if err != nil {
-			return err
-		}
-		return w.Call(s.ctx, leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure,
+	return runNotificationChannelAction(inv, "deleted", func(ctx context.Context, w workerCall, target *v1.MessagingChannel) error {
+		return w.Call(ctx, leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure,
 			&v1.DeleteMessagingChannelRequest{ChannelId: target.GetId(), ExpectedChangeId: target.GetConfigChangeId()}, &v1.DeleteMessagingChannelResponse{})
 	})
-	if err != nil {
-		return nil, err
-	}
-	return messagingChannelActionResult{
-		ID:       target.GetId(),
-		Platform: messagingPlatformName(target.GetKind()),
-		Name:     target.GetDisplayName(),
-		Status:   "deleted",
-	}, nil
 }

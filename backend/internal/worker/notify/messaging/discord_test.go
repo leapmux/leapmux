@@ -40,7 +40,7 @@ func TestDiscordDeferredReceiptDoesNotSettle(t *testing.T) {
 	}))
 	defer server.Close()
 	driver := discordAdapter{http: server.Client(), discordURL: server.URL}
-	driver.interaction(ctx, listener{
+	driver.interaction(ctx, cancel, listener{
 		check: func(ctx context.Context) error { return ctx.Err() },
 		resolve: func(_ context.Context, c Callback) Disposition {
 			require.Equal(t, Callback{Token: "action", UserID: "member", DestinationID: "channel"}, c)
@@ -78,7 +78,7 @@ func TestDiscordFollowUpSentAfterResolveTimeout(t *testing.T) {
 	driver := discordAdapter{http: server.Client(), discordURL: server.URL}
 	require.Equal(t, 5*time.Second, driver.resolveTimeout())
 	driver.callbackTimeout = 50 * time.Millisecond
-	driver.interaction(t.Context(), listener{
+	driver.interaction(t.Context(), func() {}, listener{
 		check: func(ctx context.Context) error { return ctx.Err() },
 		resolve: func(resolveCtx context.Context, _ Callback) Disposition {
 			<-resolveCtx.Done()
@@ -289,4 +289,18 @@ func TestDiscordGatewayHeartbeatIdentifyResumeAndInteraction(t *testing.T) {
 	require.Error(t, <-done2)
 	assert.EqualValues(t, 1, gatewayBotCalls.Load(), "resume must reuse resume_gateway_url without calling /gateway/bot")
 	assert.EqualValues(t, 1, resumeCalls.Load())
+}
+
+func TestDiscordInteractionCancelsGatewayOnAuthorityLoss(t *testing.T) {
+	t.Parallel()
+	var canceled atomic.Bool
+	driver := &discordAdapter{discordURL: "http://127.0.0.1:1"}
+	driver.interaction(t.Context(), func() { canceled.Store(true) }, listener{
+		check: func(context.Context) error { return context.Canceled },
+		resolve: func(context.Context, Callback) Disposition {
+			t.Error("must not resolve after authority check fails")
+			return Disposition{}
+		},
+	}, []byte(`{"id":"click","token":"secret","type":3,"channel_id":"channel","application_id":"app","member":{"user":{"id":"member"}},"data":{"custom_id":"action"}}`))
+	assert.True(t, canceled.Load(), "authority loss during interaction must cancel the Discord Gateway listen context")
 }

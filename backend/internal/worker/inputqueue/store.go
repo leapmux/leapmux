@@ -1832,7 +1832,10 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 			(a.id IS NULL OR a.closed_at IS NOT NULL OR a.replaced_by_agent_id <> ''),
 			(a.parent_agent_id IS NOT NULL),
 			COALESCE(q.pause_reason, 0),
-			CASE WHEN ? THEN EXISTS(SELECT 1 FROM tab_creations WHERE tab_id = ? AND tab_type = ? AND state <> ?) ELSE 0 END
+			CASE WHEN ? THEN (
+				EXISTS(SELECT 1 FROM tab_creations WHERE tab_id = ? AND tab_type = ? AND state <> ?)
+				OR EXISTS(SELECT 1 FROM agent_failovers WHERE state BETWEEN 1 AND 4 AND (old_agent_id = a.id OR new_agent_id = a.id))
+			) ELSE 0 END
 			FROM agent_input_queue_state q
 			LEFT JOIN agents a ON a.id = q.agent_id
 			WHERE q.agent_id = ?`,

@@ -174,10 +174,10 @@ func TestWorkspaceService_LocateTab_FollowsOnlyAuthorizedReplacementLinks(t *tes
 		assert.Nil(t, response)
 	}
 
-	deleted, err := st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(-30*24*time.Hour))
+	deleted, err := st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(-30*24*time.Hour), 256)
 	require.NoError(t, err)
 	assert.Zero(t, deleted)
-	deleted, err = st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(time.Hour))
+	deleted, err = st.Layout().DeleteExpiredTabReplacements(ctx, time.Now().UTC().Add(time.Hour), 256)
 	require.NoError(t, err)
 	assert.EqualValues(t, 24, deleted)
 	_, err = locate(user, agentType, "older")

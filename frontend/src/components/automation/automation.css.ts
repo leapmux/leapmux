@@ -363,5 +363,6 @@ export const webhookField = style({
 export const webhookEndpoint = style({
   flex: 1,
   minWidth: 0,
+  fontFamily: 'var(--font-mono)',
   overflowWrap: 'anywhere',
 })

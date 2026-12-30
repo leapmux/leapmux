@@ -23,23 +23,15 @@ var ErrTabReplacementUnavailable = errors.New("the source is not a live agent on
 // ErrTabReplacementRemoteChild reports a child hosted by a different Worker.
 var ErrTabReplacementRemoteChild = errors.New("move or detach the child on another Worker before replacing this agent")
 
-// A zero tag is invalid in a protobuf message. It distinguishes the stored
-// replacement result from PublishTabResponse, which uses overlapping tags.
-const replacementReceiptTag byte = 0
-
-func isReplacementReceipt(payload []byte) bool {
-	return len(payload) > 0 && payload[0] == replacementReceiptTag
-}
-
-func receiptPublishedTab(payload []byte) (*leapmuxv1.TabIdent, error) {
-	if isReplacementReceipt(payload) {
+func receiptPublishedTab(pub *store.WorkerTabPublication) (*leapmuxv1.TabIdent, error) {
+	if pub.ReceiptKind == store.WorkerTabPublicationReceiptKindReplacement {
 		var response leapmuxv1.ReplacePublishedTabResponse
-		if err := proto.Unmarshal(payload[1:], &response); err != nil {
+		if err := proto.Unmarshal(pub.ResponsePayload, &response); err != nil {
 			return nil, fmt.Errorf("decode tab replacement response: %w", err)
 		}
 		return response.GetTab().GetTab(), nil
 	}
-	response, err := decodePublishTabResponse(payload)
+	response, err := decodePublishTabResponse(pub.ResponsePayload)
 	return response.GetPublished().GetTab(), err
 }
 
@@ -75,11 +67,11 @@ func (e *Engine) ReplacePublishedTab(ctx context.Context, owner userid.UserID, w
 	_, err = e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, rev uint64) (layoutTxResult, error) {
 		previous, err := tx.WorkerTabPublications().Get(ctx, key)
 		if err == nil {
-			if !isReplacementReceipt(previous.ResponsePayload) || !bytes.Equal(previous.RequestHash, hash) {
+			if previous.ReceiptKind != store.WorkerTabPublicationReceiptKindReplacement || !bytes.Equal(previous.RequestHash, hash) {
 				return layoutTxResult{}, ErrTabPublicationConflict
 			}
 			response = &leapmuxv1.ReplacePublishedTabResponse{}
-			if err := proto.Unmarshal(previous.ResponsePayload[1:], response); err != nil {
+			if err := proto.Unmarshal(previous.ResponsePayload, response); err != nil {
 				return layoutTxResult{}, fmt.Errorf("decode tab replacement response: %w", err)
 			}
 			return layoutTxResult{}, nil
@@ -145,11 +137,15 @@ func (e *Engine) ReplacePublishedTab(ctx context.Context, owner userid.UserID, w
 			},
 			ReparentedChildren: uint32(len(children)),
 		}
-		payload, err := proto.MarshalOptions{}.MarshalAppend([]byte{replacementReceiptTag}, response)
+		payload, err := proto.Marshal(response)
 		if err != nil {
 			return layoutTxResult{}, fmt.Errorf("encode tab replacement response: %w", err)
 		}
-		receipt := store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload}
+		receipt := store.WorkerTabPublication{
+			RequestHash:     hash,
+			ReceiptKind:     store.WorkerTabPublicationReceiptKindReplacement,
+			ResponsePayload: payload,
+		}
 		if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: key,
 			WorkerTabPublication:    receipt,

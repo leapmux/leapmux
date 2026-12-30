@@ -408,6 +408,9 @@ func Wire(p Params) *Wiring {
 		Hub: p.Client, Sealer: accountstore.NewSealer(p.CompositeKey), Keys: keys, Pins: siblings.accountPins(), Connected: p.Client.Connected,
 	})
 	svc.ConfigureNotifications(p.Ctx, p.Client, newMessagingActionResolver(p.WorkerID, svc, siblings.client))
+	if siblings.delegation != nil && svc.Messaging != nil {
+		siblings.delegation.AllowMessagingListener = svc.Messaging.HasActiveListener
+	}
 	p.Client.OnMessagingListenerAssignment = svc.Messaging.Assignment
 	svc.ConfigureAutomationWebhooks(p.Client, p.CompositeKey)
 	p.Client.OnAutomationNudge = svc.NoteAutomationNudge

@@ -38,6 +38,8 @@ const TWO_SPELLINGS = new Set([
   'earlier versions',
   // The fallback name of a gone level, and the title prefix of a notice card.
   'deleted role',
+  // The menu item opens the list, and the stat label in Overview is in sentence case.
+  'automation runs',
 ])
 
 /** The texts that a button or a title shows and that are not the name of an action. */

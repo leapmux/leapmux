@@ -13,7 +13,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 
@@ -104,7 +103,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 				finalResp = tabPublicationRejection(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, duplicateIDMessage)
 				return layoutTxResult{}, nil
 			}
-			if isReplacementReceipt(previous.ResponsePayload) || !bytes.Equal(hash, previous.RequestHash) {
+			if previous.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(hash, previous.RequestHash) {
 				return layoutTxResult{}, ErrTabPublicationConflict
 			}
 			resp, decErr := decodePublishTabResponse(previous.ResponsePayload)
@@ -421,7 +420,7 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		if previous.WorkerID != workerID || isReplacementReceipt(previous.ResponsePayload) || !bytes.Equal(previous.RequestHash, hash) {
+		if previous.WorkerID != workerID || previous.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(previous.RequestHash, hash) {
 			return layoutTxResult{}, ErrTabPublicationConflict
 		}
 		prevResp, err := decodePublishTabResponse(previous.ResponsePayload)
@@ -539,7 +538,7 @@ func (e *Engine) ResolveTabPublication(ctx context.Context, owner userid.UserID,
 		if err != nil {
 			return err
 		}
-		if isReplacementReceipt(pub.ResponsePayload) || !bytes.Equal(pub.RequestHash, hash) {
+		if pub.ReceiptKind != store.WorkerTabPublicationReceiptKindPublish || !bytes.Equal(pub.RequestHash, hash) {
 			return errors.New("the tab ID belongs to a different creation request")
 		}
 		receiptResp, err := decodePublishTabResponse(pub.ResponsePayload)
@@ -643,7 +642,7 @@ func (e *Engine) CheckTabRetirement(ctx context.Context, owner userid.UserID, wo
 			if pub == nil || pub.WorkerID != workerID {
 				continue
 			}
-			publishedTab, err := receiptPublishedTab(pub.ResponsePayload)
+			publishedTab, err := receiptPublishedTab(&pub.WorkerTabPublication)
 			if err != nil {
 				return err
 			}
@@ -867,7 +866,7 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		publishedTab, err := receiptPublishedTab(pub.ResponsePayload)
+		publishedTab, err := receiptPublishedTab(&pub.WorkerTabPublication)
 		if err != nil {
 			return layoutTxResult{}, err
 		}
@@ -1179,22 +1178,10 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 	finishedReceipts := slices.Sorted(maps.Keys(snapshot.retiredReceipts))
 
 	_, err := e.runUserLayoutTx(ctx, snapshot.owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
-		// A failover can still need its result after the successor closes.
-		// Hosted inventory cannot tell whether the Worker settled that operation.
-		receipts := tx.WorkerTabPublications()
-		for batch := range slices.Chunk(finishedReceipts, sqlutil.TabIDsPerDelete) {
-			recorded, err := receipts.ListByTabIDs(ctx, snapshot.owner, batch)
-			if err != nil {
-				return layoutTxResult{}, err
-			}
-			retired := make([]string, 0, len(batch))
-			for _, tabID := range batch {
-				receipt := recorded[tabID]
-				if receipt != nil && receipt.WorkerID == snapshot.workerID && !isReplacementReceipt(receipt.ResponsePayload) {
-					retired = append(retired, tabID)
-				}
-			}
-			if err := receipts.DeleteRetired(ctx, snapshot.owner, snapshot.workerID, retired); err != nil {
+		// DeleteRetired filters to ordinary publication receipts in SQL;
+		// replacement receipts remain until cleanup expires them.
+		if len(finishedReceipts) > 0 {
+			if err := tx.WorkerTabPublications().DeleteRetired(ctx, snapshot.owner, snapshot.workerID, finishedReceipts); err != nil {
 				return layoutTxResult{}, err
 			}
 		}

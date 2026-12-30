@@ -836,3 +836,71 @@ func TestBrowserProfilePrivatePayloadOmissionAndLayoutVisibility(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, []string{"replay-ephemeral"}, replayIDs)
 }
+
+func TestBrowserProfileNonLiveOwnerRefusedOnBindAndFastInput(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	owner := browserUserCaller()
+	nonLiveDirect := owner
+	nonLiveDirect.ChannelLifetime = nil
+	require.False(t, nonLiveDirect.IsLiveDirectAccount())
+
+	const registerProc = leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
+	const bindProc = leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure
+	const inputProc = leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure
+
+	_, err := svc.Queries.InsertBrowserProfile(t.Context(), db.InsertBrowserProfileParams{
+		ID: "prof-live", OwnerUserID: owner.UserID.String(), Name: "LiveOnly",
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: "bind-agent", WorkingDir: t.TempDir(), AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+
+	payload := browserTabPayload("https://example.com/profiled", "", "")
+	payload.GetBrowser().ProfileId = "prof-live"
+	requireNoRejection(t, callBrowser(t, d, owner, registerProc, registerBrowserRequest("prof-live-tab", payload)))
+	_ = openBrowserSession(t, d, fake, "prof-live-tab")
+
+	// Warm the fast-input metadata cache via a live direct owner input.
+	requireNoRejection(t, callBrowser(t, d, owner, inputProc, &v1.SendBrowserInputRequest{
+		TabId: "prof-live-tab", ViewerId: "viewer-1", Seq: 1,
+	}))
+
+	// A non-live direct caller must be refused on both BindBrowserTab and fast-path SendBrowserInput.
+	requireBrowserCode(t, callBrowser(t, d, nonLiveDirect, bindProc, &v1.BindBrowserTabRequest{
+		TabId: "prof-live-tab", AgentId: "bind-agent",
+	}), codes.PermissionDenied, "live direct account")
+	requireBrowserCode(t, callBrowser(t, d, nonLiveDirect, inputProc, &v1.SendBrowserInputRequest{
+		TabId: "prof-live-tab", ViewerId: "viewer-1", Seq: 2,
+	}), codes.PermissionDenied, "handed back")
+}
+
+func TestPublishBrowserProfilesChangedIgnoresNilPrivateEvents(t *testing.T) {
+	t.Parallel()
+	var svc Service
+	assert.NotPanics(t, func() {
+		svc.publishBrowserProfilesChanged(browserUserCaller().UserID)
+	})
+}
+
+func TestListBrowserProfilesOmitsDeletingProfiles(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupBrowserService(t)
+	owner := browserUserCaller().UserID.String()
+	_, err := svc.Queries.InsertBrowserProfile(t.Context(), db.InsertBrowserProfileParams{
+		ID: "prof-keep", OwnerUserID: owner, Name: "Keep",
+	})
+	require.NoError(t, err)
+	_, err = svc.Queries.InsertBrowserProfile(t.Context(), db.InsertBrowserProfileParams{
+		ID: "prof-deleting", OwnerUserID: owner, Name: "Deleting",
+	})
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(t.Context(), `UPDATE browser_profiles SET deleting = TRUE WHERE id = 'prof-deleting'`)
+	require.NoError(t, err)
+
+	rows, err := svc.Queries.ListBrowserProfiles(t.Context(), owner)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "prof-keep", rows[0].BrowserProfile.ID)
+}

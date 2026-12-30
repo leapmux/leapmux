@@ -6,7 +6,6 @@ import { workerNotificationChannel } from '~/api/workerRpc'
 import {
   defaultDeviceLabel,
   PUSH_SERVICE_WORKER_PATH,
-  sanitizePushTargetUrl,
   subscribeWorkerWebPush,
   unsubscribeWorkerWebPush,
   waitForActiveServiceWorker,
@@ -105,27 +104,6 @@ describe('webPush', () => {
     expect(workerPushScope('w/1 2')).toBe('/push-workers/w%2F1%202/')
   })
 
-  it('accepts only same-origin LeapMux root tab deep links', () => {
-    expect(sanitizePushTargetUrl('/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/?tab=agent-1')
-    expect(sanitizePushTargetUrl('https://app.example.test/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/?tab=agent-1')
-    expect(sanitizePushTargetUrl('/?tab=tab%2Fwith%20space', 'https://app.example.test')).toBe('https://app.example.test/?tab=tab%2Fwith%20space')
-    expect(sanitizePushTargetUrl('/', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/?tab=', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/?tab=%20', 'https://app.example.test')).toBe('https://app.example.test/')
-    // Reject non-tab same-origin routes, extra query params, and hashes.
-    expect(sanitizePushTargetUrl('/oauth/authorize?client_id=evil', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/workspaces/ws-demo?tab=tab-demo-42', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('https://app.example.test/workspace/w1', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/?registerWorker=evil', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/?tab=agent-1&registerWorker=evil', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('/?tab=agent-1#section', 'https://app.example.test')).toBe('https://app.example.test/')
-    // Reject cross-origin and non-HTTP(S) URLs.
-    expect(sanitizePushTargetUrl('https://evil.example.test/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('javascript:alert(1)', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('//evil.example.test/?tab=a', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('', 'https://app.example.test')).toBe('https://app.example.test/')
-  })
-
   it('restricts /push-sw.js notification click routing to same-origin LeapMux root tab links', async () => {
     const swPath = resolve(import.meta.dirname, '../../public/push-sw.js')
     const swSource = readFileSync(swPath, 'utf8')
@@ -153,10 +131,21 @@ describe('webPush', () => {
     const pending: Promise<unknown>[] = []
     for (const url of [
       '/?tab=tab-demo-42',
+      'https://app.example.test/?tab=agent-1',
+      '/?tab=tab%2Fwith%20space',
+      '/',
+      '/?tab=',
+      '/?tab=%20',
       '/oauth/authorize?client_id=evil',
       '/workspaces/ws-demo?tab=tab-demo-42',
+      'https://app.example.test/workspace/w1',
+      '/?registerWorker=evil',
       '/?tab=tab-demo-42&registerWorker=evil',
+      '/?tab=agent-1#section',
       'https://evil.example.test/?tab=tab-demo-42',
+      'javascript:alert(1)',
+      '//evil.example.test/?tab=a',
+      '',
     ]) {
       for (const fn of listeners.notificationclick ?? []) {
         fn({
@@ -169,6 +158,17 @@ describe('webPush', () => {
 
     expect(openedUrls).toEqual([
       `${origin}/?tab=tab-demo-42`,
+      `${origin}/?tab=agent-1`,
+      `${origin}/?tab=tab%2Fwith%20space`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
       `${origin}/`,
       `${origin}/`,
       `${origin}/`,
@@ -250,17 +250,32 @@ describe('webPush', () => {
     expect(fake.pushManager.subscribe).toHaveBeenCalledTimes(1)
   })
 
-  it('reconciles both server and browser state on unsubscribe', async () => {
-    const browserSub = makeFakeSubscription()
-    const fake = makeFakeRegistration({ existingSub: browserSub })
+  it('unsubscribes the local browser only when removing this browser subscription after server success', async () => {
+    const vapidKey = new Uint8Array(65).fill(9)
+    const browserSub = makeFakeSubscription({ applicationServerKey: vapidKey })
+    const fake = makeFakeRegistration({ existingSub: browserSub, subscribeResult: browserSub })
     Object.defineProperty(navigator, 'serviceWorker', {
-      value: { getRegistration: vi.fn(async () => fake.registration) },
+      value: { register: vi.fn(async () => fake.registration), getRegistration: vi.fn(async () => fake.registration) },
       configurable: true,
     })
-    mockedRpc.deleteWebPushSubscription.mockResolvedValue({} as never)
+    mockedRpc.getWebPushVapidKey.mockResolvedValue({ publicKey: vapidKey, workerId: 'w-1' } as never)
+    mockedRpc.subscribeWebPush.mockResolvedValue({ subscription: { id: 'sub-this-browser', label: 'Laptop' } } as never)
+    await subscribeWorkerWebPush('w-1', 'Laptop')
 
-    await unsubscribeWorkerWebPush('w-1', 'sub-1')
-    expect(mockedRpc.deleteWebPushSubscription).toHaveBeenCalledWith('w-1', { subscriptionId: 'sub-1' })
+    // Removing another device's subscription must NOT unsubscribe this browser.
+    mockedRpc.deleteWebPushSubscription.mockResolvedValueOnce({} as never)
+    await unsubscribeWorkerWebPush('w-1', 'sub-other-device')
+    expect(mockedRpc.deleteWebPushSubscription).toHaveBeenCalledWith('w-1', { subscriptionId: 'sub-other-device' })
+    expect(browserSub.unsubscribe).not.toHaveBeenCalled()
+
+    // A server failure when removing this browser's subscription must NOT unsubscribe this browser.
+    mockedRpc.deleteWebPushSubscription.mockRejectedValueOnce(new Error('network down'))
+    await expect(unsubscribeWorkerWebPush('w-1', 'sub-this-browser')).rejects.toThrow('network down')
+    expect(browserSub.unsubscribe).not.toHaveBeenCalled()
+
+    // Removing this browser's own subscription after server success unsubscribes locally.
+    mockedRpc.deleteWebPushSubscription.mockResolvedValueOnce({} as never)
+    await unsubscribeWorkerWebPush('w-1', 'sub-this-browser')
     expect(browserSub.unsubscribe).toHaveBeenCalledTimes(1)
   })
 })

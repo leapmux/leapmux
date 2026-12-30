@@ -19,11 +19,11 @@ import (
 func newAgentFailoverCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:      "failover <agent>",
-		Short:    "Replace an agent with a different provider in the same tab position",
+		Short:    "Replace an agent with a different agent in the same tab position",
 		Mutates:  true,
 		Examples: []cli.Example{{Command: `leapmux agent failover 87a19d5f --provider codex --note "Continue the review"`}},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("provider", "", "replacement provider")
+			fs.String("provider", "", "replacement agent")
 			fs.String("model", "", "model for the replacement")
 			fs.String("effort", "", "reasoning effort for the replacement")
 			fs.String("note", "", "handoff note for the replacement")
@@ -99,32 +99,7 @@ func runAgentFailover(inv *cli.Invocation) (any, error) {
 }
 
 func resolveLiveAgentAttempt(s *session, input string) (tabTarget, error) {
-	target, err := s.resolveTab(resolve.KindAgent, input, resolve.Need{WorkerID: true})
-	if err != nil && cli.FromError(err).Code != cli.CodeNotFound {
-		return tabTarget{}, err
-	}
-	lookupID := target.ID
-	if lookupID == "" {
-		lookupID = input
-	}
-	located, locateErr := s.deps().LocateTab(s.ctx, v1.TabType_TAB_TYPE_AGENT, lookupID)
-	if locateErr != nil {
-		if err != nil {
-			return tabTarget{}, err
-		}
-		return target, nil
-	}
-	if s.hasTargetWorkspaceScope() {
-		ws, err := s.resolveExistingWorkspace(stringFlag(s.inv, "workspace"))
-		if err != nil {
-			return tabTarget{}, err
-		}
-		if err := verifyTabInWorkspace(located.GetTab().GetTabId(), located.GetWorkspaceId(), ws.ID); err != nil {
-			return tabTarget{}, err
-		}
-	}
-	return tabTarget{ID: located.GetTab().GetTabId(), WorkerID: located.GetWorkerId(), WorkspaceID: located.GetWorkspaceId(),
-		TileID: located.GetTileId(), Type: v1.TabType_TAB_TYPE_AGENT, Row: located}, nil
+	return s.resolveTab(resolve.KindAgent, input, resolve.Need{WorkerID: true})
 }
 
 func locatedReplacement(ctx context.Context, locate func(context.Context, v1.TabType, string) (*v1.WorkspaceTab, error), workerID, oldID string) (string, error) {

@@ -294,8 +294,6 @@ func TestManager_WorkerSuspendWhileTransportStaysOpenCannotAnswerOrAdvanceOffset
 
 	assert.Zero(t, resolveCalls.Load(), "resumed stale generation must not answer a prompt")
 	assert.Zero(t, answerCalls.Load(), "resumed stale generation must not answer Telegram callback")
-	_, err := queries.GetMessagingChannelRuntime(t.Context(), "chan-suspend")
-	assert.ErrorIs(t, err, sql.ErrNoRows, "resumed stale generation must not advance Telegram offset")
 }
 
 func TestManager_DuplicateBotExclusionAllowsOutboundREST(t *testing.T) {
@@ -556,4 +554,53 @@ func TestOutputChannel_EmptyAllowedUsersCreatesZeroButtonsAndZeroActionTokens(t 
 	var tokenCount int
 	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messaging_action_tokens`).Scan(&tokenCount))
 	assert.Zero(t, tokenCount, "empty allowed_user_ids must mint zero action tokens")
+}
+
+func TestManagerPreservesChannelsOnReadErrorAndHonorsAnsweredBefore(t *testing.T) {
+	t.Parallel()
+	database, queries := openTestWorkerDB(t)
+	clock := quartz.NewMock(t)
+	owner := userid.MustNew("user-1")
+	dispatcher := notify.NewDispatcher(t.Context(), database, clock, "worker-1", func() userid.UserID { return owner })
+	t.Cleanup(dispatcher.Close)
+
+	cfg := &v1.MessagingChannelConfig{
+		Id: "chan-err", Kind: v1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_TELEGRAM,
+		DisplayName: "Ops", Enabled: true, TargetChannelId: "42", AllowedUserIds: []string{"7"}, BotToken: "bot-tok",
+	}
+	var failRead atomic.Bool
+	manager := New(Options{
+		Clock: clock, Queries: queries, Dispatcher: dispatcher, WorkerID: "worker-1",
+		Owner: func() userid.UserID { return owner },
+		ReadChannels: func(context.Context) (userid.UserID, []ChannelVersion, error) {
+			if failRead.Load() {
+				return userid.UserID{}, nil, errors.New("transient sqlite busy")
+			}
+			return owner, []ChannelVersion{{Config: cfg, Revision: 1, ChangeID: "chg-1"}}, nil
+		},
+		Resolve: func(context.Context, string, *v1.ResolveMessagingActionRequest) (*v1.ResolveMessagingActionResponse, error) {
+			return &v1.ResolveMessagingActionResponse{
+				State:          v1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+				AnsweredBefore: true,
+			}, nil
+		},
+	})
+
+	current := make(map[string]*managedChannel)
+	assert.False(t, manager.reconcile(t.Context(), current))
+	require.Len(t, current, 1)
+
+	failRead.Store(true)
+	assert.True(t, manager.reconcile(t.Context(), current), "transient ReadChannels error must request retry")
+	require.Len(t, current, 1, "transient ReadChannels error must preserve active channels")
+
+	// Manager.resolve must honor AnsweredBefore with a distinct already-answered message.
+	assignment := &v1.MessagingListenerAssignment{OnlineWorkerIds: []string{"worker-1"}}
+	disp := manager.resolve(t.Context(), current["chan-err"], assignment, "lease-1", Callback{
+		Token: "act_" + notify.WorkerTag("worker-1") + "_0123456789abcdefghijkl", UserID: "7", DestinationID: "42",
+	})
+	assert.True(t, disp.Final)
+	assert.Equal(t, "This request was already answered.", disp.Message)
+
+	current["chan-err"].close()
 }

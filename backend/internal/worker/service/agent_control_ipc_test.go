@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -102,6 +103,8 @@ func (f *agentIPCRecorder) HoldDelegation(userid.UserID) func() {
 	}
 }
 
+func (f *agentIPCRecorder) RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent) {}
+
 // releaseDelegation is what a spawn's own cleanup does to the same count.
 func (f *agentIPCRecorder) releaseDelegation() {
 	f.mu.Lock()
@@ -166,6 +169,8 @@ func (f *exclusiveSocketIPC) TerminalSpawning(info TerminalSpawnInfo) ([]string,
 }
 
 func (f *exclusiveSocketIPC) HoldDelegation(userid.UserID) func() { return func() {} }
+func (f *exclusiveSocketIPC) RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent) {
+}
 
 // TestEnsureAgentRunning_MintsAControlSocket is the guard for the capability
 // this whole feature exists to restore. A relaunched agent that carries no

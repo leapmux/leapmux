@@ -9,7 +9,7 @@ SELECT * FROM browser_profiles WHERE owner_user_id = ? AND id = ?;
 SELECT sqlc.embed(p), CAST(COALESCE(r.tab_id, '') AS TEXT) AS active_tab_id
 FROM browser_profiles p
 LEFT JOIN browser_profile_reservations r ON r.profile_id = p.id
-WHERE p.owner_user_id = ?
+WHERE p.owner_user_id = ? AND p.deleting = FALSE
 ORDER BY p.name, p.id;
 
 -- name: RenameBrowserProfile :one

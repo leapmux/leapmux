@@ -281,3 +281,50 @@ func TestDispatcherReapsExpiredActionTokensPeriodically(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "req-future", row.RequestID)
 }
+
+func TestDispatcherReconcilesPreRestartSentCardsAndReapsExpiredCards(t *testing.T) {
+	t.Parallel()
+	database, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, workerdb.Migrate(t.Context(), database))
+
+	queries := db.New(database)
+	owner := userid.MustNew("owner")
+	_, err = queries.InsertMessagingSentCard(t.Context(), db.InsertMessagingSentCardParams{
+		ChannelID: "channel-1", AgentID: "agent-1", RequestID: "req-orphan", ClaimToken: "tok-orphan",
+		ExternalChannelID: "dest-1", ExternalMessageID: "msg-orphan",
+	})
+	require.NoError(t, err)
+	_, err = queries.InsertMessagingSentCard(t.Context(), db.InsertMessagingSentCardParams{
+		ChannelID: "channel-1", AgentID: "agent-closed", RequestID: "req-old", ClaimToken: "tok-old",
+		ExternalChannelID: "dest-1", ExternalMessageID: "msg-old",
+	})
+	require.NoError(t, err)
+
+	clock := quartz.NewMock(t)
+	tickerTrap := clock.Trap().NewTicker(actionReapTickerTag)
+	t.Cleanup(tickerTrap.Close)
+	dispatcher := NewDispatcher(t.Context(), database, clock, "worker-1", func() userid.UserID { return owner })
+	t.Cleanup(dispatcher.Close)
+	require.Equal(t, actionReapInterval, testutil.WaitForTimer(t, t.Context(), tickerTrap))
+
+	ch := &testNotificationChannel{sent: make(chan testMessage, 4), settled: make(chan testSettlement, 4)}
+	t.Cleanup(dispatcher.Register(ch))
+
+	// Observing agent-1 with no active prompts reconciles its pre-restart card as CANCELED.
+	dispatcher.ObservePrompts(owner, "agent-1", "Agent 1", "/?tab=agent-1", nil)
+	settled := testutil.Receive(t, ch.settled, "pre-restart orphan card settled as canceled")
+	assert.Equal(t, v1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, settled.state)
+	assert.Equal(t, Card{DestinationID: "dest-1", MessageID: "msg-orphan"}, settled.card)
+
+	// Unobserved pre-restart cards are pruned once they age past actionTTL.
+	_, err = database.ExecContext(t.Context(), `UPDATE messaging_sent_cards SET created_at = ? WHERE request_id = 'req-old'`,
+		sqltime.NewSQLiteTime(clock.Now().Add(-2*actionTTL)))
+	require.NoError(t, err)
+	clock.Advance(actionReapInterval).MustWait(t.Context())
+	testutil.RequireEventually(t, func() bool {
+		rows, qErr := queries.ListAllMessagingSentCards(t.Context())
+		return qErr == nil && len(rows) == 0
+	}, "expired messaging sent cards must be reaped")
+}

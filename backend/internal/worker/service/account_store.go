@@ -37,6 +37,10 @@ func (svc *Service) SetUpAccountStore(p AccountStoreParams) *accountstore.Store 
 	svc.AccountStore.Subscribe(func(level *leapmuxv1.AccountStoreLevel) {
 		if owner := svc.RegisteredBy(); !owner.IsZero() {
 			svc.PrivateEvents.PublishState(owner, accountStoreUpdate(level))
+		}
+	})
+	svc.AccountStore.SubscribePrefix(seal.MessagingChannelObjectPrefix, func() {
+		if owner := svc.RegisteredBy(); !owner.IsZero() {
 			svc.publishNotificationChannelsChanged(owner)
 		}
 		if svc.Messaging != nil {

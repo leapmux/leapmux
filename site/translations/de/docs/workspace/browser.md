@@ -3,7 +3,7 @@ title: "Browser-Tabs"
 description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
@@ -123,7 +123,7 @@ Standardmäßig startet ein Browser-Tab mit einem leeren Profil und vergisst sei
 - **Immer nur ein Tab gleichzeitig:** Jedes Profil gehört auf seinem Worker immer nur zu einem Browser-Tab gleichzeitig. Öffnen Sie ein Profil nur, wenn kein anderer Tab es verwendet.
 - **Auf dem Worker gespeichert:** LeapMux bewahrt das Profilverzeichnis auf dem Worker auf, dem das Profil gehört. Wenn der Browser stoppt oder der Worker neu startet, bleibt das Profil erhalten.
 - **Löschen zum Bereinigen:** Klicken Sie in **Manage Profiles…** auf **Delete** (oder führen Sie `leapmux browser profile delete` aus), um das Profil und seine gespeicherten Browserdaten zu entfernen. Sie können ein Profil nicht löschen, solange ein Tab es verwendet.
-- **Tab-Kopfzeile:** Ein Tab mit einem persistenten Profil zeigt den Profilnamen neben seiner Statusleiste an.
+- **Browsersymbolleiste:** Ein Tab mit einem persistenten Profil zeigt den Profilnamen in der Browsersymbolleiste neben der Adressleiste an.
 
 ## Wenn der Browser stoppt {#when-the-browser-stops}
 

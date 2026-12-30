@@ -302,7 +302,3 @@ export function replacementChoices(
     target: (selection: AgentChoices) => providers?.find(provider => provider === selection.provider),
   }
 }
-
-export function changedAgentProvider(current: AgentChoices, next: AgentChoices): boolean {
-  return current.provider !== next.provider
-}

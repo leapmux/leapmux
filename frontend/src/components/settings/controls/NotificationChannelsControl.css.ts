@@ -156,21 +156,8 @@ export const dialog = style({
   width: 'min(40rem, calc(100vw - var(--space-6)))',
 })
 
-export const dialogBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  flex: '1 1 auto',
-  minHeight: 0,
-  overflow: 'hidden',
-})
-
 export const dialogFields = style({
-  display: 'flex',
-  flexDirection: 'column',
   gap: 'var(--space-2)',
-  flex: '1 1 auto',
-  minHeight: 0,
-  overflowY: 'auto',
 })
 
 export const dialogSubtitle = style({
@@ -236,13 +223,7 @@ export const checkLabel = style({
 })
 
 export const dialogFooter = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
   justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  paddingTop: 'var(--space-3)',
-  flexShrink: 0,
 })
 
 export const dialogFooterRight = style({

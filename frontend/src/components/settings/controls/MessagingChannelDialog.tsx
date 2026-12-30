@@ -1,9 +1,10 @@
 import type { Component } from 'solid-js'
-import type { NotificationWorkerOption } from './WebPushControl'
+import type { NotificationWorkerOption } from './useNotificationWorkers'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { MessagingChannel } from '~/generated/proto/leapmux/v1/notification_channels_pb'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { workerNotificationChannel } from '~/api/workerRpc'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { NoticeBox } from '~/components/common/NoticeBox'
@@ -217,8 +218,8 @@ export const MessagingChannelDialog: Component<MessagingChannelDialogProps> = (p
       onClose={props.onClose}
       data-testid="messaging-channel-dialog"
     >
-      <form class={styles.dialogBody} onSubmit={e => void handleSubmit(e)}>
-        <div class={styles.dialogFields}>
+      <form onSubmit={e => void handleSubmit(e)}>
+        <section class={styles.dialogFields}>
           <p class={styles.dialogSubtitle}>
             Tokens sync end-to-end encrypted across your Workers via AccountStore (the Hub never reads them) and are never shown again after saving.
           </p>
@@ -350,9 +351,9 @@ export const MessagingChannelDialog: Component<MessagingChannelDialogProps> = (p
           <NoticeBox>
             Only one online Worker holds the inbound listener at a time and automatically fails over if that machine goes offline. Secret prompts always send link-only alerts with no action buttons.
           </NoticeBox>
-        </div>
+        </section>
 
-        <div class={styles.dialogFooter}>
+        <footer class={`${actionsFooter} ${styles.dialogFooter}`}>
           <Show when={isEditing()}>
             <ConfirmButton
               class="outline"
@@ -372,7 +373,7 @@ export const MessagingChannelDialog: Component<MessagingChannelDialogProps> = (p
               {busy() ? 'Saving…' : 'Save Channel'}
             </button>
           </div>
-        </div>
+        </footer>
       </form>
     </Dialog>
   )

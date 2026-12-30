@@ -102,7 +102,16 @@ func runAutomationSecret(inv *cli.Invocation, op string) (any, error) {
 		// One call per user operation. A retry after a lost reply could rotate again.
 		return callInnerRPC(a.s.ctx, a.s.c, found.machine.id, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, request, reply)
 	})
-	return reply, err
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		HasSecret       bool   `json:"has_secret"`
+		GeneratedSecret string `json:"generated_secret,omitempty"`
+	}{
+		HasSecret:       reply.GetHasSecret(),
+		GeneratedSecret: reply.GetGeneratedSecret(),
+	}, nil
 }
 
 func selectWebhookEvent(events []*v1.AutomationEventState, id string, mode v1.AutomationWebhookMode) (string, error) {
@@ -167,7 +176,7 @@ func runAutomationFire(inv *cli.Invocation) (any, error) {
 	}
 	var target webhookTarget
 	var err error
-	if sealed || inv.Changed(workerFlag) && inv.Changed("event") {
+	if sealed {
 		target, err = webhookTargetOf(inv, inv.Arg("automation"))
 		if err != nil {
 			return nil, err
@@ -251,7 +260,10 @@ func postWebhook(ctx context.Context, client *control.HubClient, path string, bo
 	if err != nil {
 		return err
 	}
-	defer func() { _ = reply.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(reply.Body, 16<<10))
+		_ = reply.Body.Close()
+	}()
 	switch reply.StatusCode {
 	case http.StatusAccepted:
 		return nil
@@ -353,8 +365,8 @@ func runAutomationRelay(inv *cli.Invocation) (any, error) {
 	defer func() { _ = listener.Close() }()
 	relayMux := http.NewServeMux()
 	relayMux.HandleFunc("POST /{$}", func(w http.ResponseWriter, r *http.Request) {
-		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if token != "" && !hmac.Equal([]byte(token), []byte(bearer)) {
+		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token != "" && (!ok || !hmac.Equal([]byte(token), []byte(bearer))) {
 			http.Error(w, "a valid bearer is required", http.StatusUnauthorized)
 			return
 		}

@@ -115,11 +115,17 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
       return item.known.automation.workspaceId === workspace()
     return true
   }))
+  const onlineWorkersKey = createMemo(() => props.workers
+    .filter(worker => worker.online)
+    .map(worker => worker.id)
+    .sort()
+    .join('\0'))
   createEffect(() => {
     if (!props.open)
       return
+    void onlineWorkersKey()
     const { interval, lastVisit, openedAt } = props.selection
-    void digest.load(props.workers, digestCutoff(interval, lastVisit, openedAt), workspace())
+    void digest.load(untrack(() => props.workers), digestCutoff(interval, lastVisit, openedAt), workspace())
   })
   const waiting = () => attention().filter(item => item.tier === 'action' || item.tier === 'question').length
   const errors = () => attention().filter(item => item.tier === 'error').length
@@ -154,8 +160,8 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
               <NeedsAttentionSection {...props.attention} items={attention()} showJumpToTab onFocusAfterEmpty={() => closeButton?.focus()} />
             </Show>
           </section>
-          <section class={css.section} aria-label="Active & Working">
-            <h3 class={css.sectionTitle}>{`Active & Working (${working().length})`}</h3>
+          <section class={css.section} aria-label="Active & working">
+            <h3 class={css.sectionTitle}>{`Active & working (${working().length})`}</h3>
             <Show when={working().length} fallback={<p class={css.subtext}>No agents are working.</p>}>
               <For each={working()}>
                 {row => (
@@ -177,9 +183,9 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
               </For>
             </Show>
           </section>
-          <section class={css.section} aria-label="Since You Were Away">
+          <section class={css.section} aria-label="Since you were away">
             <div class={css.sectionHeader}>
-              <h3 class={css.sectionTitle}>Since You Were Away (Digest)</h3>
+              <h3 class={css.sectionTitle}>Since you were away (digest)</h3>
               <PillGroup label="Digest interval" options={CUTOFF_CHOICES} selectedKey={props.selection.interval} onSelect={props.onIntervalChange} small />
             </div>
             <Show when={digest.result()} fallback={<p class={css.subtext} role="status">{digest.loading() ? 'Loading the digest…' : 'No activity to show.'}</p>}>
@@ -196,7 +202,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                     </div>
                     <div class={css.stat}>
                       <strong>{`${result().automationRuns} (${result().failedAutomationRuns} failed)`}</strong>
-                      <span class={css.subtext}>Automation Runs</span>
+                      <span class={css.subtext}>Automation runs</span>
                     </div>
                     <div class={css.stat}>
                       <strong>{usd.format(Number(result().costUsdMicros) / 1_000_000)}</strong>
@@ -238,7 +244,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                           <strong>{run.automationName}</strong>
                           <p class={css.subtext}>{run.summary}</p>
                         </div>
-                        <Show when={run.endedAt}>
+                        <Show when={run.endedAt ?? run.startedAt}>
                           {at => <RelativeTime class={css.subtext} timestamp={timestampDate(at()).getTime()} />}
                         </Show>
                       </article>

@@ -293,3 +293,39 @@ func TestGetWorkerDigest_UsesWorkspaceForOpenAgentDataAndGit(t *testing.T) {
 		assert.EqualValues(t, 1, digest.GetTotalTodosCompleted())
 	}
 }
+
+func TestGetWorkerDigest_FailedTurnEndCountsAsErrorNotFinishedTurn(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	svc.batchGitStatusFn = func(_ context.Context, dirs []string) []*v1.GitRepoStatus {
+		return make([]*v1.GitRepoStatus, len(dirs))
+	}
+	ctx := t.Context()
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	owner := svc.RegisteredBy().String()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", Title: "Agent", WorkspaceID: "ws-1", WorkingDir: t.TempDir(),
+		AgentProvider: v1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+		UserID: owner, WorkerID: svc.WorkerID, TabID: "agent-1", TabType: int64(v1.TabType_TAB_TYPE_AGENT),
+		State: creationCommitted, RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{},
+		PublicationResult: []byte{}, RuntimePayload: []byte{},
+	}))
+	seedLandmark(t, svc, "agent-1", "ok-turn", v1.LandmarkKind_LANDMARK_KIND_TURN_END)
+	seedLandmark(t, svc, "agent-1", "err-turn", v1.LandmarkKind_LANDMARK_KIND_TURN_END)
+	_, err := svc.DB.ExecContext(ctx, "UPDATE messages SET created_at = ? WHERE id IN ('ok-turn', 'err-turn')", sqltime.NewSQLiteTime(since.Add(time.Minute)))
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, "UPDATE messages SET completion = ? WHERE id = 'err-turn'", v1.MessageCompletion_MESSAGE_COMPLETION_ERROR)
+	require.NoError(t, err)
+
+	digest, err := svc.workerDigest(ctx, directOwnerCaller(t, "agent:read"), "ws-1", since, now)
+	require.NoError(t, err)
+	require.Len(t, digest.GetAgents(), 1)
+	assert.EqualValues(t, 1, digest.GetAgents()[0].GetTurnsFinished())
+	assert.EqualValues(t, 1, digest.GetAgents()[0].GetErrorsCount())
+	assert.EqualValues(t, 1, digest.GetTotalTurnsFinished())
+	assert.EqualValues(t, 1, digest.GetTotalErrors())
+}

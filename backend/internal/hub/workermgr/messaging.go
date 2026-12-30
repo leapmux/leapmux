@@ -16,10 +16,6 @@ const MessagingLeaseDuration = 20 * time.Second
 
 var ErrMessagingLeaseUnavailable = errors.New("the messaging listener lease is unavailable")
 
-type messagingChannelKey struct {
-	owner, channelID string
-}
-
 type MessagingLease struct {
 	WorkerID     string
 	ConnectionID string
@@ -34,7 +30,18 @@ type messagingRegistry struct {
 	notBefore  time.Time
 	generation uint64
 	membership map[string]uint64
-	leases     map[messagingChannelKey]MessagingLease
+	leases     map[string]map[string]MessagingLease // owner -> channelID -> lease
+}
+
+func (m *Manager) removeOwnerConnLocked(owner, workerID string) {
+	if owner == "" {
+		return
+	}
+	bucket := m.ownerConns[owner]
+	delete(bucket, workerID)
+	if len(bucket) == 0 {
+		delete(m.ownerConns, owner)
+	}
 }
 
 // EnableMessagingListeners starts the registry's listener authority. A
@@ -45,9 +52,9 @@ func (m *Manager) EnableMessagingListeners(clock quartz.Clock) {
 	defer m.mu.Unlock()
 	m.messaging = &messagingRegistry{
 		clock: clock, notBefore: clock.Now().Add(MessagingLeaseDuration),
-		membership: make(map[string]uint64), leases: make(map[messagingChannelKey]MessagingLease),
+		membership: make(map[string]uint64), leases: make(map[string]map[string]MessagingLease),
 	}
-	for owner := range m.connsByOwner {
+	for owner := range m.ownerConns {
 		m.publishMessagingMembershipLocked(owner)
 	}
 }
@@ -57,9 +64,10 @@ func (m *Manager) publishMessagingMembershipLocked(owner string) {
 	if r == nil || owner == "" {
 		return
 	}
+	ownerBucket := m.ownerConns[owner]
 	var online []string
-	for workerID, conn := range m.conns {
-		if conn.owner == owner && !m.deregistering[workerID] {
+	for workerID := range ownerBucket {
+		if !m.deregistering[workerID] {
 			online = append(online, workerID)
 		}
 	}
@@ -71,7 +79,7 @@ func (m *Manager) publishMessagingMembershipLocked(owner string) {
 	r.generation++
 	r.membership[owner] = r.generation
 	for _, workerID := range online {
-		conn := m.conns[workerID]
+		conn := ownerBucket[workerID]
 		_ = conn.SendControl(&v1.ConnectResponse{Payload: &v1.ConnectResponse_MessagingListenerAssignment{
 			MessagingListenerAssignment: &v1.MessagingListenerAssignment{
 				ActiveWorkerId: online[0], OnlineWorkerIds: online, Generation: r.generation,
@@ -91,23 +99,25 @@ func (m *Manager) RenewMessagingLease(owner, workerID, channelID, connectionID, 
 	now := r.clock.Now()
 	conn := m.conns[workerID]
 	if now.Before(r.notBefore) || conn == nil || conn.owner != owner || m.deregistering[workerID] ||
-		connectionID != strconv.FormatUint(conn.ConnID(), 10) || generation == 0 || generation != r.membership[owner] || revision == 0 {
+		connectionID != strconv.FormatUint(conn.ConnID(), 10) || generation == 0 || revision == 0 {
 		return MessagingLease{}, ErrMessagingLeaseUnavailable
 	}
-	for key, lease := range r.leases {
-		if !now.Before(lease.expiresAt) {
-			delete(r.leases, key)
-		}
+	ownerLeases := r.leases[owner]
+	lease, active := ownerLeases[channelID]
+	if active && !now.Before(lease.expiresAt) {
+		delete(ownerLeases, channelID)
+		active = false
 	}
-	key := messagingChannelKey{owner, channelID}
-	lease, active := r.leases[key]
 	if active {
 		if lease.WorkerID != workerID || lease.ConnectionID != connectionID || lease.LeaseID != leaseID ||
-			lease.Revision != revision || lease.Generation != generation {
+			lease.Revision != revision || (generation != lease.Generation && generation != r.membership[owner]) {
 			return MessagingLease{}, ErrMessagingLeaseUnavailable
 		}
+		if generation == r.membership[owner] {
+			lease.Generation = generation
+		}
 	} else {
-		if leaseID != "" {
+		if leaseID != "" || generation != r.membership[owner] {
 			return MessagingLease{}, ErrMessagingLeaseUnavailable
 		}
 		lease = MessagingLease{
@@ -115,7 +125,11 @@ func (m *Manager) RenewMessagingLease(owner, workerID, channelID, connectionID, 
 		}
 	}
 	lease.expiresAt = now.Add(MessagingLeaseDuration)
-	r.leases[key] = lease
+	if ownerLeases == nil {
+		ownerLeases = make(map[string]MessagingLease)
+		r.leases[owner] = ownerLeases
+	}
+	ownerLeases[channelID] = lease
 	return lease, nil
 }
 
@@ -123,9 +137,12 @@ func (m *Manager) ReleaseMessagingLease(owner, workerID, channelID, connectionID
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r := m.messaging; r != nil {
-		key := messagingChannelKey{owner, channelID}
-		if lease, ok := r.leases[key]; ok && lease.WorkerID == workerID && lease.ConnectionID == connectionID && lease.LeaseID == leaseID {
-			delete(r.leases, key)
+		ownerLeases := r.leases[owner]
+		if lease, ok := ownerLeases[channelID]; ok && lease.WorkerID == workerID && lease.ConnectionID == connectionID && lease.LeaseID == leaseID {
+			delete(ownerLeases, channelID)
+			if len(ownerLeases) == 0 {
+				delete(r.leases, owner)
+			}
 		}
 	}
 }
@@ -137,11 +154,37 @@ func (m *Manager) MessagingLease(owner, channelID string) (MessagingLease, bool)
 	if r == nil || m.fenced {
 		return MessagingLease{}, false
 	}
-	lease, ok := r.leases[messagingChannelKey{owner, channelID}]
+	lease, ok := r.leases[owner][channelID]
+	if !ok {
+		return MessagingLease{}, false
+	}
 	conn := m.conns[lease.WorkerID]
-	if !ok || !r.clock.Now().Before(lease.expiresAt) || conn == nil || m.deregistering[lease.WorkerID] ||
-		conn.owner != owner || lease.ConnectionID != strconv.FormatUint(conn.ConnID(), 10) || lease.Generation != r.membership[owner] {
+	if !r.clock.Now().Before(lease.expiresAt) || conn == nil || m.deregistering[lease.WorkerID] ||
+		conn.owner != owner || lease.ConnectionID != strconv.FormatUint(conn.ConnID(), 10) {
 		return MessagingLease{}, false
 	}
 	return lease, true
+}
+
+// HasActiveMessagingLease reports whether workerID currently holds at least one
+// live, non-expired messaging listener lease for owner on its active connection.
+func (m *Manager) HasActiveMessagingLease(owner, workerID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	r := m.messaging
+	if r == nil || m.fenced {
+		return false
+	}
+	conn := m.conns[workerID]
+	if conn == nil || conn.owner != owner || m.deregistering[workerID] {
+		return false
+	}
+	connID := strconv.FormatUint(conn.ConnID(), 10)
+	now := r.clock.Now()
+	for _, lease := range r.leases[owner] {
+		if lease.WorkerID == workerID && lease.ConnectionID == connID && now.Before(lease.expiresAt) {
+			return true
+		}
+	}
+	return false
 }

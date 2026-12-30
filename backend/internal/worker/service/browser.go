@@ -309,8 +309,9 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 	}
 	if !row.row.WorkspaceArchived && !pendingCreation {
 		svc.browserTabs.rememberInputMeta(tabID, browserInputMeta{
-			owner:  caller.UserID,
-			routed: row.payload.GetNetworkWorkerId() != "",
+			owner:    caller.UserID,
+			routed:   row.payload.GetNetworkWorkerId() != "",
+			profiled: row.payload.GetProfileId() != "",
 		})
 	}
 	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead, !caller.IsDirectAccount())
@@ -866,10 +867,15 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 	}
 	unlock := svc.browserTabs.lock(tabID)
 	defer unlock()
-	if _, _, err := svc.readAndValidateBrowserRowLocked(
+	row, _, err := svc.readAndValidateBrowserRowLocked(
 		ctx, caller, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false, false, "no browser tab %s",
-	); err != nil {
+	)
+	if err != nil {
 		sendBrowserError(sender, err)
+		return
+	}
+	if row.payload.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) {
+		sendBrowserError(sender, browserRefusal(codes.PermissionDenied, browserProfileOwnerRequired))
 		return
 	}
 	agentID := req.GetAgentId()
@@ -877,7 +883,7 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 	if svc.beforeBrowserBindingWriteFn != nil {
 		svc.beforeBrowserBindingWriteFn(tabID)
 	}
-	_, err := svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(q *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
+	_, err = svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(q *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
 		if err := svc.checkBrowserBinding(ctx, q, caller.UserID, "agent_id", agentID); err != nil {
 			return false, err
 		}
@@ -920,6 +926,10 @@ func (svc *Service) resolveFastBrowserInput(ctx context.Context, caller channel.
 	}
 	meta, callCtx, release, ok := svc.browserTabs.beginFastInputUse(ctx, caller.UserID, tabID)
 	if !ok {
+		return nil, nil, false
+	}
+	if meta.profiled && !svc.isBrowserProfileOwner(caller) {
+		release()
 		return nil, nil, false
 	}
 	if meta.routed && !caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) {

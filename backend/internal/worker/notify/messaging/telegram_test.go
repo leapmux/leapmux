@@ -66,10 +66,6 @@ func TestTelegramConfirmsOnlySettledPrefix(t *testing.T) {
 			seen = append(seen, callback.Token)
 			return Disposition{Final: settled}
 		},
-		confirmed: func(_ context.Context, _ int64) error {
-			t.Error("recorded confirmation before Telegram accepted it")
-			return nil
-		},
 	}
 	require.ErrorContains(t, client.listen(t.Context(), handler), "waiting for a durable callback result")
 	require.Equal(t, []string{"pending"}, seen)
@@ -122,10 +118,6 @@ func TestTelegramCallbackHasDeadlineAndSendsPendingReplyOnTimeout(t *testing.T) 
 				<-resolveCtx.Done()
 			}
 			return Disposition{Message: "Waiting for confirmation in LeapMux."}
-		},
-		confirmed: func(context.Context, int64) error {
-			t.Error("must not confirm unsettled update")
-			return nil
 		},
 	}
 	err := client.listen(ctx, handler)
@@ -244,11 +236,47 @@ func TestTelegramTransient409ConflictRetryBackoffRecovery(t *testing.T) {
 	clock.Advance(renewEvery).MustWait(testutil.DeadlineContext(t))
 	assert.EqualValues(t, 56, testutil.Receive(t, confirmedCh, "Telegram confirmed offset after 409 recovery"))
 	testutil.RequireEventually(t, func() bool {
-		rt, err := queries.GetMessagingChannelRuntime(t.Context(), "chan-409")
-		return err == nil && rt.TelegramOffset == 56
-	}, "Telegram runtime offset must persist after recovery")
-	assert.Equal(t, v1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_CONNECTED, manager.Status("chan-409").State)
+		return manager.Status("chan-409").State == v1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_CONNECTED
+	}, "Telegram channel must report CONNECTED after recovery")
 
 	cancel()
 	testutil.Receive(t, manager.Done(), "manager stopped")
+}
+
+func TestTelegramInitialPollUsesZeroTimeoutToReportConnectedImmediately(t *testing.T) {
+	t.Parallel()
+	var timeouts []int
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct {
+			Timeout int `json:"timeout"`
+		}
+		if !assert.NoError(t, json.NewDecoder(req.Body).Decode(&body)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		timeouts = append(timeouts, body.Timeout)
+		if len(timeouts) == 2 {
+			cancel()
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+	}))
+	defer server.Close()
+
+	var connected atomic.Int32
+	driver := telegramAdapter{
+		http:        server.Client(),
+		telegramURL: server.URL,
+		config:      &v1.MessagingChannelConfig{BotToken: "bot-quick"},
+	}
+	_ = driver.listen(ctx, listener{
+		connected: func() { connected.Add(1) },
+		check:     func(c context.Context) error { return c.Err() },
+		resolve:   func(context.Context, Callback) Disposition { return Disposition{} },
+	})
+	require.GreaterOrEqual(t, len(timeouts), 2)
+	assert.Equal(t, 0, timeouts[0], "initial poll must use timeout=0 so quiet bots report Connected immediately")
+	assert.Equal(t, 25, timeouts[1], "subsequent polls must use long-polling timeout=25")
+	assert.EqualValues(t, 1, connected.Load())
 }

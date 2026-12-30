@@ -29,6 +29,10 @@ const (
 	actionReapTickerTag = "notify-action-reap"
 )
 
+// ErrActionUnavailable reports that the action token does not exist, belongs
+// to another channel, or has expired.
+var ErrActionUnavailable = errors.New("the messaging action is unavailable")
+
 type channelSender struct {
 	channel Channel
 	cancel  context.CancelFunc
@@ -38,17 +42,18 @@ type channelSender struct {
 // Dispatcher sends each channel's notifications in order. Enqueueing only
 // takes its local queue lock. Network and storage operations run on the channel goroutines.
 type Dispatcher struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	db        *sql.DB
-	queries   *db.Queries
-	clock     quartz.Clock
-	workerTag string
-	owner     func() userid.UserID
-	mu        sync.Mutex
-	senders   map[string]*channelSender
-	pending   map[Claim]v1.ControlResponseState
-	wg        sync.WaitGroup
+	ctx        context.Context
+	cancel     context.CancelFunc
+	db         *sql.DB
+	queries    *db.Queries
+	clock      quartz.Clock
+	workerTag  string
+	owner      func() userid.UserID
+	mu         sync.Mutex
+	senders    map[string]*channelSender
+	pending    map[Claim]v1.ControlResponseState
+	preRestart map[Claim]struct{}
+	wg         sync.WaitGroup
 }
 
 func NewDispatcher(ctx context.Context, database *sql.DB, clock quartz.Clock, workerID string, owner func() userid.UserID) *Dispatcher {
@@ -56,6 +61,17 @@ func NewDispatcher(ctx context.Context, database *sql.DB, clock quartz.Clock, wo
 	d := &Dispatcher{
 		ctx: ctx, cancel: cancel, db: database, queries: db.New(database), clock: clock, workerTag: WorkerTag(workerID),
 		owner: owner, senders: make(map[string]*channelSender), pending: make(map[Claim]v1.ControlResponseState),
+		preRestart: make(map[Claim]struct{}),
+	}
+	if d.db != nil {
+		if rows, err := d.queries.ListAllMessagingSentCards(ctx); err == nil {
+			for _, row := range rows {
+				claim := Claim{AgentID: row.AgentID, RequestID: row.RequestID, Token: row.ClaimToken}
+				d.preRestart[claim] = struct{}{}
+			}
+		} else if ctx.Err() == nil {
+			slog.Debug("seed pre-restart messaging sent cards failed", "error", err)
+		}
 	}
 	if d.db != nil && d.clock != nil {
 		d.wg.Go(d.reapExpiredActionTokens)
@@ -72,8 +88,12 @@ func (d *Dispatcher) reapExpiredActionTokens() {
 			return
 		case <-ticker.C:
 			reapCtx, cancel := context.WithTimeout(d.ctx, deliveryTimeout)
-			if _, err := d.queries.DeleteExpiredMessagingActionTokens(reapCtx, sqltime.NewSQLiteTime(d.clock.Now())); err != nil && d.ctx.Err() == nil {
+			now := d.clock.Now()
+			if _, err := d.queries.DeleteExpiredMessagingActionTokens(reapCtx, sqltime.NewSQLiteTime(now)); err != nil && d.ctx.Err() == nil {
 				slog.Debug("reap expired messaging action tokens failed", "error", err)
+			}
+			if _, err := d.queries.DeleteExpiredMessagingSentCards(reapCtx, sqltime.NewSQLiteTime(now.Add(-actionTTL))); err != nil && d.ctx.Err() == nil {
+				slog.Debug("reap expired messaging sent cards failed", "error", err)
 			}
 			cancel()
 		}
@@ -162,6 +182,9 @@ func (d *Dispatcher) ResolvePrompt(owner userid.UserID, claim Claim, state v1.Co
 		return
 	}
 	d.publishLocked(Event{Kind: Settlement, Owner: owner, Claim: claim, State: state})
+	if isFinalControlResponseState(state) {
+		delete(d.preRestart, claim)
+	}
 	if known {
 		// Record the settled state for tracked claims so a subsequent ObservePrompts
 		// without this claim deletes the entry instead of emitting CANCELED.
@@ -187,6 +210,13 @@ func (d *Dispatcher) ObservePrompts(owner userid.UserID, agentID, title, url str
 		seen[claim] = true
 		state := prompt.GetResponseState()
 		before, known := d.pending[claim]
+		if !known {
+			if _, wasPreRestart := d.preRestart[claim]; wasPreRestart {
+				delete(d.preRestart, claim)
+				before = v1.ControlResponseState_CONTROL_RESPONSE_STATE_READY
+				known = true
+			}
+		}
 		if known && isFinalControlResponseState(before) {
 			continue
 		}
@@ -214,6 +244,12 @@ func (d *Dispatcher) ObservePrompts(owner userid.UserID, agentID, title, url str
 				d.publishLocked(Event{Kind: Settlement, Owner: owner, Claim: claim, State: v1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED})
 			}
 			delete(d.pending, claim)
+		}
+	}
+	for claim := range d.preRestart {
+		if claim.AgentID == agentID && !seen[claim] {
+			d.publishLocked(Event{Kind: Settlement, Owner: owner, Claim: claim, State: v1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED})
+			delete(d.preRestart, claim)
 		}
 	}
 }
@@ -328,10 +364,6 @@ func (d *Dispatcher) mintButtons(ctx context.Context, channelID string, event Ev
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := d.queries.WithTx(tx)
-	_, err = q.DeleteExpiredMessagingActionTokens(ctx, sqltime.NewSQLiteTime(d.clock.Now()))
-	if err != nil {
-		return nil, err
-	}
 	expiry := sqltime.NewSQLiteTime(d.clock.Now().Add(actionTTL))
 	buttons := make([]ActionButton, 0, len(choices))
 	for _, choice := range choices {
@@ -359,7 +391,7 @@ func (d *Dispatcher) Action(ctx context.Context, token, channelID string) (db.Me
 		Token: token, ChannelID: channelID, ExpiresAt: sqltime.NewSQLiteTime(d.clock.Now()),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return row, errors.New("the messaging action is unavailable")
+		return row, ErrActionUnavailable
 	}
 	return row, err
 }

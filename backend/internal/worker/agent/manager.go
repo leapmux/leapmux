@@ -78,6 +78,7 @@ type Manager struct {
 	catalogProbes       map[catalogProbeKey]*catalogProbeCall
 	activeCatalogProbes map[*catalogProbeCall]struct{}
 	catalogProbeCache   map[catalogProbeKey]cachedCatalogProbe
+	sideQuestionProbes  map[leapmuxv1.AgentProvider]*sideQuestionProbeState
 	catalogProbeWG      sync.WaitGroup
 
 	// catalogProbeSlots caps how many catalog probes run at once. The model
@@ -126,6 +127,7 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		catalogProbes:       make(map[catalogProbeKey]*catalogProbeCall),
 		activeCatalogProbes: make(map[*catalogProbeCall]struct{}),
 		catalogProbeCache:   make(map[catalogProbeKey]cachedCatalogProbe),
+		sideQuestionProbes:  make(map[leapmuxv1.AgentProvider]*sideQuestionProbeState),
 		onExit:              onExit,
 		startupSlots:        newStartupSlots(config.ResolveStartupConcurrency(0)),
 		catalogProbeSlots:   newStartupSlots(config.ResolveStartupConcurrency(0)),
@@ -1560,11 +1562,21 @@ func (m *Manager) StopAll(timeout time.Duration) []string {
 		delete(m.activeCatalogProbes, probe)
 	}
 	clear(m.catalogProbes)
+	sideQuestionCancels := make([]context.CancelFunc, 0, len(m.sideQuestionProbes))
+	for _, state := range m.sideQuestionProbes {
+		if state.cancel != nil {
+			sideQuestionCancels = append(sideQuestionCancels, state.cancel)
+			state.cancel = nil
+		}
+	}
 	m.mu.Unlock()
 
 	for _, probe := range activeProbes {
 		probe.closedByStopAll.Store(true)
 		probe.cancel()
+	}
+	for _, cancel := range sideQuestionCancels {
+		cancel()
 	}
 
 	var drain drain.Counter

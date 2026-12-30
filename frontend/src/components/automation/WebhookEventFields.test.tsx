@@ -1,9 +1,16 @@
-import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
-import { AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_pb'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { workerAutomation } from '~/api/workerRpc'
+import { AutomationEventStateSchema, AutomationSchema, AutomationWebhookMode, AutomationWebhookStateSchema, SetAutomationWebhookSecretResponseSchema } from '~/generated/proto/leapmux/v1/automation_pb'
+import { automationsStore } from '~/stores/automations.store'
 import { WebhookEventFields } from './WebhookEventFields'
 
 describe('WebhookEventFields', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('offers mailbox mode and asks for a save before showing an endpoint', () => {
     const change = vi.fn()
     render(() => (
@@ -70,5 +77,76 @@ describe('WebhookEventFields', () => {
 
     expect(screen.queryByLabelText('Signature header')).toBeNull()
     expect(screen.getByRole('alert')).toHaveTextContent('Only a sealed mailbox can verify a signature.')
+  })
+
+  it('shows the saved endpoint URL, secret controls, and disabled explanation when unsaved', async () => {
+    const savedAutomation = {
+      online: true,
+      automation: create(AutomationSchema, {
+        automationId: 'auto-1',
+        events: [
+          create(AutomationEventStateSchema, {
+            eventId: 'evt-1',
+            kind: {
+              case: 'webhook',
+              value: create(AutomationWebhookStateSchema, {
+                hasSecret: false,
+                webhook: {
+                  mode: AutomationWebhookMode.MAILBOX,
+                  signatureHeader: 'X-Hub-Signature-256',
+                },
+              }),
+            },
+          }),
+        ],
+      }),
+    }
+    vi.spyOn(automationsStore, 'find').mockReturnValue(savedAutomation as ReturnType<typeof automationsStore.find>)
+    const setSecret = vi.spyOn(workerAutomation, 'setAutomationWebhookSecret').mockResolvedValue(
+      create(SetAutomationWebhookSecretResponseSchema, {
+        hasSecret: true,
+        generatedSecret: 'generated-secret-value',
+      }),
+    )
+
+    const { unmount } = render(() => (
+      <WebhookEventFields
+        value={{ kind: 'webhook', mode: AutomationWebhookMode.MAILBOX, signatureHeader: 'X-Hub-Signature-256', maxRunsPerHour: 12, dedupWindowSeconds: 60 }}
+        automationId="auto-1"
+        workerId="worker-1"
+        eventId="evt-1"
+        faultAt={() => undefined}
+        onChange={vi.fn()}
+      />
+    ))
+
+    const endpoint = screen.getByRole('textbox', { name: 'Webhook endpoint URL' }) as HTMLTextAreaElement
+    expect(endpoint).toBeVisible()
+    expect(endpoint.value).toContain('/automations/auto-1/webhooks/evt-1/events')
+    const generateBtn = screen.getByRole('button', { name: 'Generate Secret' })
+    expect(generateBtn).not.toBeDisabled()
+    fireEvent.click(generateBtn)
+
+    await waitFor(() => {
+      expect(setSecret).toHaveBeenCalledOnce()
+      expect(screen.getByLabelText('Generated signing secret')).toHaveValue('generated-secret-value')
+      expect(screen.getByRole('button', { name: 'Rotate Secret' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Clear' })).toBeVisible()
+    })
+    unmount()
+
+    // Unsaved signature header change disables secret controls and explains why.
+    render(() => (
+      <WebhookEventFields
+        value={{ kind: 'webhook', mode: AutomationWebhookMode.MAILBOX, signatureHeader: 'X-New-Header', maxRunsPerHour: 12, dedupWindowSeconds: 60 }}
+        automationId="auto-1"
+        workerId="worker-1"
+        eventId="evt-1"
+        faultAt={() => undefined}
+        onChange={vi.fn()}
+      />
+    ))
+    expect(screen.getByRole('button', { name: 'Generate Secret' })).toBeDisabled()
+    expect(screen.getByText('Save this signature header before generating or changing its signing secret.')).toBeVisible()
   })
 })

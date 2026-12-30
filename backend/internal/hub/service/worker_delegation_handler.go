@@ -39,6 +39,10 @@ type WorkerDelegationHandler struct {
 	lifecycle             *auth.CredentialLifecycleEffects
 	TabPropagationTimeout time.Duration
 	TabPropagationStep    time.Duration
+	// MessagingLeaseChecker reports whether workerID holds an active messaging
+	// listener lease for owner, allowing a zero-tab listener Worker to mint or
+	// renew a delegation token for cross-Worker prompt resolution.
+	MessagingLeaseChecker func(owner, workerID string) bool
 }
 
 // DefaultTabPropagationTimeout caps how long handleMint and handleRenew
@@ -75,9 +79,10 @@ func (h *WorkerDelegationHandler) RegisterRoutes(mux *http.ServeMux) {
 // mintRequest is the body of a mint call. IssuedForTabID is the tab the
 // calling worker says it hosts; the mint checks that claim and stores no tab.
 type mintRequest struct {
-	UserID         string `json:"user_id"`
-	IssuedForTabID string `json:"issued_for_tab_id"`
-	TTLSeconds     int64  `json:"ttl_seconds"`
+	UserID            string `json:"user_id"`
+	IssuedForTabID    string `json:"issued_for_tab_id"`
+	MessagingListener bool   `json:"messaging_listener"`
+	TTLSeconds        int64  `json:"ttl_seconds"`
 }
 
 type mintResponse struct {
@@ -92,7 +97,7 @@ func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if req.UserID == "" || req.IssuedForTabID == "" {
+	if req.UserID == "" || (req.IssuedForTabID == "" && !req.MessagingListener) {
 		http.Error(w, "user_id, issued_for_tab_id are required", http.StatusBadRequest)
 		return
 	}
@@ -142,13 +147,18 @@ func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Requ
 	// hub. Poll with a capped backoff, up to the deadline, instead of
 	// failing immediately so the common case ("agent acts before its tab
 	// lands") doesn't surface as a hard 403.
-	tabFound, lookupErr := h.waitForTabOwnership(r.Context(), uid, req.IssuedForTabID, worker.ID)
-	if lookupErr != nil {
-		http.Error(w, "list tabs failed", http.StatusInternalServerError)
-		return
-	}
-	if !tabFound {
-		http.Error(w, "tab not owned by calling worker", http.StatusForbidden)
+	if req.IssuedForTabID != "" {
+		tabFound, lookupErr := h.waitForTabOwnership(r.Context(), uid, req.IssuedForTabID, worker.ID)
+		if lookupErr != nil {
+			http.Error(w, "list tabs failed", http.StatusInternalServerError)
+			return
+		}
+		if !tabFound {
+			http.Error(w, "tab not owned by calling worker", http.StatusForbidden)
+			return
+		}
+	} else if h.MessagingLeaseChecker == nil || !h.MessagingLeaseChecker(uid.String(), worker.ID) {
+		http.Error(w, "calling worker holds no active messaging listener lease", http.StatusForbidden)
 		return
 	}
 
@@ -219,8 +229,9 @@ func (h *WorkerDelegationHandler) handleRevoke(w http.ResponseWriter, r *http.Re
 // calling worker says it hosts for the token's user. The renewal checks that
 // claim, as the mint does.
 type renewRequest struct {
-	TokenID        string `json:"token_id"`
-	IssuedForTabID string `json:"issued_for_tab_id"`
+	TokenID           string `json:"token_id"`
+	IssuedForTabID    string `json:"issued_for_tab_id"`
+	MessagingListener bool   `json:"messaging_listener"`
 }
 
 type renewResponse struct {
@@ -245,7 +256,7 @@ func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if req.TokenID == "" || req.IssuedForTabID == "" {
+	if req.TokenID == "" || (req.IssuedForTabID == "" && !req.MessagingListener) {
 		http.Error(w, "token_id, issued_for_tab_id are required", http.StatusBadRequest)
 		return
 	}
@@ -261,14 +272,19 @@ func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Req
 		http.Error(w, "tab not owned by calling worker", http.StatusForbidden)
 		return
 	}
-	tabFound, err := h.waitForTabOwnership(r.Context(), owner, req.IssuedForTabID, worker.ID)
-	if err != nil {
-		slog.Error("worker delegation: tab lookup failed", "token_id", req.TokenID, "error", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	if !tabFound {
-		http.Error(w, "tab not owned by calling worker", http.StatusForbidden)
+	if req.IssuedForTabID != "" {
+		tabFound, err := h.waitForTabOwnership(r.Context(), owner, req.IssuedForTabID, worker.ID)
+		if err != nil {
+			slog.Error("worker delegation: tab lookup failed", "token_id", req.TokenID, "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !tabFound {
+			http.Error(w, "tab not owned by calling worker", http.StatusForbidden)
+			return
+		}
+	} else if h.MessagingLeaseChecker == nil || !h.MessagingLeaseChecker(owner.String(), worker.ID) {
+		http.Error(w, "calling worker holds no active messaging listener lease", http.StatusForbidden)
 		return
 	}
 	now := time.Now()

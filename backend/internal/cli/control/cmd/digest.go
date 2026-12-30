@@ -149,7 +149,17 @@ func runDigest(inv *cli.Invocation) (any, error) {
 		return cmp.Or(b.GetLastActivityAt().AsTime().Compare(a.GetLastActivityAt().AsTime()), cmp.Compare(a.GetAgentId(), b.GetAgentId()))
 	})
 	slices.SortFunc(result.AutomationRuns, func(a, b *v1.DigestAutomationEntry) int {
-		return cmp.Or(b.GetEndedAt().AsTime().Compare(a.GetEndedAt().AsTime()), cmp.Compare(a.GetRunId(), b.GetRunId()))
+		return cmp.Or(digestAutomationTime(b).Compare(digestAutomationTime(a)), cmp.Compare(a.GetRunId(), b.GetRunId()))
 	})
 	return result, nil
+}
+
+func digestAutomationTime(entry *v1.DigestAutomationEntry) time.Time {
+	if ended := entry.GetEndedAt(); ended != nil {
+		return ended.AsTime()
+	}
+	if started := entry.GetStartedAt(); started != nil {
+		return started.AsTime()
+	}
+	return time.Time{}
 }

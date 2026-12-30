@@ -3,7 +3,7 @@ title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
@@ -123,7 +123,7 @@ De forma predeterminada, una pestaña de navegador se inicia con un perfil vací
 - **Una pestaña a la vez:** Cada perfil pertenece a una sola pestaña de navegador a la vez en su Worker. Abra un perfil solo cuando ninguna otra pestaña lo esté usando.
 - **Guardado en el Worker:** LeapMux conserva el directorio del perfil en el Worker al que pertenece. Detener el navegador o reiniciar el Worker mantiene el perfil.
 - **Eliminar para borrar:** Haga clic en **Delete** en **Manage Profiles…** (o ejecute `leapmux browser profile delete`) para eliminar el perfil y sus datos guardados del navegador. No puede eliminar un perfil mientras una pestaña lo está usando.
-- **Encabezado de la pestaña:** Una pestaña que usa un perfil persistente muestra el nombre del perfil junto a su barra de estado.
+- **Barra de herramientas del navegador:** Una pestaña que usa un perfil persistente muestra el nombre del perfil en la barra de herramientas del navegador, junto a la barra de direcciones.
 
 ## Cuándo se detiene el navegador {#when-the-browser-stops}
 

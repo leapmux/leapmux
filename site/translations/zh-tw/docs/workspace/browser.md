@@ -3,7 +3,7 @@ title: "瀏覽器分頁"
 description: "在代理程式旁邊開啟實際運作的網頁，自行使用或觀看代理程式操作，針對頁面上的元素提問，並在代理程式需要時登入。"
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 **瀏覽器分頁**會在代理程式旁邊顯示實際運作的網頁。您與代理程式共用該頁面：一方控制，另一方觀看。瀏覽器在代理程式所在的機器上執行，因此 `localhost` 就是該機器。代理程式的開發伺服器不需要通道即可開啟，在遠端機器上也一樣。
@@ -123,7 +123,7 @@ source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
 - **一次僅供一個分頁使用：**\ 每個 profile 在所屬的 Worker 上，同一時間只能屬於一個瀏覽器分頁。只有在沒有其他分頁使用該 profile 時，才可開啟。
 - **儲存在 Worker 上：**\ LeapMux 會將 profile 目錄保留在擁有該 profile 的 Worker 上。停止瀏覽器或重新啟動 Worker 都不會移除該 profile。
 - **刪除即可清除：**\ 在 **Manage Profiles…**\ 中按一下 **Delete**（或執行 `leapmux browser profile delete`），即可移除該 profile 及其已儲存的瀏覽器資料。當有分頁正在使用某個 profile 時，無法刪除該 profile。
-- **分頁標題列：**\ 使用持久性 profile 的分頁會在狀態列旁顯示 profile 名稱。
+- **瀏覽器工具列：**\ 使用持久性 profile 的分頁會在瀏覽器工具列的網址列旁顯示 profile 名稱。
 
 ## 瀏覽器停止的時機 {#when-the-browser-stops}
 

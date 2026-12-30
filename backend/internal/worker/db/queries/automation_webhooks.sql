@@ -9,9 +9,6 @@ SET secret_bytes = excluded.secret_bytes, updated_at = strftime('%Y-%m-%dT%H:%M:
 -- name: DeleteAutomationWebhookSecret :exec
 DELETE FROM automation_webhook_secrets WHERE automation_id = ? AND event_id = ?;
 
--- name: ListAutomationWebhookSecretEventIDs :many
-SELECT event_id FROM automation_webhook_secrets WHERE automation_id = ? ORDER BY event_id;
-
 -- name: InsertAutomationWebhookDelivery :exec
 INSERT INTO automation_webhook_deliveries (id, automation_id, event_id, delivery_key, mode, status, detail, run_id, received_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
@@ -47,3 +44,6 @@ ON CONFLICT (mailbox_id) DO NOTHING;
 
 -- name: DeleteExpiredAutomationMailboxReceipts :execrows
 DELETE FROM automation_mailbox_receipts WHERE expires_at <= ?;
+
+-- name: DeleteExpiredAutomationWebhookDeliveries :execrows
+DELETE FROM automation_webhook_deliveries WHERE received_at <= ?;

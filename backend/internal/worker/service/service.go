@@ -261,6 +261,8 @@ type Service struct {
 	Browsers            browserManager
 	Notifications       *notify.Dispatcher
 	WebPush             *webpush.Sender
+	defaultWebPushOnce  sync.Once
+	defaultWebPush      *webpush.Sender
 	Messaging           *messaging.Manager
 	MessagingHub        messaging.Hub
 	sendWebPushTestFn   func(context.Context, db.WebPushSubscription, webpush.Payload) error

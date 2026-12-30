@@ -1716,7 +1716,7 @@ leapmux agent btw 87a19d5f "What is this change testing?"
 
 ### `leapmux agent failover`
 
-Replace an agent with a different provider in the same tab position.
+Replace an agent with a different agent in the same tab position.
 
 _Mutates state._
 
@@ -1726,7 +1726,7 @@ leapmux agent failover <agent> [flags]
 
 | Flag | Description |
 |---|---|
-| `--provider string` | replacement provider |
+| `--provider string` | replacement agent |
 | `--model string` | model for the replacement |
 | `--effort string` | reasoning effort for the replacement |
 | `--note string` | handoff note for the replacement |

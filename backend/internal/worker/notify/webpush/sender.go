@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/coder/quartz"
@@ -22,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/notify"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 var ErrDestination = errors.New("the Web Push endpoint must use HTTPS and a public IP address")
@@ -184,13 +186,72 @@ type Payload struct {
 	WorkerID string `json:"workerId"`
 }
 
+func marshalFitPayload(payload Payload) ([]byte, error) {
+	plain, err := json.Marshal(payload)
+	if err != nil || len(plain) <= MaxPlaintextBytes {
+		return plain, err
+	}
+	fitted := payload
+	// Binary search the longest UTF-8-safe Body (then Title if needed) whose
+	// JSON encoding fits within MaxPlaintextBytes.
+	fitField := func(get func(*Payload) string, set func(*Payload, string)) ([]byte, error) {
+		raw := get(&fitted)
+		if raw == "" {
+			return json.Marshal(fitted)
+		}
+		lo, hi := 0, len(raw)
+		var best []byte
+		for lo <= hi {
+			mid := lo + (hi-lo)/2
+			set(&fitted, validate.TruncateToBytes(raw, mid))
+			candidate, mErr := json.Marshal(fitted)
+			if mErr != nil {
+				return nil, mErr
+			}
+			if len(candidate) <= MaxPlaintextBytes {
+				best = candidate
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		if best != nil {
+			return best, nil
+		}
+		set(&fitted, "")
+		return json.Marshal(fitted)
+	}
+	plain, err = fitField(func(p *Payload) string { return p.Body }, func(p *Payload, v string) { p.Body = v })
+	if err != nil || len(plain) <= MaxPlaintextBytes {
+		return plain, err
+	}
+	plain, err = fitField(func(p *Payload) string { return p.Title }, func(p *Payload, v string) { p.Title = v })
+	if err != nil || len(plain) <= MaxPlaintextBytes {
+		return plain, err
+	}
+	return plain, nil
+}
+
 func (s *Sender) Send(ctx context.Context, subscription db.WebPushSubscription, payload Payload) error {
+	plain, err := marshalFitPayload(payload)
+	if err != nil {
+		return err
+	}
+	key, err := s.Key(ctx)
+	if err != nil {
+		return errors.New("could not read the Web Push signing key")
+	}
+	defer clear(key.PrivateKey)
+	return s.sendPrepared(ctx, subscription, plain, key)
+}
+
+func (s *Sender) sendPrepared(ctx context.Context, subscription db.WebPushSubscription, plain []byte, key db.WebPushVapidKey) error {
 	owner, ok := userid.New(subscription.OwnerUserID)
 	if !ok {
 		return ErrDestination
 	}
 	ownerID := owner.String()
-	err := s.send(ctx, subscription, payload)
+	err := s.send(ctx, subscription, plain, key)
 	if errors.Is(err, errSubscriptionGone) {
 		_, deleteErr := s.queries.DeleteWebPushSubscriptionAfterSend(ctx, db.DeleteWebPushSubscriptionAfterSendParams{
 			ID: subscription.ID, OwnerUserID: ownerID, P256dh: subscription.P256dh, Auth: subscription.Auth,
@@ -213,12 +274,8 @@ func (s *Sender) Send(ctx context.Context, subscription db.WebPushSubscription, 
 
 var errSubscriptionGone = errors.New("the push service removed this subscription")
 
-func (s *Sender) send(ctx context.Context, subscription db.WebPushSubscription, payload Payload) error {
+func (s *Sender) send(ctx context.Context, subscription db.WebPushSubscription, plain []byte, key db.WebPushVapidKey) error {
 	endpoint, err := ParseEndpoint(subscription.Endpoint)
-	if err != nil {
-		return err
-	}
-	plain, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -226,11 +283,6 @@ func (s *Sender) send(ctx context.Context, subscription db.WebPushSubscription, 
 	if err != nil {
 		return err
 	}
-	key, err := s.Key(ctx)
-	if err != nil {
-		return errors.New("could not read the Web Push signing key")
-	}
-	defer clear(key.PrivateKey)
 	authorization, err := vapidAuthorization(endpoint, key.Subject, key.PrivateKey, s.clock.Now())
 	if err != nil {
 		return errors.New("could not authorize the Web Push request")
@@ -277,6 +329,8 @@ func (Channel) AllowsActions() bool                                             
 func (Channel) Accepts(event notify.Event) bool                                    { return event.Kind != notify.Settlement }
 func (Channel) Settle(context.Context, notify.Card, v1.ControlResponseState) error { return nil }
 
+const maxConcurrentPushSends = 8
+
 func (ch Channel) Send(ctx context.Context, event notify.Event, _ []notify.ActionButton) (notify.Card, error) {
 	ownerID, ok := userid.OwnerFilter(event.Owner)
 	if !ok {
@@ -286,10 +340,36 @@ func (ch Channel) Send(ctx context.Context, event notify.Event, _ []notify.Actio
 	if err != nil {
 		return notify.Card{}, err
 	}
-	payload := Payload{Title: event.Title, Body: event.Body, URL: event.URL, Tag: event.Tag, WorkerID: ch.WorkerID}
-	var failures error
-	for _, row := range rows {
-		failures = errors.Join(failures, ch.Sender.Send(ctx, row, payload))
+	if len(rows) == 0 {
+		return notify.Card{}, nil
 	}
+	payload := Payload{Title: event.Title, Body: event.Body, URL: event.URL, Tag: event.Tag, WorkerID: ch.WorkerID}
+	plain, err := marshalFitPayload(payload)
+	if err != nil {
+		return notify.Card{}, err
+	}
+	key, err := ch.Sender.Key(ctx)
+	if err != nil {
+		return notify.Card{}, errors.New("could not read the Web Push signing key")
+	}
+	defer clear(key.PrivateKey)
+	var (
+		mu       sync.Mutex
+		failures error
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, min(len(rows), maxConcurrentPushSends))
+	)
+	for _, row := range rows {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			if sendErr := ch.Sender.sendPrepared(ctx, row, plain, key); sendErr != nil {
+				mu.Lock()
+				failures = errors.Join(failures, sendErr)
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
 	return notify.Card{}, failures
 }

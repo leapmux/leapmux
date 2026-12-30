@@ -896,6 +896,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// cached validation and authenticated leases and tears down any open E2EE
 	// channels authorized by it (lifecycle.BearerRevoked).
 	delegationHandler := service.NewWorkerDelegationHandler(st, tokenValidator, lifecycle)
+	delegationHandler.MessagingLeaseChecker = wMgr.HasActiveMessagingLease
 	delegationHandler.RegisterRoutes(mux)
 
 	// UserService drives credential-rotation paths (ChangePassword) through the

@@ -77,26 +77,18 @@ func (svc *Service) handBackBrowserProfile(call *browserCall, caller channel.Cal
 }
 
 func registerBrowserProfileHandlers(d ownerOnlyRegistrar, svc *Service) {
-	registerUserOnly(d, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, dispatchPlain, svc.handleListBrowserProfiles)
-	registerUserOnly(d, leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure, dispatchPlain, svc.handleCreateBrowserProfile)
-	registerUserOnly(d, leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure, dispatchPlain, svc.handleUpdateBrowserProfile)
-	registerUserOnly(d, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, dispatchTracked, svc.handleDeleteBrowserProfile)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, dispatchPlain, browserProfileOwnerRequired, svc.handleListBrowserProfiles)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure, dispatchPlain, browserProfileOwnerRequired, svc.handleCreateBrowserProfile)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure, dispatchPlain, browserProfileOwnerRequired, svc.handleUpdateBrowserProfile)
+	registerLiveDirectAccount(d, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, dispatchTracked, browserProfileOwnerRequired, svc.handleDeleteBrowserProfile)
 }
 
 func (svc *Service) isBrowserProfileOwner(caller channel.Caller) bool {
 	return caller.IsLiveDirectAccount() && svc.RegisteredBy().MatchesUser(caller.UserID)
 }
 
-func (svc *Service) requireBrowserProfileOwner(caller channel.Caller, sender channel.ResponseWriter) bool {
-	if !svc.isBrowserProfileOwner(caller) {
-		sendPermissionDenied(sender, browserProfileOwnerRequired)
-		return false
-	}
-	return true
-}
-
 func (svc *Service) handleListBrowserProfiles(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListBrowserProfilesRequest, sender channel.ResponseWriter) {
-	if !svc.requireBrowserProfileOwner(caller, sender) || svc.refuseBrowsersDisabled(sender) {
+	if svc.refuseBrowsersDisabled(sender) {
 		return
 	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
@@ -142,7 +134,7 @@ func browserProfileWriteError(err error) error {
 }
 
 func (svc *Service) handleCreateBrowserProfile(ctx context.Context, caller channel.Caller, req *leapmuxv1.CreateBrowserProfileRequest, sender channel.ResponseWriter) {
-	if !svc.requireBrowserProfileOwner(caller, sender) || svc.refuseBrowsersDisabled(sender) {
+	if svc.refuseBrowsersDisabled(sender) {
 		return
 	}
 	name, err := browserProfileName(req.GetName())
@@ -160,7 +152,7 @@ func (svc *Service) handleCreateBrowserProfile(ctx context.Context, caller chann
 }
 
 func (svc *Service) handleUpdateBrowserProfile(ctx context.Context, caller channel.Caller, req *leapmuxv1.UpdateBrowserProfileRequest, sender channel.ResponseWriter) {
-	if !svc.requireBrowserProfileOwner(caller, sender) || svc.refuseBrowsersDisabled(sender) {
+	if svc.refuseBrowsersDisabled(sender) {
 		return
 	}
 	name, err := browserProfileName(req.GetName())
@@ -199,7 +191,7 @@ func (svc *Service) handleUpdateBrowserProfile(ctx context.Context, caller chann
 }
 
 func (svc *Service) handleDeleteBrowserProfile(ctx context.Context, caller channel.Caller, req *leapmuxv1.DeleteBrowserProfileRequest, sender channel.ResponseWriter) {
-	if !svc.requireBrowserProfileOwner(caller, sender) || svc.refuseBrowsersDisabled(sender) {
+	if svc.refuseBrowsersDisabled(sender) {
 		return
 	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
@@ -246,6 +238,9 @@ func (svc *Service) finishBrowserProfileDeletion(ctx context.Context, owner, pro
 }
 
 func (svc *Service) publishBrowserProfilesChanged(owner userid.UserID) {
+	if svc.PrivateEvents == nil {
+		return
+	}
 	svc.PrivateEvents.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{}},
 	})

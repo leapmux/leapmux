@@ -1781,11 +1781,6 @@ func (s *session) resolveTab(kind resolve.Kind, input string, need resolve.Need)
 	if err != nil {
 		return tabTarget{}, err
 	}
-	if kind == resolve.KindAgent && got.Tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
-		if successorID := got.Tab.GetTab().GetTabId(); successorID != "" {
-			got.TabID = successorID
-		}
-	}
 	if err := verifyTabInWorkspace(got.TabID, got.WorkspaceID, scopedWS); err != nil {
 		return tabTarget{}, err
 	}

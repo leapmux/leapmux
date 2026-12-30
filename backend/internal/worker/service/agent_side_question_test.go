@@ -573,3 +573,47 @@ func TestAskSideQuestionJoinsSlowReaderOnWorkerShutdown(t *testing.T) {
 	}
 	assert.True(t, process.IsStopped())
 }
+
+func TestSideQuerySinkOriginalFallbackAndTranscriptScope(t *testing.T) {
+	t.Parallel()
+	_, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	sink := &sideQuerySink{changed: make(chan struct{}, 1), cancel: cancel}
+
+	// Non-streamed result text in content.Original populates answer; is_error fails turn.
+	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result","result":"fallback answer"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	text, settled, failed := sink.snapshot()
+	assert.Equal(t, "fallback answer", text)
+	assert.True(t, settled)
+	assert.False(t, failed)
+
+	errSink := &sideQuerySink{changed: make(chan struct{}, 1), cancel: cancel}
+	require.NoError(t, errSink.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result","is_error":true,"result":"boom"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	_, settled, failed = errSink.snapshot()
+	assert.True(t, settled)
+	assert.True(t, failed)
+
+	// TranscriptScopeFor preserves captured writer and WriteReceipt, and supports Historical/Goal facets.
+	outer := agent.NewProbeProviderServices()
+	receipt := agent.NewTranscriptWriteReceipt()
+	captured := agent.CaptureTranscript(outer, agent.MessageContent{Original: []byte("orig")}, agent.SpanInfo{})
+	scope, err := sink.TranscriptScopeFor(captured)
+	require.NoError(t, err)
+	nested, err := scope.CaptureTranscript(agent.MessageContent{Original: []byte("child"), WriteReceipt: receipt}, agent.SpanInfo{})
+	require.NoError(t, err)
+	assert.Equal(t, outer, nested.TranscriptWriter())
+	assert.Same(t, receipt, nested.FrozenContent().WriteReceipt)
+
+	histScope, err := sink.HistoricalTranscriptScopeFor(captured)
+	require.NoError(t, err)
+	require.NotNil(t, histScope)
+	goalWriter, err := sink.GoalWriterFor(captured)
+	require.NoError(t, err)
+	require.NoError(t, goalWriter.ClearGoal())
+}

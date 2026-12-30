@@ -1637,7 +1637,12 @@ func TestEveryOwnerOnlyMethodRefusesAnUndecodablePayloadInItsShape(t *testing.T)
 
 	// 0xff starts a varint and never ends it, so no message decodes it.
 	undecodable := []byte{0xff}
-	owner := channel.LocalAgentCaller(userid.MustNew("user-1"))
+	owner := channel.Caller{
+		UserID:          userid.MustNew("user-1"),
+		Scopes:          authscope.UnscopedGrant(),
+		Origin:          channel.CallerOriginDirect,
+		ChannelLifetime: channel.NewChannelLifetime(context.Background()),
+	}
 	listenerRelay := channel.Caller{
 		UserID:        userid.MustNew("user-1"),
 		Scopes:        authscope.UnscopedGrant(),

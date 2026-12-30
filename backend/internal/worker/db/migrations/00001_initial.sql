@@ -2144,6 +2144,8 @@ CREATE INDEX idx_automation_webhook_deliveries_lookup
 CREATE INDEX idx_automation_webhook_deliveries_dedup
   ON automation_webhook_deliveries(automation_id, event_id, delivery_key)
   WHERE delivery_key <> '';
+CREATE INDEX idx_automation_webhook_deliveries_received
+  ON automation_webhook_deliveries(received_at);
 
 CREATE TABLE web_push_vapid_keys (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -2165,14 +2167,6 @@ CREATE TABLE web_push_subscriptions (
   created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   last_sent_at DATETIME,
   last_error TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE messaging_channel_runtime (
-  channel_id TEXT PRIMARY KEY CHECK (channel_id <> ''),
-  telegram_offset INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT NOT NULL DEFAULT '',
-  connected_at DATETIME,
-  updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE messaging_action_tokens (
@@ -2198,11 +2192,11 @@ CREATE TABLE messaging_sent_cards (
   created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (channel_id, agent_id, request_id, claim_token)
 );
+CREATE INDEX idx_messaging_sent_cards_created ON messaging_sent_cards(created_at);
 
 -- +goose Down
 DROP TABLE IF EXISTS messaging_sent_cards;
 DROP TABLE IF EXISTS messaging_action_tokens;
-DROP TABLE IF EXISTS messaging_channel_runtime;
 DROP TABLE IF EXISTS web_push_subscriptions;
 DROP TABLE IF EXISTS web_push_vapid_keys;
 DROP TABLE IF EXISTS automation_mailbox_receipts;

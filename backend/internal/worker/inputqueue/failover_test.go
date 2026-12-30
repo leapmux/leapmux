@@ -314,3 +314,54 @@ func TestMigrateQueueForFailover_RearmsTheSuccessorTimerForMixedInput(t *testing
 	advanceClock(t, clock, time.Millisecond)
 	eventuallyDispatches(t, dispatcher, append(slices.Clone(immediate), "scheduled"))
 }
+
+func TestFailoverLineageIdempotentRetryAndUnscopedDispatchGate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	database := newQueueDatabase(t)
+	clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
+	clock.Set(priorityBaseTime())
+	store := NewStore(database, clock)
+	require.NoError(t, db.New(database).CreateAgent(ctx, db.CreateAgentParams{
+		ID: "successor", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, db.New(database).CreateAgent(ctx, db.CreateAgentParams{
+		ID: "unrelated", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+
+	// Record an active failover in state 2 (between 1 and 4): unscoped dispatch gate must block.
+	_, err := database.ExecContext(ctx, `
+		INSERT INTO agent_failovers (id, request_id, owner_user_id, worker_id, hub_authority_id, old_agent_id, new_agent_id, target_provider, state, request_payload)
+		VALUES ('fo-1', 'req-1', 'owner-1', 'worker-1', 'hub-1', 'agent-1', 'successor', 2, 2, X'01')
+	`)
+	require.NoError(t, err)
+	_, err = store.Enqueue(ctx, NewItem{
+		ID: "queued-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hold during failover",
+	})
+	require.NoError(t, err)
+	gate, err := readDispatchGateFor(ctx, database, "agent-1", clock.Now(), OrderingMetadata{ID: "queued-1"}, true, nil, creationOwnerScope{})
+	require.NoError(t, err)
+	assert.True(t, gate.CreationBlocksDispatch, "unscoped dispatch gate must block during active failover")
+
+	// Clear failover, link lineage, and leave an approval-bound item on agent-1.
+	_, err = database.ExecContext(ctx, `DELETE FROM agent_failovers WHERE id = 'fo-1'`)
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, `UPDATE agents SET replaces_agent_id = 'agent-1' WHERE id = 'successor'`)
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, `UPDATE agents SET replaced_by_agent_id = 'successor' WHERE id = 'agent-1'`)
+	require.NoError(t, err)
+
+	// Retrying the same input against the successor succeeds idempotently instead of returning ErrConflict.
+	_, receipt, err := store.enqueue(ctx, NewItem{
+		ID: "queued-1", AgentID: "successor", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hold during failover",
+	}, nil)
+	require.NoError(t, err)
+	assert.False(t, receipt.Added)
+
+	// An unrelated agent reusing the same input ID still fails with ErrConflict.
+	_, _, err = store.enqueue(ctx, NewItem{
+		ID: "queued-1", AgentID: "unrelated", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hold during failover",
+	}, nil)
+	require.ErrorIs(t, err, ErrConflict)
+}

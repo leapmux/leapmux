@@ -88,7 +88,7 @@ func (a slackAdapter) send(ctx context.Context, event notify.Event, buttons []no
 
 func (a slackAdapter) settle(ctx context.Context, card notify.Card, state v1.ControlResponseState) error {
 	_, err := a.slack(ctx, "chat.update", a.config.GetBotToken(), map[string]any{
-		"channel": card.DestinationID, "ts": card.MessageID, "text": dispositionText(state), "blocks": []any{}, "mrkdwn": false,
+		"channel": card.DestinationID, "ts": card.MessageID, "text": DispositionText(state), "blocks": []any{}, "mrkdwn": false,
 	})
 	return err
 }

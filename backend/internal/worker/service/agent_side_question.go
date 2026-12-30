@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,10 +32,6 @@ const (
 )
 
 func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Caller, req *v1.AskSideQuestionRequest, sender channel.ResponseWriter) {
-	if !caller.IsLiveDirectAccount() {
-		sendPermissionDenied(sender, "only the connected Worker owner can start a side question")
-		return
-	}
 	if refuseUngranted(sender, caller, v1.Scope_SCOPE_FILE_READ) {
 		return
 	}
@@ -112,7 +109,11 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 		}
 		return
 	}
-	sink := &sideQuerySink{changed: make(chan struct{}, 1), cancel: cancel}
+	sink := &sideQuerySink{
+		plugin:  registry.Plugin(row.AgentProvider),
+		changed: make(chan struct{}, 1),
+		cancel:  cancel,
+	}
 	opts := svc.baseAgentOptions("side-question-"+row.ID, row.WorkingDir, row.AgentProvider)
 	opts.Options = loadOptions(registry, row.Options, row.AgentProvider)
 	opts.SideQuestionText = sink.appendText
@@ -287,9 +288,11 @@ func sendSideQuestionChunk(ctx context.Context, sender channel.ResponseWriter, c
 
 type sideQuerySink struct {
 	agent.NopServiceFacets
+	plugin          agent.Provider
 	mu              sync.Mutex
 	queue           agent.OutputQueue
 	text            strings.Builder
+	fallbackText    string
 	session         string
 	settled, failed bool
 	changed         chan struct{}
@@ -341,11 +344,52 @@ func (s *sideQuerySink) UpdateSessionID(id string) {
 	s.session = id
 }
 
+func (s *sideQuerySink) PersistMessage(source v1.MessageSource, content agent.MessageContent, _ agent.SpanInfo) error {
+	if source == v1.MessageSource_MESSAGE_SOURCE_AGENT && s.plugin != nil && len(content.Original) > 0 {
+		if text, ok := agent.ReplyText(s.plugin, content); ok && text != "" {
+			s.mu.Lock()
+			if !s.settled {
+				s.fallbackText = text
+			}
+			s.mu.Unlock()
+		}
+	}
+	return nil
+}
+
 func (s *sideQuerySink) PersistTurnEnd(content agent.MessageContent, _ agent.SpanInfo) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settled = true
 	s.failed = content.Completion == agent.MessageCompletionError || content.Completion == agent.MessageCompletionInterrupted
+	var resultFrame struct {
+		IsError bool   `json:"is_error"`
+		Result  string `json:"result"`
+	}
+	if len(content.Original) > 0 && json.Unmarshal(content.Original, &resultFrame) == nil && resultFrame.IsError {
+		s.failed = true
+	}
+	if !s.failed && s.text.Len() == 0 {
+		fallback := ""
+		if s.plugin != nil && len(content.Original) > 0 {
+			if text, ok := agent.ReplyText(s.plugin, content); ok && text != "" {
+				fallback = text
+			}
+		}
+		if fallback == "" {
+			fallback = s.fallbackText
+		}
+		if fallback == "" {
+			fallback = resultFrame.Result
+		}
+		if fallback != "" {
+			if len(fallback) > maxSideQuestionAnswer {
+				s.cancel(errSideQuestionOverflow)
+			} else {
+				s.text.WriteString(fallback)
+			}
+		}
+	}
 	s.signal()
 	return nil
 }
@@ -354,15 +398,35 @@ func (s *sideQuerySink) PersistTurnEndUnpublished(content agent.MessageContent, 
 	return s.PersistTurnEnd(content, span)
 }
 
-func (s *sideQuerySink) TranscriptScopeFor(agent.CapturedTranscript) (agent.TranscriptScope, error) {
-	return sideQueryTranscriptScope{sink: s}, nil
+func (s *sideQuerySink) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
+	writer := captured.TranscriptWriter()
+	if writer == nil {
+		writer = s
+	}
+	return sideQueryTranscriptScope{writer: writer}, nil
+}
+
+func (s *sideQuerySink) HistoricalTranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
+	return s.TranscriptScopeFor(captured)
+}
+
+func (*sideQuerySink) GoalWriterFor(agent.CapturedTranscript) (agent.CapturedGoalWriter, error) {
+	return sideQueryGoalWriter{}, nil
 }
 
 type sideQueryTranscriptScope struct {
 	agent.NopServiceFacets
-	sink *sideQuerySink
+	writer agent.TranscriptServices
 }
 
 func (s sideQueryTranscriptScope) CaptureTranscript(content agent.MessageContent, span agent.SpanInfo) (agent.CapturedTranscript, error) {
-	return agent.CaptureTranscript(s.sink, content, span), nil
+	if content.WriteReceipt != nil {
+		return agent.CaptureTranscriptWithReceipt(s.writer, content, span)
+	}
+	return agent.CaptureTranscript(s.writer, content, span), nil
 }
+
+type sideQueryGoalWriter struct{}
+
+func (sideQueryGoalWriter) UpsertGoal(agent.GoalUpdate) error { return nil }
+func (sideQueryGoalWriter) ClearGoal() error                  { return nil }

@@ -111,13 +111,16 @@ func (s *Session) Watch(view ViewSize) *Viewer {
 		s.viewers = map[*Viewer]struct{}{}
 	}
 	s.viewers[v] = struct{}{}
-	if !v.view.empty() {
+	hasSize := !v.view.empty()
+	if hasSize {
 		s.castForceRefresh = true
 	}
 	s.mu.Unlock()
-	// The first viewer starts the screencast at once; a later size change
-	// waits for the debounce.
-	go s.updateScreencast()
+	if hasSize {
+		// The first sized viewer starts the screencast at once; a later size
+		// change waits for the debounce.
+		go s.updateScreencast()
+	}
 	return v
 }
 

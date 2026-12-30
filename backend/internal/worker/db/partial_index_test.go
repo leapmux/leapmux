@@ -265,13 +265,13 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
-			name:  "ListDigestLandmarks",
+			name:  "ListDigestLandmarksByAgentIDs",
 			index: "idx_messages_landmark_time",
 			seek:  "SEARCH m USING COVERING INDEX idx_messages_landmark_time (created_at>?)",
 			run: func(t *testing.T) {
-				rows, err := q.ListDigestLandmarks(t.Context(), queries.ListDigestLandmarksParams{
-					Since:       sqltime.SQLiteTime{Time: time.Unix(1, 0).UTC()},
-					WorkspaceID: "workspace",
+				rows, err := q.ListDigestLandmarksByAgentIDs(t.Context(), queries.ListDigestLandmarksByAgentIDsParams{
+					Since:    sqltime.SQLiteTime{Time: time.Unix(1, 0).UTC()},
+					AgentIds: []string{"agent"},
 				})
 				require.NoError(t, err)
 				require.Empty(t, rows)

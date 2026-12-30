@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import { createSignal, For, Show } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -39,7 +40,7 @@ export const ManageBrowserProfilesDialog: Component<{
 
   return (
     <Dialog title={`Browser Profiles · ${props.workerName}`} class={styles.dialog} busy={busy()} onClose={props.onClose} data-testid="manage-browser-profiles">
-      <div class={styles.content}>
+      <section class={styles.content}>
         <p class={styles.description}>Keep cookies and sign-ins on this Worker. Each profile can be open in one tab at a time.</p>
         <form
           class={styles.row}
@@ -127,10 +128,10 @@ export const ManageBrowserProfilesDialog: Component<{
           </For>
         </div>
         <NoticeBox>Persistent profiles save sign-ins on this Worker until you delete the profile.</NoticeBox>
-        <div class={styles.footer}>
-          <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Close</button>
-        </div>
-      </div>
+      </section>
+      <footer class={actionsFooter}>
+        <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Close</button>
+      </footer>
     </Dialog>
   )
 }

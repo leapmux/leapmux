@@ -14,7 +14,7 @@ export const banner = style({
 })
 
 export const text = style({ flex: '1 1 16rem', minWidth: 0, overflowWrap: 'anywhere' })
-export const icon = style({ color: 'var(--danger)' })
+export const icon = style({ color: 'var(--danger-text)' })
 export const actions = style({ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', marginInlineStart: 'auto' })
 export const button = style({ ...compactActionLabelled })
 

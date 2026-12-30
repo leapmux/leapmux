@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -354,6 +355,15 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		LeaseDuration: time.Hour,
 	})
 	require.NoError(t, err)
+
+	// worker_tab_publications.created_at via Insert's SQLite default strftime.
+	require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
+		UserID:          userid.MustNew(user.ID),
+		WorkerID:        worker.ID,
+		TabID:           "canon-pub-tab",
+		RequestHash:     bytes.Repeat([]byte{0x42}, 32),
+		ResponsePayload: []byte("canon-pub"),
+	}))
 
 	// user_client_acks.updated_at via UpsertClientAck with non-UTC now.
 	require.NoError(t, st.UserSync().UpsertClientAck(ctx, userid.MustNew(user.ID), "canon-tab:prefs", 1, now))

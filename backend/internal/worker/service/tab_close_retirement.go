@@ -134,6 +134,12 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		if len(retirement.RetiredAgentIDs) != 0 {
 			svc.retireAgentEventHistory(key.tabID, retirement.RetiredAgentIDs)
 		}
+		if svc.Notifications != nil {
+			owner := svc.RegisteredBy()
+			for _, id := range retirement.ClosedAgentIDs {
+				svc.Notifications.ObservePrompts(owner, id, "", "", nil)
+			}
+		}
 		if svc.PrivateEvents != nil {
 			owner := svc.RegisteredBy()
 			for _, id := range retirement.ClosedAgentIDs {
@@ -377,9 +383,18 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 			proofs, err := svc.CheckTabRetirement(attemptCtx, []*leapmuxv1.TabIdent{tab})
 			unlock = c.lock(key)
 			current, readErr := svc.readTabCreationIdentity(attemptCtx, db.GetTabCreationParams{UserID: userID, WorkerID: svc.WorkerID, TabID: tabID})
-			if readErr != nil || current.TabType != row.TabType || current.State != row.State ||
+			if errors.Is(readErr, sql.ErrNoRows) || (readErr == nil && current.TabType != int64(tabType)) {
+				unlock()
+				return teardownResult(teardownPending, "The Worker could not verify the tab's registered identity"), retirementExcluded, nil
+			}
+			if readErr != nil {
+				unlock()
+				slog.Warn("read tab identity before retirement", "tab_id", tabID, "error", readErr)
+				return teardownResult(teardownPending, "The Worker could not verify the tab's registered identity"), retirementRetry, nil
+			}
+			if current.State != row.State ||
 				(stillCurrent != nil && !stillCurrent()) ||
-				(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
+				(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && proofKind == requireHubRetirement && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
 				unlock()
 				return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
 			}

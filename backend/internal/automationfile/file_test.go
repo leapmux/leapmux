@@ -612,4 +612,16 @@ events:
 
 	_, err := Read([]byte(strings.Replace(document, "mode: mailbox", "mode: doorbell", 1)))
 	require.ErrorContains(t, err, "Only a sealed mailbox can verify a signature")
+
+	const mixed = `name: Mixed
+instruction: Inspect the event.
+events:
+  - time: daily 09:00
+    zone: UTC
+    webhook:
+      mode: doorbell
+`
+	_, err = Read([]byte(mixed))
+	require.ErrorContains(t, err, "A webhook must be a separate event.")
+	assert.NotContains(t, err.Error(), "zone")
 }

@@ -71,8 +71,11 @@ func runAt(ctx context.Context, st store.Store, now time.Time) {
 	drainStep("expired checkout pin reservations", func() (int64, error) {
 		return cs.ExpirePinReservations(ctx, now.UnixMilli())
 	})
-	step("expired tab replacements", func() (int64, error) {
-		return st.Layout().DeleteExpiredTabReplacements(ctx, now.Add(-tabReplacementRetention))
+	drainStep("expired tab replacements", func() (int64, error) {
+		return st.Layout().DeleteExpiredTabReplacements(ctx, now.Add(-tabReplacementRetention), 256)
+	})
+	drainStep("expired retired replacement receipts", func() (int64, error) {
+		return st.WorkerTabPublications().DeleteExpiredRetiredReplacements(ctx, now.Add(-tabReplacementRetention), 256)
 	})
 	drainStep("expired sealed automation events", func() (int64, error) {
 		return st.AutomationMailbox().DeleteExpired(ctx, now, 256)

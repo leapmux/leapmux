@@ -36,7 +36,7 @@ it('preselects another provider and sends the handoff once', async () => {
   const pending = details.getByText('Pending on this attempt')
   expect(pending.nextElementSibling).toHaveTextContent('1 message')
   expect(details.getByText('Carried over').nextElementSibling).toHaveTextContent(/^2 child tabs$/)
-  expect(details.getByRole('status')).toHaveTextContent('Inputs that depend on the previous provider session stay with that attempt.')
+  expect(details.getByRole('status')).toHaveTextContent('Inputs that depend on the previous agent session stay with that attempt.')
   const submit = screen.getByRole('button', { name: 'Fail Over' })
   await waitFor(() => expect(submit).toBeEnabled())
   fireEvent.click(submit)

@@ -47,6 +47,10 @@ type ControlIPCFactory interface {
 	// A nil return is fine: an implementation with no delegation to hold answers
 	// with nothing to release.
 	HoldDelegation(userID userid.UserID) (release func())
+	// RewriteCallingAgent replaces sourceID with replacement in the live
+	// calling-agent ancestry of surviving child processes owned by owner on
+	// workerID after a failover settles.
+	RewriteCallingAgent(owner userid.UserID, workerID, sourceID string, replacement channel.CallingAgent)
 }
 
 // ResumeAuthority permits control requests only after the provider proves

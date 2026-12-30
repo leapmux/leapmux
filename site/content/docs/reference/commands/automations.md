@@ -203,9 +203,10 @@ The keys of the file:
 - name: the name, which is also the title of its workspace.
 - machine: the Worker. Without it, the one of `--worker`, of the tab, of `leapmux context use`, or the only one.
 - agent: the choices of an agent tab of `leapmux workspace apply`. worktree and new_branch hold a branch prefix here, because each run adds the date and the time.
-- events: 1 to 20 events. Each one starts its own run. An event is a time or a check:
+- events: 1 to 20 events. Each one starts its own run. An event is a time, a check, or a webhook:
 - time: "daily 09:00", "weekdays 09:00", "mon,thu 14:00", or five fields of cron. Also zone, missed (run-once or skip), and random_delay (up to 60m).
 - check: a command that finds a problem, with a title. Also shell and every.
+- webhook: an external trigger with mode ("doorbell" or "mailbox"). A mailbox webhook also accepts signature_header, max_runs_per_hour, and dedup_window_seconds.
 - only_if: a command that runs before each run, and only_if_shell.
 - instruction: the task of each run.
 - stop_after: the time limit of a run (default: 2h).

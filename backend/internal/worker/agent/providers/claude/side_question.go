@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sync"
+	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
@@ -19,33 +21,31 @@ import (
 
 const verifiedSideQuestionVersion = "2.1.358"
 
-var sideQuestionInstallation struct {
-	sync.Mutex
-	checkedAt time.Time
-	supported bool
-}
-
 func sideQuestionVersionSupported(version string) bool {
-	return version == verifiedSideQuestionVersion
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return false
+	}
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return semver.IsValid(v) && semver.Compare(v, "v"+verifiedSideQuestionVersion) >= 0
 }
 
-func sideQuestionReady() bool {
+func sideQuestionReady(ctx context.Context) bool {
 	if os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" {
 		return false
 	}
-	sideQuestionInstallation.Lock()
-	defer sideQuestionInstallation.Unlock()
-	if time.Since(sideQuestionInstallation.checkedAt) >= time.Minute {
-		sideQuestionInstallation.supported = probeSideQuestionLaunch()
-		sideQuestionInstallation.checkedAt = time.Now()
-	}
-	return sideQuestionInstallation.supported
+	return probeSideQuestionLaunch(ctx)
 }
 
 // Discovery checks the same native exchange as an isolated query. It sends no
 // user input and uses an empty working directory.
-func probeSideQuestionLaunch() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func probeSideQuestionLaunch(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	work, err := os.MkdirTemp("", "leapmux-claude-side-question-")
 	if err != nil {

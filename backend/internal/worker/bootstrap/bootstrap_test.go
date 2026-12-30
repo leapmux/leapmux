@@ -1921,6 +1921,8 @@ func (bootRecoveryIPC) TerminalSpawning(service.TerminalSpawnInfo) ([]string, fu
 
 func (bootRecoveryIPC) HoldDelegation(userid.UserID) func() { return func() {} }
 
+func (bootRecoveryIPC) RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent) {}
+
 type bootRecoveryAgent struct {
 	agent.Agent
 	input chan<- string

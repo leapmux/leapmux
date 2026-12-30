@@ -3,7 +3,7 @@ title: "Neu starten, fortsetzen und forken"
 description: "Einen Agent nach einer Aktualisierung oder neuen Anmeldung neu starten, eine alte Sitzung fortsetzen, eine Unterhaltung forken und Startprobleme beheben."
 type: docs
 weight: 5
-source_blob: adddea28c38b887d9779682b55f84a30f292d15d
+source_blob: 49b2011dcbf6fe3fe497a4fab4b873a2675caba3
 ---
 
 Diese Seite zeigt, wie Sie eine neue Version eines Agents laden, wie Sie eine alte Unterhaltung fortsetzen und wie Sie ausgehend von derselben Unterhaltung eine zweite Richtung ausprobieren.
@@ -48,15 +48,15 @@ leapmux agent restart <agent> <agent>
 
 Der Befehl lehnt einen beschäftigten Agent ab, es sei denn, Sie fügen `--allow-busy` hinzu. Er startet einen Agent nach dem anderen neu und bricht beim ersten Fehler ab. Die Fehlermeldung gibt dann an, welche Agents neu gestartet wurden und welche nicht.
 
-## Den Anbieter per Failover wechseln {#switch-providers-with-failover}
+## Den Agent per Failover wechseln {#switch-agents-with-failover}
 
-Öffnen Sie das Menü des Agent-Tabs und wählen Sie **Failover to Another Provider…**. Wählen Sie den neuen Anbieter, fügen Sie bei Bedarf eine Übergabenotiz hinzu und klicken Sie auf **Fail Over**. Wenn ein Durchgang fehlschlägt, erscheint **Failover…** auch über dem Composer.
+Öffnen Sie das Menü des Agent-Tabs und wählen Sie **Failover to Another Agent…**. Wählen Sie den neuen Agent aus, fügen Sie bei Bedarf eine Übergabenotiz hinzu und klicken Sie auf **Fail Over**. Wenn ein Durchgang fehlschlägt, erscheint **Failover…** auch über dem Composer.
 
 LeapMux startet den Ersatz-Agent, bevor es den Agent des bisherigen Anbieters stoppt. Der Ersatz-Agent übernimmt die Kachel, den Worktree, die Rolle und die übertragbaren Nachrichten aus der Eingabewarteschlange. Eingaben, die an eine Genehmigung oder Frage in der nativen Sitzung des bisherigen Anbieters gebunden sind, bleiben beim vorherigen Versuch. LeapMux meldet diese Eingaben als nicht zugestellt.
 
 Öffnen Sie **Info** und klicken Sie auf **Previous Attempt**, um den früheren Chatverlauf zu lesen. Solange LeapMux die Zuordnung speichert, führt eine Tab-Abfrage mit der früheren Agent-ID zum Ersatz-Agent. Ein Fork erstellt einen separaten Tab mit einer eigenen Sitzung.
 
-{{< screenshot src="agent-failover" alt="Der Dialog Failover to Another Provider mit dem aktuellen Tab, den Auswahlmöglichkeiten für den Ersatz, der Übergabenotiz und der Schaltfläche Fail Over." >}}
+{{< screenshot src="agent-failover" alt="Der Dialog Failover to Another Agent mit dem aktuellen Tab, den Auswahlmöglichkeiten für den Ersatz, der Übergabenotiz und der Schaltfläche Fail Over." >}}
 
 Um den Anbieter über die Befehlszeile zu wechseln, führen Sie `leapmux agent failover <agent> --provider codex` aus.
 

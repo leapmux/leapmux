@@ -131,7 +131,7 @@ describe('TabContextMenu', () => {
     captured.onBeforeToggle?.(true)
     const rename = screen.getByRole('menuitem', { name: 'Rename' })
     expect(rename.nextElementSibling).toBe(screen.getByRole('menuitem', { name: 'Pin Tab' }))
-    const failover = screen.getByRole('menuitem', { name: 'Failover to Another Provider…' })
+    const failover = screen.getByRole('menuitem', { name: 'Failover to Another Agent…' })
     expect(failover.previousElementSibling).toBe(screen.getByRole('menuitem', { name: 'Fork Agent…' }))
     expect(failover.nextElementSibling).toBe(screen.getByRole('menuitem', { name: 'Restart Agent…' }))
   })

@@ -224,12 +224,12 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err != nil {
 			return nil, err
 		}
-		decision, err := controlprompt.AnswerDecision(prompt, p.Permission.GetOptions()[n-1].GetOptionId())
-		if err != nil {
-			return nil, err
-		}
-		decision.GetPermission().Feedback, decision.GetPermission().Attachments = spec.message, attachments
-		return decision, nil
+		option := p.Permission.GetOptions()[n-1]
+		return controlprompt.Decision(&leapmuxv1.PermissionDecision{
+			OptionId:    option.GetOptionId(),
+			Feedback:    spec.message,
+			Attachments: attachments,
+		}), nil
 	case *leapmuxv1.ControlPrompt_Plan:
 		if err := refuseTexts(spec, kind); err != nil {
 			return nil, err
@@ -247,14 +247,14 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 			return nil, err
 		}
 		choice := p.Plan.GetChoices()[n-1]
-		decision, err := controlprompt.AnswerDecision(prompt, choice.GetId())
-		if err != nil {
-			return nil, err
-		}
-		plan := decision.GetPlan()
-		plan.Feedback, plan.Attachments = spec.message, attachments
-		plan.PermissionMode, plan.ClearContext = spec.settings.permissionMode, spec.settings.clearContext
-		return decision, nil
+		return controlprompt.Decision(&leapmuxv1.PlanDecision{
+			ChoiceId:       choice.GetId(),
+			Approve:        choice.GetEffect() == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_APPROVE,
+			Feedback:       spec.message,
+			Attachments:    attachments,
+			PermissionMode: spec.settings.permissionMode,
+			ClearContext:   spec.settings.clearContext,
+		}), nil
 	case *leapmuxv1.ControlPrompt_Question:
 		questions := p.Question.GetQuestions()
 		answers, err := questionAnswers(questions, spec)

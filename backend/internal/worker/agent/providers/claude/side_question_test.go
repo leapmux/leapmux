@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +25,16 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
+func TestSideQuestionVersionSupported(t *testing.T) {
+	t.Parallel()
+	for _, valid := range []string{"2.1.358", "2.1.359", "2.2.0", "3.0.0", "v2.1.358", "2.1.358+build.1"} {
+		assert.True(t, sideQuestionVersionSupported(valid), valid)
+	}
+	for _, invalid := range []string{"", "2.0.0", "2.1.357", "2.1.358-beta.1", "not-a-version"} {
+		assert.False(t, sideQuestionVersionSupported(invalid), invalid)
+	}
+}
+
 func TestSideQuestionRefusesUnconfirmedNativeSettings(t *testing.T) {
 	t.Parallel()
 	for _, payload := range []string{
@@ -35,6 +44,7 @@ func TestSideQuestionRefusesUnconfirmedNativeSettings(t *testing.T) {
 	} {
 		assert.Error(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(payload)))
 	}
+	assert.NoError(t, new(Agent).confirmSideQuestionLaunch(json.RawMessage(`{"claude_code_version":"2.2.0","current_permission_mode":"dontAsk"}`)))
 }
 
 func TestSideQuestionDiscoveryRefusesUnconfirmedNativeSettings(t *testing.T) {
@@ -57,16 +67,7 @@ while IFS= read -r frame; do
   exit 3
 done
 `)
-	sideQuestionInstallation.Lock()
-	sideQuestionInstallation.checkedAt = time.Time{}
-	sideQuestionInstallation.Unlock()
-	t.Cleanup(func() {
-		sideQuestionInstallation.Lock()
-		sideQuestionInstallation.checkedAt = time.Time{}
-		sideQuestionInstallation.Unlock()
-	})
-
-	assert.False(t, Registration().SideQuestionReady())
+	assert.False(t, Registration().SideQuestionReady(t.Context()))
 }
 
 type failingSideQuestionStdin struct{}
@@ -236,15 +237,7 @@ data: {"type":"message_stop"}
 	t.Setenv("ANTHROPIC_API_KEY", "synthetic-fixture-key")
 	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
 	registration := Registration()
-	sideQuestionInstallation.Lock()
-	sideQuestionInstallation.checkedAt = time.Time{}
-	sideQuestionInstallation.Unlock()
-	t.Cleanup(func() {
-		sideQuestionInstallation.Lock()
-		sideQuestionInstallation.checkedAt = time.Time{}
-		sideQuestionInstallation.Unlock()
-	})
-	require.True(t, registration.SideQuestionReady())
+	require.True(t, registration.SideQuestionReady(t.Context()))
 	assert.Zero(t, requests.Load(), "discovery must send no model input")
 
 	sink := &agenttest.Sink{Plugin: registration.Plugin}
@@ -278,12 +271,4 @@ data: {"type":"message_stop"}
 	require.NoError(t, err)
 	assert.Equal(t, "fixture text", string(content))
 	assert.NoFileExists(t, filepath.Join(work, "hook-ran"))
-}
-
-func TestSideQuestionVersionSupported(t *testing.T) {
-	t.Parallel()
-	assert.False(t, sideQuestionVersionSupported("2.1.357"))
-	assert.False(t, sideQuestionVersionSupported("unknown"))
-	assert.True(t, sideQuestionVersionSupported("2.1.358"))
-	assert.False(t, sideQuestionVersionSupported("2.1.359"))
 }

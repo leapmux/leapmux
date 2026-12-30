@@ -1077,6 +1077,7 @@ message DigestAutomationEntry {
   AutomationRunStatus status = 4;
   string summary = 5;
   google.protobuf.Timestamp ended_at = 6;
+  google.protobuf.Timestamp started_at = 7;
 }
 
 message GetWorkerDigestResponse {

@@ -10,14 +10,10 @@ globalStyle(`${dialog} > .${header} > h2`, {
 
 globalStyle(`${dialog} > .${body}`, {
   fontSize: 'var(--text-8)',
-  minHeight: 0,
-  overflowY: 'auto',
 })
 
 export const fields = style({
-  display: 'grid',
   gap: 'var(--space-3)',
-  minWidth: 0,
 })
 
 export const details = style({
@@ -36,13 +32,3 @@ export const details = style({
 export const label = style({ color: 'var(--muted-foreground)' })
 export const value = style({ margin: 0, textAlign: 'end' })
 export const note = style({ width: '100%', minHeight: '5rem', resize: 'vertical' })
-export const footer = style({
-  position: 'sticky',
-  bottom: 0,
-  display: 'flex',
-  justifyContent: 'flex-end',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2)',
-  paddingBlock: 'var(--space-1)',
-  background: 'var(--card)',
-})

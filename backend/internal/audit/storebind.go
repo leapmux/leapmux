@@ -66,10 +66,11 @@ var unguardedOwnerFilterQueries = map[string]string{
 	// Cleanup binds no caller ID. The owner comparison matches each stored link to its own liveness row.
 	"DeleteDeadWorktreeTabs": "This maintenance query binds a worktree ID. Its user_id comparison joins stored keys and accepts no caller ID.",
 	// Cross-user TTL sweeps bind only a cutoff timestamp. Their PostgreSQL CTE joins stored user_id keys and accepts no caller ID.
-	"DeleteExpiredCommandReceipts": "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
-	"PruneClientAcksBefore":        "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
-	"ListAccountStoresToClean":     "the cleanup looks for the accounts with a change that waits too long, so it reads every account. The owner column only joins a change with the positions of its account",
-	"HardDeleteWorkspacesBefore":   "the cleanup covers every account. The owner column only joins a workspace with its title in the account store, and no caller gives an owner",
+	"DeleteExpiredCommandReceipts":            "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
+	"DeleteExpiredRetiredReplacementReceipts": "Cross-user TTL sweep binding only a cutoff timestamp and batch limit. Its NOT EXISTS joins stored user_id keys and accepts no caller ID.",
+	"PruneClientAcksBefore":                   "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
+	"ListAccountStoresToClean":                "the cleanup looks for the accounts with a change that waits too long, so it reads every account. The owner column only joins a change with the positions of its account",
+	"HardDeleteWorkspacesBefore":              "the cleanup covers every account. The owner column only joins a workspace with its title in the account store, and no caller gives an owner",
 	// The per-user disconnect authorization-code spend. Its user_id is not a
 	// CALLER id: it identifies WHOSE outstanding codes to spend. It takes a
 	// typed userid.UserID, and each Go wrapper refuses a zero id with
@@ -101,11 +102,10 @@ var unguardedOwnerFilterQueries = map[string]string{
 // repo-wide, and an exemption table that size is a rubber stamp rather than a
 // reviewed list.
 var unscopedOwnerKeyedQueries = map[string]string{
-	"DeleteExpiredTabReplacements": "Hub maintenance expires mappings for every owner by creation time.",
-	"ListLiveTabWorkingDirs":       "Worktree safety checks require every owner's live tabs. The payload join matches tab type, tab ID, and owner.",
-	"GetOpenTabIDForMint":          "Worker-global delegation mint picker; returns any live root agent, terminal, or BROWSER tab on this single-owner Worker and accepts no caller ID.",
-	"DeleteClosedAgentsBefore":     "agents are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain an agent longer, never select or delete another owner's resource",
-	"DeleteClosedTerminalsBefore":  "terminals are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain a terminal longer, never select or delete another owner's resource",
+	"ListLiveTabWorkingDirs":      "Worktree safety checks require every owner's live tabs. The payload join matches tab type, tab ID, and owner.",
+	"GetOpenTabIDForMint":         "Worker-global delegation mint picker; returns any live root agent, terminal, or BROWSER tab on this single-owner Worker and accepts no caller ID.",
+	"DeleteClosedAgentsBefore":    "agents are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain an agent longer, never select or delete another owner's resource",
+	"DeleteClosedTerminalsBefore": "terminals are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain a terminal longer, never select or delete another owner's resource",
 
 	// ---- deliberately cross-owner sweeps ----
 	//

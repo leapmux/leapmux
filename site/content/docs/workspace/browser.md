@@ -150,7 +150,7 @@ By default, a browser tab starts with an empty profile and forgets its sign-ins 
 - **One tab at a time:** Each profile belongs to one browser tab at a time on its Worker. Open a profile only when no other tab uses it.
 - **Stored on the Worker:** LeapMux keeps the profile directory on the Worker that owns it. Stopping the browser or restarting the Worker keeps the profile.
 - **Delete to clear:** Click **Delete** in **Manage Profiles…** (or run `leapmux browser profile delete`) to remove the profile and its saved browser data. You cannot delete a profile while a tab uses it.
-- **Tab header:** A tab that uses a persistent profile shows the profile name beside its status bar.
+- **Browser toolbar:** A tab that uses a persistent profile shows the profile name in the browser toolbar beside the address bar.
 
 ## When the browser stops
 

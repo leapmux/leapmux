@@ -634,8 +634,9 @@ type browserTabMutations struct {
 // protobuf decoding on every input batch. Any close, archive, or cancellation
 // invalidates the entry under browserTabState.mu.
 type browserInputMeta struct {
-	owner  userid.UserID
-	routed bool
+	owner    userid.UserID
+	routed   bool
+	profiled bool
 }
 
 // browserPageRewrite is a pending rewrite of one tab's page metadata.
@@ -931,49 +932,11 @@ func (svc *Service) updateBrowserPayloadLocked(
 	tabID string,
 	change func(*db.Queries, *leapmuxv1.BrowserTabPayload) (bool, error),
 ) (bool, error) {
-	owner, ownerOK := userid.OwnerFilter(userID)
-	if !ownerOK {
-		return false, errBrowserTabGone
-	}
 	var updated *leapmuxv1.TabPayload
 	if err := svc.inTransaction(ctx, func(tx *sql.Tx) error {
-		q := svc.Queries.WithTx(tx)
-		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
-		if errors.Is(err, sql.ErrNoRows) {
-			return errBrowserTabGone
-		}
+		payload, err := mutateBrowserPayloadInTx(ctx, svc.Queries.WithTx(tx), userID, tabID, false, change)
 		if err != nil {
 			return err
-		}
-		if row.WorkspaceArchived {
-			return errBrowserArchived
-		}
-		payload, err := decodeTabPayload(row.Payload)
-		if err != nil {
-			return err
-		}
-		browserPayload := payload.GetBrowser()
-		if browserPayload == nil {
-			return fmt.Errorf("tab %s is not a browser tab", tabID)
-		}
-		changed, err := change(q, browserPayload)
-		if err != nil || !changed {
-			return err
-		}
-		if browserPayload.Revision == math.MaxUint64 {
-			return errors.New("the browser tab revision has reached its limit")
-		}
-		browserPayload.Revision++
-		blob, err := proto.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		rows, err := q.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{Payload: blob, UserID: owner, TabID: tabID})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return errBrowserTabGone
 		}
 		updated = payload
 		return nil
@@ -985,6 +948,61 @@ func (svc *Service) updateBrowserPayloadLocked(
 	}
 	svc.TabPayloads.publishRegistered(userID, tabID, updated)
 	return true, nil
+}
+
+// mutateBrowserPayloadInTx loads a browser tab's payload inside an open
+// transaction, applies change, increments its revision, and persists the
+// updated row. It returns (nil, nil) when change reports no modification.
+func mutateBrowserPayloadInTx(
+	ctx context.Context,
+	q *db.Queries,
+	userID userid.UserID,
+	tabID string,
+	allowArchived bool,
+	change func(*db.Queries, *leapmuxv1.BrowserTabPayload) (bool, error),
+) (*leapmuxv1.TabPayload, error) {
+	owner, ownerOK := userid.OwnerFilter(userID)
+	if !ownerOK {
+		return nil, errBrowserTabGone
+	}
+	row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errBrowserTabGone
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !allowArchived && row.WorkspaceArchived {
+		return nil, errBrowserArchived
+	}
+	payload, err := decodeTabPayload(row.Payload)
+	if err != nil {
+		return nil, err
+	}
+	browserPayload := payload.GetBrowser()
+	if browserPayload == nil {
+		return nil, fmt.Errorf("tab %s is not a browser tab", tabID)
+	}
+	changed, err := change(q, browserPayload)
+	if err != nil || !changed {
+		return nil, err
+	}
+	if browserPayload.Revision == math.MaxUint64 {
+		return nil, errors.New("the browser tab revision has reached its limit")
+	}
+	browserPayload.Revision++
+	blob, err := proto.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{Payload: blob, UserID: owner, TabID: tabID})
+	if err != nil {
+		return nil, err
+	}
+	if rows == 0 {
+		return nil, errBrowserTabGone
+	}
+	return payload, nil
 }
 
 func (a managerAdapter) LifecycleSessions() ([]browserSession, error) {

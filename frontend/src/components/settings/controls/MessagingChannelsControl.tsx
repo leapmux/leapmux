@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { SettingBinding } from '../types'
-import type { NotificationWorkerOption } from './WebPushControl'
+import type { NotificationWorkerOption } from './useNotificationWorkers'
 import type { MessagingChannel } from '~/generated/proto/leapmux/v1/notification_channels_pb'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { workerNotificationChannel } from '~/api/workerRpc'
@@ -12,7 +12,7 @@ import { pluralize } from '~/lib/plural'
 import { notificationChannelsStore } from '~/stores/notificationChannels.store'
 import { MessagingChannelDialog } from './MessagingChannelDialog'
 import * as styles from './NotificationChannelsControl.css'
-import { useNotificationWorkers } from './WebPushControl'
+import { useNotificationWorkers } from './useNotificationWorkers'
 
 export interface MessagingChannelsControlProps {
   binding?: SettingBinding | undefined

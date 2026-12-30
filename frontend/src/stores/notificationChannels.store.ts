@@ -49,15 +49,10 @@ registerTestResetHook(reset)
 
 export const notificationChannelsStore = {
   webPushSubscriptions: (workerId: string): WebPushSubscription[] => state.byWorker[workerId]?.subscriptions ?? [],
-  webPushLoading: (workerId: string): boolean => state.byWorker[workerId]?.loading ?? false,
-  webPushLoaded: (workerId: string): boolean => state.byWorker[workerId]?.loaded ?? false,
   webPushError: (workerId: string): string | undefined => state.byWorker[workerId]?.error,
 
   channels: (): MessagingChannel[] => state.channels,
-  channelsLoading: (): boolean => state.channelsLoading,
-  channelsLoaded: (): boolean => state.channelsLoaded,
   channelsError: (): string | undefined => state.channelsError,
-  channelsWorkerId: (): string | undefined => state.channelsWorkerId,
 
   async refreshWebPush(workerId: string): Promise<void> {
     if (!workerId)
@@ -141,8 +136,8 @@ export const notificationChannelsStore = {
     const tasks: Promise<void>[] = []
     if (state.byWorker[workerId]?.loaded)
       tasks.push(this.refreshWebPush(workerId))
-    if (state.channelsLoaded)
-      tasks.push(this.refreshChannels(workerId))
+    if (state.channelsLoaded && state.channelsWorkerId)
+      tasks.push(this.refreshChannels(state.channelsWorkerId))
     if (tasks.length > 0)
       await Promise.allSettled(tasks)
   },

@@ -864,7 +864,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         offline={props.offline}
         disabledReason={props.archived ? ARCHIVED_REASON : undefined}
         handBackDisabledReason={profileId() && (!profileBinding() || !profileGeneration()) ? 'Bind an agent and open the browser before handing it back.' : undefined}
-        handBackTarget={profileId() && profileBinding() ? props.resolveTab(profileBinding())?.title || profileBinding() : undefined}
+        handBackTarget={profileId() && profileBinding() ? nameOfTab(profileBinding()) || profileBinding() : undefined}
         busy={controlBusy()}
         onTakeControl={() => setControl(BrowserController.USER)}
         onHandBack={() => setControl(BrowserController.AGENT)}

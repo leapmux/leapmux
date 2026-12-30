@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/url"
 	"slices"
@@ -46,14 +47,21 @@ type Options struct {
 	Changed      func(userid.UserID)
 }
 
+type botIdentityKey struct {
+	kind      v1.MessagingChannelKind
+	tokenHash [32]byte
+}
+
 type Manager struct {
-	options    Options
-	transport  transport
-	mu         sync.Mutex
-	assignment *v1.MessagingListenerAssignment
-	status     map[string]ListenerStatus
-	wake       chan struct{}
-	done       chan struct{}
+	options      Options
+	transport    transport
+	mu           sync.Mutex
+	assignment   *v1.MessagingListenerAssignment
+	status       map[string]ListenerStatus
+	identities   map[botIdentityKey]string
+	activeLeases int
+	wake         chan struct{}
+	done         chan struct{}
 }
 
 type ListenerStatus struct {
@@ -75,8 +83,16 @@ type managedChannel struct {
 func New(options Options) *Manager {
 	return &Manager{
 		options: options, transport: newTransport(), status: make(map[string]ListenerStatus),
-		wake: make(chan struct{}, 1), done: make(chan struct{}),
+		identities: make(map[botIdentityKey]string), wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
+}
+
+// HasActiveListener reports whether this Worker currently holds at least one
+// active Hub messaging listener lease.
+func (m *Manager) HasActiveListener() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.activeLeases > 0
 }
 
 func (m *Manager) Done() <-chan struct{} { return m.done }
@@ -127,6 +143,9 @@ func (m *Manager) ActiveListener(ctx context.Context, channelID string, revision
 	}
 	if status.State == v1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_CONNECTED {
 		return m.options.WorkerID, status
+	}
+	if status.State == v1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_UNSPECIFIED {
+		status.State = v1.MessagingChannelStatus_MESSAGING_CHANNEL_STATUS_STANDBY
 	}
 	return "", status
 }
@@ -191,7 +210,20 @@ func (m *Manager) Run(ctx context.Context) {
 		}
 	}()
 	for ctx.Err() == nil {
-		m.reconcile(ctx, channels)
+		retry := m.reconcile(ctx, channels)
+		if retry && m.options.Clock != nil {
+			timer := m.options.Clock.NewTimer(renewEvery, "messaging", "reconcile-retry")
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-m.wake:
+				timer.Stop()
+			case <-timer.C:
+				timer.Stop()
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -200,10 +232,10 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-func (m *Manager) reconcile(ctx context.Context, current map[string]*managedChannel) {
+func (m *Manager) reconcile(ctx context.Context, current map[string]*managedChannel) bool {
 	owner, versions, err := m.options.ReadChannels(ctx)
 	if err != nil {
-		versions = nil
+		return true
 	}
 	assignment := m.assignmentSnapshot()
 	desired := make(map[string]ChannelVersion, len(versions))
@@ -221,10 +253,12 @@ func (m *Manager) reconcile(ctx context.Context, current map[string]*managedChan
 			m.mu.Lock()
 			delete(m.status, id)
 			m.mu.Unlock()
-		} else if !proto.Equal(item.assignment, assignment) {
+		} else if item.done != nil && (!m.isCandidate(next.Config, assignment) || item.assignment.GetConnectionId() != assignment.GetConnectionId()) {
 			item.cancelListener()
 			item.joinListener()
 			item.assignment = nil
+		} else if item.done != nil {
+			item.assignment = assignment
 		}
 	}
 	for id, version := range desired {
@@ -249,6 +283,7 @@ func (m *Manager) reconcile(ctx context.Context, current map[string]*managedChan
 			}()
 		}
 	}
+	return false
 }
 
 func (m *Manager) isCandidate(config *v1.MessagingChannelConfig, assignment *v1.MessagingListenerAssignment) bool {
@@ -281,8 +316,26 @@ func (item *managedChannel) close() {
 	item.unregister()
 }
 
+func (m *Manager) cachedBotIdentity(ctx context.Context, cfg *v1.MessagingChannelConfig, driver adapter) (string, error) {
+	key := botIdentityKey{kind: cfg.GetKind(), tokenHash: sha256.Sum256([]byte(cfg.GetBotToken()))}
+	m.mu.Lock()
+	cached, ok := m.identities[key]
+	m.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+	bot, err := driver.identity(ctx)
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	m.identities[key] = bot
+	m.mu.Unlock()
+	return bot, nil
+}
+
 func (m *Manager) uniqueBot(ctx context.Context, item *managedChannel) error {
-	bot, err := item.adapter.identity(ctx)
+	bot, err := m.cachedBotIdentity(ctx, item.version.Config, item.adapter)
 	if err != nil {
 		return err
 	}
@@ -302,7 +355,7 @@ func (m *Manager) uniqueBot(ctx context.Context, item *managedChannel) error {
 		if driver == nil {
 			continue
 		}
-		other, err := driver.identity(ctx)
+		other, err := m.cachedBotIdentity(ctx, c, driver)
 		if err == nil && other == bot {
 			return errors.New("another channel uses the same bot")
 		}
@@ -342,9 +395,13 @@ func (m *Manager) serveListener(ctx context.Context, item *managedChannel, assig
 func (m *Manager) withListenerLease(ctx context.Context, item *managedChannel, assignment *v1.MessagingListenerAssignment) error {
 	config := item.version.Config
 	channelID := config.GetId()
+	connID := assignment.GetConnectionId()
 	req := &v1.RenewMessagingListenerRequest{ChannelId: config.GetId(), ConfigRevision: item.version.Revision,
-		MembershipGeneration: assignment.GetGeneration(), ConnectionId: assignment.GetConnectionId()}
+		MembershipGeneration: assignment.GetGeneration(), ConnectionId: connID}
 	renew := func() (time.Time, error) {
+		if current := m.assignmentSnapshot(); current != nil && current.GetConnectionId() == connID && current.GetGeneration() != 0 {
+			req.MembershipGeneration = current.GetGeneration()
+		}
 		deadline := m.options.Clock.Now().Add(localLeaseWindow)
 		renewCtx, cancel := context.WithTimeout(ctx, renewEvery)
 		defer cancel()
@@ -364,7 +421,13 @@ func (m *Manager) withListenerLease(ctx context.Context, item *managedChannel, a
 	}
 	expiry, err := renew()
 	if req.LeaseId != "" {
+		m.mu.Lock()
+		m.activeLeases++
+		m.mu.Unlock()
 		defer func() {
+			m.mu.Lock()
+			m.activeLeases--
+			m.mu.Unlock()
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewEvery)
 			defer cancel()
 			_ = m.options.Hub.ReleaseMessagingListener(ctx, &v1.ReleaseMessagingListenerRequest{
@@ -382,7 +445,9 @@ func (m *Manager) withListenerLease(ctx context.Context, item *managedChannel, a
 		live := func() bool {
 			cutoff.Lock()
 			defer cutoff.Unlock()
-			return m.options.Clock.Now().Before(expiry) && listenerCtx.Err() == nil && proto.Equal(assignment, m.assignmentSnapshot())
+			current := m.assignmentSnapshot()
+			return m.options.Clock.Now().Before(expiry) && listenerCtx.Err() == nil &&
+				current != nil && current.GetConnectionId() == connID && m.isCandidate(config, current)
 		}
 		if !live() {
 			return errors.New("the messaging listener lost authority")
@@ -399,12 +464,11 @@ func (m *Manager) withListenerLease(ctx context.Context, item *managedChannel, a
 		},
 		check: check,
 		resolve: func(ctx context.Context, callback Callback) Disposition {
-			return m.resolve(ctx, item, assignment, leaseID, callback)
-		},
-		confirmed: func(ctx context.Context, offset int64) error {
-			return m.options.Queries.SetMessagingChannelRuntimeOffset(ctx, db.SetMessagingChannelRuntimeOffsetParams{
-				ChannelID: config.GetId(), TelegramOffset: offset,
-			})
+			current := m.assignmentSnapshot()
+			if current == nil {
+				current = assignment
+			}
+			return m.resolve(ctx, item, current, leaseID, callback)
 		},
 	}
 	done := make(chan error, 1)
@@ -478,7 +542,15 @@ func (m *Manager) resolve(ctx context.Context, item *managedChannel, assignment 
 		return Disposition{Message: "Waiting for confirmation in LeapMux."}
 	}
 	state := reply.GetState()
-	return Disposition{State: state, Message: dispositionText(state), Final: state >= v1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN}
+	message := strings.TrimSpace(reply.GetResolvedSummary())
+	if message == "" {
+		if reply.GetAnsweredBefore() && (state == v1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED || state == v1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED) {
+			message = "This request was already answered."
+		} else {
+			message = DispositionText(state)
+		}
+	}
+	return Disposition{State: state, Message: message, Final: state >= v1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN}
 }
 
 type outputChannel struct {

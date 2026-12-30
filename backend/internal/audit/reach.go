@@ -129,6 +129,10 @@ var workerReachSites = map[string]workerReachKind{
 	// authenticated Worker's own ID and owner.
 	"internal/hub/service.(*WorkerConnectorService).RenewMessagingListener": reachServerInitiated,
 	"internal/hub/service.(*WorkerConnectorService).GetMessagingListener":   reachServerInitiated,
+	// NewServer wires HasActiveMessagingLease into WorkerDelegationHandler, which
+	// only invokes it for the authenticated Worker's own ID and owner during
+	// delegation mint/renew.
+	"hub.NewServer": reachServerInitiated,
 }
 
 // registryMethodKind names WHY one exported *workermgr.Manager method that
@@ -180,4 +184,5 @@ var registryMethodKinds = map[string]registryMethodKind{
 	"EnableMessagingListeners": registryBroadcast,
 	"RenewMessagingLease":      registryUnguardedByID,
 	"MessagingLease":           registryUnguardedByID,
+	"HasActiveMessagingLease":  registryUnguardedByID,
 }

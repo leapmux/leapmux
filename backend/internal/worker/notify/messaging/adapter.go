@@ -35,7 +35,6 @@ type listener struct {
 	connected func()
 	check     func(context.Context) error
 	resolve   func(context.Context, Callback) Disposition
-	confirmed func(context.Context, int64) error
 }
 
 type adapter interface {
@@ -91,7 +90,10 @@ func (t transport) call(ctx context.Context, method, endpoint, authorization str
 	if err != nil {
 		return errors.New("the messaging provider could not be reached")
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+		_ = res.Body.Close()
+	}()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return providerHTTPError{status: res.StatusCode}
 	}
@@ -117,7 +119,7 @@ func providerSocket(raw string, domains ...string) bool {
 	return false
 }
 
-func dispositionText(state v1.ControlResponseState) string {
+func DispositionText(state v1.ControlResponseState) string {
 	switch state {
 	case v1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED:
 		return "Response delivered."

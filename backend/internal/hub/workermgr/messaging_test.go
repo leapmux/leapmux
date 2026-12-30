@@ -74,3 +74,59 @@ func TestMessagingListenerLease(t *testing.T) {
 	_, active = mgr.MessagingLease(owner, channel)
 	require.False(t, active)
 }
+
+func TestMessagingLeaseSurvivesSiblingMembershipChurn(t *testing.T) {
+	t.Parallel()
+	const owner, channel = "owner", "channel"
+	clock := quartz.NewMock(t)
+	mgr := New(DenyAllReach())
+	mgr.EnableMessagingListeners(clock)
+
+	type worker struct {
+		conn       *Conn
+		pump       *SendPump
+		membership *v1.MessagingListenerAssignment
+	}
+	register := func(id string) *worker {
+		w := new(worker)
+		w.conn, w.pump = newOwnedTestConn(t, id, owner, func(msg *v1.ConnectResponse) error {
+			if assignment := msg.GetMessagingListenerAssignment(); assignment != nil {
+				w.membership = assignment
+			}
+			return nil
+		}, nil)
+		_, err := mgr.Register(w.conn)
+		require.NoError(t, err)
+		require.NoError(t, w.pump.Drain())
+		return w
+	}
+
+	w1 := register("a")
+	clock.Advance(MessagingLeaseDuration).MustWait(t.Context())
+	lease, err := mgr.RenewMessagingLease(owner, "a", channel, w1.membership.GetConnectionId(), "", 1, w1.membership.GetGeneration())
+	require.NoError(t, err)
+	require.True(t, mgr.HasActiveMessagingLease(owner, "a"))
+	require.False(t, mgr.HasActiveMessagingLease(owner, "b"))
+
+	// Another sibling Worker joins, bumping membership generation.
+	w2 := register("b")
+	require.NoError(t, w1.pump.Drain())
+	require.Greater(t, w1.membership.GetGeneration(), lease.Generation)
+
+	// Surviving listener's lease must remain active and renewable across sibling churn.
+	activeLease, ok := mgr.MessagingLease(owner, channel)
+	require.True(t, ok)
+	require.Equal(t, lease.LeaseID, activeLease.LeaseID)
+	require.True(t, mgr.HasActiveMessagingLease(owner, "a"))
+
+	renewed, err := mgr.RenewMessagingLease(owner, "a", channel, w1.membership.GetConnectionId(), lease.LeaseID, 1, w1.membership.GetGeneration())
+	require.NoError(t, err)
+	require.Equal(t, lease.LeaseID, renewed.LeaseID)
+
+	// Sibling leaves -> surviving listener still keeps its lease.
+	require.True(t, mgr.Unregister("b", w2.conn))
+	require.NoError(t, w1.pump.Drain())
+	activeLease, ok = mgr.MessagingLease(owner, channel)
+	require.True(t, ok)
+	require.Equal(t, lease.LeaseID, activeLease.LeaseID)
+}

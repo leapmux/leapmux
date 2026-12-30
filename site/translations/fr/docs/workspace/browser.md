@@ -3,7 +3,7 @@ title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 10
-source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
+source_blob: f8aaac5185bd4b820e718c8cd3a0eb3feb514306
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
@@ -123,7 +123,7 @@ Par défaut, un onglet de navigateur démarre avec un profil vide et oublie ses 
 - **Un seul onglet à la fois :** chaque profil appartient à un seul onglet de navigateur à la fois sur son Worker. N’ouvrez un profil que lorsqu’aucun autre onglet ne l’utilise.
 - **Stocké sur le Worker :** LeapMux conserve le répertoire du profil sur le Worker auquel ce profil appartient. Le profil est conservé lorsque le navigateur s’arrête ou que le Worker redémarre.
 - **Supprimer pour effacer :** cliquez sur **Delete** dans **Manage Profiles…** (ou exécutez `leapmux browser profile delete`) pour supprimer le profil et ses données de navigateur enregistrées. Vous ne pouvez pas supprimer un profil pendant qu’un onglet l’utilise.
-- **En-tête d’onglet :** un onglet qui utilise un profil persistant affiche le nom du profil à côté de sa barre d’état.
+- **Barre d’outils du navigateur :** un onglet qui utilise un profil persistant affiche le nom du profil dans la barre d’outils du navigateur, à côté de la barre d’adresse.
 
 ## Quand le navigateur s’arrête {#when-the-browser-stops}
 

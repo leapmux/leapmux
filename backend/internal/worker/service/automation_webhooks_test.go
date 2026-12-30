@@ -731,19 +731,17 @@ func TestAutomationWebhookSecretManagementAndAccessControl(t *testing.T) {
 		})
 	}
 
-	// Direct handler call also denies zero caller and zero Worker RegisteredBy().
-	directZero := newTestWriter()
-	f.svc.handleSetAutomationWebhookSecret(t.Context(), channel.Caller{
+	// Registrar gate denies zero caller and zero Worker RegisteredBy().
+	_, refusedZero := callRPC[v1.SetAutomationWebhookSecretResponse](t, f, channel.Caller{
 		Origin: channel.CallerOriginDirect, ChannelLifetime: channel.NewChannelLifetime(t.Context()),
-	}, genReq, directZero)
-	require.Len(t, directZero.rejections(), 1)
-	assert.Equal(t, int32(codes.PermissionDenied), directZero.rejections()[0].code)
+	}, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, genReq)
+	requireCallRefused(t, refusedZero, codes.PermissionDenied, "")
 
-	unownedSvc, _, _ := setupTestService(t)
+	unownedSvc, unownedDispatcher, _ := setupTestService(t)
 	unownedSvc.owner.Store(nil)
 	require.True(t, unownedSvc.RegisteredBy().IsZero())
 	unownedWriter := newTestWriter()
-	unownedSvc.handleSetAutomationWebhookSecret(t.Context(), directOwner, genReq, unownedWriter)
+	dispatchWithCaller(unownedDispatcher, directOwner, leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure, genReq, unownedWriter)
 	require.Len(t, unownedWriter.rejections(), 1)
 	assert.Equal(t, int32(codes.PermissionDenied), unownedWriter.rejections()[0].code)
 
@@ -816,4 +814,78 @@ func TestAutomationWebhookSecretManagementAndAccessControl(t *testing.T) {
 	})
 	_, err = f.svc.Queries.GetAutomationWebhookSecret(t.Context(), db.GetAutomationWebhookSecretParams{AutomationID: "automation", EventID: "signed-mailbox"})
 	require.ErrorIs(t, err, sql.ErrNoRows, "changing away from signed Mailbox must clear the stored secret")
+}
+
+func TestAutomationWebhooksConfigureConcurrentWithNudgeAndDrain(t *testing.T) {
+	t.Parallel()
+	f := newEventsFixture(t, &v1.AutomationSpec{
+		Name: "Concurrent", Instruction: "Inspect.", Launch: &v1.AgentLaunch{Scratch: true},
+		Events: []*v1.AutomationEvent{{
+			EventId: "external", Kind: &v1.AutomationEvent_Webhook{Webhook: &v1.AutomationWebhook{Mode: mailboxMode}},
+		}},
+	})
+	keypair, err := noise.GenerateCompositeKeypair()
+	require.NoError(t, err)
+	mailbox := &webhookMailboxFixture{}
+	f.svc.ConfigureAutomationWebhooks(mailbox, keypair)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			f.svc.ConfigureAutomationWebhooks(mailbox, keypair)
+		}
+	}()
+	for range 50 {
+		f.svc.NoteAutomationNudge(&v1.AutomationNudge{MailboxPending: true})
+		_, _ = f.engine().drainWebhookMailboxBatch()
+	}
+	<-done
+}
+
+func TestWebhookConditionFailureRecordsStateNoticeAndPrunesOldDeliveries(t *testing.T) {
+	t.Parallel()
+	f := newEventsFixture(t, &v1.AutomationSpec{
+		Name: "Guarded", Instruction: "Inspect.", Launch: &v1.AgentLaunch{Scratch: true},
+		OnlyIf: &v1.AutomationCondition{Command: "exit 2"},
+		Events: []*v1.AutomationEvent{{
+			EventId: "external", Kind: &v1.AutomationEvent_Webhook{Webhook: &v1.AutomationWebhook{Mode: doorbellMode}},
+		}},
+	})
+	f.commands.mu.Lock()
+	f.commands.ask = func(context.Context) (*v1.AutomationCommandOutcome, error) {
+		exitCode := int32(2)
+		return &v1.AutomationCommandOutcome{
+			Answer: answerOfNobody, ExitCode: &exitCode, Output: "script exploded",
+		}, nil
+	}
+	f.commands.mu.Unlock()
+	rec := startPrivateEventRecorder(t, f.svc, automationsDomain)
+
+	require.NoError(t, f.engine().processWebhook(webhookDelivery{
+		automationID: "automation", eventID: "external", mode: doorbellMode,
+	}))
+	f.quiet(t)
+
+	row, err := f.svc.Queries.GetAutomation(t.Context(), "automation")
+	require.NoError(t, err)
+	assert.True(t, row.ConditionFailingSince.Valid, "failed webhook only_if must record ConditionFailingSince")
+	assert.NotEmpty(t, row.ConditionFailure)
+	assert.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			if n := evt.GetCommand().GetAutomationNotice(); n != nil && n.GetKind() == v1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_CONDITION_FAILED {
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Old webhook deliveries beyond listedLineAge are pruned by shortenLists.
+	f.clock.jump(listedLineAge + time.Hour)
+	require.NoError(t, f.engine().shortenLists(t.Context()))
+	rows, err := f.svc.Queries.ListAutomationWebhookDeliveries(t.Context(), db.ListAutomationWebhookDeliveriesParams{
+		AutomationID: "automation", Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rows, "shortenLists must prune expired webhook deliveries")
 }

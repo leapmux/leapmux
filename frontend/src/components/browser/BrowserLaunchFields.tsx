@@ -206,7 +206,9 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     if (initialNetwork)
       initialIds.add(initialNetwork)
 
-    const initialFetches = [...initialIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true }))
+    const initialFetches: Promise<unknown>[] = [...initialIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true }))
+    if (initialHost)
+      initialFetches.push(browserProfilesStore.refresh(initialHost))
     const workersRefresh = (async () => {
       try {
         await refreshWorkers()
@@ -226,8 +228,11 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
       followUpIds.add(nextHost)
     if (nextNetwork && !initialIds.has(nextNetwork))
       followUpIds.add(nextNetwork)
-    if (followUpIds.size > 0)
-      await Promise.allSettled([...followUpIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true })))
+    const followUpFetches: Promise<unknown>[] = [...followUpIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true }))
+    if (nextHost && nextHost !== initialHost)
+      followUpFetches.push(browserProfilesStore.refresh(nextHost))
+    if (followUpFetches.length > 0)
+      await Promise.allSettled(followUpFetches)
   })
 
   return (
@@ -330,6 +335,9 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
               options={profileOptions()}
               emptyLabel="No profiles available"
               placeholder="Temporary session"
+              {...(props.onPickerClose === undefined
+                ? {}
+                : { onClose: props.onPickerClose })}
               data-testid="new-browser-tab-profile"
             />
             <p class={styles.profileHint}>Persistent profiles keep cookies and sign-ins between restarts. Open each profile in one tab at a time.</p>

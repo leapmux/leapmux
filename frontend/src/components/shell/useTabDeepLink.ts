@@ -8,8 +8,10 @@ export interface UseTabDeepLinkOptions {
   ready: () => boolean
   /** Look up a placed tab by its ID. */
   findTab: (tabId: string) => Tab | undefined
-  /** Load the archived workspace that hosts `tabId`, if any. */
-  loadArchivedWorkspaceOfTab?: (tabId: string) => Promise<void>
+  /** Load the archived workspace that hosts `tabId`, if any, returning the located tab ID when known. */
+  loadArchivedWorkspaceOfTab?: (tabId: string) => Promise<string | undefined | void>
+  /** Resolve a retired tab ID (for example after agent failover) to its current live tab ID. */
+  resolveTabId?: (tabId: string) => Promise<string | undefined>
   /** Focus and switch to the resolved tab. */
   revealTab: (tab: Tab) => void
   /** Clear `tab` from the URL query string once applied or exhausted. */
@@ -43,7 +45,8 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
     }
 
     const loadArchived = opts.loadArchivedWorkspaceOfTab
-    if (!loadArchived) {
+    const resolveTabId = opts.resolveTabId
+    if (!loadArchived && !resolveTabId) {
       untrack(() => opts.clearTabParam())
       return
     }
@@ -53,16 +56,47 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
       disposed = true
     })
 
-    void loadArchived(id).then(() => {
-      if (disposed)
-        return
-      untrack(() => {
-        const archivedTab = opts.findTab(id)
-        if (archivedTab)
-          opts.revealTab(archivedTab)
-        opts.clearTabParam()
-      })
-    }).catch(() => {
+    void (async () => {
+      let targetId = id
+      if (loadArchived) {
+        const located = await loadArchived(targetId)
+        if (disposed)
+          return
+        if (typeof located === 'string' && located)
+          targetId = located
+        const archivedTab = untrack(() => opts.findTab(targetId))
+        if (archivedTab) {
+          untrack(() => {
+            opts.revealTab(archivedTab)
+            opts.clearTabParam()
+          })
+          return
+        }
+      }
+      if (resolveTabId) {
+        const resolved = await resolveTabId(targetId)
+        if (disposed)
+          return
+        if (resolved && resolved !== targetId) {
+          targetId = resolved
+          let successor = untrack(() => opts.findTab(targetId))
+          if (!successor && loadArchived) {
+            await loadArchived(targetId)
+            if (disposed)
+              return
+            successor = untrack(() => opts.findTab(targetId))
+          }
+          if (successor) {
+            untrack(() => {
+              opts.revealTab(successor)
+              opts.clearTabParam()
+            })
+            return
+          }
+        }
+      }
+      untrack(() => opts.clearTabParam())
+    })().catch(() => {
       if (disposed)
         return
       untrack(() => opts.clearTabParam())

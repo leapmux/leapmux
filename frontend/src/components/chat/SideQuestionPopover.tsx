@@ -163,14 +163,14 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
       <footer class={css.bar}>
         <span role="status">{failure() || status()}</span>
         <div class={css.actions}>
-          <Show when={!question()}>
-            <button type="button" class={css.button} disabled={!canAsk()} onClick={() => void sendQuestion?.()}>Ask</button>
-          </Show>
+          <button type="button" class={`outline ${css.button}`} onClick={dismiss}>{busy() ? 'Cancel' : 'Dismiss'}</button>
           <Show when={answer()}>
             <button type="button" class={`outline ${css.button}`} onClick={() => void copyTextToClipboard(answer())}>Copy</button>
             <button type="button" class={`outline ${css.button}`} disabled={props.canInsert === false} onClick={insert}>Insert into Draft</button>
           </Show>
-          <button type="button" class={`outline ${css.button}`} onClick={dismiss}>{busy() ? 'Cancel' : 'Dismiss'}</button>
+          <Show when={!question()}>
+            <button type="button" class={css.button} disabled={!canAsk()} onClick={() => void sendQuestion?.()}>Ask</button>
+          </Show>
         </div>
       </footer>
     </section>

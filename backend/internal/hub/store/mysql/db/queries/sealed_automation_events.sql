@@ -10,10 +10,6 @@ WHERE owner_user_id = sqlc.arg(owner_user_id) AND worker_id = sqlc.arg(worker_id
 ORDER BY created_at, id
 LIMIT ?;
 
--- name: DeleteSealedAutomationMailbox :execrows
-DELETE FROM sealed_automation_events
-WHERE owner_user_id = sqlc.arg(owner_user_id) AND worker_id = sqlc.arg(worker_id);
-
 -- name: AckSealedAutomationEvents :execrows
 DELETE FROM sealed_automation_events
 WHERE owner_user_id = sqlc.arg(owner_user_id) AND worker_id = sqlc.arg(worker_id)

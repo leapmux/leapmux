@@ -833,15 +833,19 @@ CREATE TABLE worker_tab_publications (
     worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     tab_id TEXT COLLATE "C" NOT NULL,
     request_hash BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
+    -- 0 = PublishTabResponse, 1 = ReplacePublishedTabResponse.
+    receipt_kind SMALLINT NOT NULL DEFAULT 0 CHECK (receipt_kind IN (0, 1)),
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
     -- (4-byte version + 24-byte nonce + 16-byte tag), so > 44 rejects empty plaintext.
     response_payload BYTEA NOT NULL CHECK (octet_length(response_payload) > 44),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id)
 );
 
 -- Serves the worker_id foreign key and its ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_kind_created ON worker_tab_publications(receipt_kind, created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,

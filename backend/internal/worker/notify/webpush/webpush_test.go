@@ -158,3 +158,36 @@ func TestSenderRefusesRedirectsAndRemovesGoneSubscription(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
+
+func TestPushTransportDoesNotUseHTTPProxy(t *testing.T) {
+	t.Parallel()
+	client := newPushClient()
+	tr, ok := client.Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.Nil(t, tr.Proxy, "Web Push transport must bypass HTTP_PROXY/HTTPS_PROXY to keep DialContext IP validation authoritative")
+}
+
+func TestMarshalFitPayloadTruncatesOversizedBodyAndEncrypts(t *testing.T) {
+	t.Parallel()
+	receiver, err := ecdh.P256().GenerateKey(bytes.NewReader(bytes.Repeat([]byte{3}, 128)))
+	require.NoError(t, err)
+	oversized := Payload{
+		Title:    "Automation failed",
+		Body:     strings.Repeat("日本語error\n", 1000),
+		URL:      "/?tab=agent-1",
+		Tag:      "auto-1",
+		WorkerID: "worker-1",
+	}
+	plain, err := marshalFitPayload(oversized)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(plain), MaxPlaintextBytes)
+	var decoded Payload
+	require.NoError(t, json.Unmarshal(plain, &decoded))
+	assert.Equal(t, oversized.Title, decoded.Title)
+	assert.Equal(t, oversized.URL, decoded.URL)
+	assert.NotEmpty(t, decoded.Body)
+
+	ciphertext, err := Encrypt(receiver.PublicKey().Bytes(), make([]byte, 16), plain)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(ciphertext), 4096)
+}

@@ -163,7 +163,7 @@ it('shows waiting and error counts, detailed Digest rows, and an explicit tab ac
   const row = within(screen.getAllByTestId('needs-attention-row')[0]!)
   fireEvent.click(row.getByRole('button', { name: 'Jump to Tab' }))
   expect(onSelect).toHaveBeenCalledWith(item)
-  const digest = within(screen.getByRole('region', { name: 'Since You Were Away' }))
+  const digest = within(screen.getByRole('region', { name: 'Since you were away' }))
   expect(await digest.findByText('Invoice tests')).toBeInTheDocument()
   expect(digest.getByText(/1 compaction.*Waiting on git push approval/)).toBeInTheDocument()
   expect(digest.getByText(/\+142 −38 across 6 files/)).toBeInTheDocument()

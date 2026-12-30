@@ -78,7 +78,7 @@ func (a *discordAdapter) send(ctx context.Context, event notify.Event, buttons [
 func (a *discordAdapter) settle(ctx context.Context, card notify.Card, state v1.ControlResponseState) error {
 	return a.call(ctx, http.MethodPatch,
 		a.discordURL+"/channels/"+url.PathEscape(card.DestinationID)+"/messages/"+url.PathEscape(card.MessageID),
-		"Bot "+a.config.GetBotToken(), map[string]any{"content": dispositionText(state), "components": []any{}, "allowed_mentions": map[string]any{"parse": []string{}}}, nil)
+		"Bot "+a.config.GetBotToken(), map[string]any{"content": DispositionText(state), "components": []any{}, "allowed_mentions": map[string]any{"parse": []string{}}}, nil)
 }
 
 type gatewayFrame struct {
@@ -140,8 +140,13 @@ func (a *discordAdapter) listen(ctx context.Context, handler listener) error {
 	defer cancel()
 	var sequence atomic.Int64
 	var waitingHeartbeat atomic.Bool
+	var writeMu sync.Mutex
 	sequence.Store(a.resume.sequence)
-	send := func(op int, data any) error { return wsjson.Write(ctx, socket, map[string]any{"op": op, "d": data}) }
+	send := func(op int, data any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return wsjson.Write(ctx, socket, map[string]any{"op": op, "d": data})
+	}
 	heartbeat := func() error {
 		var latest any
 		if number := sequence.Load(); number != 0 {
@@ -150,13 +155,21 @@ func (a *discordAdapter) listen(ctx context.Context, handler listener) error {
 		waitingHeartbeat.Store(true)
 		return send(1, latest)
 	}
+	interval := time.Duration(schedule.Interval) * time.Millisecond
+	heartbeatNow := make(chan struct{}, 1)
 	children.Go(func() {
-		timer := time.NewTicker(time.Duration(schedule.Interval) * time.Millisecond)
+		timer := time.NewTicker(interval)
 		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-heartbeatNow:
+				if heartbeat() != nil {
+					cancel()
+					return
+				}
+				timer.Reset(interval)
 			case <-timer.C:
 				if waitingHeartbeat.Load() || heartbeat() != nil {
 					cancel()
@@ -188,8 +201,9 @@ func (a *discordAdapter) listen(ctx context.Context, handler listener) error {
 		}
 		switch frame.Op {
 		case 1:
-			if err := heartbeat(); err != nil {
-				return err
+			select {
+			case heartbeatNow <- struct{}{}:
+			default:
 			}
 		case 7:
 			return errors.New("the Discord Gateway requested a reconnect")
@@ -219,7 +233,7 @@ func (a *discordAdapter) listen(ctx context.Context, handler listener) error {
 				case interactions <- struct{}{}:
 					children.Go(func() {
 						defer func() { <-interactions }()
-						a.interaction(ctx, handler, frame.Data)
+						a.interaction(ctx, cancel, handler, frame.Data)
 					})
 				default:
 				}
@@ -229,7 +243,7 @@ func (a *discordAdapter) listen(ctx context.Context, handler listener) error {
 	return ctx.Err()
 }
 
-func (a *discordAdapter) interaction(ctx context.Context, handler listener, data []byte) {
+func (a *discordAdapter) interaction(ctx context.Context, stopGateway context.CancelFunc, handler listener, data []byte) {
 	var click struct {
 		ID            string `json:"id"`
 		Token         string `json:"token"`
@@ -254,6 +268,7 @@ func (a *discordAdapter) interaction(ctx context.Context, handler listener, data
 	ackCtx, cancel := context.WithTimeout(ctx, 2400*time.Millisecond)
 	defer cancel()
 	if handler.check(ackCtx) != nil {
+		stopGateway()
 		return
 	}
 	endpoint := a.discordURL + "/interactions/" + url.PathEscape(click.ID) + "/" + url.PathEscape(click.Token) + "/callback"
@@ -273,6 +288,7 @@ func (a *discordAdapter) interaction(ctx context.Context, handler listener, data
 	replyCtx, stop := context.WithTimeout(ctx, replyTimeout)
 	defer stop()
 	if handler.check(replyCtx) != nil {
+		stopGateway()
 		return
 	}
 	endpoint = a.discordURL + "/webhooks/" + url.PathEscape(click.ApplicationID) + "/" + url.PathEscape(click.Token)

@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 	"github.com/leapmux/leapmux/internal/worker/spantrack"
 )
 
@@ -800,6 +801,13 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 	keepUploads = true
 
 	for _, entry := range prepared {
+		if svc.Notifications != nil {
+			svc.Notifications.ResolvePrompt(
+				svc.RegisteredBy(),
+				notify.Claim{AgentID: dbAgent.ID, RequestID: entry.requestID, Token: entry.claimToken},
+				leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+			)
+		}
 		publication.enqueueCancellation(svc.Output, dbAgent.ID, entry.requestID, entry.claimToken)
 	}
 	unlock := release

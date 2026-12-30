@@ -64,7 +64,6 @@ describe('notificationChannelsStore', () => {
     const subNew = create(WebPushSubscriptionSchema, { id: 'sub-new', label: 'Fresh' })
 
     const p1 = notificationChannelsStore.refreshWebPush('w-1')
-    expect(notificationChannelsStore.webPushLoading('w-1')).toBe(true)
 
     const p2 = notificationChannelsStore.refreshWebPush('w-1')
     expect(signals[0]?.aborted).toBe(true)
@@ -72,8 +71,6 @@ describe('notificationChannelsStore', () => {
 
     second.resolve({ subscriptions: [subNew] })
     await p2
-    expect(notificationChannelsStore.webPushLoaded('w-1')).toBe(true)
-    expect(notificationChannelsStore.webPushLoading('w-1')).toBe(false)
     expect(notificationChannelsStore.webPushSubscriptions('w-1').map(s => s.id)).toEqual(['sub-new'])
     expect(notificationChannelsStore.webPushSubscriptions('w-2')).toEqual([])
 
@@ -83,20 +80,18 @@ describe('notificationChannelsStore', () => {
     expect(notificationChannelsStore.webPushSubscriptions('w-1').map(s => s.id)).toEqual(['sub-new'])
   })
 
-  it('records formatted errors and clears loading when RPCs fail', async () => {
+  it('records formatted errors when RPCs fail', async () => {
     mockedRpc.listWebPushSubscriptions.mockRejectedValueOnce(new Error('worker offline'))
     mockedRpc.listMessagingChannels.mockRejectedValueOnce(new Error('sync unavailable'))
 
     await notificationChannelsStore.refreshWebPush('w-1')
     await notificationChannelsStore.refreshChannels('w-1')
 
-    expect(notificationChannelsStore.webPushLoading('w-1')).toBe(false)
     expect(notificationChannelsStore.webPushError('w-1')).toContain('worker offline')
-    expect(notificationChannelsStore.channelsLoading()).toBe(false)
     expect(notificationChannelsStore.channelsError()).toContain('sync unavailable')
   })
 
-  it('refreshes only previously loaded slices on refreshWorker and aborts in-flight work on reset', async () => {
+  it('keeps the selected channels Worker when another Worker notifies and aborts in-flight work on reset', async () => {
     const channel = create(MessagingChannelSchema, {
       id: 'ch-1',
       kind: MessagingChannelKind.TELEGRAM,
@@ -105,8 +100,7 @@ describe('notificationChannelsStore', () => {
     mockedRpc.listMessagingChannels.mockResolvedValueOnce({ channels: [channel] } as never)
 
     await notificationChannelsStore.refreshChannels('w-1')
-    expect(notificationChannelsStore.channelsLoaded()).toBe(true)
-    expect(notificationChannelsStore.webPushLoaded('w-1')).toBe(false)
+    expect(notificationChannelsStore.channels().map(c => c.id)).toEqual(['ch-1'])
 
     const inFlight = deferred<{ channels: MessagingChannel[] }>()
     let activeSignal: AbortSignal | undefined
@@ -115,14 +109,14 @@ describe('notificationChannelsStore', () => {
       return inFlight.promise as never
     })
 
-    const refreshPromise = notificationChannelsStore.refreshWorker('w-1')
+    const refreshPromise = notificationChannelsStore.refreshWorker('w-2')
     expect(mockedRpc.listWebPushSubscriptions).not.toHaveBeenCalled()
     expect(mockedRpc.listMessagingChannels).toHaveBeenCalledTimes(2)
+    expect(mockedRpc.listMessagingChannels).toHaveBeenLastCalledWith('w-1', {}, expect.anything())
 
     notificationChannelsStore.reset()
     expect(activeSignal?.aborted).toBe(true)
     expect(notificationChannelsStore.channels()).toEqual([])
-    expect(notificationChannelsStore.channelsLoaded()).toBe(false)
 
     inFlight.reject(new Error('aborted'))
     await refreshPromise

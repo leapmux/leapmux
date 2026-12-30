@@ -86,7 +86,7 @@ export function createDigestStore(call = workerPrivate.getWorkerDigest) {
       mergeWorkerDigest(totals, response.value)
     }
     totals.agents.sort((a, b) => timestamp(b.lastActivityAt) - timestamp(a.lastActivityAt) || a.agentId.localeCompare(b.agentId))
-    totals.automations.sort((a, b) => timestamp(b.endedAt) - timestamp(a.endedAt) || a.runId.localeCompare(b.runId))
+    totals.automations.sort((a, b) => timestamp(b.endedAt ?? b.startedAt) - timestamp(a.endedAt ?? a.startedAt) || a.runId.localeCompare(b.runId))
     setResult(totals)
     setLoading(false)
   }

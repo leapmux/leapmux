@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -575,10 +574,8 @@ func (svc *Service) settleFailoverTransfer(ctx context.Context, owner userid.Use
 			return nil, err
 		}
 	}
-	if ipc, ok := svc.ControlIPC.(interface {
-		RewriteCallingAgent(userid.UserID, string, string, channel.CallingAgent)
-	}); ok {
-		ipc.RewriteCallingAgent(owner, row.WorkerID, row.OldAgentID, channel.CallingAgent{ID: row.NewAgentID, Provider: v1.AgentProvider(row.TargetProvider)})
+	if svc.ControlIPC != nil {
+		svc.ControlIPC.RewriteCallingAgent(owner, row.WorkerID, row.OldAgentID, channel.CallingAgent{ID: row.NewAgentID, Provider: v1.AgentProvider(row.TargetProvider)})
 	}
 	return response, nil
 }
@@ -626,45 +623,31 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 			return err
 		}
 		for _, candidate := range browserRows {
-			browserRow, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner.String(), TabID: candidate.TabID})
-			if errors.Is(err, sql.ErrNoRows) {
+			payload, err := mutateBrowserPayloadInTx(ctx, q, owner, candidate.TabID, true, func(_ *db.Queries, browserPayload *v1.BrowserTabPayload) (bool, error) {
+				if browserPayload.GetOwnerTabId() != row.OldAgentID && browserPayload.GetBoundAgentId() != row.OldAgentID {
+					return false, nil
+				}
+				if session := svc.registeredBrowserSession(owner, candidate.TabID); session != nil {
+					session.SetController(v1.BrowserController_BROWSER_CONTROLLER_USER)
+				}
+				svc.browserTabs.cancelUses(owner, candidate.TabID, errBrowserClosing, func(use *browserUse) bool { return use.delegated })
+				if browserPayload.GetOwnerTabId() == row.OldAgentID {
+					browserPayload.OwnerTabId = row.NewAgentID
+				}
+				if browserPayload.GetBoundAgentId() == row.OldAgentID {
+					browserPayload.BoundAgentId = row.NewAgentID
+				}
+				return true, nil
+			})
+			if errors.Is(err, errBrowserTabGone) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			payload, err := decodeTabPayload(browserRow.Payload)
-			if err != nil {
-				return err
+			if payload != nil {
+				updatedBrowsers[candidate.TabID] = payload
 			}
-			browserPayload := payload.GetBrowser()
-			if browserPayload.GetOwnerTabId() != row.OldAgentID && browserPayload.GetBoundAgentId() != row.OldAgentID {
-				continue
-			}
-			if browserPayload.GetRevision() == math.MaxUint64 {
-				return errors.New("the browser tab revision has reached its limit")
-			}
-			if session := svc.registeredBrowserSession(owner, browserRow.TabID); session != nil {
-				session.SetController(v1.BrowserController_BROWSER_CONTROLLER_USER)
-			}
-			svc.browserTabs.cancelUses(owner, browserRow.TabID, errBrowserClosing, func(use *browserUse) bool { return use.delegated })
-			if browserPayload.GetOwnerTabId() == row.OldAgentID {
-				browserPayload.OwnerTabId = row.NewAgentID
-			}
-			if browserPayload.GetBoundAgentId() == row.OldAgentID {
-				browserPayload.BoundAgentId = row.NewAgentID
-			}
-			browserPayload.Revision++
-			encoded, err := proto.Marshal(payload)
-			if err != nil {
-				return err
-			}
-			if err := expectFailoverWrite(q.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{
-				UserID: owner.String(), TabID: browserRow.TabID, Payload: encoded,
-			})); err != nil {
-				return err
-			}
-			updatedBrowsers[browserRow.TabID] = payload
 		}
 		response.MigratedQueueItems = uint32(transfer.Migrated)
 		response.UndeliveredQueueItems = uint32(transfer.Undelivered)
