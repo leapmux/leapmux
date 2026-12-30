@@ -3,7 +3,7 @@ title: "Configurar as ferramentas de desenvolvedor"
 description: "Instale o comando leapmux, o preenchimento automático e as Agent Skills em cada máquina, no aplicativo ou com leapmux setup, e repare ou remova tudo isso."
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 As ferramentas de desenvolvedor são o comando `leapmux`, para o seu próprio terminal, e as Agent Skills, para os seus agentes. Esta página mostra como instalar, reparar e remover essas ferramentas. O LeapMux as instala para a sua conta em uma máquina:
@@ -12,6 +12,8 @@ As ferramentas de desenvolvedor são o comando `leapmux`, para o seu próprio te
 | --- | --- | --- |
 | **Terminal** | `leapmux`, `lmx` e o preenchimento automático para Bash, Zsh, Fish, PowerShell, Nushell e Elvish | `~/.local/bin`. No Windows: `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | As [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills` e as pastas dos agentes que o LeapMux encontra, como `~/.claude/skills` |
+
+No macOS e no Linux, o LeapMux instala os dois comandos como links simbólicos. O link `lmx` aponta para `leapmux` na mesma pasta. Quando o LeapMux Desktop e um Worker rodam com a mesma conta do sistema operacional, eles compartilham os dois links. Se ambos usam o mesmo build, iniciar qualquer um deles não muda a cópia de `leapmux` que o seu shell roda.
 
 ## Instalar no aplicativo {#install-them-in-the-app}
 

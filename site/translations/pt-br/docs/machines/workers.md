@@ -3,7 +3,7 @@ title: "Suas máquinas (Workers)"
 description: "Entenda a lista Workers: veja qual máquina está online, reconecte, pare, reinicie ou atualize uma máquina e verifique uma máquina cuja chave mudou."
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 Esta página explica a seção **Workers** da barra lateral esquerda. Ela mostra as máquinas que rodam seus agentes, e é nela que você controla cada máquina.
@@ -25,13 +25,13 @@ Clique em uma linha para ver os [túneis](/docs/machines/tunnels/) para essa má
 
 ### Alterar o ícone e a cor de uma máquina {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="Caixa de diálogo Customize Worker para gpu-devbox mostrando uma pré-visualização em tempo real com uma linha de checkout de exemplo, nove amostras de cor do tema com o laranja selecionado, um botão Random, abas de categoria de ícones, um campo de pesquisa e uma grade de ícones" caption="Escolha uma cor do tema e qualquer ícone de sistema operacional ou do Lucide para uma máquina." >}}
+{{< screenshot src="worker-appearance-dialog" alt="Caixa de diálogo Customize Worker para gpu-devbox mostrando uma pré-visualização em tempo real com uma linha de checkout de exemplo, treze amostras de cor do tema com o laranja selecionado, um botão Random, abas de categoria de ícones, um campo de pesquisa e uma grade de ícones" caption="Escolha uma cor do tema e um ícone para uma máquina." >}}
 
 1. Clique no ícone da máquina em **Workers**, ou abra o menu `⋯` dela e escolha **Change Icon & Color…**.
 2. Escolha uma cor da paleta do tema ou clique em **Random** para obter outra cor.
-3. Escolha um ícone de sistema operacional ou pesquise qualquer ícone do Lucide e, em seguida, clique em **Save**.
+3. Escolha um ícone e clique em **Save**. A categoria **OS & Devices** inclui distribuições Linux como Ubuntu, Debian e Fedora. A categoria **Server & Cloud** inclui plataformas como Docker e Kubernetes. O campo de pesquisa permite buscar ícones em todas as categorias, inclusive na coleção completa do Lucide.
 
-A escolha fica salva na máquina e se adapta automaticamente quando você muda de tema. Você também pode passar `--icon` e `--icon-color` para `leapmux daemon worker register`.
+A escolha fica salva na máquina e se adapta automaticamente quando você muda de tema. Você também pode passar `--icon` e `--icon-color` para `leapmux daemon worker register`. Por exemplo, use `--icon os:ubuntu`, `--icon platform:docker` ou `--icon lucide:rocket`.
 
 Quando você inicia um agente, um terminal ou uma aba de navegador, você seleciona a máquina no menu **Worker** do launcher.
 

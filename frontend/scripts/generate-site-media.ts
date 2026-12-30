@@ -59,6 +59,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, launcherPrompt, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { attentionRules, captureAttention } from './site-media/attention'
 import { automationsRules, captureAutomations } from './site-media/automations'
 import { captureBranchReview } from './site-media/branchReview'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
@@ -1783,6 +1784,8 @@ async function runStandaloneCaptures(
   if (plan.groups.has('interactive-artifacts') && browser) {
     await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
   }
+  if (plan.groups.has('attention') && browser)
+    await captureAttention(browser, server, repos, recordedClips)
   if (plan.groups.has('memory') && browser) {
     console.log('Capturing the shared memory, and the workspaces by repository (light & dark) ...')
     await captureMemory(browser, server, repos, recordedClips)
@@ -2012,6 +2015,7 @@ async function main(runDir: string): Promise<void> {
         ...workspaceTabRules(),
         ...transcriptNavRules(),
         interactiveArtifactsRule,
+        ...attentionRules,
         ...memoryRules,
         ...memoryProposalsRules,
         ...automationsRules,

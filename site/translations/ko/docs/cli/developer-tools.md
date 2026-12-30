@@ -3,7 +3,7 @@ title: "개발자 도구 설정하기"
 description: "앱이나 leapmux setup으로 각 컴퓨터에 leapmux 명령, 셸 자동 완성, Agent Skills를 설치하고, 복구하고, 제거하는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 개발자 도구는 일반 터미널에서 쓰는 `leapmux` 명령과 에이전트가 쓰는 Agent Skills를 말합니다. 이 페이지에서는 개발자 도구를 설치하고, 복구하고, 제거하는 방법을 설명합니다. LeapMux는 컴퓨터의 사용자 계정에 다음과 같이 설치합니다.
@@ -12,6 +12,8 @@ source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 | --- | --- | --- |
 | **Terminal** | `leapmux`, `lmx`, 그리고 Bash, Zsh, Fish, PowerShell, Nushell, Elvish용 자동 완성 | `~/.local/bin`. Windows에서는 `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills`, 그리고 `~/.claude/skills`처럼 LeapMux가 찾은 에이전트의 폴더 |
+
+macOS와 Linux에서 LeapMux는 두 명령을 모두 심볼릭 링크로 설치합니다. `lmx`는 같은 폴더의 `leapmux`를 가리킵니다. LeapMux Desktop과 Worker를 같은 운영체제 계정으로 실행하면 두 링크를 공유합니다. 둘 다 같은 빌드를 사용하면 어느 쪽을 시작해도 셸에서 실행하는 `leapmux` 파일은 바뀌지 않습니다.
 
 ## 앱에서 설치하기 {#install-them-in-the-app}
 

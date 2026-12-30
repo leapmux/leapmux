@@ -1,83 +1,124 @@
 ---
 title: "Abas que precisam de você"
-description: "Encontre o agente que espera por você em qualquer workspace, responda pela barra lateral, decida sobre a memória compartilhada e ouça um som no fim de um turno."
+description: "Veja agentes em espera nos workspaces, responda a solicitações de aprovação na barra lateral, revise mudanças e silencie o som de fim de turno num dispositivo."
 type: docs
 weight: 4
-source_blob: 9a24adf6b8e5947f399cff3d330224dc9c8b234e
+source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 ---
 
-O LeapMux lista as abas que precisam de você logo abaixo do título **Workspaces**, na barra lateral esquerda. Esta página mostra como entender a lista, como responder a um agente nela e como ocultar um item por algum tempo.
+Na barra lateral esquerda, a lista abaixo de **Workspaces** mostra quais agentes aguardam uma resposta. Você pode aprovar um comando ali sem sair do chat que está lendo.
+
+{{< screenshot src="attention-list" alt="Lista abaixo de Workspaces em que Check retries pede permissão para rodar go test ./... em Refunds. Trace retention aguarda uma resposta em Telemetry." caption="Para aprovar ou recusar o comando, clique em Allow ou Deny. Para responder à pergunta no chat, clique em Trace retention." >}}
 
 ## Entender a lista {#read-the-list}
 
-A lista abrange todos os seus workspaces que não estão arquivados. Os itens mais urgentes aparecem primeiro:
+Clique em uma aba da lista para abri-la. Para ir à próxima aba da lista, pressione `⇧⌘A` / `Ctrl+Shift+A`. O atalho ignora os itens sem aba, como as perguntas sobre a memória compartilhada.
 
-1. Agentes que esperam por uma permissão, por uma resposta ou pela aprovação de um plano.
-2. Perguntas sobre a [memória compartilhada](#review-changes-to-memory-roles-and-launch-defaults) (repositórios remotos alterados e entradas confirmadas agora no `AGENTS.md`), [alertas de automação](/docs/automations/runs/#notifications-and-attention) e cartões de revisão após a alteração para automações, funções, instruções, configurações da memória, padrões de inicialização e entradas de memória de alto impacto. Os agentes continuam trabalhando enquanto esses itens estão pendentes.
-3. Erros e terminais encerrados.
-4. Turnos concluídos, execuções de automação finalizadas definidas como **Tell Me** e nova atividade em terminais. Um turno é o trabalho de um agente desde a sua mensagem até a última resposta dele.
+O sino ao lado de **Workspaces** mostra o número de itens. Para ocultar ou mostrar a lista, clique no sino. O sino desaparece quando a lista está vazia.
 
-Clique em um item para ir até a aba dele ou pressione `⇧⌘A` / `Ctrl+Shift+A` para ir até o próximo. A lista mostra no máximo quatro itens. Para ver o restante, clique em **Show N More**.
+A lista abrange todos os workspaces que não estão arquivados. De início, ela mostra até quatro itens. Para ver os demais, clique em **Show N More**.
 
-A lista não mostra um erro nem uma atualização de uma aba que está na sua tela. Ela também ignora [abas silenciadas e delegadas](/docs/workspace/tabs/#tab-notifications), exceto quando uma aba filha delegada aguarda uma solicitação de aprovação ou uma pergunta e a aba pai dela para ou permanece ociosa, ou quando uma [execução de automação](/docs/automations/runs/#notifications-and-attention) aguarda a sua resposta.
+| Ordem | O que aparece |
+| --- | --- |
+| 1 | Agentes que aguardam permissão, uma resposta ou a aprovação de um plano |
+| 2 | [Perguntas sobre a memória compartilhada](#review-changes-to-memory-roles-and-launch-defaults), [alertas de automação](/docs/automations/runs/#notifications-and-attention) e cartões de revisão das alterações feitas pelos agentes |
+| 3 | Erros e terminais encerrados |
+| 4 | Turnos concluídos, execuções concluídas de automações configuradas com **Tell Me** e novas saídas de terminal |
 
-Para ocultar ou mostrar a lista, clique no sino ao lado de **Workspaces**. O sino desaparece quando a lista está vazia.
+Um turno vai da sua mensagem até a última resposta do agente. Se uma aba já estiver visível, a lista omite os erros e as atualizações dessa aba. As solicitações que exigem uma resposta sua continuam aparecendo.
+
+Normalmente, a lista ignora as [abas silenciadas e delegadas](/docs/workspace/tabs/#tab-notifications). Em dois casos, você ainda pode precisar responder.
+
+- Uma aba filha delegada aguarda permissão ou uma resposta e a aba pai para ou permanece ociosa.
+- Uma [execução de automação](/docs/automations/runs/#notifications-and-attention) aguarda a sua resposta, mesmo que você tenha silenciado a aba da execução.
 
 ## Responder a um agente {#answer-an-agent}
 
-Um item de permissão mostra o comando ou o arquivo. Para responder, clique em **Allow** ou em **Deny**. A seta ao lado de **Allow** abre um menu. As opções dele permitem a ação e, em seguida, mudam o modo de permissão da sessão. A seção [Responder pela barra lateral](/docs/agents/permissions/#answer-from-the-sidebar) explica cada botão.
+Antes de decidir, leia o comando ou o nome do arquivo abaixo do título da aba.
 
-**Review…** aparece no lugar de **Allow** quando o texto é longo demais para a lista e sempre que o agente quer alterar um arquivo. O botão abre uma caixa de diálogo com o texto completo ou com a alteração. É nessa caixa de diálogo que você permite ou recusa a ação.
+- **Allow** aprova a ação. **Deny** recusa a ação. **Deny & Stop** também encerra o turno.
+- A seta ao lado de **Allow** oferece opções para aprovar a ação e mudar o modo de permissão pelo restante da sessão.
+- **Review…** aparece no lugar de **Allow** nas alterações de arquivos e quando a barra lateral não consegue mostrar a solicitação completa. Antes de decidir, examine a solicitação na caixa de diálogo. Se o LeapMux não tiver todos os argumentos, clique em **Open Chat**.
 
-No caso de uma pergunta ou de um plano, clique no item e responda no chat.
+No caso de uma pergunta ou de um plano, clique no título da aba e responda no chat. Para saber o que cada aprovação permite, consulte [Responder pela barra lateral](/docs/agents/permissions/#answer-from-the-sidebar).
 
 ## Revisar alterações na memória, nas funções e nos padrões de inicialização {#review-changes-to-memory-roles-and-launch-defaults}
 
-Quando um agente cria, edita ou exclui uma função, edita instruções, altera configurações da memória, altera [padrões de inicialização](/docs/agents/permissions/#launch-defaults) ou altera uma entrada de memória de alto impacto (**You**, **Role**, **Confirmed**, uma movimentação para **You** ou para uma **Role**, ou uma alteração feita pela organização para um branch excluído), a alteração é aplicada imediatamente e gera um cartão de revisão aqui, mesmo enquanto a memória compartilhada está desativada. Esses cartões seguem o mesmo modelo de revisão após a alteração das automações:
+Quando um cartão de revisão aparece, a alteração já está em vigor. O agente pode continuar trabalhando enquanto você revisa a alteração.
 
-- **Review…** abre uma caixa de diálogo com o estado atual, as alterações acumuladas desde a versão 1 e todas as versões anteriores, cada uma com o próprio botão **Restore**.
-- **Restore** (ou **Restore…** quando há mais de uma versão anterior) reverte para uma versão anterior. Restaurar uma **Deleted Role** restaura a função e todas as entradas excluídas junto com ela.
-- **Delete** exclui uma entrada ou função recém-criada (abrindo **Review…** primeiro quando uma nova função já tem entradas ou edições posteriores).
-- **×** (Dismiss) limpa o cartão e mantém o estado atual; **Snooze** oculta o cartão até o prazo definido ou até que um agente edite o mesmo item novamente. Somente você pode descartar ou adiar um cartão.
-- Cartões que selecionam **Bypass** ou um agente que roda sem perguntar mostram um aviso em âmbar na barra lateral e em **Review…**.
+Um cartão aparece quando um agente altera uma função, as instruções, as configurações da memória ou os [padrões de inicialização](/docs/agents/permissions/#launch-defaults), mesmo com a memória compartilhada desativada. Também aparecem cartões para [alterações de alto impacto nas entradas de memória](/docs/workspace/shared-memory/#review-what-agents-change) e [alterações em automações](/docs/automations/runs/#when-an-agent-changes-an-automation).
 
-{{< screenshot src="launch-defaults-approval-dialog" alt="Caixa de diálogo de revisão para Launch defaults alterados, mostrando o aviso de Bypass, a tabela de padrões atuais para New agent tabs, Agents that an agent opens e New automations, Earlier versions com Restore e Dismiss." caption="Changed Launch Defaults em Review… mostra o aviso de Bypass, os padrões atuais e Restore por versão." >}}
+Para comparar o estado atual com a versão 1 e examinar as versões anteriores, clique em **Review…**. Um aviso em âmbar aparece no cartão e na caixa de diálogo quando a alteração ativa **Bypass** ou seleciona um agente que roda sem pedir permissão.
 
-O LeapMux também faz aqui duas perguntas antes da alteração quando a memória compartilhada está ativada: se deve excluir uma entrada confirmada que agora está no `AGENTS.md` do branch padrão (**Keep** / **Delete**) e se deve manter a memória de um repositório cujo repositório remoto do Git mudou (**Start Empty** / **Review…**). Consulte [Revisar o que os agentes alteram](/docs/workspace/shared-memory/#review-what-agents-change).
+{{< screenshot src="launch-defaults-approval-dialog" alt="Caixa de diálogo Changed Launch Defaults com um aviso em âmbar sobre Bypass, os padrões atuais e um botão Restore para cada versão anterior" caption="Confira as permissões atuais antes de decidir se quer restaurar uma versão anterior." >}}
+
+Somente você pode descartar ou adiar um cartão de revisão. Não é possível adiar um cartão **Deleted Automation**. Ao descartar o cartão de revisão de uma automação, você exclui as versões anteriores salvas para essa alteração.
+
+- Para manter a alteração, clique em **×** no cartão ou em **Dismiss** na caixa de diálogo.
+- Para desfazer uma alteração, clique em **Restore**. Se houver várias versões anteriores disponíveis, clique em **Restore…** e escolha a versão desejada. Ao restaurar uma função excluída, você também restaura as entradas excluídas junto com ela.
+- Para remover uma nova entrada ou função, clique em **Delete**. Se a nova função já tiver entradas ou tiver sido editada depois da criação, o LeapMux abre primeiro a caixa de diálogo de revisão.
+
+Com a memória compartilhada ativada, há duas perguntas que você precisa responder antes que o LeapMux faça uma alteração.
+
+- Se um agente iniciou a tarefa de adicionar uma entrada confirmada a `AGENTS.md` ou `CLAUDE.md`, o LeapMux pergunta o que fazer quando o texto é incorporado ao branch padrão. Escolha **Keep** ou **Delete** para a entrada da memória. O arquivo permanece inalterado.
+- Se um checkout do Git passar a apontar para outro repositório remoto, escolha **Start Empty** ou clique em **Review…** para comparar os repositórios antes de manter a memória compartilhada.
 
 ## Ocultar ou remover um item {#hide-or-remove-an-item}
 
-- O ícone de despertador, **Snooze for 30 Minutes** (adiar por 30 minutos), oculta uma solicitação por 30 minutos. A seta ao lado também oferece **2 Hours** e **Until Tomorrow at 9:00**. O item volta antes disso quando algo novo acontece na aba. O agente não percebe que você adiou a solicitação e continua esperando pela sua resposta.
-- **×** remove um item que não pergunta nada. Uma solicitação ou uma pergunta permanece na lista até que alguém responda a ela ou o agente a cancele.
-- **Clear Done** remove da lista os turnos concluídos e a nova atividade. Um item que você ocultou com **Snooze** ainda volta. O botão aparece quando a lista tem mais de quatro itens, inclui pelo menos um turno concluído e está expandida ou tem apenas turnos concluídos no restante da lista.
+Para ocultar uma solicitação por 30 minutos, clique no ícone de despertador. Para escolher outro prazo, clique na seta ao lado do despertador e escolha **2 Hours** ou **Until Tomorrow at 9:00**.
+
+{{< screenshot src="attention-snooze" alt="Menu do despertador de Trace retention com as opções 30 Minutes, 2 Hours e Until Tomorrow at 9:00" caption="Quando você adia uma solicitação, ela fica oculta. O agente continua aguardando a sua resposta." >}}
+
+Um item adiado pode reaparecer antes do prazo se algo novo acontecer na aba ou se um agente editar o mesmo item novamente.
+
+- Para descartar uma atualização, clique em **×**. Uma solicitação permanece na lista até que alguém responda a ela ou o agente a cancele.
+- Para remover da lista os turnos concluídos e as novas saídas de terminal, clique em **Clear Done**. Os itens adiados reaparecem mesmo assim.
+
+O botão **Clear Done** aparece quando a lista tem mais de quatro itens e inclui pelo menos um turno concluído ou alguma nova saída de terminal. Se a lista ocultar algum item de outro tipo, clique primeiro em **Show N More**.
 
 ## Ver o que você ainda não revisou {#see-what-you-did-not-review}
 
-Quando três ou mais workspaces têm alterações que você ainda não [marcou como visualizadas](/docs/guides/review-a-change/), um aviso abaixo de **In Progress** informa quantas linhas você ainda precisa revisar. Clique no aviso e escolha um workspace para abrir a lista de arquivos alterados dele. Um [workspace fixado](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) não é considerado.
+Quando três ou mais workspaces têm alterações que você ainda não [marcou como visualizadas](/docs/guides/review-a-change/), um aviso abaixo de **In Progress** informa quantas linhas você ainda precisa revisar. Clique no aviso e escolha um workspace para ver os arquivos alterados. Os [workspaces fixados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) não entram na contagem.
 
 ## Ouvir quando um turno termina {#hear-when-a-turn-ends}
 
-O LeapMux reproduz um som quando um agente termina um turno, espera pela sua resposta ou é encerrado. Uma [aba silenciada](/docs/workspace/tabs/#tab-notifications) não emite som, e uma aba delegada emite som apenas quando uma solicitação de aprovação ou uma pergunta dessa aba precisa da sua resposta. **Preferences → Notifications → Turn-end sound** muda o som. Um sino riscado ao lado de **Workspaces** significa que o som está desativado.
+O LeapMux pode reproduzir um som quando um agente termina um turno, aguarda uma resposta ou é encerrado. Somente a aba do navegador ou a janela do aplicativo para desktop que você usou por último reproduz o som, no máximo uma vez por minuto.
 
-Somente a última janela que você usou reproduz o som. Cada aba do navegador e cada janela do aplicativo para desktop conta como uma janela, qualquer que seja o workspace que ela mostre. Para manter um dispositivo em silêncio, siga estas etapas nesse dispositivo:
+Uma aba silenciada não emite som. Uma aba delegada emite som apenas quando uma solicitação de aprovação ou uma pergunta dessa aba exige uma resposta sua. Para saber em que outros casos o LeapMux não emite som, consulte [Notificações (Notifications)](/docs/preferences/settings/#notifications).
+
+Um sino riscado ao lado de **Workspaces** indica que o som está desativado. Para silenciar apenas um dispositivo, altere a configuração nesse dispositivo.
 
 1. Abra **Preferences → Notifications**.
-2. Clique em **Account default** ao lado de **Turn-end sound** e escolha **Override on This Device**. Sem essa etapa, a sua próxima escolha se aplica a todos os seus dispositivos.
+2. Ao lado de **Turn-end sound**, clique em **Account default** e escolha **Override on This Device**. Se você pular essa etapa, mudará o som da conta inteira.
 3. Escolha **None**.
+
+{{< screenshot src="attention-sound" alt="Menu Account default ao lado de Turn-end sound com as opções Use Account Default e Override on This Device" caption="Escolha Override on This Device antes de selecionar None." >}}
 
 ## Usar a linha de comando {#use-the-command-line}
 
-Exiba a lista, oculte o item de uma aba por duas horas ou remova o item:
+Liste as abas que precisam de você. O comando inclui as abas silenciadas e delegadas e ignora as abas cuja exibição foi adiada. Para ver o modo de notificação de cada aba, adicione `--json`.
 
 ```sh
 leapmux tab list --attention
+```
+
+Substitua `<tab>` pelo ID de uma aba. O primeiro comando adia por duas horas a exibição da aba na lista. O segundo descarta uma atualização. Não é possível descartar uma solicitação que ainda aguarda resposta.
+
+```sh
 leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
-Os cartões de revisão e as perguntas sobre a memória têm comandos próprios: `leapmux memory notices` lista os cartões de revisão ativos, `leapmux memory dismiss <notice>`, `revert <notice>` e `snooze <notice>` atuam sobre eles, `leapmux role restore <role>` restaura uma função e as entradas excluídas dela, e `leapmux memory requests`, `approve`, `deny` e `snooze` tratam perguntas sobre alteração de repositório remoto e correspondência em arquivo.
+Use estes [comandos](/docs/reference/commands/memory/) para as perguntas e os cartões de revisão sobre a memória compartilhada, as funções e os padrões de inicialização. Os cartões de automações têm [comandos próprios](/docs/reference/commands/automations/).
 
-`leapmux tab list --attention` também mostra as [abas silenciadas e delegadas](/docs/workspace/tabs/#tab-notifications), que a lista da barra lateral ignora. Para ver o modo de cada aba, adicione `--json`.
+| Tarefa | Comando |
+| --- | --- |
+| Listar os cartões de revisão | `leapmux memory notices` |
+| Descartar um cartão ou desfazer uma alteração | `leapmux memory dismiss <notice>` ou `leapmux memory revert <notice>` |
+| Restaurar uma função excluída e as entradas dela | `leapmux role restore <role>` |
+| Listar as perguntas | `leapmux memory requests` |
+| Responder a uma pergunta | `leapmux memory approve <change>` ou `leapmux memory deny <change>` |
+| Adiar um cartão ou uma pergunta | `leapmux memory snooze <id>` |
 
 ## Páginas relacionadas {#related}
 

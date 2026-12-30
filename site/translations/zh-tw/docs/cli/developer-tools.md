@@ -3,7 +3,7 @@ title: "設定開發者工具"
 description: "在應用程式中或使用 leapmux setup，於每台機器上安裝 leapmux 命令、shell 自動完成功能與 Agent Skills，並進行修復或移除。"
 type: docs
 weight: 2
-source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
+source_blob: 71c3f7a05cdbe486f0cac1f7ef42de999b75a724
 ---
 
 開發者工具包括供您自己的終端機使用的 `leapmux` 命令，以及供代理程式使用的 Agent Skills。本頁說明如何安裝、修復與移除這些工具。LeapMux 會在機器上為您的作業系統帳號安裝這些工具：
@@ -12,6 +12,8 @@ source_blob: e7da5f6069d0d64eff88251587802f4909d26d1d
 | --- | --- | --- |
 | **Terminal** | `leapmux`、`lmx`，以及適用於 Bash、Zsh、Fish、PowerShell、Nushell 與 Elvish 的自動完成功能 | `~/.local/bin`。在 Windows 上：`%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills`，以及 LeapMux 找到的代理程式的資料夾，例如 `~/.claude/skills` |
+
+在 macOS 與 Linux 上，LeapMux 會以符號連結的方式安裝這兩個命令。`lmx` 指向同一個資料夾中的 `leapmux`。如果 LeapMux Desktop 與 Worker 以同一個作業系統帳號執行，兩者就會共用這兩個連結。只要兩者使用相同的建置版本，無論啟動哪一個，shell 執行的仍是原本那份 `leapmux`。
 
 ## 在應用程式中安裝 {#install-them-in-the-app}
 

@@ -3,7 +3,7 @@ title: "您的机器（Worker）"
 description: "读懂 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，您也可以在其中控制每台机器。
@@ -25,13 +25,13 @@ Worker 是 LeapMux 在机器上运行的部分，负责启动该机器上的智�
 
 ### 更改机器的图标和颜色 {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 对话框，显示包含示例 checkout 行的实时预览、九个主题色块（已选中橙色）、Random 按钮、图标分类标签、搜索框和图标网格" caption="为机器选择主题颜色以及任意操作系统图标或 Lucide 图标。" >}}
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 对话框，显示包含示例 checkout 行的实时预览、十三个主题色块（已选中橙色）、Random 按钮、图标分类标签、搜索框和图标网格" caption="为机器选择主题颜色和图标。" >}}
 
 1. 点击 **Workers** 中的机器图标，或打开其 `⋯` 菜单并选择 **Change Icon & Color…**。
 2. 从主题调色板中选择颜色，或点击 **Random** 切换另一种颜色。
-3. 选择操作系统图标或搜索任意 Lucide 图标，然后点击 **Save**。
+3. 选择图标，然后点击 **Save**。**OS & Devices** 中有 Ubuntu、Debian 和 Fedora 等 Linux 发行版的图标。**Server & Cloud** 中有 Docker 和 Kubernetes 等平台的图标。在搜索框中可以搜索所有类别的图标，包括完整的 Lucide 图标库。
 
-所选设置保存在该机器上，并在您切换主题时自动适配。您也可以在运行 `leapmux daemon worker register` 时传入 `--icon` 和 `--icon-color`。
+所选设置保存在该机器上，并在您切换主题时自动适配。您也可以在运行 `leapmux daemon worker register` 时传入 `--icon` 和 `--icon-color`。例如，可以使用 `--icon os:ubuntu`、`--icon platform:docker` 或 `--icon lucide:rocket`。
 
 启动智能体、终端或浏览器标签页时，在启动器的 **Worker** 菜单中选择机器。
 

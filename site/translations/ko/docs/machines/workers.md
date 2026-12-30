@@ -3,7 +3,7 @@ title: "내 컴퓨터(Worker) 관리하기"
 description: "Workers 목록에서 어떤 컴퓨터가 온라인인지 보고, 다시 연결하고, 중지하고, 다시 시작하고, 업데이트하고, 키가 바뀐 컴퓨터를 확인하는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 이 페이지에서는 왼쪽 사이드바의 **Workers** 섹션을 설명합니다. 이 섹션에는 에이전트를 실행하는 컴퓨터가 표시되며, 여기에서 각 컴퓨터를 제어합니다.
@@ -25,13 +25,13 @@ Worker는 컴퓨터에서 실행되면서 그곳의 에이전트, 터미널, 브
 
 ### 컴퓨터의 아이콘과 색상 변경하기 {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox의 Customize Worker 대화 상자. 예시 체크아웃 행이 포함된 실시간 미리 보기, 주황색이 선택된 테마 색상 견본 9개, Random 버튼, 아이콘 카테고리 탭, 검색 상자, 아이콘 격자가 표시되어 있습니다." caption="컴퓨터에 사용할 테마 색상과 운영체제 또는 Lucide 아이콘을 선택하세요." >}}
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox의 Customize Worker 대화 상자. 예시 체크아웃 행이 포함된 실시간 미리 보기, 주황색이 선택된 테마 색상 견본 13개, Random 버튼, 아이콘 카테고리 탭, 검색 상자, 아이콘 격자가 표시되어 있습니다." caption="컴퓨터에 사용할 테마 색상과 아이콘을 선택하세요." >}}
 
 1. **Workers**에서 컴퓨터 아이콘을 클릭하거나, `⋯` 메뉴를 열고 **Change Icon & Color…**\ 를 선택하세요.
 2. 테마 팔레트에서 색상을 고르거나 **Random**을 클릭해 다른 색상으로 바꾸세요.
-3. 운영체제 아이콘을 고르거나 원하는 Lucide 아이콘을 검색한 다음 **Save**를 클릭하세요.
+3. 아이콘을 선택한 다음 **Save**를 클릭하세요. **OS & Devices**에는 Ubuntu, Debian, Fedora 같은 Linux 배포판의 아이콘이 있습니다. **Server & Cloud**에는 Docker, Kubernetes 같은 플랫폼의 아이콘이 있습니다. 검색 상자에서는 Lucide 아이콘 전체를 포함해 모든 카테고리를 검색할 수 있습니다.
 
-선택한 아이콘과 색상은 해당 컴퓨터에 저장되며 테마를 바꿀 때 자동으로 맞춰집니다. `leapmux daemon worker register` 명령에 `--icon`과 `--icon-color` 플래그를 전달해 지정할 수도 있습니다.
+선택한 아이콘과 색상은 해당 컴퓨터에 저장되며 테마를 바꿀 때 자동으로 맞춰집니다. `leapmux daemon worker register` 명령에 `--icon`과 `--icon-color` 플래그를 전달해 지정할 수도 있습니다. 예를 들어 `--icon os:ubuntu`, `--icon platform:docker`, `--icon lucide:rocket` 중 하나를 사용하세요.
 
 에이전트, 터미널, 브라우저 탭을 시작할 때는 런처의 **Worker** 메뉴에서 컴퓨터를 선택합니다.
 

@@ -3,7 +3,7 @@ title: "您的機器（Worker）"
 description: "了解 Workers 清單：查看哪些機器在線上，重新連線、停止、重新啟動或更新機器，並檢查金鑰已變更的機器。"
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 本頁說明左側邊欄的 **Workers** 區段。此區段會顯示執行代理程式的機器，您也可以從此處控制每台機器。
@@ -25,13 +25,13 @@ Worker 是 LeapMux 在機器上執行的元件，負責啟動該機器上的代�
 
 ### 變更機器的圖示與顏色 {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 對話方塊，顯示包含範例 checkout 列的即時預覽、9 個佈景主題色塊（已選取橘色）、Random 按鈕、圖示分類分頁、搜尋欄與圖示網格" caption="為機器選取佈景主題顏色，以及任意作業系統圖示或 Lucide 圖示。" >}}
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 對話方塊，顯示包含範例 checkout 列的即時預覽、13 個佈景主題色塊（已選取橘色）、Random 按鈕、圖示分類分頁、搜尋欄與圖示網格" caption="為機器選取佈景主題顏色與圖示。" >}}
 
 1. 按一下 **Workers** 中的機器圖示，或開啟該機器的 `⋯` 選單並選取 **Change Icon & Color…**。
 2. 從佈景主題調色盤中選取顏色，或按一下 **Random** 切換其他顏色。
-3. 選取作業系統圖示或搜尋任意 Lucide 圖示，然後按一下 **Save**。
+3. 選取圖示，然後按一下 **Save**。**OS & Devices** 包含 Ubuntu、Debian 與 Fedora 等 Linux 發行版的圖示。**Server & Cloud** 包含 Docker 與 Kubernetes 等平台的圖示。您可以在搜尋欄中搜尋所有類別，包括完整的 Lucide 圖示集。
 
-這項選擇會儲存在該機器上，並在切換佈景主題時自動調整。您也可以在執行 `leapmux daemon worker register` 時傳入 `--icon` 與 `--icon-color`。
+這項選擇會儲存在該機器上，並在切換佈景主題時自動調整。您也可以在執行 `leapmux daemon worker register` 時傳入 `--icon` 與 `--icon-color`。例如，可以使用 `--icon os:ubuntu`、`--icon platform:docker` 或 `--icon lucide:rocket`。
 
 啟動代理程式、終端機或瀏覽器分頁時，請在啟動器的 **Worker** 選單中選取機器。
 

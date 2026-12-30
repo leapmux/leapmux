@@ -1,83 +1,124 @@
 ---
 title: "Pestañas que requieren su atención"
-description: "Encuentre en cualquier espacio de trabajo el agente que le espera, respóndale en la barra lateral, decida sobre la memoria compartida y oiga el fin de un turno."
+description: "Vea qué agentes esperan en sus espacios de trabajo, apruebe o deniegue en la barra lateral, revise cambios y silencie el sonido de fin de turno por dispositivo."
 type: docs
 weight: 4
-source_blob: 9a24adf6b8e5947f399cff3d330224dc9c8b234e
+source_blob: 3630e955781a0b4b6d76d165dfe177bd55af80e3
 ---
 
-LeapMux enumera las pestañas que requieren su atención justo debajo del encabezado **Workspaces** de la barra lateral izquierda. Esta página muestra cómo leer la lista, cómo responder a un agente desde ella y cómo ocultar un elemento durante un tiempo.
+Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes esperan una respuesta. Allí puede aprobar un comando sin salir del chat que está leyendo.
+
+{{< screenshot src="attention-list" alt="Debajo de Workspaces, Check retries pide permiso para ejecutar go test ./... en Refunds. Trace retention espera una respuesta en Telemetry." caption="Haga clic en Allow o en Deny para permitir o rechazar el comando. Haga clic en Trace retention para responder a la pregunta en el chat." >}}
 
 ## Leer la lista {#read-the-list}
 
-La lista abarca todos sus espacios de trabajo que no están archivados. Muestra primero los elementos más urgentes:
+Haga clic en una pestaña de la lista para abrirla o presione `⇧⌘A` / `Ctrl+Shift+A` para ir a la siguiente pestaña de la lista. El atajo omite los elementos que no tienen pestaña, como las preguntas sobre la memoria compartida.
 
-1. Agentes que esperan un permiso, una respuesta o la aprobación de un plan.
-2. Preguntas sobre la [memoria compartida](#review-changes-to-memory-roles-and-launch-defaults) (repositorios remotos modificados y entradas confirmadas que ahora figuran en `AGENTS.md`), [alertas de automatizaciones](/docs/automations/runs/#notifications-and-attention) y tarjetas de revisión posteriores al cambio para automatizaciones, roles, instrucciones, ajustes de la memoria, valores predeterminados de inicio y entradas de la memoria de alto impacto. Los agentes siguen trabajando mientras estos elementos esperan.
-3. Errores, y terminales que finalizaron.
-4. Turnos completados, ejecuciones de automatizaciones terminadas configuradas en **Tell Me**, y actividad nueva en las terminales. Un turno es el trabajo de un agente desde que usted envía un mensaje hasta la última respuesta del agente.
+La campana junto a **Workspaces** indica el número de elementos. Haga clic en la campana para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía.
 
-Haga clic en un elemento para ir a su pestaña, o presione `⇧⌘A` / `Ctrl+Shift+A` para ir al siguiente. La lista muestra cuatro elementos como máximo. Haga clic en **Show N More** para ver el resto.
+La lista abarca todos los espacios de trabajo sin archivar. Al principio muestra cuatro elementos como máximo. Haga clic en **Show N More** para ver el resto.
 
-La lista no muestra los errores ni las novedades de una pestaña que está en su pantalla. También omite las [pestañas silenciadas y delegadas](/docs/workspace/tabs/#tab-notifications), salvo cuando una pestaña hija delegada espera respuesta a una solicitud de aprobación o a una pregunta y su pestaña padre se detiene o permanece inactiva, o cuando una [ejecución de una automatización](/docs/automations/runs/#notifications-and-attention) espera su respuesta.
+| Orden | Qué aparece |
+| --- | --- |
+| 1 | Agentes que esperan un permiso, una respuesta o la aprobación de un plan |
+| 2 | [Preguntas sobre la memoria compartida](#review-changes-to-memory-roles-and-launch-defaults), [alertas de automatizaciones](/docs/automations/runs/#notifications-and-attention) y tarjetas de revisión de los cambios que hacen los agentes |
+| 3 | Errores y terminales que han finalizado |
+| 4 | Turnos completados, ejecuciones finalizadas de automatizaciones con la opción **Tell Me** y nueva salida de las terminales |
 
-Haga clic en la campana situada junto a **Workspaces** para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía.
+Un turno empieza con su mensaje y termina con la última respuesta del agente. Si una pestaña ya está visible, la lista omite los errores y las novedades de esa pestaña. Las solicitudes que requieren su respuesta siguen apareciendo.
+
+Por lo general, la lista omite las [pestañas silenciadas y delegadas](/docs/workspace/tabs/#tab-notifications). Aun así, puede que tenga que responder en dos casos.
+
+- Una pestaña hija delegada espera un permiso o una respuesta y su pestaña padre se detiene o permanece inactiva.
+- Una [ejecución de una automatización](/docs/automations/runs/#notifications-and-attention) espera su respuesta, incluso si ha silenciado la pestaña de esa ejecución.
 
 ## Responder a un agente {#answer-an-agent}
 
-Cuando un agente pide un permiso, el elemento de la lista muestra el comando o el archivo. Haga clic en **Allow** o en **Deny** para responder. La flecha situada junto a **Allow** abre un menú. Sus opciones permiten la acción y, después, cambian el modo de permisos de la sesión. La sección [Responder desde la barra lateral](/docs/agents/permissions/#answer-from-the-sidebar) explica cada botón.
+Antes de decidir, lea el comando o el nombre del archivo que aparece debajo del título de la pestaña.
 
-**Review…** aparece en lugar de **Allow** cuando el texto es demasiado largo para la lista, y siempre que el agente quiere modificar un archivo. Este botón abre un cuadro de diálogo con el texto completo o con el cambio. Allí puede permitir o rechazar la acción.
+- **Allow** aprueba la acción. **Deny** la rechaza. **Deny & Stop** también pone fin al turno.
+- La flecha junto a **Allow** ofrece varias opciones para aprobar la acción y cambiar el modo de permisos durante el resto de la sesión.
+- **Review…** sustituye a **Allow** cuando el agente quiere modificar un archivo o cuando la barra lateral no puede mostrar la solicitud completa. Revise la solicitud en el cuadro de diálogo antes de decidir. Si LeapMux no conoce todos los argumentos, haga clic en **Open Chat**.
 
-Si se trata de una pregunta o de un plan, haga clic en el elemento y responda en el chat.
+Si se trata de una pregunta o de un plan, haga clic en el título de la pestaña y responda en el chat. Consulte [Responder desde la barra lateral](/docs/agents/permissions/#answer-from-the-sidebar) para conocer el alcance de cada aprobación.
 
 ## Revisar los cambios en la memoria, los roles y los valores predeterminados de inicio {#review-changes-to-memory-roles-and-launch-defaults}
 
-Cuando un agente crea, edita o elimina un rol, edita instrucciones, modifica los ajustes de la memoria, cambia los [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults) o modifica una entrada de la memoria de alto impacto (**You**, **Role**, **Confirmed**, un movimiento hacia **You** o hacia un **Role**, o un cambio de ordenación por una rama eliminada), el cambio se aplica de inmediato y añade aquí una tarjeta de revisión, incluso mientras la memoria compartida está desactivada. Estas tarjetas usan el mismo modelo de revisión posterior al cambio que las automatizaciones:
+Cuando aparece una tarjeta de revisión, el cambio ya se ha aplicado. El agente puede seguir trabajando mientras usted lo revisa.
 
-- **Review…** abre un cuadro de diálogo con el estado actual, los cambios acumulados desde la versión 1 y cada versión anterior con su propio botón **Restore**.
-- **Restore** (o **Restore…** cuando existe más de una versión anterior) revierte el cambio a una versión anterior. Al restaurar un **Deleted Role**, se restauran tanto el rol como todas las entradas eliminadas junto con él.
-- **Delete** elimina una entrada o un rol recién creados (y abre primero **Review…** cuando un rol nuevo ya tiene entradas o ediciones posteriores).
-- **×** (Dismiss) quita la tarjeta y mantiene el estado actual; **Snooze** oculta la tarjeta hasta que venza el plazo o hasta que un agente vuelva a editar el mismo destino. Solo usted puede descartar o posponer una tarjeta.
-- Las tarjetas que seleccionan **Bypass** o un agente que se ejecuta sin preguntar muestran una advertencia ámbar en la barra lateral y en **Review…**.
+Aparece una tarjeta si un agente modifica un rol, las instrucciones, los ajustes de la memoria o los [valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults), incluso cuando la memoria compartida está desactivada. También aparecen tarjetas para los [cambios de alto impacto en las entradas de la memoria](/docs/workspace/shared-memory/#review-what-agents-change) y los [cambios en las automatizaciones](/docs/automations/runs/#when-an-agent-changes-an-automation).
 
-{{< screenshot src="launch-defaults-approval-dialog" alt="Cuadro de diálogo de revisión para Launch defaults modificados, que muestra la advertencia de Bypass, la tabla de valores predeterminados actuales para New agent tabs, Agents that an agent opens y New automations, Earlier versions con Restore y Dismiss." caption="Changed Launch Defaults en Review… muestra la advertencia de Bypass, los valores predeterminados actuales y Restore para cada versión." >}}
+Haga clic en **Review…** para comparar el estado actual con la versión 1 y consultar las versiones anteriores. Si el cambio selecciona **Bypass** o un agente que trabaja sin preguntar, aparece una advertencia de color ámbar en la tarjeta y en el cuadro de diálogo.
 
-Cuando la memoria compartida está activada, LeapMux también hace aquí dos preguntas antes de aplicar el cambio: si quiere eliminar una entrada confirmada que ahora figura en `AGENTS.md` en la rama predeterminada (**Keep** / **Delete**), y si quiere conservar la memoria de un repositorio cuyo repositorio remoto de Git cambió (**Start Empty** / **Review…**). Consulte [Revisar qué cambian los agentes](/docs/workspace/shared-memory/#review-what-agents-change).
+{{< screenshot src="launch-defaults-approval-dialog" alt="Changed Launch Defaults con una advertencia de color ámbar sobre Bypass, los valores predeterminados actuales y un botón Restore para cada versión anterior" caption="Compruebe los permisos actuales antes de decidir si quiere restaurar una versión anterior." >}}
+
+Solo usted puede descartar o posponer una tarjeta de revisión. No puede posponer una tarjeta **Deleted Automation**. Al descartar la tarjeta de revisión de una automatización, se eliminan las versiones anteriores guardadas para ese cambio.
+
+- Para conservar el cambio, haga clic en **×** en la tarjeta o en **Dismiss** en el cuadro de diálogo.
+- Para deshacer un cambio, haga clic en **Restore**. Si hay varias versiones anteriores, haga clic en **Restore…** y seleccione una. Al restaurar un rol eliminado, también se restauran las entradas eliminadas junto con él.
+- Para eliminar una entrada nueva o un rol nuevo, haga clic en **Delete**. Si el rol nuevo ya tiene entradas o se ha modificado desde su creación, primero se abre el cuadro de diálogo de revisión.
+
+Cuando la memoria compartida está activada, hay dos preguntas que debe responder antes de que LeapMux aplique el cambio.
+
+- Si un agente inició la tarea de añadir una entrada confirmada a `AGENTS.md` o `CLAUDE.md`, LeapMux le pregunta qué hacer cuando el texto se incorpora a la rama predeterminada. Seleccione **Keep** o **Delete** para la entrada de la memoria. El archivo no cambia.
+- Si un checkout de Git pasa a apuntar a otro repositorio remoto, seleccione **Start Empty** o haga clic en **Review…** para comparar los repositorios antes de conservar la memoria compartida.
 
 ## Ocultar o quitar un elemento {#hide-or-remove-an-item}
 
-- El icono del despertador, **Snooze for 30 Minutes** (posponer), oculta una solicitud durante 30 minutos. La flecha situada al lado ofrece también **2 Hours** y **Until Tomorrow at 9:00**. El elemento vuelve antes a la lista cuando ocurre algo nuevo en la pestaña. El agente no recibe ningún aviso de que usted pospuso la solicitud, y sigue esperando su respuesta.
-- **×** quita un elemento que no pregunta nada. Una solicitud o una pregunta permanece en la lista hasta que alguien la responda o el agente la cancele.
-- **Clear Done** quita de la lista los turnos completados y la actividad nueva. Un elemento que usted ocultó con **Snooze** vuelve a aparecer de todos modos. El botón aparece cuando la lista tiene más de cuatro elementos, incluye al menos un turno completado y está expandida o tiene solo turnos completados entre los elementos ocultos.
+Haga clic en el icono del despertador para ocultar una solicitud durante 30 minutos. Para elegir otro plazo, haga clic en la flecha junto al despertador y seleccione **2 Hours** o **Until Tomorrow at 9:00**.
+
+{{< screenshot src="attention-snooze" alt="El menú del despertador de Trace retention ofrece 30 Minutes, 2 Hours y Until Tomorrow at 9:00" caption="Si pospone la solicitud, LeapMux la oculta. El agente sigue esperando su respuesta." >}}
+
+Un elemento pospuesto puede volver a aparecer antes de lo previsto si ocurre algo nuevo en la pestaña o si un agente vuelve a modificar ese elemento.
+
+- Haga clic en **×** para descartar una novedad. Una solicitud permanece en la lista hasta que alguien la responda o el agente la cancele.
+- Haga clic en **Clear Done** para quitar de la lista los turnos completados y la nueva salida de las terminales. Los elementos pospuestos vuelven a aparecer de todos modos.
+
+**Clear Done** aparece cuando la lista tiene más de cuatro elementos e incluye al menos un turno completado o nueva salida de una terminal. Si la lista oculta algún elemento de otro tipo, haga clic primero en **Show N More**.
 
 ## Ver qué le queda por revisar {#see-what-you-did-not-review}
 
-Cuando tres o más espacios de trabajo tienen cambios que usted no ha [marcado como vistos](/docs/guides/review-a-change/), un aviso debajo de **In Progress** indica cuántas líneas le quedan por revisar. Haga clic en el aviso y seleccione un espacio de trabajo para abrir la lista de archivos modificados de ese espacio de trabajo. Un [espacio de trabajo anclado](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) no se cuenta.
+Cuando tres o más espacios de trabajo tienen cambios que no ha [marcado como vistos](/docs/guides/review-a-change/), un aviso debajo de **In Progress** indica cuántas líneas quedan por revisar. Haga clic en el aviso y seleccione un espacio de trabajo para ver los archivos modificados. Los [espacios de trabajo anclados](/docs/workspace/workspaces/#find-your-way-in-the-sidebar) no cuentan.
 
 ## Oír un sonido cuando termina un turno {#hear-when-a-turn-ends}
 
-LeapMux reproduce un sonido cuando un agente termina un turno, espera su respuesta o finaliza su ejecución. Una [pestaña silenciada](/docs/workspace/tabs/#tab-notifications) no produce ningún sonido, y una pestaña delegada suena solo cuando una solicitud de aprobación o una pregunta de esa pestaña requiere que usted responda. **Preferences → Notifications → Turn-end sound** cambia el sonido. Una campana tachada junto a **Workspaces** significa que el sonido está desactivado.
+LeapMux puede reproducir un sonido cuando un agente termina un turno, espera una respuesta o finaliza su ejecución. Solo la última pestaña del navegador o ventana de escritorio que usó reproduce el sonido, como máximo una vez por minuto.
 
-Solo la última ventana que usted usó reproduce el sonido. Cada pestaña de su navegador web y cada ventana de escritorio cuentan como una ventana, sin importar qué espacio de trabajo muestre. Para silenciar un dispositivo, siga estos pasos en ese dispositivo:
+Una pestaña silenciada no produce ningún sonido. Una pestaña delegada suena solo cuando una pregunta o una solicitud de aprobación requiere su respuesta. Consulte [Notificaciones (Notifications)](/docs/preferences/settings/#notifications) para conocer los demás casos en los que LeapMux no reproduce ningún sonido.
+
+Una campana tachada junto a **Workspaces** indica que el sonido está desactivado. Para silenciar un solo dispositivo, cambie el ajuste en ese dispositivo.
 
 1. Abra **Preferences → Notifications**.
-2. Haga clic en **Account default** junto a **Turn-end sound** y seleccione **Override on This Device**. Sin este paso, la opción que elija a continuación se aplica a todos sus dispositivos.
+2. Junto a **Turn-end sound**, haga clic en **Account default** y seleccione **Override on This Device**. Si omite este paso, cambiará el sonido de toda la cuenta.
 3. Seleccione **None**.
+
+{{< screenshot src="attention-sound" alt="El menú Account default junto a Turn-end sound muestra Use Account Default y Override on This Device" caption="Seleccione Override on This Device antes de seleccionar None." >}}
 
 ## Usar la línea de comandos {#use-the-command-line}
 
-Muestre la lista, oculte el elemento de una pestaña durante dos horas o quite el elemento:
+Enumere las pestañas que requieren su atención. El comando incluye las pestañas silenciadas y delegadas y omite las pospuestas. Añada `--json` para ver el modo de notificación de cada pestaña.
 
 ```sh
 leapmux tab list --attention
+```
+
+Sustituya `<tab>` por el ID de una pestaña. El primer comando pospone la pestaña durante dos horas. El segundo descarta una novedad. No puede descartar una solicitud que aún requiere una respuesta.
+
+```sh
 leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
-Las tarjetas de revisión y las preguntas sobre la memoria tienen sus propios comandos. `leapmux memory notices` enumera las tarjetas de revisión activas, mientras que `leapmux memory dismiss <notice>`, `revert <notice>` y `snooze <notice>` actúan sobre ellas. Además, `leapmux role restore <role>` restaura un rol y sus entradas eliminadas, y `leapmux memory requests`, `approve`, `deny` y `snooze` gestionan las preguntas sobre cambios de repositorio remoto y coincidencias con archivos.
+Use estos [comandos](/docs/reference/commands/memory/) para las preguntas y las tarjetas de revisión sobre la memoria compartida, los roles y los valores predeterminados de inicio. Las tarjetas de las automatizaciones tienen [comandos propios](/docs/reference/commands/automations/).
 
-`leapmux tab list --attention` también muestra las [pestañas silenciadas y delegadas](/docs/workspace/tabs/#tab-notifications), que la lista de la barra lateral omite. Añada `--json` para ver el modo de cada pestaña.
+| Tarea | Comando |
+| --- | --- |
+| Enumerar las tarjetas de revisión | `leapmux memory notices` |
+| Descartar una tarjeta o deshacer un cambio | `leapmux memory dismiss <notice>` o `leapmux memory revert <notice>` |
+| Restaurar un rol eliminado y sus entradas | `leapmux role restore <role>` |
+| Enumerar las preguntas | `leapmux memory requests` |
+| Responder a una pregunta | `leapmux memory approve <change>` o `leapmux memory deny <change>` |
+| Posponer una tarjeta o una pregunta | `leapmux memory snooze <id>` |
 
 ## Páginas relacionadas {#related}
 

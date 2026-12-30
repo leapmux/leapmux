@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
+source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -133,7 +133,7 @@ composer 是聊天下方的消息输入框。
 | 设置 | 默认值 | 作用 |
 | --- | --- | --- |
 | **Shared memory** | 关闭 | 让 LeapMux 中的智能体共用一套记忆。开启后，Claude Code、Codex 和 Muse Code 在 LeapMux 中启动时不使用自己的记忆。 |
-| **Their own memories** | | 导入智能体程序保存在您的机器上的笔记，或导入先前导出的文件。 |
+| **Agent memories** | | 导入智能体程序保存在您的机器上的笔记，或导入先前导出的文件。 |
 | **Where LeapMux keeps it** | | 显示每台机器，以及其副本是否为最新。 |
 | **Entries** | | 打开共享记忆。 |
 ## 开发者工具（Developer Tools） {#developer-tools}
@@ -144,6 +144,8 @@ composer 是聊天下方的消息输入框。
 - **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用于教您的智能体使用 LeapMux。它们可在 LeapMux 标签页和您自己的终端中使用。
 
 您的账户默认开启 **Show setup reminders**。如果已连接的机器上有开发者工具需要设置或修复，LeapMux 就会显示提示栏。点击提示栏上的 ×，可以暂停或关闭提醒。
+
+选择 **Review…** 或确认关闭提示栏后，使用同一账户且已连接的其他浏览器和桌面应用也会关闭当前提示栏。其他设备上的设置保持不变。每次开始新会话时，LeapMux 都会重新检查是否需要提醒。
 
 - 选择 **Remind Me Later** 后，此设备上的提示栏会隐藏 24 小时。重新加载页面或重启应用不会重新计时。开关状态也不会改变。
 - 选择 **Turn Off on This Device** 只会关闭此设备上的提醒。

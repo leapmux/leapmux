@@ -3,7 +3,7 @@ title: "自分のマシン（Worker）"
 description: "Workersの一覧の見方を説明します。どのマシンがオンラインかを見たり、再接続・停止・再起動・更新を行ったり、鍵が変更されたマシンを確認したりできます。"
 type: docs
 weight: 2
-source_blob: b982107df40137e838235af63c1465ef3fb4ef93
+source_blob: 9c41bac13184e5849a3b9d7adb97f0f737246c50
 ---
 
 このページでは、左サイドバーの**Workers**セクションを説明します。このセクションには、エージェントを実行するマシンが表示され、そこから各マシンを操作できます。
@@ -25,13 +25,13 @@ Workerは、マシンで動作し、そのマシンのエージェント、タ�
 
 ### マシンのアイコンと色を変更する {#change-a-machines-icon-and-color}
 
-{{< screenshot src="worker-appearance-dialog" alt="gpu-devboxのCustomize Workerダイアログ。サンプルのチェックアウト行を含むライブプレビュー、オレンジ色が選択された9つのテーマ色見本、Randomボタン、アイコンカテゴリータブ、検索ボックス、アイコン一覧のグリッドを示す画面" caption="マシンに使うテーマの色と、OSアイコンまたは任意のLucideアイコンを選択できます。" >}}
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devboxのCustomize Workerダイアログ。サンプルのチェックアウト行を含むライブプレビュー、テーマの色見本13色（オレンジを選択中）、Randomボタン、アイコンのカテゴリー別タブ、検索ボックス、グリッド状に並んだアイコンを示す画面" caption="マシンに使うテーマの色とアイコンを選択します。" >}}
 
 1. **Workers**でマシンのアイコンをクリックするか、`⋯`メニューを開いて**Change Icon & Color…**\ を選択します。
 2. テーマパレットから色を選ぶか、**Random**をクリックして別の色にします。
-3. オペレーティングシステムのアイコンを選ぶか、任意のLucideアイコンを検索します。その後、**Save**をクリックします。
+3. アイコンを選び、**Save**をクリックします。**OS & Devices**にはUbuntu、Debian、FedoraなどのLinuxディストリビューションのアイコンがあります。**Server & Cloud**にはDockerやKubernetesなどのプラットフォームのアイコンがあります。検索ボックスでは、Lucideの全アイコンを含むすべてのカテゴリーを検索できます。
 
-選択した内容はマシンに保存され、テーマを切り替えると自動的に調整されます。`leapmux daemon worker register`に`--icon`と`--icon-color`を渡して指定することもできます。
+選択した内容はマシンに保存され、テーマを切り替えると自動的に調整されます。`leapmux daemon worker register`に`--icon`と`--icon-color`を渡して指定することもできます。たとえば、`--icon os:ubuntu`、`--icon platform:docker`、`--icon lucide:rocket`のように指定します。
 
 エージェントタブ、ターミナルタブ、ブラウザータブを開くときは、ランチャーの**Worker**メニューでマシンを選択します。
 

@@ -153,6 +153,16 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('captures attention screenshots without the main workspace or SSH', () => {
+    const plan = parseMediaSelection(['attention-list', 'attention-snooze', 'attention-sound'])
+    if (plan.mode !== 'run')
+      throw new Error('Screenshot targets must select a run.')
+    expect([...plan.groups]).toEqual(['attention'])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
   it('selects Usage View screenshots in the usage group using the main workspace', () => {
     const plan = parseMediaSelection(['usage-overview', 'site/static/images/docs/usage-quick-popover-dark.png'])
     expect(plan.mode).toBe('run')

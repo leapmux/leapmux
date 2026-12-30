@@ -3,7 +3,7 @@ title: "신뢰 모델"
 description: "LeapMux Hub가 볼 수 있는 것과 볼 수 없는 것, 암호화가 장악된 Hub로부터 사용자를 보호하지 못하는 이유, 에이전트와 탭과 SSH 컴퓨터가 접근할 수 있는 범위를 설명합니다."
 type: docs
 weight: 1
-source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
+source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
 ---
 
 이 페이지에서는 Hub가 볼 수 있는 것, 암호화가 막아 주지 못하는 것, 에이전트가 접근할 수 있는 범위를 설명합니다. Hub는 앱과 컴퓨터 사이에 있는 서버입니다. LeapMux 홈페이지에서는 Hub를 릴레이 서버라고 부릅니다.
@@ -45,6 +45,7 @@ flowchart LR
 | Worker: ID, 공개 키, IP 주소, 온라인 상태, 마지막 연결 시각 | Worker의 이름, 호스트 이름, 운영체제 |
 | 워크스페이스에 고정된 폴더가 있다는 사실과 그 폴더가 있는 Worker | 그 폴더의 경로 |
 | 계정 환경설정, 그리고 현재 활성 상태인 클라이언트 | 토큰 사용량과 비용 |
+| 클라이언트가 다른 기기의 설정 알림을 닫아 달라고 Hub에 요청한 시각 | Worker에서 복구가 필요한 파일이 무엇인지 |
 | 암호화된 각 메시지의 시각과 크기 | 모든 암호화된 메시지의 내용 |
 
 ### LeapMux가 워크스페이스 제목을 보호하는 방법 {#how-leapmux-protects-workspace-titles}

@@ -3,7 +3,7 @@ title: "Gemeinsames Gedächtnis und Rollen"
 description: "Ein Gedächtnis für die Agents aller Anbieter: Fakten speichern, Änderungen von Agents prüfen, Rollen zuweisen und vorhandene Notizen importieren."
 type: docs
 weight: 5
-source_blob: ffbec84997257933f8958a56e5bf7b44b95117a4
+source_blob: d975d2f6520890c0fd474520e76189a663f8fea2
 ---
 
 Das gemeinsame Gedächtnis enthält Fakten und Anweisungen, die jeder Agent in LeapMux liest, unabhängig von seinem Anbieter. Diese Seite zeigt, wie Sie es aktivieren, wie Sie mit den Einträgen arbeiten und wo LeapMux die Einträge speichert.
@@ -144,7 +144,7 @@ Repository-Rollen können **Bypass permissions** ohne zusätzliche Bestätigung 
 
 Viele Agent-Programme legen eigene Notizen an. Andere Agents sehen diese Notizen erst, nachdem Sie sie importiert haben.
 
-1. Öffnen Sie **Preferences → Memory** und klicken Sie auf **Import Their Memories…**.
+1. Klicken Sie im Dialog **Memory** oder unter **Preferences → Memory** auf **Import Memories…**.
 2. Wählen Sie den Rechner und das Programm aus.
 3. Wählen Sie die Notizen aus, legen Sie für jede Notiz eine Ebene fest und klicken Sie auf **Import**.
 
@@ -208,7 +208,7 @@ Jeder Ihrer Rechner speichert das vollständige gemeinsame Gedächtnis und die T
 
 Ein zweiter Rechner dient als vollständige Sicherung. Wenn Sie nur einen Rechner haben, führen Sie von Zeit zu Zeit eine dieser Aktionen aus:
 
-- **Speichern Sie das Gedächtnis in einer Datei.** Wählen Sie **Export All…** im Menü **`⋯`** einer beliebigen Ebene. Die Datei enthält die Einträge, die Anweisungen, die Rollen und die verknüpften Repositorys. Frühere Versionen, gelöschte Einträge und Titel enthält sie nicht. Um die Datei wieder einzulesen, klicken Sie auf **Import Their Memories…** und wählen Sie in der Liste der Programme **Exported File…**.
+- **Speichern Sie das Gedächtnis in einer Datei.** Wählen Sie **Export All…** im Menü **`⋯`** einer beliebigen Ebene. Die Datei enthält die Einträge, die Anweisungen, die Rollen und die verknüpften Repositorys. Frühere Versionen, gelöschte Einträge und Titel enthält sie nicht. Um die Datei wieder einzulesen, klicken Sie auf **Import Memories…** und wählen Sie in der Liste der Programme **Exported File…**.
 - **[Sichern Sie den Worker](/docs/self-hosting/upgrade-backup-remove/).** Nur eine Kopie von `worker.db` enthält auch die Titel Ihrer Workspaces.
 
 ## Einschränkungen einzelner Agents {#limits-of-single-agents}

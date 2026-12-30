@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: 8fa451b41c785b0d88839d3dbc271d189dd0d6fc
+source_blob: bb1bd54084edb8c9e517d25ffd7fb44190abbc84
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -45,6 +45,7 @@ flowchart LR
 | 您的 Worker：ID、公钥、IP 地址、在线状态和上次连接的时间 | Worker 的名称、主机名和操作系统 |
 | 某个工作空间是否固定了文件夹，以及该文件夹位于哪个 Worker 上 | 该文件夹的路径 |
 | 您的账户偏好设置，以及您的哪个客户端处于活动状态 | 您的 token 用量和费用 |
+| 客户端何时请求 Hub 关闭您其他设备上的设置提醒 | Worker 上的哪些文件需要修复 |
 | 每条加密消息的时间和大小 | 任何加密消息的内容 |
 
 ### LeapMux 如何保护工作空间标题 {#how-leapmux-protects-workspace-titles}
