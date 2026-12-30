@@ -79,6 +79,14 @@ func TestRunFolders_EveryNewFolderOfTheRun(t *testing.T) {
 		t.Helper()
 		method, request := withGitSetup(kind, tabID, repo, setup)
 		open(caller, method, request)
+		// The open reply precedes the Git work. Wait for the tab to finish
+		// startup before another tab uses its worktree or we check its marker.
+		ctx := testutil.WallClockContext(t)
+		if kind == agentTab {
+			require.NoError(t, svc.AgentStartup.WaitForStartup(ctx, tabID), tabID)
+		} else {
+			require.NoError(t, svc.TerminalStartup.WaitForStartup(ctx, tabID), tabID)
+		}
 	}
 
 	// The engine opens the own agent as the user.
@@ -97,7 +105,7 @@ func TestRunFolders_EveryNewFolderOfTheRun(t *testing.T) {
 		expectedWorktree(repo, filepath.Join(worktrees, "terminal"), "terminal", "terminal"),
 	}
 	for _, folder := range want {
-		testutil.RequireEventually(t, func() bool { return isMarked(folder) }, "the worktree of %s says who created it", folder.TabID)
+		require.True(t, isMarked(folder), "the worktree of %s says who created it", folder.TabID)
 	}
 	agentRow := requireAgentRow(t, svc, "scratch-agent")
 	terminalRow, err := svc.Queries.GetTerminal(t.Context(), "scratch-terminal")
@@ -114,10 +122,8 @@ func TestRunFolders_EveryNewFolderOfTheRun(t *testing.T) {
 	openIn(agentTabCaller("ordinary"), terminalTab, "of-another-agent", createWorktreeSetup("of-another-agent", ""))
 	method, request = scratchCreationRequest(agentTab, creationIntent("scratch-of-the-user"))
 	open(userCaller(), method, request)
-	testutil.RequireEventually(t, func() bool {
-		_, err := svc.Queries.GetWorktreeByPath(t.Context(), pathutil.CanonicalizeAbsent(filepath.Join(worktrees, "of-another-agent")))
-		return err == nil
-	}, "the last worktree exists")
+	_, err = svc.Queries.GetWorktreeByPath(t.Context(), pathutil.CanonicalizeAbsent(filepath.Join(worktrees, "of-another-agent")))
+	require.NoError(t, err, "the last worktree exists")
 	assert.Equal(t, want, foldersOfRun(t, svc))
 }
 

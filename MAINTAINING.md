@@ -19,7 +19,7 @@ Each job in the CI workflow has a 30-minute timeout. This includes the jobs that
 - **Linux arm64** runs the native build and `task test-native-linux` in separate jobs. The latter includes cross-platform Go checks.
 - **macOS and Windows** run the native build and `task test-native` in the core job. Only this job installs the test browser. It runs the Go backend tests for `cmd/leapmux` and `internal/worker/browser`.
 
-On macOS and Windows, the numbered jobs split the tests of `internal/worker/service`, `internal/worker/gitutil`, and `internal/cli/control/cmd`. The backend job runs all remaining packages.
+On macOS and Windows, the numbered jobs split the tests of `internal/worker/service`, `internal/worker/gitutil`, `internal/worker/development`, and `internal/cli/control/cmd`. The backend job runs all remaining packages.
 
 To reproduce a numbered job, run, for example, `LEAPMUX_BACKEND_TEST_SHARD=slow-1-of-3 task test-native-backend-shard`. Job I of N runs the top-level tests whose name length leaves remainder I − 1 when divided by N. All subtests stay with their parent. When a job approaches 30 minutes, use the JUnit reports to check the distribution before changing the matrix. Update the required checks in `scripts/check-renovate-protection.mjs` with the matrix.
 

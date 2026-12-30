@@ -289,7 +289,9 @@ describe('the build steps that write the manifest', () => {
 
   it('keeps the deploy group on the job, so that a caller is not held by it', () => {
     const workflow = readYaml('.github/workflows/publish-site.yaml')
-    expect(workflow.on.workflow_call).toBeDefined()
+    expect(workflow.on.workflow_call.inputs).toEqual({
+      timeout_minutes: expect.objectContaining({ type: 'number', required: false }),
+    })
     expect(workflow.concurrency).toBeUndefined()
     // `queue: max` keeps every waiting run: without it, a third run cancels the one that waits.
     expect(workflow.jobs.publish.concurrency).toEqual({ 'group': 'publish-site', 'cancel-in-progress': false, 'queue': 'max' })
@@ -310,6 +312,7 @@ describe('the build steps that write the manifest', () => {
       needs: [publisher, 'homebrew-tap'],
       if: condition,
       uses: './.github/workflows/publish-site.yaml',
+      ...(file === 'ci.yaml' ? { with: { timeout_minutes: 30 } } : {}),
       permissions: { contents: 'read' },
       // A secret of an environment does not reach a called workflow without this.
       secrets: 'inherit',

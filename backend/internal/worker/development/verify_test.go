@@ -23,6 +23,7 @@ func TestIntegration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root, a, b := worktrees(t)
+	gitTest(t, root, "config", "core.untrackedCache", "true")
 	who := channel.LocalAgentCaller(userid.MustNew("user"))
 	src := New(t.TempDir(), root, quartz.NewReal())
 	defer src.Close()
@@ -36,7 +37,10 @@ func TestIntegration(t *testing.T) {
 	indexPath := strings.TrimSpace(gitTest(t, a, "rev-parse", "--path-format=absolute", "--git-path", "index"))
 	indexBefore, err := os.ReadFile(indexPath)
 	require.NoError(t, err)
-	before := gitTest(t, a, "status", "--porcelain")
+	// A normal git status can update the untracked cache in the index
+	// whose bytes we compare across the preview.
+	status := func() string { return gitTest(t, a, "--no-optional-locks", "status", "--porcelain") }
+	before := status()
 	in := &pb.WorktreeInputs{Dir: root, Base: "main", Selectors: []string{"branch:a", "branch:b"}}
 	preview := func() *pb.PreviewIntegrationResponse {
 		res, err := src.PreviewIntegration(ctx, who, &pb.PreviewIntegrationRequest{Inputs: in}, 1<<20)
@@ -52,7 +56,7 @@ func TestIntegration(t *testing.T) {
 	indexAfter, err := os.ReadFile(indexPath)
 	require.NoError(t, err)
 	require.Equal(t, indexBefore, indexAfter)
-	require.Equal(t, before, gitTest(t, a, "status", "--porcelain"))
+	require.Equal(t, before, status())
 	inspectSnap := func(r *pb.InspectIntegrationRequest) *pb.InspectIntegrationResponse {
 		res, err := src.InspectIntegration(ctx, who, r, 16384)
 		require.NoError(t, err)

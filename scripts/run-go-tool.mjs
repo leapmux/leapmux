@@ -29,7 +29,7 @@ export const PRIORITY_GO_TEST_PACKAGES = [
 // Only core installs the pinned browser on macOS and Windows.
 const corePackages = ['./cmd/leapmux', './internal/worker/browser']
 // Each of these packages can occupy most of a runner's time on its own.
-const slowPackages = ['./internal/worker/service', './internal/cli/control/cmd', './internal/worker/gitutil']
+const slowPackages = ['./internal/worker/service', './internal/cli/control/cmd', './internal/worker/gitutil', './internal/worker/development']
 
 // The directories outside the Go modules that Go tests read, each with the files
 // that count. Go caches the result of a test and does not notice a change of a

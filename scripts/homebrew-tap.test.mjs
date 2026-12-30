@@ -532,7 +532,9 @@ describe('the workflow that updates the tap', () => {
     expect(render.run).toContain('scripts/homebrew-tap.mjs render --out tap ')
     // The job never passes one tag, so a run that starts late cannot move the tap back.
     expect(JSON.stringify(workflow)).not.toContain('releases/tags/')
-    expect(workflow.on.workflow_call?.inputs).toBeUndefined()
+    expect(workflow.on.workflow_call.inputs).toEqual({
+      timeout_minutes: expect.objectContaining({ type: 'number', required: false }),
+    })
   })
 
   it('gives the deploy key to the tap checkout only, and keeps no credential of this repository', () => {
@@ -588,6 +590,7 @@ describe('the workflow that updates the tap', () => {
       needs: publisher,
       if: condition,
       uses: './.github/workflows/update-homebrew-tap.yaml',
+      ...(file === 'ci.yaml' ? { with: { timeout_minutes: 30 } } : {}),
       permissions: { contents: 'read' },
       // A secret of an environment does not reach a called workflow without this.
       secrets: 'inherit',

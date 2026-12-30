@@ -382,7 +382,7 @@ func main() {
   })
 
   const core = ['./cmd/leapmux', './internal/worker/browser']
-  const slow = ['./internal/worker/service', './internal/cli/control/cmd', './internal/worker/gitutil']
+  const slow = ['./internal/worker/service', './internal/cli/control/cmd', './internal/worker/gitutil', './internal/worker/development']
   const other = ['.', './alpha']
   const packages = [...core, ...slow, ...other]
 
