@@ -400,6 +400,10 @@ async function expectAnswerRow(page: Page, entry: Locator): Promise<void> {
   }
 }
 
+// For a single output file Claude includes the absolute blocked_path,
+// which can fill the sidebar. Use two short lines with separate files.
+const shortCommand = 'printf approved > approved.txt\nprintf ok > check.txt'
+
 test('answers and snoozes the prompts of agents whose tabs are not open, and keeps the chat where it is', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   void authenticatedWorkspace
   const { hubUrl, adminToken } = leapmuxServer
@@ -416,9 +420,9 @@ test('answers and snoozes the prompts of agents whose tabs are not open, and kee
     await expect.poll(() => chatScrollContainer(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(200)
     const position = await chatScrollTop(page)
 
-    const once = await askInBackground(leapmuxServer, cli, modelScript, 'Allows once')
+    const once = await askInBackground(leapmuxServer, cli, modelScript, 'Allows once', shortCommand)
     const first = attentionEntry(page, once.agentId)
-    await expect(first.getByTestId('needs-attention-subject')).toHaveText('printf approved > approved.txt')
+    await expect(first.getByTestId('needs-attention-subject')).toHaveText(shortCommand)
     await modelScript.queue({ text: 'Done once.' })
     await first.getByRole('button', { name: 'Allow', exact: true }).click()
     await modelScript.waitForSteps()
@@ -427,7 +431,7 @@ test('answers and snoozes the prompts of agents whose tabs are not open, and kee
     expect(await chatScrollTop(page)).toBe(position)
 
     // The browser never showed this agent, so it reads the options of the agent for the menu.
-    const smart = await askInBackground(leapmuxServer, cli, modelScript, 'Allows with Smart')
+    const smart = await askInBackground(leapmuxServer, cli, modelScript, 'Allows with Smart', shortCommand)
     const second = attentionEntry(page, smart.agentId)
     await second.getByRole('button', { name: 'More Ways to Allow' }).click()
     const allowMenu = second.getByTestId('needs-attention-allow-menu')
@@ -657,7 +661,11 @@ test('shows the change of a file before its approval, on the desktop and on the 
     })
     await attentionEntry(page, unknown.agentId).getByRole('button', { name: /^Review: / }).click()
     await expect(dialog.getByTestId('prompt-review-unknown')).toContainText('LeapMux does not know what this tool does with the file.')
-    await expect(dialog.getByRole('group', { name: 'Arguments' })).toHaveText('{"mode": "compact"}')
+    expect(JSON.parse((await dialog.getByRole('group', { name: 'Arguments' }).textContent())!)).toEqual({
+      mode: 'compact',
+      mcp_server: { name: 'permission_probe', source: 'project' },
+      server_policy_ask_only: true,
+    })
     await dialog.getByRole('button', { name: 'Open Chat' }).focus()
     // The second press without a release is a repeat of the first one.
     await page.keyboard.down('Enter')
@@ -885,7 +893,7 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
   try {
     const long = await open('OAuth PKCE for the mobile sign-in')
     const short = await open('Docs')
-    const asked = await askInBackground(leapmuxServer, cli, modelScript, 'Long command')
+    const asked = await askInBackground(leapmuxServer, cli, modelScript, 'Long command', shortCommand)
     await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
 
     const entry = attentionEntry(page, asked.agentId)
@@ -907,7 +915,9 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
       const title = element.querySelector<HTMLElement>('[data-testid="workspace-title"]')!
       const place = element.querySelector<HTMLElement>('[data-testid="workspace-place"]')!
       const line = title.getBoundingClientRect()
-      return { cut: title.scrollWidth > title.clientWidth, placeShows: place.getBoundingClientRect().top < line.bottom - 2, line: line.width, box: title.parentElement!.getBoundingClientRect().width }
+      // The title's immediate parent uses display: contents. The place
+      // sits directly in the flex row that gives the title its width.
+      return { cut: title.scrollWidth > title.clientWidth, placeShows: place.getBoundingClientRect().top < line.bottom - 2, line: line.width, box: place.parentElement!.getBoundingClientRect().width }
     })
     await expect(row(short).getByTestId('workspace-place')).toHaveText(/fix\/token-refresh-race/)
     expect(await widths(short)).toMatchObject({ cut: false, placeShows: true })

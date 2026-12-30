@@ -86,7 +86,7 @@ func (claudeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 // claudePermissionKnownFields are the routine envelope members of a Claude can_use_tool request
 // that the prompt already renders or that carry no security meaning for the user.
 var claudePermissionKnownFields = []string{
-	"subtype", "tool_name", "input", "tool_use_id", "decision_reason",
+	"subtype", "tool_name", "input", "tool_use_id", "decision_reason", "decision_reason_type",
 	"permission_suggestions", "display_name", "title", "description", "agent_id",
 }
 

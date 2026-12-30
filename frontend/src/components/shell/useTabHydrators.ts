@@ -50,12 +50,10 @@ export interface UseTabHydratorsOpts {
    * Restores exhausted retry budgets when a worker returns online.
    */
   onlineWorkerIds?: () => ReadonlySet<string>
-  /**
-   * Whether something on the screen needs the option catalog of an agent: its
-   * composer, or an entry of the sidebar that offers its permission presets.
-   * When provided, lazy `optionGroups` loading runs only for these agents.
-   */
+  /** An on-screen agent receives its catalog through the chat replay first. */
   needsOptionCatalog?: (tab: AgentTab) => boolean
+  /** The sidebar and review dialog also offer presets for agents off screen. */
+  needsPermissionPresets?: (tab: AgentTab) => boolean
   /**
    * In-flight settings axes for an agent, so a lazy `ListAgents` reply cannot
    * overwrite an optimistic edit the user made while the reply was in flight.
@@ -111,8 +109,13 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
   function catalogRead(tab: Tab): CatalogRead | undefined {
     if (tab.type !== TabType.AGENT || !tab.workerId || opts.metadata.get(tab.id)?.optionGroups !== undefined)
       return undefined
-    const replayId = opts.catalogFallbackReplayId(tab.id, tab.workerId)
-    if (replayId === undefined || resolvedCatalogs[tabCatalogKey(tab)] === replayId || opts.needsOptionCatalog?.(tab) === false)
+    // A background tab has no chat replay to report a missing catalog.
+    // Zero identifies that read. A real replay supersedes it on activation.
+    const background = opts.needsOptionCatalog?.(tab) === false
+    if (background && !opts.needsPermissionPresets?.(tab))
+      return undefined
+    const replayId = background ? 0n : opts.catalogFallbackReplayId(tab.id, tab.workerId)
+    if (replayId === undefined || resolvedCatalogs[tabCatalogKey(tab)] === replayId)
       return undefined
     return { tab, replayId }
   }

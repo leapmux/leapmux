@@ -206,9 +206,18 @@ func TestAnswerControlRequest_AnElicitationAnswersWithItsActionAndContent(t *tes
 	assert.JSONEq(t, `{"type":"control_response","response":{"subtype":"success","request_id":"req-1","response":{"action":"decline"}}}`, string(got.Content))
 }
 
+func TestReadControlRequest_DecisionReasonTypeIsNotAToolArgument(t *testing.T) {
+	t.Parallel()
+	payload := []byte(`{"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"printf one\nprintf two\nprintf three"},"decision_reason_type":"subcommandResults"}}`)
+	permission := agenttest.ControlPromptOf(claudeProvider{}, payload).GetPermission()
+	require.NotNil(t, permission)
+	assert.Equal(t, "printf one\nprintf two\nprintf three", permission.GetCommand())
+	assert.Nil(t, permission.GetCall())
+}
+
 func TestReadControlRequest_SurfacesDecisionReasonAndUnknownRequestFields(t *testing.T) {
 	t.Parallel()
-	bashPayload := []byte(`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cat /etc/shadow"},"decision_reason":"Path is outside the working directory.","blocked_path":"/etc/shadow","tool_use_id":"tu-1"}}`)
+	bashPayload := []byte(`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cat /etc/shadow"},"decision_reason":"Path is outside the working directory.","decision_reason_type":"classifier","blocked_path":"/etc/shadow","tool_use_id":"tu-1"}}`)
 	bash := agenttest.ControlPromptOf(claudeProvider{}, bashPayload).GetPermission()
 	require.NotNil(t, bash)
 	assert.Equal(t, "Path is outside the working directory.", bash.GetReason())

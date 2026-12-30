@@ -107,6 +107,7 @@ interface MountOpts {
   catalogFallbackReplayId?: () => bigint | undefined
   onlineWorkerIds?: () => ReadonlySet<string>
   needsOptionCatalog?: (tab: { id: string }) => boolean
+  needsPermissionPresets?: (tab: { id: string }) => boolean
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
 }
 
@@ -128,6 +129,9 @@ function mount(opts: MountOpts = {}) {
         : {}),
       ...(opts.needsOptionCatalog
         ? { needsOptionCatalog: opts.needsOptionCatalog }
+        : {}),
+      ...(opts.needsPermissionPresets
+        ? { needsPermissionPresets: opts.needsPermissionPresets }
         : {}),
       ...(opts.settingsPendingAxes
         ? { settingsPendingAxes: opts.settingsPendingAxes }
@@ -313,7 +317,9 @@ describe('useTabHydrators', () => {
     it('loads the catalog of an agent whose permission prompt waits in the sidebar, without a visible composer', async () => {
       const controlStore = createControlStore()
       const { harness, stores } = mount({
-        needsOptionCatalog: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
+        catalogFallbackReplayId: () => undefined,
+        needsOptionCatalog: () => false,
+        needsPermissionPresets: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
       })
       for (const [index, id] of ['a-prompt', 'a-independent', 'a-quiet'].entries())
         addTestTab({ type: TabType.AGENT, id, tileId: harness.rootTileId, position: String(index), workerId: 'w1' })
@@ -335,6 +341,25 @@ describe('useTabHydrators', () => {
       expect(mockListAgents).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: ['a-prompt'] })
       expect(stores.view.getAgentTab('a-prompt')?.optionGroups).toHaveLength(2)
       expect(stores.view.getAgentTab('a-quiet')?.optionGroups).toBeUndefined()
+    })
+
+    it('ignores a late sidebar catalog after the agent becomes visible', async () => {
+      const [visible, setVisible] = createSignal(false)
+      const { harness, stores } = mount({
+        catalogFallbackReplayId: () => undefined,
+        needsOptionCatalog: visible,
+        needsPermissionPresets: () => true,
+      })
+      const pending = deferred<ListAgentsResponse>()
+      mockListAgents.mockReturnValueOnce(pending.promise)
+      addTestTab({ type: TabType.AGENT, id: 'background', workerId: 'w1', tileId: harness.rootTileId })
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+      setVisible(true)
+      pending.resolve(listAgentsResp([agentInfo('background')]))
+      await settle()
+      expect(stores.metadata.get('background')?.optionGroups).toBeUndefined()
+      expect(mockListAgents).toHaveBeenCalledOnce()
     })
 
     it('hydrates when metadata account is composed around the raw Hub user ID', async () => {

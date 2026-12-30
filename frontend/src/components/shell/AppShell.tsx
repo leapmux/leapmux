@@ -768,11 +768,8 @@ export const AppShell: Component = () => {
     view: tabView,
     metadata: tabMetadata,
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
-    // An entry of the sidebar offers the permission presets of its agent, whose tab is often not
-    // on the screen. A prompt below the preview of the list counts also: one call reads all agents
-    // of a Worker, and the menu is then complete when the list expands.
-    needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile)
-      || controlStore.getRequests(tab.id).some(takesPermissionPreset),
+    needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile),
+    needsPermissionPresets: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
