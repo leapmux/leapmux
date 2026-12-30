@@ -3738,6 +3738,47 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
   expect(startActions.onNewAgentAt).not.toHaveBeenCalled()
 })
 
+it('reads the current Worker status when a pinned folder scrolls back into view', () => {
+  const [online, setOnline] = createSignal(true)
+  const scroller = document.createElement('div')
+  Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+  const pins = {
+    forWorkspace: () => [{ workerId: 'w1', pinId: 'pin', path: '/docs', state: 'ready' }],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        largeSection
+        scroller={() => scroller}
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        isWorkerKnownOnline={online}
+        startActions={stubWorkspaceStartActions()}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const tree = screen.getByTestId('workspace-tab-tree')
+  const launch = () => within(tree).queryByRole('button', { name: 'New Tab Here' })
+  expect(launch()).toBeEnabled()
+  let top = 1000
+  tree.getBoundingClientRect = () => new DOMRect(0, top, 320, 28)
+  measureRowWindows(scroller)
+  expect(within(tree).queryByTestId('tab-tree-directory-group')).not.toBeInTheDocument()
+  setOnline(false)
+  top = 0
+  measureRowWindows(scroller)
+  expect(within(tree).getByText('Offline')).toBeVisible()
+  expect(launch()).not.toBeInTheDocument()
+  setOnline(true)
+  expect(within(tree).queryByText('Offline')).not.toBeInTheDocument()
+  expect(launch()).toBeEnabled()
+})
+
 it('targets each checkout and folder action with its own Worker and pin', () => {
   const [offlineWorker, setOfflineWorker] = createSignal<string>()
   const checkout = {

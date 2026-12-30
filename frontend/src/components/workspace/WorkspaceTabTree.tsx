@@ -821,10 +821,8 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
 
 const PlaceRowShell: Component<{
   description?: string
-  pinned?: boolean | undefined
   start?: (() => void) | undefined
-  placeKey: string
-  nodes: readonly TabNode[]
+  place: PlaceGroup
   testId: string
   onRowEl?: (el: HTMLElement) => void
   icon: JSX.Element
@@ -835,11 +833,11 @@ const PlaceRowShell: Component<{
   const sel = useRowSelection()
   // Reading the JSX prop twice creates two menus that both listen on the row.
   const rowActions = children(() => props.actions)
-  const expandable = createMemo(() => props.nodes.length > 0)
+  const expandable = createMemo(() => props.place.nodes.length > 0)
   const [row, setRow] = createSignal<HTMLElement>()
   const dragDrop = useDragDropContext()
   const tabDrag = useOptionalTabDrag()
-  const dropId = () => `${SIDEBAR_TOP_LEVEL_PREFIX}${sel.workspaceId()}:${props.placeKey}`
+  const dropId = () => `${SIDEBAR_TOP_LEVEL_PREFIX}${sel.workspaceId()}:${props.place.key}`
   if (dragDrop) {
     // solid-dnd reads the element once on mount. Create and attach the
     // droppable together after the row ref runs, with the same owner lifetime.
@@ -849,17 +847,27 @@ const PlaceRowShell: Component<{
         createDroppable(dropId())(el)
     })
   }
-  const containsCurrent = () => sel.currentAncestor() === props.placeKey
+  const containsCurrent = () => sel.currentAncestor() === props.place.key
   const actions = useBranchActions()
-  const workerOffline = createMemo(() => !!props.scopeWorkerId && actions.isWorkerKnownOnline?.(props.scopeWorkerId) === false)
-  const showOffline = () => props.pinned && workerOffline()
+  const location = () => {
+    const place = props.place
+    return place.kind === 'checkout' || place.kind === 'directory' || place.kind === 'unavailable'
+      ? place
+      : undefined
+  }
+  const pinned = () => !!location()?.pinIds?.length
+  const workerOffline = createMemo(() => {
+    const workerId = location()?.workerId
+    return !!workerId && actions.isWorkerKnownOnline?.(workerId) === false
+  })
+  const showOffline = () => pinned() && workerOffline()
   const hasStart = () => !sel.archived() && !workerOffline() && Boolean(props.start)
   // Read `sel.isCollapsed` first so an expanded group never subscribes to its
   // children's per-tab notification signals.
   const hasRolledUpNotification = createMemo(() =>
-    sel.isCollapsed(props.placeKey) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.nodes))),
+    sel.isCollapsed(props.place.key) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.place.nodes))),
   )
-  createEffect(on(() => sel.isCollapsed(props.placeKey), (collapsed) => {
+  createEffect(on(() => sel.isCollapsed(props.place.key), (collapsed) => {
     const el = row()
     if (collapsed && !sel.windowed() && el?.nextElementSibling?.contains(document.activeElement))
       el.querySelector<HTMLElement>('[data-disclosure]')?.focus()
@@ -878,12 +886,12 @@ const PlaceRowShell: Component<{
           [rowWithRestingClusterAction]: hasRolledUpNotification() && hasStart(),
           [rowWithRestingAction]: hasRolledUpNotification() && !hasStart(),
         }}
-        data-place={props.placeKey}
+        data-place={props.place.key}
         data-contains-current={containsCurrent() || undefined}
-        tabIndex={!expandable() && props.pinned && props.onRowEl
+        tabIndex={!expandable() && pinned() && props.onRowEl
           ? 0
           : undefined}
-        onClick={() => expandable() && sel.toggleCollapsed(props.placeKey)}
+        onClick={() => expandable() && sel.toggleCollapsed(props.place.key)}
         onKeyDown={(e) => {
           if (e.shiftKey && e.key === 'F10') {
             e.preventDefault()
@@ -899,7 +907,7 @@ const PlaceRowShell: Component<{
           <button
             type="button"
             class={css.childDisclosure}
-            aria-expanded={!sel.isCollapsed(props.placeKey)}
+            aria-expanded={!sel.isCollapsed(props.place.key)}
             data-disclosure=""
             aria-label="Toggle Group"
             aria-description={containsCurrent()
@@ -907,12 +915,12 @@ const PlaceRowShell: Component<{
               : undefined}
             onClick={(e) => {
               e.stopPropagation()
-              sel.toggleCollapsed(props.placeKey)
+              sel.toggleCollapsed(props.place.key)
             }}
           >
             <ChevronRight
               size={14}
-              class={`${shared.chevron} ${!sel.isCollapsed(props.placeKey)
+              class={`${shared.chevron} ${!sel.isCollapsed(props.place.key)
                 ? shared.chevronExpanded
                 : ''}`}
             />
@@ -920,7 +928,7 @@ const PlaceRowShell: Component<{
         </Show>
         {props.icon}
         {props.label}
-        <Show when={props.pinned}>
+        <Show when={pinned()}>
           <Tooltip text="Pinned">
             <PinnedMarker class={css.pin} />
           </Tooltip>
@@ -982,9 +990,7 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
 
   return (
     <PlaceRowShell
-      placeKey={props.place().key}
-      nodes={props.place().nodes}
-      pinned={!!props.place().pinIds?.length}
+      place={props.place()}
       start={actions.startActions
         ? () => actions.startActions?.onNewAgentAt({
             workspaceId: sel.workspaceId(),
@@ -1068,9 +1074,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
 
   return (
     <PlaceRowShell
-      placeKey={props.place().key}
-      nodes={props.place().nodes}
-      pinned={!!props.place().pinIds?.length}
+      place={props.place()}
       start={folderActions()?.onNewAgentAdvanced}
       testId="tab-tree-directory-group"
       onRowEl={setRowEl}
@@ -1124,9 +1128,7 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
   )
   return (
     <PlaceRowShell
-      pinned
-      placeKey={props.place().key}
-      nodes={props.place().nodes}
+      place={props.place()}
       testId="tab-tree-unavailable-pin"
       description={description()}
       onRowEl={setRowEl}
@@ -1170,8 +1172,7 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
 
   return (
     <PlaceRowShell
-      placeKey={props.place().key}
-      nodes={props.place().nodes}
+      place={props.place()}
       testId="tab-tree-viewers-group"
       onRowEl={setRowEl}
       icon={<PanelTop size={14} class={css.groupIcon} />}
@@ -1263,8 +1264,7 @@ const PendingPlaceRow: Component<{
 
   return (
     <PlaceRowShell
-      placeKey={props.place().key}
-      nodes={props.place().nodes}
+      place={props.place()}
       testId="tab-tree-pending-group"
       icon={(
         <span class={entityRefStyles.iconPair}>
@@ -1645,8 +1645,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       </Match>
       <Match when={place().kind === 'scratch'}>
         <PlaceRowShell
-          placeKey={place().key}
-          nodes={place().nodes}
+          place={place()}
           testId="tab-tree-scratch-group"
           icon={<CheckoutRefIcons kind="folder" workerId={(place() as ScratchPlace).workerId} size="sm" />}
           label={<span class={css.tabLabel}>{place().displayLabel}</span>}
