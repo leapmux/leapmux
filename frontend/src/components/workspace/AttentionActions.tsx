@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
 import type { AttentionQueueActions, TabAttentionItem } from './attentionQueue'
 import type { AttentionRow } from './attentionRow'
 import type { ControlRequest } from '~/stores/control.store'
@@ -23,6 +23,7 @@ export interface AttentionActionsProps {
   row: AttentionRow
   actions: AttentionQueueActions
   place?: HTMLElement | undefined
+  jumpToTab?: JSX.Element
 }
 
 /** What a prompt of an agent asks, and the answers that need no look at the chat. */
@@ -84,9 +85,10 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
         <Show when={(props.item.tab.attentionSeq ?? 0n) > 0n}>
           <AttentionSnooze row={props.row} onSnooze={until => props.actions.snooze(props.item, until)} />
         </Show>
-        <Show when={permissionOf(props.request)}>
+        <Show when={permissionOf(props.request)} fallback={props.jumpToTab}>
           <div class={css.answers}>
             <AttentionButton id="deny" row={props.row} label={answers.denyLabel()} hint={answers.denyHint()} class={answers.denyHint() && css.longAction} refusal={answers.deny().refusal} look="danger" onPress={button => answers.send(button, 'deny')} />
+            {props.jumpToTab}
             <AttentionAllow
               row={props.row}
               label="Allow"

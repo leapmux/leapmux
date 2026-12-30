@@ -2,6 +2,7 @@ package service
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -9,8 +10,11 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -54,6 +58,51 @@ func diffLayout(before, after *leapmuxv1.LayoutStateSnapshot) *leapmuxv1.LayoutR
 	records.RemovedTabIds = removed
 	records.Groups = groupLayoutTabs(tabs)
 	return records
+}
+
+// Report replacements only when the subscriber could see the retired tab in
+// its previous snapshot and can see the live successor in the next snapshot.
+func replacedLayoutTabs(ctx context.Context, ls store.LayoutStore, owner userid.UserID, before, after *leapmuxv1.LayoutStateSnapshot) ([]*leapmuxv1.LayoutTabChange, error) {
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	live := make(map[string]*leapmuxv1.LayoutTabRecord, len(after.Tabs))
+	for _, row := range after.Tabs {
+		live[row.GetTab().GetTabId()] = row
+	}
+	var changes []*leapmuxv1.LayoutTabChange
+	for _, row := range before.Tabs {
+		tab := row.GetTab()
+		if tab.GetTabType() != agent || row.GetNativeRootAgentId() != "" || live[tab.GetTabId()] != nil {
+			continue
+		}
+		tabID := tab.GetTabId()
+		// A notification can observe several committed replacements at once.
+		for range 16 {
+			link, err := ls.GetTabReplacement(ctx, owner, tabID)
+			if errors.Is(err, store.ErrNotFound) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			if link.WorkerID != row.WorkerId {
+				break
+			}
+			tabID = link.NewTabID
+			successor := live[tabID]
+			if successor == nil {
+				continue
+			}
+			if successor.GetTab().GetTabType() == agent && successor.GetNativeRootAgentId() == "" && successor.WorkerId == row.WorkerId {
+				fact := layout.TabClosedFact(store.LayoutTab{
+					TabID: tab.GetTabId(), TabType: agent, WorkspaceID: row.WorkspaceId, TileID: row.TileId, WorkerID: row.WorkerId,
+				}).GetTab()
+				fact.ReplacementTab = successor.GetTab()
+				changes = append(changes, fact)
+			}
+			break
+		}
+	}
+	return changes, nil
 }
 
 // The slice belongs to diffLayout. Its records still belong to the SQL snapshot.

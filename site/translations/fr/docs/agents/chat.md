@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
+source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -24,7 +24,7 @@ Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [F
 
 Saisissez `/btw <question>` dans le composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La réponse s’affiche au fur et à mesure dans un panneau au-dessus du composer, pendant que l’agent poursuit son tour. Cliquez sur **Copy** pour copier la réponse, sur **Insert into Draft** pour l’ajouter au brouillon en cours ou sur **Dismiss** pour fermer le panneau.
 
-Le Worker démarre une session distincte en lecture seule. La question et la réponse restent en dehors de l’historique de la discussion et de la file d’attente des messages. Pour l’instant, le Worker permet de poser des questions en parallèle avec Claude Code 2.1.358 ou version ultérieure si l’environnement du Worker fournit `ANTHROPIC_API_KEY` ou `ANTHROPIC_AUTH_TOKEN`.
+Le Worker démarre une session distincte en lecture seule. La question et la réponse restent en dehors de l’historique de la discussion et de la file d’attente des messages. Le Worker permet de poser des questions en parallèle avec Claude Code 2.1.358 si l’environnement du Worker fournit `ANTHROPIC_API_KEY` ou `ANTHROPIC_AUTH_TOKEN` et si Claude Code confirme les paramètres de lecture seule.
 
 {{< screenshot src="side-question" alt="Panneau de question en parallèle au-dessus du composer, avec une réponse affichée au fur et à mesure et les boutons Copy, Insert into Draft et Dismiss." >}}
 

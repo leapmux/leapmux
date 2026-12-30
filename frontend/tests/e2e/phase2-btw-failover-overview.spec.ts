@@ -1,12 +1,17 @@
+import type { CLIConfigDir } from './helpers/cli'
 import type { AgentWorkspace } from './helpers/workspace'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { captureFailoverMedia, captureOverviewMedia, capturePhase2, captureSideQuestionMedia } from '../../scripts/site-media/phase2'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { currentNativeAgent } from './helpers/nativeScenario'
+import { bashToolCall } from './helpers/providerToolCalls'
 import { gitRepositoryWorkingDir } from './helpers/providerWorkingDir'
-import { activeWorkspaceId, assistantBubbles, PLATFORM_MOD, sendMessage, tabById, waitForAgentIdle } from './helpers/ui'
+import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
+import { quotePosixShellArgument } from './helpers/shellArguments'
+import { activeWorkspaceId, answerControl, assistantBubbles, chooseSettingsOption, composerEditor, controlButton, PLATFORM_MOD, sendMessage, tabById, userBubbles, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from './helpers/ui'
 import { authenticatedAgentWorkspace } from './helpers/workspace'
 
 test.use({ deviceScaleFactor: 2 })
@@ -19,37 +24,67 @@ const failoverTest = test.extend<{ failoverWorkspace: AgentWorkspace }>({
   failoverWorkspace: authenticatedAgentWorkspace({ provider: AgentProvider.CODEX, prefix: 'failover', workingDir: gitRepositoryWorkingDir }),
 })
 
+interface QueueSnapshot {
+  paused: boolean
+  items: Array<{ text: string, state: string }>
+}
+
+async function transcript(cli: CLIConfigDir, agentId: string) {
+  const response = await runCLI(cli, ['agent', 'messages', agentId, '--raw']) as { messages: { seq: number }[] }
+  return response.messages
+}
+
 sideQuestionTest('answers side questions without changing the live transcript or waiting for the running turn', async ({ page, modelScript, sideQuestionWorkspace, leapmuxServer }) => {
   const { id } = await currentNativeAgent({ page, leapmuxServer })
   expect(await activeWorkspaceId(page)).toBe(sideQuestionWorkspace.workspaceId)
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const gate = 'phase2-hold-main-turn'
+  const cliGate = 'phase2-hold-side-question-completion'
+  const firstText = 'The live agent owns the queue.'
   const mainPrompt = modelScript.prompt('Continue the existing turn when released.')
   const uiQuestion = 'What does the invoice retry test cover?'
   const cliQuestion = modelScript.prompt('Which queue owns the input?')
   await modelScript.queue(
     { text: 'The main turn finished.', gate },
-    { text: 'It covers a concurrent retry and an unchanged invoice ID.' },
-    { text: 'The live agent owns the queue.' },
+    { text: 'It covers a concurrent call to `retryInvoice()`.\n\nThe invoice ID stays the same.' },
+    {
+      text: `${firstText} The side process only reads it.`,
+      stream: { chunkChars: firstText.length, delayMs: 0, gates: [{ afterChunk: 1, name: cliGate }] },
+    },
   )
 
   await sendMessage(page, mainPrompt)
   await modelScript.waitForGate(gate)
   try {
-    const before = await assistantBubbles(page).count()
+    const before = await transcript(cli, id)
+    expect(before.length).toBeGreaterThan(0)
     await sendMessage(page, `/btw ${uiQuestion}`)
     const answer = page.getByTestId('side-question-answer')
-    await expect(answer).toHaveText('It covers a concurrent retry and an unchanged invoice ID.')
+    await expect(answer.locator('p')).toHaveText(['It covers a concurrent call to retryInvoice().', 'The invoice ID stays the same.'])
+    await expect(answer.locator('code')).toHaveText('retryInvoice()')
     await expect(page.getByTestId('side-question-popover').getByRole('status')).toContainText('Answered by')
-    await expect(assistantBubbles(page)).toHaveCount(before)
+    expect(await transcript(cli, id)).toEqual(before)
     const panel = page.getByTestId('agent-editor-panel')
     await capturePhase2(panel, 'composer-and-side-question')
     await captureSideQuestionMedia(page, panel)
     await page.getByTestId('side-question-popover').getByRole('button', { name: 'Dismiss' }).click()
 
-    const output = await runCLIText(cli, ['agent', 'btw', id, cliQuestion])
-    expect(output.stdout).toContain('The live agent owns the queue.')
-    await expect(assistantBubbles(page)).toHaveCount(before)
+    const command = spawnCLILive(cli, ['agent', 'btw', id, cliQuestion])
+    try {
+      await modelScript.waitForGate(cliGate)
+      await expect.poll(command.stdout, { message: 'The side question writes stdout while the final model chunk is held.' }).toBe(firstText)
+      expect(command.child.exitCode).toBeNull()
+      expect(command.child.signalCode).toBeNull()
+      await modelScript.releaseGate(cliGate)
+      const finished = await command.finished
+      expect(finished.code, command.diagnostic()).toBe(0)
+      expect(command.stdout()).toBe(`${firstText} The side process only reads it.\n`)
+      expect(await transcript(cli, id)).toEqual(before)
+    }
+    finally {
+      await modelScript.releaseGateIfHeld(cliGate)
+      await command.stop()
+    }
   }
   finally {
     await modelScript.releaseGateIfHeld(gate)
@@ -57,15 +92,61 @@ sideQuestionTest('answers side questions without changing the live transcript or
   await expect(assistantBubbles(page).filter({ hasText: 'The main turn finished.' })).toHaveCount(1)
 })
 
+sideQuestionTest('closes Overview with Escape while an empty composer has a permission prompt', async ({ page, modelScript, sideQuestionWorkspace }) => {
+  expect(await activeWorkspaceId(page)).toBe(sideQuestionWorkspace.workspaceId)
+  await chooseSettingsOption(page, 'permissionMode-default')
+  await waitForSettingsIdle(page)
+  const probe = quotePosixShellArgument(join(sideQuestionWorkspace.workingDir, 'overview-probe.txt'))
+  await modelScript.queue({ toolCalls: [bashToolCall(AgentProvider.CLAUDE_CODE, 'phase2-overview-permission', `printf OVERVIEW_PERMISSION > ${probe}`)] }, {
+    text: 'The permission probe ended.',
+  })
+  await sendMessage(page, modelScript.prompt('Ask for permission to run the Overview probe.'))
+  const banner = await waitForControlBanner(page)
+  const composer = composerEditor(page)
+  await expect(composer).toHaveText('')
+  await composer.focus()
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+m`)
+  const overview = page.getByTestId('overview-overlay')
+  await expect(overview.getByRole('button', { name: 'Close Overview' })).toBeFocused()
+  await expect(composer.locator('xpath=ancestor::*[@inert][1]')).toHaveCount(1)
+  await expect(overview.getByRole('button', { name: 'Jump to Tab' })).toBeVisible()
+  await capturePhase2(overview, 'overview-permission')
+  await page.keyboard.press('Escape')
+  await expect(overview).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(banner).toBeVisible()
+  await expect(controlButton(page, 'allow')).toBeVisible()
+  await expect(composer).toHaveText('')
+  await answerControl(page, 'deny')
+  await waitForAgentIdle(page)
+})
+
 failoverTest('replaces a failed agent in its tile and opens Overview and the filtered Digest', async ({ page, modelScript, failoverWorkspace, leapmuxServer }) => {
   const { id: source } = await currentNativeAgent({ page, leapmuxServer })
   const { workspaceId, workingDir } = failoverWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const workspaceTitle = 'Billing API'
+  const tabTitle = 'Review the invoice retry'
+  const digestTitle = `${workspaceTitle} · ${tabTitle}`
   const failure = modelScript.prompt('Exercise the provider failure path.')
   const handoff = modelScript.prompt('Continue the review with the replacement.')
-  await runCLI(cli, ['tab', 'rename', source, 'Review the invoice retry'])
+  await runCLI(cli, ['workspace', 'rename', workspaceId, workspaceTitle])
+  await runCLI(cli, ['tab', 'rename', source, tabTitle])
   const before = await runCLI(cli, ['tab', 'get', source]) as { tile_id: string }
   expect(before.tile_id).toBeTruthy()
+
+  const historicalPrompt = 'Record the first invoice retry decision.'
+  const historicalAnswer = 'Start with `retryInvoice()`.'
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: historicalPrompt, answer: historicalAnswer })
+  await expect(assistantBubbles(page).locator('code')).toHaveText('retryInvoice()')
+  const lastFirstTurnSeq = (await transcript(cli, source)).at(-1)!.seq
+  let startOfLatestPage = 0
+  for (let turn = 1; turn <= 20 && startOfLatestPage <= lastFirstTurnSeq; turn++) {
+    await sendScriptedTurn(page, modelScript, { prompt: `Check invoice scenario ${turn}.`, answer: 'Checked the invoice scenario.' })
+    startOfLatestPage = (await transcript(cli, source))[0]!.seq
+  }
+  expect(startOfLatestPage).toBeGreaterThan(lastFirstTurnSeq)
 
   const failedStep = await modelScript.queue({ error: { status: 400, message: 'The fixture turn failed.', code: 'context_length_exceeded' } })
   await sendMessage(page, failure)
@@ -73,16 +154,31 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   const banner = page.getByTestId('failed-turn-failover-banner')
   await expect(banner).toBeVisible()
   await capturePhase2(banner, 'failed-turn-failover-banner')
+  await tabById(page, source).click({ button: 'right' })
+  const tabMenu = page.locator('[data-testid="tab-bar-tab-menu"]:popover-open')
+  await expect(tabMenu.getByRole('menuitem', { name: 'Failover to Another Provider…' })).toBeVisible()
+  await capturePhase2(tabMenu, 'tab-context-menu')
+  await page.keyboard.press('Escape')
 
   await runCLI(cli, ['agent', 'queue', 'pause', source])
-  await runCLI(cli, ['agent', 'send', source, modelScript.prompt('Check the staged patch.')])
+  const queuedPrompt = 'Check the staged patch.'
+  await runCLI(cli, ['agent', 'send', source, modelScript.prompt(queuedPrompt)])
 
+  const desktopViewport = page.viewportSize()
+  if (desktopViewport)
+    await page.setViewportSize({ ...desktopViewport, height: Math.max(desktopViewport.height, 1000) })
   await banner.getByRole('button', { name: 'Failover…' }).click()
   const dialog = page.getByTestId('failover-agent-dialog')
   await expect(dialog.getByRole('button', { name: 'Fail Over' })).toBeEnabled()
+  const notice = dialog.getByRole('status').filter({ hasText: 'LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous provider session stay with that attempt.' })
+  await expect(notice).toBeInViewport({ ratio: 1 })
+  await expect.poll(async () => {
+    const [noticeBox, footerBox] = await Promise.all([notice.boundingBox(), dialog.locator('footer').boundingBox()])
+    return noticeBox !== null && footerBox !== null && noticeBox.y + noticeBox.height <= footerBox.y
+  }).toBe(true)
+  await expect(dialog.getByRole('button', { name: 'Fail Over' })).toBeInViewport({ ratio: 1 })
   await capturePhase2(dialog, 'failover-agent-dialog')
   await captureFailoverMedia(page, dialog)
-  const desktopViewport = page.viewportSize()
   if (desktopViewport) {
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(dialog.getByRole('button', { name: 'Fail Over' })).toBeInViewport()
@@ -106,32 +202,58 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await expect(info.getByTestId('previous-agent-attempt')).toBeVisible()
   await capturePhase2(info, 'agent-info-attempt')
   await info.getByTestId('previous-agent-attempt').click()
-  await expect(page.getByTestId('previous-attempt-dialog')).toBeVisible()
+  const history = page.getByTestId('previous-attempt-dialog')
+  await expect(history).toBeVisible()
+  const latestPrompt = history.getByText('Exercise the provider failure path.', { exact: false }).first()
+  await expect(latestPrompt).toBeVisible()
+  const firstPrompt = history.getByText(historicalPrompt, { exact: false }).first()
+  await expect(firstPrompt).toHaveCount(0)
+  const older = history.getByRole('button', { name: 'Load Earlier Messages' })
+  await older.click()
+  await expect(older).toHaveCount(0)
+  await history.getByTestId('previous-attempt-transcript').locator('[data-chat-scroll-container]').press('Home')
+  await expect(firstPrompt).toBeVisible()
+  await expect(history.locator('code')).toHaveText('retryInvoice()')
+  await expect(history.locator('[data-chat-input]')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await expect(page.getByTestId('previous-attempt-dialog')).toHaveCount(0)
+  await expect(history).toHaveCount(0)
 
   await waitForAgentIdle(page)
-  const other = await runCLI(cli, ['workspace', 'create', 'Separate Digest Workspace']) as { id: string }
+  const otherWorkspaceTitle = 'Developer docs'
+  const otherTabTitle = 'Check the release notes'
+  const otherWorkingTitle = `${otherWorkspaceTitle} · ${otherTabTitle}`
+  const other = await runCLI(cli, ['workspace', 'create', otherWorkspaceTitle]) as { id: string }
   expect(other.id).toBeTruthy()
-  const otherAgent = await runCLI(cli, ['agent', 'open', '--workspace', other.id, '--provider', 'codex', '--dir', workingDir, '--title', 'Separate Digest Agent']) as { id: string }
+  const otherAgent = await runCLI(cli, ['agent', 'open', '--workspace', other.id, '--provider', 'codex', '--dir', workingDir, '--title', otherTabTitle]) as { id: string }
   const gate = 'phase2-overview-working'
   await modelScript.queue({ text: 'The other workspace finished.', gate })
   await runCLI(cli, ['agent', 'send', otherAgent.id, modelScript.prompt('Summarize the separate workspace.')])
   await modelScript.waitForGate(gate)
   const overview = page.getByTestId('overview-overlay')
   try {
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+m`)
+    const sectionMenu = page.getByTestId('sidebar-section-menu-workspaces_in_progress-popover').filter({ visible: true })
+    await page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }).click()
+    const overviewAction = sectionMenu.getByRole('menuitem', { name: 'Overview' })
+    await expect(overviewAction).toBeVisible()
+    await capturePhase2(sectionMenu, 'workspace-section-menu')
+    await overviewAction.click()
     await expect(overview.getByText('Since You Were Away (Digest)')).toBeVisible()
-    await expect(overview.getByText('Turns finished')).toBeVisible()
+    await expect(overview.getByText('Turns finished', { exact: true })).toBeVisible()
+    const sourceDigestEntry = overview.getByRole('region', { name: 'Since You Were Away' }).getByText(digestTitle, { exact: true })
+    await expect(sourceDigestEntry).toBeVisible()
     await overview.getByRole('radio', { name: 'All Workspaces' }).click()
-    await expect(overview.getByText('Separate Digest Workspace · Separate Digest Agent')).toBeVisible()
+    if (desktopViewport)
+      await page.setViewportSize({ ...desktopViewport, height: Math.max(desktopViewport.height, 1000) })
+    const otherWorkingEntry = overview.getByRole('region', { name: 'Active & Working' }).getByText(otherWorkingTitle, { exact: true })
+    await expect(otherWorkingEntry).toBeInViewport({ ratio: 1 })
+    await expect(sourceDigestEntry).toBeInViewport({ ratio: 1 })
     await capturePhase2(overview, 'overview-overlay')
     await captureOverviewMedia(page, overview)
     if (desktopViewport) {
       await page.setViewportSize({ width: 390, height: 844 })
       await expect(overview).toBeInViewport()
       await expect(overview.getByRole('radio', { name: 'All Workspaces' })).toHaveAttribute('aria-checked', 'true')
-      await expect(overview.getByText('Separate Digest Workspace · Separate Digest Agent')).toBeVisible()
+      await expect(overview.getByText(otherWorkingTitle, { exact: true })).toBeVisible()
       await capturePhase2(overview, 'overview-overlay-mobile')
       await page.setViewportSize(desktopViewport)
     }
@@ -148,11 +270,29 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   expect(digest.agents.length).toBeGreaterThan(0)
   expect(digest.agents.every(agent => agent.workspace_id === workspaceId)).toBe(true)
 
-  const next = await runCLI(cli, ['agent', 'failover', replacement.id, '--provider', 'codex', '--note', handoff]) as {
+  const queueBeforeCLI = await runCLI(cli, ['agent', 'queue', 'list', replacement.id]) as QueueSnapshot
+  expect(queueBeforeCLI.paused).toBe(true)
+  expect(queueBeforeCLI.items).toMatchObject([
+    { text: handoff, state: 'queued' },
+    { text: expect.stringContaining(queuedPrompt), state: 'queued' },
+  ])
+  const next = await runCLI(cli, ['agent', 'failover', replacement.id, '--provider', 'codex']) as {
     id: string
     migrated_queue_items: number
   }
   expect(next.id).not.toBe(replacement.id)
-  expect(next.migrated_queue_items).toBeGreaterThan(0)
+  expect(next.migrated_queue_items).toBe(queueBeforeCLI.items.length)
   await expect(tabById(page, next.id)).toBeVisible()
+  await expect(page.getByTestId('agent-editor-panel').filter({ visible: true })).toHaveAttribute('data-agent-id', next.id)
+  const nextTab = await runCLI(cli, ['tab', 'get', next.id]) as { tile_id: string }
+  expect(nextTab.tile_id).toBe(after.tile_id)
+  const queueAfterCLI = await runCLI(cli, ['agent', 'queue', 'list', next.id]) as QueueSnapshot
+  expect(queueAfterCLI.paused).toBe(true)
+  expect(queueAfterCLI.items).toMatchObject(queueBeforeCLI.items.map(({ text, state }) => ({ text, state })))
+
+  await modelScript.queue({ text: 'The replacement read the handoff.' }, { text: 'The replacement checked the staged patch.' })
+  await runCLI(cli, ['agent', 'queue', 'resume', next.id])
+  await expect(assistantBubbles(page).filter({ hasText: 'The replacement read the handoff.' })).toHaveCount(1)
+  await expect(userBubbles(page).filter({ hasText: queuedPrompt })).toHaveCount(1)
+  await expect(assistantBubbles(page).filter({ hasText: 'The replacement checked the staged patch.' })).toHaveCount(1)
 })

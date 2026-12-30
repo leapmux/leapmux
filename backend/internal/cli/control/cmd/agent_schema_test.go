@@ -81,6 +81,64 @@ func TestAgentSendWithSchemaOverIPC_RetrySucceedsReusingSingleActivityFeed(t *te
 	assert.Equal(t, 1, watchCalls, "schema retries must reuse one activity feed instead of opening a new watch per attempt")
 }
 
+func TestAgentSendWithSchemaOverIPC_CorrectsAHistoricalReplyOnTheReplacement(t *testing.T) {
+	initial, successor := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	startAgentReplacementWorker(t, initial, successor, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Check build", "--wait",
+		"--timeout", "3s", "--output-schema", `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`,
+		"--schema-retries", "1", "--request-id", "schema-replaced", "--json")
+	first := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.deliver(first.GetInputId(), false, replyRow(0, "The build passed."))
+	w.replaceAttempt(initial, successor, idle)
+
+	correction := receive(t, ctx, w.enqueued)
+	assert.Equal(t, successor, correction.GetAgentId())
+	assert.Equal(t, requestScopedID("schema-replaced:schema-retry:1", requestScopeAgentSend, successor), correction.GetInputId())
+	w.deliver(correction.GetInputId(), false, replyRow(0, `{"ok":true}`))
+	w.setState(successor, idle)
+
+	data := finishLiveRun(t, ctx, run).Data(t)
+	assert.Equal(t, successor, data["id"])
+	assert.Equal(t, correction.GetInputId(), data["input_id"])
+	assert.Equal(t, "schema-replaced", data["request_id"])
+	assert.Equal(t, float64(2), data["schema_attempts"])
+	assert.Equal(t, map[string]any{"ok": true}, data["structured"])
+}
+
+func TestAgentSendWithSchemaOverIPC_ExactRetryKeepsCorrectionsOnTheOriginalAttempt(t *testing.T) {
+	initial, successor := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	startAgentReplacementWorker(t, initial, successor, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Check build", "--wait",
+		"--timeout", "3s", "--output-schema", `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`,
+		"--schema-retries", "1", "--request-id", "schema-replaced", "--exact-attempt", "--json")
+	first := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.deliver(first.GetInputId(), false, replyRow(0, "The build passed."))
+	w.replaceAttempt(initial, successor, idle)
+
+	var code int
+	select {
+	case code = <-run.code:
+	case correction := <-w.enqueued:
+		t.Errorf("the exact retry sent a correction to %s", correction.GetAgentId())
+		w.deliver(correction.GetInputId(), false, replyRow(0, `{"ok":true}`))
+		w.setState(successor, idle)
+		code = receive(t, ctx, run.code)
+	case <-ctx.Done():
+		t.Fatal("the exact retry did not finish")
+	}
+	out := cliOutcome{Code: code, Stdout: drainLineSink(run.out), Stderr: drainLineSink(run.errOut)}
+	failure := out.requireFailure(t, cli.CodeNotFound)
+	require.NotNil(t, failure.Receipt)
+	assert.Empty(t, failure.Receipt.RetryCommand)
+	assert.Contains(t, out.Stdout, buildAgentRequestStatusCmd(initial, "schema-replaced"))
+}
+
 func TestAgentSendWithSchemaOverIPC_Attempt1FailureNeverReportsNotSent(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	id := fullTestID("ag-3")

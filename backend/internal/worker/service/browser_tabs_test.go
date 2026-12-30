@@ -2101,9 +2101,9 @@ func TestArchiveBrowserTab_CancelsPendingRewriteAndBlocksPayloadMutation(t *test
 
 	// Direct updateBrowserPayloadLocked must also refuse to mutate an archived row.
 	unlock := svc.browserTabs.lock(tabID)
-	updated, err := svc.updateBrowserPayloadLocked(t.Context(), testTabOwner, tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
+	updated, err := svc.updateBrowserPayloadLocked(t.Context(), testTabOwner, tabID, func(_ *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
 		p.Url = "http://localhost:5173/mutated"
-		return true
+		return true, nil
 	})
 	unlock()
 	assert.False(t, updated)
@@ -2165,4 +2165,145 @@ func TestSendBrowserInput_FastPathInvalidatesOnArchiveAndClose(t *testing.T) {
 	wArch := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure,
 		&leapmuxv1.SendBrowserInputRequest{TabId: tabID, ViewerId: "v1", Seq: 2})
 	requireBrowserCode(t, wArch, codes.FailedPrecondition, "archived workspace")
+}
+
+func TestBrowserBindingRefusesAttemptsDuringFailover(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher, _ := setupBrowserService(t)
+	svc.HubAuthorityID = "fixture-hub"
+	ctx := t.Context()
+	for _, agentID := range []string{"source-agent", "next-agent"} {
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+	}
+	require.NoError(t, svc.Queries.CreateAgentFailover(ctx, db.CreateAgentFailoverParams{
+		ID: "failover", RequestID: "request", OwnerUserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID,
+		HubAuthorityID: svc.HubAuthorityID, OldAgentID: "source-agent", NewAgentID: "next-agent",
+		TargetProvider: int64(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX), State: failoverReplaced, RequestPayload: []byte{},
+	}))
+
+	existing := newTestWriter()
+	dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		registerBrowserRequest("existing-browser", browserTabPayload("", "", "other-agent")), existing)
+	requireNoRejection(t, existing)
+	for _, agentID := range []string{"source-agent", "next-agent"} {
+		// Layout placement has no parent. The payload is the only association.
+		tabID := "browser-for-" + agentID
+		writer := newTestWriter()
+		dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+			registerBrowserRequest(tabID, browserTabPayload("", "", agentID)), writer)
+		requireRejection(t, writer, codes.FailedPrecondition)
+		requireNoBrowserTab(t, svc, tabID)
+
+		writer = newTestWriter()
+		dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+			&leapmuxv1.BindBrowserTabRequest{TabId: "existing-browser", AgentId: agentID}, writer)
+		requireRejection(t, writer, codes.FailedPrecondition)
+	}
+	writer := newTestWriter()
+	dispatchBrowserCaller(dispatcher, browserAgentCaller("source-agent"), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		registerBrowserRequest("opened-by-source", browserTabPayload("", "", "")), writer)
+	requireRejection(t, writer, codes.FailedPrecondition)
+	requireNoBrowserTab(t, svc, "opened-by-source")
+	stored, err := svc.TabPayloads.Get(ctx, svc.RegisteredBy().String(), "existing-browser")
+	require.NoError(t, err)
+	assert.Equal(t, "other-agent", stored.GetBrowser().GetBoundAgentId())
+	assert.EqualValues(t, 1, stored.GetBrowser().GetRevision())
+}
+
+func TestBrowserBindingRefusesAnAgentWithReservedTeardown(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher, _ := setupBrowserService(t)
+	ctx := t.Context()
+	const agentID = "closing-agent"
+	seedAgent(t, svc, agentID)
+	seedSideQuestionCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	existing := newTestWriter()
+	dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		registerBrowserRequest("existing-browser", browserTabPayload("", "", "")), existing)
+	requireNoRejection(t, existing)
+
+	require.NoError(t, expectFailoverWrite(svc.Queries.SetTabTeardownPending(ctx, db.SetTabTeardownPendingParams{
+		UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: agentID, TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+	})))
+	writer := newTestWriter()
+	dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		registerBrowserRequest("late-browser", browserTabPayload("", "", agentID)), writer)
+	requireRejection(t, writer, codes.FailedPrecondition)
+	requireNoBrowserTab(t, svc, "late-browser")
+
+	writer = newTestWriter()
+	dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+		&leapmuxv1.BindBrowserTabRequest{TabId: "existing-browser", AgentId: agentID}, writer)
+	requireRejection(t, writer, codes.FailedPrecondition)
+	stored, err := svc.TabPayloads.Get(ctx, svc.RegisteredBy().String(), "existing-browser")
+	require.NoError(t, err)
+	assert.Empty(t, stored.GetBrowser().GetBoundAgentId())
+}
+
+func TestBrowserAssociationRechecksTeardownAtItsWrite(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"register", "bind"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher, _ := setupBrowserService(t)
+			ctx := testutil.DeadlineContext(t)
+			const agentID, tabID = "closing-agent", "browser-tab"
+			seedAgent(t, svc, agentID)
+			seedSideQuestionCreation(t, svc, agentID, svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+			if operation == "bind" {
+				writer := newTestWriter()
+				dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+					registerBrowserRequest(tabID, browserTabPayload("", "", "")), writer)
+				requireNoRejection(t, writer)
+			}
+
+			beforeWrite, releaseWrite := make(chan string, 1), make(chan struct{})
+			release := sync.OnceFunc(func() { close(releaseWrite) })
+			defer release()
+			svc.beforeBrowserBindingWriteFn = func(id string) {
+				beforeWrite <- id
+				<-releaseWrite
+			}
+			writer := newTestWriter()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if operation == "bind" {
+					dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+						&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: agentID}, writer)
+					return
+				}
+				dispatchBrowserCaller(dispatcher, browserUserCaller(), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+					registerBrowserRequest(tabID, browserTabPayload("", "", agentID)), writer)
+			}()
+			select {
+			case id := <-beforeWrite:
+				assert.Equal(t, tabID, id)
+			case <-ctx.Done():
+				t.Fatal("the browser request did not reach its write transaction")
+			}
+			require.NoError(t, expectFailoverWrite(svc.Queries.SetTabTeardownPending(ctx, db.SetTabTeardownPendingParams{
+				UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: agentID, TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT),
+			})))
+			release()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("the browser write did not finish")
+			}
+			requireRejection(t, writer, codes.FailedPrecondition)
+			if operation == "register" {
+				requireNoBrowserTab(t, svc, tabID)
+				return
+			}
+			stored, err := svc.TabPayloads.Get(ctx, svc.RegisteredBy().String(), tabID)
+			require.NoError(t, err)
+			assert.Empty(t, stored.GetBrowser().GetBoundAgentId())
+			assert.EqualValues(t, 1, stored.GetBrowser().GetRevision())
+		})
+	}
 }

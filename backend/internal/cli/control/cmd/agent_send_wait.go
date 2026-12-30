@@ -60,6 +60,10 @@ type agentReplyResult struct {
 	// statusRequestID overrides RequestID in agentReplyEnded when a corrective
 	// schema retry turn is the active input that request-status should inspect.
 	statusRequestID string
+	// statusAgentID is the attempt used to derive the input ID before migration.
+	statusAgentID string
+	// replacementObserved suppresses the mutating retry after a known replacement.
+	replacementObserved bool
 }
 
 // agentLaunchReplyResult wraps agentReplyResult for `agent open --wait` and
@@ -376,10 +380,6 @@ func channelReplyReader(ch *persistentWorkerChannel, agentID string) replyReader
 }
 
 func buildReplyReader(call func(ctx context.Context, method string, in, out proto.Message) error, agentID string) replyReader {
-	return buildAttemptReplyReader(call, agentID, false)
-}
-
-func buildAttemptReplyReader(call func(context.Context, string, proto.Message, proto.Message) error, agentID string, historical bool) replyReader {
 	return replyReader{
 		readQueue: func(ctx context.Context, inputID string) (*leapmuxv1.ListAgentInputQueueResponse, error) {
 			var resp leapmuxv1.ListAgentInputQueueResponse
@@ -391,7 +391,8 @@ func buildAttemptReplyReader(call func(context.Context, string, proto.Message, p
 		},
 		readRowsAfter: func(ctx context.Context, afterSeq int64, replyInputID string) ([]*leapmuxv1.AgentChatMessage, error) {
 			list := func(req *leapmuxv1.ListAgentMessagesRequest) (*leapmuxv1.ListAgentMessagesResponse, error) {
-				req.AgentId, req.IncludeReplyText, req.HistoricalAttempt = agentID, true, historical
+				// A replacement can commit between reading a receipt and any page.
+				req.AgentId, req.IncludeReplyText, req.HistoricalAttempt = agentID, true, true
 				req.ReplyInputId = replyInputID
 				var resp leapmuxv1.ListAgentMessagesResponse
 				if err := call(ctx, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, req, &resp); err != nil {
@@ -520,13 +521,13 @@ func judgeQueued(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentInput
 // message's turn ended. The published state then says whether the agent
 // settled, because a background task can keep it working after its turn.
 func judgeDelivered(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentInputQueueSnapshot, rows []*leapmuxv1.AgentChatMessage, inputID string, all bool) (replyVerdict, error) {
-	at := slices.IndexFunc(rows, func(row *leapmuxv1.AgentChatMessage) bool { return row.GetId() == inputID })
-	if at < 0 {
+	replies, found := repliesForInput(rows, inputID, all)
+	if !found {
 		return replyVerdict{}, cli.Newf(cli.CodeNotFound, "the message %s left the agent's input queue before the agent received it", inputID).
 			WithHint("someone removed it from the queue in LeapMux").
 			WithExitCode(cli.ExitWaitEnded)
 	}
-	verdict := replyVerdict{step: replyPending, message: messageDelivered, replies: repliesAfter(rows[at+1:], all)}
+	verdict := replyVerdict{step: replyPending, message: messageDelivered, replies: replies}
 	switch {
 	case state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER:
 		verdict.step = replyWaitingForUser
@@ -535,6 +536,14 @@ func judgeDelivered(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentIn
 		verdict.step = replySettled
 	}
 	return verdict, nil
+}
+
+func repliesForInput(rows []*leapmuxv1.AgentChatMessage, inputID string, all bool) ([]string, bool) {
+	at := slices.IndexFunc(rows, func(row *leapmuxv1.AgentChatMessage) bool { return row.GetId() == inputID })
+	if at < 0 {
+		return nil, false
+	}
+	return repliesAfter(rows[at+1:], all), true
 }
 
 // repliesAfter collects the reply text of the agent's own rows, until the
@@ -646,6 +655,9 @@ func (e *replyEvaluator) evaluate(ctx context.Context, state leapmuxv1.AgentActi
 	if err != nil {
 		return replyVerdict{}, err
 	}
+	if next := observation.GetReplacedByAgentId(); next != "" {
+		return replyVerdict{}, closedReplyAttempt(e.spec.agentID, next)
+	}
 	queue := observation.GetSnapshot()
 	if exact := observation.GetInputReply(); exact != nil {
 		verdict, err := e.evaluateExact(ctx, exact)
@@ -747,11 +759,8 @@ func (e *replyEvaluator) fetchPartialReplies(parentCtx context.Context) []string
 	if err != nil {
 		return nil
 	}
-	at := slices.IndexFunc(rows, func(row *leapmuxv1.AgentChatMessage) bool { return row.GetId() == e.spec.inputID })
-	if at < 0 {
-		return nil
-	}
-	return repliesAfter(rows[at+1:], e.spec.all)
+	replies, _ := repliesForInput(rows, e.spec.inputID, e.spec.all)
+	return replies
 }
 
 // awaitReply evaluates the message after each event of the agent until the
@@ -798,7 +807,7 @@ wait:
 			if waitCtx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errAgentWaitExpired)) {
 				break
 			}
-			return agentReplyResult{}, 0, err
+			return result(last), 0, err
 		}
 		last = verdict
 		outcome, finished := verdict.step.waitOutcome()
@@ -841,8 +850,9 @@ wait:
 			case activityFailed:
 				return agentReplyResult{}, 0, ev.err
 			case activityClosed, activityReplaced:
-				return agentReplyResult{}, 0, cli.Newf(cli.CodeNotFound, "agent %s closed before it settled after the message", spec.agentID).
-					WithExitCode(cli.ExitWaitEnded)
+				return result(last), 0, &replyAttemptClosed{replacementID: ev.replacementID,
+					err: cli.Newf(cli.CodeNotFound, "agent %s closed before it settled after the message", spec.agentID).
+						WithExitCode(cli.ExitWaitEnded)}
 			case activityLevel, activityChange:
 				state = ev.state
 			case activityRequests:
@@ -901,7 +911,7 @@ func awaitFirstLevel(ctx context.Context, events <-chan activityEvent, agentID s
 			case activityFailed:
 				return 0, ev.err
 			case activityClosed, activityReplaced:
-				return 0, cli.Newf(cli.CodeNotFound, "agent %s is closed", agentID)
+				return 0, closedReplyAttempt(agentID, ev.replacementID)
 			case activityLevel:
 				return ev.state, nil
 			case activityChange, activityTurnEnd, activityStatusChange, activityInputChanged, activityRequests:
@@ -982,7 +992,7 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		if item != nil || mode == sendDeliverySteer {
 			return deliveredInput{queue: snapshot, accepted: item == nil, comesNext: interruptRequested}, nil
 		}
-		err = &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
+		err = &unknownInputDeliveryError{error: cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
 	} else if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition && code != connect.CodeNotFound {
 		// NotFound states that the input left the queue before the request
 		// reached it. The drain may have accepted it, so the receipt below
@@ -999,8 +1009,8 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 	}
 	snapshot = queue.GetSnapshot()
 	item := findQueuedInput(snapshot, inputID)
-	if item == nil {
-		return deliveredInput{}, &unknownInputDeliveryError{err}
+	if successor := queue.GetReplacedByAgentId(); successor != "" || item == nil {
+		return deliveredInput{}, &unknownInputDeliveryError{error: err, replacementID: successor}
 	}
 	if failure := queuedInputDeliveryFailure(item); failure != nil {
 		return deliveredInput{}, failure
@@ -1053,7 +1063,7 @@ func queuedInputDeliveryFailure(item *leapmuxv1.QueuedAgentInput) error {
 		return &recordedQueuedInputFailure{cli.Newf(cli.CodeInternal, "the agent did not receive the message: %s", item.GetError()).
 			WithHint("the message stays in the agent's input queue: retry or remove it in LeapMux")}
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN:
-		return &recordedQueuedInputFailure{&unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm delivery: %s", item.GetError()).
+		return &recordedQueuedInputFailure{&unknownInputDeliveryError{error: cli.Newf(cli.CodeConflict, "the Worker could not confirm delivery: %s", item.GetError()).
 			WithHint("inspect the input queue before retrying because the agent may have already received the message")}}
 	default:
 		return nil
@@ -1064,7 +1074,10 @@ type recordedQueuedInputFailure struct{ error }
 
 func (e *recordedQueuedInputFailure) Unwrap() error { return e.error }
 
-type unknownInputDeliveryError struct{ error }
+type unknownInputDeliveryError struct {
+	error
+	replacementID string
+}
 
 func (e *unknownInputDeliveryError) Unwrap() error { return e.error }
 
@@ -1084,160 +1097,479 @@ func (e *heldBackInputError) CLIHints() []string {
 	return []string{fmt.Sprintf("the message stays in the queue of agent %s until the queue can deliver it", e.agentID)}
 }
 
-// replyWaitSession shares one activity feed and one persistent worker channel
-// across one or more send-and-wait rounds (including --output-schema retries).
-type replyWaitSession struct {
-	feedErr  error
-	agentID  string
-	ctx      context.Context
-	cancel   context.CancelFunc
-	stopFeed func()
-	events   chan activityEvent
-	ch       *persistentWorkerChannel
-	reader   replyReader
-	state    leapmuxv1.AgentActivityState
+// replyAttemptClosed carries the replacement that the activity feed reported.
+type replyAttemptClosed struct {
+	replacementID string
+	err           *cli.Error
 }
 
-func openReplyWaitSession(s *session, t tabTarget) (*replyWaitSession, error) {
-	if err := refuseSelfWait(t); err != nil {
-		return nil, err
+func (e *replyAttemptClosed) Error() string { return e.err.Error() }
+func (e *replyAttemptClosed) Unwrap() error { return e.err }
+
+func closedReplyAttempt(agentID, replacementID string) *replyAttemptClosed {
+	return &replyAttemptClosed{replacementID: replacementID, err: cli.Newf(cli.CodeNotFound, "agent %s is closed", agentID)}
+}
+
+// replyWaitSession shares a Worker channel and a deadline across every turn
+// and replacement. The activity feed stays open while the attempt stays live.
+type replyWaitSession struct {
+	target              tabTarget
+	timeout             time.Duration
+	deadline            time.Time
+	seen                map[string]bool
+	ch                  *persistentWorkerChannel
+	stopFeed            func()
+	events              chan activityEvent
+	state               leapmuxv1.AgentActivityState
+	feedErr             error
+	replacementObserved bool
+}
+
+func (ws *replyWaitSession) watch(ctx context.Context, s *session) error {
+	if ws.stopFeed != nil {
+		return ws.drainEvents()
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	events := make(chan activityEvent, 16)
-	stopFeed := startActivityFeed(ctx, workerActivitySource(s.c, t.WorkerID), []string{t.ID}, events)
-	state, err := awaitFirstLevel(ctx, events, t.ID)
-	if err != nil {
-		cancel()
-		stopFeed()
-		return nil, err
+	if err := refuseSelfWait(ws.target); err != nil {
+		return err
 	}
-	ch := newPersistentWorkerChannel(s.c, t.WorkerID)
-	return &replyWaitSession{
-		agentID:  t.ID,
-		ctx:      ctx,
-		cancel:   cancel,
-		stopFeed: stopFeed,
-		events:   events,
-		ch:       ch,
-		reader:   channelReplyReader(ch, t.ID),
-		state:    state,
-	}, nil
+	source := workerActivitySource(s.c, ws.target.WorkerID)
+	source.reportReplacementOnly = true
+	ws.events = make(chan activityEvent, 16)
+	ws.stopFeed = startActivityFeed(s.ctx, source, []string{ws.target.ID}, ws.events)
+	ws.state, ws.feedErr = awaitFirstLevel(ctx, ws.events, ws.target.ID)
+	return ws.feedErr
 }
 
 func (ws *replyWaitSession) Close() {
-	ws.cancel()
-	ws.stopFeed()
+	if ws.stopFeed != nil {
+		ws.stopFeed()
+	}
 	ws.ch.Close()
 }
 
-// drainEvents consumes any buffered activity events before starting a new turn,
-// keeping ws.state current and surfacing feed closure or failure early.
-func (ws *replyWaitSession) drainEvents() error {
-	if ws.feedErr != nil {
-		return ws.feedErr
+func (ws *replyWaitSession) switchAttempt(id string) error {
+	ws.replacementObserved = true
+	if err := rememberReplyAttempt(ws.seen, id); err != nil {
+		return err
 	}
-	for {
+	if ws.stopFeed != nil {
+		ws.stopFeed()
+		ws.stopFeed = nil
+	}
+	ws.target.ID = id
+	ws.feedErr = nil
+	ws.state = 0
+	return nil
+}
+
+func (ws *replyWaitSession) observe(ev activityEvent) {
+	switch ev.kind {
+	case activityFailed:
+		ws.feedErr = ev.err
+	case activityClosed, activityReplaced:
+		ws.feedErr = closedReplyAttempt(ws.target.ID, ev.replacementID)
+	case activityLevel, activityChange:
+		ws.state = ev.state
+	case activityTurnEnd, activityStatusChange, activityInputChanged, activityRequests:
+	}
+}
+
+// drainEvents updates the activity state and preserves the destination of a
+// replacement that arrived while the command was between waits.
+func (ws *replyWaitSession) drainEvents() error {
+	for ws.feedErr == nil {
 		select {
 		case ev := <-ws.events:
-			switch ev.kind {
-			case activityFailed:
-				return ev.err
-			case activityClosed, activityReplaced:
-				return cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
-			case activityLevel, activityChange:
-				ws.state = ev.state
-			case activityTurnEnd, activityStatusChange, activityInputChanged, activityRequests:
-			}
+			ws.observe(ev)
 		default:
 			return nil
 		}
 	}
+	return ws.feedErr
 }
 
-func (ws *replyWaitSession) sendAndWaitOne(
-	s *session,
-	t tabTarget,
-	message userMessage,
-	inputID string,
-	delivery sendDeliveryMode,
-	all bool,
-	timeout time.Duration,
-) (agentReplyResult, replyWaitOutcome, retryStage, error) {
-	if err := ws.drainEvents(); err != nil {
-		return agentReplyResult{}, 0, retryStageBeforeSend, err
+func (ws *replyWaitSession) reportedReplacement(err error) string {
+	if closed, ok := errors.AsType[*replyAttemptClosed](err); ok && closed.replacementID != "" {
+		return closed.replacementID
+	}
+	if closed, ok := errors.AsType[*replyAttemptClosed](ws.drainEvents()); ok && closed.replacementID != "" {
+		return closed.replacementID
+	}
+	if delivery, ok := errors.AsType[*unknownInputDeliveryError](err); ok {
+		return delivery.replacementID
+	}
+	return ""
+}
+
+func (ws *replyWaitSession) locateReplacement(ctx context.Context, s *session) (string, error) {
+	lookupCtx, cancel := rpcDeadline(ctx)
+	defer cancel()
+	return locatedReplacement(lookupCtx, resolveDeps(s.c).LocateTab, ws.target.WorkerID, ws.target.ID)
+}
+
+func (ws *replyWaitSession) watchLiveAttempt(ctx context.Context, s *session) error {
+	for {
+		err := ws.watch(ctx, s)
+		if err == nil || cli.FromError(err).Code != cli.CodeNotFound {
+			return err
+		}
+		next := ws.reportedReplacement(err)
+		if next == "" {
+			var lookupErr error
+			next, lookupErr = ws.locateReplacement(ctx, s)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if next == "" {
+				return err
+			}
+		}
+		if err := ws.switchAttempt(next); err != nil {
+			return err
+		}
+	}
+}
+
+func (ws *replyWaitSession) waitContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if ws.deadline.IsZero() {
+		return parent, func() {}
+	}
+	return context.WithDeadlineCause(parent, ws.deadline, errAgentWaitExpired)
+}
+
+func replyWaitError(ctx context.Context, err error) error {
+	if isContextCancelError(ctx, err) {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+// sendAndWaitOne scopes a schema correction to the attempt that receives it.
+func (ws *replyWaitSession) sendAndWaitOne(s *session, req sendAndWaitRequest, correctionRequestID string) (agentReplyResult, replyWaitOutcome, retryStage, error) {
+	ctx, cancel := ws.waitContext(s.ctx)
+	defer cancel()
+	if err := ws.watchLiveAttempt(ctx, s); err != nil {
+		return agentReplyResult{}, 0, retryStageBeforeSend, replyWaitError(ctx, err)
+	}
+	agentID := ws.target.ID
+	exactAttempt := req.exactAttempt
+	if exactAttempt && agentID != req.target.ID {
+		return agentReplyResult{statusAgentID: req.target.ID}, 0, retryStageBeforeSend, sendAttemptReplaced(req.target.ID)
+	}
+	inputID, statusAgentID := req.inputID, req.target.ID
+	if correctionRequestID != "" {
+		inputID = requestScopedID(correctionRequestID, requestScopeAgentSend, agentID)
+		statusAgentID = agentID
 	}
 	waiting := ws.state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER
 	if waiting && !s.inv.Changed("request-id") {
-		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, t.ID)
+		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, agentID)
 	}
-	baseline, err := ws.reader.latestSeq(ws.ctx)
+	reader := channelReplyReader(ws.ch, agentID)
+	baseline, err := reader.latestSeq(ctx)
 	if err != nil {
-		return agentReplyResult{}, 0, retryStageBeforeSend, err
+		return agentReplyResult{}, 0, retryStageBeforeSend, replyWaitError(ctx, err)
 	}
-	request := message.request(t.ID, inputID)
-	request.RequireExisting, request.MustReachAgent = waiting, true
+	request := req.message.request(agentID, inputID)
+	request.RequireExisting, request.MustReachAgent, request.ExactAttempt = waiting, true, exactAttempt
 	var ack leapmuxv1.EnqueueAgentInputResponse
-	if err := ws.ch.CallOnce(ws.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack); err != nil {
-		return agentReplyResult{}, 0, retryStageDuringSend, err
+	sendErr := ws.ch.CallOnce(ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack)
+	stage := retryStageDuringSend
+	if ws.timeout > 0 && ws.deadline.IsZero() {
+		// The wait budget starts when the Worker answers the first enqueue.
+		ws.deadline = time.Now().Add(ws.timeout)
+		var cancelWait context.CancelFunc
+		ctx, cancelWait = ws.waitContext(s.ctx)
+		defer cancelWait()
 	}
-	if ack.GetExistingInputMissing() {
-		return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, t.ID)
-	}
-	if ack.GetAcceptedSeq() <= 0 && !queueHolds(ack.GetSnapshot(), inputID) {
-		removed := cli.Newf(cli.CodeNotFound, "someone removed the message %s from the input queue of agent %s before the agent received it, so this retry queued nothing", inputID, t.ID).
-			WithExitCode(cli.ExitWaitEnded)
-		// A session whose temporary Hub closes when the command exits cannot
-		// receive the message again.
-		if !s.ephemeral {
-			removed = removed.WithHint("send the message again with a new --request-id")
+	if sendErr == nil {
+		if ack.GetExistingInputMissing() {
+			return agentReplyResult{}, 0, retryStageBeforeSend, newInputWhileWaiting(s, agentID)
 		}
-		return agentReplyResult{}, 0, retryStageDuringWait, removed
-	}
-	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
-		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
-		if _, err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
-			return agentReplyResult{}, 0, retryStageDuringWait, err
+		if ack.GetAcceptedSeq() <= 0 && !queueHolds(ack.GetSnapshot(), inputID) {
+			removed := cli.Newf(cli.CodeNotFound, "someone removed the message %s from the input queue of agent %s before the agent received it, so this retry queued nothing", inputID, agentID).
+				WithExitCode(cli.ExitWaitEnded)
+			if !s.ephemeral {
+				removed = removed.WithHint("send the message again with a new --request-id")
+			}
+			return agentReplyResult{}, 0, retryStageDuringWait, removed
+		}
+		stage = retryStageDuringWait
+		if req.delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
+			call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ctx, method, in, out) }
+			_, sendErr = deliverQueuedInput(call, agentID, inputID, req.delivery, printerNotice(s.inv))
 		}
 	}
-	spin := cli.StartSpinner(s.inv.Printer, fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(t.ID), agentStateToken(ws.state)))
+
+	spec := replyWaitSpec{
+		agentID: agentID, inputID: inputID, baseline: baseline, all: req.all, acceptedSeq: ack.GetAcceptedSeq(),
+	}
+	var result agentReplyResult
+	var outcome replyWaitOutcome
+	err = sendErr
+	if err == nil {
+		result, outcome, err = ws.awaitInput(s, spec)
+	}
+	enqueueUncertain := stage == retryStageDuringSend && ambiguousEnqueueReply(sendErr)
+	if err != nil && (enqueueUncertain || stage == retryStageDuringWait || cli.FromError(err).Code == cli.CodeNotFound) {
+		var recovered bool
+		result, outcome, recovered, err = ws.followInput(ctx, s, req, spec, result, err, enqueueUncertain)
+		if recovered {
+			stage = retryStageDuringWait
+		}
+	}
+	result.statusAgentID = statusAgentID
+	return result, outcome, stage, err
+}
+
+func (ws *replyWaitSession) awaitInput(s *session, spec replyWaitSpec) (agentReplyResult, replyWaitOutcome, error) {
+	if !ws.deadline.IsZero() {
+		spec.timeout = time.Until(ws.deadline)
+		if spec.timeout <= 0 {
+			return pendingReply(spec, ws.state), replyWaitTimedOut, nil
+		}
+	}
+	spin := cli.StartSpinner(s.inv.Printer, fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(spec.agentID), agentStateToken(ws.state)))
 	defer spin.Stop()
+	spec.onActivity = func(ev activityEvent) {
+		ws.observe(ev)
+		if ev.kind == activityLevel || ev.kind == activityChange {
+			spin.Update(fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(spec.agentID), agentStateToken(ev.state)))
+		}
+	}
 	evaluator := &replyEvaluator{
-		reader: ws.reader,
-		spec: replyWaitSpec{
-			agentID: t.ID, inputID: inputID, baseline: baseline, all: all, timeout: timeout,
-			acceptedSeq: ack.GetAcceptedSeq(),
-			onActivity: func(ev activityEvent) {
-				if ev.kind == activityFailed {
-					ws.feedErr = ev.err
-				}
-				if ev.kind == activityClosed {
-					ws.feedErr = cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
-				}
-				if ev.kind == activityLevel || ev.kind == activityChange {
-					ws.state = ev.state
-					spin.Update(fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(t.ID), agentStateToken(ev.state)))
-				}
-			},
-		},
+		reader: channelReplyReader(ws.ch, spec.agentID),
+		spec:   spec,
 		notice: func(format string, args ...any) {
 			spin.Stop()
 			_ = s.inv.Printer.Notice(format, args...)
 		},
 	}
-	res, outcome, err := awaitReply(ws.ctx, quartz.NewReal(), ws.events, evaluator, ws.state)
-	spin.Stop()
-	return res, outcome, retryStageDuringWait, err
+	return awaitReply(s.ctx, quartz.NewReal(), ws.events, evaluator, ws.state)
+}
+
+func pendingReply(spec replyWaitSpec, state leapmuxv1.AgentActivityState) agentReplyResult {
+	message := messageQueued
+	if spec.acceptedSeq > 0 {
+		message = messageDelivered
+	}
+	return agentReplyResult{ID: spec.agentID, InputID: spec.inputID, Message: message, State: agentStateToken(state), Replies: []string{}}
+}
+
+// followInput checks the old attempt's receipt before rebinding to a
+// successor. An accepted input belongs to the attempt that accepted it.
+func (ws *replyWaitSession) followInput(ctx context.Context, s *session, req sendAndWaitRequest, spec replyWaitSpec, result agentReplyResult, waitErr error, enqueueUncertain bool) (agentReplyResult, replyWaitOutcome, bool, error) {
+	receiptKnown := result.ID != ""
+	for {
+		reported := ws.reportedReplacement(waitErr)
+		if !enqueueUncertain && reported == "" && cli.FromError(waitErr).Code != cli.CodeNotFound {
+			break
+		}
+		receipt, err := readInputReceiptChain(ctx, ws.ch.Call, spec.agentID, spec.inputID, func(current attemptInputReceipt) (string, error) {
+			if next := ws.reportedReplacement(waitErr); next != "" {
+				return next, nil
+			}
+			if enqueueUncertain && current.provesAdmission(spec.inputID) && ws.feedErr == nil {
+				return "", nil
+			}
+			return ws.locateReplacement(ctx, s)
+		})
+		ws.replacementObserved = ws.replacementObserved || reported != "" || receipt.changedAttempt(spec.agentID)
+		if err != nil && !enqueueUncertain {
+			waitErr = err
+			break
+		}
+
+		next := receipt.replacementID
+		if next == "" && receipt.agentID != spec.agentID {
+			next = receipt.agentID
+		}
+		if enqueueUncertain {
+			// A redirect can precede the queue transfer. Admission needs its
+			// own evidence, and a failed lookup leaves the original error intact.
+			admitted, deliveryErr := receipt.confirmEnqueue(spec.inputID, req.explicitRequestID, req.delivery)
+			if !admitted {
+				break
+			}
+			if deliveryErr != nil {
+				return pendingReply(spec, ws.state), 0, true, deliveryErr
+			}
+			receiptKnown, enqueueUncertain = true, false
+			if next == "" {
+				spec.acceptedSeq = inputAcceptedSeq(receipt.observation)
+				if ws.feedErr != nil {
+					return pendingReply(spec, ws.state), 0, true, ws.feedErr
+				}
+				reply, outcome, err := ws.awaitInput(s, spec)
+				if err == nil {
+					return reply, outcome, true, nil
+				}
+				result, waitErr = reply, err
+				continue
+			}
+		}
+		if next == "" {
+			break
+		}
+		if err := ws.switchAttempt(next); err != nil {
+			waitErr = err
+			break
+		}
+		if accepted := inputAcceptedSeq(receipt.observation); receipt.agentID != next && accepted > 0 {
+			spec.agentID, spec.acceptedSeq = receipt.agentID, accepted
+			historical := buildReplyReader(ws.ch.Call, spec.agentID)
+			result = pendingReply(spec, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED)
+			result.State = agentStateClosed
+			receiptKnown = true
+			replies, err := historicalReplies(ctx, historical, spec, receipt.observation.GetInputReply() != nil)
+			if err != nil {
+				waitErr = err
+				break
+			}
+			result.Replies = replies
+			if len(replies) == 0 {
+				return result, 0, true, cli.Newf(cli.CodeNotFound, "agent %s ended its attempt without a reply", spec.agentID).WithExitCode(cli.ExitWaitEnded)
+			}
+			return result, replyWaitSettled, true, nil
+		}
+		spec.agentID, spec.baseline, spec.acceptedSeq = next, 0, 0
+		if waitErr = ws.watch(ctx, s); waitErr != nil {
+			continue
+		}
+		if receipt.agentID != next || !receipt.provesAdmission(spec.inputID) {
+			// The queue transfer can commit while the successor watch starts.
+			observation, err := channelReplyReader(ws.ch, next).readQueue(ctx, spec.inputID)
+			if err != nil {
+				waitErr = err
+				continue
+			}
+			receipt = attemptInputReceipt{agentID: next, observation: observation}
+		}
+		if !receipt.provesAdmission(spec.inputID) {
+			waitErr = cli.Newf(cli.CodeNotFound, "the input was not delivered before the previous attempt ended").WithExitCode(cli.ExitWaitEnded)
+			continue
+		}
+		spec.acceptedSeq = inputAcceptedSeq(receipt.observation)
+		receiptKnown = true
+		reply, outcome, err := ws.awaitInput(s, spec)
+		if err == nil {
+			return reply, outcome, true, nil
+		}
+		result, waitErr = reply, err
+	}
+	if receiptKnown && errors.Is(replyWaitError(ctx, waitErr), errAgentWaitExpired) {
+		return result, replyWaitTimedOut, true, nil
+	}
+	return result, 0, receiptKnown, waitErr
+}
+
+type attemptInputReceipt struct {
+	agentID       string
+	replacementID string
+	observation   *leapmuxv1.ListAgentInputQueueResponse
+}
+
+// confirmEnqueue interprets a receipt when the enqueue response was lost.
+// A caller can reuse an explicit key with different content. The receipt
+// gives the input ID and state, so only a fresh key can prove this send.
+func (r attemptInputReceipt) confirmEnqueue(inputID string, explicit bool, delivery sendDeliveryMode) (bool, error) {
+	if explicit || !r.provesAdmission(inputID) {
+		return false, nil
+	}
+	if delivery == sendDeliveryNormal || inputAcceptedSeq(r.observation) > 0 {
+		return true, nil
+	}
+	flag := "--steer"
+	if delivery == sendDeliveryPreempt {
+		flag = "--preempt"
+	}
+	return true, cli.Newf(cli.CodeUnavailable, "the message is queued. The command stopped before requesting %s", flag)
+}
+
+func (r attemptInputReceipt) changedAttempt(original string) bool {
+	return r.replacementID != "" || r.agentID != original
+}
+
+func (r attemptInputReceipt) provesAdmission(inputID string) bool {
+	return inputAcceptedSeq(r.observation) > 0 || queueHolds(r.observation.GetSnapshot(), inputID)
+}
+
+// readInputReceiptChain follows the Worker's immediate replacement links.
+// An accepted input retains its exact attempt even after later replacements.
+func readInputReceiptChain(
+	ctx context.Context,
+	call func(context.Context, string, proto.Message, proto.Message) error,
+	agentID, inputID string,
+	locateLive func(attemptInputReceipt) (string, error),
+) (attemptInputReceipt, error) {
+	seen := make(map[string]bool)
+	for {
+		if err := rememberReplyAttempt(seen, agentID); err != nil {
+			return attemptInputReceipt{agentID: agentID}, err
+		}
+		observation, err := buildReplyReader(call, agentID).readQueue(ctx, inputID)
+		if err != nil {
+			return attemptInputReceipt{agentID: agentID}, err
+		}
+		receipt := attemptInputReceipt{agentID: agentID, observation: observation, replacementID: observation.GetReplacedByAgentId()}
+		if receipt.replacementID == "" && locateLive != nil {
+			// The Hub can report a newer live attempt than the Worker has linked
+			// locally. Read every available immediate link before using that hint.
+			next, err := locateLive(receipt)
+			if err != nil {
+				return receipt, err
+			}
+			if !seen[next] {
+				receipt.replacementID = next
+			}
+			locateLive = nil
+		}
+		if receipt.replacementID == "" || inputAcceptedSeq(observation) > 0 {
+			return receipt, nil
+		}
+		agentID = receipt.replacementID
+	}
+}
+
+func rememberReplyAttempt(seen map[string]bool, agentID string) error {
+	if seen[agentID] {
+		return cli.Newf(cli.CodeInternal, "the agent replacement chain returns to attempt %s", agentID)
+	}
+	seen[agentID] = true
+	return nil
+}
+
+func inputAcceptedSeq(receipt *leapmuxv1.ListAgentInputQueueResponse) int64 {
+	return max(receipt.GetAcceptedSeq(), receipt.GetInputReply().GetAcceptedSeq())
+}
+
+func historicalReplies(ctx context.Context, reader replyReader, spec replyWaitSpec, exact bool) ([]string, error) {
+	if exact {
+		rows, err := reader.readRowsAfter(ctx, spec.acceptedSeq, spec.inputID)
+		if err != nil {
+			return nil, err
+		}
+		return replyTexts(rows, spec.all), nil
+	}
+	rows, err := reader.readRowsAfter(ctx, spec.acceptedSeq-1, "")
+	if err != nil {
+		return nil, err
+	}
+	replies, _ := repliesForInput(rows, spec.inputID, spec.all)
+	return replies, nil
 }
 
 type sendAndWaitRequest struct {
-	target    tabTarget
-	message   userMessage
-	requestID string
-	inputID   string
-	delivery  sendDeliveryMode
-	all       bool
-	timeout   time.Duration
-	schema    *outputSchemaSpec
+	target            tabTarget
+	message           userMessage
+	requestID         string
+	explicitRequestID bool
+	inputID           string
+	delivery          sendDeliveryMode
+	exactAttempt      bool
+	all               bool
+	timeout           time.Duration
+	schema            *outputSchemaSpec
 }
 
 // sendAndWait sends a message to the agent t and waits until the agent
@@ -1259,81 +1591,24 @@ type sendAndWaitRequest struct {
 // run then fails as the first run fails when someone removes the message
 // while it waits: with not_found, and exit status 6.
 func sendAndWait(s *session, req sendAndWaitRequest) (agentReplyResult, replyWaitOutcome, retryStage, error) {
-	if req.schema != nil {
-		return sendAndWaitWithSchema(s, req)
-	}
-	ws, err := openReplyWaitSession(s, req.target)
-	if err != nil {
-		return agentReplyResult{}, 0, retryStageBeforeSend, err
+	ws := &replyWaitSession{
+		target:  req.target,
+		timeout: req.timeout,
+		seen:    map[string]bool{req.target.ID: true},
+		ch:      newPersistentWorkerChannel(s.c, req.target.WorkerID),
 	}
 	defer ws.Close()
-	started := time.Now()
-	res, outcome, stage, err := ws.sendAndWaitOne(s, req.target, req.message, req.inputID, req.delivery, req.all, req.timeout)
-	if err == nil || cli.FromError(err).Code != cli.CodeNotFound || stage == retryStageBeforeSend {
-		return res, outcome, stage, err
+	var result agentReplyResult
+	var outcome replyWaitOutcome
+	var stage retryStage
+	var err error
+	if req.schema != nil {
+		result, outcome, stage, err = sendAndWaitWithSchema(s, ws, req)
+	} else {
+		result, outcome, stage, err = ws.sendAndWaitOne(s, req, "")
 	}
-	readCtx, cancel := rpcDeadline(s.ctx)
-	successorID, locateErr := locatedReplacement(readCtx, resolveDeps(s.c).LocateTab, req.target.WorkerID, req.target.ID)
-	cancel()
-	if locateErr != nil || successorID == "" {
-		return res, outcome, stage, err
-	}
-	target := req.target
-	// Acceptance belongs to the previous attempt even if the replacement
-	// later accepts other input. Read that reply with the historical flag.
-	historical := buildAttemptReplyReader(ws.ch.Call, target.ID, true)
-	readCtx, cancel = rpcDeadline(s.ctx)
-	receipt, readErr := historical.readQueue(readCtx, req.inputID)
-	if readErr != nil {
-		cancel()
-		return res, outcome, stage, readErr
-	}
-	if accepted := max(receipt.GetAcceptedSeq(), receipt.GetInputReply().GetAcceptedSeq()); accepted > 0 {
-		var rows []*leapmuxv1.AgentChatMessage
-		if receipt.GetInputReply() != nil {
-			rows, readErr = historical.readRowsAfter(readCtx, accepted, req.inputID)
-		} else {
-			rows, readErr = historical.readRowsAfter(readCtx, accepted-1, "")
-		}
-		cancel()
-		if readErr != nil {
-			return res, outcome, stage, readErr
-		}
-		replies := replyTexts(rows, req.all)
-		res = agentReplyResult{ID: target.ID, InputID: req.inputID, Message: messageDelivered, State: agentStateClosed, Replies: replies}
-		if len(replies) == 0 {
-			return res, 0, stage, cli.Newf(cli.CodeNotFound, "agent %s ended its attempt without a reply", target.ID).WithExitCode(cli.ExitWaitEnded)
-		}
-		return res, replyWaitSettled, stage, nil
-	}
-	cancel()
-	target.ID = successorID
-	remaining := req.timeout
-	if remaining > 0 {
-		remaining -= time.Since(started)
-		if remaining <= 0 {
-			return res, replyWaitTimedOut, stage, nil
-		}
-	}
-	next, err := openReplyWaitSession(s, target)
-	if err != nil {
-		return res, outcome, stage, err
-	}
-	defer next.Close()
-	receipt, err = next.reader.readQueue(next.ctx, req.inputID)
-	if err != nil {
-		return res, outcome, stage, err
-	}
-	if receipt.GetAcceptedSeq() == 0 && receipt.GetInputReply() == nil && !queueHolds(receipt.GetSnapshot(), req.inputID) {
-		return res, 0, stage, cli.Newf(cli.CodeNotFound, "the input was not delivered before the previous attempt ended").WithExitCode(cli.ExitWaitEnded)
-	}
-	evaluator := &replyEvaluator{
-		reader: next.reader,
-		spec:   replyWaitSpec{agentID: target.ID, inputID: req.inputID, all: req.all, timeout: remaining, acceptedSeq: receipt.GetAcceptedSeq()},
-		notice: func(format string, args ...any) { _ = s.inv.Printer.Notice(format, args...) },
-	}
-	res, outcome, err = awaitReply(next.ctx, quartz.NewReal(), next.events, evaluator, next.state)
-	return res, outcome, stage, err
+	result.replacementObserved = ws.replacementObserved
+	return result, outcome, stage, err
 }
 
 // newInputWhileWaiting refuses a new message to agentID while the agent waits
@@ -1417,7 +1692,11 @@ func renderAgentReplyEnded(
 	}
 	statusCommand := ""
 	if queryRequestID != "" {
-		statusCommand = routeCommand(buildAgentRequestStatusCmd(result.ID, queryRequestID))
+		statusAgentID := result.statusAgentID
+		if statusAgentID == "" {
+			statusAgentID = result.ID
+		}
+		statusCommand = routeCommand(buildAgentRequestStatusCmd(statusAgentID, queryRequestID))
 		result.Receipt = &cli.RetryReceipt{
 			RequestID:    queryRequestID,
 			Disposition:  disp,

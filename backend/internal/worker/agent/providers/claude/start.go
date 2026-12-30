@@ -421,6 +421,9 @@ func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error
 		if err := a.confirmSideQuestionLaunch(initResp.RawResponse); err != nil {
 			return err
 		}
+		if err := a.confirmSideQuestionSettings(ctx, timeout); err != nil {
+			return err
+		}
 	}
 	agent.TraceStartupPhase(opts.AgentID, "after_initialize")
 

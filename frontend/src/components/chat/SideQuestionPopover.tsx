@@ -4,7 +4,9 @@ import { bufferStreamHandle } from '~/api/streamBuffer'
 import { channelManager } from '~/api/workerRpc'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
+import { copyTextToClipboard } from '~/lib/clipboard'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
+import { MarkdownText } from './MarkdownText'
 import * as css from './SideQuestionPopover.css'
 
 export type AskSideQuestion = (question: string, onChunk: (chunk: AskSideQuestionChunk) => void, signal: AbortSignal) => Promise<void>
@@ -47,6 +49,7 @@ export function askSideQuestion(workerId: string, agentId: string): AskSideQuest
 export interface SideQuestionPopoverProps {
   initialQuestion?: string | undefined
   ask: AskSideQuestion
+  canInsert?: boolean
   onInsert: (answer: string) => void
   onDismiss: () => void
 }
@@ -116,6 +119,8 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
     }
   }
   function insert() {
+    if (props.canInsert === false)
+      return
     props.onInsert(answer())
     dismiss()
   }
@@ -150,7 +155,9 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
       </Show>
       <Show when={question()}>
         <div class={css.body} aria-live="polite" aria-busy={busy()} data-testid="side-question-answer">
-          {answer() || (busy() ? 'Waiting for the answer…' : '')}
+          <Show when={answer()} fallback={busy() ? 'Waiting for the answer…' : ''}>
+            {text => <MarkdownText text={text()} />}
+          </Show>
         </div>
       </Show>
       <footer class={css.bar}>
@@ -160,8 +167,8 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
             <button type="button" class={css.button} disabled={!canAsk()} onClick={() => void sendQuestion?.()}>Ask</button>
           </Show>
           <Show when={answer()}>
-            <button type="button" class={`outline ${css.button}`} onClick={() => void navigator.clipboard.writeText(answer()).catch(() => setFailure('Could not copy the answer.'))}>Copy</button>
-            <button type="button" class={`outline ${css.button}`} onClick={insert}>Insert into Draft</button>
+            <button type="button" class={`outline ${css.button}`} onClick={() => void copyTextToClipboard(answer())}>Copy</button>
+            <button type="button" class={`outline ${css.button}`} disabled={props.canInsert === false} onClick={insert}>Insert into Draft</button>
           </Show>
           <button type="button" class={`outline ${css.button}`} onClick={dismiss}>{busy() ? 'Cancel' : 'Dismiss'}</button>
         </div>

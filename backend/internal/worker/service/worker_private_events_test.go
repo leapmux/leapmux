@@ -223,7 +223,7 @@ func TestPrivateEventsBus_CoalescesStateAndRemovalOverwritesLevel(t *testing.T) 
 		}, "", 0)
 	}
 	bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "live"}, "", 0)
-	bus.PublishAgentRemoved(owner, "agent-2")
+	bus.PublishAgentRemoved(owner, &leapmuxv1.AgentStateRemoved{AgentId: "agent-2"})
 	close(releaseSnapshot)
 
 	require.Eventually(t, func() bool {

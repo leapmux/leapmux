@@ -765,15 +765,31 @@ func (svc *Service) handleSetBrowserControl(ctx context.Context, caller channel.
 		return
 	}
 	defer call.release()
+	svc.setResolvedBrowserControl(call, caller, req.GetController(), sender)
+}
+
+func (svc *Service) setResolvedBrowserControl(call *browserCall, caller channel.Caller, controller leapmuxv1.BrowserController, sender channel.ResponseWriter) {
 	unlock, allowed := svc.lockBrowserMutation(call, sender)
 	if !allowed {
 		return
 	}
+	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
+		current, found, err := svc.readBrowserRow(call.ctx, caller, call.tabID)
+		if err == nil && (!found || current.payload.GetBoundAgentId() != call.stored.payload.GetBoundAgentId() ||
+			current.payload.GetOwnerTabId() != call.stored.payload.GetOwnerTabId()) {
+			err = browserRefusal(codes.FailedPrecondition, "the browser tab binding changed")
+		}
+		if err != nil {
+			unlock()
+			call.sendError(sender, err)
+			return
+		}
+	}
 	// Taking control cancels the agent's action in flight before the new
 	// controller is published (Session.SetController).
-	call.session.SetController(req.GetController())
+	call.session.SetController(controller)
 	unlock()
-	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: req.GetController()})
+	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: controller})
 }
 
 func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Caller, req *leapmuxv1.BindBrowserTabRequest, sender channel.ResponseWriter) {
@@ -796,19 +812,18 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 		return
 	}
 	agentID := req.GetAgentId()
-	if agentID != "" {
-		// The agent may run on another Worker of the user.
-		if err := svc.checkBrowserBinding(ctx, "agent_id", agentID); err != nil {
-			sendBrowserError(sender, err)
-			return
-		}
+	if svc.beforeBrowserBindingWriteFn != nil {
+		svc.beforeBrowserBindingWriteFn(tabID)
 	}
-	_, err := svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
+	_, err := svc.updateBrowserPayloadLocked(ctx, caller.UserID, tabID, func(q *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
+		if err := svc.checkBrowserBinding(ctx, q, caller.UserID, "agent_id", agentID); err != nil {
+			return false, err
+		}
 		if p.GetBoundAgentId() == agentID {
-			return false
+			return false, nil
 		}
 		p.BoundAgentId = agentID
-		return true
+		return true, nil
 	})
 	if errors.Is(err, errBrowserTabGone) {
 		sendBrowserError(sender, browserRefusal(codes.NotFound, "no browser tab %s", tabID))

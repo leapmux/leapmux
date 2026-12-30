@@ -2,11 +2,13 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AgentChoices } from '~/components/shell/agentChoices'
 import type { FailoverAgentRequestSchema, FailoverAgentResponse, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentTab } from '~/stores/tab.types'
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Dialog } from '~/components/common/Dialog'
+import { LabeledField } from '~/components/common/LabeledField'
 import { NoticeBox } from '~/components/common/NoticeBox'
-import { changedAgentProvider, choicesOf, permissionsOf, replacementChoices } from '~/components/shell/agentChoices'
+import { SelectMenu } from '~/components/common/SelectMenu'
+import { changedAgentProvider, choicesOf, extraOptionGroups, permissionsOf, replacementChoices } from '~/components/shell/agentChoices'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { LaunchOptionsPanel, LaunchOptionsToggle } from '~/components/shell/LaunchOptionsDisclosure'
 import { OptionalAgentChoices } from '~/components/shell/OptionalAgentChoices'
@@ -22,7 +24,7 @@ export interface FailoverAgentDialogProps {
   roleName?: string | undefined
   roleChoices?: readonly RoleAgent[] | undefined
   childCount: number
-  queuedCount: number
+  pendingInputCount: number
   onClose: () => void
   onFailover: (request: MessageInitShape<typeof FailoverAgentRequestSchema>, signal: AbortSignal) => Promise<FailoverAgentResponse>
   onReplaced: (response: FailoverAgentResponse) => void
@@ -53,7 +55,18 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     if (preferred)
       setExtra({ ...preferred.options })
   })
-  const startupGroups = () => pluginFor(choices().provider)?.configuration?.startupOptionGroups ?? []
+  const startupGroups = createMemo(() => pluginFor(choices().provider)?.configuration?.startupOptionGroups ?? [])
+  const startupIds = createMemo(() => new Set(startupGroups().map(group => group.id)))
+  const startupValues = () => Object.fromEntries(startupGroups().flatMap((group) => {
+    const value = extra()[group.id]
+    return group.options.some(option => option.value === value) ? [[group.id, value!]] : []
+  }))
+  const extraGroups = createMemo(() => extraOptionGroups(
+    chooser.records()?.find(record => record.provider === choices().provider),
+    choices(),
+    extra(),
+  ).filter(group => !startupIds().has(group.id)))
+  const changeOption = (id: string, value: string) => edit(() => setExtra(current => ({ ...current, [id]: value })))
   function edit(update: () => void) {
     requestId = crypto.randomUUID()
     setFailure('')
@@ -64,15 +77,16 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     if (busy() || candidates().target(choice) === undefined)
       return
     const permissions = permissionsOf(choice.permissions)
-    const options = {
-      ...resolveStartupOptionValues(startupGroups(), extra()),
-      ...choice.model && { [OPTION_ID_MODEL]: choice.model },
-      ...choice.effort && { [OPTION_ID_EFFORT]: choice.effort },
-      ...(permissions?.case === 'permissionMode' ? { [OPTION_ID_PERMISSION_MODE]: permissions.value } : {}),
-    }
     setBusy(true)
     setFailure('')
     try {
+      const options = {
+        ...Object.fromEntries(extraGroups().flatMap(({ id }) => extra()[id] ? [[id, extra()[id]]] : [])),
+        ...resolveStartupOptionValues(startupGroups(), startupValues()),
+        ...choice.model && { [OPTION_ID_MODEL]: choice.model },
+        ...choice.effort && { [OPTION_ID_EFFORT]: choice.effort },
+        ...(permissions?.case === 'permissionMode' ? { [OPTION_ID_PERMISSION_MODE]: permissions.value } : {}),
+      }
       const response = await props.onFailover({
         agentId: props.tab.id,
         targetProvider: choice.provider,
@@ -97,7 +111,6 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
   const carriedOver = () => [
     ...(props.roleName ? [`Role: ${props.roleName}`] : []),
     `${props.childCount} child ${props.childCount === 1 ? 'tab' : 'tabs'}`,
-    `${props.queuedCount} queued ${props.queuedCount === 1 ? 'message' : 'messages'}`,
   ].join(' · ')
   function changeChoices(value: AgentChoices) {
     if (changedAgentProvider(untrack(choices), value))
@@ -111,12 +124,14 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
   return (
     <Dialog title="Failover to Another Provider" class={css.dialog} busy={busy()} onClose={props.onClose} data-testid="failover-agent-dialog">
       <form class={css.fields} onSubmit={submitForm}>
-        <p>Replace this agent in place while keeping its tile, role, shared memory, child tabs, and queued messages.</p>
+        <p>Replace this agent in place while keeping its tile, role, shared memory, and child tabs.</p>
         <dl class={css.details}>
           <dt class={css.label}>Current tab</dt>
           <dd class={css.value}><strong>{currentTab()}</strong></dd>
           <dt class={css.label}>Carried over</dt>
           <dd class={css.value}>{carriedOver()}</dd>
+          <dt class={css.label}>Pending on this attempt</dt>
+          <dd class={css.value}>{`${props.pendingInputCount} ${props.pendingInputCount === 1 ? 'message' : 'messages'}`}</dd>
         </dl>
         <div>
           <span>Target agent</span>
@@ -129,10 +144,25 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
             testIdPrefix="failover"
           />
         </div>
-        <Show when={startupGroups().length > 0}>
+        <Show when={startupGroups().length > 0 || extraGroups().length > 0}>
           <LaunchOptionsToggle open={optionsOpen()} onOpenChange={setOptionsOpen} hasError={false} defaultHint="Provider startup options" controlsId={optionsId} overrides={[]} />
           <LaunchOptionsPanel open={optionsOpen()} id={optionsId}>
-            <AgentStartupOptions groups={startupGroups()} selected={extra()} onChange={(id, value) => edit(() => setExtra(current => ({ ...current, [id]: value })))} disabled={busy()} />
+            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={changeOption} disabled={busy()} />
+            <For each={extraGroups()}>
+              {group => (
+                <LabeledField label={group.label}>
+                  <SelectMenu
+                    variant="field"
+                    ariaLabel={group.label}
+                    value={extra()[group.id] ?? ''}
+                    options={group.options}
+                    emptyLabel="No options"
+                    disabled={busy()}
+                    onChange={value => changeOption(group.id, value)}
+                  />
+                </LabeledField>
+              )}
+            </For>
           </LaunchOptionsPanel>
         </Show>
         <label>

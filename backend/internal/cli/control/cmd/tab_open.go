@@ -705,22 +705,27 @@ func finishAgentLaunch(
 	if flags.postOpenMsg && flags.wait {
 		inputID := requestScopedID(flags.requestID, requestScopeAgentSend, agentTarget.ID)
 		replyRes, outcome, msgStage, wErr := sendAndWait(s, sendAndWaitRequest{
-			target:    agentTarget,
-			message:   *flags.msg,
-			requestID: flags.requestID,
-			inputID:   inputID,
-			delivery:  sendDeliveryNormal,
-			all:       flags.all,
-			timeout:   flags.timeout,
-			schema:    flags.schemaSpec,
+			target:            agentTarget,
+			message:           *flags.msg,
+			requestID:         flags.requestID,
+			explicitRequestID: flags.explicitRequestID,
+			inputID:           inputID,
+			delivery:          sendDeliveryNormal,
+			all:               flags.all,
+			timeout:           flags.timeout,
+			schema:            flags.schemaSpec,
 		})
 		if wErr != nil {
+			retryCommand := meta.receipt.retryCommand
+			if replyRes.replacementObserved && msgStage != retryStageBeforeSend {
+				retryCommand = ""
+			}
 			return nil, meta.receipt.finishError(wrapRetryReceipt(wErr, msgStage, retryReceipt{
 				RequestID:      flags.requestID,
 				Explicit:       flags.explicitRequestID,
 				CreatedAgentID: agentTarget.ID,
 				QueryCommand:   meta.receipt.routeCommand(buildAgentRequestStatusCmd(agentTarget.ID, flags.requestID)),
-				RetryCommand:   meta.receipt.retryCommand,
+				RetryCommand:   retryCommand,
 			}), true)
 		}
 		replyRes.RequestID = flags.requestID

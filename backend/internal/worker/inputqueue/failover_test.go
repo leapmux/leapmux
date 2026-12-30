@@ -1,9 +1,12 @@
 package inputqueue
 
 import (
+	"database/sql"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -139,4 +142,175 @@ func TestMigrateQueueForFailover_DoesNotStrandPortableInputBehindOldApproval(t *
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
 	assert.Equal(t, "message", prepared.Item.ID)
+}
+
+func TestFailoverRefusesPublicQueueMutationsBeforeSuccessorAdmission(t *testing.T) {
+	t.Parallel()
+
+	database, store := newStoreFixture(t)
+	ctx := t.Context()
+	queries := db.New(database)
+	require.NoError(t, queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "successor", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	store.SetCreationScope(func() (string, string, string, bool) {
+		return "owner", "worker", "hub", true
+	})
+	manager := NewManager(store, &recordingDispatcher{}, NopObserver{})
+	t.Cleanup(manager.StopAndWait)
+	_, err := manager.SetPaused(ctx, "agent-1", true)
+	require.NoError(t, err)
+	for _, inputID := range []string{"first", "second"} {
+		_, err := store.Enqueue(ctx, NewItem{
+			AgentID: "agent-1", ID: inputID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: inputID,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, manager.AdmitFailover(ctx, "agent-1", func() error {
+		return queries.CreateAgentFailover(ctx, db.CreateAgentFailoverParams{
+			ID: "failover", RequestID: "request", OwnerUserID: "owner", WorkerID: "worker", HubAuthorityID: "hub",
+			OldAgentID: "agent-1", NewAgentID: "successor", TargetProvider: int64(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX),
+			State: int64(leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_HUB_REPLACED), RequestPayload: []byte{},
+		})
+	}))
+	require.NoError(t, manager.MigrateQueueForFailover(ctx, "agent-1", "successor", func(*sql.Tx, FailoverQueueTransfer) error {
+		return nil
+	}))
+
+	_, _, _, err = manager.BeginEdit(ctx, "successor", "first", "client", false)
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Update(ctx, UpdateRequest{AgentID: "successor", InputID: "first", ClientID: "client", Text: "changed"})
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.CancelEdit(ctx, "successor", "first", "client")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Move(ctx, "successor", "second", "first")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Delete(ctx, "successor", "first")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Advance(ctx, "successor", func(string) bool { return false })
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Retry(ctx, "successor", "first", true)
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Steer(ctx, "successor", "first")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Preempt(ctx, "successor", "first")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = manager.Enqueue(ctx, NewItem{
+		AgentID: "successor", ID: "new-input", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "new",
+	})
+	assert.ErrorIs(t, err, ErrConflict)
+	_, receipt, err := manager.EnqueueWithReceipt(ctx, NewItem{
+		AgentID: "successor", ID: "first", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "first",
+	})
+	assert.NoError(t, err)
+	assert.False(t, receipt.Added)
+
+	for _, agentID := range []string{"agent-1", "successor"} {
+		_, err := manager.SetPaused(ctx, agentID, false)
+		assert.ErrorIs(t, err, ErrConflict)
+		snapshot, err := manager.Snapshot(ctx, agentID)
+		require.NoError(t, err)
+		assert.True(t, snapshot.Paused, "failover must preserve the manual pause of %s", agentID)
+	}
+	_, err = queries.UpdateAgentFailoverState(ctx, db.UpdateAgentFailoverStateParams{
+		ID: "failover", PreviousState: int64(leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_HUB_REPLACED),
+		NextState: int64(leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_COMPLETED),
+	})
+	require.NoError(t, err)
+	snapshot, err := manager.Snapshot(ctx, "successor")
+	require.NoError(t, err)
+	require.Len(t, snapshot.Items, 2)
+	assert.Equal(t, "first", snapshot.Items[0].ID)
+	_, err = manager.Delete(ctx, "successor", "first")
+	require.NoError(t, err)
+	snapshot, err = manager.SetPaused(ctx, "successor", false)
+	require.NoError(t, err)
+	assert.False(t, snapshot.Paused)
+}
+
+func TestMigrateQueueForFailover_RearmsTheSuccessorTimerForMixedInput(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	database := newQueueDatabase(t)
+	clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
+	clock.Set(priorityBaseTime())
+	store := NewStore(database, clock)
+	dispatcher := &recordingDispatcher{}
+	manager := NewManager(store, dispatcher, NopObserver{})
+	t.Cleanup(manager.StopAndWait)
+	require.NoError(t, db.New(database).CreateAgent(ctx, db.CreateAgentParams{
+		ID: "successor", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	_, err := manager.SetPaused(ctx, "agent-1", true)
+	require.NoError(t, err)
+	scheduledAt := clock.Now().Add(time.Minute)
+	sender := &AgentSender{TabID: "peer", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+	inputs := []NewItem{
+		{ID: "first", Text: "First message", Attachments: []Attachment{{Filename: "review.txt", MimeType: "text/plain", Data: []byte("review")}}},
+		{ID: "agent-message", Text: "The peer's observations", Sender: sender},
+		{ID: "scheduled", Text: "Inspect the result", ScheduledAt: &scheduledAt},
+		{ID: "approval", Text: "Execute the plan", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, PrepareContext: true},
+		{ID: "last", Text: "Last message"},
+	}
+	for i := range inputs {
+		inputs[i].AgentID = "agent-1"
+		if inputs[i].Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_UNSPECIFIED {
+			inputs[i].Kind = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
+		}
+		_, err := manager.Enqueue(ctx, inputs[i])
+		require.NoError(t, err)
+	}
+	require.NoError(t, dbtest.StoreControlResponse(ctx, database, db.ControlResponseAnswer{
+		AgentID: "agent-1", RequestID: "plan-request", ClaimToken: "claim",
+		State: leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_COMPLETED, InputID: "approval",
+		PlanApprovalSettings: []byte(`{"clearContext":true}`),
+	}))
+	_, err = store.Enqueue(ctx, NewItem{
+		ID: "handoff", AgentID: "successor", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Start with the handoff",
+	})
+	require.NoError(t, err)
+	waitForDrainToSettle(t, manager, "agent-1")
+	require.NoError(t, manager.MigrateQueueForFailover(ctx, "agent-1", "successor", func(_ *sql.Tx, transfer FailoverQueueTransfer) error {
+		assert.Equal(t, FailoverQueueTransfer{Migrated: 4, Undelivered: 1}, transfer)
+		return nil
+	}))
+	require.NoError(t, manager.RetireAgent(ctx, "agent-1"))
+	manager.NotifyDependencyReady("successor")
+	waitForDrainToSettle(t, manager, "successor")
+	_, armed := clock.Peek()
+	assert.True(t, armed, "the successor arms the transferred schedule while paused")
+	assert.Empty(t, dispatchedIDs(dispatcher))
+
+	source, err := store.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, source.Items, 1)
+	assert.Equal(t, "approval", source.Items[0].ID)
+	successor, err := store.Snapshot(ctx, "successor")
+	require.NoError(t, err)
+	require.Len(t, successor.Items, 5)
+	assert.True(t, successor.Paused)
+	assert.Equal(t, sender, successor.Items[2].Sender)
+	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, successor.Items[2].Kind)
+	assert.Equal(t, scheduledAt, *successor.Items[4].ScheduledAt)
+	assert.Equal(t, []AttachmentMetadata{{Filename: "review.txt", MimeType: "text/plain", Size: 6}}, successor.Items[1].Metadata)
+	first := inputs[0]
+	first.AgentID = "successor"
+	replayed, err := manager.Enqueue(ctx, first)
+	require.NoError(t, err)
+	assert.Len(t, replayed.Items, 5, "retry keeps the original receipt after transfer")
+
+	_, err = manager.SetPaused(ctx, "successor", false)
+	require.NoError(t, err)
+	immediate := []string{"handoff", "first", "agent-message", "last"}
+	for i := range immediate {
+		eventuallyDispatches(t, dispatcher, immediate[:i+1])
+		waitForDrainToSettle(t, manager, "successor")
+		_, err := manager.TurnEnded(ctx, "successor")
+		require.NoError(t, err)
+	}
+	advanceClock(t, clock, time.Minute-time.Millisecond)
+	assert.Equal(t, immediate, dispatchedIDs(dispatcher))
+	advanceClock(t, clock, time.Millisecond)
+	eventuallyDispatches(t, dispatcher, append(slices.Clone(immediate), "scheduled"))
 }

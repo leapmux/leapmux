@@ -15,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -23,11 +24,10 @@ import (
 )
 
 const (
-	maxSideQuestionBytes    = 16 << 10
-	maxSideQuestionContext  = 8 << 10
-	maxSideQuestionAnswer   = 256 << 10
-	maxWorkerSideQuestions  = 4
-	maxAgentReplacementHops = 16
+	maxSideQuestionBytes   = 16 << 10
+	maxSideQuestionContext = 8 << 10
+	maxSideQuestionAnswer  = 256 << 10
+	maxWorkerSideQuestions = 4
 )
 
 func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Caller, req *v1.AskSideQuestionRequest, sender channel.ResponseWriter) {
@@ -47,7 +47,7 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 		sendInvalidArgument(sender, "invalid agent ID")
 		return
 	}
-	row, err := svc.resolveSideQuestionAgent(ctx, req.GetAgentId())
+	row, err := svc.getOwnedSideQuestionAttempt(ctx, caller.UserID, req.GetAgentId())
 	if errors.Is(err, sql.ErrNoRows) {
 		sendNotFoundError(sender, "agent not found")
 		return
@@ -134,6 +134,10 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 		process.Stop()
 		<-exited
 	}()
+	if ctx.Err() != nil {
+		sendSideQuestionContextError(sender, ctx)
+		return
+	}
 	if _, err := process.SendInput(agent.Input{Text: prompt}); err != nil {
 		if ctx.Err() != nil {
 			sendSideQuestionContextError(sender, ctx)
@@ -145,6 +149,7 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 
 	model := agent.CurrentOptions(process.OptionGroups())[agent.OptionIDModel]
 	var delivered int
+	providerExited := false
 	for {
 		if ctx.Err() != nil {
 			sendSideQuestionContextError(sender, ctx)
@@ -170,15 +175,17 @@ func (svc *Service) handleAskSideQuestion(ctx context.Context, caller channel.Ca
 			sendSideQuestionChunk(ctx, sender, &v1.AskSideQuestionChunk{Payload: &v1.AskSideQuestionChunk_Done{Done: done}}, true)
 			return
 		}
+		if providerExited {
+			sendUnavailable(sender, "the agent stopped before finishing the side question")
+			return
+		}
 		select {
 		case <-ctx.Done():
 		case <-sink.changed:
 		case <-exited:
-			_, settled, _ := sink.snapshot()
-			if !settled {
-				sendUnavailable(sender, "the agent stopped before finishing the side question")
-				return
-			}
+			// The provider can append output between the snapshot and exit.
+			// Take one last snapshot after Wait joins the provider.
+			providerExited = true
 		}
 	}
 }
@@ -197,15 +204,19 @@ func (svc *Service) admitSideQuestionLocked(caller channel.Caller, id string, ca
 	return nil
 }
 
-func (svc *Service) resolveSideQuestionAgent(ctx context.Context, id string) (db.Agent, error) {
-	for hop := 0; hop <= maxAgentReplacementHops; hop++ {
-		row, err := svc.getAgentByID(ctx, id)
-		if err != nil || row.ReplacedByAgentID == "" {
-			return row, err
-		}
-		id = row.ReplacedByAgentID
+func (svc *Service) getOwnedSideQuestionAttempt(ctx context.Context, owner userid.UserID, id string) (db.Agent, error) {
+	row, err := svc.resolveLiveAgentAttempt(ctx, owner, id)
+	if err != nil {
+		return db.Agent{}, err
 	}
-	return db.Agent{}, sql.ErrNoRows
+	creation, err := svc.agentAttemptCreation(ctx, owner, row.ID)
+	if err != nil {
+		return db.Agent{}, err
+	}
+	if creation.State != creationCommitted || creation.TeardownPending {
+		return db.Agent{}, sql.ErrNoRows
+	}
+	return row, nil
 }
 
 func (svc *Service) sideQuestionPrompt(ctx context.Context, row *db.Agent, question string) (string, error) {

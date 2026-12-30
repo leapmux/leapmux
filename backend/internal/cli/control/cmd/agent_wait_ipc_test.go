@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -27,16 +28,19 @@ import (
 // and keeping each stream open so a test can push state or queue updates.
 // mu guards every field.
 //
-// The handler of a stream sends every frame itself, until the stream ends.
-// The IPC server closes the stream when the handler returns, and nothing
-// orders a send from another goroutine before that close.
+// The handler sends every frame itself so a send cannot race stream closure.
+// To finish a stream, the handler sends an end frame before returning. The
+// IPC router waits for the stream collector to finish after the return.
 type activityWorker struct {
-	mu        sync.Mutex
-	agents    map[string]leapmuxv1.AgentActivityState
-	controls  map[string][]*leapmuxv1.AgentControlRequest
-	settleSeq uint64
-	queue     *leapmuxv1.AgentInputQueueSnapshot
-	rows      []*leapmuxv1.AgentChatMessage
+	mu                         sync.Mutex
+	agents                     map[string]leapmuxv1.AgentActivityState
+	controls                   map[string][]*leapmuxv1.AgentControlRequest
+	settleSeq                  uint64
+	queue                      *leapmuxv1.AgentInputQueueSnapshot
+	rows                       []*leapmuxv1.AgentChatMessage
+	retiredRows                map[string][]*leapmuxv1.AgentChatMessage
+	replacements               map[string]string
+	includeReplacementReceipts bool
 	// streams holds the frames that each open private stream still has to send.
 	streams []chan *leapmuxv1.WorkerPrivateEvent
 	methods []string
@@ -68,6 +72,7 @@ type deliveryRefusal struct {
 	message         string
 	queue           func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
 	acceptedInputID string
+	beforeAnswer    func()
 }
 
 func newActivityWorker(agents map[string]leapmuxv1.AgentActivityState) *activityWorker {
@@ -132,6 +137,10 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		for {
 			select {
 			case frame := <-frames:
+				if frame == nil {
+					_ = rw.SendStream(ctx, &leapmuxv1.InnerStreamMessage{End: true})
+					return
+				}
 				sendPrivateFrame(rw, frame)
 			case <-ctx.Done():
 				return
@@ -195,7 +204,26 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		w.mu.Lock()
 		snapshot := proto.Clone(w.queue).(*leapmuxv1.AgentInputQueueSnapshot)
 		readCode := w.queueReadCode
+		replacement := ""
+		if w.includeReplacementReceipts && in.GetReplyInputId() != "" {
+			replacement = w.replacements[in.GetAgentId()]
+		}
 		var acceptedSeq int64
+		rows, retired := w.retiredRows[in.GetAgentId()]
+		switch {
+		case retired:
+			snapshot = &leapmuxv1.AgentInputQueueSnapshot{}
+		case w.includeReplacementReceipts:
+			rows = w.rows
+		}
+		if in.GetReplyInputId() != "" {
+			for _, row := range rows {
+				if row.GetId() == in.GetReplyInputId() {
+					acceptedSeq = row.GetSeq()
+					break
+				}
+			}
+		}
 		if w.deliveryRefusal != nil && w.deliveryRefusal.acceptedInputID != "" && in.GetReplyInputId() == w.deliveryRefusal.acceptedInputID {
 			acceptedSeq = 1
 		}
@@ -204,7 +232,7 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 			_ = rw.SendError(int32(readCode), "the queue cannot be read")
 			return
 		}
-		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot, AcceptedSeq: acceptedSeq})
+		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot, AcceptedSeq: acceptedSeq, ReplacedByAgentId: replacement})
 		select {
 		case w.queueRead <- in.GetAgentId():
 		default:
@@ -239,6 +267,9 @@ func (w *activityWorker) refuseDelivery(rw channel.ResponseWriter, inputID strin
 	if refusal == nil {
 		return false
 	}
+	if refusal.beforeAnswer != nil {
+		refusal.beforeAnswer()
+	}
 	_ = rw.SendError(int32(refusal.code), refusal.message)
 	return true
 }
@@ -248,12 +279,18 @@ func (w *activityWorker) refuseDelivery(rw channel.ResponseWriter, inputID strin
 func (w *activityWorker) listMessages(in *leapmuxv1.ListAgentMessagesRequest) *leapmuxv1.ListAgentMessagesResponse {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	rows := w.rows
+	if in.GetHistoricalAttempt() {
+		if history, retired := w.retiredRows[in.GetAgentId()]; retired {
+			rows = history
+		}
+	}
 	var latest int64
-	if n := len(w.rows); n > 0 {
-		latest = w.rows[n-1].GetSeq()
+	if n := len(rows); n > 0 {
+		latest = rows[n-1].GetSeq()
 	}
 	resp := &leapmuxv1.ListAgentMessagesResponse{LatestSeq: &latest}
-	for _, r := range w.rows {
+	for _, r := range rows {
 		switch in.GetAnchor() {
 		case leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_LATEST:
 			if r.GetSeq() != latest {
@@ -270,6 +307,10 @@ func (w *activityWorker) listMessages(in *leapmuxv1.ListAgentMessagesRequest) *l
 		case leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_OLDEST,
 			leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_UNSPECIFIED:
 			// Every row, as one page.
+		}
+		if in.GetLimit() > 0 && len(resp.Messages) == int(in.GetLimit()) {
+			resp.HasMore = true
+			break
 		}
 		out := proto.Clone(r).(*leapmuxv1.AgentChatMessage)
 		if !in.GetIncludeReplyText() {
@@ -313,13 +354,35 @@ func (w *activityWorker) setState(agentID string, state leapmuxv1.AgentActivityS
 }
 
 func (w *activityWorker) replaceAttempt(previousID, replacementID string, state leapmuxv1.AgentActivityState) {
+	w.replaceAttemptWithEvent(previousID, replacementID, state, activityAgentRemovedEvent(previousID))
+}
+
+func (w *activityWorker) replaceAttemptWithEvent(previousID, replacementID string, state leapmuxv1.AgentActivityState, event *leapmuxv1.WorkerPrivateEvent) {
 	w.mu.Lock()
 	delete(w.agents, previousID)
 	w.agents[replacementID] = state
+	if w.retiredRows == nil {
+		w.retiredRows = make(map[string][]*leapmuxv1.AgentChatMessage)
+		w.replacements = make(map[string]string)
+	}
+	w.retiredRows[previousID], w.rows = w.rows, nil
+	w.replacements[previousID] = replacementID
 	streams := slices.Clone(w.streams)
 	w.mu.Unlock()
+	if event != nil {
+		for _, frames := range streams {
+			frames <- event
+		}
+	}
+}
+
+func (w *activityWorker) disconnectActivityStreams() {
+	w.mu.Lock()
+	streams := slices.Clone(w.streams)
+	w.streams = nil
+	w.mu.Unlock()
 	for _, frames := range streams {
-		frames <- activityAgentRemovedEvent(previousID)
+		frames <- nil
 	}
 }
 
@@ -605,6 +668,33 @@ func startAgentReplacementWorker(t *testing.T, previousID, replacementID string,
 	}, w)
 }
 
+func TestAgentWaitOverIPC_WatchesCanonicalAliasesOnce(t *testing.T) {
+	old, successor := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{successor: idle})
+	firstWatch := make(chan []string, 1)
+	startAgentWorker(t, successor, funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		if req.GetMethod() == leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure {
+			var watch leapmuxv1.WatchWorkerPrivateEventsRequest
+			if err := proto.Unmarshal(req.GetPayload(), &watch); err != nil {
+				_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+				return
+			}
+			select {
+			case firstWatch <- watch.GetAgentIds():
+			default:
+			}
+		}
+		w.DispatchWith(ctx, caller, req, rw)
+	}))
+
+	out := runControl(t, "agent", "wait", old, successor, "--until", "idle", "--timeout", "1s")
+	require.Equal(t, cli.ExitOK, out.Code, "stdout: %s, stderr: %s", out.Stdout, out.Stderr)
+	assert.Equal(t, []any{map[string]any{
+		"id": successor, "state": "idle", "reached": true, "reason": "idle", "requests": []any{},
+	}}, out.Data(t)["agents"])
+	assert.Equal(t, []string{successor}, receive(t, testutil.DeadlineContext(t), firstWatch))
+}
+
 func TestAgentWaitOverIPC_FollowsReplacementAndChecksItsQueue(t *testing.T) {
 	previousID, replacementID := fullTestID("ag-2"), fullTestID("ag-3")
 	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{previousID: working})
@@ -743,6 +833,181 @@ func TestAgentSendWaitOverIPC_ReceivesAReplyToMigratedInput(t *testing.T) {
 	assert.Equal(t, replacementID, out.Data(t)["id"])
 	assert.Equal(t, []any{"The replacement finished the tests."}, out.Data(t)["replies"])
 	assert.Empty(t, w.enqueued, "the CLI must wait for the migrated input without sending it again")
+}
+
+func TestAgentSendWaitOverIPC_FollowsEachExplicitReplacement(t *testing.T) {
+	initial, second, last := fullTestID("ag-2"), fullTestID("ag-3"), fullTestID("ag-4")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	// The Hub continues to report the initial attempt. Both live events
+	// carry the successor, so the CLI can follow them without another lookup.
+	tab := testAgentTabRow()
+	tab.Tab.TabId = initial
+	hub := &recordingHub{workers: workerRows("worker-A"), locateTab: tab}
+	startSpawnIPC(t, hub, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Run the tests", "--wait", "--timeout", "3s", "--request-id", "migrated", "--json")
+	input := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.watched)
+	level := activityAgentStateEvent(initial, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 0)
+	level.GetStateUpdate().GetAgentState().ReplacedByAgentId = second
+	removed := activityAgentRemovedEvent(second)
+	removed.GetStateUpdate().GetAgentRemoved().ReplacedByAgentId = last
+	for _, step := range []struct {
+		previous, next string
+		event          *leapmuxv1.WorkerPrivateEvent
+	}{{initial, second, level}, {second, last, removed}} {
+		w.replaceAttemptWithEvent(step.previous, step.next, working, step.event)
+		receive(t, ctx, w.watched)
+		// Wait for the replacement's receipt read and first evaluation before
+		// the next event retires this attempt.
+		for reads := 0; reads < 2; {
+			if receive(t, ctx, w.queueRead) == step.next {
+				reads++
+			}
+		}
+	}
+	w.deliver(input.GetInputId(), false, replyRow(0, "The last attempt finished the tests."))
+	w.setState(last, idle)
+
+	out := finishLiveRun(t, ctx, run)
+	data := out.Data(t)
+	assert.Equal(t, last, data["id"])
+	assert.Equal(t, input.GetInputId(), data["input_id"])
+	assert.Equal(t, "migrated", data["request_id"])
+	assert.Equal(t, []any{"The last attempt finished the tests."}, data["replies"])
+	assert.Empty(t, w.enqueued, "the CLI must wait for the migrated input without sending it again")
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	assert.Equal(t, 1, hub.locates, "only initial target resolution needs LocateTab")
+}
+
+func TestAgentSendWaitOverIPC_RecoversWhenFailoverRefusesDelivery(t *testing.T) {
+	for _, mode := range []string{"--steer", "--preempt"} {
+		t.Run(mode, func(t *testing.T) {
+			initial, successor := fullTestID("ag-2"), fullTestID("ag-3")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+			w.includeReplacementReceipts = true
+			startAgentReplacementWorker(t, initial, successor, w)
+			ctx := testutil.DeadlineContext(t)
+			started, canRefuse := make(chan struct{}), make(chan struct{})
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.FailedPrecondition, message: "the previous attempt cannot receive the input",
+				beforeAnswer: func() {
+					close(started)
+					select {
+					case <-ctx.Done():
+					case <-canRefuse:
+					}
+				},
+			}
+			run := runControlLive(t, "agent", "send", initial, "Run the tests", mode, "--wait", "--timeout", "3s", "--json")
+			input := receive(t, ctx, w.enqueued)
+			receive(t, ctx, started)
+			w.replaceAttemptWithEvent(initial, successor, working, nil)
+			close(canRefuse)
+			require.Equal(t, initial, receive(t, ctx, w.queueRead))
+			w.deliver(input.GetInputId(), false, replyRow(0, "The replacement ran the tests."))
+			w.setState(successor, idle)
+
+			data := finishLiveRun(t, ctx, run).Data(t)
+			assert.Equal(t, successor, data["id"])
+			assert.Equal(t, input.GetInputId(), data["input_id"])
+			assert.Equal(t, []any{"The replacement ran the tests."}, data["replies"])
+			assert.Empty(t, w.enqueued)
+		})
+	}
+}
+
+func TestAgentSendWaitOverIPC_KeepsTheOriginalReceiptWhenTheReplacementNeedsAnAnswer(t *testing.T) {
+	initial, successor := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	w.includeReplacementReceipts = true
+	startAgentReplacementWorker(t, initial, successor, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Run the tests", "--wait", "--timeout", "3s", "--request-id", "migrated", "--json")
+	input := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.replaceAttempt(initial, successor, working)
+	for receive(t, ctx, w.queueRead) != successor {
+	}
+	w.setState(successor, waiting)
+
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitWaitEnded, out.Code, "stdout: %s", out.Stdout)
+	rows := out.Events(t)
+	require.Len(t, rows, 1)
+	assert.Equal(t, successor, rows[0]["id"])
+	assert.Equal(t, input.GetInputId(), rows[0]["input_id"])
+	assert.Equal(t, map[string]any{
+		"request_id": "migrated", "disposition": "in_progress",
+		"query_command": "leapmux agent request-status " + initial + " migrated",
+	}, rows[0]["receipt"])
+	status := runControl(t, "agent", "request-status", initial, "migrated").Data(t)
+	assert.Equal(t, successor, status["agent_id"])
+	assert.Equal(t, input.GetInputId(), status["input_id"])
+	assert.Equal(t, "queued", status["status"])
+	assert.Empty(t, w.enqueued)
+}
+
+func TestAgentSendWaitOverIPC_RecoversAReplyFromAnIntermediateAttemptAfterReconnect(t *testing.T) {
+	initial, middle, final := fullTestID("ag-2"), fullTestID("ag-3"), fullTestID("ag-4")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	w.includeReplacementReceipts = true
+	// LocateTab returns the final live attempt after both replacements.
+	startAgentReplacementWorker(t, initial, final, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Run the tests", "--wait", "--timeout", "3s", "--request-id", "reconnect-turn", "--json")
+	input := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.replaceAttemptWithEvent(initial, middle, working, nil)
+	w.deliver(input.GetInputId(), false, replyRow(0, "The middle attempt finished the tests."))
+	w.replaceAttemptWithEvent(middle, final, working, nil)
+	w.disconnectActivityStreams()
+
+	data := finishLiveRun(t, ctx, run).Data(t)
+	assert.Equal(t, middle, data["id"])
+	assert.Equal(t, input.GetInputId(), data["input_id"])
+	assert.Equal(t, "closed", data["state"])
+	assert.Equal(t, []any{"The middle attempt finished the tests."}, data["replies"])
+	status := runControl(t, "agent", "request-status", initial, "reconnect-turn").Data(t)
+	assert.Equal(t, middle, status["agent_id"])
+	assert.Equal(t, input.GetInputId(), status["input_id"])
+	assert.Equal(t, "completed", status["status"])
+	assert.Equal(t, []any{"The middle attempt finished the tests."}, status["replies"])
+	assert.Empty(t, w.enqueued)
+}
+
+func TestAgentSendWaitOverIPC_RejectsTheNextTurnReplyOfARetiredAttempt(t *testing.T) {
+	initial, successor := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{initial: working})
+	startAgentReplacementWorker(t, initial, successor, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", initial, "Run the tests", "--wait", "--all", "--timeout", "3s", "--request-id", "retired-input", "--json")
+	input := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+
+	w.deliver(input.GetInputId(), false)
+	// The later turn starts beyond the first historical page.
+	w.mu.Lock()
+	for seq := int64(2); seq <= int64(contracts.MessagePageLimit)+1; seq++ {
+		w.rows = append(w.rows, &leapmuxv1.AgentChatMessage{Seq: seq})
+	}
+	w.mu.Unlock()
+	w.deliver("later-input", false, replyRow(0, "This answers the later input."))
+	w.replaceAttempt(initial, successor, working)
+
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitWaitEnded, out.Code, "stdout: %s", out.Stdout)
+	failure := out.Failure(t)
+	assert.Contains(t, failure.Message, "ended its attempt without a reply")
+	require.NotNil(t, failure.Receipt)
+	assert.Equal(t, "retired-input", failure.Receipt.RequestID)
+	assert.Equal(t, "leapmux agent request-status "+initial+" retired-input", failure.Receipt.QueryCommand)
+	assert.Empty(t, failure.Receipt.RetryCommand)
+	for _, hint := range failure.Hints {
+		assert.NotContains(t, hint, "safe retry:")
+	}
+	assert.Empty(t, w.enqueued)
 }
 
 func TestAgentSendWaitOverIPC_PrintsEveryReplyWithAll(t *testing.T) {

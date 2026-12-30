@@ -395,6 +395,15 @@ func (p *Process) SendRawInput(data []byte, stop agent.StopContext) error {
 	return nil
 }
 
+// Abort cancels the process from its output reader, which cannot wait for
+// Stop because process completion needs the reader to return.
+func (p *Process) Abort() {
+	p.DiscardOutput()
+	if p.cancel != nil {
+		p.cancel()
+	}
+}
+
 // Stop captures the owned process tree and sends the provider's configured stop signal.
 // It then closes stdin and gives the process a grace period to exit.
 // After that period, the process owner terminates the captured tree.

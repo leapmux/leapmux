@@ -531,6 +531,7 @@ message AgentStateLevel {
 
 message AgentStateRemoved {
   string agent_id = 1;
+  string replaced_by_agent_id = 2;
 }
 
 message TerminalStateLevel {

@@ -28,6 +28,10 @@ package audit
 // unexported, and taking a bare `userID string`. They are the sites where
 // getting it wrong is worst: see the eviction-polarity block below.
 var identityComparisonSites = map[string]string{
+	// Failover transfers; the inventory and IPC token must belong to the same owner.
+	"internal/worker/service.(*Service).failoverInventory":         "TestFailoverInventoryRefusesMissingAndChangedOwners",
+	"internal/worker/controlipc.(*TokenStore).RewriteCallingAgent": "TestTokenStore_RewriteRefusesUnmintedOwner",
+
 	"internal/hub/service.(layoutScope).matches":                  "TestLayoutCheckpointRequiresOwner",
 	"internal/hub/service.(*layoutCheckpoints).lookup":            "TestLayoutCheckpointRequiresOwner",
 	"internal/worker/service.(PrivateSubscribeOptions).canResume": "TestPrivateCheckpointRequiresOwner",

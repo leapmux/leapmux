@@ -117,6 +117,7 @@ interface MobileLayoutProps {
   /** Center-area Full view overlay for `TabLauncher`, mounted below the mobile top tab bar. */
   launcherFullView?: JSX.Element
   overviewOverlay?: JSX.Element
+  overviewOpen?: boolean
   /**
    * See DesktopLayoutProps.quakePanel.
    *
@@ -210,7 +211,10 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
   function armSwipe(el: HTMLDivElement) {
     bandEl = el
     onCleanup(attachHorizontalSwipe(el, {
-      onSwipe: direction => props.onSwipe(direction),
+      onSwipe: (direction) => {
+        if (!props.overviewOpen)
+          props.onSwipe(direction)
+      },
     }))
   }
 
@@ -228,14 +232,16 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
           that swipes before it exists loses the gesture silently, because the
           desktop shell has no drawers and therefore looks idle. */}
       <div class={styles.mobileCenter} data-launcher-center="" data-testid="mobile-swipe-band" ref={armSwipe}>
-        {props.setupInvitation}
-        <div class={styles.mobileTilePaneSlot}>
-          <DraftLauncherLayer>{props.tileContent}</DraftLauncherLayer>
+        <div style={{ display: 'contents' }} inert={props.overviewOpen}>
+          {props.setupInvitation}
+          <div class={styles.mobileTilePaneSlot}>
+            <DraftLauncherLayer>{props.tileContent}</DraftLauncherLayer>
+          </div>
+          {props.editorPanel}
+          {props.launcherFullView}
+          {props.quakePanel}
         </div>
-        {props.editorPanel}
-        {props.launcherFullView}
         {props.overviewOverlay}
-        {props.quakePanel}
 
         {/* Both panels stay mounted and slide by transform, so an E2E spec
             cannot ask whether they are "visible" — a closed drawer is, off to

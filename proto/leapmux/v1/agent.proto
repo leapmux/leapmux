@@ -945,6 +945,8 @@ message EnqueueAgentInputRequest {
   // The caller steers, or it waits for the reply. When only the user can continue the agent,
   // the Worker then refuses the input of an agent, and it queues nothing.
   bool must_reach_agent = 9;
+  // Refuse the enqueue if agent_id resolves to a different attempt.
+  bool exact_attempt = 10;
 }
 
 message EnqueueAgentInputResponse {
@@ -972,6 +974,9 @@ message ListAgentInputQueueResponse {
   // The exact activity of the agent, as AgentInfo.activity_state. The published
   // activity states the end of a turn only after the settle window.
   AgentActivityState activity_state = 4;
+  // Immediate successor when the request selects a reply_input_id. The receipt
+  // above still describes the requested attempt.
+  string replaced_by_agent_id = 5;
 }
 
 message GetQueuedAgentInputRequest {

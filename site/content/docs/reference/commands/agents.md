@@ -1711,7 +1711,7 @@ leapmux agent btw <agent> <question> [flags]
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux agent btw <agent> "What is this change testing?"
+leapmux agent btw 87a19d5f "What is this change testing?"
 ```
 
 ### `leapmux agent failover`
@@ -1735,7 +1735,7 @@ leapmux agent failover <agent> [flags]
 _Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux agent failover <agent> --provider codex --note "Continue the review"
+leapmux agent failover 87a19d5f --provider codex --note "Continue the review"
 ```
 
 ## Common arguments and flags

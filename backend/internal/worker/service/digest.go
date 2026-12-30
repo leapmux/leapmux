@@ -17,6 +17,7 @@ import (
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -46,15 +47,18 @@ func (svc *Service) handleGetWorkerDigest(ctx context.Context, caller channel.Ca
 }
 
 func workerDigestSince(since *timestamppb.Timestamp, now time.Time) (time.Time, error) {
-	if since == nil {
-		return now.Add(-24 * time.Hour), nil
-	}
-	if err := since.CheckValid(); err != nil {
-		return time.Time{}, errors.New("since must be a valid timestamp")
-	}
-	cutoff := since.AsTime()
-	if cutoff.After(now) {
-		return time.Time{}, errors.New("since cannot be in the future")
+	cutoff := now.Add(-24 * time.Hour)
+	if since != nil {
+		if err := since.CheckValid(); err != nil {
+			return time.Time{}, errors.New("since must be a valid timestamp")
+		}
+		cutoff = since.AsTime()
+		if cutoff.After(now) {
+			return time.Time{}, errors.New("since cannot be in the future")
+		}
+		if earliest := now.Add(-30 * 24 * time.Hour); cutoff.Before(earliest) {
+			cutoff = earliest
+		}
 	}
 	// Stored timestamps have millisecond precision. Round the cutoff up so
 	// an event just before a fractional cutoff stays outside the interval.
@@ -62,15 +66,15 @@ func workerDigestSince(since *timestamppb.Timestamp, now time.Time) (time.Time, 
 	if cutoff.After(floor) {
 		floor = floor.Add(time.Millisecond)
 	}
-	if earliest := now.Add(-30 * 24 * time.Hour); floor.Before(earliest) {
-		return earliest, nil
-	}
 	return floor, nil
 }
 
 func (svc *Service) workerDigest(ctx context.Context, caller channel.Caller, workspace string, since, now time.Time) (*v1.GetWorkerDigestResponse, error) {
 	result := &v1.GetWorkerDigestResponse{Since: timestamppb.New(since), GeneratedAt: timestamppb.New(now)}
-	owner := caller.UserID.String()
+	owner, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errCreationOwnerMissing
+	}
 	cutoff := sqltime.NewSQLiteTime(since)
 	agentType := int64(v1.TabType_TAB_TYPE_AGENT)
 	landmarks, err := svc.Queries.ListDigestLandmarks(ctx, db.ListDigestLandmarksParams{

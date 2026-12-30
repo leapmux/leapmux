@@ -40,7 +40,7 @@ For status and milestones, follow [Tab status](references/tab-status.md) (`leapm
 | Read and answer what an agent asks | `leapmux agent requests "$A"`, then `leapmux agent approve "$A" <request>` |
 | Read the last replies | `leapmux agent messages "$A" --limit 3 --markdown` |
 | Ask a read-only side question as owner | `leapmux agent btw <agent> "<question>"` |
-| Replace a provider in place | `leapmux agent failover <agent> --provider <provider>` |
+| Replace another agent’s provider with owner authorization | `leapmux agent failover <agent> --provider <provider>` |
 | Summarize recent work | `leapmux digest --since 24h` |
 | Run a command in a terminal | `leapmux terminal run "$T" 'npm test; echo DONE' --wait --regex '^DONE$' --timeout 10m` |
 | Use a web page | `leapmux browser open <url>`, then `leapmux browser snapshot -i` |

@@ -281,6 +281,8 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.Bool("steer", false, "deliver the message into the agent's running turn")
 				fs.Bool("preempt", false, "interrupt the running turn so that the agent reads this message next")
 				addRequestIDFlag(fs)
+				fs.Bool(sendExactAttemptFlag, false, "retry an input on the original agent attempt")
+				_ = fs.MarkHidden(sendExactAttemptFlag)
 				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
 				}
@@ -826,12 +828,25 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 	if err := maybePreflightWorker(reqSession.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err
 	}
-	inputID := requestScopedID(spec.requestID, requestScopeAgentSend, got.ID)
+	originalAgentID := got.ID
+	exactAttempt := boolFlag(inv, sendExactAttemptFlag)
+	if exactAttempt {
+		originalAgentID = resolve.ExplicitID(resolve.KindAgent, inv.Arg("agent"))
+		if !spec.explicitRequestID || originalAgentID == "" {
+			return nil, cli.Usagef("--%s requires a full agent ID and --request-id", sendExactAttemptFlag)
+		}
+	}
+	inputID := requestScopedID(spec.requestID, requestScopeAgentSend, originalAgentID)
 	receipt := retryReceipt{
-		RequestID:    spec.requestID,
-		Explicit:     spec.explicitRequestID,
-		QueryCommand: buildAgentRequestStatusCmd(got.ID, spec.requestID),
-		RetryCommand: buildAgentSendRetryCmd(inv, got.ID, spec.message.text, wait, spec.requestID),
+		RequestID:             spec.requestID,
+		Explicit:              spec.explicitRequestID,
+		QueryCommand:          buildAgentRequestStatusCmd(originalAgentID, spec.requestID),
+		RetryCommand:          buildAgentSendRetryCmd(inv, originalAgentID, spec.message.text, wait, spec.requestID),
+		DisableUnchangedRetry: !exactAttempt,
+	}
+	if exactAttempt && got.ID != originalAgentID {
+		receipt.RetryCommand = ""
+		return nil, wrapRetryReceipt(sendAttemptReplaced(originalAgentID), retryStageBeforeSend, receipt)
 	}
 	delivery := sendDeliveryNormal
 	if steer {
@@ -840,12 +855,14 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 		delivery = sendDeliveryPreempt
 	}
 	if !wait {
-		stage := retryStageDuringSend
+		stage := retryStageBeforeSend
 		result := agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}
 		var hint string
 		if err := withWorkerChannel(reqSession.ctx, s.c, got.WorkerID, func(w workerCall) error {
 			request := spec.message.request(got.ID, inputID)
 			request.MustReachAgent = delivery != sendDeliveryNormal
+			request.ExactAttempt = exactAttempt
+			stage = retryStageDuringSend
 			var ack leapmuxv1.EnqueueAgentInputResponse
 			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack); err != nil {
 				return err
@@ -870,22 +887,44 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			result.Delivery, hint = inputDelivery(got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq(), inputID, time.Now())
 			return nil
 		}); err != nil {
-			return nil, wrapRetryReceipt(err, stage, receipt)
+			if stage != retryStageDuringSend || !ambiguousEnqueueReply(err) {
+				return nil, wrapRetryReceipt(err, stage, receipt)
+			}
+			observation := recoverAgentSend(inv.Context, s.c, got, inputID)
+			if observation.changedAttempt(got.ID) {
+				receipt.RetryCommand = ""
+				receipt.DisableUnchangedRetry = true
+			}
+			admitted, deliveryErr := observation.confirmEnqueue(inputID, spec.explicitRequestID, delivery)
+			if !admitted {
+				return nil, wrapRetryReceipt(err, stage, receipt)
+			}
+			if deliveryErr != nil {
+				return nil, wrapRetryReceipt(deliveryErr, retryStageDuringWait, receipt)
+			}
+			result.ID = observation.agentID
+			result.Delivery, hint = inputDelivery(result.ID, observation.observation.GetSnapshot(), inputAcceptedSeq(observation.observation), inputID, time.Now())
 		}
 		noticeInputDelivery(inv, hint)
 		return result, nil
 	}
 	result, outcome, stage, err := sendAndWait(s, sendAndWaitRequest{
-		target:    got,
-		message:   spec.message,
-		requestID: spec.requestID,
-		inputID:   inputID,
-		delivery:  delivery,
-		all:       boolFlag(inv, "all"),
-		timeout:   timeout,
-		schema:    schemaSpec,
+		target:            got,
+		message:           spec.message,
+		requestID:         spec.requestID,
+		explicitRequestID: spec.explicitRequestID,
+		inputID:           inputID,
+		delivery:          delivery,
+		exactAttempt:      exactAttempt,
+		all:               boolFlag(inv, "all"),
+		timeout:           timeout,
+		schema:            schemaSpec,
 	})
 	if err != nil {
+		if result.replacementObserved {
+			receipt.RetryCommand = ""
+			receipt.DisableUnchangedRetry = true
+		}
 		return nil, wrapRetryReceipt(err, stage, receipt)
 	}
 	result.RequestID = spec.requestID

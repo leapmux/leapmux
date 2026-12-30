@@ -234,46 +234,25 @@ func schemaRetryRequestID(requestID string, attempt int) string {
 // sendAndWaitWithSchema sends an augmented prompt, waits for the reply,
 // validates it against req.schema, and performs up to req.schema.maxRetries
 // corrective follow-up turns within the shared timeout budget.
-func sendAndWaitWithSchema(s *session, req sendAndWaitRequest) (agentReplyResult, replyWaitOutcome, retryStage, error) {
+func sendAndWaitWithSchema(s *session, ws *replyWaitSession, req sendAndWaitRequest) (agentReplyResult, replyWaitOutcome, retryStage, error) {
 	spec := req.schema
-	ws, err := openReplyWaitSession(s, req.target)
-	if err != nil {
-		return agentReplyResult{}, 0, retryStageBeforeSend, err
-	}
-	defer ws.Close()
-
-	var deadline time.Time
-	if req.timeout > 0 {
-		deadline = time.Now().Add(req.timeout)
-	}
-	remainingTimeout := func() (time.Duration, bool) {
-		if req.timeout <= 0 {
-			return 0, true
-		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
-			return 0, false
-		}
-		return rem, true
-	}
-
-	firstMsg := req.message
-	firstMsg.text = augmentPromptWithSchema(req.message.text, spec)
-	curMsg := firstMsg
+	turn := req
+	turn.message.text = augmentPromptWithSchema(req.message.text, spec)
 	curRequestID := req.requestID
-	curInputID := req.inputID
-	curDelivery := req.delivery
+	correctionRequestID := ""
 
 	var lastResult agentReplyResult
 	var lastValidationErr error
 	for attempt := 0; attempt <= spec.maxRetries; attempt++ {
-		rem, ok := remainingTimeout()
-		if !ok {
+		if attempt > 0 && !ws.deadline.IsZero() && time.Until(ws.deadline) <= 0 {
 			lastResult.SchemaAttempts = attempt
 			return lastResult, replyWaitTimedOut, retryStageDuringWait, nil
 		}
-		res, outcome, stage, err := ws.sendAndWaitOne(s, req.target, curMsg, curInputID, curDelivery, req.all, rem)
+		res, outcome, stage, err := ws.sendAndWaitOne(s, turn, correctionRequestID)
 		if err != nil {
+			if attempt > 0 && stage == retryStageBeforeSend && errors.Is(err, errAgentWaitExpired) {
+				return lastResult, replyWaitTimedOut, retryStageDuringWait, nil
+			}
 			// Once attempt 0 has already run, never report disposition not_sent.
 			if attempt > 0 && (stage == retryStageBeforeSend || classifyRetryDisposition(err, stage) == dispositionNotSent) {
 				stage = retryStageDuringWait
@@ -281,7 +260,11 @@ func sendAndWaitWithSchema(s *session, req sendAndWaitRequest) (agentReplyResult
 			// A session whose temporary Hub closes when the command exits has
 			// no status that a later command could read.
 			if attempt > 0 && curRequestID != "" && !s.ephemeral {
-				err = cli.FromError(err).WithHint("check active schema retry status: %s", buildAgentRequestStatusCmd(req.target.ID, curRequestID))
+				statusAgentID := res.statusAgentID
+				if statusAgentID == "" {
+					statusAgentID = ws.target.ID
+				}
+				err = cli.FromError(err).WithHint("check active schema retry status: %s", buildAgentRequestStatusCmd(statusAgentID, curRequestID))
 			}
 			return res, outcome, stage, err
 		}
@@ -307,10 +290,10 @@ func sendAndWaitWithSchema(s *session, req sendAndWaitRequest) (agentReplyResult
 		if s.inv != nil && s.inv.Printer != nil {
 			_ = s.inv.Printer.Notice("reply failed --output-schema validation (attempt %d/%d); requesting correction", attempt+1, spec.maxRetries+1)
 		}
-		curMsg = userMessage{text: schemaCorrectionPrompt(valErr, spec)}
+		turn.message = userMessage{text: schemaCorrectionPrompt(valErr, spec)}
 		curRequestID = schemaRetryRequestID(req.requestID, attempt+1)
-		curInputID = requestScopedID(curRequestID, requestScopeAgentSend, req.target.ID)
-		curDelivery = sendDeliveryNormal
+		correctionRequestID = curRequestID
+		turn.delivery = sendDeliveryNormal
 	}
 	mismatch := cli.Newf(
 		cli.CodeConflict,

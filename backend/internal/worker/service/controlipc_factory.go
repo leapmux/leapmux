@@ -106,6 +106,8 @@ type TerminalSpawnInfo struct {
 	// Agents are the agents that the shell acts for, the nearest one first. See
 	// channel.Caller.Agents.
 	Agents []channel.CallingAgent
+	// commandAgents are the callers who chose a restart command.
+	commandAgents []channel.CallingAgent
 	// Run is the run of an Automation that the shell belongs to, when no tab row of
 	// this Worker holds it for this shell (a Quake terminal or a shell restarted
 	// with a command) or when a sibling Worker stated it. See channel.Caller.Run.

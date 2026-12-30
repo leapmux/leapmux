@@ -1048,6 +1048,12 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, choice worktreeC
 		if err != nil {
 			return false, err
 		}
+		if owner, ok := userid.New(userID); ok && dbAgent.ReplacedByAgentID != "" {
+			if _, err := svc.agentAttemptCreation(bgCtx(), owner, agentID); err == nil {
+				retirement.replacementOwner = owner
+				retirement.replacementID = dbAgent.ReplacedByAgentID
+			}
+		}
 		return retirement.RetiredLiveRow, svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), retirement)
 	}
 	result := svc.closeTabCommon(

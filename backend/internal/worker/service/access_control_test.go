@@ -70,6 +70,9 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, func(id string) proto.Message {
 		return &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(id)}
 	}},
+	{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, func(id string) proto.Message {
+		return &leapmuxv1.FailoverAgentRequest{AgentId: id, RequestId: "failover", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+	}},
 	{leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, func(id string) proto.Message {
 		return &leapmuxv1.EnqueueAgentInputRequest{
 			InputId: newTestAgentInputID(),
@@ -219,6 +222,21 @@ func useridFromTest(s string) userid.UserID {
 	return u
 }
 
+// configureFailoverAccessTest lets a request reach its access rule and fails
+// the test if a refused request contacts the Hub.
+func configureFailoverAccessTest(t *testing.T, svc *Service) {
+	t.Helper()
+	svc.HubAuthorityID = "access-control-hub"
+	svc.ReplacePublishedTab = func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+		t.Error("a refused failover tried to replace a published tab")
+		return nil, errors.New("unexpected tab replacement")
+	}
+	svc.ListOwnedTabs = func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+		t.Error("a refused failover tried to read the Hub inventory")
+		return nil, errors.New("unexpected inventory read")
+	}
+}
+
 // TestAccessControl_AgentHandlers_NotFound verifies that agent-ID-scoped
 // handlers return NOT_FOUND when the agent does not exist.
 func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
@@ -235,6 +253,9 @@ func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
 				return
 			}
 
+			if tc.method == leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure {
+				configureFailoverAccessTest(t, svc)
+			}
 			dispatch(d, tc.method, tc.req("agent-missing"), w)
 
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
@@ -390,9 +411,6 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 	probes = append(probes,
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, func() proto.Message {
 			return &leapmuxv1.GetWorkerDigestRequest{}
-		}},
-		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, func() proto.Message {
-			return &leapmuxv1.FailoverAgentRequest{AgentId: "agent-1", RequestId: "failover", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, func() proto.Message {
 			return &leapmuxv1.AskSideQuestionRequest{AgentId: "agent-1", Question: "What is the current task?"}

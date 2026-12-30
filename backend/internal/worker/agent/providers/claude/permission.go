@@ -170,6 +170,9 @@ func (a *Agent) publishRegisteredControl(requestID string, record *claudePending
 			"subtype": "error", "request_id": requestID, "error": providerkit.ControlPublicationFailure}})
 		if writeErr := a.Process.SendRawInput(response, agent.StopContext{}); writeErr != nil {
 			slog.Warn("Claude Code could not refuse an unpublished control", "request_id", requestID, "error", writeErr)
+			if errors.Is(err, agent.ErrCatalogProbeControlRefused) {
+				a.Abort()
+			}
 		}
 	}
 }

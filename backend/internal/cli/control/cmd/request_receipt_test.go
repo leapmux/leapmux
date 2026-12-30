@@ -274,7 +274,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		if runtime.GOOS == "windows" {
 			quoted = `'-leading dash ''quote'''`
 		}
-		assert.Equal(t, "leapmux agent send ag-1 --timeout 30s --output-schema 'my schema.json' --schema-retries 4 --wait --request-id req-1 -- "+quoted, got)
+		assert.Equal(t, "leapmux agent send ag-1 --timeout 30s --output-schema 'my schema.json' --schema-retries 4 --wait --exact-attempt --request-id req-1 -- "+quoted, got)
 	})
 
 	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {
@@ -423,9 +423,10 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			leaf:           func() *cobra.Command { return findSubcommand(t, newAgentCommand(), "send") },
 			positionalArgs: []string{"ag-1", "hello"},
 			excluded: map[string]string{
-				requestIDFlag: "emitted from the requestID parameter rather than the flag value",
-				"file":        "message content is already read and inlined as the positional text argument",
-				"workspace":   "agentID is already resolved to its canonical tab ID before building the retry command",
+				requestIDFlag:        "emitted from the requestID parameter rather than the flag value",
+				"file":               "message content is already read and inlined as the positional text argument",
+				"workspace":          "agentID is already resolved to its canonical tab ID before building the retry command",
+				sendExactAttemptFlag: "every generated retry pins the original attempt",
 			},
 			build: func(inv *cli.Invocation) string {
 				return buildAgentSendRetryCmd(inv, "ag-1", "hello", boolFlag(inv, "wait"), "req-send")

@@ -295,6 +295,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"\n" +
 	"Daily Work:\n" +
 	"  tree          Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files\n" +
+	"  digest        Summarize recent agent work from online Workers\n" +
 	"  workspace     List, create, organize, export, apply, and delete workspaces\n" +
 	"  section       List and move built-in sidebar sections\n" +
 	"  tab           List, close, pin, rename, move, reveal and snooze tabs of every type, and set their status\n" +
@@ -789,7 +790,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "digest", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",

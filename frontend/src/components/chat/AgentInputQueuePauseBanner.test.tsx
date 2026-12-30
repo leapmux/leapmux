@@ -138,6 +138,20 @@ describe('AgentInputQueuePauseBanner', () => {
     expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()
   })
 
+  it('offers failover before the primary login recovery action', () => {
+    const onFailover = vi.fn()
+    const onRecover = vi.fn()
+    render(() => (
+      <AgentInputQueuePauseBanner waitingInputs={0} paused reason={AgentInputQueuePauseReason.PROCESS_RECOVERY} onRecover={onRecover} onFailover={onFailover} />
+    ))
+    const [failover, recover] = screen.getAllByRole('button')
+    expect(failover).toHaveTextContent('Failover…')
+    expect(recover).toHaveTextContent('Recover Login')
+    fireEvent.click(failover!)
+    expect(onFailover).toHaveBeenCalledOnce()
+    expect(onRecover).not.toHaveBeenCalled()
+  })
+
   it('keeps the live region mounted while the queue runs, so a later pause announces', () => {
     const { container } = render(() => (
       <AgentInputQueuePauseBanner waitingInputs={0} paused={false} reason={AgentInputQueuePauseReason.MANUAL} />

@@ -43,3 +43,10 @@ UPDATE agent_failovers
 SET response_payload = sqlc.arg(response_payload),
     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(expected_state) AND response_payload IS NULL;
+
+-- name: IsFailoverSuccessorCreation :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_failovers
+    WHERE new_agent_id = sqlc.arg(new_agent_id)
+      AND owner_user_id = sqlc.arg(owner_user_id) AND worker_id = sqlc.arg(worker_id)
+);

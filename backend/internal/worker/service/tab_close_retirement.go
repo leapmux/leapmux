@@ -26,6 +26,9 @@ type tabCloseRetirement struct {
 	RetiredAgentIDs []string
 	PayloadRevoked  bool
 	PayloadKind     leapmuxv1.TabType
+
+	replacementOwner userid.UserID
+	replacementID    string
 }
 
 func (svc *Service) retireAgentTree(ctx context.Context, key ownedTabKey) (tabCloseRetirement, error) {
@@ -134,8 +137,14 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		if svc.PrivateEvents != nil {
 			owner := svc.RegisteredBy()
 			for _, id := range retirement.ClosedAgentIDs {
+				removalOwner := owner
+				removal := &leapmuxv1.AgentStateRemoved{AgentId: id}
+				if id == key.tabID && retirement.replacementID != "" {
+					removalOwner = retirement.replacementOwner
+					removal.ReplacedByAgentId = retirement.replacementID
+				}
 				unlockAgent := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, id)
-				svc.PrivateEvents.PublishAgentRemoved(owner, id)
+				svc.PrivateEvents.PublishAgentRemoved(removalOwner, removal)
 				unlockAgent()
 
 				unlockControls := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, id)

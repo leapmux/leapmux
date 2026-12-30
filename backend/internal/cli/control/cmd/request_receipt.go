@@ -43,6 +43,9 @@ type retryReceipt struct {
 	CreatedAgentID string
 	QueryCommand   string
 	RetryCommand   string
+	// DisableUnchangedRetry marks a call whose original arguments may target
+	// a different object after it reaches the server.
+	DisableUnchangedRetry bool
 }
 
 // ensureRequestID returns the caller's trimmed --request-id when provided, or
@@ -90,14 +93,13 @@ func classifyRetryDispositionForCode(code cli.Code, stage retryStage) string {
 	}
 }
 
-// retryReceiptError attaches a cli.RetryReceipt and recovery hints without
-// eagerly converting the wrapped error into a *cli.Error, so callers still see
-// the underlying Connect error and cli.HintProvider hints are not attached
-// twice.
+// retryReceiptError describes how a failed mutation can be retried.
+// It preserves the underlying Connect error and attaches each hint once.
 type retryReceiptError struct {
-	err     error
-	receipt *cli.RetryReceipt
-	hints   []string
+	err                   error
+	receipt               *cli.RetryReceipt
+	hints                 []string
+	disableUnchangedRetry bool
 }
 
 var (
@@ -122,7 +124,12 @@ func (e *retryReceiptError) CLIError() *cli.Error {
 	} else {
 		clone.Hints = append([]string(nil), base.Hints...)
 	}
-	clone.Receipt = e.receipt
+	if e.receipt != nil {
+		clone.Receipt = e.receipt
+	}
+	if e.disableUnchangedRetry {
+		return clone.WithRetryDisabled()
+	}
 	return &clone
 }
 
@@ -149,10 +156,16 @@ func collectProvidedHints(err error) []string {
 // to err when requestID is present. Conflict errors during send keep their
 // dedicated request-id conflict hint; ExitStatus values pass through unwrapped.
 func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
-	if err == nil || r.RequestID == "" {
-		return err
+	if err == nil {
+		return nil
 	}
 	if _, ok := errors.AsType[*cli.ExitStatus](err); ok {
+		return err
+	}
+	if r.RequestID == "" {
+		if r.DisableUnchangedRetry && classifyRetryDisposition(err, stage) != dispositionNotSent {
+			return &retryReceiptError{err: err, disableUnchangedRetry: true}
+		}
 		return err
 	}
 	failure := cli.FromError(err)
@@ -192,9 +205,10 @@ func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
 		hints = append(hints, fmt.Sprintf("safe retry: %s", r.RetryCommand))
 	}
 	return &retryReceiptError{
-		err:     err,
-		receipt: rec,
-		hints:   hints,
+		err:                   err,
+		receipt:               rec,
+		hints:                 hints,
+		disableUnchangedRetry: r.DisableUnchangedRetry && disp != dispositionNotSent,
 	}
 }
 
@@ -225,7 +239,7 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 	if wait {
 		parts = append(parts, "--wait")
 	}
-	parts = append(parts, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
+	parts = append(parts, "--"+sendExactAttemptFlag, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
 	if text != "" {
 		if strings.HasPrefix(text, "-") {
 			parts = append(parts, "--")

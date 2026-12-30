@@ -18,15 +18,13 @@ Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `
 | The user wants | Do this |
 |---|---|
 | A clean session with the same provider, model, and settings, the permission mode included, on your Worker or on another one | `leapmux agent fork self --fresh`, with a brief |
-| Another provider in the same tab position, requested by the owner | `leapmux agent failover <agent> --provider <provider> --note <brief>` |
+| Another provider in the same tab position, requested by the owner | Prepare the brief and follow [Replace the source in place](#replace-the-source-in-place). |
 | Another provider in a new tab, on your Worker or on another one | `leapmux agent open`, with a brief |
 | A copy of the conversation | `leapmux agent fork <agent>` of an idle agent, with no brief |
 
 - **You cannot copy your own conversation while you work.** Your turn runs, so `leapmux agent fork self` without `--fresh` fails. The user or another tab can do it after your turn ends.
 - **Some providers copy a conversation only into the same directory.** For Antigravity CLI, Command Code, DeepSeek Harness, Hermes, Qoder CLI, and ZCode, a fork with `--worktree` or with another `--dir` fails. Omit both flags, or use `--fresh` with a brief.
 - **When only a command must run on another machine,** keep the task. Use `leapmux worker exec`, or `leapmux worktree verify` with `--on`. The remote execution and integration verification references of the **leapmux** skill explain both.
-
-For in-place failover, give the replacement a handoff note. LeapMux keeps the portable queued input and reports any input tied to the previous session as undelivered. The previous attempt keeps its transcript.
 
 Look at the present state before you write the brief:
 
@@ -105,6 +103,20 @@ Run before you report that the work is complete:
 ```
 
 ## 3. Open the new agent
+
+### Replace the source in place
+
+Write the brief in section 2. If you are the source agent, give the user the source tab ID, the requested provider, and the brief. Clear your status key and end your turn. The Worker refuses calls from the source and callers that act for it through its descendants or Automation runs.
+
+Ask the Worker owner to apply the handoff from their shell. Another eligible agent acting for that owner can apply it if it has both `agent:write` and `workspace:write` and the user requested the replacement. Pass the brief as the value of `--note`.
+
+```sh
+leapmux agent failover <agent> --provider <provider> --note "<brief>"
+```
+
+LeapMux keeps the previous transcript and transfers portable queued input. It reports input tied to the previous session as undelivered. After the command succeeds, use section 4.
+
+### Open or fork into a separate tab
 
 Show `Copying files` only during a transfer. Show `Opening agent` when you open or fork the agent.
 

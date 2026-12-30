@@ -158,12 +158,6 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			if svc.refuseBrowsersDisabled(sender) {
 				return
 			}
-			if bound := payload.GetBoundAgentId(); bound != "" {
-				if err := svc.checkBrowserBinding(op.coordinator.ctx, "bound_agent_id", bound); err != nil {
-					sendBrowserError(sender, err)
-					return
-				}
-			}
 			if doc := payload.GetInitialDocument(); doc != nil {
 				if err := svc.Browsers.WaitReady(op.coordinator.ctx); err != nil {
 					sendBrowserError(sender, err)
@@ -280,8 +274,19 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	defer unlock()
 	if stored.GetBrowser() != nil {
 		defer svc.browserTabs.lock(op.key().tabID)()
+		if svc.beforeBrowserBindingWriteFn != nil {
+			svc.beforeBrowserBindingWriteFn(op.key().tabID)
+		}
 	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+		if browserPayload := stored.GetBrowser(); browserPayload != nil {
+			if err := svc.checkBrowserBinding(ctx, q, op.caller.UserID, "bound_agent_id", browserPayload.GetBoundAgentId()); err != nil {
+				return err
+			}
+			if err := svc.checkBrowserBinding(ctx, q, op.caller.UserID, "owner_tab_id", browserPayload.GetOwnerTabId()); err != nil {
+				return err
+			}
+		}
 		if origin != nil {
 			if err := svc.authorizeArtifactViewerCreation(ctx, q, op.caller, origin); err != nil {
 				return err

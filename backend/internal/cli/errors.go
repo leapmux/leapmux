@@ -142,8 +142,9 @@ type Error struct {
 	// exitCode, when not zero, replaces the status that Code maps to. Only a
 	// wait sets it: a wait that ended without its condition is not a timeout
 	// when the condition became impossible.
-	exitCode int
-	cause    error
+	exitCode      int
+	cause         error
+	retryDisabled bool
 }
 
 // Error returns "<code>: <message>".
@@ -155,7 +156,14 @@ func (e *Error) Unwrap() error { return e.cause }
 // Retryable reports whether the same call can succeed later without a
 // change.
 func (e *Error) Retryable() bool {
-	return e.Code == CodeUnavailable || e.Code == CodeWorkerOffline
+	return !e.retryDisabled && (e.Code == CodeUnavailable || e.Code == CodeWorkerOffline)
+}
+
+// WithRetryDisabled records that the command cannot safely repeat the same
+// call. A retry receipt can still give a command that preserves its identity.
+func (e *Error) WithRetryDisabled() *Error {
+	e.retryDisabled = true
+	return e
 }
 
 // ExitCode returns the exit status of the process for this error.

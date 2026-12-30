@@ -251,6 +251,30 @@ func TestAwaitAgents_KeepsAStateThatAnAgentReachedOnce(t *testing.T) {
 	}, result.Agents)
 }
 
+func TestAwaitAgents_MergesReplacementAndPreservesTheFirstMatch(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"old", "successor"} {
+		t.Run(first+" reached first", func(t *testing.T) {
+			firstMatch := activityEvent{kind: activityRequests, agentID: first, requests: waitRequests{{ID: "first", Kind: "question"}}}
+			second := "old"
+			if first == "old" {
+				second = "successor"
+			}
+			secondMatch := activityEvent{kind: activityRequests, agentID: second, requests: waitRequests{{ID: "second", Kind: "question"}}}
+			events := feedEvents(level("old", working), level("successor", waiting), firstMatch, secondMatch,
+				activityEvent{kind: activityReplaced, agentID: "old", replacementID: "successor"}, change("other", idle))
+			result, outcome, err := awaitAgents(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), events, noQueuedInput,
+				agentWaitSpec{agentIDs: []string{"old", "other", "successor"}, until: waitConditions{waitUntilRequest, "idle"}})
+			require.NoError(t, err)
+			assert.Equal(t, agentWaitHeld, outcome)
+			assert.Equal(t, []agentWaitRow{
+				{ID: "successor", State: "waiting_for_user", Reached: true, Reason: "request", Requests: firstMatch.requests},
+				{ID: "other", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
+			}, result.Agents)
+		})
+	}
+}
+
 func TestAwaitAgents_AnyEndsWithTheFirstAgent(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	result, outcome, err := awaitAgents(ctx, testutil.NewQuartzMock(t), feedEvents(

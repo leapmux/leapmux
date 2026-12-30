@@ -65,6 +65,9 @@ type activityFeedSource struct {
 	// includeRequests subscribes to controls on the same stream as activity.
 	includeRequests   bool
 	lookupReplacement func(context.Context, string) (string, error)
+	// reportReplacementOnly lets a reply wait inspect the previous attempt's
+	// receipt before deciding whether to subscribe to the successor.
+	reportReplacementOnly bool
 	// clock supplies the backoff and bootstrap timeout timers.
 	clock quartz.Clock
 }
@@ -251,21 +254,39 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 	}
 
 	redirect := make(chan activityEvent, len(f.agentIDs))
-	reportClosed := func(id string) bool {
-		if f.source.lookupReplacement != nil {
-			successor, err := f.source.lookupReplacement(sessionCtx, id)
+	replaced := make(map[string]bool)
+	reportReplacement := func(id, successor string) {
+		if replaced[id] {
+			return
+		}
+		replaced[id] = true
+		ev := activityEvent{kind: activityReplaced, agentID: id, replacementID: successor}
+		if f.source.reportReplacementOnly {
+			emit(ev)
+			return
+		}
+		select {
+		case redirect <- ev:
+		case <-sessionCtx.Done():
+		}
+	}
+	reportClosed := func(id, successor string) {
+		if replaced[id] {
+			return
+		}
+		if successor == "" && f.source.lookupReplacement != nil {
+			var err error
+			successor, err = f.source.lookupReplacement(sessionCtx, id)
 			if err != nil {
-				return emit(activityEvent{kind: activityFailed, err: err})
-			}
-			if successor != "" {
-				select {
-				case redirect <- activityEvent{kind: activityReplaced, agentID: id, replacementID: successor}:
-				case <-sessionCtx.Done():
-				}
-				return false
+				emit(activityEvent{kind: activityFailed, err: err})
+				return
 			}
 		}
-		return emit(activityEvent{kind: activityClosed, agentID: id})
+		if successor != "" && successor != id {
+			reportReplacement(id, successor)
+		} else {
+			emit(activityEvent{kind: activityClosed, agentID: id})
+		}
 	}
 
 	inputChanged := func(id string) {
@@ -309,7 +330,11 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 			case *leapmuxv1.WorkerStateUpdate_AgentState:
 				level := u.AgentState
 				id := level.GetAgentId()
-				if !f.watched[id] {
+				if !f.watched[id] || replaced[id] {
+					return
+				}
+				if successor := level.GetReplacedByAgentId(); successor != "" && successor != id {
+					reportReplacement(id, successor)
 					return
 				}
 				next := trackedAgentState{
@@ -341,12 +366,16 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 					return
 				}
 				delete(tracked, id)
+				if successor := u.AgentRemoved.GetReplacedByAgentId(); successor != "" && successor != id {
+					reportReplacement(id, successor)
+					return
+				}
 				if !bootstrapped {
 					delete(bootRequests, id)
 					return
 				}
 				delivered.Store(true)
-				reportClosed(id)
+				reportClosed(id, "")
 			case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
 				inputChanged(u.AgentInputQueueRevision.GetAgentId())
 			case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
@@ -363,7 +392,7 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 							return
 						}
 					} else {
-						reportClosed(id)
+						reportClosed(id, "")
 					}
 				}
 				bootRequests = nil

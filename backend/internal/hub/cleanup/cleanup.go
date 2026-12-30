@@ -44,7 +44,10 @@ func startLoop(ctx context.Context, st store.Store, clock quartz.Clock) <-chan s
 }
 
 func run(ctx context.Context, st store.Store) {
-	now := time.Now().UTC()
+	runAt(ctx, st, time.Now().UTC())
+}
+
+func runAt(ctx context.Context, st store.Store, now time.Time) {
 	cutoff := now.Add(-cleanupRetention)
 	cs := st.Cleanup()
 

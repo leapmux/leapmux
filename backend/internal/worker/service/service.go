@@ -148,6 +148,8 @@ type Service struct {
 	scanTerminalProcesses  func(context.Context, []string) ([]terminal.TerminalProcesses, error)
 	// commitCreationFn lets tests lose the response after SQLite commits.
 	commitCreationFn func(*sql.Tx) error
+	// beforeBrowserBindingWriteFn holds a browser association before its write transaction in tests.
+	beforeBrowserBindingWriteFn func(string)
 	// scratchMarkerHooks injects failures while an OpenAgent request allocates Scratch.
 	scratchMarkerHooks *markerHooks
 	// beforeAgentCloseTeardownFn holds a close after admission closes in tests.

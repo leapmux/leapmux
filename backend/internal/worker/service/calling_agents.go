@@ -47,7 +47,7 @@ import (
 //   - A terminal that somebody else opened. An agent can type a `leapmux` command into
 //     a terminal of the user or of another agent. The later call carries only the token
 //     of the terminal, so the Worker cannot tell who typed the command. A command that
-//     an agent runs through a restart is different: see restartedShellAgents.
+//     an agent runs through a restart is different: see terminalControlAgents.
 //   - A saved sign-in. `leapmux --hub` uses the sign-in that the user saved on the
 //     machine, and the Worker sees a call of the user.
 //   - The local socket of solo mode. A program of the same operating system account
@@ -66,7 +66,7 @@ func agentSpawnInfo(row db.Agent) AgentSpawnInfo {
 	}
 }
 
-// restartedShellAgents returns the agents that the shell of a restarted terminal acts
+// terminalControlAgents returns the agents that the shell of a restarted terminal acts
 // for. The agents that opened the terminal stay in the list, because they chose the
 // terminal. The agents of the caller join them only when the restart runs a command,
 // because the caller then chose what runs in the shell.
@@ -74,13 +74,13 @@ func agentSpawnInfo(row db.Agent) AgentSpawnInfo {
 // The row of the terminal keeps the openers alone, so the next restart without a
 // command gives the user a shell that acts for no other agent. Until then, a
 // `leapmux` command that the user types in this shell counts as the agent's.
-func restartedShellAgents(caller channel.Caller, command string, openers []channel.CallingAgent) []channel.CallingAgent {
-	if command == "" {
+func terminalControlAgents(commandAgents, openers []channel.CallingAgent) []channel.CallingAgent {
+	if len(commandAgents) == 0 {
 		return openers
 	}
-	agents := slices.Clone(caller.Agents)
+	agents := slices.Clone(commandAgents)
 	for _, opener := range openers {
-		if !caller.ActsFor(opener.ID) {
+		if !slices.ContainsFunc(commandAgents, func(agent channel.CallingAgent) bool { return agent.ID == opener.ID }) {
 			agents = append(agents, opener)
 		}
 	}

@@ -585,7 +585,13 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ClosedAt.Valid) {
-		svc.PrivateEvents.PublishAgentRemoved(owner, agentID)
+		removal := &leapmuxv1.AgentStateRemoved{AgentId: agentID}
+		if row.ReplacedByAgentID != "" {
+			if _, err := svc.agentAttemptCreation(ctx, owner, agentID); err == nil {
+				removal.ReplacedByAgentId = row.ReplacedByAgentID
+			}
+		}
+		svc.PrivateEvents.PublishAgentRemoved(owner, removal)
 		return
 	}
 	if err != nil {

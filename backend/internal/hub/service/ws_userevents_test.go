@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -289,6 +290,69 @@ func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(
 	_, err := channelwire.ReadFramedBytes(ctx, conn)
 	require.Error(t, err)
 	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
+}
+
+func TestUserEvents_LayoutSyncIncludesReplacementCloseFact(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "replace-sync-owner")
+	owner := userid.MustNew(user.ID)
+	workerID := id.Generate()
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	require.NoError(t, st.Workers().Create(ctx, store.CreateWorkerParams{
+		ID: workerID, AuthTokenHash: hubtestutil.TestSecretHasher().Hash(id.Generate()),
+		RegisteredBy: owner, PublicKeys: storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
+	}))
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	wsSvc := service.NewWorkspaceService(st, nil)
+	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
+	require.NoError(t, err)
+	wsID := created.GetWorkspace().GetId()
+	publication := func(tabID string) *leapmuxv1.TabPublication {
+		return &leapmuxv1.TabPublication{
+			TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+			InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+			Creation: &leapmuxv1.TabCreation{
+				TabId: tabID,
+				Placement: &leapmuxv1.TabPlacement{
+					WorkspaceId: wsID,
+					Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
+					Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+				},
+			},
+		}
+	}
+	source, successor := id.Generate(), id.Generate()
+	published, err := engine.PublishTab(ctx, owner, workerID, publication(source), nil)
+	require.NoError(t, err)
+	require.NotNil(t, published.GetPublished())
+
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{LayoutSync: "full", ClientID: "replacement-client"})
+	require.NotNil(t, readWatchUserEvent(t, ctx, conn).GetBootstrap().GetLayoutSync())
+
+	replaced, err := engine.ReplacePublishedTab(ctx, owner, workerID, &leapmuxv1.ReplacePublishedTabRequest{
+		OldTabId: source, Publication: publication(successor),
+	})
+	require.NoError(t, err)
+	delta := readWatchUserEvent(t, ctx, conn).GetDelta()
+	require.NotNil(t, delta.GetLayoutSync())
+	facts := delta.GetTabReplacements()
+	require.Len(t, facts, 1)
+	assert.Equal(t, leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_CLOSED, facts[0].GetKind())
+	assert.Equal(t, source, facts[0].GetTab().GetTabId())
+	assert.Equal(t, successor, facts[0].GetReplacementTab().GetTabId())
+	assert.Equal(t, replaced.GetTab().GetTileId(), facts[0].GetBefore().GetTileId())
 }
 
 func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {

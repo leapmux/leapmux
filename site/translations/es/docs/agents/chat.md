@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
+source_blob: 07d55df83f2c16612aaea433d80d4d6831226e17
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -24,7 +24,7 @@ También puede enviar un mensaje mientras el agente trabaja. La página [Poner e
 
 Escriba `/btw <question>` en el composer y envíe la pregunta, o haga clic en **/btw** debajo del composer. La respuesta aparece a medida que llega en un panel encima del composer, mientras el agente continúa el turno. Haga clic en **Copy** para copiar la respuesta, en **Insert into Draft** para añadirla al borrador actual o en **Dismiss** para cerrar el panel.
 
-El Worker inicia una sesión aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. Por ahora, el Worker admite preguntas en paralelo con Claude Code 2.1.358 o posterior si el entorno del Worker proporciona `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN`.
+El Worker inicia una sesión aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. El Worker admite preguntas en paralelo con Claude Code 2.1.358 si el entorno del Worker proporciona `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN` y Claude Code confirma los ajustes de solo lectura.
 
 {{< screenshot src="side-question" alt="El panel de preguntas en paralelo encima del composer, con una respuesta transmitida en tiempo real y los botones Copy, Insert into Draft y Dismiss." >}}
 

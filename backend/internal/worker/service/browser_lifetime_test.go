@@ -627,3 +627,26 @@ func TestBrowserWatchSender_PreservesErrorDomain(t *testing.T) {
 	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, inner.errors[0].domain)
 	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED, inner.errors[0].reason)
 }
+
+func TestBrowserHandBackRefusesAChangedBinding(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher, fake := setupBrowserService(t)
+	const tabID = "handback-race"
+	registerStoredBrowserTab(t, svc, tabID, "old-attempt")
+	caller := browserUserCaller()
+	call, _, err := svc.resolveBrowserTabCore(t.Context(), caller, tabID, leapmuxv1.Scope_SCOPE_BROWSER_WRITE, false)
+	require.NoError(t, err)
+	defer call.release()
+
+	// Hand Back holds the resolved session but has not acquired the mutation lock.
+	w := callBrowser(t, dispatcher, caller, leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+		&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: "replacement"})
+	requireBrowserAllowed(t, w, "the new binding")
+	fake.session(tabID).SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+
+	reply := newTestWriter()
+	svc.setResolvedBrowserControl(call, caller, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, reply)
+	requireBrowserCode(t, reply, codes.FailedPrecondition, "the browser tab binding changed")
+	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, fake.session(tabID).Controller())
+}

@@ -929,6 +929,12 @@ func (h *UserEventsHandler) handleSyncNotification(
 						if err != nil {
 							return err
 						}
+						if conn.baseline != nil {
+							delta.TabReplacements, err = replacedLayoutTabs(ctx, tx.Layout(), user.ID, conn.baseline.snapshot, layoutSnap)
+							if err != nil {
+								return err
+							}
+						}
 						delta.Layout = layoutSnap
 						populated = true
 					}

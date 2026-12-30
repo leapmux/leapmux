@@ -258,6 +258,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
+    || props.onFailover
     || props.role
     || heldRestart()
     || props.onChooseParent
@@ -266,7 +267,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onSetAttentionMode,
   )
   const hasAnyItem = () => hasPrimaryItems()
-    || Boolean(props.restartAction || props.onFailover || props.onReopenClosedTab || props.onClose)
+    || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
     || (!props.isClosing && (props.destinations?.().length ?? 0) > 0)
 
   return (
@@ -285,6 +286,12 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           ? { 'data-testid': props['data-testid'] }
           : {})}
       >
+        <Show when={props.onRename}>
+          <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
+            Rename
+          </button>
+        </Show>
+
         <Show when={props.onTogglePin}>
           {togglePin => (
             <button
@@ -299,18 +306,6 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               />
             </button>
           )}
-        </Show>
-
-        <Show when={props.onFailover}>
-          <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
-            Failover to Another Provider…
-          </button>
-        </Show>
-
-        <Show when={props.onRename}>
-          <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
-            Rename
-          </button>
         </Show>
 
         <Show when={props.onLocate}>
@@ -343,11 +338,16 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         <Show when={props.onOpenChild}>
           {open => <button type="button" role="menuitem" onClick={() => open()()}>New Child Tab…</button>}
         </Show>
+        <Show when={props.role}>
+          {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}
+        </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
         </Show>
-        <Show when={props.role}>
-          {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}
+        <Show when={props.onFailover}>
+          <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
+            Failover to Another Provider…
+          </button>
         </Show>
         <Show when={heldRestart()}>
           {action => (

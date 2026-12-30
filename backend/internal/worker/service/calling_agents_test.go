@@ -346,6 +346,7 @@ func TestAgentRulesRefuseTheTargetItself(t *testing.T) {
 		requests[call.procedure] = call.request
 	}
 	svc, d, _ := setupTestService(t)
+	configureFailoverAccessTest(t, svc)
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))

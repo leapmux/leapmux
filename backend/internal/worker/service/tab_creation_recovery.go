@@ -125,6 +125,17 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	if !ok || !svc.RegisteredBy().Matches(row.UserID) {
 		return errors.New("pending tab creation has no matching Worker owner")
 	}
+	if row.TabType == int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
+		failover, err := svc.Queries.IsFailoverSuccessorCreation(ctx, db.IsFailoverSuccessorCreationParams{
+			NewAgentID: row.TabID, OwnerUserID: owner.String(), WorkerID: row.WorkerID,
+		})
+		if err != nil {
+			return err
+		}
+		if failover {
+			return &rpcStatusError{code: codes.FailedPrecondition, message: "the agent has a pending failover"}
+		}
+	}
 	if row.State == creationRejected {
 		return svc.drainRejectedTabCreation(ctx, row)
 	}

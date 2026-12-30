@@ -21,7 +21,7 @@ func newAgentFailoverCommand() *cobra.Command {
 		Use:      "failover <agent>",
 		Short:    "Replace an agent with a different provider in the same tab position",
 		Mutates:  true,
-		Examples: []cli.Example{{Command: `leapmux agent failover <agent> --provider codex --note "Continue the review"`}},
+		Examples: []cli.Example{{Command: `leapmux agent failover 87a19d5f --provider codex --note "Continue the review"`}},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("provider", "", "replacement provider")
 			fs.String("model", "", "model for the replacement")
@@ -59,12 +59,12 @@ func runAgentFailover(inv *cli.Invocation) (any, error) {
 	if launch.GetAgentProvider() == v1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
 		return nil, cli.Usagef("--provider is required")
 	}
-	s, err := openSession(inv)
+	s, setup, closeAll, err := openWaitableSession(inv, true)
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
-	target, err := resolveLiveAgentAttempt(s, inv.Args[0])
+	defer closeAll()
+	target, err := resolveLiveAgentAttempt(setup, inv.Args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func runAgentFailover(inv *cli.Invocation) (any, error) {
 	sourceID := target.ID
 	if inv.Changed("request-id") && inv.Args[0] != "" && inv.Args[0] != "self" && inv.Args[0] != "parent" {
 		// Keep the retired ID on a retry. A fresh call uses the resolved attempt.
-		if located, err := s.deps().LocateTab(s.ctx, v1.TabType_TAB_TYPE_AGENT, inv.Args[0]); err == nil && located.GetTab().GetTabId() != inv.Args[0] {
+		if located, err := setup.deps().LocateTab(setup.ctx, v1.TabType_TAB_TYPE_AGENT, inv.Args[0]); err == nil && located.GetTab().GetTabId() != inv.Args[0] {
 			sourceID = inv.Args[0]
 		}
 	}
@@ -85,7 +85,10 @@ func runAgentFailover(inv *cli.Invocation) (any, error) {
 		PermissionPreset: launch.GetPermissionPreset(), DefaultPermissions: launch.GetDefaultPermissions(),
 		DefaultOptions: launch.GetDefaultOptions(), HandoffNote: stringFlag(inv, "note"), RequestId: requestID,
 	}
-	if err := callInnerRPC(s.ctx, s.c, target.WorkerID, rpc.WorkerAgentServiceFailoverAgentProcedure, request, &response, untimedIPCLane); err != nil {
+	if err := withWorkerChannel(setup.ctx, s.c, target.WorkerID, func(w workerCall) error {
+		untimedIPCLane(&w)
+		return w.Call(s.ctx, rpc.WorkerAgentServiceFailoverAgentProcedure, request, &response)
+	}); err != nil {
 		return nil, cli.FromError(err).WithHint("repeat using agent ID %s and --request-id %s to check this operation", sourceID, requestID)
 	}
 	return agentFailoverResult{

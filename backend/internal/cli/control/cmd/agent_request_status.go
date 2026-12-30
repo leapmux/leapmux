@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/pflag"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -120,51 +119,48 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 	if err := maybePreflightWorker(s.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err
 	}
-	inputID := requestScopedID(requestID, requestScopeAgentSend, got.ID)
+	originalAttempt := got.ID
+	if explicit := resolve.ExplicitID(resolve.KindAgent, inv.Arg("agent")); explicit != "" {
+		// LocateTab can already point at the replacement. The request ID
+		// still derives the input ID from the attempt in the receipt.
+		originalAttempt = explicit
+	}
+	inputID := requestScopedID(requestID, requestScopeAgentSend, originalAttempt)
 
-	var queueResp leapmuxv1.ListAgentInputQueueResponse
+	var receipt attemptInputReceipt
 	var queuedItem *leapmuxv1.QueuedAgentInput
 	var allRows []*leapmuxv1.AgentChatMessage
 	if err := withWorkerChannel(s.ctx, s.c, got.WorkerID, func(w workerCall) error {
-		if err := w.Call(s.ctx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
-			&leapmuxv1.ListAgentInputQueueRequest{AgentId: got.ID, ReplyInputId: inputID}, &queueResp); err != nil {
+		var err error
+		receipt, err = readInputReceiptChain(s.ctx, w.Call, originalAttempt, inputID, nil)
+		if err != nil {
 			return err
 		}
-		if queueResp.GetAcceptedSeq() == 0 {
-			queuedItem = findQueuedInput(queueResp.GetSnapshot(), inputID)
+		if inputAcceptedSeq(receipt.observation) == 0 {
+			queuedItem = findQueuedInput(receipt.observation.GetSnapshot(), inputID)
 			if queuedItem != nil {
 				return nil
 			}
 		}
-		rows, err := pageExactInputReply(func(req *leapmuxv1.ListAgentMessagesRequest) (*leapmuxv1.ListAgentMessagesResponse, error) {
-			req.AgentId = got.ID
-			req.ReplyInputId = inputID
-			req.IncludeReplyText = true
-			var page leapmuxv1.ListAgentMessagesResponse
-			if err := w.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, req, &page); err != nil {
-				return nil, err
-			}
-			return &page, nil
-		})
-		if err != nil {
-			return err
-		}
-		allRows = rows
-		return nil
+		reader := buildReplyReader(w.Call, receipt.agentID)
+		allRows, err = reader.readRowsAfter(s.ctx, 0, inputID)
+		return err
 	}); err != nil {
 		return nil, err
 	}
 
+	queueResp := receipt.observation
+
 	res := agentRequestStatusResult{
-		AgentID:     got.ID,
+		AgentID:     receipt.agentID,
 		RequestID:   requestID,
 		InputID:     inputID,
 		Status:      "not_found",
-		AcceptedSeq: queueResp.GetAcceptedSeq(),
+		AcceptedSeq: inputAcceptedSeq(queueResp),
 	}
 
 	var hint string
-	res.Delivery, hint = inputDelivery(got.ID, queueResp.GetSnapshot(), queueResp.GetAcceptedSeq(), inputID, time.Now())
+	res.Delivery, hint = inputDelivery(receipt.agentID, queueResp.GetSnapshot(), res.AcceptedSeq, inputID, time.Now())
 	noticeInputDelivery(inv, hint)
 
 	if queuedItem != nil {

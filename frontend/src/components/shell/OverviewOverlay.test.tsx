@@ -1,7 +1,8 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { expect, it, vi } from 'vitest'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetWorkerDigestResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { OverviewOverlay } from './OverviewOverlay'
 
@@ -53,8 +54,9 @@ it('opens the Digest and restores focus after Escape', async () => {
   expect(await screen.findByText('7')).toBeInTheDocument()
   expect(screen.getByText('Usage (1 token)')).toBeInTheDocument()
   expect(screen.getByTestId('overview-overlay').querySelector('[data-chat-input]')).toBeNull()
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Close Overview' }), { key: 'Escape' })
-  expect(opener).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Close Overview' })).toHaveFocus()
+  expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
+  await waitFor(() => expect(opener).toHaveFocus())
 })
 
 it('keeps the cutoff and scope when an open Overview moves between layouts', async () => {
@@ -105,4 +107,64 @@ it('keeps the cutoff and scope when an open Overview moves between layouts', asy
   finally {
     clock.mockRestore()
   }
+})
+
+it('shows waiting and error counts, detailed Digest rows, and an explicit tab action', async () => {
+  load.mockResolvedValueOnce(create(GetWorkerDigestResponseSchema, {
+    agents: [{
+      agentId: 'agent',
+      workspaceId: 'workspace',
+      title: 'Invoice tests',
+      turnsFinished: 5,
+      todoCompleted: 3,
+      todoTotal: 4,
+      gitAdded: 142,
+      gitDeleted: 38,
+      gitChangedFiles: 6,
+      compactionsCount: 1,
+      waitingForUser: true,
+      waitingSummary: 'Waiting on git push approval',
+    }],
+  }))
+  const noop = () => {}
+  const onSelect = vi.fn()
+  const tab = { id: 'agent', type: TabType.AGENT, workspaceId: 'workspace' } as const
+  const item = {
+    kind: 'tab',
+    key: 'agent',
+    tier: 'action',
+    title: 'Invoice tests',
+    reasonLabel: 'Needs permission',
+    subtitle: '',
+    timestamp: 0,
+    dismissable: false,
+    tab,
+    workspaceId: 'workspace',
+    workspaceTitle: 'LeapMux',
+    pendingCount: 1,
+  } as const
+  render(() => (
+    <OverviewOverlay
+      open
+      selection={{ scope: 'current', interval: 'hour', openedAt: Date.now(), lastVisit: 0 }}
+      workspaceId="workspace"
+      workspaceCount={1}
+      workers={[{ id: 'worker', name: 'Worker', online: true }]}
+      working={[]}
+      attention={{ items: [item, { ...item, key: 'error', tier: 'error', title: 'Failed tab' }], actions: {} as Parameters<typeof OverviewOverlay>[0]['attention']['actions'], onSelect, onDismiss: noop }}
+      onClose={noop}
+      onScopeChange={noop}
+      onIntervalChange={noop}
+      onInterrupt={noop}
+      onJump={noop}
+    />
+  ))
+  expect(screen.getByText(/1 waiting · 1 error/)).toBeInTheDocument()
+  const row = within(screen.getAllByTestId('needs-attention-row')[0]!)
+  fireEvent.click(row.getByRole('button', { name: 'Jump to Tab' }))
+  expect(onSelect).toHaveBeenCalledWith(item)
+  const digest = within(screen.getByRole('region', { name: 'Since You Were Away' }))
+  expect(await digest.findByText('Invoice tests')).toBeInTheDocument()
+  expect(digest.getByText(/1 compaction.*Waiting on git push approval/)).toBeInTheDocument()
+  expect(digest.getByText(/\+142 −38 across 6 files/)).toBeInTheDocument()
 })

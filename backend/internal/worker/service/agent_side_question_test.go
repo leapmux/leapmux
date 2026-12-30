@@ -42,6 +42,159 @@ func sideQuestionTestRegistry(t *testing.T, start agent.StartFunc) *agent.Regist
 	return registry
 }
 
+func seedSideQuestionCreation(t *testing.T, svc *Service, id, owner, worker string, kind v1.TabType) {
+	t.Helper()
+	_, err := svc.DB.ExecContext(t.Context(), `INSERT INTO tab_creations
+		(user_id, worker_id, tab_id, tab_type, request_hash, request_payload, publication_payload, runtime_payload, state)
+		VALUES (?, ?, ?, ?, zeroblob(32), X'', X'', X'', ?)`, owner, worker, id, kind, creationCommitted)
+	require.NoError(t, err)
+}
+
+func seedSideQuestionSource(t *testing.T, svc *Service) {
+	t.Helper()
+	seedAgent(t, svc, "source")
+	seedSideQuestionCreation(t, svc, "source", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+}
+
+func TestAskSideQuestionRefusesUnownedAttempts(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name   string
+		owner  string
+		worker string
+		kind   v1.TabType
+		follow bool
+	}{
+		{name: "missing creation"},
+		{name: "previous owner", owner: "previous-owner", worker: "worker-1", kind: v1.TabType_TAB_TYPE_AGENT},
+		{name: "previous registration", owner: "user-1", worker: "previous-worker", kind: v1.TabType_TAB_TYPE_AGENT},
+		{name: "wrong tab type", owner: "user-1", worker: "worker-1", kind: v1.TabType_TAB_TYPE_TERMINAL},
+		{name: "foreign successor", owner: "previous-owner", worker: "worker-1", kind: v1.TabType_TAB_TYPE_AGENT, follow: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			var starts atomic.Int32
+			registry := sideQuestionTestRegistry(t, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+				starts.Add(1)
+				return nil, errors.New("unexpected process launch")
+			})
+			svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+			seedAgent(t, svc, "retained")
+			if scenario.owner != "" {
+				seedSideQuestionCreation(t, svc, "retained", scenario.owner, scenario.worker, scenario.kind)
+			}
+			id := "retained"
+			if scenario.follow {
+				seedSideQuestionSource(t, svc)
+				_, err := svc.DB.ExecContext(t.Context(), "UPDATE agents SET replaced_by_agent_id = 'retained' WHERE id = 'source'")
+				require.NoError(t, err)
+				id = "source"
+			}
+			dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
+				&v1.AskSideQuestionRequest{AgentId: id, Question: "Question"}, writer)
+			frames := writer.streamsSnapshot()
+			require.Len(t, frames, 1)
+			assert.True(t, frames[0].GetEnd())
+			assert.EqualValues(t, codes.NotFound, frames[0].GetError().GetCode())
+			assert.Zero(t, starts.Load())
+		})
+	}
+}
+
+func TestAskSideQuestionUsesOwnedReplacementAndNativeContext(t *testing.T) {
+	t.Parallel()
+	for _, nativeView := range []bool{false, true} {
+		name := "owned replacement"
+		if nativeView {
+			name = "native view"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var launchedFrom string
+			process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("isolated")}
+			registry := sideQuestionTestRegistry(t, func(_ context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+				launchedFrom = opts.WorkingDir
+				process.send = func(agent.Input) error {
+					opts.SideQuestionText("fixture answer")
+					return sink.PersistTurnEnd(agent.MessageContent{Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
+				}
+				return process, nil
+			})
+			svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+			seedSideQuestionSource(t, svc)
+			seedAgent(t, svc, "selected")
+			id := "source"
+			if nativeView {
+				_, err := svc.DB.ExecContext(t.Context(), "UPDATE agents SET parent_agent_id = 'source' WHERE id = 'selected'")
+				require.NoError(t, err)
+				id = "selected"
+			} else {
+				seedSideQuestionCreation(t, svc, "selected", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+				_, err := svc.DB.ExecContext(t.Context(), "UPDATE agents SET replaced_by_agent_id = 'selected' WHERE id = 'source'")
+				require.NoError(t, err)
+			}
+			selected, err := svc.Queries.GetAgentByID(t.Context(), "selected")
+			require.NoError(t, err)
+
+			dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
+				&v1.AskSideQuestionRequest{AgentId: id, Question: "Question"}, writer)
+
+			assert.Equal(t, selected.WorkingDir, launchedFrom)
+			frames := writer.streamsSnapshot()
+			require.Len(t, frames, 2)
+			require.Nil(t, frames[1].GetError())
+			assert.True(t, frames[1].GetEnd())
+			assert.True(t, process.IsStopped())
+		})
+	}
+}
+
+func TestAskSideQuestionSendsNoInputAfterRegistrationChanges(t *testing.T) {
+	t.Parallel()
+	entered, returnProcess := make(chan struct{}), make(chan struct{})
+	var inputs atomic.Int32
+	process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("isolated")}
+	process.send = func(agent.Input) error {
+		inputs.Add(1)
+		return nil
+	}
+	registry := sideQuestionTestRegistry(t, func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+		close(entered)
+		<-returnProcess
+		assert.ErrorIs(t, ctx.Err(), context.Canceled)
+		return process, nil
+	})
+	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+	seedSideQuestionSource(t, svc)
+	caller := directOwnerCaller(t, "agent:write file:read")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchWithCaller(dispatcher, caller, rpc.WorkerAgentServiceAskSideQuestionProcedure,
+			&v1.AskSideQuestionRequest{AgentId: "source", Question: "Question"}, writer)
+	}()
+	ctx := testutil.WallClockContext(t)
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("the side question did not start")
+	}
+	svc.SetRegisteredBy(userid.MustNew("new-owner"))
+	close(returnProcess)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the old owner's side question did not end")
+	}
+
+	assert.Zero(t, inputs.Load())
+	assert.True(t, process.IsStopped())
+	frames := writer.streamsSnapshot()
+	require.Len(t, frames, 1)
+	assert.True(t, frames[0].GetEnd())
+	assert.EqualValues(t, codes.Canceled, frames[0].GetError().GetCode())
+}
+
 func TestAskSideQuestionStreamsWithoutWriting(t *testing.T) {
 	t.Parallel()
 
@@ -63,7 +216,9 @@ func TestAskSideQuestionStreamsWithoutWriting(t *testing.T) {
 		return process, nil
 	})
 	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
-	seedAgent(t, svc, "source")
+	seedSideQuestionSource(t, svc)
+	_, err := svc.DB.ExecContext(t.Context(), "UPDATE agents SET agent_session_id = 'live-session' WHERE id = 'source'")
+	require.NoError(t, err)
 	dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
 		&v1.AskSideQuestionRequest{AgentId: "source", Question: "What is the current task?"}, writer)
 	frames := writer.streamsSnapshot()
@@ -80,7 +235,7 @@ func TestAskSideQuestionStreamsWithoutWriting(t *testing.T) {
 	assert.True(t, process.IsStopped())
 	row, err := svc.Queries.GetAgentByID(t.Context(), "source")
 	require.NoError(t, err)
-	assert.Empty(t, row.AgentSessionID)
+	assert.Equal(t, "live-session", row.AgentSessionID)
 	for _, table := range []string{"messages", "agent_todos", "agent_input_queue_items", "semantic_event_entries"} {
 		var count int64
 		require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
@@ -91,15 +246,34 @@ func TestAskSideQuestionStreamsWithoutWriting(t *testing.T) {
 func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	var starts atomic.Int32
-	registry := sideQuestionTestRegistry(t, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
-		starts.Add(1)
-		return nil, errors.New("unexpected process launch")
-	})
-	svc, dispatcher, _ := setupTestService(t, withRegistry(registry))
-	seedAgent(t, svc, "source")
-	_, err := svc.DB.ExecContext(t.Context(), "INSERT INTO agents(id, working_dir, agent_provider) VALUES ('pi', '/workspace', ?)",
-		v1.AgentProvider_AGENT_PROVIDER_PI)
+	providers := map[string]v1.AgentProvider{
+		"pi":     v1.AgentProvider_AGENT_PROVIDER_PI,
+		"hermes": v1.AgentProvider_AGENT_PROVIDER_HERMES,
+		"muse":   v1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,
+	}
+	var registrations []agent.Registration
+	for _, provider := range []v1.AgentProvider{
+		v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		providers["pi"], providers["hermes"], providers["muse"],
+	} {
+		reg, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		reg.Start = func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			starts.Add(1)
+			return nil, errors.New("unexpected process launch")
+		}
+		registrations = append(registrations, reg)
+	}
+	registry, err := agent.NewRegistry(registrations...)
 	require.NoError(t, err)
+	svc, dispatcher, _ := setupTestService(t, withRegistry(registry))
+	seedSideQuestionSource(t, svc)
+	providers["unregistered"] = v1.AgentProvider_AGENT_PROVIDER_CODEX
+	for id, provider := range providers {
+		_, err := svc.DB.ExecContext(t.Context(), "INSERT INTO agents(id, working_dir, agent_provider) VALUES (?, '/workspace', ?)", id, provider)
+		require.NoError(t, err)
+		seedSideQuestionCreation(t, svc, id, svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
+	}
 
 	owner := directOwnerCaller(t, "agent:write file:read")
 	local := channel.LocalAgentCaller(userid.MustNew("user-1"))
@@ -115,7 +289,11 @@ func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 		{"empty question", "source", "\t", owner, codes.InvalidArgument},
 		{"oversize question", "source", strings.Repeat("x", maxSideQuestionBytes+1), owner, codes.InvalidArgument},
 		{"unknown agent", "missing", "question", owner, codes.NotFound},
-		{"unsupported provider", "pi", "question", owner, codes.FailedPrecondition},
+		{"unregistered provider", "unregistered", "question", owner, codes.FailedPrecondition},
+		{"unsupported Pi", "pi", "question", owner, codes.FailedPrecondition},
+		{"unsupported Hermes", "hermes", "question", owner, codes.FailedPrecondition},
+		{"unsupported Muse Code", "muse", "question", owner, codes.FailedPrecondition},
+		{"missing launch grant", "source", "question", directOwnerCaller(t, "file:read"), codes.PermissionDenied},
 		{"missing file grant", "source", "question", directOwnerCaller(t, "agent:write"), codes.PermissionDenied},
 		{"local agent caller", "source", "question", local, codes.PermissionDenied},
 	} {
@@ -134,6 +312,16 @@ func TestAskSideQuestionRefusesBeforeLaunch(t *testing.T) {
 
 func TestAskSideQuestionStopsAndJoinsOnStreamCancel(t *testing.T) {
 	t.Parallel()
+	for _, name := range []string{"stream cancel", "channel disconnect"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkSideQuestionCancellation(t, name == "channel disconnect")
+		})
+	}
+}
+
+func checkSideQuestionCancellation(t *testing.T, disconnect bool) {
+	t.Helper()
 	inputSent := make(chan struct{})
 	process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("side")}
 	process.send = func(agent.Input) error {
@@ -144,11 +332,15 @@ func TestAskSideQuestionStopsAndJoinsOnStreamCancel(t *testing.T) {
 		return process, nil
 	})
 	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
-	seedAgent(t, svc, "source")
+	seedSideQuestionSource(t, svc)
 	finished := make(chan struct{})
+	caller := directOwnerCaller(t, "agent:write file:read")
+	channelCtx, closeChannel := context.WithCancel(t.Context())
+	defer closeChannel()
+	caller.ChannelLifetime = channel.NewChannelLifetime(channelCtx)
 	go func() {
 		defer close(finished)
-		dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
+		dispatchWithCaller(dispatcher, caller, rpc.WorkerAgentServiceAskSideQuestionProcedure,
 			&v1.AskSideQuestionRequest{AgentId: "source", Question: "Question"}, writer)
 	}()
 	ctx := testutil.WallClockContext(t)
@@ -163,7 +355,11 @@ func TestAskSideQuestionStopsAndJoinsOnStreamCancel(t *testing.T) {
 	require.Len(t, duplicate.streamsSnapshot(), 1)
 	assert.EqualValues(t, codes.ResourceExhausted, duplicate.streamsSnapshot()[0].GetError().GetCode())
 
-	writer.deliverStreamRequest(nil, true)
+	if disconnect {
+		closeChannel()
+	} else {
+		writer.deliverStreamRequest(nil, true)
+	}
 	select {
 	case <-finished:
 	case <-ctx.Done():
@@ -200,7 +396,7 @@ func TestAskSideQuestionStopsAtDeadlineOrOutputLimit(t *testing.T) {
 				return process, nil
 			})
 			svc, dispatcher, writer := setupTestService(t, withRegistry(registry), withClock(clock))
-			seedAgent(t, svc, "source")
+			seedSideQuestionSource(t, svc)
 			caller := directOwnerCaller(t, "agent:write file:read")
 			done := make(chan struct{})
 			go func() {
@@ -243,7 +439,7 @@ func TestAskSideQuestionReportsProcessExitAfterPartialOutput(t *testing.T) {
 		return process, nil
 	})
 	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
-	seedAgent(t, svc, "source")
+	seedSideQuestionSource(t, svc)
 	dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:write file:read"), rpc.WorkerAgentServiceAskSideQuestionProcedure,
 		&v1.AskSideQuestionRequest{AgentId: "source", Question: "Question"}, writer)
 	frames := writer.streamsSnapshot()
@@ -251,6 +447,75 @@ func TestAskSideQuestionReportsProcessExitAfterPartialOutput(t *testing.T) {
 	assert.False(t, frames[0].GetEnd())
 	assert.True(t, frames[1].GetEnd())
 	assert.EqualValues(t, codes.Unavailable, frames[1].GetError().GetCode())
+}
+
+type heldSideQuestionWriter struct {
+	*testResponseWriter
+	reading chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *heldSideQuestionWriter) SendStream(ctx context.Context, frame *v1.InnerStreamMessage) error {
+	w.once.Do(func() {
+		close(w.reading)
+		select {
+		case <-w.release:
+		case <-ctx.Done():
+		}
+	})
+	return w.testResponseWriter.SendStream(ctx, frame)
+}
+
+func TestAskSideQuestionDrainsOutputBufferedDuringSendOnExit(t *testing.T) {
+	t.Parallel()
+	process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("isolated")}
+	var appendOutput func(string)
+	registry := sideQuestionTestRegistry(t, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+		appendOutput = opts.SideQuestionText
+		process.send = func(agent.Input) error {
+			appendOutput("first delta")
+			return nil
+		}
+		return process, nil
+	})
+	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+	seedSideQuestionSource(t, svc)
+	held := &heldSideQuestionWriter{testResponseWriter: writer, reading: make(chan struct{}), release: make(chan struct{})}
+	finished := make(chan struct{})
+	caller := directOwnerCaller(t, "agent:write file:read")
+	payload, err := proto.Marshal(&v1.AskSideQuestionRequest{AgentId: "source", Question: "Question"})
+	require.NoError(t, err)
+	ctx := testutil.WallClockContext(t)
+	go func() {
+		defer close(finished)
+		dispatchTestRequest(dispatcher, ctx, caller, &v1.InnerRpcRequest{
+			Method: rpc.WorkerAgentServiceAskSideQuestionProcedure, Payload: payload,
+		}, held)
+	}()
+	select {
+	case <-held.reading:
+	case <-ctx.Done():
+		t.Fatal("the stream never sent the first delta")
+	}
+	appendOutput("second delta")
+	process.Stop()
+	close(held.release)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("the stream did not finish after the process exited")
+	}
+	frames := writer.streamsSnapshot()
+	require.Len(t, frames, 3, "both deltas must reach the client before the exit error")
+	for i, want := range []string{"first delta", "second delta"} {
+		chunk := &v1.AskSideQuestionChunk{}
+		require.NoError(t, proto.Unmarshal(frames[i].GetPayload(), chunk))
+		assert.False(t, frames[i].GetEnd())
+		assert.Equal(t, want, chunk.GetTextDelta())
+	}
+	assert.True(t, frames[2].GetEnd())
+	assert.EqualValues(t, codes.Unavailable, frames[2].GetError().GetCode())
 }
 
 type slowSideQuestionWriter struct {
@@ -280,7 +545,7 @@ func TestAskSideQuestionJoinsSlowReaderOnWorkerShutdown(t *testing.T) {
 		return process, nil
 	})
 	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
-	seedAgent(t, svc, "source")
+	seedSideQuestionSource(t, svc)
 	slow := &slowSideQuestionWriter{testResponseWriter: writer, reading: make(chan struct{})}
 	finished := make(chan struct{})
 	caller := directOwnerCaller(t, "agent:write file:read")

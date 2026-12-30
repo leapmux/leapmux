@@ -753,7 +753,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, "agent_id is required")
 				return
 			}
-			resolved, err := svc.resolveSideQuestionAgent(ctx, r.GetAgentId())
+			resolved, err := svc.resolveLiveAgentAttempt(ctx, caller.UserID, r.GetAgentId())
 			if errors.Is(err, sql.ErrNoRows) {
 				sendNotFoundError(sender, "agent not found")
 				return
@@ -764,6 +764,10 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			if refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, resolved.WorkspaceArchived, "agent") ||
 				svc.refuseAgentCall(caller, enqueueRule, r, resolved.ID, sender) {
+				return
+			}
+			if r.GetExactAttempt() && resolved.ID != r.GetAgentId() {
+				sendNotFoundError(sender, "the original agent attempt has been replaced")
 				return
 			}
 			r.AgentId = resolved.ID
@@ -801,6 +805,14 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendProtoResponse(sender, &leapmuxv1.EnqueueAgentInputResponse{ExistingInputMissing: true})
 				return
 			}
+			if r.GetExactAttempt() && errors.Is(err, inputqueue.ErrConflict) {
+				// The queue transaction can lose the race after resolving the agent.
+				attempt, loadErr := svc.Queries.GetAgentLifecycleMeta(ctx, r.GetAgentId())
+				if loadErr == nil && attempt.ReplacedByAgentID != "" {
+					sendNotFoundError(sender, "the original agent attempt has been replaced")
+					return
+				}
+			}
 			if sendQueueError(sender, err) {
 				return
 			}
@@ -810,7 +822,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure, dispatchPlain,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListAgentInputQueueRequest, sender channel.ResponseWriter) {
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentInputQueueRequest, sender channel.ResponseWriter) {
 			snapshot, err := svc.InputQueue.Snapshot(ctx, r.GetAgentId())
 			if sendQueueError(sender, err) {
 				return
@@ -820,6 +832,27 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ActivityState: svc.Output.AgentActivitySnapshot(r.GetAgentId(), "").State,
 			}
 			if inputID := r.GetReplyInputId(); inputID != "" {
+				attempt, err := svc.Queries.GetAgentLifecycleMeta(ctx, r.GetAgentId())
+				if errors.Is(err, sql.ErrNoRows) {
+					sendNotFoundError(sender, "the attempt is unavailable")
+					return
+				}
+				if sendQueueError(sender, err) {
+					return
+				}
+				if attempt.ReplacedByAgentID != "" {
+					if _, err := svc.exactAgentCreation(ctx, caller.UserID, attempt.ID); err != nil {
+						sendNotFoundError(sender, "the historical agent attempt is unavailable")
+						return
+					}
+					_, err := svc.exactAgentCreation(ctx, caller.UserID, attempt.ReplacedByAgentID)
+					if err == nil {
+						response.ReplacedByAgentId = attempt.ReplacedByAgentID
+					} else if !errors.Is(err, sql.ErrNoRows) {
+						sendQueueError(sender, err)
+						return
+					}
+				}
 				accepted, err := svc.inputOutcome(ctx, r.GetAgentId(), inputID)
 				if sendQueueError(sender, err) {
 					return

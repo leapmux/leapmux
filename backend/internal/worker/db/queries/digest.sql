@@ -40,7 +40,11 @@ FROM usage_events AS u
 LEFT JOIN agents AS stored ON stored.id = u.agent_id
 LEFT JOIN owned_agents AS a ON a.id = u.agent_id
 WHERE u.occurred_at >= sqlc.arg(since)
-  AND (stored.id IS NULL OR a.id IS NOT NULL)
+  AND (a.id IS NOT NULL OR (stored.id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM tab_creations AS c
+      WHERE c.tab_id = u.agent_id AND c.tab_type = sqlc.arg(agent_tab_type)
+        AND (c.user_id <> sqlc.arg(owner_user_id) OR c.worker_id <> sqlc.arg(worker_id))
+  )))
   AND (sqlc.arg(workspace_id) = '' OR a.workspace_id = sqlc.arg(workspace_id));
 
 -- name: ListDigestAutomationRuns :many

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
@@ -23,7 +24,7 @@ func newAgentBtwCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:      "btw <agent> <question>",
 		Short:    "Ask a read-only side question without interrupting the agent",
-		Examples: []cli.Example{{Command: `leapmux agent btw <agent> "What is this change testing?"`}},
+		Examples: []cli.Example{{Command: `leapmux agent btw 87a19d5f "What is this change testing?"`}},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Duration("timeout", 90*time.Second, "maximum time for the side question")
 			addTargetWorkspaceFlag(fs)
@@ -52,22 +53,22 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 	if timeout < 5*time.Second || timeout > 5*time.Minute {
 		return nil, cli.Usagef("--timeout must be between 5s and 5m")
 	}
-	s, err := openSession(inv)
+	s, setup, closeAll, err := openWaitableSession(inv, true)
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
-	target, err := resolveLiveAgentAttempt(s, inv.Args[0])
+	defer closeAll()
+	target, err := resolveLiveAgentAttempt(setup, inv.Args[0])
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, timeout+5*time.Second)
-	defer cancel()
 	request := &v1.AskSideQuestionRequest{
 		AgentId: target.ID, Question: question, TimeoutSeconds: uint32((timeout + time.Second - 1) / time.Second),
 	}
 	var done *v1.AskSideQuestionDone
-	err = withWorkerChannel(ctx, s.c, target.WorkerID, func(w workerCall) error {
+	err = withWorkerChannel(setup.ctx, s.c, target.WorkerID, func(w workerCall) error {
+		ctx, cancel := context.WithTimeout(s.ctx, timeout+5*time.Second)
+		defer cancel()
 		var streamErr error
 		write := func(delta string) error {
 			if inv.Printer.Format != cli.FormatText {
@@ -77,6 +78,9 @@ func runAgentBtw(inv *cli.Invocation) (any, error) {
 			return err
 		}
 		done, streamErr = collectSideQuestion(ctx, w, request, write)
+		if connect.CodeOf(streamErr) == connect.CodeFailedPrecondition {
+			return cli.FromError(streamErr).WithExitCode(cli.ExitRefused)
+		}
 		return streamErr
 	})
 	if err != nil {

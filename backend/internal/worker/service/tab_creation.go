@@ -247,6 +247,10 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
+	owner, ok := userid.OwnerFilter(op.caller.UserID)
+	if !ok {
+		return errCreationOwnerMissing
+	}
 	envelope, err := encodeCreationRecoveryInputs(runtime, op.caller)
 	if err != nil {
 		return err
@@ -274,7 +278,7 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	q := svc.Queries.WithTx(tx)
 	if parentID := op.publication.GetCreation().GetPlacement().GetParentTabId(); parentID != "" && svc.HubAuthorityID != "" {
 		_, err := q.FindActiveAgentFailoverForAttempt(c.ctx, db.FindActiveAgentFailoverForAttemptParams{
-			OwnerUserID: op.key().owner, WorkerID: svc.WorkerID, HubAuthorityID: svc.HubAuthorityID, AgentID: parentID,
+			OwnerUserID: owner, WorkerID: svc.WorkerID, HubAuthorityID: svc.HubAuthorityID, AgentID: parentID,
 		})
 		if err == nil {
 			return &rpcStatusError{code: codes.FailedPrecondition, message: "the parent tab has a pending failover"}
@@ -300,7 +304,7 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 		return err
 	}
 	if err := q.InsertTabCreation(c.ctx, db.InsertTabCreationParams{
-		UserID: op.key().owner, WorkerID: svc.WorkerID, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()),
+		UserID: owner, WorkerID: svc.WorkerID, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()),
 		RequestHash: op.hash, RequestPayload: request, PublicationPayload: publication, RuntimePayload: envelope,
 		SelectedWorktreeIdentity: selectedWorktree, CreatedScratchID: createdScratchID, PublicationResult: []byte{}, State: creationPending,
 	}); err != nil {

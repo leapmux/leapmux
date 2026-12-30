@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,10 +26,12 @@ import (
 // pages of at most the requested limit, with has_more, in each direction.
 type retryWorker struct {
 	*activityWorker
-	transcriptRequests []*leapmuxv1.ListAgentMessagesRequest
-	exactInputID       string
-	exactReply         *leapmuxv1.AgentInputTurnReply
-	exactRows          []*leapmuxv1.AgentChatMessage
+	transcriptRequests  []*leapmuxv1.ListAgentMessagesRequest
+	exactInputID        string
+	exactReply          *leapmuxv1.AgentInputTurnReply
+	exactRows           []*leapmuxv1.AgentChatMessage
+	firstRedirectedPage int
+	exactPages          int
 }
 
 func (w *retryWorker) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -95,6 +99,12 @@ func (w *retryWorker) DispatchWith(ctx context.Context, caller channel.Caller, r
 		w.transcriptRequests = append(w.transcriptRequests, &in)
 		rows := w.rows
 		if in.GetReplyInputId() != "" && in.GetReplyInputId() == w.exactInputID {
+			w.exactPages++
+			if w.firstRedirectedPage > 0 && w.exactPages >= w.firstRedirectedPage && !in.GetHistoricalAttempt() {
+				w.mu.Unlock()
+				writeProtoResponse(rw, &leapmuxv1.ListAgentMessagesResponse{})
+				return
+			}
 			cursor := int(in.GetReplyCursor())
 			response := &leapmuxv1.ListAgentMessagesResponse{}
 			if cursor >= 0 && cursor < len(w.exactRows) {
@@ -279,6 +289,267 @@ func TestAgentSendWaitOverIPC_ARetryReturnsItsCompletedTurnDuringALaterPrompt(t 
 	assert.NotEmpty(t, w.queueRead, "exact-reply ListAgentInputQueue must signal queueRead")
 }
 
+func TestAgentSendWaitOverIPC_ReceiptPinsAllReplyPages(t *testing.T) {
+	for _, redirectPage := range []int{1, 2} {
+		t.Run(fmt.Sprintf("replacement before page %d", redirectPage), func(t *testing.T) {
+			id := fullTestID("ag-2")
+			inputID := requestScopedID("paged", requestScopeAgentSend, id)
+			w := &retryWorker{activityWorker: newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})}
+			w.rows = []*leapmuxv1.AgentChatMessage{userMessageRow(1, inputID)}
+			w.exactInputID = inputID
+			w.exactReply = &leapmuxv1.AgentInputTurnReply{
+				AcceptedSeq: 1, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+			}
+			w.exactRows = []*leapmuxv1.AgentChatMessage{replyRow(2, "First reply."), replyRow(3, "Second reply.")}
+			w.firstRedirectedPage = redirectPage
+			startAgentWorker(t, id, w)
+
+			out := runControl(t, "agent", "send", id, "Read this.", "--wait", "--all", "--request-id", "paged")
+			assert.Equal(t, []any{"First reply.", "Second reply."}, out.Data(t)["replies"])
+			w.mu.Lock()
+			w.exactPages = 0
+			w.mu.Unlock()
+
+			out = runControl(t, "agent", "request-status", id, "paged", "--all")
+			assert.Equal(t, []any{"First reply.", "Second reply."}, out.Data(t)["replies"])
+		})
+	}
+}
+
+func TestAgentSendWaitOverIPC_RecoversLostEnqueueReplyAcrossReplacement(t *testing.T) {
+	old, next := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{old: working})
+	w.includeReplacementReceipts = true
+	dispatch := funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		if req.GetMethod() != leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+			w.DispatchWith(ctx, caller, req, rw)
+			return
+		}
+		var in leapmuxv1.EnqueueAgentInputRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.enqueued <- &in
+		w.replaceAttemptWithEvent(old, next, working, nil)
+		w.deliver(in.GetInputId(), false, replyRow(0, "The replacement finished."))
+		w.setState(next, idle)
+		_ = rw.SendErrorWithDetails(int32(codes.Unavailable), "the enqueue reply was lost",
+			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED)
+	})
+	startAgentWorker(t, old, dispatch)
+
+	out := runControl(t, "agent", "send", old, "Continue.", "--wait", "--timeout", "2s")
+	data := out.Data(t)
+	require.NotEmpty(t, w.enqueued)
+	input := <-w.enqueued
+	assert.Equal(t, next, data["id"])
+	assert.Equal(t, input.GetInputId(), data["input_id"])
+	assert.Equal(t, []any{"The replacement finished."}, data["replies"])
+	assert.Empty(t, w.enqueued)
+}
+
+func TestAgentSendOverIPC_LostConflictDoesNotProveExplicitRequest(t *testing.T) {
+	for _, mode := range []string{"send", "wait"} {
+		t.Run(mode, func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+			w.includeReplacementReceipts = true
+			inputID := requestScopedID("reused", requestScopeAgentSend, id)
+			w.deliver(inputID, false, replyRow(0, "An answer to the original prompt."))
+			requests := make(chan *leapmuxv1.EnqueueAgentInputRequest, 1)
+			startAgentWorker(t, id, funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+				if req.GetMethod() != leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+					w.DispatchWith(ctx, caller, req, rw)
+					return
+				}
+				var in leapmuxv1.EnqueueAgentInputRequest
+				if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+					_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+					return
+				}
+				requests <- &in
+				_ = rw.SendErrorWithDetails(int32(codes.Unavailable), "the enqueue conflict response was lost",
+					leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED)
+			}))
+			args := []string{"agent", "send", id, "A different prompt.", "--request-id", "reused"}
+			if mode == "wait" {
+				args = append(args, "--wait", "--timeout", "2s")
+			}
+			out := runControl(t, args...)
+			request := receive(t, testutil.DeadlineContext(t), requests)
+			assert.Equal(t, inputID, request.GetInputId())
+			assert.Equal(t, "A different prompt.", request.GetText())
+			failure := out.requireFailure(t, cli.CodeUnavailable)
+			require.NotNil(t, failure.Receipt)
+			assert.Equal(t, "outcome_unknown", failure.Receipt.Disposition)
+			assert.Contains(t, failure.Receipt.QueryCommand, " reused")
+			assert.NotContains(t, out.Stdout, "An answer to the original prompt.")
+		})
+	}
+}
+
+func TestAgentSendOverIPC_LostEnqueueReplyReportsEarlyDeliveryDidNotRun(t *testing.T) {
+	for _, flag := range []string{"--steer", "--preempt"} {
+		for _, mode := range []string{"send", "wait"} {
+			t.Run(flag+"/"+mode, func(t *testing.T) {
+				id := fullTestID("ag-2")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+				startAgentWorker(t, id, funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+					if req.GetMethod() != leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+						w.DispatchWith(ctx, caller, req, rw)
+						return
+					}
+					var in leapmuxv1.EnqueueAgentInputRequest
+					if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+						_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+						return
+					}
+					w.publishQueue(id, &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{{
+						Id: in.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
+					}}})
+					_ = rw.SendErrorWithDetails(int32(codes.Unavailable), "the enqueue reply was lost",
+						leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED)
+				}))
+				args := []string{"agent", "send", id, "Continue.", flag}
+				if mode == "wait" {
+					args = append(args, "--wait", "--timeout", "1s")
+				}
+				failure := runControl(t, args...).requireFailure(t, cli.CodeUnavailable)
+				assert.Contains(t, failure.Message, "the message is queued")
+				assert.Contains(t, failure.Message, flag)
+				require.NotNil(t, failure.Receipt)
+				assert.Equal(t, "in_progress", failure.Receipt.Disposition)
+			})
+		}
+	}
+}
+
+func TestAgentSendWaitOverIPC_LeavesAnUnprovedEnqueueUnknownAfterReplacement(t *testing.T) {
+	old, next := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{old: working})
+	w.includeReplacementReceipts = true
+	startAgentWorker(t, old, funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		if req.GetMethod() == leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+			w.replaceAttemptWithEvent(old, next, idle, nil)
+			_ = rw.SendErrorWithDetails(int32(codes.Unavailable), "the enqueue reply was lost",
+				leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED)
+			return
+		}
+		w.DispatchWith(ctx, caller, req, rw)
+	}))
+
+	failure := runControl(t, "agent", "send", old, "Continue.", "--wait", "--timeout", "2s", "--request-id", "lost-reply").Failure(t)
+	require.NotNil(t, failure.Receipt)
+	assert.Equal(t, cli.CodeUnavailable, failure.Code)
+	assert.False(t, failure.Retryable, "the original agent selector can deliver a second input")
+	assert.Equal(t, "outcome_unknown", failure.Receipt.Disposition)
+	assert.Equal(t, "leapmux agent request-status "+old+" lost-reply", failure.Receipt.QueryCommand)
+	assert.Empty(t, failure.Receipt.RetryCommand)
+	assert.Empty(t, w.enqueued)
+	ctx := testutil.DeadlineContext(t)
+	assert.Equal(t, old, receive(t, ctx, w.queueRead))
+	assert.Equal(t, next, receive(t, ctx, w.queueRead))
+}
+
+func TestAgentSendOverIPC_AdvertisedRetryDoesNotFollowAReplacement(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		name := "same attempt"
+		if replaced {
+			name = "replacement after resolution"
+		}
+		t.Run(name, func(t *testing.T) {
+			old, next := fullTestID("ag-2"), fullTestID("ag-3")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{old: idle})
+			w.includeReplacementReceipts = true
+			var mu sync.Mutex
+			attempts := 0
+			dispatch := funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+				if req.GetMethod() != leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+					w.DispatchWith(ctx, caller, req, rw)
+					return
+				}
+				var in leapmuxv1.EnqueueAgentInputRequest
+				if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+					_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+					return
+				}
+				mu.Lock()
+				attempts++
+				first := attempts == 1
+				mu.Unlock()
+				if first {
+					_ = rw.SendErrorWithDetails(int32(codes.Unavailable), "the enqueue reply was lost",
+						leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED)
+					return
+				}
+				if replaced {
+					w.deliver(in.GetInputId(), false, replyRow(0, "The original attempt answered."))
+					w.replaceAttemptWithEvent(old, next, idle, nil)
+					if in.GetExactAttempt() {
+						_ = rw.SendError(int32(codes.NotFound), "the original attempt has been replaced")
+						return
+					}
+					in.AgentId = next
+					req = proto.CloneOf(req)
+					payload, err := proto.Marshal(&in)
+					if err != nil {
+						_ = rw.SendError(int32(codes.Internal), err.Error())
+						return
+					}
+					req.Payload = payload
+				}
+				w.DispatchWith(ctx, caller, req, rw)
+			})
+			startAgentWorker(t, old, dispatch)
+			failed := runControl(t, "agent", "send", old, "Continue.", "--request-id", "lost-reply").Failure(t)
+			require.NotNil(t, failed.Receipt)
+			assert.False(t, failed.Retryable, "only the generated retry preserves the original attempt")
+			require.NotEmpty(t, failed.Receipt.QueryCommand)
+			require.NotEmpty(t, failed.Receipt.RetryCommand)
+			command := strings.Fields(failed.Receipt.RetryCommand)
+			require.Equal(t, "leapmux", command[0])
+			retried := runControl(t, command[1:]...)
+			if replaced {
+				failure := retried.Failure(t)
+				assert.Equal(t, cli.CodeNotFound, failure.Code)
+				require.NotNil(t, failure.Receipt)
+				query := strings.Fields(failure.Receipt.QueryCommand)
+				require.Equal(t, []string{"leapmux", "agent", "request-status", old, "lost-reply"}, query)
+				status := runControl(t, query[1:]...).Data(t)
+				assert.Equal(t, old, status["agent_id"])
+				assert.Equal(t, []any{"The original attempt answered."}, status["replies"])
+				assert.Empty(t, w.enqueued)
+				return
+			}
+			assert.Equal(t, old, retried.Data(t)["id"])
+			input := receive(t, testutil.DeadlineContext(t), w.enqueued)
+			assert.Equal(t, requestScopedID("lost-reply", requestScopeAgentSend, old), input.GetInputId())
+		})
+	}
+}
+
+func TestAgentSendOverIPC_DoesNotRecoverADefinitiveEnqueueConflict(t *testing.T) {
+	old := fullTestID("ag-2")
+	inputID := requestScopedID("used-key", requestScopeAgentSend, old)
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{old: working})
+	w.includeReplacementReceipts = true
+	w.rows = []*leapmuxv1.AgentChatMessage{userMessageRow(1, inputID)}
+	startAgentWorker(t, old, funcDispatcher(func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		if req.GetMethod() == leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure {
+			_ = rw.SendError(int32(codes.FailedPrecondition), "this request ID holds another message")
+			return
+		}
+		w.DispatchWith(ctx, caller, req, rw)
+	}))
+
+	for _, args := range [][]string{nil, {"--wait"}} {
+		out := runControl(t, append([]string{"agent", "send", old, "Different message.", "--request-id", "used-key"}, args...)...)
+		assert.Equal(t, cli.CodeConflict, out.Failure(t).Code)
+		assert.Empty(t, w.queueRead, "a definite conflict requires no receipt lookup")
+	}
+}
+
 func TestAgentSendWaitOverIPC_AFreshKeyDoesNotQueueBehindAPrompt(t *testing.T) {
 	id := fullTestID("ag-2")
 	w := &retryWorker{activityWorker: newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER})}
@@ -322,6 +593,10 @@ func TestAgentSendWaitOverIPC_ARemovedRetryReportsRemovalWhileWaiting(t *testing
 	assert.Equal(t, cli.CodeNotFound, failure.Code)
 	assert.Contains(t, failure.Message, "someone removed the message "+inputID)
 	assert.Equal(t, cli.ExitWaitEnded, out.Code)
+	require.NotNil(t, failure.Receipt)
+	assert.Equal(t, "leapmux agent request-status "+id+" tests-1", failure.Receipt.QueryCommand)
+	assert.Contains(t, failure.Receipt.RetryCommand, "--request-id tests-1")
+	assert.Contains(t, failure.Hints, "safe retry: "+failure.Receipt.RetryCommand)
 }
 
 // removedInputWorker answers an enqueue as the Worker answers a repeat of an

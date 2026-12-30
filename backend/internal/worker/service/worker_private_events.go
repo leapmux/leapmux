@@ -716,10 +716,10 @@ func (b *PrivateEventsBus) PublishAgentState(owner userid.UserID, level *leapmux
 	}, clientID, clientSeq)
 }
 
-func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, agentID string) {
+func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, removal *leapmuxv1.AgentStateRemoved) {
 	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_AgentRemoved{
-			AgentRemoved: &leapmuxv1.AgentStateRemoved{AgentId: agentID},
+			AgentRemoved: removal,
 		},
 	})
 }

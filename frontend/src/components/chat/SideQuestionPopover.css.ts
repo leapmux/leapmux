@@ -46,7 +46,6 @@ export const body = style({
   maxHeight: 'min(25rem, 38vh)',
   overflowY: 'auto',
   padding: 'var(--space-3)',
-  whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 })
 

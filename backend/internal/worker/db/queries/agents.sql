@@ -83,7 +83,7 @@ SELECT id, workspace_archived FROM agents WHERE id = ?;
 -- cleanup, native placement, and input recovery without deserializing the
 -- options / option_groups JSON blobs SELECT * would.
 -- name: GetAgentLifecycleMeta :one
-SELECT id, workspace_archived, parent_agent_id, closed_at, replaces_agent_id FROM agents WHERE id = ?;
+SELECT id, workspace_archived, parent_agent_id, closed_at, replaces_agent_id, replaced_by_agent_id FROM agents WHERE id = ?;
 
 -- GetAgentTitle reads only the title column, for the RenameAgent reply on the
 -- path that stores nothing: a request whose title cleans to empty keeps the
@@ -412,6 +412,9 @@ FROM agents WHERE id = ?;
 
 -- name: ListAgentsByIDs :many
 SELECT * FROM agents WHERE id IN (sqlc.slice('ids')) AND closed_at IS NULL;
+
+-- name: ListAgentSelections :many
+SELECT * FROM agents WHERE id IN (sqlc.slice('ids')) AND (closed_at IS NULL OR replaced_by_agent_id <> '');
 
 -- name: DeleteClosedAgentsBefore :execresult
 -- Raw compare against a SQLiteNullTime cutoff (same canonical layout);

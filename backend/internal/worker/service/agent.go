@@ -205,7 +205,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// through the DB and git probes. A mid-call client disconnect cancels
 	// the remaining work instead of wasting subprocess forks against
 	// BatchGetGitStatus.
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, dispatchPlain, func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListAgentsRequest, sender channel.ResponseWriter) {
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentsRequest, sender channel.ResponseWriter) {
 		tabIDs := r.GetTabIds()
 		spawnerIDs := deduplicateNonEmpty(r.GetSpawnedByAgentIds())
 		if len(tabIDs) == 0 && len(spawnerIDs) == 0 {
@@ -213,9 +213,50 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
+		selected, err := svc.Queries.ListAgentSelections(ctx, append(slices.Clone(tabIDs), spawnerIDs...))
+		if err != nil {
+			slog.Error("failed to read agent selectors", "error", err)
+			sendInternalError(sender, "failed to list agents")
+			return
+		}
+		liveByID := make(map[string]db.Agent, len(selected))
+		deniedAliases := make(map[string]bool)
+		for _, row := range selected {
+			live, err := svc.liveAgentAttempt(ctx, caller.UserID, row)
+			if errors.Is(err, sql.ErrNoRows) {
+				deniedAliases[row.ID] = true
+				continue
+			}
+			if err != nil {
+				slog.Error("failed to resolve an agent selector", "agent_id", row.ID, "error", err)
+				sendInternalError(sender, "failed to list agents")
+				return
+			}
+			if !live.ClosedAt.Valid {
+				liveByID[row.ID] = live
+			}
+		}
+
 		var agents []db.Agent
 		found := make(map[string]bool, len(tabIDs))
+		for _, tabID := range tabIDs {
+			if row, ok := liveByID[tabID]; ok && !found[row.ID] {
+				found[row.ID] = true
+				agents = append(agents, row)
+			}
+		}
+		seenSpawners := make(map[string]bool, len(spawnerIDs))
 		for _, spawnerID := range spawnerIDs {
+			if deniedAliases[spawnerID] {
+				continue
+			}
+			if row, ok := liveByID[spawnerID]; ok {
+				spawnerID = row.ID
+			}
+			if seenSpawners[spawnerID] {
+				continue
+			}
+			seenSpawners[spawnerID] = true
 			spawned, err := svc.Queries.ListAgentsBySpawnedBy(ctx, spawnerID)
 			if err != nil {
 				slog.Error("failed to list agents by spawner", "spawned_by_agent_id", spawnerID, "error", err)
@@ -230,18 +271,17 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 		}
 
-		extraSeen := make(map[string]bool, len(tabIDs))
-		var extraIDs []string
-		for _, tid := range tabIDs {
-			if !found[tid] && !extraSeen[tid] {
-				extraSeen[tid] = true
-				extraIDs = append(extraIDs, tid)
-			}
-		}
+		var descendantIDs []string
 		if r.GetIncludeDescendants() {
 			parentSeen := make(map[string]bool, len(tabIDs)+len(agents))
 			parentIDs := make([]sql.NullString, 0, len(tabIDs)+len(agents))
 			for _, tid := range tabIDs {
+				if deniedAliases[tid] {
+					continue
+				}
+				if row, ok := liveByID[tid]; ok {
+					tid = row.ID
+				}
 				if !parentSeen[tid] {
 					parentSeen[tid] = true
 					parentIDs = append(parentIDs, sql.NullString{String: tid, Valid: true})
@@ -260,17 +300,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					sendInternalError(sender, "failed to list descendant agents")
 					return
 				}
-				for _, did := range descIDs {
-					if !found[did] && !extraSeen[did] {
-						extraSeen[did] = true
-						extraIDs = append(extraIDs, did)
-					}
-				}
+				descendantIDs = descIDs
 			}
 		}
 
-		if len(extraIDs) > 0 {
-			extraAgents, err := svc.Queries.ListAgentsByIDs(ctx, extraIDs)
+		if len(descendantIDs) > 0 {
+			extraAgents, err := svc.Queries.ListAgentsByIDs(ctx, descendantIDs)
 			if err != nil {
 				slog.Error("failed to list agents", "tab_ids", tabIDs, "spawned_by_agent_ids", spawnerIDs, "error", err)
 				sendInternalError(sender, "failed to list agents")
@@ -313,9 +348,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 		gitStatuses := gitutil.BatchGetGitStatus(ctx, workingDirs)
 
-		// A child tab derives ACTIVE from its feeding (root) process; a root tab
-		// from its own. ListAgentsByIDs returns only closed_at IS NULL rows, so a
-		// child here is an open transcript whose status tracks its owner process.
+		// Every row here is an open transcript. A child tab derives ACTIVE from
+		// its root process. A root tab derives ACTIVE from its own process.
 		//
 		// Read the runtime state of every agent now, and keep it until the status
 		// is built. The registry comes before the process inside each sample, for
@@ -391,20 +425,16 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if r.GetHistoricalAttempt() {
-				creation, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
-					UserID: caller.UserID.String(), WorkerID: svc.WorkerID, TabID: agentRow.ID,
-				})
-				if err != nil || creation.TabType != int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
+				if _, err := svc.agentAttemptCreation(ctx, caller.UserID, agentRow.ID); err != nil {
 					sendNotFoundError(sender, "the historical agent attempt is unavailable")
 					return
 				}
-			} else if agentRow.ReplacedByAgentID != "" {
-				resolved, err := svc.resolveSideQuestionAgent(ctx, agentRow.ID)
-				if err != nil {
-					sendNotFoundError(sender, "the replacement agent is unavailable")
+			} else {
+				var ok bool
+				agentRow, ok = svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+				if !ok {
 					return
 				}
-				agentRow = resolved
 			}
 			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() {
 				sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{})
@@ -435,7 +465,11 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSnapshotProcedure,
-		func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.GetAgentSnapshotRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+		func(ctx context.Context, caller channel.Caller, _ *leapmuxv1.GetAgentSnapshotRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+			if !ok {
+				return
+			}
 			if agentRow.ClosedAt.Valid {
 				sendProtoResponse(sender, &leapmuxv1.GetAgentSnapshotResponse{})
 				return
@@ -451,8 +485,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// GetAgentMessages fetches rows for a batch of sequence lookups, stopping
 	// before the first lookup whose rows would exceed the channel payload budget.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentID := r.GetAgentId()
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+			if !ok {
+				return
+			}
+			agentID := agentRow.ID
 			lookups := r.GetLookups()
 
 			var totalRows int64
@@ -605,9 +643,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentSpanMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentSpanMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if strings.TrimSpace(r.GetSpanId()) == "" {
 				sendInvalidArgument(sender, "span_id must not be empty")
+				return
+			}
+			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+			if !ok {
 				return
 			}
 			if agentRow.ClosedAt.Valid {
@@ -642,8 +684,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// sequence range. Plain indexed SQL -- no content decompression -- because
 	// landmark_kind and completion are set at write time.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListLandmarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			agentID := r.GetAgentId()
+		func(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListLandmarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			agentRow, ok := svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+			if !ok {
+				return
+			}
+			agentID := agentRow.ID
 
 			// Return empty for closed agents with a present 0 range so the client
 			// does not treat it as an indeterminate DB error and reschedule.
@@ -1446,8 +1492,84 @@ func (svc *Service) resolveChildRegistryRow(ctx context.Context, agentID, hardMs
 	return row, nil
 }
 
+// agentAttemptCreation proves ownership of the exact attempt. Native transcripts
+// use the creation record of their ordinary root, including after retirement.
+func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.UserID, agentID string) (db.TabCreation, error) {
+	if svc.WorkerID == "" || !callerIsWorkerOwner(svc, userID) {
+		return db.TabCreation{}, sql.ErrNoRows
+	}
+	rootID, err := svc.Queries.GetRootAgentID(ctx, agentID)
+	if err != nil {
+		return db.TabCreation{}, err
+	}
+	return svc.exactAgentCreation(ctx, userID, rootID)
+}
+
+func (svc *Service) exactAgentCreation(ctx context.Context, userID userid.UserID, agentID string) (db.TabCreation, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || svc.WorkerID == "" || !callerIsWorkerOwner(svc, userID) {
+		return db.TabCreation{}, sql.ErrNoRows
+	}
+	record, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+		UserID: owner, WorkerID: svc.WorkerID, TabID: agentID,
+	})
+	if err == nil && record.TabType != int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
+		return db.TabCreation{}, sql.ErrNoRows
+	}
+	return record, err
+}
+
+const maxAgentReplacementHops = 16
+
+func (svc *Service) resolveLiveAgentAttempt(ctx context.Context, userID userid.UserID, agentID string) (db.Agent, error) {
+	row, err := svc.getAgentByID(ctx, agentID)
+	if err != nil {
+		return db.Agent{}, err
+	}
+	return svc.liveAgentAttempt(ctx, userID, row)
+}
+
+// liveAgentAttempt checks each persisted replacement ID against its own creation.
+// Native transcripts on the ordinary path keep their existing root ownership.
+func (svc *Service) liveAgentAttempt(ctx context.Context, userID userid.UserID, row db.Agent) (db.Agent, error) {
+	if row.ReplacedByAgentID == "" {
+		return row, nil
+	}
+	for hops := 0; hops <= maxAgentReplacementHops; hops++ {
+		if _, err := svc.exactAgentCreation(ctx, userID, row.ID); err != nil {
+			return db.Agent{}, err
+		}
+		if row.ReplacedByAgentID == "" {
+			return row, nil
+		}
+		if hops == maxAgentReplacementHops {
+			break
+		}
+		var err error
+		row, err = svc.getAgentByID(ctx, row.ReplacedByAgentID)
+		if err != nil {
+			return db.Agent{}, err
+		}
+	}
+	return db.Agent{}, sql.ErrNoRows
+}
+
+func (svc *Service) requireLiveAgentAttempt(ctx context.Context, userID userid.UserID, row db.Agent, sender channel.ResponseWriter) (db.Agent, bool) {
+	resolved, err := svc.liveAgentAttempt(ctx, userID, row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			sendNotFoundError(sender, "the replacement agent is unavailable")
+		} else {
+			slog.Error("failed to read the replacement agent", "agent_id", row.ID, "error", err)
+			sendInternalError(sender, "could not read the replacement agent")
+		}
+		return db.Agent{}, false
+	}
+	return resolved, true
+}
+
 func (svc *Service) messagePage(ctx context.Context, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, plan messagePagePlan) (*leapmuxv1.ListAgentMessagesResponse, error) {
-	agentID := r.GetAgentId()
+	agentID := agentRow.ID
 	// Only ship the to-do list on the cold-start LATEST page — scroll
 	// pagination requests don't need to re-fetch it (the client
 	// already has the authoritative snapshot from cold start and

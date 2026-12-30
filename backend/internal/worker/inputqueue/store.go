@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -289,15 +290,20 @@ func (s *Store) currentCreationScope() creationOwnerScope {
 	return creationOwnerScope{userID: userID, workerID: workerID, hubAuthorityID: hubAuthorityID, scoped: true}
 }
 
-// checkFailoverRestartAdmission is called with the attempt's queue coordinator
+// checkFailoverMutationAdmission is called with the attempt's queue coordinator
 // locked, which also protects the write that admits a failover.
-func (s *Store) checkFailoverRestartAdmission(ctx context.Context, agentID string) error {
+func (s *Store) checkFailoverMutationAdmission(ctx context.Context, agentID string) error {
+	return s.checkFailoverMutationUsing(ctx, db.New(s.db), agentID)
+}
+
+func (s *Store) checkFailoverMutationUsing(ctx context.Context, queries *db.Queries, agentID string) error {
 	scope := s.currentCreationScope()
-	if scope.hubAuthorityID == "" {
+	owner, ok := userid.New(scope.userID)
+	if !ok || scope.hubAuthorityID == "" {
 		return nil
 	}
-	_, err := db.New(s.db).FindActiveAgentFailoverForAttempt(ctx, db.FindActiveAgentFailoverForAttemptParams{
-		OwnerUserID: scope.userID, WorkerID: scope.workerID, HubAuthorityID: scope.hubAuthorityID, AgentID: agentID,
+	_, err := queries.FindActiveAgentFailoverForAttempt(ctx, db.FindActiveAgentFailoverForAttemptParams{
+		OwnerUserID: owner.String(), WorkerID: scope.workerID, HubAuthorityID: scope.hubAuthorityID, AgentID: agentID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -654,6 +660,13 @@ func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, a
 	receipt, err := enqueuePreparedItemWithEphemeral(ctx, q.tx, prepared.item, prepared.key, q.now, &q.staged)
 	if err != nil {
 		return Snapshot{}, EnqueueReceipt{}, err
+	}
+	// An existing receipt is still readable while a failover owns the queue.
+	// A new input and its effects must wait for the transition to settle.
+	if receipt.Added {
+		if err := s.checkFailoverMutationUsing(ctx, db.New(q.tx), prepared.item.AgentID); err != nil {
+			return Snapshot{}, EnqueueReceipt{}, err
+		}
 	}
 	if apply != nil {
 		continuesRun, err := apply(q.tx, receipt.Added)

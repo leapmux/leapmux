@@ -391,28 +391,49 @@ func normalizeOfflineDocumentMediaType(raw string) (string, bool) {
 	}
 }
 
-// checkBrowserBinding checks the agent that a binding identifies, a non-empty
-// id that field carries. The agent may run on another Worker of the user: a
-// Worker cannot read another Worker's tabs, so it accepts every well-formed
-// tab id that identifies no agent tab of its own. The binding grants access
-// only to a call whose SourceTabID equals the id, which the tab socket sets
-// and the relaying Worker states, so no client can forge it. An agent tab of
-// this Worker must be open.
-func (svc *Service) checkBrowserBinding(ctx context.Context, field, agentID string) error {
+// checkBrowserBinding runs inside the binding write transaction. An existing
+// failover prevents new associations before it starts enumerating browsers.
+// A tab without a local agent row can belong to another Worker.
+func (svc *Service) checkBrowserBinding(ctx context.Context, q *db.Queries, userID userid.UserID, field, agentID string) error {
+	if agentID == "" {
+		return nil
+	}
 	if !tabcreation.ValidTabID(agentID) {
 		return browserRefusal(codes.InvalidArgument, "%s is not a tab id", field)
 	}
-	row, err := svc.Queries.GetAgentByID(ctx, agentID)
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return errCreationOwnerMissing
+	}
+	if svc.HubAuthorityID != "" {
+		_, err := q.FindActiveAgentFailoverForAttempt(ctx, db.FindActiveAgentFailoverForAttemptParams{
+			OwnerUserID: owner, WorkerID: svc.WorkerID, HubAuthorityID: svc.HubAuthorityID, AgentID: agentID,
+		})
+		if err == nil {
+			return browserRefusal(codes.FailedPrecondition, "%s identifies an agent with a pending failover", field)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	row, err := q.GetAgentByID(ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if row.ClosedAt.Valid {
+	if row.ClosedAt.Valid || row.ReplacedByAgentID != "" {
 		return browserRefusal(codes.InvalidArgument, "%s identifies a closed agent tab of this Worker", field)
 	}
-	return nil
+	creation, err := q.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner, WorkerID: svc.WorkerID, TabID: agentID})
+	if err == nil && creation.TabType == int64(leapmuxv1.TabType_TAB_TYPE_AGENT) && creation.TeardownPending {
+		return browserRefusal(codes.FailedPrecondition, "%s identifies an agent tab that is closing", field)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 // withBrowserOwner returns a copy of the request whose BROWSER payload states
@@ -840,17 +861,17 @@ func (svc *Service) rewriteBrowserPageLocked(ctx context.Context, session browse
 		return false
 	}
 	offline := written.offline
-	updated, err := svc.updateBrowserPayloadLocked(ctx, session.UserID(), tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
+	updated, err := svc.updateBrowserPayloadLocked(ctx, session.UserID(), tabID, func(_ *db.Queries, p *leapmuxv1.BrowserTabPayload) (bool, error) {
 		offline = p.GetOffline()
 		if browser.URLAllowedForMode(page.URL, offline) != nil {
-			return false
+			return false, nil
 		}
 		if p.GetUrl() == page.URL && p.GetTitle() == page.Title {
-			return false
+			return false, nil
 		}
 		p.Url = page.URL
 		p.Title = page.Title
-		return true
+		return true, nil
 	})
 	if err != nil {
 		if !errors.Is(err, errBrowserTabGone) && !errors.Is(err, errBrowserArchived) {
@@ -874,48 +895,65 @@ var errBrowserTabGone = errors.New("the browser tab is closed")
 // publishes TabPayloadRegistered when the update changes one row. The caller
 // holds the tab's lock. A change that reports false writes nothing and returns
 // (false, nil). An archived tab is refused with errBrowserArchived.
-func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID userid.UserID, tabID string, change func(*leapmuxv1.BrowserTabPayload) bool) (bool, error) {
+func (svc *Service) updateBrowserPayloadLocked(
+	ctx context.Context,
+	userID userid.UserID,
+	tabID string,
+	change func(*db.Queries, *leapmuxv1.BrowserTabPayload) (bool, error),
+) (bool, error) {
 	owner, ownerOK := userid.OwnerFilter(userID)
 	if !ownerOK {
 		return false, errBrowserTabGone
 	}
-	row, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, errBrowserTabGone
-	}
-	if err != nil {
+	var updated *leapmuxv1.TabPayload
+	if err := svc.inTransaction(ctx, func(tx *sql.Tx) error {
+		q := svc.Queries.WithTx(tx)
+		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return errBrowserTabGone
+		}
+		if err != nil {
+			return err
+		}
+		if row.WorkspaceArchived {
+			return errBrowserArchived
+		}
+		payload, err := decodeTabPayload(row.Payload)
+		if err != nil {
+			return err
+		}
+		browserPayload := payload.GetBrowser()
+		if browserPayload == nil {
+			return fmt.Errorf("tab %s is not a browser tab", tabID)
+		}
+		changed, err := change(q, browserPayload)
+		if err != nil || !changed {
+			return err
+		}
+		if browserPayload.Revision == math.MaxUint64 {
+			return errors.New("the browser tab revision has reached its limit")
+		}
+		browserPayload.Revision++
+		blob, err := proto.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{Payload: blob, UserID: owner, TabID: tabID})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return errBrowserTabGone
+		}
+		updated = payload
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	if row.WorkspaceArchived {
-		return false, errBrowserArchived
-	}
-	payload, err := decodeTabPayload(row.Payload)
-	if err != nil {
-		return false, err
-	}
-	browserPayload := payload.GetBrowser()
-	if browserPayload == nil {
-		return false, fmt.Errorf("tab %s is not a browser tab", tabID)
-	}
-	if !change(browserPayload) {
+	if updated == nil {
 		return false, nil
 	}
-	if browserPayload.Revision == math.MaxUint64 {
-		return false, errors.New("the browser tab revision has reached its limit")
-	}
-	browserPayload.Revision++
-	blob, err := proto.Marshal(payload)
-	if err != nil {
-		return false, err
-	}
-	rows, err := svc.Queries.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{Payload: blob, UserID: owner, TabID: tabID})
-	if err != nil {
-		return false, err
-	}
-	if rows == 0 {
-		return false, errBrowserTabGone
-	}
-	svc.TabPayloads.publishRegistered(userID, tabID, payload)
+	svc.TabPayloads.publishRegistered(userID, tabID, updated)
 	return true, nil
 }
 

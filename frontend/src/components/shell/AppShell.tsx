@@ -30,6 +30,7 @@ import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createL
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { CatalogFallbackReceipt } from '~/hooks/useWorkspaceConnection'
 import type { LayoutState } from '~/lib/layout'
+import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
@@ -468,24 +469,15 @@ export const AppShell: Component = () => {
     }
   }
 
+  let reconnectRetiredAgent: string | undefined
   const userEvents = useUserEvents({
     userId: () => hubUserId() ?? '',
     accountKey: auth.storageAccount,
     activeClient,
     onSubscriberClientId: setEffectiveClientId,
     layoutStream,
-    onSyncBootstrap: (msg, next) => {
-      batch(() => {
-        applyAccountSync(msg)
-        applySyncBootstrap(msg, next)
-      })
-    },
-    onSyncDelta: (msg, next) => {
-      batch(() => {
-        applyAccountSync(msg)
-        applySyncDelta(msg, next)
-      })
-    },
+    onSyncBootstrap: applyShellSyncBootstrap,
+    onSyncDelta: applyShellSyncDelta,
     onAccountStateChanged: (changed) => {
       emitAccountStateChanged({
         accountKey: auth.storageAccount() ?? '',
@@ -789,6 +781,31 @@ export const AppShell: Component = () => {
       ? item.tab
       : null
   })
+  function applyShellSyncBootstrap(msg: UserSyncBootstrap, next?: LayoutBaseline) {
+    batch(() => {
+      const focused = activeTab()
+      applyAccountSync(msg)
+      applySyncBootstrap(msg, next)
+      if (focused && isAgentTab(focused) && !layoutRuntime.liveLayoutState()?.tabs[focused.id]) {
+        reconnectRetiredAgent = focused.id
+        queueMicrotask(() => {
+          reconnectRetiredAgent = undefined
+        })
+      }
+    })
+  }
+  function applyShellSyncDelta(msg: UserSyncDelta, next?: LayoutBaseline) {
+    batch(() => {
+      const focused = activeTab()
+      applyAccountSync(msg)
+      const replacements = applySyncDelta(msg, next)
+      if (!focused || !isAgentTab(focused))
+        return
+      const fact = replacements.find(change => change.tab?.tabId === focused.id)
+      if (fact?.replacementTab)
+        revealAgentReplacement(fact.replacementTab.tabId, focused.workspaceId)
+    })
+  }
   const mobileOverlayState = createMobileOverlayState()
   const {
     overlay: mobileOverlay,
@@ -3474,38 +3491,27 @@ export const AppShell: Component = () => {
   onCleanup(restart.reset)
   const tileMoves = useTileMove({ view: tabView, selection, layoutStore, floatingWindowStore })
   const [failoverTarget, setFailoverTarget] = createSignal<AgentTab>()
-  let selectReplacedAgent = false
-  const [replacementFocus, setReplacementFocus] = createSignal<{ id: string, workspaceId: string }>()
-  onCleanup(auth.onAccountEnd(() => {
-    setFailoverTarget(undefined)
-    setReplacementFocus(undefined)
-  }))
-  createEffect(on(activeTab, (next, previous) => {
-    if (!previous || previous.id === next?.id || !isAgentTab(previous)
-      || tabView.get(tabKey(previous)) || workspace.activeWorkspaceId() !== previous.workspaceId) {
+  onCleanup(auth.onAccountEnd(() => setFailoverTarget(undefined)))
+  function revealAgentReplacement(id: string, activeWorkspace: string) {
+    if (workspace.activeWorkspaceId() !== activeWorkspace)
+      return
+    const replacement = tabView.get(tabKey({ type: TabType.AGENT, id }))
+    if (replacement?.workspaceId === activeWorkspace)
+      revealTab(replacement)
+  }
+  createEffect(on([() => activeTab()?.id, workspace.activeWorkspaceId], ([next, activeWorkspace], previous) => {
+    const retired = previous?.[0]
+    if (!retired || retired !== reconnectRetiredAgent || retired === next
+      || !activeWorkspace || activeWorkspace !== previous?.[1]) {
       return
     }
     const abort = new AbortController()
     onCleanup(() => abort.abort())
-    void layoutRuntime.locateReplacement(previous.id, abort.signal).then((id) => {
+    void layoutRuntime.locateReplacement(retired, abort.signal).then((id) => {
       if (id && !abort.signal.aborted)
-        setReplacementFocus({ id, workspaceId: previous.workspaceId })
+        revealAgentReplacement(id, activeWorkspace)
     }).catch(() => {})
   }, { defer: true }))
-  createEffect(() => {
-    const pending = replacementFocus()
-    if (!pending)
-      return
-    if (workspace.activeWorkspaceId() !== pending.workspaceId) {
-      setReplacementFocus(undefined)
-      return
-    }
-    const tab = tabView.get(tabKey({ type: TabType.AGENT, id: pending.id }))
-    if (tab) {
-      setReplacementFocus(undefined)
-      revealTab(tab)
-    }
-  })
   const sharedTabActions = {
     destinations: (tab) => {
       const ws = projection()?.workspaces.get(tab.workspaceId)
@@ -3528,10 +3534,8 @@ export const AppShell: Component = () => {
       }))
     },
     onFailover: (tab: AgentTab) => {
-      if (isWorkspaceMutatableById(tab.workspaceId) && tab.workerId && isWorkerAvailableForLaunch(tab.workerId)) {
-        selectReplacedAgent = activeTab()?.id === tab.id
+      if (isWorkspaceMutatableById(tab.workspaceId) && tab.workerId && isWorkerAvailableForLaunch(tab.workerId))
         setFailoverTarget(tab)
-      }
     },
     restartAction: restart.actionFor,
     onTogglePin: tabOps.handleTogglePin,
@@ -3902,6 +3906,7 @@ export const AppShell: Component = () => {
   }
 
   const [overviewOpen, setOverviewOpen] = createSignal(false)
+  const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
   // Moving to another layout while Overview is open is part of the same visit.
   const [overviewSelection, setOverviewSelection] = createStore<OverviewSelection>({
     scope: 'current',
@@ -3917,6 +3922,8 @@ export const AppShell: Component = () => {
     const expanded = launcher.expandedDraft()
     if (expanded)
       launcher.collapse(expanded.id)
+    setOverviewOpener(document.activeElement instanceof HTMLElement ? document.activeElement : undefined)
+    closeMobileOverlay()
     const openedAt = Date.now()
     setOverviewSelection({ scope: 'current', interval: 'last', openedAt, lastVisit: startOverviewVisit(openedAt) })
     setOverviewOpen(true)
@@ -4308,6 +4315,8 @@ export const AppShell: Component = () => {
     <OverviewOverlay
       open={overviewOpen()}
       selection={overviewSelection}
+      opener={overviewOpener()}
+      workspaceTitle={workspaceTitle}
       workspaceId={workspace.activeWorkspaceId()}
       workspaceCount={liveWorkspaces().length}
       workers={usageWorkers()}
@@ -4526,6 +4535,7 @@ export const AppShell: Component = () => {
       }
       editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={0} />}
       launcherFullView={<LauncherFullViewSlot />}
+      overviewOpen={overviewOpen()}
       overviewOverlay={<OverviewOverlaySlot />}
       quakePanel={<QuakeTerminalPanelSlot />}
     />
@@ -4574,6 +4584,7 @@ export const AppShell: Component = () => {
           fileDropMode={tileRenderer.fileDropMode()}
           editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />}
           launcherFullView={<LauncherFullViewSlot />}
+          overviewOpen={overviewOpen()}
           overviewOverlay={<OverviewOverlaySlot />}
           quakePanel={<QuakeTerminalPanelSlot />}
           floatingWindowLayer={(
@@ -4719,13 +4730,10 @@ export const AppShell: Component = () => {
                       roleName={roleDisplayName(memoryStore.roles(), tab.roleId ?? '')}
                       roleChoices={memoryStore.roles().find(role => role.roleId === tab.roleId)?.role?.agents}
                       childCount={tabView.forWorkspace(tab.workspaceId).filter(child => child.parentTabId === tab.id).length}
-                      queuedCount={agentInputQueueStore.get(tab.id)?.items.length ?? 0}
+                      pendingInputCount={agentInputQueueStore.get(tab.id)?.items.length ?? 0}
                       onClose={() => setFailoverTarget(undefined)}
                       onFailover={(request, signal) => agentOps.failoverAgent(tab.workerId!, request, { signal })}
                       onReplaced={(response) => {
-                        const id = response.agent?.id
-                        if (id && selectReplacedAgent)
-                          setReplacementFocus({ id, workspaceId: tab.workspaceId })
                         if (response.undeliveredQueueItems > 0)
                           showWarnToast(`Undelivered inputs on the previous attempt: ${response.undeliveredQueueItems}`)
                         setFailoverTarget(undefined)
