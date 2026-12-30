@@ -652,4 +652,352 @@ describe('pin inspection', () => {
     expect(pins.pinnedPathsForWorker(workerA)).toEqual(['/work/wt-1'])
     expect(pins.pinnedPathsForWorker(workerB)).toEqual([])
   }))
+
+  it('re-verifies an unknown pin on demand, tracks isResolving, and coalesces concurrent callers', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+
+    const recovery = deferred<ReturnType<typeof readyResponse>>()
+    function readyResponse() {
+      return create(ResolveCheckoutPinsResponseSchema, {
+        locations: [
+          { pinId, state: CheckoutPinState.READY, path: '/repo' },
+        ],
+      })
+    }
+
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(readyResponse())
+      .mockRejectedValueOnce(new Error('transient reconnect error'))
+      .mockReturnValueOnce(recovery.promise)
+    vi.mocked(workerGit.getGitInfo)
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/repo',
+        repoDirName: 'repo',
+        currentBranch: 'main',
+      }))
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/repo',
+        repoDirName: 'repo',
+        currentBranch: 'main',
+      }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    // A transient failure leaves the pin cached as unknown with its path intact.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/repo', gitToplevel: '/repo', state: 'unknown' })
+    expect(pins.ready(pinId)).toBe(false)
+    expect(pins.isResolving(pinId)).toBe(false)
+
+    // Two concurrent ensureResolved calls coalesce onto one RPC and report isResolving while in flight.
+    const callsBefore = vi.mocked(workerPrivate.resolveCheckoutPins).mock.calls.length
+    const first = pins.ensureResolved(pinId)
+    const second = pins.ensureResolved(pinId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    expect(vi.mocked(workerPrivate.resolveCheckoutPins)).toHaveBeenCalledTimes(callsBefore + 1)
+
+    recovery.resolve(readyResponse())
+    await Promise.all([first, second])
+    expect(pins.isResolving(pinId)).toBe(false)
+    expect(pins.ready(pinId)).toBe(true)
+
+    // Already ready: ensureResolved issues no further RPC.
+    await pins.ensureResolved(pinId)
+    expect(vi.mocked(workerPrivate.resolveCheckoutPins)).toHaveBeenCalledTimes(callsBefore + 1)
+  }))
+
+  it('re-verifies an invalidated collapsed-workspace pin without cancelling on unrelated visibility changes', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const otherWorkspaceId = generateId()
+    seedWorkspace(harness, otherWorkspaceId, generateId())
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+
+    const [expanded, setExpanded] = createSignal(true)
+    const [otherExpanded, setOtherExpanded] = createSignal(false)
+    const pending = deferred<ReturnType<typeof readyResponse>>()
+    function readyResponse() {
+      return create(ResolveCheckoutPinsResponseSchema, {
+        locations: [
+          { pinId, state: CheckoutPinState.READY, path: '/repo' },
+        ],
+      })
+    }
+
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(readyResponse())
+      .mockReturnValueOnce(pending.promise)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/repo',
+      repoDirName: 'repo',
+      currentBranch: 'main',
+    }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: id => (id === workspaceId ? expanded() : otherExpanded()),
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    // Collapse the workspace, then refresh the Worker: pin drops to idle loading.
+    setExpanded(false)
+    pins.refreshWorker(workerId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/repo', gitToplevel: '/repo', state: 'loading' })
+    expect(pins.ready(pinId)).toBe(false)
+    expect(pins.isResolving(pinId)).toBe(false)
+
+    // On-demand verification runs while collapsed and survives unrelated sidebar toggles.
+    const verify = pins.ensureResolved(pinId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    setOtherExpanded(true)
+    expect(pins.isResolving(pinId)).toBe(true)
+
+    pending.resolve(readyResponse())
+    await verify
+    expect(pins.isResolving(pinId)).toBe(false)
+    expect(pins.ready(pinId)).toBe(true)
+  }))
+
+  it('does not auto-retry affirmative disk failures, offline Workers, or unpinned IDs in ensureResolved', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const [online, setOnline] = createSignal(true)
+    const missingPin = generateId()
+    const replacedPin = generateId()
+    const inaccessiblePin = generateId()
+    const offlinePin = generateId()
+    for (const id of [missingPin, replacedPin, inaccessiblePin, offlinePin])
+      addConfirmedPin(harness, workspaceId, id, workerId)
+
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId: missingPin, state: CheckoutPinState.MISSING, path: '/missing' },
+        { pinId: replacedPin, state: CheckoutPinState.REPLACED, path: '/replaced' },
+        { pinId: inaccessiblePin, state: CheckoutPinState.INACCESSIBLE, path: '/inaccessible' },
+        { pinId: offlinePin, state: CheckoutPinState.UNKNOWN, path: '' },
+      ],
+    }))
+
+    const pins = createCheckoutPinsStore({
+      online,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    const callsAfterInitial = vi.mocked(workerPrivate.resolveCheckoutPins).mock.calls.length
+
+    await pins.ensureResolved(missingPin)
+    await pins.ensureResolved(replacedPin)
+    await pins.ensureResolved(inaccessiblePin)
+    await pins.ensureResolved(generateId())
+    expect(vi.mocked(workerPrivate.resolveCheckoutPins)).toHaveBeenCalledTimes(callsAfterInitial)
+
+    setOnline(false)
+    await pins.ensureResolved(offlinePin)
+    expect(pins.isResolving(offlinePin)).toBe(false)
+    expect(vi.mocked(workerPrivate.resolveCheckoutPins)).toHaveBeenCalledTimes(callsAfterInitial)
+  }))
+
+  it('retries visible unknown pins when returning to foreground and clears isResolving on clearAccount', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+
+    const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+      ],
+    })
+    const held = deferred<typeof readyResponse>()
+
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(readyResponse)
+      .mockRejectedValueOnce(new Error('transient error'))
+      .mockResolvedValueOnce(readyResponse)
+      .mockReturnValueOnce(held.promise)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/repo',
+      repoDirName: 'repo',
+      currentBranch: 'main',
+    }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]?.state).toBe('unknown')
+    expect(pins.ready(pinId)).toBe(false)
+
+    // Hide then restore the browser tab: visible unknown pin recovers automatically.
+    const hiddenDesc = Object.getOwnPropertyDescriptor(document, 'hidden')
+    try {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await settle()
+      expect(pins.ready(pinId)).toBe(true)
+    }
+    finally {
+      if (hiddenDesc)
+        Object.defineProperty(document, 'hidden', hiddenDesc)
+      else
+        Reflect.deleteProperty(document, 'hidden')
+    }
+
+    // clearAccount clears isResolving for any in-flight verification.
+    const retry = pins.retryPin(pinId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    pins.clearAccount()
+    expect(pins.isResolving(pinId)).toBe(false)
+    held.resolve(readyResponse)
+    await retry
+  }))
+
+  it('re-verifies an unknown pin when inspectPin is invoked on it', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+
+    const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+      ],
+    })
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(readyResponse)
+      .mockRejectedValueOnce(new Error('transient'))
+      .mockResolvedValueOnce(readyResponse)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/repo',
+      repoDirName: 'repo',
+      currentBranch: 'main',
+    }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    await pins.retryPin(pinId)
+    expect(pins.ready(pinId)).toBe(false)
+
+    pins.inspectPin(workspaceId, pinId)
+    expect(pins.inspected()).toBeUndefined()
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+  }))
+
+  it('keeps isResolving true across superseding retryPin and clears it on disconnect or unpin', () => withTestLayoutBridge(async (harness) => {
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+
+    const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+      ],
+    })
+    const first = deferred<typeof readyResponse>()
+    const second = deferred<typeof readyResponse>()
+    const third = deferred<typeof readyResponse>()
+    const fourth = deferred<typeof readyResponse>()
+
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(readyResponse)
+      .mockRejectedValueOnce(new Error('transient'))
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise)
+      .mockReturnValueOnce(fourth.promise)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/repo',
+      repoDirName: 'repo',
+      currentBranch: 'main',
+    }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    await pins.retryPin(pinId)
+
+    // Superseding retryPin keeps isResolving true even after the earlier request settles first.
+    const earlier = pins.ensureResolved(pinId)
+    const newer = pins.retryPin(pinId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    first.resolve(readyResponse)
+    await earlier
+    expect(pins.isResolving(pinId)).toBe(true)
+    expect(pins.ready(pinId)).toBe(false)
+    second.resolve(readyResponse)
+    await newer
+    expect(pins.isResolving(pinId)).toBe(false)
+    expect(pins.ready(pinId)).toBe(true)
+
+    // Disconnecting the Worker immediately clears isResolving during an in-flight refresh.
+    pins.refreshWorker(workerId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    pins.disconnectWorker(workerId)
+    expect(pins.isResolving(pinId)).toBe(false)
+    third.resolve(readyResponse)
+    await settle()
+    expect(pins.ready(pinId)).toBe(false)
+
+    // Reconnecting starts a fresh verification; unpinning cancels it and clears isResolving.
+    pins.reconnectWorker(workerId)
+    expect(pins.isResolving(pinId)).toBe(true)
+    removeConfirmedPin(harness, workspaceId, pinId)
+    expect(pins.isResolving(pinId)).toBe(false)
+    fourth.resolve(readyResponse)
+    await settle()
+    expect(pins.ready(pinId)).toBe(false)
+  }))
 })

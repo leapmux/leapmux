@@ -4,18 +4,21 @@ import { createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
-import { workerAgent, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerGit, workerPrivate, workerTerminal } from '~/api/workerRpc'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import * as toast from '~/components/common/Toast'
 import { rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { AgentStatus, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { generateId } from '~/lib/sync/id'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
@@ -41,7 +44,10 @@ describe('launcher placement', () => {
   })
 })
 
-type LauncherHarness = ReturnType<typeof setup> & { publisher: ReturnType<typeof createCanonicalTabPublisher> }
+type LauncherHarness = ReturnType<typeof setup> & {
+  harness: Parameters<typeof seedWorkspace>[0]
+  publisher: ReturnType<typeof createCanonicalTabPublisher>
+}
 
 function withLauncher(run: (h: LauncherHarness) => Promise<void>) {
   return withTestLayoutBridge(async (harness) => {
@@ -51,6 +57,7 @@ function withLauncher(run: (h: LauncherHarness) => Promise<void>) {
       await settle()
       await run({
         ...h,
+        harness,
         publisher: createCanonicalTabPublisher(harness),
       })
     }
@@ -142,6 +149,7 @@ function setup(first: string, tile: string) {
     first,
     a,
     b,
+    pins,
     launcher,
     creation,
     drafts,
@@ -1484,5 +1492,179 @@ describe('launch eligibility', () => {
       onError: vi.fn(),
     })).toBe(true)
     expect(launchDirectoryWrites(write)).toEqual([])
+  }))
+
+  it('re-verifies an unknown pin when opening a draft, reports checking while in flight, and unblocks on ready', () => withLauncher(async ({ launcher, pins, harness, first, a }) => {
+    const workerId = generateId()
+    const pinId = generateId()
+    const ready = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+    })
+    const recheck = deferred<typeof ready>()
+    vi.spyOn(workerPrivate, 'resolveCheckoutPins')
+      .mockResolvedValueOnce(ready)
+      .mockRejectedValueOnce(new Error('transient reconnect failure'))
+      .mockReturnValueOnce(recheck.promise)
+    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/srv/leapmux',
+      repoDirName: 'leapmux',
+      currentBranch: 'main',
+    }))
+
+    harness.mutateConfirmed(state => ({
+      ...state,
+      workspaces: {
+        ...state.workspaces,
+        [first]: {
+          ...state.workspaces[first]!,
+          pins: [{ pinId, workerId }],
+        },
+      },
+    }))
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    // Simulate a transient verification failure leaving the pin in 'unknown'.
+    await pins.retryPin(pinId)
+    expect(pins.ready(pinId)).toBe(false)
+
+    // Opening a draft from the pinned folder starts re-verification and shows a checking notice until ready.
+    const draft = launcher.open('agent', {
+      workspaceId: first,
+      workerId,
+      workingDir: '/srv/leapmux',
+      checkoutPinId: pinId,
+    }, a.tileId)!
+    expect(launcher.blocked(draft)).toBe('Checking this pinned location…')
+    expect(await launcher.submit(draft, { workerId, request: { workingDir: '/srv/leapmux' }, onError: vi.fn() })).toBe(false)
+
+    recheck.resolve(ready)
+    await settle()
+    expect(launcher.blocked(draft)).toBeUndefined()
+  }))
+
+  it('reports unavailable after failed pin verification and retries via launcher.refresh', () => withLauncher(async ({ launcher, harness, first, a }) => {
+    const workerId = generateId()
+    const pinId = generateId()
+    const ready = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+    })
+    const replaced = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [{ pinId, state: CheckoutPinState.REPLACED, path: '/srv/leapmux' }],
+    })
+    vi.spyOn(workerPrivate, 'resolveCheckoutPins')
+      .mockResolvedValueOnce(replaced)
+      .mockResolvedValueOnce(ready)
+    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/srv/leapmux',
+      repoDirName: 'leapmux',
+      currentBranch: 'main',
+    }))
+
+    harness.mutateConfirmed(state => ({
+      ...state,
+      workspaces: {
+        ...state.workspaces,
+        [first]: {
+          ...state.workspaces[first]!,
+          pins: [{ pinId, workerId }],
+        },
+      },
+    }))
+    await settle()
+
+    const draft = launcher.open('agent', {
+      workspaceId: first,
+      workerId,
+      workingDir: '/srv/leapmux',
+      checkoutPinId: pinId,
+    }, a.tileId)!
+    expect(launcher.blocked(draft)).toBe('This pinned location is unavailable. Choose a folder again.')
+
+    // Clicking refresh retries the pin even without a registered field refresh handler.
+    await launcher.refresh(draft.id)
+    expect(launcher.blocked(draft)).toBeUndefined()
+
+    // Once ready, refresh without a registered handler returns undefined.
+    expect(launcher.refresh(draft.id)).toBeUndefined()
+
+    // When a field handler is registered, refresh runs both the handler and pin retry.
+    vi.spyOn(workerPrivate, 'resolveCheckoutPins').mockResolvedValueOnce(ready)
+    const fieldRefresh = vi.fn()
+    const unregister = launcher.registerRefresh(draft.id, fieldRefresh)
+    await launcher.refresh(draft.id)
+    expect(fieldRefresh).toHaveBeenCalledOnce()
+    unregister()
+  }))
+
+  it('re-verifies an unknown pin on changeMode and restoreSavedDraft', () => withLauncher(async ({ launcher, drafts, closedTabs, pins, harness, first, a }) => {
+    const workerId = generateId()
+    const pinId = generateId()
+    const ready = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+    })
+    vi.spyOn(workerPrivate, 'resolveCheckoutPins')
+      .mockResolvedValueOnce(ready)
+      .mockRejectedValueOnce(new Error('transient 1'))
+      .mockResolvedValueOnce(ready)
+      .mockRejectedValueOnce(new Error('transient 2'))
+      .mockResolvedValueOnce(ready)
+    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/srv/leapmux',
+      repoDirName: 'leapmux',
+      currentBranch: 'main',
+    }))
+
+    harness.mutateConfirmed(state => ({
+      ...state,
+      workspaces: {
+        ...state.workspaces,
+        [first]: {
+          ...state.workspaces[first]!,
+          pins: [{ pinId, workerId }],
+        },
+      },
+    }))
+    await settle()
+
+    // Mode switch carrying a pin in 'unknown' state triggers re-verification.
+    const d = launcher.open('agent', {
+      workspaceId: first,
+      workerId,
+      workingDir: '/srv/leapmux',
+      checkoutPinId: pinId,
+    }, a.tileId)!
+    await pins.retryPin(pinId)
+    expect(pins.ready(pinId)).toBe(false)
+    launcher.changeMode(d, 'terminal')
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    // Restoring a closed draft whose pin is 'unknown' also triggers re-verification.
+    const saved = drafts.openDraft({
+      workspaceId: first,
+      tileId: a.tileId,
+      workerId,
+      workingDir: '/srv/leapmux',
+      checkoutPinId: pinId,
+      mode: 'agent',
+    }, [], undefined, false)
+    drafts.editForm(saved.id, 'agent', { prompt: 'Restore me' })
+    const snapshot = structuredClone(unwrap(saved))
+    drafts.remove(saved.id)
+    closedTabs.push({
+      workspaceId: first,
+      label: 'Restore me',
+      items: [{ kind: 'draft', label: 'Restore me', draft: snapshot }],
+    })
+    await pins.retryPin(pinId)
+    expect(pins.ready(pinId)).toBe(false)
+    const empty = launcher.open('agent', {}, a.tileId)!
+    expect(launcher.restoreSavedDraft(empty)).toBe(true)
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
   }))
 })

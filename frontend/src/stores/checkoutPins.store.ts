@@ -60,11 +60,14 @@ function unavailable(state: CheckoutPinState): ResolvedPin['state'] {
 export function createCheckoutPinsStore(opts: PinOptions) {
   const [cache, setCache] = createSignal(new Map<string, ResolvedPin>())
   const [disconnectedWorkers, setDisconnectedWorkers] = createSignal(new Set<string>())
+  const [resolving, setResolving] = createSignal(new Set<string>())
   const [inspection, setInspection] = createSignal<{ workspaceId: string, pinId: string }>()
   const [foreground, setForeground] = createSignal(!document.hidden)
   const tokens = new Map<string, object>()
+  const inflight = new Map<string, Promise<void>>()
   let controller = new AbortController()
   let previous = new Set<string>()
+  let wasForeground = foreground()
   // A local add can still be refused. Only the Hub can make the location
   // available to a launcher or a last-tab review.
   const confirmed = () => getLayoutBridge()?.confirmedState()
@@ -93,6 +96,65 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     return grouped
   })
   const canResolvePins = (workerId: string) => opts.online(workerId) && !disconnectedWorkers().has(workerId)
+  function stateOf(id: string): ResolvedPin['state'] | undefined {
+    const workerId = membership().get(id)?.workerId
+    if (!workerId)
+      return undefined
+    if (!canResolvePins(workerId))
+      return 'offline'
+    const found = cache().get(id)
+    return found?.workerId === workerId
+      ? found.state
+      : 'loading'
+  }
+  function addResolving(ids: readonly string[]) {
+    if (!ids.length)
+      return
+    setResolving((old) => {
+      let next: Set<string> | undefined
+      for (const id of ids) {
+        if (!old.has(id)) {
+          next ??= new Set(old)
+          next.add(id)
+        }
+      }
+      return next ?? old
+    })
+  }
+  function removeResolving(ids: readonly string[]) {
+    if (!ids.length)
+      return
+    setResolving((old) => {
+      let next: Set<string> | undefined
+      for (const id of ids) {
+        if (old.has(id)) {
+          next ??= new Set(old)
+          next.delete(id)
+        }
+      }
+      return next ?? old
+    })
+  }
+  function cancelInflight(ids: readonly string[]) {
+    if (!ids.length)
+      return
+    for (const id of ids) {
+      tokens.delete(id)
+      inflight.delete(id)
+    }
+    removeResolving(ids)
+  }
+  function finishToken(ids: readonly string[], token: object) {
+    const finished: string[] = []
+    for (const id of ids) {
+      if (tokens.get(id) === token) {
+        tokens.delete(id)
+        inflight.delete(id)
+        finished.push(id)
+      }
+    }
+    removeResolving(finished)
+  }
   const forWorkspace = (workspaceId: string) => {
     const members = byWorkspace().get(workspaceId)
     if (!members)
@@ -124,111 +186,153 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     controller.abort()
     controller = new AbortController()
     tokens.clear()
+    inflight.clear()
     previous.clear()
     batch(() => {
       setInspection(undefined)
       setCache(new Map())
       setDisconnectedWorkers(new Set<string>())
+      setResolving(new Set<string>())
     })
   }
   onCleanup(clearAccount)
 
   function invalidatePins(ids: readonly string[]) {
-    for (const id of ids)
-      tokens.delete(id)
-    setCache((old) => {
-      let next: Map<string, ResolvedPin> | undefined
-      for (const pinId of ids) {
-        const known = old.get(pinId)
-        if (known && known.state !== 'loading') {
-          next ??= new Map(old)
-          // Preserve last-known location metadata across offline and reconnect
-          // retries so sidebar labels stay stable while pins re-verify.
-          next.set(pinId, {
-            ...known,
-            state: 'loading',
-          })
+    if (!ids.length)
+      return
+    batch(() => {
+      cancelInflight(ids)
+      setCache((old) => {
+        let next: Map<string, ResolvedPin> | undefined
+        for (const pinId of ids) {
+          const known = old.get(pinId)
+          if (known && known.state !== 'loading') {
+            next ??= new Map(old)
+            // Preserve last-known location metadata across offline and reconnect
+            // retries so sidebar labels stay stable while pins re-verify.
+            next.set(pinId, {
+              ...known,
+              state: 'loading',
+            })
+          }
         }
-      }
-      return next ?? old
+        return next ?? old
+      })
     })
   }
 
   async function resolvePins(ids: readonly string[]) {
     const signal = controller.signal
     const groups = new Map<string, string[]>()
+    const accepted: string[] = []
     const token = {}
     for (const id of new Set(ids)) {
       const member = membership().get(id)
       if (!member || !canResolvePins(member.workerId))
         continue
       tokens.set(id, token)
+      accepted.push(id)
       const group = groups.get(member.workerId)
       if (group)
         group.push(id)
       else
         groups.set(member.workerId, [id])
     }
-    await Promise.all(Array.from(groups, async ([workerId, group]) => {
-      const current = (id: string) => !signal.aborted && tokens.get(id) === token && membership().get(id)?.workerId === workerId && canResolvePins(workerId)
-      for (let start = 0; start < group.length && !signal.aborted; start += MAX_ARTIFACT_BATCH) {
-        const pinIds = group.slice(start, start + MAX_ARTIFACT_BATCH).filter(current)
-        if (!pinIds.length)
-          continue
-        const response = await workerPrivate.resolveCheckoutPins(workerId, { pinIds }, { signal }).catch(() => undefined)
-        const locations = new Map(response?.locations.map(loc => [loc.pinId, loc]))
-        const rows = await Promise.all(pinIds.map(async (pinId): Promise<ResolvedPin> => {
-          const loc = locations.get(pinId)
-          const known = cache().get(pinId)
-          const path = loc?.path || known?.path || ''
-          const base = { workerId, pinId, path }
-          if (!current(pinId) || loc?.state !== CheckoutPinState.READY || !loc.path) {
-            const state = unavailable(loc?.state ?? CheckoutPinState.UNKNOWN)
-            if (state === 'unknown' && known?.workerId === workerId)
-              return { ...known, path, state }
-            return {
-              ...base,
-              state,
-              ...(state === 'replaced' && loc?.mismatch
-                ? { mismatch: loc.mismatch }
-                : {}),
-            }
+    if (!accepted.length)
+      return
+    addResolving(accepted)
+    const workerPromises = Array.from(groups, ([workerId, group]) => {
+      const run = (async () => {
+        const current = (id: string) => !signal.aborted && tokens.get(id) === token && membership().get(id)?.workerId === workerId && canResolvePins(workerId)
+        try {
+          for (let start = 0; start < group.length && !signal.aborted; start += MAX_ARTIFACT_BATCH) {
+            const pinIds = group.slice(start, start + MAX_ARTIFACT_BATCH).filter(current)
+            if (!pinIds.length)
+              continue
+            const response = await workerPrivate.resolveCheckoutPins(workerId, { pinIds }, { signal }).catch(() => undefined)
+            const locations = new Map(response?.locations.map(loc => [loc.pinId, loc]))
+            const rows = await Promise.all(pinIds.map(async (pinId): Promise<ResolvedPin> => {
+              const loc = locations.get(pinId)
+              const known = cache().get(pinId)
+              const path = loc?.path || known?.path || ''
+              const base = { workerId, pinId, path }
+              if (!current(pinId) || loc?.state !== CheckoutPinState.READY || !loc.path) {
+                const state = unavailable(loc?.state ?? CheckoutPinState.UNKNOWN)
+                if (state === 'unknown' && known?.workerId === workerId)
+                  return { ...known, path, state }
+                return {
+                  ...base,
+                  state,
+                  ...(state === 'replaced' && loc?.mismatch
+                    ? { mismatch: loc.mismatch }
+                    : {}),
+                }
+              }
+              const git = await workerGit.getGitInfo(workerId, { path }, { signal }).catch(() => undefined)
+              if (!git || (git.errorHint && git.checkoutDiscovery !== GitCheckoutDiscovery.NO_WORKTREE)) {
+                if (known?.workerId === workerId)
+                  return { ...known, path, state: 'unknown' }
+                return { ...base, state: 'unknown' }
+              }
+              if (!git.isGitRepo)
+                return { ...base, state: 'ready' }
+              return {
+                ...base,
+                state: 'ready',
+                gitToplevel: path,
+                repoRoot: git.repoRoot,
+                originUrl: git.originUrl,
+                repositoryKey: git.repositoryKey,
+                branchName: git.currentBranch,
+                isWorktree: git.isWorktreeRoot,
+                repoLabel: git.repoDirName,
+              }
+            }))
+            batch(() => {
+              setCache((old) => {
+                let next: Map<string, ResolvedPin> | undefined
+                for (const row of rows) {
+                  if (current(row.pinId)) {
+                    next ??= new Map(old)
+                    next.set(row.pinId, row)
+                  }
+                }
+                return next ?? old
+              })
+              finishToken(pinIds, token)
+            })
           }
-          const git = await workerGit.getGitInfo(workerId, { path }, { signal }).catch(() => undefined)
-          if (!git || (git.errorHint && git.checkoutDiscovery !== GitCheckoutDiscovery.NO_WORKTREE)) {
-            if (known?.workerId === workerId)
-              return { ...known, path, state: 'unknown' }
-            return { ...base, state: 'unknown' }
-          }
-          if (!git.isGitRepo)
-            return { ...base, state: 'ready' }
-          return {
-            ...base,
-            state: 'ready',
-            gitToplevel: path,
-            repoRoot: git.repoRoot,
-            originUrl: git.originUrl,
-            repositoryKey: git.repositoryKey,
-            branchName: git.currentBranch,
-            isWorktree: git.isWorktreeRoot,
-            repoLabel: git.repoDirName,
-          }
-        }))
-        setCache((old) => {
-          const next = new Map(old)
-          for (const row of rows) {
-            if (current(row.pinId))
-              next.set(row.pinId, row)
-          }
-          return next
-        })
+        }
+        finally {
+          finishToken(group, token)
+        }
+      })()
+      for (const id of group) {
+        if (tokens.get(id) === token)
+          inflight.set(id, run)
       }
-    }))
+      return run
+    })
+    await Promise.all(workerPromises)
+  }
+
+  function ensureResolved(id: string): Promise<void> {
+    const state = stateOf(id)
+    if (state === 'ready' || state === undefined || state === 'offline')
+      return Promise.resolve()
+    const existing = inflight.get(id)
+    if (existing)
+      return existing
+    if (state === 'loading' || state === 'unknown')
+      return resolvePins([id])
+    return Promise.resolve()
   }
 
   createEffect(() => {
     const live = membership()
     const isForeground = foreground()
+    const resumedForeground = isForeground && !wasForeground
+    wasForeground = isForeground
     const visible = new Set<string>()
     const offline: string[] = []
     for (const [id, member] of live) {
@@ -237,16 +341,15 @@ export function createCheckoutPinsStore(opts: PinOptions) {
         offline.push(id)
       if (online && opts.visible(member.workspaceId))
         visible.add(id)
-      else
-        tokens.delete(id)
     }
     const added = isForeground
       ? [...visible].filter(id => !previous.has(id))
       : []
+    const leftVisible: string[] = []
     if (isForeground) {
       for (const id of previous) {
         if (!visible.has(id))
-          tokens.delete(id)
+          leftVisible.push(id)
       }
       previous = visible
     }
@@ -254,26 +357,44 @@ export function createCheckoutPinsStore(opts: PinOptions) {
       for (const id of previous) {
         if (!visible.has(id)) {
           previous.delete(id)
-          tokens.delete(id)
+          leftVisible.push(id)
         }
       }
     }
     untrack(() => {
+      if (leftVisible.length)
+        cancelInflight(leftVisible)
       if (offline.length)
         invalidatePins(offline)
+      const removedTokens = [
+        ...tokens.keys(),
+      ].filter(id => !live.has(id))
+      if (removedTokens.length)
+        cancelInflight(removedTokens)
       const stale = [
         ...cache().keys(),
       ].filter(id => !live.has(id))
       if (stale.length) {
         const next = new Map(cache())
-        for (const id of stale) {
+        for (const id of stale)
           next.delete(id)
-          tokens.delete(id)
-        }
         setCache(next)
       }
-      if (added.length)
-        void resolvePins(added)
+      const addedSet = new Set(added)
+      const retryUnknown = resumedForeground
+        ? [...visible].filter((id) => {
+            if (addedSet.has(id))
+              return false
+            const cached = cache().get(id)
+            return cached?.state === 'unknown' || (cached?.state === 'loading' && !inflight.has(id))
+          })
+        : []
+      const toResolve = [
+        ...added,
+        ...retryUnknown,
+      ]
+      if (toResolve.length)
+        void resolvePins(toResolve)
     })
   })
   const visibility = () => setForeground(!document.hidden)
@@ -308,15 +429,19 @@ export function createCheckoutPinsStore(opts: PinOptions) {
 
   function refreshWorker(workerId: string) {
     const ids = pinIdsForWorker(workerId)
-    invalidatePins(ids)
-    void resolvePins(ids.filter(id => previous.has(id)))
+    batch(() => {
+      invalidatePins(ids)
+      void resolvePins(ids.filter(id => previous.has(id)))
+    })
   }
 
   function checkoutRemoved(workerId: string, path: string) {
     const current = membership()
     const ids = Array.from(cache()).filter(([id, pin]) => current.has(id) && pin.workerId === workerId && pin.path === path).map(([id]) => id)
-    invalidatePins(ids)
-    void resolvePins(ids.filter(id => previous.has(id)))
+    batch(() => {
+      invalidatePins(ids)
+      void resolvePins(ids.filter(id => previous.has(id)))
+    })
   }
   async function preparePin(workspaceId: string, workerId: string, path: string, current = () => true): Promise<PinEditResult> {
     const bridge = getLayoutBridge()
@@ -445,6 +570,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     preparePin,
     removePins,
     resolvePins,
+    ensureResolved,
     captureAccount,
     clearAccount,
     disconnectWorker,
@@ -455,8 +581,10 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     refreshInspection,
     retryPin: (pinId: string) => resolvePins([pinId]),
     inspectPin: (workspaceId: string, pinId: string) => {
-      if (!forWorkspace(workspaceId).some(pin => pin.pinId === pinId && pin.state === 'ready'))
+      if (!forWorkspace(workspaceId).some(pin => pin.pinId === pinId && pin.state === 'ready')) {
+        void ensureResolved(pinId)
         return
+      }
       opts.selectWorkspace?.(workspaceId)
       if ((opts.inspectable ?? opts.visible)(workspaceId))
         setInspection({ workspaceId, pinId })
@@ -470,10 +598,10 @@ export function createCheckoutPinsStore(opts: PinOptions) {
       return !!proposed && proposed.some(pin => !accepted.some(a => a.pinId === pin.pinId))
     },
     hasPin: (workspaceId: string, pinId: string) => membership().get(pinId)?.workspaceId === workspaceId,
-    ready: (id: string) => {
+    ready: (id: string) => stateOf(id) === 'ready',
+    isResolving: (id: string) => {
       const workerId = membership().get(id)?.workerId
-      const found = cache().get(id)
-      return !!workerId && found?.workerId === workerId && found.state === 'ready' && canResolvePins(workerId)
+      return !!workerId && canResolvePins(workerId) && resolving().has(id)
     },
     retryPinEdit: opts.retryPinEdit,
     retryablePinEdits: opts.retryablePinEdits,
