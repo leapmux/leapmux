@@ -182,9 +182,19 @@ export function useLauncher(opts: LauncherOptions) {
   }
   function refresh(draftId: string): Promise<void> | undefined {
     const handler = refreshHandlers.get(draftId)
-    if (!handler)
+    const draft = drafts.get(draftId)
+    const pinId = draft
+      ? draftCheckoutPinId(draft)
+      : ''
+    const pinRetry = pinId && !opts.pins.ready(pinId)
+      ? opts.pins.retryPin?.(pinId)
+      : undefined
+    if (!handler && !pinRetry)
       return undefined
-    return Promise.resolve(handler())
+    return Promise.all([
+      handler ? Promise.resolve(handler()) : undefined,
+      pinRetry,
+    ]).then(() => undefined)
   }
   function expandedDraft(): DraftTab | undefined {
     const id = expandedDraftId()
@@ -320,6 +330,9 @@ export function useLauncher(opts: LauncherOptions) {
     if (mode === 'file' && openFile(draft))
       return false
     drafts.update(draft.id, { mode })
+    const pinId = draftCheckoutPinId(draft)
+    if (pinId)
+      void opts.pins.ensureResolved?.(pinId)
     return true
   }
   function open(
@@ -364,6 +377,9 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id, select)
+    const pinId = draftCheckoutPinId(d)
+    if (pinId)
+      void opts.pins.ensureResolved?.(pinId)
     const sticky = readStickyGitMode(target.stickyKey)
     if (sticky !== undefined && (d.mode === 'agent' || d.mode === 'terminal')) {
       drafts.editForm(d.id, d.mode, {
@@ -424,8 +440,11 @@ export function useLauncher(opts: LauncherOptions) {
     if (reason || d.review)
       return reason || d.review
     const id = draftCheckoutPinId(d)
-    if (id && !opts.pins.ready(id))
-      return 'This pinned location is unavailable. Choose a folder again.'
+    if (id && !opts.pins.ready(id)) {
+      return opts.pins.isResolving?.(id)
+        ? 'Checking this pinned location…'
+        : 'This pinned location is unavailable. Choose a folder again.'
+    }
     if (d.sharedParent?.placement === 'child' && !selectedParent(d))
       return 'The selected parent is unavailable. Choose another tab or use a top-level tab.'
     if (d.phase !== 'editing')
@@ -858,11 +877,15 @@ export function useLauncher(opts: LauncherOptions) {
         snapshot.forms.agent.attachments = []
       }
       const wasExpanded = expandedDraftId() === d.id
+      let restoredPinId = ''
       batch(() => {
         const restored = drafts.replaceDraft(d.id, snapshot, true)
+        restoredPinId = draftCheckoutPinId(restored)
         if (wasExpanded)
           setExpandedDraftId(restored.id)
       })
+      if (restoredPinId)
+        void opts.pins.ensureResolved?.(restoredPinId)
       return true
     }
     if (mode === 'agent') {

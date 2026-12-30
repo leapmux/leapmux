@@ -209,6 +209,7 @@ import { createLocalLinkActivator } from './localLinkActivation'
 import { createMobileOverlayState, MobileLayout } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { openSubagentTab } from './openSubagentTab'
+import { openPinnedCheckoutDialog, usePinnedCheckoutDialogGuard } from './pinnedCheckoutDialogGuard'
 import { QuakeTerminalPanel } from './QuakeTerminalPanel'
 import { RecoveredDrafts } from './RecoveredDrafts'
 import { renameTab } from './renameTab'
@@ -670,7 +671,7 @@ export const AppShell: Component = () => {
   // Both branch surfaces -- the sidebar's branch row and the composer's branch
   // chip -- run the same actions from the same BranchRef, so the adapters are
   // defined once. A field added to either dialog state then reaches both.
-  const openChangeBranchDialog = (ref: BranchRef, initialMode: ChangeBranchMode) => changeBranchDialog.open({
+  const openChangeBranchDialog = (ref: BranchRef, initialMode: ChangeBranchMode) => openPinnedCheckoutDialog(changeBranchDialog, pins, {
     checkoutPinId: ref.checkoutPinId,
     workerId: ref.workerId,
     gitToplevel: ref.gitToplevel,
@@ -680,18 +681,7 @@ export const AppShell: Component = () => {
     initialMode,
   })
 
-  createEffect(() => {
-    const changing = changeBranchDialog.value()?.checkoutPinId
-    const deleting = deleteBranchDialog.value()?.checkoutPinId
-    if (changing && !pins.ready(changing)) {
-      changeBranchDialog.close()
-      showWarnToast('This pinned checkout changed. Select the checkout again.')
-    }
-    if (deleting && !pins.ready(deleting)) {
-      deleteBranchDialog.close()
-      showWarnToast('This pinned checkout changed. Select the checkout again.')
-    }
-  })
+  usePinnedCheckoutDialogGuard([changeBranchDialog, deleteBranchDialog], pins, showWarnToast)
   // Every untrusted anchor the app renders, wherever it lands. `document.body`
   // rather than a chat container, because a dialog and a tooltip portal out of
   // the tree that rendered them, and an anchor that escaped this listener would
@@ -2846,7 +2836,7 @@ export const AppShell: Component = () => {
     onChangeBranch: openChangeBranchDialog,
     onDeleteBranch: (ref) => {
       const worktreeTabReview = tabOps.captureWorktreeTabReview(ref.tabs, undefined, !ref.isWorktree)
-      deleteBranchDialog.open({
+      openPinnedCheckoutDialog(deleteBranchDialog, pins, {
         checkoutPinId: ref.checkoutPinId,
         workerId: ref.workerId,
         gitToplevel: ref.gitToplevel,
