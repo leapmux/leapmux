@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/hub/config"
@@ -157,6 +159,79 @@ func TestConstructionServerErrorsPreserveListenerCloseFailures(t *testing.T) {
 	require.ErrorIs(t, err, localErr)
 	require.ErrorContains(t, err, "TCP listener")
 	require.ErrorContains(t, err, "local listener")
+}
+
+// A canceled request can leave a pooled h2c connection with no streams.
+// Its preface can reach the Hub after HTTP/2 shutdown has started.
+func TestServeDrainsALateH2CHandshake(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		srv := newShutdownTestServer(t)
+		cancel, served := serveForShutdownTest(t, srv)
+		conn, err := srv.BridgeDial(t.Context())
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		_, err = io.WriteString(conn, http2.ClientPreface[:1])
+		require.NoError(t, err)
+
+		// Stop partway through the HTTP/2 preface. Let net/http run
+		// its shutdown hooks before the client completes the handshake.
+		cancel()
+		synctest.Wait()
+		go func() { _, _ = io.Copy(io.Discard, conn) }()
+		if _, err := io.WriteString(conn, http2.ClientPreface[1:]); err == nil {
+			require.NoError(t, http2.NewFramer(conn, conn).WriteSettings())
+		} else {
+			require.ErrorIs(t, err, io.ErrClosedPipe)
+		}
+		require.NoError(t, <-served)
+	})
+}
+
+func TestHTTPHandshakesForgetDisconnectsAndRefuseLateAccepts(t *testing.T) {
+	t.Parallel()
+	h := &httpHandshakes{pending: make(map[net.Conn]struct{})}
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	h.observe(server, http.StateNew)
+	require.NoError(t, server.Close())
+	h.observe(server, http.StateClosed)
+	assert.Empty(t, h.pending)
+
+	h.stop()
+	late, peer := net.Pipe()
+	defer func() { _ = late.Close() }()
+	defer func() { _ = peer.Close() }()
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+	h.observe(late, http.StateNew)
+	_, err := peer.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF)
+}
+
+func TestServeFinishesAnActiveRequestDuringShutdown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		srv := newShutdownTestServer(t, WithFrontendHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(entered)
+			<-release
+			_, _ = io.WriteString(w, "finished")
+		})))
+		cancel, served := serveForShutdownTest(t, srv)
+		conn, err := srv.BridgeDial(t.Context())
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+		require.NoError(t, err)
+		<-entered
+		cancel()
+		synctest.Wait()
+		close(release)
+		response, err := io.ReadAll(conn)
+		require.NoError(t, err)
+		assert.Contains(t, string(response), "\r\n\r\nfinished")
+		require.NoError(t, <-served)
+	})
 }
 
 // Serve must join a hijacked WebSocket handler before closing the store, so

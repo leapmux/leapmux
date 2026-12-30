@@ -266,7 +266,11 @@ func TestOpenCodeControlsKeepARequiredPermissionAfterAnUncertainReply(t *testing
 // An automatic approval that OpenCode did not confirm leaves the permission for a person.
 func TestOpenCodeControlsMarkAFailedAutomaticApproval(t *testing.T) {
 	t.Parallel()
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+	calls := make(chan string, 2)
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		calls <- r.URL.Path
+		w.WriteHeader(http.StatusBadRequest)
+	})
 	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
 	require.NoError(t, err)
 	t.Cleanup(controls.close)
@@ -274,10 +278,15 @@ func TestOpenCodeControlsMarkAFailedAutomaticApproval(t *testing.T) {
 	require.NoError(t, controls.publishPermission(testControlOwner(sink), testPermission("per_1")))
 	assert.False(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	controls.setAutoApprove(true)
+	assert.Equal(t, "/api/session/ses_1/permission/per_1/reply", receiveOpenCodeControlTest(t, calls))
 	require.NoError(t, controls.publishPermission(testControlOwner(sink), testPermission("per_2")))
+	// CloseAndWait discards a queued batch. Wait until the second batch starts.
+	assert.Equal(t, "/api/session/ses_1/permission/per_2/reply", receiveOpenCodeControlTest(t, calls))
 	controls.work.CloseAndWait()
-	require.Equal(t, 2, sink.PublishedControlCount())
-	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, openCodeControlKey("permission", "ses_1", "per_2"), published[1].RequestID)
+	assert.True(t, published[1].AutomaticAnswerFailed)
 }
 
 // A person answers the required permission through the published prompt while Auto-approve stays on.

@@ -244,6 +244,7 @@ type Server struct {
 	webauthnSessions *hubwebauthn.SessionStore
 	deviceAuths      service.DeviceAuthorizationStore
 	server           *http.Server
+	handshakes       *httpHandshakes
 	// listeners owns every TCP socket, including the one --listen gave, and
 	// rebinds them when the extra_listen_addresses setting changes.
 	listeners *listenerSet
@@ -1080,7 +1081,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		localIPC[ln] = struct{}{}
 	}
 
+	handshakes := &httpHandshakes{pending: make(map[net.Conn]struct{})}
 	server := &http.Server{
+		ConnState: handshakes.observe,
 		// httpsec wraps the WHOLE mux, not the frontend handler alone: nosniff
 		// and Referrer-Policy protect every response, and the hub renders HTML
 		// outside the frontend handler (the device-code and PKCE callback
@@ -1226,6 +1229,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		webauthnSessions:  webauthnSessions,
 		deviceAuths:       deviceAuths,
 		server:            server,
+		handshakes:        handshakes,
 		listeners:         listeners,
 		listenerErrs:      listenerErrs,
 		localLns:          localLns,
@@ -1695,6 +1699,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		// blocks the next ListenPipe(FILE_FLAG_FIRST_PIPE_INSTANCE).
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownDeadline.Cap(httpDrainTimeout))
 		defer cancel()
+		s.handshakes.stop()
 		httpShutdownErr := s.server.Shutdown(shutdownCtx)
 		httpCloseErr := s.server.Close()
 		for _, ln := range s.localLns {
